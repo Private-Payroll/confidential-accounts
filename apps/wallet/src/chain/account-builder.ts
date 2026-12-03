@@ -1,56 +1,47 @@
+import { networkName } from 'midnight-identity/network';
+
+import ACCOUNT_MANIFEST from '../../../../contracts/managed/compiler/contract-manifest.json' with { type: 'json' };
+import type * as AccountModule from '../../../../contracts/managed/contract/index.js';
+import REGISTRY_MANIFEST from '../../../../contracts/managed-registry/compiler/contract-manifest.json' with { type: 'json' };
 import {
-  buildAnchorCall,
-  buildGovernedCall,
-  buildRecoverAnchorCall,
   type AnchorPlacement,
+  buildAnchorCall,
+  buildRecoverAnchorCall
+} from '../../../../packages/web-shared/src/anchor-call-builder.js';
+import { once } from '../../../../packages/web-shared/src/company-view-doors.js';
+import type { ContractCalls } from '../../../../packages/web-shared/src/contract-call-built.js';
+import {
+  buildGovernedCall,
   type GovernedCallDeps,
   type GovernedCallOrder,
   type OpenedRound,
   type SignerMaterial
 } from '../../../../packages/web-shared/src/governed-call-builder.js';
-import { ACCOUNT_CIRCUITS_THE_WALLET_PROVES, REGISTRY_CIRCUITS_THE_WALLET_PROVES } from './account-circuits.js';
-import { makePinnedKeyMaterialProvider, type PinnedKeyMaterialOptions } from './key-material.js';
-import { builderProving, keptProvers, type ProofEvent } from './proving.js';
-import { describeFailure } from '../lib/failure-text.js';
 import {
   buildAccountDeploy,
   creationCarriedAgain,
   finishedCreation
 } from '../../../../packages/web-shared/src/vault-builder.js';
 import {
-  zkConfigOver,
   byCircuitName,
   runtimeVersionOf,
-  verifierOnlySource
+  verifierOnlySource,
+  zkConfigOver
 } from '../../../../packages/web-shared/src/zk-config.js';
-import type { ContractCalls } from '../../../../packages/web-shared/src/contract-call-built.js';
+import { describeFailure } from '../lib/failure-text.js';
+import { ACCOUNT_CIRCUITS_THE_WALLET_PROVES, REGISTRY_CIRCUITS_THE_WALLET_PROVES } from './account-circuits.js';
 import { accountTreeOf, contractPieces } from './contract-pieces.js';
-import { registryPutBuilt, registryValuesAt, type RegistryParts } from './registry-put-built.js';
-import ACCOUNT_MANIFEST from '../../../../contracts/managed/compiler/contract-manifest.json' with { type: 'json' };
-import REGISTRY_MANIFEST from '../../../../contracts/managed-registry/compiler/contract-manifest.json' with { type: 'json' };
+import {
+  makePinnedKeyMaterialProvider,
+  type PinnedKeyMaterial,
+  type PinnedKeyMaterialOptions
+} from './key-material.js';
+import { builderProving, type keptProvers, type ProofEvent } from './proving.js';
+import { type RegistryParts, registryPutBuilt, registryValuesAt } from './registry-put-built.js';
 
 /**
- * THE WALLET'S ACCOUNT BUILDER: a signer's call to the company account, built
- * and proved in the wallet. It raises, approves and withdraws proposals, seats
- * a signer, changes a threshold, adopts a vault, seals the pay-record key, sets
- * a spending policy and anchors the company's records, and it reads where the
- * pay-record key stands. It also builds a new company's account: its deploy,
- * its second step with the founding key's signature in it, and both carried
- * again when they ran out before they landed; none of those has a proof. And it
- * builds the one write to a private registry, and reads what a registry holds
- * at a person's tags.
- *
- * Everything a call is built from arrives with the ask: the account's state and
- * the chain's parameters as the wallet read them, the proposal as the company's
- * record holds it, the seat's secrets from the wallet's own keyring, and for a
- * new account the verifier keys this wallet was built with. It
- * fetches nothing but its proving keys, from the wallet's own origin, each
- * verified against the wallet's pins and against the key the call names. The
- * proof is made by the wallet's own prover; the transaction it answers with is
- * proved and ready to relay.
- *
- * It refuses an ask it does not build, a call the account's own checks refuse
- * (the builder's), and any key that is not this build's.
+ * The wallet's account builder: a signer's call to the company account, a new account's creation and a registry write,
+ * built from what the ask carries and proved by the wallet's own prover with keys checked against this build.
  */
 
 /** The account's state and the chain's parameters a call is built against, each base64. */
@@ -116,7 +107,7 @@ export type AccountBuilderAsk =
       readonly now?: number;
       /** The verifier key of every circuit of the account, base64, as this wallet was built with them: the deploy is
        * built from them all and carries the first step's. */
-      readonly verifiers: ReadonlyArray<readonly [string, string]>;
+      readonly verifiers: readonly (readonly [string, string])[];
     }
   | {
       readonly id: number;
@@ -126,7 +117,7 @@ export type AccountBuilderAsk =
       readonly signature: { readonly tag: string; readonly value: string };
       readonly now?: number;
       /** The verifier key of each circuit the second step inserts, base64, as this wallet was built with them. */
-      readonly verifiers: ReadonlyArray<readonly [string, string]>;
+      readonly verifiers: readonly (readonly [string, string])[];
     }
   | {
       readonly id: number;
@@ -232,16 +223,17 @@ const toBase64 = (bytes: Uint8Array): string => {
   for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(binary);
 };
+const HEX64 = /^[0-9a-f]{64}$/iu;
 const bytesOfHex = (hex: string): Uint8Array => {
   if (!HEX64.test(hex))
     throw new Error('a registry tag is thirty-two bytes of hex, and this is not one, so nothing was built.');
   return Uint8Array.from(hex.match(/../gu)!, (x) => Number.parseInt(x, 16));
 };
 const hexOf = (bytes: Uint8Array): string => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-const HEX64 = /^[0-9a-f]{64}$/iu;
 
 /** What the account builder loads once: everything a build needs but the network, which each ask names. */
-export type AccountBuildingDeps = Omit<GovernedCallDeps, 'network' | 'contracts'> & {
+export type AccountBuildingDeps = Omit<GovernedCallDeps, 'network' | 'contracts' | 'accountPure'> & {
+  readonly accountPure: typeof AccountModule.pureCircuits;
   readonly contracts: ContractCalls;
   readonly registry: RegistryParts;
 };
@@ -255,73 +247,72 @@ export interface AccountBuilderOptions {
   readonly onProof?: (event: ProofEvent) => void;
 }
 
-/**
- * The builder's dependencies, loaded once: the ledger, the contract runtime,
- * the account as this build compiled it, and the wallet's prover over the
- * wallet's own key material, serving the account circuits the wallet proves
- * and no other, and only keys whose verifier is the one this build's account
- * was compiled with: a proof with keys from another compile is refused before
- * it starts.
- */
-export const accountBuilderDeps = (options: AccountBuilderOptions = {}): (() => Promise<AccountBuildingDeps>) => {
-  let loaded: Promise<AccountBuildingDeps> | null = null;
-  return () => {
-    loaded ??= (async () => {
-      const { ledger, runtime, compactJs, account, accountWitnesses, registry, contracts } = await contractPieces();
-      const keyMaterial = makePinnedKeyMaterialProvider({
-        ...options.keyMaterial,
-        accountCircuits: ACCOUNT_CIRCUITS_THE_WALLET_PROVES,
-        compiledVerifierKeys: (account as unknown as { expectedVk: Readonly<Record<string, string>> }).expectedVk,
-        registryCircuits: REGISTRY_CIRCUITS_THE_WALLET_PROVES,
-        compiledRegistryVerifierKeys: registry.expectedVk
-      });
-      const prove = builderProving(keyMaterial, {
-        ...(options.provers === undefined ? {} : { provers: options.provers }),
-        ...(options.onProof === undefined ? {} : { onProof: options.onProof })
-      });
-      const CompiledContract = (compactJs as unknown as { CompiledContract: any }).CompiledContract;
-      return {
-        ledger,
-        runtimeState: runtime.ContractState,
-        accountTree: accountTreeOf(runtime),
-        contracts,
-        accountCompiled: CompiledContract.make('ConfidentialAccount', (account as any).Contract).pipe(
-          CompiledContract.withWitnesses((accountWitnesses as any).witnesses)
-        ),
-        accountZkConfig: zkConfigOver(
-          verifierOnlySource((c) => keyMaterial.accountVerifierKey(c), 'the company account'),
-          byCircuitName,
-          runtimeVersionOf(ACCOUNT_MANIFEST, 'the company account')
-        ),
-        accountPure: (account as any).pureCircuits,
-        accountLedger: (account as any).ledger,
-        registry: {
-          compiled: CompiledContract.make('PrivateRegistry', registry.Contract).pipe(
-            CompiledContract.withVacantWitnesses
-          ),
-          zkConfig: zkConfigOver(
-            verifierOnlySource((c) => keyMaterial.registryVerifierKey(c), 'the private registry'),
-            byCircuitName,
-            runtimeVersionOf(REGISTRY_MANIFEST, 'the private registry')
-          ),
-          ledger: registry.ledger,
-          contractState: runtime.ContractState
-        },
-        prove
-      } as AccountBuildingDeps;
-    })();
-    loaded.catch(() => {
-      loaded = null;
-    });
-    return loaded;
+/** What every call to the company account is built with in this wallet: the contracts' pieces and the pinned account keys. */
+export const accountCallsWith = (
+  pieces: Awaited<ReturnType<typeof contractPieces>>,
+  keys: Pick<PinnedKeyMaterial, 'accountVerifierKey'>
+) => {
+  const { ledger, runtime, compactJs, account, accountWitnesses, contracts } = pieces;
+  const { CompiledContract } = compactJs;
+  return {
+    ledger,
+    runtimeState: runtime.ContractState,
+    accountTree: accountTreeOf(runtime),
+    contracts,
+    accountCompiled: CompiledContract.make('ConfidentialAccount', account.Contract).pipe(
+      CompiledContract.withWitnesses(accountWitnesses.witnesses)
+    ),
+    accountZkConfig: zkConfigOver(
+      verifierOnlySource((c) => keys.accountVerifierKey(c), 'the company account'),
+      byCircuitName,
+      runtimeVersionOf(ACCOUNT_MANIFEST, 'the company account')
+    ),
+    accountPure: account.pureCircuits,
+    accountLedger: account.ledger
   };
 };
 
-/*
- * The clock a creation's time to live is built by: the chain's time the action
- * read, carried forward by this device's clock while it is built. A time that is
- * not a plain positive number is refused rather than built by.
+/**
+ * The builder's dependencies, loaded once, with the wallet's prover serving only the account circuits the wallet proves
+ * and only keys whose verifier is the one this build's account was compiled with.
  */
+export const accountBuilderDeps = (options: AccountBuilderOptions = {}): (() => Promise<AccountBuildingDeps>) =>
+  once(async () => {
+    const pieces = await contractPieces();
+    const { runtime, compactJs, account, registry } = pieces;
+    const keyMaterial = makePinnedKeyMaterialProvider({
+      ...options.keyMaterial,
+      accountCircuits: ACCOUNT_CIRCUITS_THE_WALLET_PROVES,
+      compiledVerifierKeys: account.expectedVk,
+      registryCircuits: REGISTRY_CIRCUITS_THE_WALLET_PROVES,
+      compiledRegistryVerifierKeys: registry.expectedVk
+    });
+    const prove = builderProving(keyMaterial, {
+      ...(options.provers === undefined ? {} : { provers: options.provers }),
+      ...(options.onProof === undefined ? {} : { onProof: options.onProof })
+    });
+    const { CompiledContract } = compactJs;
+    const deps: AccountBuildingDeps = {
+      ...accountCallsWith(pieces, keyMaterial),
+      registry: {
+        compiled: CompiledContract.make('PrivateRegistry', registry.Contract).pipe(
+          CompiledContract.withVacantWitnesses
+        ),
+        zkConfig: zkConfigOver(
+          verifierOnlySource((c) => keyMaterial.registryVerifierKey(c), 'the private registry'),
+          byCircuitName,
+          runtimeVersionOf(REGISTRY_MANIFEST, 'the private registry')
+        ),
+        ledger: registry.ledger,
+        contractState: runtime.ContractState
+      },
+      prove
+    };
+    return deps;
+  });
+
+/* The clock a creation's time to live is built by: the chain's time the action read, carried forward by this device's
+   clock; a time that is not a plain positive number is refused. */
 const clockOf = (at: number | undefined): (() => number) => {
   if (at === undefined) return Date.now;
   if (!Number.isSafeInteger(at) || at <= 0) throw new Error('that is not a time to build by, so nothing was built.');
@@ -335,7 +326,7 @@ const chainOf = (chain: CallChainOnTheWire) => ({
 });
 
 /* The verifier keys an ask carries, served to the builder by circuit name and by nothing else. */
-const verifiersOf = (verifiers: ReadonlyArray<readonly [string, string]>) => {
+const verifiersOf = (verifiers: readonly (readonly [string, string])[]) => {
   const keys = new Map(verifiers.map(([c, k]) => [c, fromBase64(k)] as [string, Uint8Array]));
   return {
     keys,
@@ -368,13 +359,13 @@ const payKeyStandingAnswer = async (
     import('../../../../src/midnight/pay-key-round.js'),
     import('../../../../src/midnight/run-keys.js')
   ]);
-  const P = d.accountPure as unknown as Parameters<typeof payKeyStandingOf>[0];
-  const ledger = d.accountLedger!((d.runtimeState.deserialize(fromBase64(ask.accountState)) as { data: unknown }).data);
+  const P = d.accountPure;
+  const ledger = d.accountLedger!(d.runtimeState.deserialize(fromBase64(ask.accountState)).data);
   const s = payKeyStandingOf(P, {
     address: ask.account.toLowerCase(),
-    account: ledger as never,
-    key: ask.key.toLowerCase() as never,
-    secretKey: ask.signingSecret.toLowerCase() as never
+    account: ledger,
+    key: ask.key.toLowerCase(),
+    secretKey: ask.signingSecret.toLowerCase()
   });
   return {
     id: ask.id,
@@ -396,17 +387,87 @@ const payKeyStandingAnswer = async (
         approvedHere: s.round.approvedHere
       },
       noVault: hexOf(P.noVault()),
-      wrap: sealPayKeyTo(ask.key.toLowerCase() as never, ask.wrappingPublicKey.toLowerCase() as never)
+      wrap: sealPayKeyTo(ask.key.toLowerCase(), ask.wrappingPublicKey.toLowerCase())
     }
   };
 };
 
-/**
- * ANSWER ONE ASK. Builds and proves the call the ask names, or reads where the
- * pay-record key stands, and answers with the proved transaction or the
- * reading. A refusal answers `ok: false` with the builder's own reason, and
- * nothing is proved.
- */
+/** What a private registry holds at each of the tags asked, read from the state the ask carries. */
+const registryValuesAnswered = (
+  loaded: AccountBuildingDeps,
+  ask: Extract<AccountBuilderAsk, { ask: 'registry-values' }>
+): AccountBuilderAnswer => {
+  const values = registryValuesAt(loaded.registry, fromBase64(ask.registryState), ask.tags.map(bytesOfHex));
+  return {
+    id: ask.id,
+    ok: true,
+    ask: 'registry-values',
+    values: values.map((v) => (v === null ? null : toBase64(v)))
+  };
+};
+
+/** A new company account's creation steps, built and proved here; none of them has a proof of its own. */
+const creationAnswered = async (
+  d: AccountBuildingDeps & { readonly network: string },
+  ask: Extract<AccountBuilderAsk, { ask: 'account-deploy' | 'finished-creation' | 'creation-again' }>
+): Promise<AccountBuilderAnswer> => {
+  const network = networkName(ask.network);
+  switch (ask.ask) {
+    case 'account-deploy': {
+      const built = await buildAccountDeploy(
+        {
+          ledger: d.ledger,
+          runtimeState: d.runtimeState,
+          contracts: d.contracts,
+          prove: d.prove,
+          network,
+          accountCompiled: d.accountCompiled,
+          accountKeys: verifiersOf(ask.verifiers).zkConfig,
+          now: clockOf(ask.now)
+        },
+        { foundingLeaf: ask.foundingLeaf, label: ask.label, foundingKey: ask.foundingKey }
+      );
+      return { id: ask.id, ok: true, ask: 'account-deploy', account: built.address, tx: toBase64(built.proven) };
+    }
+    case 'finished-creation': {
+      const built = await finishedCreation(
+        { ledger: d.ledger, prove: d.prove, network, now: clockOf(ask.now) },
+        {
+          account: ask.account,
+          keys: verifiersOf(ask.verifiers).keys,
+          signature: ask.signature
+        }
+      );
+      return { id: ask.id, ok: true, ask: 'finished-creation', tx: toBase64(built.proven) };
+    }
+    case 'creation-again': {
+      const again = await creationCarriedAgain(
+        { ledger: d.ledger, prove: d.prove, network, now: clockOf(ask.now) },
+        {
+          deploy: fromBase64(ask.deploy),
+          insert: fromBase64(ask.insert)
+        }
+      );
+      return {
+        id: ask.id,
+        ok: true,
+        ask: 'creation-again',
+        account: again.account,
+        deploy: toBase64(again.deploy),
+        insert: toBase64(again.insert)
+      };
+    }
+  }
+};
+
+/** The answer to an ask this builder does not build. */
+const notBuilt = (ask: { readonly id: number }): AccountBuilderAnswer => ({
+  id: ask.id,
+  ok: false,
+  error: "the wallet's account builder was asked for something it does not build."
+});
+
+/** Answers one ask with the proved transaction or the reading; a refusal answers `ok: false` with the builder's reason. */
 export const answerAccountAsk = async (
   deps: () => Promise<AccountBuildingDeps>,
   ask: AccountBuilderAsk
@@ -414,15 +475,7 @@ export const answerAccountAsk = async (
   try {
     const loaded = await deps();
     if (ask.ask === 'pay-key-standing') return await payKeyStandingAnswer(loaded, ask);
-    if (ask.ask === 'registry-values') {
-      const values = registryValuesAt(loaded.registry, fromBase64(ask.registryState), ask.tags.map(bytesOfHex));
-      return {
-        id: ask.id,
-        ok: true,
-        ask: 'registry-values',
-        values: values.map((v) => (v === null ? null : toBase64(v)))
-      };
-    }
+    if (ask.ask === 'registry-values') return registryValuesAnswered(loaded, ask);
     /* The network travels with each ask into what it builds; the builder holds no network of its own. */
     const d = { ...loaded, network: ask.network };
     switch (ask.ask) {
@@ -463,33 +516,6 @@ export const answerAccountAsk = async (
         });
         return { id: ask.id, ok: true, ask: 'recover-anchor', tx: toBase64(built.proven), placement: built.placement };
       }
-      case 'account-deploy': {
-        const built = await buildAccountDeploy(
-          {
-            ledger: d.ledger,
-            runtimeState: d.runtimeState,
-            contracts: d.contracts,
-            prove: d.prove,
-            network: ask.network,
-            accountCompiled: d.accountCompiled,
-            accountKeys: verifiersOf(ask.verifiers).zkConfig,
-            now: clockOf(ask.now)
-          } as never,
-          { foundingLeaf: ask.foundingLeaf, label: ask.label, foundingKey: ask.foundingKey }
-        );
-        return { id: ask.id, ok: true, ask: 'account-deploy', account: built.address, tx: toBase64(built.proven) };
-      }
-      case 'finished-creation': {
-        const built = await finishedCreation(
-          { ledger: d.ledger, prove: d.prove, network: ask.network, now: clockOf(ask.now) } as never,
-          {
-            account: ask.account,
-            keys: verifiersOf(ask.verifiers).keys,
-            signature: ask.signature
-          }
-        );
-        return { id: ask.id, ok: true, ask: 'finished-creation', tx: toBase64(built.proven) };
-      }
       case 'registry-put': {
         const tx = await registryPutBuilt(d, {
           registry: ask.registry,
@@ -500,32 +526,15 @@ export const answerAccountAsk = async (
         });
         return { id: ask.id, ok: true, ask: 'registry-put', tx: toBase64(tx) };
       }
-      case 'creation-again': {
-        const again = await creationCarriedAgain(
-          { ledger: d.ledger, prove: d.prove, network: ask.network, now: clockOf(ask.now) } as never,
-          {
-            deploy: fromBase64(ask.deploy),
-            insert: fromBase64(ask.insert)
-          }
-        );
-        return {
-          id: ask.id,
-          ok: true,
-          ask: 'creation-again',
-          account: again.account,
-          deploy: toBase64(again.deploy),
-          insert: toBase64(again.insert)
-        };
-      }
+      case 'account-deploy':
+      case 'finished-creation':
+      case 'creation-again':
+        return await creationAnswered(d, ask);
       default:
-        return {
-          id: (ask as { id: number }).id,
-          ok: false,
-          error: "the wallet's account builder was asked for something it does not build."
-        };
+        return notBuilt(ask);
     }
   } catch (e) {
-    const name = (e as { name?: unknown } | null)?.name;
+    const name = typeof e === 'object' && e !== null && 'name' in e ? e.name : undefined;
     return {
       id: ask.id,
       ok: false,
@@ -535,6 +544,27 @@ export const answerAccountAsk = async (
   }
 };
 
+/** Every ask this builder answers, by its kind: a kind left out does not compile. */
+const ASK_KINDS = {
+  'governed-call': true,
+  anchor: true,
+  'recover-anchor': true,
+  'pay-key-standing': true,
+  'account-deploy': true,
+  'finished-creation': true,
+  'creation-again': true,
+  'registry-put': true,
+  'registry-values': true
+} as const satisfies Record<AccountBuilderAsk['ask'], true>;
+
+/** Whether a message names an ask this builder answers; its parts are checked by the builder that answers it. */
+const isAsk = (data: object): data is AccountBuilderAsk =>
+  'id' in data &&
+  typeof data.id === 'number' &&
+  'ask' in data &&
+  typeof data.ask === 'string' &&
+  Object.hasOwn(ASK_KINDS, data.ask);
+
 /** Anything a worker can be told and can tell. */
 export interface WorkerScopeLike {
   postMessage(message: unknown): void;
@@ -542,10 +572,8 @@ export interface WorkerScopeLike {
 }
 
 /**
- * START THE BUILDER IN A WORKER SCOPE: answers each ask posted to it, tells
- * the thread that started it as each proof starts and ends and when a key could
- * not be kept on this device, and says `ready` only once it is listening, so no
- * ask is posted into a worker that would drop it.
+ * Starts the builder in a worker scope: answers each ask in turn, tells the starter as each proof starts and ends, and
+ * says ready only once it is listening, so no ask is dropped.
  */
 export const startAccountBuilder = (scope: WorkerScopeLike, deps?: () => Promise<AccountBuildingDeps>): void => {
   let current: number | null = null;
@@ -567,18 +595,18 @@ export const startAccountBuilder = (scope: WorkerScopeLike, deps?: () => Promise
     });
   let queue: Promise<unknown> = Promise.resolve();
   scope.addEventListener('message', ({ data }) => {
-    const ask = data as AccountBuilderAsk;
-    if (typeof ask !== 'object' || ask === null || typeof ask.id !== 'number') return;
+    if (typeof data !== 'object' || data === null || !('id' in data) || typeof data.id !== 'number') return;
+    const id = data.id;
     queue = queue
       .then(async () => {
-        current = ask.id;
-        const answer = await answerAccountAsk(loaded, ask);
+        current = id;
+        const answer = isAsk(data) ? await answerAccountAsk(loaded, data) : notBuilt({ id });
         current = null;
         try {
           scope.postMessage(answer);
         } catch (e) {
           scope.postMessage({
-            id: ask.id,
+            id,
             ok: false,
             error: `the builder could not hand back what it built (${describeFailure(e)}).`
           });

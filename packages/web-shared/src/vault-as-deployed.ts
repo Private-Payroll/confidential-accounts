@@ -1,23 +1,26 @@
 import { startingLedgerFrom, vaultBornHeldRefusal } from '../../../src/midnight/vault-circuits.js';
-import { VAULT_CIRCUITS } from '../../../src/midnight/vault-contract.js';
 import type { Committee } from '../../../src/midnight/vault-committee.js';
+import { VAULT_CIRCUITS } from '../../../src/midnight/vault-contract.js';
+import type { VaultChainSource } from './vault-on-chain-here.js';
 import type { WorkerDeps } from './vault-worker-entry.js';
 
+/** A contract state's bytes; throws for anything that is not a state, which the vault's reading takes as not a vault's. */
+const bytesOfState = (state: unknown): Uint8Array => {
+  if (typeof state === 'object' && state !== null && 'serialize' in state && typeof state.serialize === 'function') {
+    const bytes: unknown = state.serialize();
+    if (bytes instanceof Uint8Array) return bytes;
+  }
+  throw new TypeError('the state read is not a contract state.');
+};
+
 /**
- * **A VAULT AS ITS DEPLOY MADE IT, READ ON THIS DEVICE** before the vault is
- * adopted or its set-up carried on: the state the chain recorded its deploy
- * leaving at the vault's own address, read from the indexer the person's own
- * wallet names, never a deploy anybody serves. Read with the one reading the
- * service makes before paying for a deploy (`vaultBornHeldRefusal`), against
- * this build's keys, each checked against the compiled vault's own digest. Null
- * when the vault was born held. For a vault the company retired and adopts
- * `again`, who holds it and its circuits are read off its state today, against
- * the committee the company holds now (`vaultBornHeldRefusal`'s `now`).
+ * Why a vault, as the deploy the chain recorded at its address left it, is not one this company can use; null when it
+ * was born held. Read against this build's keys; a vault adopted `again` is read off its state today.
  */
 export const vaultAsDeployed = async (
   d: Pick<WorkerDeps, 'ledger' | 'runtimeState' | 'vault' | 'vaultKeys'>,
   ask: { vault: string; account: string; holders: Committee; again?: boolean },
-  source: Pick<import('./vault-on-chain-here.js').VaultChainSource, 'deployState' | 'contractState'>
+  source: Pick<VaultChainSource, 'deployState' | 'contractState'>
 ): Promise<string | null> => {
   const what = 'a vault this company can use';
   const initialState = await source.deployState(ask.vault);
@@ -36,9 +39,7 @@ export const vaultAsDeployed = async (
       verifierKeys,
       startingLedgerOf: (state) =>
         startingLedgerFrom(
-          d.vault.ledger(
-            (d.runtimeState.deserialize((state as { serialize(): Uint8Array }).serialize()) as { data: unknown }).data
-          ),
+          d.vault.ledger(d.runtimeState.deserialize(bytesOfState(state)).data),
           d.vault.pureCircuits.copiesWrittenKey()
         )
     },

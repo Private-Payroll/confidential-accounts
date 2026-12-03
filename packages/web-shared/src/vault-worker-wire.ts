@@ -1,31 +1,33 @@
 /**
- * **WHAT CROSSES BETWEEN THE PAGE AND THE VAULT WORKER**: every ask the page can
- * send, every answer the worker sends back, and the shapes they carry, each state
- * and key as base64 of its bytes. Types only; the page's side of the worker that
- * sends and matches them is `vaultBuilderOver`.
+ * What crosses between the page and the vault worker: every ask, every answer and the shapes they carry, each state and
+ * key as base64 of its bytes. Types only.
  */
-import type { Committee } from '../../../src/midnight/vault-committee.js';
-import type { SealedCompanyRecord } from '../../../src/midnight/sealed-record-wire.js';
+import type { VaultCallOnChain } from '../../../src/midnight/note-index.js';
 import type {
   PrivatePaymentOnTheWire,
   PrivatePaymentOrderOnTheWire
 } from '../../../src/midnight/private-payment-wire.js';
-import type { PaymentsFitAnswer } from '../../../src/midnight/vault-notes.js';
-import type { EventOnTheWire, NoteOnTheWire, PaymentConfirmation, TransactionRead } from './vault-builder.js';
-import type { SecretRunOnTheWire } from './vault-secret-built.js';
+import type { SealedCompanyRecord } from '../../../src/midnight/sealed-record-wire.js';
 import type { OwnChainCopy } from '../../../src/midnight/sealed-secret-copy.js';
-import type { VaultCallOnChain } from '../../../src/midnight/note-index.js';
-import type { StartStandingOnTheWire } from './vault-worker-start.js';
-import type { StepOnTheWire, VaultRebuildAsked, VaultRebuilt } from './vault-rebuild-wire.js';
+import type { Committee } from '../../../src/midnight/vault-committee.js';
+import type { PaymentsFitAnswer } from '../../../src/midnight/vault-notes.js';
 import type { SuperAdminAnswer, SuperAdminAsk } from './super-admin-asks.js';
+import type { EventOnTheWire, NoteOnTheWire, PaymentConfirmation, TransactionRead } from './vault-builder.js';
+import type { StepOnTheWire, VaultRebuildAsked, VaultRebuilt } from './vault-rebuild-wire.js';
 import type { RetireAsk } from './vault-retire-built.js';
+import type { SecretRunOnTheWire } from './vault-secret-built.js';
+import type { StartStandingOnTheWire } from './vault-worker-start.js';
 
 export type { SecretRunOnTheWire } from './vault-secret-built.js';
 export type { StartStandingOnTheWire };
 export type { VaultRebuildAsked, VaultRebuilt } from './vault-rebuild-wire.js';
 
+import type { AddressClaimFor, UnshieldedAddressClaim } from 'midnight-identity/profile/address-claim';
+
+import type { BatchHolders } from '../../../src/midnight/record-manifest.js';
+import type { PolicyOpeningOnTheWire } from '../../../src/midnight/spending-policy-record.js';
+import type { AnchorPlacement } from './anchor-call-builder.js';
 import type {
-  AnchorPlacement,
   AnchorsOnChain,
   GovernedCallOrder,
   HeadStepAsked,
@@ -37,9 +39,6 @@ import type {
   SpendingPolicyKeys,
   VouchedRunOnTheWire
 } from './governed-call-builder.js';
-import type { PolicyOpeningOnTheWire } from '../../../src/midnight/spending-policy-record.js';
-import type { BatchHolders } from '../../../src/midnight/record-manifest.js';
-import type { AddressClaimFor, UnshieldedAddressClaim } from 'midnight-identity/profile/address-claim';
 import type {
   PeriodTotalAskOnTheWire,
   RunChargeStanding,
@@ -85,9 +84,8 @@ export interface CoinOnTheWire {
 }
 export type OrderOnTheWire = Omit<PrivatePaymentOrderOnTheWire, 'payments'>;
 /**
- * Which transaction created a note, as its events say: `found`; `refused`, the
- * events are there and do not show this note as made there, and asking again
- * will not change that; or `unreadable`, and asking again may answer it.
+ * Which transaction created a note: `found`; `refused`, its events do not show this note made there and asking again will
+ * not change that; or `unreadable`, and asking again may answer it.
  */
 export type CreatingTransactionAnswer =
   | { readonly state: 'found'; readonly createdIn: string }
@@ -103,12 +101,8 @@ export interface AccountPresenceOnTheWire {
 
 export type VaultAsk =
   | { id: number; network: string; ask: 'deploy'; account: string }
-  /*
-   * **A COMPANY'S ACCOUNT, HELD BY ITS FOUNDING SIGNER'S OWN COMMITTEE KEY FROM
-   * ITS FIRST TRANSACTION**, and then the second step that finishes it, signed
-   * by that key in the founding signer's wallet. Nothing secret crosses: a
-   * seat, a label, a public key and a signature.
-   */
+  /* A company's account, held by its founding signer's committee key from its first transaction, then the second step
+     that finishes it, signed in that signer's wallet; nothing secret crosses. */
   | {
       id: number;
       network: string;
@@ -126,11 +120,8 @@ export type VaultAsk =
       signature: SigningKeyOnTheWire;
       clockOffsetMs?: number;
     }
-  /*
-   * **A VAULT HELD BY THE COMPANY'S COMMITTEE FROM ITS FIRST TRANSACTION**, and
-   * the reading of a vault's deploy, as sent, before it is adopted: held by
-   * exactly that committee, this build's circuits, nothing written.
-   */
+  /* A vault held by the company's committee from its first transaction, and the reading of its deploy before it is
+     adopted: held by exactly that committee, this build's circuits, nothing written. */
   | { id: number; network: string; ask: 'born-held-vault'; account: string; holders: Committee }
   | {
       id: number;
@@ -260,7 +251,7 @@ export type VaultAsk =
       network: string;
       ask: 'payments-fit';
       notes: readonly NoteOnTheWire[];
-      payments: ReadonlyArray<{ token: string; amount: string }>;
+      payments: readonly { token: string; amount: string }[];
     }
   | {
       id: number;
@@ -302,7 +293,7 @@ export type VaultAsk =
       payment: PrivatePaymentOnTheWire;
       note: NoteOnTheWire;
       events: readonly EventOnTheWire[];
-      further?: ReadonlyArray<{ readonly note: NoteOnTheWire; readonly events: readonly EventOnTheWire[] }>;
+      further?: readonly { readonly note: NoteOnTheWire; readonly events: readonly EventOnTheWire[] }[];
       chain: PayoutChainOnTheWire;
       /** The vault's current nonce secret, opened on this device, for this one payment. */
       secret: string;
@@ -312,20 +303,13 @@ export type VaultAsk =
       network: string;
       ask: 'merge';
       vault: string;
-      notes: ReadonlyArray<{ readonly note: NoteOnTheWire; readonly events: readonly EventOnTheWire[] }>;
+      notes: readonly { readonly note: NoteOnTheWire; readonly events: readonly EventOnTheWire[] }[];
       chain: PayoutChainOnTheWire;
       /** The vault's current nonce secret, opened on this device, for this one merge. */
       secret: string;
     }
-  /*
-   * **A VAULT'S START, OR A SECRET RUN REPLACING ITS SECRET.** The secret, when
-   * given, is the one the page opened from the company's filed record or from its
-   * own sealed copy in the run's record, handed to the worker on the same device
-   * so the run is made with the contracts' own functions over `previous`, the
-   * commitment it replaces; `earlier` are the secrets the device holds for the
-   * vault, among which the worker finds the one a replacement carries. It keeps
-   * none of them.
-   */
+  /* A vault's start, or a secret run replacing its secret over `previous`: the secret the page opened, and `earlier`, the
+     ones it holds for the vault, are handed to the worker on the same device, which keeps none. */
   | {
       id: number;
       network: string;
@@ -402,11 +386,8 @@ export type VaultAsk =
    * LEDGER** (`signedClaimRefusal`), for a page whose own code loads none.
    */
   | { id: number; network: string; ask: 'address-claim-refusal'; claim: UnshieldedAddressClaim; for: AddressClaimFor }
-  /*
-   * **A ONE-OFF PAYMENT'S RECORD, OPENED** with the company's key at its epoch (`openOneOff`), for a page whose own
-   * code loads no address decoder: opening it decodes the payee's address. The answer carries its payment leaf, built
-   * here from the record's secrets, and none of the secrets.
-   */
+  /* A one-off payment's record opened with the company's key, for a page that loads no address decoder; the answer carries
+     its payment leaf, built here from the record's secrets, and none of the secrets. */
   | { id: number; network: string; ask: 'one-off-opened'; rec: SealedCompanyRecord; key: string }
   /* The keys of every vault and currency asked, made in one message and answered in one, each pair on its own. */
   | { id: number; network: string; ask: 'spending-policy-keys'; pairs: readonly SpendingPolicyKeysAsked[] }
@@ -448,7 +429,7 @@ export type VaultAsk =
       network: string;
       ask: 'seat-openings';
       account: string;
-      openings: ReadonlyArray<{ publicKey: string; scope: string; blinding: string }>;
+      openings: readonly { publicKey: string; scope: string; blinding: string }[];
       own?: SignerMaterial;
     }
   /* Every head the account's history shows, one per block, read in the worker at the indexer the wallet names. */
@@ -546,11 +527,8 @@ export type VaultAsk =
 type Answered<A extends VaultAsk['ask'], T> = { id: number; ok: true; ask: A } & T;
 
 /**
- * A one-off payment as the worker opens it, as much of it as a page reads: the vault it is paid from, its currency and the ledger token that currency is paid in (read off the
- * currency's own row, for the way the payee is paid), its amount (a whole number in decimal), who it pays, why, and the proposal it is raised over;
- * and its payment leaf, the one leaf of the tree its payment is made from, built in the worker from the record's own secrets as the wallet builds it to pay
- * (`oneOffBuiltHere`), so a page can ask the account whether it is paid. Null when the worker holds no vault details circuits to build it with. The secrets
- * themselves never leave the worker.
+ * A one-off payment as the worker opens it, as much as a page reads, with its payment leaf built here as the wallet builds
+ * it to pay (null without the vault's details circuits); the secrets never leave the worker.
  */
 export interface OneOffOnTheWire {
   readonly vault: string;
@@ -565,13 +543,13 @@ export interface OneOffOnTheWire {
 
 /** What each seat's opening opens and the tag it anchors under, and this signer's own (`seatOpeningsIn`). */
 export interface SeatOpeningsAnswer {
-  readonly openings: ReadonlyArray<{ readonly leaf: string | null; readonly tag: string | null }>;
+  readonly openings: readonly { readonly leaf: string | null; readonly tag: string | null }[];
   readonly own?: { readonly publicKey: string; readonly leaf: string; readonly tag: string };
 }
 
 export type VaultAnswer =
   | Answered<'deploy', { vault: string; temporaryKey: SigningKeyOnTheWire; tx: string }>
-  | Answered<'account-deploy', { account: string; tx: string; insert: ReadonlyArray<{ circuit: string; key: string }> }>
+  | Answered<'account-deploy', { account: string; tx: string; insert: readonly { circuit: string; key: string }[] }>
   | Answered<'finished-creation', { tx: string }>
   | Answered<'born-held-vault', { vault: string; tx: string }>
   | Answered<'vault-as-deployed', { refusal: string | null }>
@@ -582,7 +560,7 @@ export type VaultAnswer =
   | Answered<'step-kept', { kept: NoteOnTheWire | null }>
   | Answered<'vault-rebuilt', VaultRebuilt>
   | Answered<'vault-on-chain', { read: VaultOnChainOnTheWire }>
-  | Answered<'vaults-on-chain', { reads: Array<{ vault: string; read: VaultOnChainOnTheWire }> }>
+  | Answered<'vaults-on-chain', { reads: { vault: string; read: VaultOnChainOnTheWire }[] }>
   | Answered<'chain-at-one-block', { chain: PayoutChainOnTheWire | null }>
   | Answered<'events-of', { events: EventOnTheWire[] }>
   | Answered<'created-by', { found: { transactionHash: string; events: EventOnTheWire[] } | null }>
@@ -638,37 +616,35 @@ type Without<T> = T extends unknown ? Omit<T, 'id' | 'network'> : never;
 export type VaultRequest = Without<VaultAsk>;
 
 /**
- * **A VAULT AS THE CHAIN HOLDS IT, AS THIS DEVICE READ IT.** `onChain: false`
- * when the indexer holds no state for the address. `notes` and `everCreated`
- * are commitments, 64 hex characters each; `notes` is absent when the state was
- * not laid out the way this build's vault is (`notesWhy` says why), and so are
- * `nonceCommitment` and `splitJournal`, which are never read as empty. `account`
- * is the company account it is pinned to;
- * `started` whether its first secret is set and every sealed copy written.
- * `circuits` is null when every circuit of the vault is the one this app was
- * built with, or says which is not; `accountCircuits` says the same of the
- * company account named in the ask, and is absent when no account was named.
- * Money goes in or out only when both are present and null.
+ * A vault as the chain holds it, as this device read it; a field not laid out as this build's vault is absent, never
+ * read as empty, and money moves only when `circuits` and `accountCircuits` are both present and null.
  */
 export type VaultOnChainOnTheWire =
   | { readonly onChain: false }
   | {
       readonly onChain: true;
       readonly state: string;
+      /** The commitments of the notes it holds, 64 hex each; absent where the state is not laid out as this build's vault. */
       readonly notes?: readonly string[];
       /** The secret's commitment the vault holds, and its split journal (nullifier, masked amount): read only with `notes`. */
       readonly nonceCommitment?: string;
-      readonly splitJournal?: ReadonlyArray<readonly [string, string]>;
+      readonly splitJournal?: readonly (readonly [string, string])[];
       readonly notesFromThisBuild: boolean;
+      /** Why `notes` is absent. */
       readonly notesWhy?: string;
+      /** The commitment of every note the chain ever created for it. */
       readonly everCreated: readonly string[];
+      /** The company account it is pinned to. */
       readonly account: string | null;
+      /** Whether its first secret is set and every sealed copy written. */
       readonly started: boolean;
       /** What it holds in public money, read off its state; absent, with why, when that could not be read. */
-      readonly publicBalances?: ReadonlyArray<{ readonly token: string; readonly amount: string }>;
+      readonly publicBalances?: readonly { readonly token: string; readonly amount: string }[];
       readonly publicBalancesWhy?: string;
       /** Whether the vault marked itself retired, so it takes no deposit; absent off a ledger of another shape. */
       readonly retired?: boolean;
+      /** Null when every vault circuit is this build's, else which is not. */
       readonly circuits?: { readonly why: string; readonly circuit: string | null } | null;
+      /** The same of the company account the ask named; absent when it named none. */
       readonly accountCircuits?: { readonly why: string; readonly circuit: string | null } | null;
     };

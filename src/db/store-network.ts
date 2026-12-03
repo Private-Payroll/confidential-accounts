@@ -1,28 +1,20 @@
-/**
- * WHICH NETWORK A DATABASE'S STORE HOLDS, WRITTEN ONCE AND CHECKED AT EVERY START.
- *
- * Nothing in a database's address says which network's companies it holds, so
- * the store says it itself: the first start of the service on an empty database
- * writes the network the service is built for into `store_network` (one row), and every
- * start afterwards reads it back and refuses to serve under any other network.
- * A service pointed at another network's database would otherwise show one
- * chain's companies while reading and writing another chain. A database that
- * already holds records and no stamp is never stamped: nothing says which network
- * wrote them, so it is refused.
- */
+/** Which network a database's store holds, written once and checked at every start, and the wirings that wrote it. */
+import type { Sql, TransactionSql } from 'postgres';
+import { z } from 'zod';
+
+import { type Marked, type Provenance, provenanceOf } from '../core/provenance.js';
 
 /** The database handle this needs: postgres.js's tagged template. */
 export type StampSql = (
-  strings: TemplateStringsArray, ...values: string[]
-) => PromiseLike<ReadonlyArray<Record<string, unknown>>>;
+  strings: TemplateStringsArray,
+  ...values: string[]
+) => PromiseLike<readonly Record<string, unknown>[]>;
 
-/**
- * Whether the store already holds what a network's run keeps: sessions, or a company's or a vault's sealed records.
- * These are the tables the clean start of a test network's run empties; schema_migrations, login_attempts (counters,
- * no records) and store_network itself are not.
- */
+/** Whether the store already holds what a network's run keeps: a company, a person, a sign-in, or a sealed record. */
 export async function storeHoldsRecords(sql: StampSql): Promise<boolean> {
-  const rows = await sql`SELECT (EXISTS (SELECT 1 FROM sessions) OR EXISTS (SELECT 1 FROM company_sealed_records) OR EXISTS (SELECT 1 FROM vault_sealed_records)) AS held`;
+  const rows = await sql`SELECT (EXISTS (SELECT 1 FROM companies) OR EXISTS (SELECT 1 FROM users)
+    OR EXISTS (SELECT 1 FROM sessions) OR EXISTS (SELECT 1 FROM company_sealed_records)
+    OR EXISTS (SELECT 1 FROM vault_sealed_records)) AS held`;
   return rows[0]?.held === true;
 }
 
@@ -39,10 +31,15 @@ export interface StoreSeen {
   readonly unstampedWithRecords: boolean;
 }
 
+/** What a reader finds, writing nothing: the stamp, and whether a store with none holds records. */
+export async function storeSeen(sql: StampSql): Promise<StoreSeen> {
+  const stamped = await storeStamp(sql);
+  return { stamped, unstampedWithRecords: stamped === null && (await storeHoldsRecords(sql)) };
+}
+
 /**
- * Stamps an EMPTY store that has no stamp yet with `network`, and answers what the store is stamped for afterwards.
- * A store already stamped keeps its stamp. A store with no stamp that already holds records is not stamped: nothing
- * says which network wrote them, so it is left for the refusal.
+ * Stamps an empty, unstamped store with `network` and answers what it is stamped for afterwards.
+ * A store already stamped keeps its stamp; one holding records with no stamp is left for the refusal.
  */
 export async function stampedFor(sql: StampSql, network: string): Promise<StoreSeen> {
   const before = await storeStamp(sql);
@@ -57,25 +54,49 @@ export function refuseAStoreOfAnotherNetwork(seen: StoreSeen, network: string): 
   const { stamped } = seen;
   if (stamped === network) return null;
   if (seen.unstampedWithRecords) {
-    return 'THE DATABASE HOLDS RECORDS AND DOES NOT SAY WHICH NETWORK WROTE THEM.\n\n'
-      + `  This service is built for "${network}", and the database already holds sessions or sealed records\n`
-      + '  written before it said which network its store holds. Serving it could show another network\'s\n'
-      + '  companies against this chain. Nothing was started.\n'
-      + `  What resolves it: point DATABASE_URL in .env at an empty database for ${network}, apply every\n`
-      + `  migration to it with the database setup, then start again; it is stamped for ${network} the first\n`
-      + '  time the service starts on it. The\n'
-      + '  records in this database are left as they are.';
+    return (
+      'THE DATABASE HOLDS RECORDS AND DOES NOT SAY WHICH NETWORK WROTE THEM.\n\n' +
+      `  This service is built for "${network}", and the database it was handed already holds companies, people,\n` +
+      '  sign-ins or sealed records written before it said which network its store holds. Serving it could show\n' +
+      "  another network's companies against this chain. Nothing was started.\n" +
+      `  What resolves it: hand the service an empty database for ${network} with every migration applied (RUN-WEB\n` +
+      "  hands it the network's local database; a service started on its own takes the one DATABASE_URL names),\n" +
+      `  then start again; it is stamped for ${network} the first time the service starts on it. The records in\n` +
+      '  this database are left as they are.'
+    );
   }
   if (stamped === null) {
-    return 'THE DATABASE DOES NOT SAY WHICH NETWORK ITS STORE HOLDS.\n\n'
-      + `  The service wrote "${network}" into it and could not read it back. Nothing was started.\n`
-      + '  Run the database setup, which applies every migration and says what is wrong with the\n'
-      + '  database, then start again.';
+    return (
+      'THE DATABASE DOES NOT SAY WHICH NETWORK ITS STORE HOLDS.\n\n' +
+      `  The service wrote "${network}" into it and could not read it back. Nothing was started.\n` +
+      '  Run the database setup, which applies every migration and says what is wrong with the\n' +
+      '  database, then start again.'
+    );
   }
-  return 'THE DATABASE HOLDS ANOTHER NETWORK\'S STORE.\n\n'
-    + `  It was first started on "${stamped}", and this service is built for "${network}". Serving it\n`
-    + '  would show one network\'s companies while reading and writing another network\'s chain.\n'
-    + '  Nothing was started.\n'
-    + `  What resolves it: point DATABASE_URL in .env at ${network}'s own database (a new database is\n`
-    + `  stamped for ${network} the first time the service starts on it), or run the build for ${stamped}.`;
+  return (
+    "THE DATABASE HOLDS ANOTHER NETWORK'S STORE.\n\n" +
+    `  It was first started on "${stamped}", and this service is built for "${network}". Serving it\n` +
+    "  would show one network's companies while reading and writing another network's chain.\n" +
+    '  Nothing was started.\n' +
+    `  What resolves it: hand the service ${network}'s own database (RUN-WEB hands it the network's local database;\n` +
+    '  a service started on its own takes the one DATABASE_URL names; a new database is stamped for\n' +
+    `  ${network} the first time the service starts on it), or run the build for ${stamped}.`
+  );
 }
+
+const wirings = z.array(z.object({ wirings: z.array(z.enum(['simulated', 'chain', 'unknown'])) }));
+
+/** Notes, once, the wiring a record was written by (`unknown` when it names none), in the write that keeps the record. */
+export const noteWriter = async (sql: TransactionSql, record: Marked): Promise<void> => {
+  const seen = provenanceOf(record);
+  // Read first, so a wiring already noted never makes every company's writes queue on this one row.
+  if ((await sql`SELECT 1 FROM store_written_by WHERE ${seen} = ANY(wirings)`).count > 0) return;
+  await sql`
+    INSERT INTO store_written_by (wirings) VALUES (ARRAY[${seen}]::text[])
+    ON CONFLICT (one_row) DO UPDATE SET wirings = store_written_by.wirings || EXCLUDED.wirings
+    WHERE NOT (${seen} = ANY(store_written_by.wirings))`;
+};
+
+/** The wirings that have written this store, `unknown` for a record that named none, in the order first seen. */
+export const writtenBy = async (sql: Sql): Promise<Provenance[]> =>
+  wirings.parse(await sql`SELECT wirings FROM store_written_by`)[0]?.wirings ?? [];

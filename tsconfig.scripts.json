@@ -20,5 +20,7 @@
     "allowJs": true,
     "checkJs": false
   },
-  "include": ["scripts/**/*.ts", "src/midnight/**/*.ts", "contracts/src/**/*.ts", "contracts/test/**/*.ts"]
+  "include": ["scripts/**/*.ts", "src/midnight/**/*.ts", "contracts/src/**/*.ts", "contracts/test/**/*.ts"],
+  // A test that runs the wallet's own actions is typed by the wallet's config, the only one that resolves both halves.
+  "exclude": ["contracts/test/a-run-is-raised-approved-and-paid-on-the-signers-devices.test.ts"]
 }

@@ -1,87 +1,101 @@
 /**
- * **A COMPANY'S PAYROLL RUNS ON THE PRODUCT'S SERVER: DRAWN, SEALED AND SIGNED
- * ON A SIGNER'S DEVICE, AND KEPT HERE AS THEY ARE GIVEN.**
- *
- * A run names who is paid and how much, sealed under the company's viewing
- * key, and carries a payslip for each person sealed to their own payslip key.
- * The device that draws it seals it, mints nothing for anybody, and signs it
- * with its seat's filing key. This keeps it only for a seat the company's
- * directory holds for the signed-in person under that key, held now
- * (`filerSeatOf`); whether its role may file a run is each member's device's
- * to judge. It opens none of it, and makes no payslip and no key for anybody.
+ * A company's payroll runs on the product's server: drawn, sealed and signed on a signer's device and kept here as given,
+ * for a seat the directory holds now under the signing key; this opens none of it and makes no payslip or key.
  */
 import express from 'express';
 import { z } from 'zod';
-import type { SealedRun } from '../core/types.js';
-import { runFilingRefusal, type SignedRunFiling } from '../core/run-filing.js';
-import { FILING_REFUSAL } from '../midnight/seat-directory.js';
+
 import type { WiringName } from '../core/provenance.js';
-import { CHAIN_UNREAD, filerSeatNow, type DirectoryNow } from './seat-directory-route.js';
+import { runFilingRefusal } from '../core/run-filing.js';
+import { type PostgresStore, VersionMoved } from '../db/postgres-store.js';
+import { FILING_REFUSAL } from '../midnight/seat-directory.js';
+import { isRunFiling } from './filings-checked.js';
+import { CHAIN_UNREAD, type DirectoryNow, filerSeatNow } from './seat-directory-route.js';
 
 /** What this route needs of the store. */
-export interface RunRouteStore {
-  getAccount(accountId: string): object | null;
-  getRun(id: string): SealedRun | null;
-  putRun(r: SealedRun): void;
-}
+export type RunRouteStore = Pick<PostgresStore, 'getAccount' | 'getRun' | 'putRun'>;
+
+const ALREADY_KEPT = { refused: 'already-kept', error: 'a run by this name is already kept. Nothing was kept.' };
 
 export const runRoutes = (deps: {
   readonly signedIn: express.RequestHandler;
   readonly member: express.RequestHandler;
   readonly store: RunRouteStore;
   readonly directoryOf: (accountId: string) => Promise<DirectoryNow>;
-  readonly wiring: () => WiringName | null;
+  readonly wiring: () => WiringName;
 }): express.Router => {
   const router = express.Router();
 
   /*
-   * **A RUN DRAWN ON A SIGNER'S DEVICE, KEPT.** Refused unless it is a run of
-   * this company signed whole by the signed-in person's own seat, whose role
-   * may file a run; a run this company does not hold yet; and only drawn,
-   * with nothing raised from it. This server judges no change of the
-   * company's key, so the key epoch a run names refuses nothing here.
+   * Keeps a run drawn on a device: a run of this company signed whole by the signed-in person's own seat, not held yet, and
+   * only drawn; the key epoch it names refuses nothing here.
    */
-  router.post('/api/accounts/:id/runs', deps.signedIn, deps.member, express.json({ limit: '4mb' }), async (req, res) => {
-    const b = z.object({ run: z.unknown() }).strict().safeParse(req.body ?? {});
-    const company = String(req.params.id);
-    if (!b.success) {
-      res.status(400).json({ error: 'this is not a run to keep: a run is drawn, sealed and signed on a signer\'s own device. Nothing was kept.' });
-      return;
+  router.post(
+    '/api/accounts/:id/runs',
+    deps.signedIn,
+    deps.member,
+    express.json({ limit: '4mb' }),
+    async (req, res) => {
+      const b = z
+        .object({ run: z.unknown() })
+        .strict()
+        .safeParse(req.body ?? {});
+      const company = String(req.params.id);
+      if (!b.success) {
+        res.status(400).json({
+          error:
+            "this is not a run to keep: a run is drawn, sealed and signed on a signer's own device. Nothing was kept."
+        });
+        return;
+      }
+      const run = b.data.run;
+      if (!isRunFiling(company, run)) {
+        res.status(422).json({
+          refused: 'not-a-run',
+          error: `this is not a run this company can keep: ${runFilingRefusal(company, run)}. Nothing was kept.`
+        });
+        return;
+      }
+      let now: DirectoryNow;
+      try {
+        now = await deps.directoryOf(company);
+      } catch (e) {
+        res.status(503).json({ error: CHAIN_UNREAD(e) });
+        return;
+      }
+      const seat = filerSeatNow(now, String((req as { userId?: unknown }).userId), run.filedBy.publicKey);
+      if (typeof seat === 'string') {
+        res
+          .status(403)
+          .json({ refused: seat, error: `this run is not kept: ${FILING_REFUSAL[seat]}. Nothing was kept.` });
+        return;
+      }
+      const account = await deps.store.getAccount(company);
+      if (account === null) {
+        res.status(404).json({ error: 'account not found' });
+        return;
+      }
+      if ((await deps.store.getRun(run.id)) !== null) {
+        res.status(409).json(ALREADY_KEPT);
+        return;
+      }
+      if (run.status !== 'draft' || (run.proposalIds ?? []).length > 0 || run.settledAt !== undefined) {
+        res.status(422).json({
+          refused: 'not-a-drawn-run',
+          error: 'a run is kept here as it is drawn, with nothing raised from it yet. Nothing was kept.'
+        });
+        return;
+      }
+      try {
+        await deps.store.putRun({ ...run, wiring: deps.wiring() }, 0);
+      } catch (e) {
+        if (!(e instanceof VersionMoved)) throw e;
+        res.status(409).json(ALREADY_KEPT);
+        return;
+      }
+      res.status(201).json({ run: { id: run.id } });
     }
-    const why = runFilingRefusal(company, b.data.run);
-    if (why !== null) {
-      res.status(422).json({ refused: 'not-a-run', error: `this is not a run this company can keep: ${why}. Nothing was kept.` });
-      return;
-    }
-    const run = b.data.run as SignedRunFiling;
-    let now: DirectoryNow;
-    try {
-      now = await deps.directoryOf(company);
-    } catch (e) {
-      res.status(503).json({ error: CHAIN_UNREAD(e) });
-      return;
-    }
-    const seat = filerSeatNow(now, String((req as { userId?: unknown }).userId), run.filedBy.publicKey);
-    if (typeof seat === 'string') {
-      res.status(403).json({ refused: seat, error: `this run is not kept: ${FILING_REFUSAL[seat]}. Nothing was kept.` });
-      return;
-    }
-    const account = deps.store.getAccount(company);
-    if (account === null) {
-      res.status(404).json({ error: 'account not found' });
-      return;
-    }
-    if (deps.store.getRun(run.id) !== null) {
-      res.status(409).json({ refused: 'already-kept', error: 'a run by this name is already kept. Nothing was kept.' });
-      return;
-    }
-    if (run.status !== 'draft' || (run.proposalIds ?? []).length > 0 || run.settledAt !== undefined) {
-      res.status(422).json({ refused: 'not-a-drawn-run', error: 'a run is kept here as it is drawn, with nothing raised from it yet. Nothing was kept.' });
-      return;
-    }
-    deps.store.putRun({ ...run, wiring: deps.wiring() });
-    res.status(201).json({ run: { id: run.id } });
-  });
+  );
 
   return router;
 };

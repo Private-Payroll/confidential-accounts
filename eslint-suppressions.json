@@ -285,17 +285,6 @@
       "count": 1
     }
   },
-  "apps/wallet/src/actions/a-change-to-who-is-seated-is-raised-while-a-payment-is-open.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 3
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "apps/wallet/src/actions/a-company-key-is-repaired-in-the-wallet.test.ts": {
     "@typescript-eslint/array-type": {
       "count": 2
@@ -463,29 +452,6 @@
       "count": 1
     }
   },
-  "apps/wallet/src/actions/a-person-is-admitted-and-changed-in-the-wallet.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 3
-    },
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 6
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 2
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 12
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 18
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "apps/wallet/src/actions/a-person-is-invited-in-the-wallet.test.ts": {
     "@typescript-eslint/array-type": {
       "count": 3
@@ -537,20 +503,6 @@
       "count": 14
     },
     "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/actions/a-policy-is-sealed-to-the-readers-the-wallet-reads.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "comments/no-dates-or-ids": {
       "count": 1
     },
     "simple-import-sort/imports": {
@@ -620,92 +572,12 @@
       "count": 1
     }
   },
-  "apps/wallet/src/actions/a-reader-is-given-only-the-keys-its-grant-in-force-names.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 4
-    },
-    "comments/at-most-two-lines": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/actions/a-recovery-is-raised-approved-and-carried-out-from-the-wallet.test.ts": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 5
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 32
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "apps/wallet/src/actions/a-registry-entry-is-written-once-and-marked-only-from-the-chain.test.ts": {
     "@typescript-eslint/array-type": {
       "count": 2
     },
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/actions/a-run-is-paid-in-the-wallet.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 5
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 2
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 7
-    },
-    "@typescript-eslint/no-shadow": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 30
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/actions/a-run-is-raised-in-the-wallet.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 2
-    },
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 8
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 3
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 18
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 43
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 1
     },
     "comments/at-most-two-lines": {
       "count": 1
@@ -814,96 +686,6 @@
       "count": 20
     },
     "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/actions/a-signer-invited-by-address-joins-through-each-wallet-act.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 2
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 3
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 61
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 4
-    },
-    "preserve-caught-error": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 2
-    }
-  },
-  "apps/wallet/src/actions/a-signer-is-approved-and-admitted-in-the-wallet.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 5
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 7
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 12
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 24
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "no-useless-escape": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/actions/a-signer-is-removed-in-the-wallet.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 6
-    },
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 5
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 2
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 7
-    },
-    "@typescript-eslint/no-inferrable-types": {
-      "count": 1
-    },
-    "@typescript-eslint/no-shadow": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 37
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 3
-    },
-    "comments/at-most-two-lines": {
-      "count": 3
-    },
-    "no-useless-escape": {
       "count": 1
     },
     "simple-import-sort/imports": {
@@ -1117,14 +899,6 @@
       "count": 1
     }
   },
-  "apps/wallet/src/actions/a-vault-that-cannot-be-read-stops-only-its-own-secret-change.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "apps/wallet/src/actions/a-vaults-secret-change-runs-for-real-in-the-wallet.test.ts": {
     "@typescript-eslint/array-type": {
       "count": 1
@@ -1227,54 +1001,9 @@
       "count": 1
     }
   },
-  "apps/wallet/src/actions/action-counts.test-support.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 8
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 4
-    },
-    "comments/at-most-two-lines": {
-      "count": 9
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/actions/actions-counted-on-a-company-of-their-own.test-support.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 9
-    },
-    "comments/at-most-two-lines": {
-      "count": 4
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "apps/wallet/src/actions/actions-each-count-file-runs.test-support.ts": {
     "comments/at-most-two-lines": {
       "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/actions/actions-set-up-first.test-support.ts": {
-    "@typescript-eslint/no-empty-function": {
-      "count": 2
-    },
-    "@typescript-eslint/no-shadow": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 10
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 3
-    },
-    "comments/at-most-two-lines": {
-      "count": 16
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -1291,20 +1020,6 @@
       "count": 1
     }
   },
-  "apps/wallet/src/actions/add-signer-kind.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 3
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "apps/wallet/src/actions/admit-person.ts": {
     "@typescript-eslint/no-shadow": {
       "count": 3
@@ -1314,17 +1029,6 @@
     },
     "comments/at-most-two-lines": {
       "count": 4
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/actions/admit-signer.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 2
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -1509,28 +1213,6 @@
       "count": 1
     }
   },
-  "apps/wallet/src/actions/asked-by-kind.test-support.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 4
-    },
-    "comments/at-most-two-lines": {
-      "count": 5
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/actions/change-person.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 4
-    },
-    "comments/at-most-two-lines": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "apps/wallet/src/actions/change-role.ts": {
     "@typescript-eslint/no-shadow": {
       "count": 1
@@ -1570,40 +1252,6 @@
     },
     "comments/at-most-two-lines": {
       "count": 3
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/actions/company-harness.test-support.ts": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 3
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 5
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 53
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 9
-    },
-    "comments/at-most-two-lines": {
-      "count": 14
-    },
-    "preserve-caught-error": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/actions/company-harness.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 8
-    },
-    "comments/at-most-two-lines": {
-      "count": 2
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -1902,68 +1550,9 @@
       "count": 1
     }
   },
-  "apps/wallet/src/actions/every-action-reads-once.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "apps/wallet/src/actions/every-action-the-registry-holds-is-named-by-the-inventory.test.ts": {
     "comments/at-most-two-lines": {
       "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/actions/every-first-opening-reads-once.test.ts": {
-    "comments/at-most-two-lines": {
-      "count": 3
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/actions/finish-company.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 8
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 8
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 5
-    },
-    "@typescript-eslint/no-shadow": {
-      "count": 3
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 41
-    },
-    "comments/at-most-two-lines": {
-      "count": 3
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/actions/finish-company.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 7
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 6
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -2158,17 +1747,6 @@
       "count": 1
     }
   },
-  "apps/wallet/src/actions/pay-run.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "apps/wallet/src/actions/pin-restored.ts": {
     "comments/at-most-two-lines": {
       "count": 1
@@ -2226,20 +1804,6 @@
       "count": 1
     }
   },
-  "apps/wallet/src/actions/raise-run.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 4
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 5
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "apps/wallet/src/actions/raise-waiting-signer.ts": {
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 1
@@ -2257,17 +1821,6 @@
     },
     "comments/at-most-two-lines": {
       "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/actions/records-carried.test-support.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 3
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -2293,23 +1846,6 @@
     },
     "comments/at-most-two-lines": {
       "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/actions/registry.ts": {
-    "@typescript-eslint/consistent-indexed-object-style": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 11
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 3
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -2841,23 +2377,6 @@
       "count": 1
     }
   },
-  "apps/wallet/src/chain/account-as-constructed.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 2
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "apps/wallet/src/chain/account-builder-client.test.ts": {
     "@typescript-eslint/array-type": {
       "count": 1
@@ -2900,29 +2419,6 @@
     },
     "comments/at-most-two-lines": {
       "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/chain/account-builder.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 3
-    },
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 5
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 18
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 5
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -3681,26 +3177,6 @@
       "count": 1
     }
   },
-  "apps/wallet/src/chain/vault-builder.ts": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 1
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 8
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 11
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "apps/wallet/src/chain/view-doors.ts": {
     "comments/at-most-two-lines": {
       "count": 2
@@ -3916,20 +3392,6 @@
       "count": 1
     }
   },
-  "apps/wallet/src/keyring/a-company-the-wallet-founds-is-taken-by-the-service.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 9
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "apps/wallet/src/keyring/found-company.ts": {
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 1
@@ -4110,14 +3572,6 @@
     }
   },
   "apps/wallet/src/no-network-name-in-words.test.ts": {
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/no-service-address-in-source.test.ts": {
     "comments/at-most-two-lines": {
       "count": 1
     },
@@ -5930,20 +5384,6 @@
       "count": 1
     }
   },
-  "apps/web/src/actions/finish-company-read-fails.test.tsx": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 3
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 5
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "apps/web/src/actions/finish-company.tsx": {
     "comments/at-most-two-lines": {
       "count": 1
@@ -6466,79 +5906,6 @@
       "count": 1
     }
   },
-  "apps/web/src/adapters/create-vault.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 2
-    },
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 9
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 12
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 17
-    },
-    "comments/at-most-two-lines": {
-      "count": 3
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/web/src/adapters/create-vault.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 3
-    },
-    "comments/at-most-two-lines": {
-      "count": 12
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/web/src/adapters/creation-standing.test.ts": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 3
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 5
-    }
-  },
-  "apps/web/src/adapters/creation-standing.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 4
-    },
-    "comments/at-most-two-lines": {
-      "count": 4
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/web/src/adapters/deposit.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 9
-    },
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 7
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 3
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "apps/web/src/adapters/deposit.ts": {
     "@typescript-eslint/array-type": {
       "count": 1
@@ -6567,23 +5934,6 @@
   },
   "apps/web/src/adapters/error-report.ts": {
     "comments/at-most-two-lines": {
-      "count": 1
-    }
-  },
-  "apps/web/src/adapters/filing-judge.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 2
-    },
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 4
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 11
-    },
-    "comments/at-most-two-lines": {
-      "count": 3
-    },
-    "simple-import-sort/imports": {
       "count": 1
     }
   },
@@ -7907,28 +7257,6 @@
       "count": 1
     }
   },
-  "apps/web/src/screens/a-record-entered-between-the-held-read-and-the-body-read.test.tsx": {
-    "@typescript-eslint/no-empty-function": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 3
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/web/src/screens/an-address-is-made-in-jsdom.test.tsx": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 4
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "apps/web/src/screens/appearance.tsx": {
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 2
@@ -7957,107 +7285,6 @@
   "apps/web/src/screens/apps.tsx": {
     "comments/at-most-two-lines": {
       "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/web/src/screens/company-harness-counts-every-read.test.tsx": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "react-hooks/exhaustive-deps": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/web/src/screens/company-harness.test-support.ts": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 4
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 10
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 19
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 9
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/web/src/screens/company-harness.test.tsx": {
-    "@typescript-eslint/no-shadow": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 3
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/web/src/screens/every-first-opening-reads-once.test.tsx": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/web/src/screens/every-panel-reads-once-as-runs-and-payments-grow.test.tsx": {
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/web/src/screens/every-panel-reads-once-of-a-run.test.tsx": {
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/web/src/screens/every-panel-reads-once.test.tsx": {
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/web/src/screens/every-screen-reads-once-as-runs-and-payments-grow.test.tsx": {
-    "comments/at-most-two-lines": {
-      "count": 1
-    }
-  },
-  "apps/web/src/screens/every-screen-reads-once-in-the-settings-as-runs-and-payments-grow.test.tsx": {
-    "comments/at-most-two-lines": {
-      "count": 1
-    }
-  },
-  "apps/web/src/screens/every-screen-reads-once.test.tsx": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -8135,28 +7362,6 @@
   "apps/web/src/screens/language.tsx": {
     "comments/at-most-two-lines": {
       "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/web/src/screens/panel-steps.test-support.ts": {
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/web/src/screens/panels-counted.test-support.ts": {
-    "@typescript-eslint/no-empty-function": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 3
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -8320,35 +7525,6 @@
     },
     "simple-import-sort/imports": {
       "count": 1
-    }
-  },
-  "apps/web/src/screens/screen-carried.test-support.ts": {
-    "comments/at-most-two-lines": {
-      "count": 4
-    }
-  },
-  "apps/web/src/screens/screen-count-pins.test-support.ts": {
-    "comments/at-most-two-lines": {
-      "count": 1
-    }
-  },
-  "apps/web/src/screens/screen-counts.test-support.ts": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 3
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/web/src/screens/screen-pins-writer.test-support.ts": {
-    "comments/at-most-two-lines": {
-      "count": 2
     }
   },
   "apps/web/src/screens/service.test.tsx": {
@@ -8848,66 +8024,6 @@
       "count": 1
     }
   },
-  "contracts/test/a-company-vault-from-the-page.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 2
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 6
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 35
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 48
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 3
-    },
-    "comments/at-most-two-lines": {
-      "count": 10
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    },
-    "unused-imports/no-unused-vars": {
-      "count": 1
-    }
-  },
-  "contracts/test/a-deposit-made-on-the-device.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 2
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 6
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 24
-    },
-    "comments/at-most-two-lines": {
-      "count": 4
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "contracts/test/a-leg-is-raised-again-as-itself.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 4
-    },
-    "@typescript-eslint/no-shadow": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 4
-    },
-    "comments/at-most-two-lines": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "contracts/test/a-payment-needs-a-vaults-receipt.test.ts": {
     "@typescript-eslint/consistent-type-imports": {
       "count": 1
@@ -8920,49 +8036,6 @@
     },
     "comments/at-most-two-lines": {
       "count": 9
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "contracts/test/a-payroll-the-vault-cannot-pay-is-not-raised.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 5
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "contracts/test/a-private-payment-from-the-page.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 6
-    },
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 2
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 6
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 58
-    },
-    "@typescript-eslint/no-shadow": {
-      "count": 4
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 71
-    },
-    "comments/at-most-two-lines": {
-      "count": 14
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -8991,77 +8064,6 @@
     },
     "simple-import-sort/imports": {
       "count": 1
-    }
-  },
-  "contracts/test/a-retried-payment-reads-paid.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 4
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "contracts/test/a-retry-lives-on-the-leg-it-retries.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 3
-    },
-    "comments/at-most-two-lines": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "contracts/test/a-run-carries-its-own-material.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 3
-    },
-    "comments/at-most-two-lines": {
-      "count": 14
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "contracts/test/a-run-is-raised-approved-and-paid-on-the-signers-devices.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 6
-    },
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 2
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 13
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 35
-    },
-    "@typescript-eslint/no-shadow": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 91
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 3
-    },
-    "comments/at-most-two-lines": {
-      "count": 19
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    },
-    "unused-imports/no-unused-imports": {
-      "count": 27
-    },
-    "unused-imports/no-unused-vars": {
-      "count": 3
     }
   },
   "contracts/test/a-run-raised-and-approved-from-the-page.test.ts": {
@@ -9165,35 +8167,6 @@
       "count": 1
     }
   },
-  "contracts/test/a-vaults-committee-changes-with-its-signers.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 3
-    },
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 5
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 33
-    },
-    "@typescript-eslint/no-shadow": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 52
-    },
-    "comments/at-most-two-lines": {
-      "count": 5
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    },
-    "unused-imports/no-unused-vars": {
-      "count": 1
-    }
-  },
   "contracts/test/a-vaults-secret-is-replaced-by-a-signer-who-did-not-raise-it.test.ts": {
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 17
@@ -9248,20 +8221,6 @@
     }
   },
   "contracts/test/add-frozen-facts.ts": {
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "contracts/test/an-account-born-held.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 5
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 8
-    },
     "comments/at-most-two-lines": {
       "count": 1
     },
@@ -9347,17 +8306,6 @@
       "count": 1
     }
   },
-  "contracts/test/keys-folded-into-the-roster.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "contracts/test/keys-on-disk.test.ts": {
     "comments/at-most-two-lines": {
       "count": 3
@@ -9369,20 +8317,6 @@
   "contracts/test/keys-on-disk.ts": {
     "comments/at-most-two-lines": {
       "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "contracts/test/nobody-is-paid-twice-by-a-restart.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 7
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -9532,20 +8466,6 @@
       "count": 1
     }
   },
-  "contracts/test/start-a-vault.ts": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "contracts/test/the-anchors-are-read-from-the-accounts-history.test.ts": {
     "@typescript-eslint/array-type": {
       "count": 3
@@ -9569,20 +8489,6 @@
     },
     "comments/at-most-two-lines": {
       "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "contracts/test/the-chain-as-a-wallet-reads-it.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 2
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -9632,37 +8538,12 @@
       "count": 1
     }
   },
-  "contracts/test/the-payroll-run-meets-the-chain.test.ts": {
-    "comments/at-most-two-lines": {
-      "count": 18
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "contracts/test/the-private-registry-keeps-each-entry-once.test.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 3
     },
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 4
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "contracts/test/the-record-anchor-from-the-page.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 9
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 9
     },
     "comments/at-most-two-lines": {
       "count": 1
@@ -9693,23 +8574,6 @@
       "count": 1
     },
     "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "contracts/test/the-service-layer-meets-the-chain.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 27
-    },
-    "comments/no-dates-or-ids": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    },
-    "unused-imports/no-unused-imports": {
       "count": 1
     }
   },
@@ -9897,34 +8761,6 @@
     },
     "comments/at-most-two-lines": {
       "count": 5
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "contracts/test/what-a-signer-is.test.ts": {
-    "comments/at-most-two-lines": {
-      "count": 22
-    },
-    "comments/no-dates-or-ids": {
-      "count": 3
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "contracts/test/where-a-proposal-stands-is-read-from-the-accounts-history.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 9
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 39
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 72
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -10525,31 +9361,6 @@
     },
     "comments/at-most-two-lines": {
       "count": 2
-    }
-  },
-  "packages/identity/src/profile/contract-keys.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 3
-    },
-    "comments/at-most-two-lines": {
-      "count": 13
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "packages/identity/src/profile/creation-sign.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 6
-    },
-    "comments/at-most-two-lines": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
     }
   },
   "packages/identity/src/profile/definition.test.ts": {
@@ -11665,26 +10476,6 @@
       "count": 1
     }
   },
-  "packages/web-shared/src/a-company-is-created-held-from-the-browser.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 5
-    },
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 2
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 31
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "packages/web-shared/src/a-company-waits-for-whoever-started-it.test.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 1
@@ -11753,34 +10544,6 @@
       "count": 1
     }
   },
-  "packages/web-shared/src/a-deposit-is-built-with-the-chains-parameters.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 5
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "packages/web-shared/src/a-deposit-stopped-before-it-is-sent-ends-its-journal-line.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 4
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "packages/web-shared/src/a-device-a-recovery-moved-back-keeps-the-chains-line.test.ts": {
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 1
@@ -11817,54 +10580,9 @@
       "count": 1
     }
   },
-  "packages/web-shared/src/a-first-secret-is-set-by-the-device-that-holds-it.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "packages/web-shared/src/a-key-swapped-in-the-inbox-is-not-seated.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 9
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 1
-    },
-    "@typescript-eslint/no-shadow": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 27
-    },
-    "comments/at-most-two-lines": {
-      "count": 3
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "packages/web-shared/src/a-leaver-who-filed-themselves-out-still-owes-a-new-secret.test.ts": {
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "packages/web-shared/src/a-leg-is-paid-from-what-the-device-made.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 4
     },
     "comments/at-most-two-lines": {
       "count": 1
@@ -12056,17 +10774,6 @@
       "count": 1
     }
   },
-  "packages/web-shared/src/a-raise-is-made-from-the-companys-records.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "packages/web-shared/src/a-read-files-nothing.test.ts": {
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 3
@@ -12139,23 +10846,6 @@
     },
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 12
-    },
-    "comments/at-most-two-lines": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "packages/web-shared/src/a-recovery-runs-without-the-service.test.ts": {
-    "@typescript-eslint/no-empty-function": {
-      "count": 3
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 9
     },
     "comments/at-most-two-lines": {
       "count": 2
@@ -12244,32 +10934,7 @@
       "count": 1
     }
   },
-  "packages/web-shared/src/a-run-is-read-from-the-companys-records.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 19
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "packages/web-shared/src/a-run-made-here.test-support.ts": {
-    "comments/at-most-two-lines": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "packages/web-shared/src/a-run-the-service-raised-is-made-again-the-same-here.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 3
-    },
     "comments/at-most-two-lines": {
       "count": 2
     },
@@ -12537,47 +11202,6 @@
       "count": 1
     }
   },
-  "packages/web-shared/src/accepted-address.ts": {
-    "comments/at-most-two-lines": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "packages/web-shared/src/account-anchors-read.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 3
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 9
-    },
-    "comments/at-most-two-lines": {
-      "count": 14
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "packages/web-shared/src/account-calls-answered.ts": {
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "packages/web-shared/src/account-calls-read.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 3
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 11
-    },
-    "comments/at-most-two-lines": {
-      "count": 8
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "packages/web-shared/src/account-history-here.ts": {
     "@typescript-eslint/consistent-type-imports": {
       "count": 1
@@ -12694,26 +11318,6 @@
     },
     "comments/at-most-two-lines": {
       "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "packages/web-shared/src/an-anchor-is-built-only-where-a-refusal-costs-nothing.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 2
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 1
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 14
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 14
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -12888,17 +11492,6 @@
       "count": 1
     }
   },
-  "packages/web-shared/src/check-what-this-browser-sent.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 8
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "packages/web-shared/src/circuits-served-beside.ts": {
     "comments/at-most-two-lines": {
       "count": 3
@@ -12932,20 +11525,6 @@
       "count": 1
     }
   },
-  "packages/web-shared/src/committee-here.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "packages/web-shared/src/committee-here.ts": {
     "@typescript-eslint/array-type": {
       "count": 5
@@ -12957,23 +11536,12 @@
       "count": 1
     }
   },
-  "packages/web-shared/src/committee-reads.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "packages/web-shared/src/company-change-on-device.ts": {
     "@typescript-eslint/no-shadow": {
       "count": 1
     },
     "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 4
+      "count": 3
     },
     "@typescript-eslint/no-use-before-define": {
       "count": 4
@@ -13011,31 +11579,6 @@
     },
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 41
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "packages/web-shared/src/company-judges.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 4
-    },
-    "comments/at-most-two-lines": {
-      "count": 10
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "packages/web-shared/src/company-key-here.test.ts": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 3
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 20
     },
     "comments/at-most-two-lines": {
       "count": 1
@@ -13239,20 +11782,6 @@
       "count": 1
     }
   },
-  "packages/web-shared/src/deposit-on-device.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 9
-    },
-    "comments/at-most-two-lines": {
-      "count": 10
-    },
-    "no-useless-assignment": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "packages/web-shared/src/deposit-source.test.ts": {
     "@typescript-eslint/no-empty-function": {
       "count": 2
@@ -13289,17 +11818,6 @@
     },
     "simple-import-sort/imports": {
       "count": 1
-    }
-  },
-  "packages/web-shared/src/device-vault-holdings.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 8
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 3
-    },
-    "comments/at-most-two-lines": {
-      "count": 10
     }
   },
   "packages/web-shared/src/directory-filed-here.ts": {
@@ -13368,29 +11886,6 @@
       "count": 1
     }
   },
-  "packages/web-shared/src/every-signer-reaches-every-note.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 5
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 1
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 5
-    },
-    "@typescript-eslint/no-shadow": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 32
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "packages/web-shared/src/every-worker-task-has-a-buffer.test.ts": {
     "@typescript-eslint/array-type": {
       "count": 2
@@ -13449,11 +11944,6 @@
       "count": 1
     }
   },
-  "packages/web-shared/src/governance-payload.ts": {
-    "comments/at-most-two-lines": {
-      "count": 2
-    }
-  },
   "packages/web-shared/src/governed-call-arguments.ts": {
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 1
@@ -13463,92 +11953,6 @@
     },
     "comments/at-most-two-lines": {
       "count": 5
-    }
-  },
-  "packages/web-shared/src/governed-call-builder.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 2
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 1
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 6
-    },
-    "@typescript-eslint/no-shadow": {
-      "count": 4
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 20
-    },
-    "comments/at-most-two-lines": {
-      "count": 3
-    },
-    "comments/no-dates-or-ids": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "packages/web-shared/src/governed-call-builder.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 5
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 16
-    },
-    "comments/at-most-two-lines": {
-      "count": 17
-    },
-    "simple-import-sort/exports": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "packages/web-shared/src/governed-call-on-device.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 2
-    },
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 3
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 2
-    },
-    "@typescript-eslint/no-shadow": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 32
-    },
-    "comments/at-most-two-lines": {
-      "count": 3
-    },
-    "simple-import-sort/imports": {
-      "count": 2
-    }
-  },
-  "packages/web-shared/src/governed-call-on-device.ts": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 3
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 3
-    },
-    "comments/at-most-two-lines": {
-      "count": 12
-    },
-    "simple-import-sort/imports": {
-      "count": 1
     }
   },
   "packages/web-shared/src/governed-call-refusals.ts": {
@@ -13908,17 +12312,6 @@
       "count": 3
     }
   },
-  "packages/web-shared/src/keys-by-purpose.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 3
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "packages/web-shared/src/keys-by-purpose.ts": {
     "comments/at-most-two-lines": {
       "count": 1
@@ -13953,14 +12346,6 @@
     },
     "comments/at-most-two-lines": {
       "count": 8
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "packages/web-shared/src/material-made-here.ts": {
-    "comments/at-most-two-lines": {
-      "count": 7
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -14002,26 +12387,6 @@
     },
     "comments/at-most-two-lines": {
       "count": 9
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "packages/web-shared/src/one-answer-for-the-page-and-the-service.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 3
-    },
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 2
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 22
-    },
-    "comments/at-most-two-lines": {
-      "count": 4
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -14097,23 +12462,6 @@
       "count": 1
     }
   },
-  "packages/web-shared/src/payroll-run-on-device.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 6
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 13
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "packages/web-shared/src/payslip-movement.test.ts": {
     "comments/at-most-two-lines": {
       "count": 5
@@ -14130,37 +12478,9 @@
       "count": 1
     }
   },
-  "packages/web-shared/src/payslip-worker-client.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "packages/web-shared/src/payslip-worker-client.ts": {
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 3
-    },
-    "comments/at-most-two-lines": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "packages/web-shared/src/payslip-worker-entry.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
     },
     "comments/at-most-two-lines": {
       "count": 2
@@ -14492,20 +12812,6 @@
       "count": 1
     }
   },
-  "packages/web-shared/src/raise-checks-here.ts": {
-    "@typescript-eslint/no-shadow": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 10
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "packages/web-shared/src/read-bound.test.ts": {
     "@typescript-eslint/no-empty-function": {
       "count": 3
@@ -14568,37 +12874,6 @@
       "count": 1
     }
   },
-  "packages/web-shared/src/recorded-payments.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 3
-    },
-    "comments/at-most-two-lines": {
-      "count": 2
-    }
-  },
-  "packages/web-shared/src/records-anchored-here.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 22
-    },
-    "simple-import-sort/exports": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "packages/web-shared/src/records-as-anchored.ts": {
     "comments/at-most-two-lines": {
       "count": 3
@@ -14621,20 +12896,6 @@
       "count": 1
     }
   },
-  "packages/web-shared/src/records-read-one-way.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 25
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 7
-    },
-    "comments/at-most-two-lines": {
-      "count": 11
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "packages/web-shared/src/records-recovered-here.ts": {
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 1
@@ -14646,26 +12907,6 @@
       "count": 17
     },
     "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "packages/web-shared/src/records-source.ts": {
-    "@typescript-eslint/consistent-indexed-object-style": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 11
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 5
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    },
-    "unused-imports/no-unused-vars": {
       "count": 1
     }
   },
@@ -14776,43 +13017,12 @@
       "count": 1
     }
   },
-  "packages/web-shared/src/roster-filed-here.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 3
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 3
-    },
-    "comments/at-most-two-lines": {
-      "count": 8
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "packages/web-shared/src/roster-filer-here.ts": {
     "@typescript-eslint/consistent-type-imports": {
       "count": 1
     },
     "comments/at-most-two-lines": {
       "count": 4
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "packages/web-shared/src/roster-here.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 6
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 11
-    },
-    "comments/at-most-two-lines": {
-      "count": 21
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -14845,48 +13055,6 @@
       "count": 1
     }
   },
-  "packages/web-shared/src/round-opened-here.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 13
-    },
-    "comments/at-most-two-lines": {
-      "count": 18
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "packages/web-shared/src/run-charge-builder.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 11
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 10
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "packages/web-shared/src/run-charged-here.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 4
-    },
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 3
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 27
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "packages/web-shared/src/run-charged-here.ts": {
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 7
@@ -14898,65 +13066,12 @@
       "count": 1
     }
   },
-  "packages/web-shared/src/run-drawn-here.ts": {
-    "@typescript-eslint/no-shadow": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 3
-    },
-    "comments/at-most-two-lines": {
-      "count": 7
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "packages/web-shared/src/run-raised-here.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 3
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 5
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 12
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "packages/web-shared/src/run-rebuilt-here.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 9
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 28
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "packages/web-shared/src/saved-keys-count-their-writes.test.ts": {
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 7
     },
     "comments/at-most-two-lines": {
       "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "packages/web-shared/src/seat-invited-on-device.ts": {
-    "comments/at-most-two-lines": {
-      "count": 6
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -15085,20 +13200,6 @@
   "packages/web-shared/src/signed-record-here.ts": {
     "comments/at-most-two-lines": {
       "count": 3
-    }
-  },
-  "packages/web-shared/src/signer-by-link.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 5
-    },
-    "comments/at-most-two-lines": {
-      "count": 8
-    },
-    "simple-import-sort/imports": {
-      "count": 1
     }
   },
   "packages/web-shared/src/signer-in-the-wallet.ts": {
@@ -15240,14 +13341,6 @@
       "count": 1
     }
   },
-  "packages/web-shared/src/super-admin-ledger.ts": {
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "packages/web-shared/src/super-admins-answered.ts": {
     "comments/at-most-two-lines": {
       "count": 1
@@ -15302,32 +13395,6 @@
     },
     "comments/at-most-two-lines": {
       "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "packages/web-shared/src/the-device-proves-what-it-opened.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 11
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 2
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    },
-    "@typescript-eslint/no-shadow": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 21
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "comments/no-dates-or-ids": {
-      "count": 1
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -15436,20 +13503,6 @@
       "count": 1
     }
   },
-  "packages/web-shared/src/transaction-read-here.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 2
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 3
-    }
-  },
   "packages/web-shared/src/tree-kept-here.ts": {
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 27
@@ -15475,40 +13528,9 @@
       "count": 1
     }
   },
-  "packages/web-shared/src/vault-as-deployed.ts": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "packages/web-shared/src/vault-ask-failed.ts": {
     "comments/at-most-two-lines": {
       "count": 2
-    }
-  },
-  "packages/web-shared/src/vault-builder.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 4
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 5
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 7
-    },
-    "comments/at-most-two-lines": {
-      "count": 18
-    },
-    "simple-import-sort/imports": {
-      "count": 1
     }
   },
   "packages/web-shared/src/vault-call-on-chain-answered.ts": {
@@ -15644,23 +13666,6 @@
     },
     "comments/at-most-two-lines": {
       "count": 15
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "packages/web-shared/src/vault-notes-rebuilt-here.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 2
-    },
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 3
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 18
-    },
-    "comments/at-most-two-lines": {
-      "count": 4
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -15968,20 +13973,6 @@
       "count": 1
     }
   },
-  "packages/web-shared/src/vault-retire-built.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "packages/web-shared/src/vault-retire-built.ts": {
     "comments/at-most-two-lines": {
       "count": 1
@@ -16234,91 +14225,12 @@
       "count": 1
     }
   },
-  "packages/web-shared/src/vault-worker-client.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 6
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 2
-    },
-    "@typescript-eslint/no-shadow": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 5
-    },
-    "comments/at-most-two-lines": {
-      "count": 37
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "packages/web-shared/src/vault-worker-deps.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 2
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 23
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 21
-    },
-    "comments/at-most-two-lines": {
-      "count": 5
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "packages/web-shared/src/vault-worker-entry.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 3
-    },
-    "comments/at-most-two-lines": {
-      "count": 6
-    },
-    "simple-import-sort/exports": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "packages/web-shared/src/vault-worker-routing.test.ts": {
     "comments/at-most-two-lines": {
       "count": 1
     },
     "simple-import-sort/imports": {
       "count": 1
-    }
-  },
-  "packages/web-shared/src/vault-worker-start.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 5
-    },
-    "comments/at-most-two-lines": {
-      "count": 3
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "packages/web-shared/src/vault-worker-wire.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 9
-    },
-    "comments/at-most-two-lines": {
-      "count": 8
-    },
-    "simple-import-sort/imports": {
-      "count": 2
     }
   },
   "packages/web-shared/src/vaults-read-in-the-view.ts": {
@@ -16756,53 +14668,6 @@
       "count": 1
     }
   },
-  "scripts/create-company-rules.test.ts": {
-    "comments/at-most-two-lines": {
-      "count": 12
-    },
-    "comments/no-dates-or-ids": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "scripts/create-company-rules.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 7
-    },
-    "comments/no-dates-or-ids": {
-      "count": 1
-    }
-  },
-  "scripts/create-company.test.ts": {
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "scripts/create-company.ts": {
-    "@typescript-eslint/no-empty-function": {
-      "count": 7
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 10
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "scripts/deploy-registry-rules.test.ts": {
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 5
@@ -17170,26 +15035,6 @@
       "count": 1
     }
   },
-  "scripts/read-the-chain.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 8
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 3
-    },
-    "comments/at-most-two-lines": {
-      "count": 18
-    },
-    "no-useless-assignment": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "scripts/reconcile-vault-pool-rules.test.ts": {
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 4
@@ -17254,14 +15099,6 @@
       "count": 1
     }
   },
-  "scripts/serve-product.ts": {
-    "comments/at-most-two-lines": {
-      "count": 3
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "scripts/serve-rules.test.ts": {
     "comments/at-most-two-lines": {
       "count": 9
@@ -17284,46 +15121,9 @@
       "count": 1
     }
   },
-  "scripts/serve-with-wallets-rules.test.ts": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 5
-    },
-    "no-regex-spaces": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "scripts/serve-with-wallets-rules.ts": {
     "comments/at-most-two-lines": {
       "count": 12
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "scripts/serve-with-wallets.ts": {
-    "@typescript-eslint/no-empty-function": {
-      "count": 8
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    },
-    "@typescript-eslint/no-shadow": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 6
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -17467,34 +15267,6 @@
       "count": 1
     }
   },
-  "src/core/a-companys-state-is-its-founding-seats-record.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 4
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/core/a-new-run-does-not-pay-twice.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 4
-    },
-    "comments/at-most-two-lines": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "src/core/a-one-off-proposal-is-sealed-at-one-size.test.ts": {
     "simple-import-sort/imports": {
       "count": 1
@@ -17508,90 +15280,6 @@
       "count": 1
     },
     "comments/no-dates-or-ids": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/core/a-payroll-is-not-drawn-up-twice.test.ts": {
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/core/a-payroll-run-is-always-private.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 8
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 9
-    },
-    "comments/at-most-two-lines": {
-      "count": 30
-    },
-    "comments/no-dates-or-ids": {
-      "count": 6
-    },
-    "simple-import-sort/imports": {
-      "count": 2
-    }
-  },
-  "src/core/a-payslip-says-whether-it-was-paid.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 3
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    },
-    "@typescript-eslint/no-shadow": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 5
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 14
-    },
-    "simple-import-sort/imports": {
-      "count": 2
-    }
-  },
-  "src/core/a-private-address-is-never-admitted-for-public-money.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 2
-    }
-  },
-  "src/core/a-private-run-raised-from-a-device.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/core/a-proposal-sent-from-a-device.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 3
-    },
-    "comments/at-most-two-lines": {
       "count": 1
     },
     "simple-import-sort/imports": {
@@ -17620,31 +15308,6 @@
       "count": 1
     }
   },
-  "src/core/a-run-is-not-a-governance-round.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 4
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/core/a-run-pays-a-public-payee-publicly.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 5
-    },
-    "comments/at-most-two-lines": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "src/core/a-runs-proposals-are-listed-once.test.ts": {
     "@typescript-eslint/array-type": {
       "count": 1
@@ -17667,67 +15330,9 @@
       "count": 1
     }
   },
-  "src/core/a-seat-is-recorded-once-the-chain-holds-it.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/core/a-session-that-is-in-use-does-not-run-out.test.ts": {
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "comments/no-dates-or-ids": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/core/a-signers-keys-are-the-rosters.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/core/a-test-asset-never-reaches-a-real-network.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 22
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "src/core/a-test-colour-is-refused-on-every-other-build.test.ts": {
     "comments/at-most-two-lines": {
       "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/core/a-token-s-limit-covers-both-forms.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -17738,37 +15343,6 @@
       "count": 40
     },
     "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/core/a-vault-must-hold-what-a-round-pays.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 3
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 3
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/core/a-vault-s-own-threshold.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 25
-    },
-    "comments/no-dates-or-ids": {
       "count": 1
     },
     "simple-import-sort/imports": {
@@ -17795,32 +15369,6 @@
     },
     "simple-import-sort/imports": {
       "count": 1
-    }
-  },
-  "src/core/account.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 3
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 4
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 6
-    },
-    "comments/at-most-two-lines": {
-      "count": 174
-    },
-    "comments/no-dates-or-ids": {
-      "count": 1
-    },
-    "simple-import-sort/exports": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 2
-    },
-    "unused-imports/no-unused-vars": {
-      "count": 2
     }
   },
   "src/core/add-signer-filing.ts": {
@@ -17850,37 +15398,6 @@
       "count": 4
     }
   },
-  "src/core/an-asset-is-named-once.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 4
-    },
-    "@typescript-eslint/no-shadow": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 15
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/core/an-employee-sees-they-were-paid.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 5
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 7
-    },
-    "comments/at-most-two-lines": {
-      "count": 4
-    },
-    "simple-import-sort/imports": {
-      "count": 2
-    }
-  },
   "src/core/an-invitation-sets-the-threshold-when-its-seat-is-taken.test.ts": {
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 1
@@ -17900,23 +15417,6 @@
   "src/core/answer-opened.ts": {
     "comments/at-most-two-lines": {
       "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/core/assets.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 38
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -17960,31 +15460,6 @@
       "count": 1
     }
   },
-  "src/core/company-address-source.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 9
-    },
-    "comments/no-dates-or-ids": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/core/company-address.ts": {
-    "comments/at-most-two-lines": {
-      "count": 9
-    },
-    "comments/no-dates-or-ids": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "src/core/company-founding.ts": {
     "comments/at-most-two-lines": {
       "count": 2
@@ -18012,36 +15487,8 @@
       "count": 1
     }
   },
-  "src/core/company-policy.ts": {
-    "comments/at-most-two-lines": {
-      "count": 6
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "src/core/contract-address.ts": {
     "comments/at-most-two-lines": {
-      "count": 1
-    }
-  },
-  "src/core/core.test.ts": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 2
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 29
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 26
-    },
-    "comments/at-most-two-lines": {
-      "count": 93
-    },
-    "comments/no-dates-or-ids": {
-      "count": 5
-    },
-    "simple-import-sort/imports": {
       "count": 1
     }
   },
@@ -18059,20 +15506,6 @@
       "count": 18
     },
     "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/core/crypto.test.ts": {
-    "comments/at-most-two-lines": {
-      "count": 33
-    },
-    "comments/no-dates-or-ids": {
-      "count": 4
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    },
-    "unused-imports/no-unused-vars": {
       "count": 1
     }
   },
@@ -18109,50 +15542,11 @@
       "count": 7
     }
   },
-  "src/core/founder-payslip.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 3
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 7
-    },
-    "comments/at-most-two-lines": {
-      "count": 12
-    },
-    "comments/no-dates-or-ids": {
-      "count": 6
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/core/founding-parts.ts": {
-    "comments/at-most-two-lines": {
-      "count": 15
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "src/core/founding-state.ts": {
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 1
     },
     "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/core/identity.ts": {
-    "comments/at-most-two-lines": {
-      "count": 15
-    },
-    "comments/no-dates-or-ids": {
-      "count": 1
-    },
-    "no-useless-assignment": {
       "count": 1
     },
     "simple-import-sort/imports": {
@@ -18185,17 +15579,6 @@
     },
     "simple-import-sort/exports": {
       "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/core/invite-handover.ts": {
-    "comments/at-most-two-lines": {
-      "count": 8
-    },
-    "comments/no-dates-or-ids": {
-      "count": 3
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -18316,37 +15699,6 @@
       "count": 2
     }
   },
-  "src/core/ledger.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 4
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 3
-    },
-    "comments/at-most-two-lines": {
-      "count": 123
-    },
-    "comments/no-dates-or-ids": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/core/movement.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 16
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "src/core/networks.test.ts": {
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 1
@@ -18372,48 +15724,12 @@
       "count": 1
     }
   },
-  "src/core/nobody-is-paid-twice-by-a-retyped-month.test.ts": {
-    "comments/at-most-two-lines": {
-      "count": 12
-    },
-    "comments/no-dates-or-ids": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "src/core/nothing-else-reads-the-network.test.ts": {
     "@typescript-eslint/array-type": {
       "count": 1
     },
     "comments/at-most-two-lines": {
       "count": 22
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/core/one-pending-employee-does-not-refuse-the-run.test.ts": {
-    "comments/at-most-two-lines": {
-      "count": 14
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/core/one-writer-for-a-proposal.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/await-thenable": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -18436,54 +15752,6 @@
     },
     "comments/at-most-two-lines": {
       "count": 3
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/core/payroll.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 4
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 174
-    },
-    "comments/no-dates-or-ids": {
-      "count": 12
-    },
-    "simple-import-sort/exports": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 5
-    }
-  },
-  "src/core/payslip-key-derive.ts": {
-    "comments/at-most-two-lines": {
-      "count": 5
-    },
-    "comments/no-dates-or-ids": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/core/payslip-key.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 6
-    },
-    "comments/at-most-two-lines": {
-      "count": 33
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -18521,26 +15789,6 @@
       "count": 1
     }
   },
-  "src/core/person-record.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 3
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 3
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 5
-    },
-    "comments/at-most-two-lines": {
-      "count": 11
-    },
-    "simple-import-sort/exports": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 2
-    }
-  },
   "src/core/principal.test.ts": {
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 1
@@ -18552,89 +15800,11 @@
       "count": 1
     }
   },
-  "src/core/principal.ts": {
-    "comments/at-most-two-lines": {
-      "count": 15
-    },
-    "comments/no-dates-or-ids": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/core/proposal-filing.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 22
-    },
-    "no-useless-assignment": {
-      "count": 1
-    },
-    "simple-import-sort/exports": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "src/core/proposal-standing.ts": {
     "comments/at-most-two-lines": {
       "count": 4
     },
     "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/core/provenance.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 3
-    },
-    "comments/at-most-two-lines": {
-      "count": 9
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/core/provenance.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 9
-    }
-  },
-  "src/core/rate-limit.test.ts": {
-    "@typescript-eslint/no-empty-function": {
-      "count": 1
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 12
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/core/rate-limit.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    },
-    "@typescript-eslint/prefer-function-type": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 11
-    },
-    "comments/no-dates-or-ids": {
       "count": 1
     }
   },
@@ -18652,20 +15822,6 @@
     },
     "comments/at-most-two-lines": {
       "count": 9
-    }
-  },
-  "src/core/removing-a-signer.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 6
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 5
-    },
-    "comments/at-most-two-lines": {
-      "count": 17
-    },
-    "simple-import-sort/imports": {
-      "count": 1
     }
   },
   "src/core/retry-cover.ts": {
@@ -18698,28 +15854,6 @@
       "count": 1
     }
   },
-  "src/core/roster-record.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 13
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/core/run-drawing.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 5
-    },
-    "comments/at-most-two-lines": {
-      "count": 38
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "src/core/run-filing.ts": {
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 2
@@ -18735,23 +15869,6 @@
     }
   },
   "src/core/run-legs.ts": {
-    "@typescript-eslint/no-use-before-define": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 16
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/core/run-raising.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 5
-    },
     "@typescript-eslint/no-use-before-define": {
       "count": 2
     },
@@ -18811,17 +15928,6 @@
       "count": 1
     }
   },
-  "src/core/seat-invite-proof.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "src/core/seat-opening.ts": {
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 1
@@ -18852,142 +15958,6 @@
       "count": 1
     }
   },
-  "src/core/sessions.test.ts": {
-    "@typescript-eslint/no-empty-function": {
-      "count": 2
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 3
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 4
-    },
-    "comments/at-most-two-lines": {
-      "count": 10
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/core/sessions.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 4
-    },
-    "@typescript-eslint/prefer-function-type": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 8
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/core/signer-leaf.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 3
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 3
-    },
-    "comments/at-most-two-lines": {
-      "count": 30
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/core/signer-leaf.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 10
-    },
-    "comments/no-dates-or-ids": {
-      "count": 1
-    }
-  },
-  "src/core/store-file.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 6
-    },
-    "comments/at-most-two-lines": {
-      "count": 4
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/core/store-file.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 7
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/core/store.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 9
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 43
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/core/the-account-threshold-is-held-once.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/core/the-guards-cannot-strand-an-account.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 4
-    },
-    "comments/at-most-two-lines": {
-      "count": 7
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/core/the-roster-is-one-signed-record.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/core/the-threshold-is-the-chain-s.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 5
-    },
-    "comments/at-most-two-lines": {
-      "count": 23
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "src/core/two-tabs-cannot-work-one-job.test.ts": {
     "@typescript-eslint/array-type": {
       "count": 1
@@ -19011,23 +15981,6 @@
       "count": 1
     }
   },
-  "src/core/types.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 2
-    },
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 110
-    },
-    "comments/no-dates-or-ids": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 2
-    }
-  },
   "src/core/vault-approvers.ts": {
     "@typescript-eslint/array-type": {
       "count": 4
@@ -19037,31 +15990,6 @@
     },
     "comments/at-most-two-lines": {
       "count": 11
-    }
-  },
-  "src/core/vault-holdings.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 3
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 7
-    }
-  },
-  "src/core/vault-keys.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 11
-    },
-    "no-useless-assignment": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
     }
   },
   "src/core/vendor-record.ts": {
@@ -19075,62 +16003,11 @@
       "count": 1
     }
   },
-  "src/core/wallet-identity.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 3
-    },
-    "comments/at-most-two-lines": {
-      "count": 17
-    },
-    "comments/no-dates-or-ids": {
-      "count": 4
-    },
-    "simple-import-sort/exports": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    },
-    "unused-imports/no-unused-imports": {
-      "count": 1
-    }
-  },
   "src/core/wallet-sign-in-ask.ts": {
     "comments/at-most-two-lines": {
       "count": 2
     },
     "comments/no-dates-or-ids": {
-      "count": 1
-    }
-  },
-  "src/core/wallet-sign-in.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 5
-    },
-    "comments/at-most-two-lines": {
-      "count": 18
-    },
-    "comments/disable-needs-reason": {
-      "count": 1
-    },
-    "comments/no-dates-or-ids": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/core/wallet-unlock.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 21
-    },
-    "comments/at-most-two-lines": {
-      "count": 17
-    },
-    "simple-import-sort/imports": {
       "count": 1
     }
   },
@@ -19153,181 +16030,9 @@
       "count": 1
     }
   },
-  "src/core/what-a-run-and-a-proposal-leave-in-the-store.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 4
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/core/which-seat-is-yours.test.ts": {
-    "comments/at-most-two-lines": {
-      "count": 8
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/core/who-was-paid-for-which-month.test.ts": {
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "src/db/company-record-kinds.test.ts": {
     "comments/at-most-two-lines": {
       "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/db/connect.test.ts": {
-    "comments/at-most-two-lines": {
-      "count": 4
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/db/connect.ts": {
-    "comments/at-most-two-lines": {
-      "count": 3
-    }
-  },
-  "src/db/migrate.test.ts": {
-    "@typescript-eslint/no-empty-function": {
-      "count": 2
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 10
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 7
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/db/migrate.ts": {
-    "@typescript-eslint/no-empty-function": {
-      "count": 1
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 8
-    },
-    "comments/at-most-two-lines": {
-      "count": 3
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/db/migrations-pending.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 6
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/db/store-network.test.ts": {
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/db/store-network.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 3
-    }
-  },
-  "src/db/vault-records.test.ts": {
-    "@typescript-eslint/no-empty-function": {
-      "count": 3
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 16
-    },
-    "@typescript-eslint/no-shadow": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 4
-    },
-    "comments/at-most-two-lines": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/db/vault-records.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 3
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 14
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 1
-    },
-    "@typescript-eslint/prefer-function-type": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 10
-    },
-    "no-useless-assignment": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/fee-payer/client.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 7
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 3
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/fee-payer/client.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 4
-    },
-    "comments/at-most-two-lines": {
-      "count": 5
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -19450,37 +16155,6 @@
       "count": 1
     }
   },
-  "src/midnight/a-private-deposit-journals-its-coin-and-the-circuits-take-the-run.test.ts": {
-    "@typescript-eslint/no-empty-function": {
-      "count": 4
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 6
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 15
-    },
-    "comments/at-most-two-lines": {
-      "count": 5
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/midnight/a-public-deposit-is-read-as-it-is-now.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 4
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 9
-    },
-    "comments/at-most-two-lines": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "src/midnight/a-transaction-is-built-for-the-recorded-network.test.ts": {
     "@typescript-eslint/no-empty-function": {
       "count": 1
@@ -19563,14 +16237,6 @@
     },
     "comments/at-most-two-lines": {
       "count": 20
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/midnight/account-steps.ts": {
-    "comments/at-most-two-lines": {
-      "count": 19
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -19666,17 +16332,6 @@
       "count": 1
     },
     "comments/at-most-two-lines": {
-      "count": 1
-    }
-  },
-  "src/midnight/commitments.ts": {
-    "comments/at-most-two-lines": {
-      "count": 15
-    },
-    "comments/no-dates-or-ids": {
-      "count": 9
-    },
-    "simple-import-sort/imports": {
       "count": 1
     }
   },
@@ -19958,23 +16613,6 @@
     },
     "comments/at-most-two-lines": {
       "count": 6
-    }
-  },
-  "src/midnight/fee-seat.test.ts": {
-    "@typescript-eslint/no-empty-function": {
-      "count": 2
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 3
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 4
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
     }
   },
   "src/midnight/fee-seat.ts": {
@@ -20268,17 +16906,6 @@
       "count": 1
     }
   },
-  "src/midnight/one-reader-for-a-public-balance.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 6
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "src/midnight/one-run-pays-one-token-in-one-form.test.ts": {
     "@typescript-eslint/array-type": {
       "count": 1
@@ -20338,37 +16965,6 @@
   "src/midnight/pay-key-round.ts": {
     "comments/at-most-two-lines": {
       "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/midnight/payee-address.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 3
-    },
-    "comments/at-most-two-lines": {
-      "count": 8
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/midnight/payee-address.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 8
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 22
-    },
-    "comments/no-dates-or-ids": {
-      "count": 9
-    },
-    "preserve-caught-error": {
-      "count": 5
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -20610,17 +17206,6 @@
       "count": 1
     }
   },
-  "src/midnight/record-tree-kept.ts": {
-    "@typescript-eslint/no-use-before-define": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 8
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "src/midnight/record-tree-leaves.ts": {
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 2
@@ -20652,14 +17237,6 @@
       "count": 2
     },
     "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/midnight/record-tree.ts": {
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/exports": {
       "count": 1
     }
   },
@@ -20741,17 +17318,6 @@
       "count": 1
     }
   },
-  "src/midnight/run-material.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 15
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "src/midnight/run-skips.ts": {
     "comments/at-most-two-lines": {
       "count": 5
@@ -20777,17 +17343,6 @@
     }
   },
   "src/midnight/sealed-record-wire.test.ts": {
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/midnight/sealed-record-wire.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 14
-    },
-    "comments/at-most-two-lines": {
-      "count": 11
-    },
     "simple-import-sort/imports": {
       "count": 1
     }
@@ -20902,17 +17457,6 @@
     },
     "comments/at-most-two-lines": {
       "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/midnight/secret-readers.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 19
-    },
-    "comments/at-most-two-lines": {
-      "count": 3
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -21102,26 +17646,6 @@
       "count": 1
     }
   },
-  "src/midnight/the-key-reaches-the-circuit.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 2
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 4
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 13
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 4
-    },
-    "comments/at-most-two-lines": {
-      "count": 23
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "src/midnight/the-ledger-builds-submits-and-checks-every-call.test.ts": {
     "@typescript-eslint/array-type": {
       "count": 1
@@ -21159,31 +17683,6 @@
       "count": 1
     },
     "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/midnight/the-secret-comes-from-the-keyring.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 2
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 5
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 12
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 3
-    },
-    "comments/at-most-two-lines": {
-      "count": 14
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/midnight/the-service-modules-load-without-the-ledger.test.ts": {
-    "comments/at-most-two-lines": {
       "count": 1
     }
   },
@@ -21383,37 +17882,6 @@
       "count": 3
     }
   },
-  "src/midnight/vault-holdings.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 8
-    },
-    "comments/at-most-two-lines": {
-      "count": 4
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/midnight/vault-holdings.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "src/midnight/vault-info-record.test.ts": {
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 1
@@ -21434,40 +17902,6 @@
     },
     "no-control-regex": {
       "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/midnight/vault-journal.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 22
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/midnight/vault-journal.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 2
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 11
-    },
-    "comments/at-most-two-lines": {
-      "count": 17
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -21557,23 +17991,6 @@
       "count": 1
     }
   },
-  "src/midnight/vault-notes.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 2
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 28
-    },
-    "comments/no-dates-or-ids": {
-      "count": 5
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "src/midnight/vault-payment.ts": {
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 1
@@ -21594,31 +18011,6 @@
     },
     "comments/no-dates-or-ids": {
       "count": 4
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/midnight/vault-pool.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 6
-    },
-    "comments/at-most-two-lines": {
-      "count": 32
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/midnight/vault-record.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 3
-    },
-    "comments/at-most-two-lines": {
-      "count": 35
-    },
-    "no-useless-assignment": {
-      "count": 1
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -21726,17 +18118,6 @@
       "count": 1
     }
   },
-  "src/midnight/wasm-proving.ts": {
-    "comments/at-most-two-lines": {
-      "count": 8
-    },
-    "preserve-caught-error": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "src/midnight/what-a-balance-books.test.ts": {
     "@typescript-eslint/no-empty-function": {
       "count": 2
@@ -21779,909 +18160,6 @@
       "count": 7
     }
   },
-  "src/server/a-company-is-made-on-its-founding-signers-device.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 2
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 5
-    },
-    "@typescript-eslint/no-shadow": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 7
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-company-of-two-seats.test-support.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 2
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 13
-    },
-    "comments/at-most-two-lines": {
-      "count": 9
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-company-seats-its-signers-from-a-device.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 4
-    },
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 8
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 2
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 8
-    },
-    "@typescript-eslint/no-shadow": {
-      "count": 6
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 32
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 3
-    },
-    "comments/at-most-two-lines": {
-      "count": 7
-    },
-    "simple-import-sort/imports": {
-      "count": 2
-    }
-  },
-  "src/server/a-company-whose-roster-was-filed-again-before-its-first-anchor-is-anchored-with-its-first-roster.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-company-whose-signers-change-on-the-chain.test-support.ts": {
-    "@typescript-eslint/no-empty-function": {
-      "count": 1
-    },
-    "@typescript-eslint/no-shadow": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 42
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 4
-    },
-    "comments/at-most-two-lines": {
-      "count": 16
-    },
-    "simple-import-sort/exports": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-company-with-many-records-waiting-makes-its-first-anchor-with-its-founding-records.test.ts": {
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-database-with-every-migration-applied.test-support.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 3
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-device-raise-names-its-page-and-what-it-checked.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 2
-    },
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 5
-    },
-    "comments/at-most-two-lines": {
-      "count": 3
-    },
-    "simple-import-sort/imports": {
-      "count": 2
-    }
-  },
-  "src/server/a-directory-change-is-anchored-and-kept-by-the-device-that-files-it.test.ts": {
-    "@typescript-eslint/no-empty-function": {
-      "count": 3
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 7
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-directory-change-is-counted-against-who-held-the-account-when-it-was-anchored.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 7
-    },
-    "comments/at-most-two-lines": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-directory-version-never-entered-is-filed-again.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 5
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-keys-write-names-the-version-it-replaces.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 3
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-leg-is-raised-on-the-device.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 7
-    },
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 4
-    },
-    "@typescript-eslint/no-non-null-asserted-optional-chain": {
-      "count": 1
-    },
-    "@typescript-eslint/no-shadow": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 54
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 15
-    },
-    "comments/at-most-two-lines": {
-      "count": 8
-    },
-    "comments/no-dates-or-ids": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 2
-    }
-  },
-  "src/server/a-list-read-answers-each-company-record-as-its-own-read.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 5
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-list-read-answers-each-persons-handover-as-its-own-read.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 4
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-list-read-answers-each-vault-record-as-its-own-read.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 7
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-one-off-payment-is-filed-and-read-by-another-signer.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-one-off-payment-is-raised-and-checked-on-another-signers-device.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 7
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-one-off-sealed-before-the-company-key-changes-opens-for-a-signer-seated-after.test.ts": {
-    "@typescript-eslint/no-empty-function": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 4
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-one-off-to-a-vendor-is-paid-only-at-their-entry.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 4
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-person-added-by-address-is-admitted-by-their-claim.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 9
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 2
-    }
-  },
-  "src/server/a-person-invited-is-seated-on-the-chain-filed-and-anchored-and-believed-by-every-device.test.ts": {
-    "@typescript-eslint/no-empty-function": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 3
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-person-is-admitted-on-the-device.test.ts": {
-    "@typescript-eslint/no-shadow": {
-      "count": 12
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 9
-    },
-    "comments/at-most-two-lines": {
-      "count": 5
-    },
-    "simple-import-sort/imports": {
-      "count": 2
-    }
-  },
-  "src/server/a-person-is-changed-and-paid-within-their-dates.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 8
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 2
-    }
-  },
-  "src/server/a-person-is-one-signed-record.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 14
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-person-waiting-is-seated-across-a-change-of-the-companys-key.test.ts": {
-    "@typescript-eslint/no-empty-function": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 5
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-proposal-closed-on-the-chain-without-the-service-is-closed-in-its-records.test.ts": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-proposal-is-relayed-for-a-seat-that-may-act.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 13
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "comments/no-dates-or-ids": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-proposal-relayed-on-a-stand-in-chain.test-support.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 6
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-proven-transaction-is-sent.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-raise-is-sent-and-its-standing-read-for-a-seat.test.ts": {
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-read-grant-taken-away-stays-taken-away-after-a-signer-of-it-is-removed.test.ts": {
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-read-grant-taken-away-while-its-signers-removal-is-carried-stays-taken-away.test.ts": {
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-read-grant.test-support.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-read-is-proven-for-what-it-asks.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 8
-    },
-    "@typescript-eslint/no-shadow": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 19
-    },
-    "comments/at-most-two-lines": {
-      "count": 3
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-reader-granted-by-the-signers-reads-what-its-role-names-and-nothing-after-it-is-taken-away.test.ts": {
-    "@typescript-eslint/no-shadow": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "comments/no-dates-or-ids": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-reader-is-answered-by-one-rule.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 4
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-reader-reads-only-the-manifest-entries-of-its-kinds.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 3
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-record-is-believed-only-as-the-anchor-holds-it.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 3
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 22
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 2
-    }
-  },
-  "src/server/a-retry-finishes-cleanly.test.ts": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 2
-    }
-  },
-  "src/server/a-retry-is-paid-and-only-once.test.ts": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 5
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 5
-    },
-    "comments/at-most-two-lines": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 2
-    }
-  },
-  "src/server/a-roster-believes-a-wallet-only-as-its-seat-proves-it.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 21
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-roster-entry-is-believed-on-its-own-signers-witnesses.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 2
-    },
-    "@typescript-eslint/no-shadow": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 22
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-roster-every-device-refuses-is-followed.test.ts": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 6
-    },
-    "comments/at-most-two-lines": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 2
-    }
-  },
-  "src/server/a-roster-folded-before-the-first-anchor-goes-in-after-the-founding-records.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 3
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-roster-is-filed-without-a-signer-removed.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-run-is-drawn-on-the-device.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 12
-    },
-    "comments/at-most-two-lines": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 2
-    }
-  },
-  "src/server/a-seat-admitted-by-address-is-kept-across-the-roster-and-never-given-twice.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-seat-files-its-own-opening.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 3
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-seat-no-device-believes-files-no-vault-record.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-seat-taken-before-its-invitation-expired-is-asked-for-after.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 11
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-seat-taken-by-address-is-admitted-only-on-the-invitation-its-proposal-carries.test.ts": {
-    "@typescript-eslint/await-thenable": {
-      "count": 1
-    },
-    "@typescript-eslint/no-shadow": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 12
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-seat-whose-role-may-not-file-files-no-person-or-vendor.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 2
-    }
-  },
-  "src/server/a-signer-admitted-before-filing-their-entry-holds-the-change-of-key.test.ts": {
-    "@typescript-eslint/no-empty-function": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-signer-invited-by-address-is-approved-and-admitted-from-another-seat.test.ts": {
-    "@typescript-eslint/await-thenable": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 7
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-signer-invited-by-address-is-seated-by-their-own-wallet.test.ts": {
-    "@typescript-eslint/await-thenable": {
-      "count": 4
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 39
-    },
-    "comments/at-most-two-lines": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-signer-invited-by-address-sets-a-new-threshold.test.ts": {
-    "@typescript-eslint/await-thenable": {
-      "count": 7
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 7
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-signer-invited-by-address.test-support.ts": {
-    "@typescript-eslint/await-thenable": {
-      "count": 3
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 1
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 17
-    },
-    "comments/at-most-two-lines": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-signer-removal-and-the-companys-key-change-are-traced-through-the-directory-and-the-anchor.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 6
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-signer-removed-is-retired-anchored-and-taken-off-the-chain-with-every-record-still-open.test.ts": {
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-signer-seated-after-a-paid-one-off-still-runs-payroll.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 13
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 2
-    }
-  },
-  "src/server/a-signer-who-joined-by-a-link-is-approved-from-a-second-seat.test.ts": {
-    "@typescript-eslint/no-empty-function": {
-      "count": 6
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-signers-page-reads-a-seat-taken-by-address-as-waited-for-only-as-the-chain-shows-it.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    },
-    "@typescript-eslint/no-shadow": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 12
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "src/server/a-started-server.test-support.ts": {
     "@typescript-eslint/array-type": {
       "count": 2
@@ -22707,188 +18185,6 @@
       "count": 1
     }
   },
-  "src/server/a-stopped-private-run-can-be-retried.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 2
-    },
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 3
-    },
-    "comments/at-most-two-lines": {
-      "count": 3
-    },
-    "simple-import-sort/imports": {
-      "count": 2
-    }
-  },
-  "src/server/a-vendor-is-kept-on-the-vendor-list.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 2
-    }
-  },
-  "src/server/a-vendor-is-paid-monthly-on-the-payroll-system.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 11
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 2
-    }
-  },
-  "src/server/a-vendor-run-is-raised-approved-and-charged-on-the-signers-devices.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 8
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 2
-    }
-  },
-  "src/server/a-waiting-signer-is-withdrawn-and-an-invitation-re-issued.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 3
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 6
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 11
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/a-write-is-held-to-the-waiting-entry-its-read-saw.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/account-creation.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 1
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 39
-    },
-    "@typescript-eslint/no-shadow": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 70
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 3
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/account-creation.ts": {
-    "@typescript-eslint/no-shadow": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 8
-    },
-    "comments/at-most-two-lines": {
-      "count": 16
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/an-anchor-reads-and-writes-through-one-view-of-the-company.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 8
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/an-anchored-retirements-statement-does-not-change-how-anchored-records-read.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/an-invitation-is-made-on-the-device.test.ts": {
-    "@typescript-eslint/no-empty-function": {
-      "count": 16
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 26
-    },
-    "comments/at-most-two-lines": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 2
-    }
-  },
-  "src/server/an-offer-of-vault-keys-the-fold-refuses-is-named.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 5
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/authed.test.ts": {
-    "@typescript-eslint/no-empty-function": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 4
-    },
-    "comments/at-most-two-lines": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "src/server/authed.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 1
@@ -22900,358 +18196,8 @@
       "count": 1
     }
   },
-  "src/server/call-state-routes.ts": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 6
-    },
-    "comments/at-most-two-lines": {
-      "count": 4
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "src/server/circuit-size-worker.mjs": {
     "comments/at-most-two-lines": {
-      "count": 1
-    }
-  },
-  "src/server/committee-signatures-kept.ts": {
-    "comments/at-most-two-lines": {
-      "count": 3
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/company-records-route.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 8
-    },
-    "comments/at-most-two-lines": {
-      "count": 8
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/company-vault-reads-and-sends.ts": {
-    "@typescript-eslint/no-shadow": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 3
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 9
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/company-vaults.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 6
-    },
-    "@typescript-eslint/consistent-type-assertions": {
-      "count": 3
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 6
-    },
-    "@typescript-eslint/no-shadow": {
-      "count": 4
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 35
-    },
-    "comments/at-most-two-lines": {
-      "count": 8
-    },
-    "simple-import-sort/imports": {
-      "count": 2
-    }
-  },
-  "src/server/company-vaults.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 7
-    },
-    "simple-import-sort/exports": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/contract-holders-routes.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 3
-    },
-    "comments/at-most-two-lines": {
-      "count": 10
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/deleted-systems.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 7
-    },
-    "comments/no-dates-or-ids": {
-      "count": 3
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/every-filing-is-entered-in-the-company-records.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 4
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 2
-    }
-  },
-  "src/server/fee-routes.ts": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 3
-    },
-    "comments/at-most-two-lines": {
-      "count": 5
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/health-names-a-stuck-write.test.ts": {
-    "@typescript-eslint/no-empty-function": {
-      "count": 4
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 3
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/how-the-chain-closed-a-proposal-is-read-from-its-history.test.ts": {
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/index.ts": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 1
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 3
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 67
-    },
-    "comments/no-dates-or-ids": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    },
-    "unused-imports/no-unused-vars": {
-      "count": 4
-    }
-  },
-  "src/server/invitations-route.ts": {
-    "@typescript-eslint/consistent-indexed-object-style": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 7
-    },
-    "comments/at-most-two-lines": {
-      "count": 11
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/invitations.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 2
-    },
-    "comments/no-dates-or-ids": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/no-route-reads-a-key-from-an-address.test.ts": {
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/no-route-without-the-viewing-key-hands-out-a-salt.test.ts": {
-    "comments/at-most-two-lines": {
-      "count": 3
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/one-super-admin-change-lands-on-every-contract.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 8
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 20
-    },
-    "comments/at-most-two-lines": {
-      "count": 6
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/password-is-gone.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 8
-    },
-    "comments/no-dates-or-ids": {
-      "count": 3
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/payroll-is-raised-and-approved-by-two-of-five-signers.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 7
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 2
-    }
-  },
-  "src/server/payslip-routes.ts": {
-    "comments/at-most-two-lines": {
-      "count": 5
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/payslips-open-in-your-browser.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 2
-    }
-  },
-  "src/server/people-route.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 14
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 4
-    },
-    "comments/at-most-two-lines": {
-      "count": 11
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/proposal-closed-on-chain.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/proposal-relays.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    },
-    "@typescript-eslint/no-shadow": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 6
-    },
-    "comments/at-most-two-lines": {
-      "count": 22
-    },
-    "preserve-caught-error": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
       "count": 1
     }
   },
@@ -23288,195 +18234,11 @@
       "count": 1
     }
   },
-  "src/server/readers-route.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 4
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/readers-route.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 6
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 7
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/record-manifest-route.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 8
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 16
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/record-manifest-route.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 8
-    },
-    "comments/at-most-two-lines": {
-      "count": 3
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/records-and-chain-routes.ts": {
-    "@typescript-eslint/no-shadow": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 6
-    },
-    "comments/at-most-two-lines": {
-      "count": 4
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/refusal-both-artefacts.test.ts": {
-    "@typescript-eslint/no-empty-function": {
-      "count": 3
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 3
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 4
-    },
-    "comments/at-most-two-lines": {
-      "count": 9
-    },
-    "comments/no-dates-or-ids": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/refusal-log.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 5
-    },
-    "comments/no-dates-or-ids": {
-      "count": 4
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "src/server/refusal-log.ts": {
     "comments/at-most-two-lines": {
       "count": 2
     },
     "comments/no-dates-or-ids": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/run-routes.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/seat-directory-route.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 18
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/seat-directory-route.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 3
-    },
-    "comments/at-most-two-lines": {
-      "count": 6
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/self-payee.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 6
-    },
-    "simple-import-sort/imports": {
-      "count": 2
-    }
-  },
-  "src/server/server-starts.test.ts": {
-    "@typescript-eslint/no-empty-function": {
-      "count": 1
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 13
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/server.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 3
-    },
-    "comments/at-most-two-lines": {
-      "count": 9
-    },
-    "comments/no-dates-or-ids": {
-      "count": 3
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/session-cookie.test.ts": {
-    "comments/at-most-two-lines": {
       "count": 1
     },
     "simple-import-sort/imports": {
@@ -23490,175 +18252,6 @@
   },
   "src/server/signed-in-request.ts": {
     "comments/at-most-two-lines": {
-      "count": 1
-    }
-  },
-  "src/server/signer-routes.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 5
-    },
-    "no-useless-assignment": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/super-admin-changes-kept.ts": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/super-admin-guard.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/super-admin-guard.ts": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/the-company-state-is-believed-from-the-deploys-seat.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/no-shadow": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 29
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/the-fee-route-pays-one-registry-put-and-nothing-else.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 4
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/the-records-are-anchored-from-a-device.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 20
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/the-records-open-after-their-signers-change.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 5
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/two-companies.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 4
-    },
-    "comments/disable-needs-reason": {
-      "count": 1
-    },
-    "comments/no-dates-or-ids": {
-      "count": 3
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/two-devices-act-on-one-proposal.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 5
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 1
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    },
-    "@typescript-eslint/no-shadow": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 11
-    },
-    "comments/at-most-two-lines": {
-      "count": 3
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/unlock-company.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 6
-    },
-    "comments/no-dates-or-ids": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
       "count": 1
     }
   },
@@ -23692,158 +18285,6 @@
       "count": 1
     }
   },
-  "src/server/vault-chain.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 6
-    },
-    "@typescript-eslint/no-shadow": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 21
-    },
-    "comments/at-most-two-lines": {
-      "count": 5
-    },
-    "preserve-caught-error": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/vault-creation-and-deposit-routes.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 4
-    },
-    "comments/at-most-two-lines": {
-      "count": 7
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/vault-keys-are-offered-and-folded.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 24
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/vault-payment-out-routes.ts": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 4
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/vault-records-authority.filing.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/vault-records-authority.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 7
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/vault-records-authority.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 9
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/vault-records-route.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 13
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/vault-records-route.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 11
-    },
-    "comments/at-most-two-lines": {
-      "count": 5
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/vault-start-routes.ts": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 3
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 3
-    },
-    "comments/at-most-two-lines": {
-      "count": 3
-    },
-    "no-useless-assignment": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "src/server/web-console-log.ts": {
     "comments/at-most-two-lines": {
       "count": 3
@@ -23855,96 +18296,9 @@
       "count": 1
     }
   },
-  "src/server/web-console-sink.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 1
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 6
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/server/what-a-second-device-believes-is-what-the-anchor-holds.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 3
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 1
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 7
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 2
-    }
-  },
-  "src/server/who-raised-this-round.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 4
-    },
-    "comments/at-most-two-lines": {
-      "count": 9
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/test-setup.ts": {
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "src/testing/a-joiners-wallet.ts": {
     "comments/at-most-two-lines": {
       "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/testing/a-roster-a-seat-filed.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 5
-    },
-    "comments/at-most-two-lines": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/testing/a-seat-request-proved.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -23972,31 +18326,6 @@
       "count": 1
     }
   },
-  "src/testing/an-account-harness.ts": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 12
-    },
-    "comments/no-dates-or-ids": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/testing/an-invitee.ts": {
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "src/testing/an-operation-holding.ts": {
     "comments/at-most-two-lines": {
       "count": 1
@@ -24005,31 +18334,6 @@
   "src/testing/anchor-doors-through-a-view.ts": {
     "comments/at-most-two-lines": {
       "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/testing/assets.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/testing/directory-seats.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 3
-    },
-    "comments/at-most-two-lines": {
-      "count": 3
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -24051,43 +18355,12 @@
       "count": 1
     }
   },
-  "src/testing/payees.ts": {
-    "comments/at-most-two-lines": {
-      "count": 5
-    },
-    "comments/no-dates-or-ids": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "src/testing/record-tree-double.test.ts": {
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 6
     },
     "comments/at-most-two-lines": {
       "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/testing/record-tree-double.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 6
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 11
-    },
-    "comments/at-most-two-lines": {
-      "count": 16
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -24114,25 +18387,6 @@
       "count": 1
     }
   },
-  "src/testing/sealed-records.ts": {
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/testing/seat-round-bound.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "src/testing/served-state.ts": {
     "@typescript-eslint/no-empty-function": {
       "count": 1
@@ -24145,25 +18399,6 @@
     },
     "simple-import-sort/imports": {
       "count": 1
-    }
-  },
-  "src/testing/server-under-test.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 3
-    },
-    "comments/at-most-two-lines": {
-      "count": 7
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/testing/server-under-test.ts": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 6
     }
   },
   "src/testing/service-routes-in-memory.test.ts": {
@@ -24229,17 +18464,6 @@
       "count": 1
     }
   },
-  "src/wiring/a-chain-selection-needs-marked-records.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 23
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "src/wiring/a-fee-payers-merge-keeps-the-deposits-identifiers.test.ts": {
     "comments/at-most-two-lines": {
       "count": 1
@@ -24260,39 +18484,6 @@
     },
     "simple-import-sort/imports": {
       "count": 1
-    }
-  },
-  "src/wiring/a-service-can-read-a-vault.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 3
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 4
-    },
-    "comments/at-most-two-lines": {
-      "count": 9
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/wiring/account-contract.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 11
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/wiring/account-contract.ts": {
-    "comments/at-most-two-lines": {
-      "count": 9
     }
   },
   "src/wiring/chain-refuses-writes.test.ts": {
@@ -24335,23 +18526,6 @@
       "count": 1
     }
   },
-  "src/wiring/chain-write-overdue.test.ts": {
-    "@typescript-eslint/no-empty-function": {
-      "count": 2
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 3
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 26
-    },
-    "comments/at-most-two-lines": {
-      "count": 5
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "src/wiring/chain-writes-one-at-a-time.test.ts": {
     "@typescript-eslint/no-empty-function": {
       "count": 3
@@ -24364,59 +18538,6 @@
     },
     "comments/at-most-two-lines": {
       "count": 3
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/wiring/chain.ts": {
-    "@typescript-eslint/no-empty-function": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 14
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 41
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/wiring/deployment.test.ts": {
-    "comments/at-most-two-lines": {
-      "count": 8
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/wiring/deployment.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 10
-    },
-    "preserve-caught-error": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/wiring/handed-in-wallets.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 3
-    },
-    "comments/at-most-two-lines": {
-      "count": 5
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -24438,50 +18559,6 @@
   "src/wiring/money-goes-only-into-contracts-born-held.test.ts": {
     "comments/at-most-two-lines": {
       "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/wiring/one-wiring-point.test.ts": {
-    "comments/at-most-two-lines": {
-      "count": 27
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/wiring/product.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 40
-    },
-    "comments/at-most-two-lines": {
-      "count": 14
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/wiring/product.ts": {
-    "comments/at-most-two-lines": {
-      "count": 14
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/wiring/proven-submission.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 18
-    },
-    "comments/at-most-two-lines": {
-      "count": 3
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -24574,31 +18651,6 @@
       "count": 1
     }
   },
-  "src/wiring/write-capability-for-deployment.test.ts": {
-    "@typescript-eslint/no-empty-function": {
-      "count": 3
-    },
-    "comments/at-most-two-lines": {
-      "count": 10
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "src/wiring/write-capability-for-deployment.ts": {
-    "@typescript-eslint/no-use-before-define": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 7
-    },
-    "preserve-caught-error": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "src/wiring/write-capability.test.ts": {
     "@typescript-eslint/no-empty-function": {
       "count": 5
@@ -24619,14 +18671,6 @@
     },
     "comments/at-most-two-lines": {
       "count": 10
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "vitest.config.ts": {
-    "comments/at-most-two-lines": {
-      "count": 14
     },
     "simple-import-sort/imports": {
       "count": 1

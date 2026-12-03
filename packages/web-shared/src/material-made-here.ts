@@ -1,38 +1,10 @@
-/**
- * **WHAT A SIGNER'S DEVICE BUILDS A RAISE, A RETRY OR A SEAT FROM, MADE HERE
- * FROM THE COMPANY'S RECORDS IT OPENED.**
- *
- * Nothing in this file asks the company's service for anything but its sealed
- * records. Each answer is worked out on this device from the records it opened
- * with the company's keys it holds, each record under the key of its own epoch:
- *
- *   the legs of a run    one per token and form, each with who is on it, its
- *                        total and the proposal it was raised as;
- *   a leg's payments     what raising it will ask its vault to pay: the
- *                        payments written down when it was raised, or, for a
- *                        leg not yet raised, each person's payment worked out
- *                        from the people this device believes and would pay;
- *   a retry's payments   the leg's recorded payments for exactly the people it
- *                        names, in the order it names them;
- *   a raise's order      the run as the leg's own record holds it and the
- *                        account's half of the call from the proposal's sealed
- *                        payload and the state its founding seat signed, while
- *                        the proposal is written down and not yet sent;
- *   a retry's order      the same, from the retry as the leg records it;
- *   what carries out     a seat or a threshold change, from the proposal
- *                        opened here.
- *
- * What is built from these is checked again where the call is built
- * (`refuseWhatThisDeviceDidNotOpen`).
- */
-import { keyOf, type KeysHeld } from '../../../src/core/company-key.js';
+/** What a signer's device builds a raise, a retry or a seat change from, made here from the company records it opened. */
 import type { AssetRegistry, LedgerForm } from '../../../src/core/assets.js';
 import { assetIdBytes, symbolOf } from '../../../src/core/assets.js';
-import { parseCanonical, unseal, type Sealed } from '../../../src/core/crypto.js';
-import { openRecord } from '../../../src/core/sealed-records.js';
-import type { StateChange } from '../../../src/core/ledger.js';
-import type { PayrollRun, RunLeg, SealedProposal } from '../../../src/core/types.js';
+import { keyOf, type KeysHeld } from '../../../src/core/company-key.js';
+import { parseCanonical, type Sealed, unseal } from '../../../src/core/crypto.js';
 import { paymentChecked, paymentsOnTheWire } from '../../../src/core/device-raise.js';
+import type { StateChange } from '../../../src/core/ledger.js';
 import { isLiveRound } from '../../../src/core/retry-cover.js';
 import {
   assetOfLeg,
@@ -45,18 +17,14 @@ import {
   legsOfRun,
   raisedLegOf
 } from '../../../src/core/run-legs.js';
+import { openRecord } from '../../../src/core/sealed-records.js';
+import type { PayrollRun, RunLeg, SealedProposal } from '../../../src/core/types.js';
 import type { PaymentFacts } from '../../../src/midnight/payout-tree.js';
-import {
-  openedRunHere,
-  payableFactsHere,
-  payrollRoundsHere,
-  proposalsListedHere,
-  signedStateHere,
-  type CompanyRecordsHere,
-  type RoundIdentity
-} from './run-rebuilt-here.js';
 import type { GovernedCallOrder, OpenedRound } from './governed-call-builder.js';
+import { payableFactsHere } from './payees-here.js';
+import { payrollRoundsHere, type RoundIdentity } from './payroll-rounds-here.js';
 import type { LegPaymentsOnTheWire, RaiseOrderOnTheWire, RetryOrderOnTheWire } from './payroll-run-on-device.js';
+import { type CompanyRecordsHere, openedRunHere, proposalsListedHere, signedStateHere } from './run-rebuilt-here.js';
 
 /** Why this device could not make what a raise, a retry or a seat is built from. Nothing is built without it. */
 export class NotMadeHere extends Error {
@@ -155,12 +123,8 @@ export async function legsHere(
 }
 
 /**
- * **WHETHER A LEG IS RAISED FROM WHAT IT WAS RAISED OVER.** A leg with a
- * proposal written down is, unless the chain shows that proposal withdrawn, or
- * never held it and its window has closed; and so is a leg raised once and since
- * withdrawn from the run whose earlier round may still be on chain, so raising
- * it again raises the same round. Where each round stands is the chain's
- * (`proposalsListedHere`, `payrollRoundsHere`), judged by this device's clock.
+ * Whether a leg is raised from what it was raised over: its round, or an earlier one, may still be on chain as the chain
+ * says (`proposalsListedHere`, `payrollRoundsHere`), judged by this device's clock.
  */
 const raisedFromItsRecord = (
   run: PayrollRun,
@@ -188,10 +152,8 @@ const raisedFromItsRecord = (
 };
 
 /**
- * **WHAT RAISING ONE LEG WILL ASK ITS VAULT TO PAY**: a kind, a token and an
- * amount per payment, in the leg's order. A leg raised from its record pays
- * what was written down; any other pays each person what this device works out
- * from the people it believes and would pay.
+ * What raising one leg asks its vault to pay, a kind, token and amount per payment in the leg's order: what was written
+ * down when raised from its record, otherwise each person's pay as this device works it out.
  */
 export async function legPaymentsHere(
   records: CompanyRecordsHere,
@@ -272,11 +234,7 @@ const NOTHING_WAITING =
   'This run has no proposal written down that is waiting to be sent to the chain: it has been sent ' +
   'already, or withdrawn. Reload the run to see where it stands.';
 
-/**
- * **WHAT A PROPOSAL WRITTEN DOWN COMMITS TO PAYING**, from its own record: the
- * commitment its filing carries. A payroll proposal with none says nothing a
- * send could be held to, so none is made from it.
- */
+/** What a proposal written down commits to paying, from its filing; a payroll proposal with none yields nothing to hold a send to. */
 const writtenDownPays = (rec: SealedProposal): string => {
   if (typeof rec.pays !== 'string' || !/^[0-9a-f]{64}$/iu.test(rec.pays)) {
     throw new NotMadeHere(
@@ -287,11 +245,7 @@ const writtenDownPays = (rec: SealedProposal): string => {
   return rec.pays.toLowerCase();
 };
 
-/**
- * **WHAT A SIGNER'S DEVICE BUILDS ONE LEG'S PROPOSAL FROM, WHILE IT IS WRITTEN
- * DOWN AND NOT YET SENT**: the run as the leg's own record holds it, and the
- * account's half of the call.
- */
+/** What a signer's device builds one leg's proposal from while it is written down and not yet sent: the run and the account's half of the call. */
 export async function raiseOrderHere(
   records: CompanyRecordsHere,
   accountId: string,
@@ -328,10 +282,8 @@ export async function raiseOrderHere(
 }
 
 /**
- * **WHAT A SIGNER'S DEVICE BUILDS A RETRY'S PROPOSAL FROM, WHILE IT IS WRITTEN
- * DOWN AND NOT YET SENT**: the retry found by its proposal among the leg's own
- * retries, its run read off that record, and the people it pays as positions
- * in the leg.
+ * What a signer's device builds a retry's proposal from while it is written down and not yet sent: the retry among the
+ * leg's own, its run, and the people it pays as positions in the leg.
  */
 export async function retryOrderHere(
   records: CompanyRecordsHere,
@@ -371,10 +323,8 @@ export async function retryOrderHere(
 }
 
 /**
- * **WHAT CARRIES OUT AN APPROVED THRESHOLD CHANGE**, from the proposal as this
- * device opened it: the threshold it names, its identity and its salt. An
- * invitation is never carried out here: the invitee takes the seat from their
- * own wallet.
+ * What carries out an approved threshold change, from the proposal as this device opened it. An invitation is never
+ * carried out here: the invitee takes the seat from their own wallet.
  */
 export function carryOrderHere(opened: OpenedRound): GovernedCallOrder {
   const g = opened.governance;

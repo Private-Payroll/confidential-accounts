@@ -1,84 +1,78 @@
+/** Payees and pay records for tests, made from the bytes a test already has. */
 import {
-  payeeAddressFromKeys, unshieldedPayeeAddressFromKeys,
-  type Payee, type PayeeAddress, type UnshieldedPayeeAddress,
+  MidnightBech32m,
+  ShieldedAddress,
+  ShieldedCoinPublicKey,
+  ShieldedEncryptionPublicKey
+} from '@midnightntwrk/wallet-sdk-address-format';
+
+import { type Hex, toHex } from '../core/crypto.js';
+import type { NetworkName } from '../midnight/network.js';
+import {
+  type Payee,
+  type PayeeAddress,
+  payeeAddress,
+  requireHex32,
+  type UnshieldedPayeeAddress,
+  unshieldedPayeeAddressFromKeys
 } from '../midnight/payee-address.js';
-import { toHex, type Hex } from '../core/crypto.js';
 import type { PayRecord, PayRecords } from '../midnight/run-keys.js';
 
 /**
- * A payee, for tests, from the coin-key bytes a test already has.
- *
- * ONE DEFINITION, ON PURPOSE. This repo's most expensive habit is one rule
- * written twice — `seededBytes` in two scripts with a comment in each saying
- * they must match, and `canonical()` in two modules that had drifted. A helper
- * that turns bytes into a payee is exactly the kind of thing that gets copied
- * into the next test file that needs it, so it lives here instead.
- *
- * THE ENCRYPTION KEY IS DERIVED FROM THE COIN KEY AND IS DELIBERATELY NOT EQUAL
- * TO IT. If every test payee shared one reading key, a test could not tell a
- * crossed pair from a correct one — which is the failure the address type
- * exists to make impossible, so the fixture must not hide it.
+ * A private payee address from a coin key and an encryption key, parsed back from its own encoding.
+ * Warning: two keys of one type transpose silently, so they are named fields; swapped, the money goes to a key nobody spends.
+ */
+export function payeeAddressFromKeys(
+  keys: { coinPublicKey: Hex; encryptionPublicKey: Hex },
+  network: NetworkName
+): PayeeAddress {
+  const { coinPublicKey, encryptionPublicKey } = keys;
+  requireHex32(coinPublicKey, 'coin public key');
+  requireHex32(encryptionPublicKey, 'encryption public key');
+  /* Each half is checked for its length only: 32 arbitrary bytes encode, decode and compare equal as an address. */
+  const address = new ShieldedAddress(
+    ShieldedCoinPublicKey.fromHexString(coinPublicKey),
+    ShieldedEncryptionPublicKey.fromHexString(encryptionPublicKey)
+  );
+  return payeeAddress(MidnightBech32m.encode(network, address).asString(), network);
+}
+
+/**
+ * A private payee for tests from the coin-key bytes a test already has.
+ * The encryption key is derived from the coin key and never equal to it, so a crossed pair stays visible to a test.
  */
 export const payeeFor = (
   coinKey: Uint8Array | Hex,
-  /*
-   * REQUIRED, not defaulted, because `payeeAddress` refuses to default it and a
-   * fixture that quietly does so teaches the opposite of what the type says. An
-   * address is only meaningful on one network, and a default is how a testnet
-   * address reaches a mainnet payroll.
-   */
-  network: Parameters<typeof payeeAddressFromKeys>[1],
+  /* Required, never defaulted: an address is only meaningful on one network. */
+  network: Parameters<typeof payeeAddressFromKeys>[1]
 ): PayeeAddress => {
-  const bytes = typeof coinKey === 'string'
-    ? Uint8Array.from(coinKey.match(/../g)!.map(b => parseInt(b, 16)))
-    : coinKey;
-  return payeeAddressFromKeys({
-    coinPublicKey: toHex(bytes),
-    encryptionPublicKey: toHex(Uint8Array.from(bytes, b => b ^ 0x5a)),
-  }, network);
+  const bytes =
+    typeof coinKey === 'string' ? Uint8Array.from(coinKey.match(/../g)!.map((b) => parseInt(b, 16))) : coinKey;
+  return payeeAddressFromKeys(
+    {
+      coinPublicKey: toHex(bytes),
+      encryptionPublicKey: toHex(Uint8Array.from(bytes, (b) => b ^ 0x5a))
+    },
+    network
+  );
 };
 
 /**
- * A PAYEE WHO IS PAID IN **PUBLIC** MONEY, from the same bytes a test already
- * has.
- *
- * Here rather than in the next test file for `payeeFor`'s reason, and one
- * stronger: a public payee and a private one built from the SAME 32 bytes are
- * the pair every kind-confusion test needs — a `UserAddress` and a
- * `ZswapCoinPublicKey` that are byte-for-byte identical and belong to different
- * key spaces, which is precisely `C246`'s hazard. A fixture that made them
- * differ would let a test pass because the bytes did not match, proving nothing
- * about the domain separation the contract exists to enforce.
- *
- * **There is no second key.** A UTXO addressed to a `UserAddress` is public and
- * the payee's wallet finds it by looking, so `V-77`'s encryption key has no
- * counterpart here — which is why this takes one value where `payeeFor`
- * derives two.
+ * A public payee for tests from the same bytes a test already has.
+ * Built from the same 32 bytes as `payeeFor`'s, so a test of the two key spaces is not passed by bytes that differ.
  */
 export const unshieldedPayeeFor = (
   userAddress: Uint8Array | Hex,
-  network: Parameters<typeof unshieldedPayeeAddressFromKeys>[1],
+  network: Parameters<typeof unshieldedPayeeAddressFromKeys>[1]
 ): UnshieldedPayeeAddress => {
-  const bytes = typeof userAddress === 'string'
-    ? Uint8Array.from(userAddress.match(/../g)!.map(b => parseInt(b, 16)))
-    : userAddress;
+  const bytes =
+    typeof userAddress === 'string'
+      ? Uint8Array.from(userAddress.match(/../g)!.map((b) => parseInt(b, 16)))
+      : userAddress;
   return unshieldedPayeeAddressFromKeys({ userAddress: toHex(bytes) }, network);
 };
 
-/**
- * **A ROSTER PAYEE, NARROWED TO THE PRIVATE KIND, FOR A TEST THAT IS ABOUT ONE.**
- *
- *
- * `RosterEmployee.address` is a `Payee` since `S12`, so a test reading
- * `coinPublicKey` off one no longer compiles — which is the compiler doing what
- * `payout-tree.ts` promised it would when the roster widened. **The right
- * repair is a narrowing that FAILS on the other kind**, not a cast: a cast in a
- * test about crossed key spaces is the one place a wrong kind would sail
- * through unnoticed.
- *
- * Here rather than in each test file for `payeeFor`'s reason. It was wanted in
- * three files in the round that added it.
- */
+/** A roster payee narrowed to the private kind; throws on a public one rather than casting. */
 export const privatePayee = (p: Payee | null | undefined): PayeeAddress => {
   if (p == null) {
     throw new Error('there is no address here, and this test is about a private payee');
@@ -92,21 +86,16 @@ export const privatePayee = (p: Payee | null | undefined): PayeeAddress => {
 /** A pay-record key for tests that are not about whose key it is. */
 export const TEST_PAY_KEY: Hex = '5a'.repeat(32);
 
-/**
- * **WHAT EACH PAYMENT OF A TEST RUN IS FOR**: a different person at each
- * position, the same month and kind, the first payment of each. One definition,
- * so a test that builds a run by hand says what it pays for the way the product
- * does rather than inventing a shape of its own.
- */
+/** What each payment of a test run is for: a different person at each position, one month and kind, each the first. */
 export const payFor = (
   payments: readonly unknown[],
-  opts: { month?: string; kind?: string; key?: Hex; people?: readonly string[]; occurrence?: number } = {},
+  opts: { month?: string; kind?: string; key?: Hex; people?: readonly string[]; occurrence?: number } = {}
 ): PayRecords => ({
   key: opts.key ?? TEST_PAY_KEY,
   records: payments.map((_, i): PayRecord => ({
     person: opts.people?.[i] ?? `person-${i}`,
     month: opts.month ?? '2026-09',
     kind: opts.kind ?? 'salary',
-    occurrence: opts.occurrence ?? 0,
-  })),
+    occurrence: opts.occurrence ?? 0
+  }))
 });

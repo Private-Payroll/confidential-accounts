@@ -1,16 +1,19 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KitProvider, languagesFrom } from 'vaults-ui';
-import { DEFAULT_PREFERENCES } from '../preferences.js';
-import { SessionProvider, type Session } from '../session.js';
-import { VIEWS } from '../pages.js';
+import type * as CompanyCreation from 'vaults-web-shared/company-creation.js';
+import type * as Keyring from 'vaults-web-shared/keyring.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type * as FilingJudge from '../adapters/filing-judge.js';
 import { ENGLISH } from '../english.test-support.js';
+import { VIEWS } from '../pages.js';
+import { DEFAULT_PREFERENCES } from '../preferences.js';
+import { type Session, SessionProvider } from '../session.js';
 
 /*
- * THE FINISHING STEP WHEN THE SERVICE CANNOT BE READ, drawn with the real adapters (the creation read and the look
- * at the company) and only the shared keyring stood in for at its functions: what the service answers to the read of
- * the company's creation is set by each test, and the screen is read.
+ * The finishing step when the service cannot be read, drawn with the real adapters and only the shared keyring stood in
+ * for: what the service answers to the read of the company's creation is set by each test, and the screen is read.
  */
 /* Set before any module is loaded, since the wallet's origin is read when the adapters are first loaded. */
 vi.hoisted(() => {
@@ -22,14 +25,16 @@ const kr = vi.hoisted(() => ({
   answer: (async () => {
     throw new Error('unset');
   }) as () => Promise<unknown>,
+  /** The read goes to the page's own transport and a service that never answers, so the transport's bound is met. */
+  unanswered: false,
   asked: 0
 }));
 /* The page's own judges and view, kept as one module across each load of the code under test, so a view a test opens is the one it reads. */
 vi.mock('../adapters/filing-judge.js', async (real) => ({
-  ...(await real<typeof import('../adapters/filing-judge.js')>())
+  ...(await real<typeof FilingJudge>())
 }));
 vi.mock('vaults-web-shared/keyring.js', async (real) => {
-  const keyring = await real<typeof import('vaults-web-shared/keyring.js')>();
+  const keyring = await real<typeof Keyring>();
   return {
     ...keyring,
     currentUser: () => kr.who,
@@ -40,17 +45,20 @@ vi.mock('vaults-web-shared/keyring.js', async (real) => {
     canOpenCompanies: () => true
   };
 });
-vi.mock('vaults-web-shared/company-creation.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/company-creation.js')>()),
-  /* A company these saved keys keep, so a standing read shows where its action stands. */
-  companyBeingCreated: () => true,
-  companyBeingCreatedLabel: () => null,
-  companyAwaitingItsSecondPress: (id: string) => ({ accountId: id, account: null }),
-  companyCreationStanding: async () => {
-    kr.asked += 1;
-    return kr.answer();
-  }
-}));
+vi.mock('vaults-web-shared/company-creation.js', async (real) => {
+  const creation = await real<typeof CompanyCreation>();
+  return {
+    ...creation,
+    /* A company these saved keys keep, so a standing read shows where its action stands. */
+    companyBeingCreated: () => true,
+    companyBeingCreatedLabel: () => null,
+    companyAwaitingItsSecondPress: (id: string) => ({ accountId: id, account: null }),
+    companyCreationStanding: async (id: string) => {
+      kr.asked += 1;
+      return kr.unanswered ? creation.companyCreationStanding(id) : kr.answer();
+    }
+  };
+});
 vi.mock('../adapters/vault-builder.js', () => ({ theCreationBuilder: async () => null }));
 
 const { AuthError } = await import('vaults-web-shared/service-transport.js');
@@ -73,14 +81,14 @@ const sessionWith = (over: Partial<Session> = {}): Session => ({
   choose: vi.fn(),
   signOut: vi.fn(),
   mac: true,
-  companiesChanged: vi.fn(async () => {}),
+  companiesChanged: vi.fn(async () => undefined),
   ...over
 });
 const draw = (session: Session) =>
   render(
     <KitProvider languages={LANGUAGES} pick="en">
       <SessionProvider session={session}>
-        <FinishCompany leadTo={() => {}} onChanged={() => {}} />
+        <FinishCompany leadTo={() => undefined} onChanged={() => undefined} />
       </SessionProvider>
     </KitProvider>
   );
@@ -94,10 +102,11 @@ const button = (c: HTMLElement, action: string) => c.querySelector(`[data-action
 
 beforeEach(() => {
   vi.useFakeTimers();
-  vi.spyOn(console, 'error').mockImplementation(() => {});
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
   Object.assign(kr, {
     who: { id: 'u1' },
     asked: 0,
+    unanswered: false,
     answer: async () => {
       throw new Error('unset');
     }
@@ -105,6 +114,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -156,7 +166,8 @@ describe('the finishing step when the service cannot be read', () => {
   it('says the read failed once the bound has passed with no answer from the service, and not before', async () => {
     expect(SERVICE_READ_BOUND_MS).toBe(BOUND);
     expect(SERVICE_READ_BOUND_SECONDS).toBe(String(BOUND / 1000));
-    kr.answer = () => new Promise<never>(() => {});
+    kr.unanswered = true;
+    vi.stubGlobal('fetch', () => new Promise<never>(() => undefined));
     const view = draw(sessionWith());
     await settle(BOUND - 1);
     expect(view.container.textContent).toContain(READING);

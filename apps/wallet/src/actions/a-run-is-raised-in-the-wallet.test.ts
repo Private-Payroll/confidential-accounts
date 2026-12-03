@@ -1,117 +1,210 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
+/* A payroll run is raised in the wallet, in one window, from its own reads, and approved through the one approval: the
+ * shared raise and approval are stood in for, and what is pinned is what the wallet hands them and what the draw files. */
+import { type ActingChannel, readOutcome } from 'midnight-identity/profile/channel';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
-import { intentShapeOf, routeOf, type ActIntent, type ActRequest } from 'midnight-identity/profile/request';
-import type { ActingChannel } from 'midnight-identity/profile/channel';
-import { newWrappingKeypair, signingPublicKeyOf, toHex } from '../../../../src/core/crypto.js';
+import { type ActIntent, type ActRequest, intentShapeOf, routeOf } from 'midnight-identity/profile/request';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { createTranslator } from '../../../../packages/ui/src/i18n/provider.js';
+import type { RoundOnChain } from '../../../../packages/web-shared/src/account-calls-read.js';
+import type { RoundOnThePage } from '../../../../packages/web-shared/src/governed-call-on-device.js';
+import type * as Rounds from '../../../../packages/web-shared/src/payroll-rounds-here.js';
+import type * as RunOnDevice from '../../../../packages/web-shared/src/payroll-run-on-device.js';
+import type * as PeopleRead from '../../../../packages/web-shared/src/people-read-here.js';
+import type * as Approved from '../../../../packages/web-shared/src/proposal-approved-on-device.js';
+import type * as RecordEntered from '../../../../packages/web-shared/src/record-entered-here.js';
+import type * as RoundOpened from '../../../../packages/web-shared/src/round-opened-here.js';
+import type { ChargeInFlight } from '../../../../packages/web-shared/src/run-charged-here.js';
+import type * as RunDrawn from '../../../../packages/web-shared/src/run-drawn-here.js';
+import type * as RunRebuilt from '../../../../packages/web-shared/src/run-rebuilt-here.js';
+import { inFlightInMemory } from '../../../../packages/web-shared/src/vault-operation.test-support.js';
+import type { PaymentInFlight } from '../../../../packages/web-shared/src/vault-payment-in-flight.js';
+import type { PayrollRound } from '../../../../src/core/account.js';
 import { formatAmount } from '../../../../src/core/assets.js';
+import { newWrappingKeypair, signingPublicKeyOf } from '../../../../src/core/crypto.js';
 import { PUBLIC_PAYMENT_SAYS } from '../../../../src/core/movement.js';
+import type { Employee, PayrollRun, RosterEmployee, RunLeg } from '../../../../src/core/types.js';
+import { refuseWhatTheVaultCannotPay, type VaultHoldings } from '../../../../src/core/vault-holdings.js';
+import { MidnightCommitments } from '../../../../src/midnight/commitments.js';
+import { emptyRegister } from '../../../../src/midnight/run-skips.js';
+import { aOneSeatDirectory } from '../../../../src/testing/a-companys-records-read-here.js';
+import { aPerson } from '../../../../src/testing/a-person.js';
+import { aWorkerAnswering } from '../../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
+import { holdersAdopting } from '../../../../src/testing/account-holders-adopting.js';
+import { acmeAccountOf } from '../../../../src/testing/acme-account-of-signers.js';
 import { registryWithTestPrivateForms, TEST_TOKEN } from '../../../../src/testing/assets.js';
 import { payeeFor } from '../../../../src/testing/payees.js';
-import { StepRefused, type StepContext } from './definition.js';
-import { viewOverItsApi, stepOverItsCall } from './step-views.test-support.js';
-import { pinnedIn } from './seats-the-words-make.test-support.js';
-import { sealKeyring } from '../../../../packages/web-shared/src/keyring-blob.js';
-import { keyringSealKeyFor } from '../keyring/seal-key.js';
+import {
+  ACCOUNT,
+  aChainServing,
+  aCompanyKeyHere,
+  aCompanyReachServing,
+  ASKER,
+  aStepContext,
+  HELD,
+  intent as anIntent,
+  judgesServing,
+  nothingElse,
+  refusedAs,
+  setFirst,
+  WORDS
+} from './a-company-reach.test-support.js';
+import type { ApproveProposalReach } from './approve-proposal.js';
+import { type StepContext, StepRefused, type Words } from './definition.js';
+import type { RaiseRunReach } from './raise-run.js';
+import { handedInFor, marksInMemory, pinnedIn } from './seats-the-words-make.test-support.js';
+import { viewOverItsApi } from './step-views.test-support.js';
+import type * as Upkeep from './upkeep.js';
 
-/*
- * **A PAYROLL RUN IS RAISED IN THE WALLET, IN ONE WINDOW, FROM ITS OWN READS; AND APPROVED THROUGH THE ONE APPROVAL.**
- * The shared raise and approval are stood in for here; what is pinned is what the wallet hands them: the run it opened
- * and checked against what the page showed, a window that opens after now, the one records door with this wallet's
- * own reads, the account's circuits and a fresh salt for every raise. The draw is run for real, and what it sends the
- * service is read for anything in the clear.
- */
-
+type RaisedWith = Parameters<typeof RunOnDevice.raiseRunOnDevice>;
+type RetriedWith = Parameters<typeof RunOnDevice.raiseRetryOnDevice>;
+type SentWith = Parameters<typeof RunOnDevice.sendRaiseFromDevice>;
+type ResentWith = Parameters<typeof RunOnDevice.sendRetryFromDevice>;
+type ApprovedWith = Parameters<typeof Approved.approveOnDevice>;
+type DrawnWith = Parameters<typeof RunDrawn.runDrawnHere>;
+type FiledWith = Parameters<typeof RunDrawn.fileRunDrawnHere>;
+type Opened = Awaited<ReturnType<typeof RoundOpened.openTheRoundHere>>;
 const t = vi.hoisted(() => ({
   calls: [] as string[],
-  doors: [] as any[],
-  inputs: [] as any[],
-  run: null as unknown,
-  rounds: [] as unknown[],
-  people: null as unknown,
-  draw: null as null | ((doors: any, asked: any) => Promise<unknown>),
-  file: null as null | ((doors: any, run: any) => Promise<unknown>),
-  confirmed: [] as unknown[][],
+  /* What each stood-in door was handed, call by call. */
+  asked: {
+    raise: [] as RaisedWith[],
+    raiseRetry: [] as RetriedWith[],
+    sendRaise: [] as SentWith[],
+    sendRetry: [] as ResentWith[],
+    approve: [] as ApprovedWith[]
+  },
+  run: null as PayrollRun | 'filed' | null,
+  rounds: [] as PayrollRound[],
+  people: null as PeopleRead.PeopleHere | null,
+  draw: null as null | ((...a: DrawnWith) => Promise<PayrollRun>),
+  file: null as null | ((...a: FiledWith) => Promise<PayrollRun>),
+  confirmed: [] as (readonly Words[])[],
   answer: true,
-  standing: { held: 'open', approvals: 1, needed: 2, raisedAt: 1, approvedHere: false } as Record<string, unknown>,
-  opened: null as unknown,
-  sealed: null as unknown,
-  filed: null as unknown,
-  drawnFrom: null as unknown,
-  dropAfterHanding: false
+  standing: { held: 'open', approvals: 1, needed: 2, raisedAt: 1, approvedHere: false } as RoundOnChain,
+  opened: null as Opened | null,
+  /* The filing key of the seat a run read back names as its filer; this seat's own when null. */
+  filer: null as string | null,
+  filed: null as PayrollRun | null,
+  drawnFrom: null as FiledWith[2] | null,
+  dropAfterHanding: false,
+  refusal: null as Error | null
 }));
-const stand = (name: string) => async (doors: any, input: any) => {
-  t.calls.push(name);
-  t.doors.push(doors);
-  t.inputs.push(input);
-  if (t.dropAfterHanding) {
-    const id = doors.filing.newId();
-    await doors.service.send(id, { tx: 'T', version: 1, filer: 'f' });
-    throw new Error('the node dropped the connection');
-  }
-  return { id: input.proposalId ?? 'prp_raised', chainId: 'ab'.repeat(32), status: 'open', raisedAt: 'now' };
+const SEAT = {
+  signerId: 's1',
+  signingSecret: '01'.repeat(32),
+  wrappingSecret: '02'.repeat(32),
+  blinding: '03'.repeat(32),
+  scope: '04'.repeat(32)
 };
-vi.mock('../../../../packages/web-shared/src/payroll-run-on-device.js', async (real) => ({
-  ...(await real<typeof import('../../../../packages/web-shared/src/payroll-run-on-device.js')>()),
-  raiseRunOnDevice: stand('raise'),
-  raiseRetryOnDevice: stand('raise-retry'),
-  sendRaiseFromDevice: stand('send-raise'),
-  sendRetryFromDevice: stand('send-retry')
-}));
+/* This seat's filing key, as a run it filed names it. */
+const OWN_KEY = signingPublicKeyOf(SEAT.signingSecret);
+vi.mock('../../../../packages/web-shared/src/payroll-run-on-device.js', async (real) => {
+  /* The raise as the chain answers it: refused when the test says so, or dropped after the proposal was handed over. */
+  const handed = async (
+    name: string,
+    service: SentWith[0]['service'],
+    filing: RaisedWith[0]['filing'] | null,
+    id: string
+  ): Promise<RoundOnThePage> => {
+    t.calls.push(name);
+    if (t.refusal !== null) throw t.refusal;
+    if (t.dropAfterHanding && filing !== null) {
+      await service.send(filing.newId(), { tx: 'T', version: 1, filer: 'f' });
+      throw new Error('the node dropped the connection');
+    }
+    return { id, chainId: 'ab'.repeat(32), status: 'open', raisedAt: 'now' };
+  };
+  return {
+    ...(await real<typeof RunOnDevice>()),
+    raiseRunOnDevice: async (...a: RaisedWith) => {
+      t.asked.raise.push(a);
+      return handed('raise', a[0].service, a[0].filing, 'prp_raised');
+    },
+    raiseRetryOnDevice: async (...a: RetriedWith) => {
+      t.asked.raiseRetry.push(a);
+      return handed('raise-retry', a[0].service, a[0].filing, 'prp_raised');
+    },
+    sendRaiseFromDevice: async (...a: SentWith) => {
+      t.asked.sendRaise.push(a);
+      return handed('send-raise', a[0].service, null, 'prp_raised');
+    },
+    sendRetryFromDevice: async (...a: ResentWith) => {
+      t.asked.sendRetry.push(a);
+      return handed('send-retry', a[0].service, null, a[1].proposalId);
+    }
+  };
+});
 vi.mock('../../../../packages/web-shared/src/proposal-approved-on-device.js', async (real) => ({
-  ...(await real<typeof import('../../../../packages/web-shared/src/proposal-approved-on-device.js')>()),
-  approveOnDevice: async (doors: any, input: any) => {
+  ...(await real<typeof Approved>()),
+  approveOnDevice: async (...a: ApprovedWith) => {
     t.calls.push('approve');
-    t.doors.push(doors);
-    t.inputs.push(input);
-    return input.round;
+    t.asked.approve.push(a);
+    return a[1].round;
   }
 }));
 vi.mock('../../../../packages/web-shared/src/run-rebuilt-here.js', async (real) => ({
-  ...(await real<typeof import('../../../../packages/web-shared/src/run-rebuilt-here.js')>()),
-  keptRunHere: async (_records: unknown, _account: string, runId: string) => {
+  ...(await real<typeof RunRebuilt>()),
+  keptRunHere: async (...a: Parameters<typeof RunRebuilt.keptRunHere>) => {
+    const [, accountId, runId] = a;
     t.calls.push(`open ${runId}`);
-    if (t.run === null) throw new Error("This company's records hold no payroll run by that name");
-    /* As this seat filed it, unless a test serves another filer; `'filed'` reads back the run the raise just filed. */
-    return { sealed: t.sealed ?? { filedBy: { publicKey: OWN_KEY } }, run: t.run === 'filed' ? t.filed : t.run };
-  },
+    /* `'filed'` reads back the run the raise just filed. */
+    const run = t.run === 'filed' ? t.filed : t.run;
+    if (run === null) throw new Error("This company's records hold no payroll run by that name");
+    const { id, period, status, payslips } = run;
+    /* As this seat filed it, unless a test names another filer. */
+    const filedBy = { publicKey: t.filer ?? OWN_KEY, signature: '5f'.repeat(64) };
+    return {
+      sealed: {
+        id,
+        accountId,
+        period,
+        status,
+        payslips,
+        keyEpoch: 0,
+        sealed: { iv: '00', tag: '00', body: '00' },
+        filedBy
+      },
+      run
+    };
+  }
+}));
+vi.mock('../../../../packages/web-shared/src/payroll-rounds-here.js', async (real) => ({
+  ...(await real<typeof Rounds>()),
   payrollRoundsHere: () => t.rounds
 }));
 vi.mock('../../../../packages/web-shared/src/round-opened-here.js', async (real) => ({
-  ...(await real<typeof import('../../../../packages/web-shared/src/round-opened-here.js')>()),
+  ...(await real<typeof RoundOpened>()),
   openTheRoundHere: async () => {
     t.calls.push('opened');
-    return t.opened;
+    return setFirst(t.opened, 'the opened round');
   }
 }));
 vi.mock('../../../../packages/web-shared/src/run-drawn-here.js', async (real) => {
-  const actual = await real<typeof import('../../../../packages/web-shared/src/run-drawn-here.js')>();
+  const actual = await real<typeof RunDrawn>();
   return {
     ...actual,
-    runDrawnHere: (doors: any, asked: any) => {
-      t.calls.push(`draw ${asked.period}`);
-      return (t.draw ?? actual.runDrawnHere)(doors, asked);
+    runDrawnHere: async (...a: DrawnWith) => {
+      t.calls.push(`draw ${a[1].period}`);
+      return (t.draw ?? actual.runDrawnHere)(...a);
     },
     /* A run stood in for by `t.draw` is filed as it is; a run drawn for real is filed for real. */
-    fileRunDrawnHere: (doors: any, run: any, drawnFrom: any) => {
+    fileRunDrawnHere: async (...a: FiledWith) => {
+      const [, run, drawnFrom] = a;
       t.calls.push(`file ${run.id}`);
       t.filed = run;
       t.drawnFrom = drawnFrom;
-      return (t.file ?? (t.draw === null ? actual.fileRunDrawnHere : async (_d: unknown, r: unknown) => r))(
-        doors,
-        run,
-        drawnFrom
-      );
+      if (t.file !== null) return t.file(...a);
+      return t.draw === null ? actual.fileRunDrawnHere(...a) : run;
     }
   };
 });
 vi.mock('../../../../packages/web-shared/src/people-read-here.js', async (real) => ({
-  ...(await real<typeof import('../../../../packages/web-shared/src/people-read-here.js')>()),
-  readPeopleHere: async () => t.people
+  ...(await real<typeof PeopleRead>()),
+  readPeopleHere: async () => setFirst(t.people, 'the people read')
 }));
 vi.mock('../../../../packages/web-shared/src/record-entered-here.js', async (real) => ({
-  ...(await real<typeof import('../../../../packages/web-shared/src/record-entered-here.js')>()),
+  ...(await real<typeof RecordEntered>()),
   recordsEnteredFor: () => ({
     enter: async () => {
       t.calls.push('entered');
@@ -119,20 +212,20 @@ vi.mock('../../../../packages/web-shared/src/record-entered-here.js', async (rea
   })
 }));
 vi.mock('./upkeep.js', async (real) => {
-  const actual = await real<typeof import('./upkeep.js')>();
+  const actual = await real<typeof Upkeep>();
   return {
     ...actual,
-    upkeepSteps: (company: { reach: (c: unknown) => Promise<unknown>; renew: () => void }) => ({
+    upkeepSteps: (...[company]: Parameters<typeof Upkeep.upkeepSteps>) => ({
       first: {
         title: { key: 'act.upkeep.step.first' },
-        run: async (c: unknown) => {
+        run: async (c: StepContext) => {
           t.calls.push('upkeep-first');
           await company.reach(c);
         }
       },
       last: {
         title: { key: 'act.upkeep.step.last' },
-        run: async (c: unknown) => {
+        run: async (c: StepContext) => {
           t.calls.push('upkeep-last');
           await company.reach(c);
         }
@@ -146,93 +239,66 @@ const { ActionStopped, runAction } = await import('./run.js');
 const { viewOfTheStep } = await import('./company-reach.js');
 /* A draw as the page asks it: no run named, so no people or total. */
 const DRAW_OF_THE_PAGE = { run: undefined, payees: undefined, total: undefined };
-const { readOutcome } = await import('midnight-identity/profile/channel');
 const { pureCircuits: P } = await import('../../../../contracts/managed/contract/index.js');
 const { approveProposalAction } = await import('./approve-proposal.js');
-/* No removal is carried out in these tests: the hook that changes the vault secrets after one is never reached. */
+/* No removal is carried out in these tests: the hooks that change the vault secrets around one are never reached. */
 const AFTER_A_REMOVAL = {
   afterCarried: async (): Promise<never> => {
+    throw new Error('no removal is carried out here');
+  },
+  beforeCarried: async (): Promise<never> => {
     throw new Error('no removal is carried out here');
   }
 };
 
-const secret = newSecret();
-const identity = identityFromSecret(secret);
 const LABEL = drawCompanyLabel();
-const ACCOUNT = 'c0'.repeat(32);
-/* The saved keys hold only the company's pin: the steps here are handed their reach of the company. */
-const PINNED_ONLY = {
-  open: () => ({ read: () => pinnedIn({ accounts: {} }, LABEL, ACCOUNT) }),
-  keep: async () => {}
-} as never;
 const VAULT = 'de'.repeat(32);
 const NET = 'undeployed' as const;
 const NOW_MS = 1_800_000_000_000;
 const NOW = NOW_MS / 1000;
-const SEAT = {
-  signerId: 's1',
-  signingSecret: '01'.repeat(32),
-  wrappingSecret: '02'.repeat(32),
-  blinding: '03'.repeat(32),
-  scope: '04'.repeat(32)
+const LEG: RunLeg = `${TEST_TOKEN}:shielded`;
+/** A vault never read: a proposal counting other people than its payments is refused before any read. */
+const NEVER_READ: VaultHoldings = {
+  held: () => Promise.reject(new Error('the vault was read for a proposal that should have been refused first')),
+  fits: () => Promise.reject(new Error('the vault was asked to fit a proposal that should have been refused first'))
 };
-/* This seat's filing key, as a run it filed names it. */
-const OWN_KEY = signingPublicKeyOf(SEAT.signingSecret as never);
-const KEYS = {
-  epoch: 0,
-  key: '11'.repeat(32),
-  newest: 0,
-  keyAt: () => '11'.repeat(32),
-  sealing: () => ({ key: '11'.repeat(32), epoch: 0 })
-};
-const WORDS = JSON.parse(readFileSync(new URL('../locales/en.json', import.meta.url), 'utf8')) as Record<
-  string,
-  string
->;
-const LEG = `${TEST_TOKEN}:shielded`;
 const hexOf = (b: Uint8Array): string => Buffer.from(b).toString('hex');
 const DIGEST = '5d'.repeat(32);
 const SALT = '5a'.repeat(32);
 /** The proposal as its own sealed record names it: its vault, payload and salt make its identity on the chain. */
-const OPENED = (vault: string) => ({
+const OPENED = (vault: string): Opened => ({
+  summary: 'Payroll 2027-01, 2 recipients',
   digest: DIGEST,
   vault,
   salt: SALT,
-  chainId: hexOf(
-    (P as any).proposalIdOf(Buffer.from(DIGEST, 'hex'), Buffer.from(vault, 'hex'), Buffer.from(SALT, 'hex'))
-  )
+  chainId: hexOf(P.proposalIdOf(Buffer.from(DIGEST, 'hex'), Buffer.from(vault, 'hex'), Buffer.from(SALT, 'hex')))
 });
 
-const intent = (fields: Record<string, string | undefined> = {}): ActIntent =>
-  ({
-    name: 'raise-run',
-    fields: Object.fromEntries(
-      Object.entries({
-        record: 'acc_1',
-        company: LABEL,
-        account: ACCOUNT,
-        run: 'run_1',
-        period: '2027-01',
-        vault: VAULT,
-        token: TEST_TOKEN,
-        form: 'private',
-        payees: '2',
-        total: '300',
-        opensAt: String(NOW + 3600),
-        closesAt: String(NOW + 86_400),
-        ...fields
-      }).filter(([, v]) => v !== undefined)
-    ) as Record<string, string>
-  }) as ActIntent;
+const intent = (fields: Readonly<Record<string, string | undefined>> = {}): ActIntent =>
+  anIntent('raise-run', {
+    record: 'acc_1',
+    company: LABEL,
+    account: ACCOUNT,
+    run: 'run_1',
+    period: '2027-01',
+    vault: VAULT,
+    token: TEST_TOKEN,
+    form: 'private',
+    payees: '2',
+    total: '300',
+    opensAt: String(NOW + 3600),
+    closesAt: String(NOW + 86_400),
+    ...fields
+  });
 
-const employee = (id: string, amount: bigint) => ({
+const employee = (id: string, amount: bigint): Employee => ({
   id,
   name: `Person ${id}`,
   wrappingPublicKey: null,
   asset: TEST_TOKEN,
   amount
 });
-const RUN = (over: Record<string, unknown> = {}) => ({
+const RUN = (over: Partial<PayrollRun> = {}): PayrollRun => ({
   id: 'run_1',
   accountId: 'acc_1',
   period: '2027-01',
@@ -243,124 +309,156 @@ const RUN = (over: Record<string, unknown> = {}) => ({
   payslips: [],
   ...over
 });
-const RAISED = RUN({
-  status: 'proposed',
-  proposalIds: { [LEG]: 'prp_leg' },
-  payout: {
-    [LEG]: {
-      vault: VAULT,
-      opensAt: BigInt(NOW + 3600),
-      closesAt: BigInt(NOW + 86_400),
-      retries: [
-        {
-          originalIndices: [1],
-          vault: VAULT,
-          opensAt: BigInt(NOW + 3600),
-          closesAt: BigInt(NOW + 86_400),
-          proposalId: 'prp_retry'
-        }
-      ]
+/** The run raised, its leg opening at `opensAt`, with one retry of its second person written down. */
+const raisedOpeningAt = (opensAt: bigint): PayrollRun =>
+  RUN({
+    status: 'proposed',
+    proposalIds: { [LEG]: 'prp_leg' },
+    payout: {
+      [LEG]: {
+        root: '9a'.repeat(32),
+        payees: 2n,
+        leaves: [],
+        facts: [],
+        runId: `run_1:${LEG}`,
+        epoch: 0,
+        vault: VAULT,
+        opensAt,
+        closesAt: BigInt(NOW + 86_400),
+        retries: [
+          {
+            originalIndices: [1],
+            root: '9b'.repeat(32),
+            payees: 1n,
+            vault: VAULT,
+            opensAt: BigInt(NOW + 3600),
+            closesAt: BigInt(NOW + 86_400),
+            proposalId: 'prp_retry',
+            proposedBy: 's1',
+            at: 'now'
+          }
+        ]
+      }
     }
-  }
+  });
+const RAISED = raisedOpeningAt(BigInt(NOW + 3600));
+/** A person on the roster, admitted and payable, whose payslips open with `wrappingPublicKey`. */
+const payablePerson = (n: string, name: string, baseAmount: bigint, wrappingPublicKey: string): RosterEmployee =>
+  aPerson({
+    id: `emp_000000000000000000${n}`,
+    accountId: 'acc_1',
+    name,
+    title: 'Engineer',
+    baseAmount,
+    startDate: '2026-10-03',
+    wrappingPublicKey,
+    admittedBy: 'ada',
+    admittedAt: '2026-10-20T09:00:00Z',
+    address: payeeFor(n.repeat(32), NET)
+  });
+const peopleOf = (person: RosterEmployee): PeopleRead.PeopleHere => ({
+  people: [{ person, version: 1, handedOver: false }],
+  notBelieved: [],
+  notPayable: []
 });
 
 const ctxWith = (i: ActIntent) => {
-  const told: Record<string, unknown> = {};
-  const ctx = stepOverItsCall({
+  const told: Record<string, string | number> = {};
+  const ctx = aStepContext({
     intent: i,
-    asker: { origin: 'https://app.example', name: 'Payroll', rdns: 'example.payroll' },
-    person: 'usr_a',
-    held: { identity, secret, account: 0 },
-    at: { step: 3, steps: 4 },
-    signal: new AbortController().signal,
-    relay: async () => {
-      throw new Error('a run is raised through its calls, never a bare relay');
-    },
-    call: async () => ({ status: 200, body: {} }),
-    tell: (o: Record<string, unknown>) => {
+    steps: 4,
+    keys: pinnedIn({ accounts: {} }, LABEL, ACCOUNT),
+    tell: (o) => {
       Object.assign(told, o);
     },
-    keyring: PINNED_ONLY,
     /* As the runner answers: Confirm goes on, Stop ends the action with nothing after it run. */
-    confirm: async (lines: readonly unknown[]) => {
+    confirm: async (lines: readonly Words[]) => {
       t.calls.push('confirm');
       t.confirmed.push([...lines]);
       if (!t.answer) throw new ActionStopped('stopped');
     }
-  }) as unknown as StepContext;
+  });
   return { ctx, told };
 };
-const sent: Array<{ path: string; body: string }> = [];
+const sent: { path: string; body: string }[] = [];
+/** How many records a request for the newest versions names. @throws when it names no list of records. */
+const recordsAsked = (body: string | undefined): number => {
+  const asked: unknown = JSON.parse(body ?? 'null');
+  if (typeof asked !== 'object' || asked === null || !('records' in asked) || !Array.isArray(asked.records))
+    throw new Error('the newest versions were asked of no list of records');
+  return asked.records.length;
+};
 const reachOf = () =>
-  viewOverItsApi({
-    accountId: 'acc_1',
-    label: LABEL,
-    account: ACCOUNT,
-    seat: SEAT,
-    leaf: 'aa'.repeat(32),
-    companyKey: '11'.repeat(32),
-    api: async (path: string, init?: RequestInit) => {
-      if (path.endsWith('/standing'))
-        return {
-          id: 'prp_leg',
-          chainId: (t.opened as { chainId?: string } | null)?.chainId ?? 'ab'.repeat(32),
-          status: 'open'
-        };
-      if (init?.method === 'POST') sent.push({ path, body: String(init.body) });
-      return [];
-    },
-    send: async () => ({ status: 200, body: {} }),
-    holders: async () => ({
-      seats: ['aa'.repeat(32)],
-      committee: [],
-      threshold: 1,
-      approvals: 1,
-      vaultThresholds: [{ vault: VAULT, threshold: 2 }],
-      adoptedVaults: [VAULT],
-      account: ACCOUNT
-    }),
-    judges: {
-      /* A directory that names no record: the company has no runs or proposals yet, and every kind was asked whole. */
-      directoryHereFor: () => async () => ({
-        dir: { seats: [] },
-        leafOf: () => null,
-        records: { asked: { kinds: { has: () => true } }, history: new Map(), notYetAnchored: [] }
+  viewOverItsApi(
+    aCompanyReachServing({
+      accountId: 'acc_1',
+      label: LABEL,
+      account: ACCOUNT,
+      seat: SEAT,
+      leaf: 'aa'.repeat(32),
+      companyKey: '11'.repeat(32),
+      api: async (path: string, init?: RequestInit) => {
+        if (path.endsWith('/standing'))
+          return { id: 'prp_leg', chainId: t.opened?.chainId ?? 'ab'.repeat(32), status: 'open' };
+        if (init?.method === 'POST') sent.push({ path, body: String(init.body) });
+        return [];
+      },
+      send: async () => ({ status: 200, body: {} }),
+      holders: async () => ({
+        ...holdersAdopting([VAULT]),
+        seats: ['aa'.repeat(32)],
+        vaultThresholds: [{ vault: VAULT, threshold: 2 }],
+        account: ACCOUNT
       }),
-      filingJudgeFor: () => async () => null,
-      leavesFor: () => async () => [],
-      keysFoundFor: async () => ({})
-    },
-    sealed: {},
-    companyKeys: KEYS,
-    roster: async () => ({ id: 'acc_1', signers: [], policy: { threshold: 1, limitsByRole: {} } }),
-    builder: {
-      roundsOnChain: async ({ chainIds }: { chainIds: string[] }) =>
-        Object.fromEntries(chainIds.map((id) => [id, t.standing]))
-    },
-    chain: {
-      indexer: { indexerUri: 'https://indexer.wallet.example', indexerWsUri: 'wss://indexer.wallet.example' },
-      callState: async () => ({ blockHash: 'b'.repeat(64), accountState: 'AS', parameters: 'PP' }),
-      payments: async (_a: string, _l: string, entries: string[]) => ({
-        payKeyCommitment: null,
-        held: [],
-        openRounds: [],
-        entries: entries.length
+      judges: judgesServing({
+        /* A directory that names no seat or record: the company has no runs or proposals yet. */
+        directoryHereFor: () => async () => {
+          const one = await aOneSeatDirectory('acc_1', 's1', '00'.repeat(32));
+          return { ...one, dir: { ...one.dir, seats: [] } };
+        },
+        /* Every filing believed, and no seat's leaf read: what the wallet decides here does not rest on them. */
+        filingJudgeFor: () => async () => () => null,
+        leavesFor: () => async () => []
       }),
-      roles: async () => []
-    }
-  });
-const reach = {
-  chain: () => ({}) as never,
-  builder: () => ({}) as never,
+      companyKeys: aCompanyKeyHere(),
+      roster: async () => ({ ...acmeAccountOf('acc_1', [], ACCOUNT, LABEL), notBelieved: [], refused: [] }),
+      builder: aWorkerAnswering({
+        roundsOnChain: async ({ chainIds }) => Object.fromEntries(chainIds.map((id) => [id, t.standing]))
+      }),
+      chain: aChainServing({
+        indexer: { indexerUri: 'https://indexer.wallet.example', indexerWsUri: 'wss://indexer.wallet.example' },
+        callState: async () => ({ blockHash: 'b'.repeat(64), accountState: 'AS', parameters: 'PP' }),
+        payments: async (_a: string, _l: string, entries: string[]) => ({
+          payKeyCommitment: null,
+          held: [],
+          openRounds: [],
+          entries: entries.length
+        }),
+        roles: async () => []
+      })
+    })
+  );
+/* The company as the last step reached it, whose view a draw stood in for reads through. */
+let reached: ReturnType<typeof reachOf> | null = null;
+const reach: RaiseRunReach = {
+  chain: () => aChainServing({}),
+  builder: () => aWorkerAnswering({}),
   now: () => NOW_MS,
-  pause: async () => {},
-  secrets: () => ({}) as never,
-  reachFor: async () => reachOf() as never,
+  pause: async () => undefined,
+  secrets: () => ({
+    keep: nothingElse('keeping a vault secret'),
+    held: nothingElse('reading a vault secret'),
+    drop: nothingElse('dropping a vault secret')
+  }),
+  reachFor: async () => {
+    reached = reachOf();
+    return reached;
+  },
   assets: registryWithTestPrivateForms(),
   network: NET,
   waitMs: 3,
   everyMs: 1,
-  kept: () => ({ payments: {} as never, charges: {} as never })
+  kept: () => ({ payments: inFlightInMemory<PaymentInFlight>(), charges: inFlightInMemory<ChargeInFlight>() })
 };
 const action = () => raiseRunAction(reach);
 const run = async (i: ActIntent) => {
@@ -369,29 +467,23 @@ const run = async (i: ActIntent) => {
   for (const s of steps) await s.run(ctx);
   return told;
 };
-const refusedWith = async (i: ActIntent): Promise<string> => {
-  const e = await run(i).then(
-    () => null,
-    (x: unknown) => x
-  );
-  expect(e).toBeInstanceOf(StepRefused);
-  return (e as StepRefused).words.key;
-};
+const refusedWith = async (i: ActIntent): Promise<string> => (await refusedAs(run(i))).words.key;
 const raised = () => t.calls.filter((c) => /^(raise|send)/u.test(c));
 
 beforeEach(() => {
   t.calls = [];
-  t.doors = [];
-  t.inputs = [];
+  t.asked = { raise: [], raiseRetry: [], sendRaise: [], sendRetry: [], approve: [] };
   t.run = RUN();
   t.opened = null;
   t.dropAfterHanding = false;
+  t.refusal = null;
   t.rounds = [];
   t.draw = null;
   t.file = null;
   t.people = null;
   sent.length = 0;
-  t.sealed = null;
+  t.filer = null;
+  reached = null;
   t.filed = null;
   t.confirmed = [];
   t.answer = true;
@@ -459,29 +551,23 @@ describe('THE WINDOW SHOWS THE RUN AS THE PAGE GAVE IT, AND WHAT ITS FORM MAKES 
 describe('A RUN WITH NO WINDOW, OR ONE OPENING AT OR BEFORE NOW, IS REFUSED BEFORE ANYTHING IS BUILT', () => {
   it('refuses at the check and again at the step, and builds, draws and sends nothing', async () => {
     /* RED WHEN: a run is raised with no window, or with a window the wallet invents. */
-    expect((await action().check(intent({ opensAt: undefined }), {} as never))?.key).toBe(
-      'act.raise-run.why.no-window'
-    );
-    expect((await action().check(intent({ closesAt: String(NOW) }), {} as never))?.key).toBe(
-      'act.raise-run.why.no-window'
-    );
+    expect((await action().check(intent({ opensAt: undefined }), HELD))?.key).toBe('act.raise-run.why.no-window');
+    expect((await action().check(intent({ closesAt: String(NOW) }), HELD))?.key).toBe('act.raise-run.why.no-window');
     /* RED WHEN: a window that opens now or earlier is raised, so the run can never be withdrawn. */
-    expect((await action().check(intent({ opensAt: String(NOW) }), {} as never))?.key).toBe(
-      'act.raise-run.why.window-open'
-    );
+    expect((await action().check(intent({ opensAt: String(NOW) }), HELD))?.key).toBe('act.raise-run.why.window-open');
     expect(await refusedWith(intent({ opensAt: String(NOW - 1) }))).toBe('act.raise-run.why.window-open');
     expect(
       await refusedWith(intent({ run: undefined, payees: undefined, total: undefined, opensAt: String(NOW) }))
     ).toBe('act.raise-run.why.window-open');
     expect(t.calls.filter((c) => !c.startsWith('upkeep'))).toEqual([]);
     /* RED WHEN: a raise written down whose window has since opened is sent again. */
-    t.run = { ...RAISED, payout: { [LEG]: { ...(RAISED as any).payout[LEG], opensAt: BigInt(NOW - 10) } } };
+    t.run = raisedOpeningAt(BigInt(NOW - 10));
     expect(await refusedWith(intent({ proposal: 'prp_leg', opensAt: String(NOW - 10) }))).toBe(
       'act.raise-run.why.window-open'
     );
     /* RED WHEN: a raise written down is sent again with no window shown, so what it pays from and until is never seen. */
     expect(
-      (await action().check(intent({ proposal: 'prp_leg', opensAt: undefined, closesAt: undefined }), {} as never))?.key
+      (await action().check(intent({ proposal: 'prp_leg', opensAt: undefined, closesAt: undefined }), HELD))?.key
     ).toBe('act.raise-run.why.no-window');
     expect(raised()).toEqual([]);
   });
@@ -492,7 +578,8 @@ describe("THE RUN IS RAISED THROUGH THE ONE RECORDS DOOR, WITH THE ACCOUNT'S CIR
     const told = await run(intent());
     /* RED WHEN: the run is raised without being opened, or through another raise. */
     expect(t.calls.filter((c) => !c.startsWith('upkeep'))).toEqual(['open run_1', 'raise']);
-    expect(t.inputs[0]).toMatchObject({
+    const [doors, input] = setFirst(t.asked.raise[0] ?? null, 'a raise');
+    expect(input).toMatchObject({
       runId: 'run_1',
       asset: TEST_TOKEN,
       form: 'shielded',
@@ -500,7 +587,6 @@ describe("THE RUN IS RAISED THROUGH THE ONE RECORDS DOOR, WITH THE ACCOUNT'S CIR
       opensAt: String(NOW + 3600),
       closesAt: String(NOW + 86_400)
     });
-    const doors = t.doors[0];
     /* RED WHEN: the raise cannot build the payout tree, because no product caller supplies the account's circuits. */
     for (const k of [
       'buildRun',
@@ -511,10 +597,10 @@ describe("THE RUN IS RAISED THROUGH THE ONE RECORDS DOOR, WITH THE ACCOUNT'S CIR
       'retrySaltOf',
       'noVault',
       'detailsOf'
-    ])
+    ] as const)
       expect(typeof doors.runs[k], k).not.toBe('undefined');
     /* RED WHEN: the vault's spending policy, the payments the account records or the heads this wallet checked are not read here. */
-    expect(typeof doors.records.spendingPolicies.onChain).toBe('function');
+    expect(typeof doors.records.spendingPolicies?.onChain).toBe('function');
     expect((await doors.records.payments.read(['e1'])).entries).toBe(1);
     expect(typeof doors.records.checked).toBe('function');
     expect(typeof doors.holdings.held).toBe('function');
@@ -533,7 +619,7 @@ describe("THE RUN IS RAISED THROUGH THE ONE RECORDS DOOR, WITH THE ACCOUNT'S CIR
       ['period', '2027-02', 'it pays for 2027-01']
     ] as const) {
       t.calls = [];
-      const e = (await run(intent({ [field]: value })).catch((x: unknown) => x)) as StepRefused;
+      const e = await refusedAs(run(intent({ [field]: value })));
       /* RED WHEN: the wallet raises a run other than the one its window showed. */
       expect(e.words.key, field).toBe('act.raise-run.why.not-as-shown');
       expect(String(e.words.values?.['says']), field).toContain(says);
@@ -542,7 +628,7 @@ describe("THE RUN IS RAISED THROUGH THE ONE RECORDS DOOR, WITH THE ACCOUNT'S CIR
     /* RED WHEN: a run that pays the vendors is raised from a window that showed the employees. */
     t.run = RUN({ list: 'vendors' });
     t.calls = [];
-    const e = (await run(intent()).catch((x: unknown) => x)) as StepRefused;
+    const e = await refusedAs(run(intent()));
     expect(e.words.key).toBe('act.raise-run.why.not-as-shown');
     expect(String(e.words.values?.['says'])).toContain('vendors');
     expect(raised()).toEqual([]);
@@ -554,18 +640,20 @@ describe("THE RUN IS RAISED THROUGH THE ONE RECORDS DOOR, WITH THE ACCOUNT'S CIR
     const told = await run(intent({ run: undefined, payees: undefined, total: undefined }));
     /* RED WHEN: the page is not told the run drawn here and the proposal raised, so it must ask the service's list to send again. */
     expect(told).toMatchObject({ run: 'run_drawn', proposal: 'prp_raised' });
-    expect(readOutcome({ ...told } as never, 'raise-run')).toMatchObject({ run: 'run_drawn', proposal: 'prp_raised' });
+    expect(readOutcome({ ...told }, 'raise-run')).toMatchObject({ run: 'run_drawn', proposal: 'prp_raised' });
     t.dropAfterHanding = true;
     const steps = action().steps(intent({ run: undefined, payees: undefined, total: undefined }));
     const { ctx, told: after } = ctxWith(intent({ run: undefined, payees: undefined, total: undefined }));
-    const stopped = (await (async () => {
-      for (const st of steps) await st.run(ctx);
-    })().catch((x: unknown) => x)) as StepRefused;
+    const stopped = await refusedAs(
+      (async () => {
+        for (const st of steps) await st.run(ctx);
+      })()
+    );
     expect(stopped.words.key).toBe('act.raise-run.why.raise-may-be-sent');
     /* RED WHEN: after a raise that may have been sent, the page is not told which proposal to send again. */
     expect(after['run']).toBe('run_drawn');
     expect(String(after['proposal'])).toMatch(/^prp_/u);
-    expect(readOutcome({ ...after } as never, 'raise-run')).not.toBeNull();
+    expect(readOutcome({ ...after }, 'raise-run')).not.toBeNull();
     t.dropAfterHanding = false;
   });
 
@@ -574,19 +662,16 @@ describe("THE RUN IS RAISED THROUGH THE ONE RECORDS DOOR, WITH THE ACCOUNT'S CIR
     await run(intent({ indices: '1', payees: '1', total: '200' }));
     /* RED WHEN: a retry is raised as a leg, or for other people. */
     expect(raised()).toEqual(['raise-retry']);
-    expect(t.inputs[0]).toMatchObject({ indices: [1], vault: VAULT });
+    expect(t.asked.raiseRetry[0]?.[1]).toMatchObject({ indices: [1], vault: VAULT });
     t.calls = [];
-    t.inputs = [];
     await run(intent({ proposal: 'prp_leg' }));
     await run(intent({ proposal: 'prp_retry', payees: '1', total: '200' }));
     /* RED WHEN: a raise written down is sent as a retry, or a retry as the leg. */
     expect(raised()).toEqual(['send-raise', 'send-retry']);
-    expect(t.inputs[1]).toMatchObject({ proposalId: 'prp_retry' });
+    expect(t.asked.sendRetry[0]?.[1]).toMatchObject({ proposalId: 'prp_retry' });
     /* RED WHEN: a raise written down is sent again over another window than the one it was written down with. */
     t.calls = [];
-    const e = (await run(intent({ proposal: 'prp_leg', closesAt: String(NOW + 90_000) })).catch(
-      (x: unknown) => x
-    )) as StepRefused;
+    const e = await refusedAs(run(intent({ proposal: 'prp_leg', closesAt: String(NOW + 90_000) })));
     expect(e.words.key).toBe('act.raise-run.why.not-as-shown');
     expect(String(e.words.values?.['says'])).toContain('another payment window');
     expect(raised()).toEqual([]);
@@ -594,6 +679,30 @@ describe("THE RUN IS RAISED THROUGH THE ONE RECORDS DOOR, WITH THE ACCOUNT'S CIR
     t.calls = [];
     expect(await refusedWith(intent({ proposal: 'prp_other' }))).toBe('act.raise-run.why.not-as-shown');
     expect(raised()).toEqual([]);
+  });
+
+  it('says in plain words that a retry counting other people than the signers approved was stopped with no fee spent', async () => {
+    t.run = RAISED;
+    const registry = registryWithTestPrivateForms();
+    const counted = await refuseWhatTheVaultCannotPay(NEVER_READ, {
+      vault: VAULT,
+      asset: registry.require(TEST_TOKEN),
+      total: 200n,
+      payees: 2n,
+      payments: [{ payee: { kind: 'shielded' }, token: TEST_TOKEN, amount: 200n }],
+      sentAgain: true
+    }).catch((x: unknown) => x);
+    if (!(counted instanceof Error)) throw new Error('the vault check let a retry through that counts other people');
+    t.refusal = counted;
+    const e = await run(intent({ proposal: 'prp_retry', payees: '1', total: '200' })).catch((x: unknown) => x);
+    if (!(e instanceof StepRefused)) throw new Error('the retry was not refused');
+    const page = createTranslator([{ tag: 'en', messages: WORDS }], 'en');
+    /* RED WHEN: the page's words for this refusal do not say what happened, that nothing was spent and what to do. */
+    expect(page.t(e.words.key, { ...(e.words.values ?? {}) })).toBe(
+      'The run was not raised: This proposal pays a different number of people than the signers approved, so it was ' +
+        'stopped. Raise the run again from the approved list. Nothing was raised and no fee was spent. Nothing was sent ' +
+        'to the network.'
+    );
   });
 
   it('draws the run when none is named, then raises the run it drew', async () => {
@@ -622,13 +731,18 @@ describe('A RUN THE PAGE DOES NOT NAME IS DRAWN, SHOWN WITH ITS NUMBERS, AND FIL
     RUN({
       id: 'run_drawn',
       employees: [employee('e1', 100n), employee('e2', 200n), { ...employee('e3', 7n), asset: OTHER_TOKEN }],
-      skips: { people: [{ employeeId: 'e4', name: 'Person e4', waiting: 'outside their dates' }], decisions: {} }
+      skips: {
+        people: [{ employeeId: 'e4', name: 'Person e4', waiting: 'outside their dates' }],
+        decisions: emptyRegister('ab'.repeat(32), 3)
+      }
     });
 
   it('shows the month, list, vault, currency and form, the people and the total the draw gave, once, then files and raises that run', async () => {
     /* The draw reads one person through the seat step's view, at the newest version that view serves. */
-    t.draw = async (doors: any) => {
-      await doors.view.current().newest([{ store: 'company', kind: 'person', id: 'e1' }]);
+    t.draw = async () => {
+      await setFirst(reached, 'the company reached')
+        .stepView.current()
+        .newest([{ store: 'company', kind: 'person', id: 'e1' }]);
       return drawnRun();
     };
     t.run = drawnRun();
@@ -674,9 +788,14 @@ describe('A RUN THE PAGE DOES NOT NAME IS DRAWN, SHOWN WITH ITS NUMBERS, AND FIL
       }
     });
     expect(lines.at(-1)).toEqual({ key: 'act.raise-run.confirm.ask' });
-    for (const l of lines as Array<{ key: string }>) expect(WORDS[l.key], l.key).toBeTruthy();
+    for (const l of lines) expect(WORDS[l.key], l.key).toBeTruthy();
     /* RED WHEN: the raise is not of the leg confirmed, or the page is not told the run and the proposal to name for later legs. */
-    expect(t.inputs[0]).toMatchObject({ runId: 'run_drawn', asset: TEST_TOKEN, form: 'shielded', vault: VAULT });
+    expect(t.asked.raise[0]?.[1]).toMatchObject({
+      runId: 'run_drawn',
+      asset: TEST_TOKEN,
+      form: 'shielded',
+      vault: VAULT
+    });
     expect(told).toMatchObject({ run: 'run_drawn', proposal: 'prp_raised', state: 'raised' });
     expect(action().steps(intent(DRAW))[0]!.title.key).toBe('act.raise-run.step.seat-and-confirm');
   });
@@ -688,13 +807,13 @@ describe('A RUN THE PAGE DOES NOT NAME IS DRAWN, SHOWN WITH ITS NUMBERS, AND FIL
       ...drawnRun(),
       employees: [employee('e1', 100n), employee('e9', 200n), { ...employee('e3', 7n), asset: OTHER_TOKEN }]
     });
-    const swapped = (await run(intent(DRAW)).catch((x: unknown) => x)) as StepRefused;
+    const swapped = await refusedAs(run(intent(DRAW)));
     /* RED WHEN: a run read back under the confirmed run's name that pays other people is raised. */
     expect(swapped.words.key).toBe('act.raise-run.why.not-as-shown');
     expect(String(swapped.words.values?.['says'])).toContain('other people than the run you confirmed');
     t.run = drawnRun();
-    t.sealed = { filedBy: { publicKey: signingPublicKeyOf('09'.repeat(32) as never) } };
-    const theirs = (await run(intent(DRAW)).catch((x: unknown) => x)) as StepRefused;
+    t.filer = signingPublicKeyOf('09'.repeat(32));
+    const theirs = await refusedAs(run(intent(DRAW)));
     /* RED WHEN: a run another seat filed under the confirmed run's name is raised. */
     expect(theirs.words.key).toBe('act.raise-run.why.not-as-shown');
     expect(String(theirs.words.values?.['says'])).toContain('filed by another seat');
@@ -702,25 +821,8 @@ describe('A RUN THE PAGE DOES NOT NAME IS DRAWN, SHOWN WITH ITS NUMBERS, AND FIL
   });
 
   it('on Stop raises nothing, files nothing and sends nothing', async () => {
-    const slip = newWrappingKeypair();
-    const person = {
-      id: 'emp_00000000000000000032',
-      accountId: 'acc_1',
-      name: 'Payee 32',
-      email: null,
-      title: 'Engineer',
-      asset: TEST_TOKEN,
-      baseAmount: 400000n,
-      startDate: '2026-10-03',
-      status: 'active',
-      wrappingPublicKey: slip.publicKey,
-      handedOverBy: null,
-      admittedBy: 'ada',
-      admittedAt: '2026-10-20T09:00:00Z',
-      selfRaised: false,
-      address: payeeFor('32'.repeat(32), NET)
-    };
-    t.people = { people: [{ person, version: 1, handedOver: false }], notBelieved: [], notPayable: [] };
+    const person = payablePerson('32', 'Payee 32', 400000n, newWrappingKeypair().publicKey);
+    t.people = peopleOf(person);
     t.answer = false;
     const { ctx, told } = ctxWith(intent(DRAW));
     const e = await (async () => {
@@ -737,17 +839,17 @@ describe('A RUN THE PAGE DOES NOT NAME IS DRAWN, SHOWN WITH ITS NUMBERS, AND FIL
 
   it('refuses a draw the page gives people or a total for, or whose run pays nobody in the leg asked, with nothing shown or filed', async () => {
     /* RED WHEN: a page's own count or total is taken for a run only the wallet draws. */
-    expect((await action().check(intent({ run: undefined, total: undefined }), {} as never))?.key).toBe(
+    expect((await action().check(intent({ run: undefined, total: undefined }), HELD))?.key).toBe(
       'act.raise-run.why.not-a-run'
     );
-    expect((await action().check(intent({ run: undefined, payees: undefined }), {} as never))?.key).toBe(
+    expect((await action().check(intent({ run: undefined, payees: undefined }), HELD))?.key).toBe(
       'act.raise-run.why.not-a-run'
     );
     expect(await refusedWith(intent({ run: undefined }))).toBe('act.raise-run.why.not-a-run');
     expect(t.calls).toEqual([]);
     /* RED WHEN: a refusal says only what the page sent, not what to send instead and what resolves it, or a retry or resend with no run loses its own words. */
     const says = async (fields: Record<string, string | undefined>) =>
-      String((await action().check(intent(fields), {} as never))?.values?.['says']);
+      String((await action().check(intent(fields), HELD))?.values?.['says']);
     expect(await says({ run: undefined })).toMatch(/leave them out, or name the run they belong to$/u);
     expect(await says({ run: undefined, indices: '1', payees: '1' })).toBe(
       'a retry pays people of a run already raised. Name that run'
@@ -778,64 +880,35 @@ describe('A RUN THE PAGE DOES NOT NAME IS DRAWN, SHOWN WITH ITS NUMBERS, AND FIL
 
 describe('OVER THE REAL RUNNER, A DRAW ASKS ITS CONFIRM BEFORE ANYTHING IS HANDED OVER', () => {
   it('reads only, asks Confirm once, then files and raises; on Stop nothing is handed over at all', async () => {
-    const slip = newWrappingKeypair();
-    const person = {
-      id: 'emp_00000000000000000033',
-      accountId: 'acc_1',
-      name: 'Payee 33',
-      email: null,
-      title: 'Engineer',
-      asset: TEST_TOKEN,
-      baseAmount: 300000n,
-      startDate: '2026-10-03',
-      status: 'active',
-      wrappingPublicKey: slip.publicKey,
-      handedOverBy: null,
-      admittedBy: 'ada',
-      admittedAt: '2026-10-20T09:00:00Z',
-      selfRaised: false,
-      address: payeeFor('33'.repeat(32), NET)
-    };
-    const fields = Object.fromEntries(Object.entries(intent(DRAW_OF_THE_PAGE).fields)) as Record<string, string>;
-    const request = {
+    const person = payablePerson('33', 'Payee 33', 300000n, newWrappingKeypair().publicKey);
+    const request: ActRequest = {
       schema: 'midnight-identity/disclosure-request/v1',
       kind: 'act',
-      requester: { origin: 'https://app.example', name: 'Payroll', rdns: 'example.payroll' },
+      requester: ASKER,
       purpose: 'A test.',
       nonce: 'n1',
       expiresAt: NOW_MS + 20 * 60_000,
       hearsProgress: true,
       person: 'usr_a',
-      intent: { name: 'raise-run', fields },
+      intent: intent(DRAW_OF_THE_PAGE),
       /* The person's saved keys, sealed as the service holds them, holding the company's pin. */
-      keyring: {
-        sealed: sealKeyring(
-          pinnedIn({ accounts: {} }, LABEL, ACCOUNT),
-          toHex(
-            keyringSealKeyFor(identity, {
-              requester: { origin: 'https://app.example', name: 'Payroll', rdns: 'example.payroll' },
-              person: 'usr_a'
-            })
-          )
-        ).sealed,
-        version: 1
-      }
-    } as unknown as ActRequest;
+      keyring: handedInFor(HELD.identity, ASKER, 'usr_a', pinnedIn({ accounts: {} }, LABEL, ACCOUNT))
+    };
     /* A request that only reads: a GET, or a POST to the newest versions or the records read, as a view reads before it writes. */
     const READ_ONLY = /^(GET |POST \/api\/accounts\/acc_1\/(manifest\/newest|records\/read)$)/u;
     const drive = async (answer: boolean) => {
-      t.people = { people: [{ person, version: 1, handedOver: false }], notBelieved: [], notPayable: [] };
+      t.people = peopleOf(person);
       t.run = 'filed';
       const posted: string[] = [];
       const atConfirm: string[][] = [];
       const ended: unknown[] = [];
-      const channel = {
+      const channel: ActingChannel = {
         step: () => true,
         relay: async () => {
           posted.push('relay');
           return 'relayed';
         },
-        call: async (_at: unknown, method: string, path: string, body?: string) => {
+        call: async (_at, method, path, body) => {
           posted.push(`${method} ${path}`);
           /* The service as a view reads it first: no directory filed yet, and no record entered. */
           if (path.endsWith('/directory')) return { of: 'answered', status: 200, body: { filings: [] } };
@@ -843,38 +916,41 @@ describe('OVER THE REAL RUNNER, A DRAW ASKS ITS CONFIRM BEFORE ANYTHING IS HANDE
             return {
               of: 'answered',
               status: 200,
-              body: { versions: (JSON.parse(body!) as { records: unknown[] }).records.map(() => 0) }
+              body: { versions: Array.from({ length: recordsAsked(body) }, () => 0) }
             };
           return { of: 'answered', status: 200, body: method === 'GET' ? [] : {} };
         },
-        answer: (a: unknown) => {
+        answer: (a) => {
           ended.push(a);
           return true;
-        }
-      } as unknown as ActingChannel;
+        },
+        keep: nothingElse('keeping the saved keys through the page'),
+        refuse: nothingElse('refusing the page'),
+        progress: nothingElse("telling the page what it's doing"),
+        over: nothingElse('asking whether the page is gone'),
+        stop: nothingElse('stopping the page')
+      };
       /* The company is reached through the step's own view over the runner's calls, as the product reaches it. */
-      const overTheRunner = {
+      const overTheRunner: RaiseRunReach = {
         ...reach,
         reachFor: async (c: StepContext) => {
           const r = reachOf();
           const chain = { ...r.chain, holders: async () => r.holders() };
-          return Object.assign(r, {
-            stepView: viewOfTheStep(c, { ...r, chain } as never, { judges: r.judges as never })
-          }) as never;
+          return Object.assign(r, { stepView: viewOfTheStep(c, { ...r, chain }, { judges: r.judges }) });
         }
       };
       await runAction({
         definition: raiseRunAction(overTheRunner),
         request,
         channel,
-        held: { identity, secret, account: 0 } as never,
+        held: HELD,
         stop: new AbortController().signal,
         now: () => NOW_MS,
         confirm: async () => {
           atConfirm.push([...posted]);
           return answer;
         },
-        marks: { markOf: () => null, raise: () => {} }
+        marks: marksInMemory()
       });
       return { posted, atConfirm, ended };
     };
@@ -899,24 +975,8 @@ describe('WHAT THE DRAW SENDS THE SERVICE IS SEALED: NO PERSON, AMOUNT, PAYEE OR
   it('files the run drawn here under the company key, and the filing names nobody', async () => {
     const slip = newWrappingKeypair();
     const address = payeeFor('31'.repeat(32), NET);
-    const person = {
-      id: 'emp_00000000000000000031',
-      accountId: 'acc_1',
-      name: 'Wilhelmina Quarterhouse',
-      email: null,
-      title: 'Engineer',
-      asset: TEST_TOKEN,
-      baseAmount: 500051n,
-      startDate: '2026-10-03',
-      status: 'active',
-      wrappingPublicKey: slip.publicKey,
-      handedOverBy: null,
-      admittedBy: 'ada',
-      admittedAt: '2026-10-20T09:00:00Z',
-      selfRaised: false,
-      address
-    };
-    t.people = { people: [{ person, version: 1, handedOver: false }], notBelieved: [], notPayable: [] };
+    const person = payablePerson('31', 'Wilhelmina Quarterhouse', 500051n, slip.publicKey);
+    t.people = peopleOf(person);
     t.run = null;
     const e = await run(intent({ run: undefined, payees: undefined, total: undefined })).catch((x: unknown) => x);
     /* The draw ran and filed; opening it again is stood in for, so the raise stops there. */
@@ -933,33 +993,28 @@ describe('WHAT THE DRAW SENDS THE SERVICE IS SEALED: NO PERSON, AMOUNT, PAYEE OR
 });
 
 describe('A PAYROLL RUN IS APPROVED THROUGH THE ONE APPROVAL, AND ONLY WHEN IT IS THE RUN SHOWN', () => {
-  const approve = (fields: Record<string, string | undefined> = {}): ActIntent =>
-    ({
-      name: 'approve-proposal',
-      fields: Object.fromEntries(
-        Object.entries({
-          record: 'acc_1',
-          company: LABEL,
-          account: ACCOUNT,
-          proposal: 'prp_leg',
-          kind: 'payroll',
-          run: 'run_1',
-          period: '2027-01',
-          vault: VAULT,
-          token: TEST_TOKEN,
-          form: 'private',
-          payees: '2',
-          total: '300',
-          ...fields
-        }).filter(([, v]) => v !== undefined)
-      ) as Record<string, string>
-    }) as ActIntent;
-  const approver = () =>
-    approveProposalAction({
-      ...reach,
-      ...AFTER_A_REMOVAL,
-      commitments: async () => ({}) as never
-    } as never);
+  const approve = (fields: Readonly<Record<string, string | undefined>> = {}): ActIntent =>
+    anIntent('approve-proposal', {
+      record: 'acc_1',
+      company: LABEL,
+      account: ACCOUNT,
+      proposal: 'prp_leg',
+      kind: 'payroll',
+      run: 'run_1',
+      period: '2027-01',
+      vault: VAULT,
+      token: TEST_TOKEN,
+      form: 'private',
+      payees: '2',
+      total: '300',
+      ...fields
+    });
+  const approving: ApproveProposalReach = {
+    ...reach,
+    ...AFTER_A_REMOVAL,
+    commitments: async () => MidnightCommitments
+  };
+  const approver = () => approveProposalAction(approving);
   const steps = async (i: ActIntent) => {
     const all = approver().steps(i);
     const { ctx, told } = ctxWith(i);
@@ -984,12 +1039,12 @@ describe('A PAYROLL RUN IS APPROVED THROUGH THE ONE APPROVAL, AND ONLY WHEN IT I
     for (const k of ['period', 'payees', 'total', 'vault'])
       expect(shown, k).toContainEqual([`act.raise-run.shown.${k}`, 'page']);
     expect(shown).toContainEqual(['act.approve-proposal.shown.run-matched', 'action']);
-    expect(await approver().check(approve(), {} as never)).toBeNull();
+    expect(await approver().check(approve(), HELD)).toBeNull();
     const told = await steps(approve());
     /* RED WHEN: a payroll proposal cannot be approved in the wallet. */
     expect(t.calls.filter((c) => c === 'approve')).toEqual(['approve']);
     /* RED WHEN: the approval reads the run through anything but the one records door. */
-    expect(typeof t.doors[0].records.payments.read).toBe('function');
+    expect(typeof setFirst(t.asked.approve[0] ?? null, 'an approval')[0].records?.payments?.read).toBe('function');
     expect(told).toMatchObject({ approvals: 1, needed: 2 });
   });
 

@@ -1,7 +1,5 @@
 // @vitest-environment jsdom
-/*
- * Every screen reads the same on a company of twice the records with twice the seats as on the company of the first size: the same routes, wallet asks and chain, builder and indexer reads on every page.
- */
+/* Every screen reads the same on a company of twice the records with twice the seats as at the first size. */
 import { aCompanyOf } from './company-harness.test-support.js';
 import { SCREEN_PINS } from './screen-count-pins.test-support.js';
 import { screensCountedOn } from './screen-counts.test-support.js';

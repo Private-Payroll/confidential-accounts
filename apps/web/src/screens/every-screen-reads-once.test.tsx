@@ -1,26 +1,14 @@
 // @vitest-environment jsdom
-/*
- * Every screen a company is read from reads the same at every size of the company: each page of each screen on the
- * inventory is opened twice on a device that has checked the company before, the second opening counted, then again
- * after the company grows its people, vendors, vaults and open proposals each by a number of its own. Every route, wallet ask and chain,
- * builder or indexer read must count the same at both sizes, each kind of record a read asks must be asked the same number of
- * times or one more for each one more of what the kind grows with, and every answer must carry what the service holds and what was asked. A page this harness cannot open is
- * named with why, so no screen on the inventory is passed over unsaid.
- */
+/* Every screen reads the same at every size of the company: each page on the inventory opened twice on a device that has
+ * checked the company, the second opening counted, before and after the company grows. */
 import { describe, expect, it } from 'vitest';
+
 import { PAGES } from '../pages.js';
-import { aCompanyOf } from './company-harness.test-support.js';
-import { SCREEN_PINS } from './screen-count-pins.test-support.js';
-import {
-  differences,
-  NOT_OPENED,
-  openedTwice,
-  PAGES_COUNTED,
-  readsOf,
-  type PageId
-} from './screen-counts.test-support.js';
-import { askedBeyondWhatGrew, carriedNotAsHeldIn } from './screen-carried.test-support.js';
 import type { CompanyHeld, ScreenCount } from './company-harness.test-support.js';
+import { aCompanyOf, pageIdOf } from './company-harness.test-support.js';
+import { askedBeyondWhatGrew, carriedNotAsHeldIn } from './screen-carried.test-support.js';
+import { SCREEN_PINS } from './screen-count-pins.test-support.js';
+import { differences, NOT_OPENED, openedTwice, PAGES_COUNTED, readsOf } from './screen-counts.test-support.js';
 import { tableHeld, tableSource } from './screen-pins-writer.test-support.js';
 
 const company = aCompanyOf({ people: 3, vendors: 2, vaults: 2, proposals: 1 });
@@ -43,7 +31,7 @@ describe('EVERY SCREEN A COMPANY IS READ FROM READS THE SAME AT EVERY SIZE OF TH
     /* RED WHEN: a screen on the inventory draws a page that is not a company's page, so its reads are counted nowhere. */
     expect(PAGES_COUNTED.filter(({ page }) => !Object.hasOwn(PAGES, page))).toEqual([]);
     const notACompanysPage = PAGES_COUNTED.filter(
-      ({ page }) => PAGES[page as PageId].audience !== 'company' && !Object.hasOwn(NOT_OPENED, page)
+      ({ page }) => PAGES[pageIdOf(page)].audience !== 'company' && !Object.hasOwn(NOT_OPENED, page)
     );
     expect(notACompanysPage).toEqual([]);
     expect(PAGES_COUNTED.length).toBeGreaterThan(Object.keys(NOT_OPENED).length);
@@ -56,7 +44,7 @@ describe('EVERY SCREEN A COMPANY IS READ FROM READS THE SAME AT EVERY SIZE OF TH
       const count = await counted(page);
       const reads = readsOf(count);
       atN.set(page, count);
-      heldAtN.set(page, company.held());
+      heldAtN.set(page, await company.held());
       /* RED WHEN: a page reads nothing of the company, so a count of it holds nothing to grow. */
       expect(Object.keys(reads)).not.toEqual([]);
       /* RED WHEN: a page reads differently at the first size than the reads every other count file holds its company to. */
@@ -86,7 +74,7 @@ describe('EVERY SCREEN A COMPANY IS READ FROM READS THE SAME AT EVERY SIZE OF TH
           `${screen} (${page})`,
           was.calls,
           now.calls,
-          [heldAtN.get(page)!, company.held()],
+          [heldAtN.get(page)!, await company.held()],
           ['at the first size', 'grown'],
           page
         )

@@ -1,94 +1,50 @@
 /**
- * SERVE THE PRODUCT ON STAGENET, ABLE TO WRITE, SO A COMPANY CAN BE CREATED
- * FROM THE SCREEN.
- *
- * -- WHAT IT DOES -----------------------------------------------------------
- *
- * It brings up the wallet that pays, turns it into the fee payer the product is
- * handed, hands that over, and only then starts the product - the same server,
- * application and wallet `npm run dev` starts, through the same code, on the
- * same origins. A person signs in with their wallet, presses the button, and the
- * company is deployed to stagenet through the route the screen already calls.
- *
- * -- WHAT IT IS NOT --------------------------------------------------------
- *
- * **IT IS NOT THE SERVER ACQUIRING A WALLET.** The server still asks for a pair
- * and still answers read-only when none was handed in. This is a separate
- * process a person starts on purpose, and the only thing that makes the server
- * able to spend is that this process brought the paying wallet up first. Starting the
- * server any other way hands it nothing.
- *
- * -- WHAT IT TRADES, STATED ---------------------------------------------------
- *
- * **NO COMPANY WALLET.** Every transaction the product sends from here moves no
- * coins, so the company's side is one that holds nothing and refuses any
- * transaction that would need a coin. A company's money is put in by its own
- * signer's wallet, which adds the coins to the one request that needs them - a
- * deposit into the company's vault. This launcher used to bring up one wallet
- * on this machine as the company half of every company created while it ran;
- * it no longer does, and needs no company seed.
- *
- * **ONE FEE PAYER, NOTHING METERED, AND EACH TRANSACTION CAPPED** at the
- * ceiling this machine's settings name; nothing starts without one. Every
- * payment is recorded with its company, its estimate and what the chain says it
- * cost - best effort: a record that cannot be written never turns a payment
- * that landed into a failure, so a full disk loses rows.
- *
- * -- WHAT IT SPENDS ----------------------------------------------------------
- *
- * Nothing by starting. At least one network fee each time somebody creates a
- * company or otherwise writes from the screen while it runs - more when the
- * product retries a deploy that had in fact landed.
+ * Serves the product able to write, so a company can be created from the screen: it brings up the wallet that pays and
+ * hands it over as the fee payer before the server exists; there is no company wallet, and every fee is capped and recorded.
  */
-import { existsSync, readFileSync, mkdirSync, appendFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { StaticProofServerContainer } from '@midnight-ntwrk/testkit-js';
 
-import { fileFeeSink } from '../src/midnight/sponsored-fees.js';
-import { feeCeilingFrom } from '../src/midnight/fee-ceiling.js';
-import { theNetwork, ENDPOINTS, type NetworkName } from '../src/midnight/network.js';
-import { handInFundedParties } from '../src/wiring/handed-in-wallets.js';
-import { bringUpWallet, dustViewAtTip } from './wallet-bringup.js';
-import { describeDustView } from './dust-wallet.js';
-import { feePayerHeldOver, paidFeeFrom } from './funded-wallets.js';
-import { feePayerHeldFrom } from './fee-payer-held.js';
-import type { LiveWallet } from './wallet-bringup.js';
-import { coinlessCustomer } from '../src/midnight/coinless-customer.js';
-import { testEnvironmentFor, startEnvironment } from './test-environment.js';
-import {
-  POSTURE_NOT_CARRIED, parametersBeforeServing, postureFrom, refuseToServe, showNoTokenInTheConsole, somethingAlreadyServes, waitForThePages,
-} from './serve-with-wallets-rules.js';
-import { applicationPageFrom, pageStartsFor, refuseWhatTheServerSaid } from './serve-rules.js';
+import { messageOf } from '../src/core/what-was-thrown.js';
 import { loadEnvFile } from '../src/db/connect.js';
-import { refuseWhileMigrationsPending } from '../src/db/migrate.js';
+import { coinlessCustomer } from '../src/midnight/coinless-customer.js';
+import { feeCeilingFrom } from '../src/midnight/fee-ceiling.js';
+import { ENDPOINTS, type NetworkName, theNetwork } from '../src/midnight/network.js';
+import { publicDataProviderAt } from '../src/midnight/providers.js';
+import { fileFeeSink } from '../src/midnight/sponsored-fees.js';
 import { ensureProvingParameters, parameterSources } from '../src/server/proving-parameters.js';
 import { vaultArtefactPlaces } from '../src/server/vault-artefacts.js';
-import { startTheServer, startThePages, stopChildren, stopEverythingOnExit } from './serve-product.js';
-import { createdCompaniesFile, storeDir } from '../src/wiring/deployment.js';
-import { publicDataProviderAt } from '../src/midnight/providers.js';
+import { localDatabaseDir, storeDir } from '../src/wiring/deployment.js';
+import { handInFundedParties } from '../src/wiring/handed-in-wallets.js';
+import { describeDustView } from './dust-wallet.js';
+import { feePayerHeldFrom } from './fee-payer-held.js';
+import { feePayerHeldOver, paidFeeFrom } from './funded-wallets.js';
+import { type LocalDatabase, startTheLocalDatabase } from './local-database.js';
+import { startThePages, startTheServer, stopChildren, stopEverythingOnExit, stopOnExit } from './serve-product.js';
+import { applicationPageFrom, pageStartsFor, refuseWhatTheServerSaid } from './serve-rules.js';
+import {
+  parametersBeforeServing,
+  POSTURE_NOT_CARRIED,
+  postureFrom,
+  refuseToServe,
+  showNoTokenInTheConsole,
+  somethingAlreadyServes,
+  waitForThePages
+} from './serve-with-wallets-rules.js';
+import { startEnvironment, testEnvironmentFor } from './test-environment.js';
+import type { LiveWallet } from './wallet-bringup.js';
+import { bringUpWallet, dustViewAtTip } from './wallet-bringup.js';
 
 const ROOT = join(import.meta.dirname, '..');
-/*
- * **RESOLVED ONCE, HERE, AND NOT READ AGAIN.** This launcher used to take the raw
- * value, name a seed file with it and print it, and only validate it four
- * hundred lines later - so an unusable name reached a filename and a screen
- * before anything refused it.
- */
+/* Resolved once, here: an unusable network name must be refused before it names a seed file or reaches the screen. */
 const NETWORK: NetworkName = theNetwork();
 const STATE_DIR = storeDir(ROOT, NETWORK);
 const PROVER_PORT = Number(process.env.MIDNIGHT_PROVER_PORT ?? 6301);
 const SPONSOR_SEED_FILE = join(STATE_DIR, 'wallet.seed');
 const ARTIFACTS = join(ROOT, 'contracts', 'managed');
 const FEE_RECORD = join(STATE_DIR, 'sponsored-fees.jsonl');
-/*
- * **THE COMPANIES GO IN THE ONE RECORD OF COMPANIES THAT EXIST ON THE CHAIN.**
- * Every company created here is real, and a development data file is a
- * rehearsal record that may carry things no chain wrote - which this server
- * refuses to boot over, correctly. Set here and not left to `.env`, because the
- * server reads `.env` only for names nothing has set.
- */
-const DATA = createdCompaniesFile(ROOT, NETWORK);
 
 const line = (s = '') => console.log(s);
 const step = (n: number, of: number, what: string) => line(`\n  [${n}/${of}] ${what}`);
@@ -96,6 +52,9 @@ const good = (s: string) => line(`      ${s}`);
 
 showNoTokenInTheConsole(console);
 stopEverythingOnExit();
+
+/* The database this launcher started, once it has: a refusal waits for it to stop before exiting. */
+let database: LocalDatabase | null = null;
 
 /** Whether a page answers at an origin with a success status. No answer, or any other status, is no. */
 async function answersAt(origin: string): Promise<boolean> {
@@ -122,11 +81,18 @@ async function main() {
   line(`  Serving the product on ${NETWORK}, able to create a company`);
   line('  ------------------------------------------------------------');
 
-  /* ---------------------------------------------------------------- 1 */
+  const { posture, ceiling, plan, parametersInPlace } = await checkWhatThisMachineHas();
+  const { payerLive, payer } = await bringUpThePayer();
+  await handInTheFeePayer(payer, ceiling);
+  await startTheServerWith(posture);
+  await startThePagesAndTheWallet(plan, posture, payerLive, parametersInPlace);
+}
+
+/** Step 1: refuses everything this machine lacks before any wallet comes up, and starts the local database. */
+async function checkWhatThisMachineHas() {
   step(1, 5, 'Checking what this machine has, before any wallet is brought up');
 
-  const devScript = String(
-    (JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).scripts ?? {}).dev ?? '');
+  const devScript = String((JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).scripts ?? {}).dev ?? '');
   const posture = postureFrom(devScript);
   const refusal = refuseToServe({
     network: NETWORK,
@@ -135,34 +101,19 @@ async function main() {
       fundedSeed: existsSync(SPONSOR_SEED_FILE),
       maintenanceAuthority: existsSync(join(STATE_DIR, 'maintenance-authority.json')),
       compiledContract: existsSync(join(ARTIFACTS, 'keys')),
-      proofServer: await proofServerAnswers(PROVER_PORT),
-    },
+      proofServer: await proofServerAnswers(PROVER_PORT)
+    }
   });
   if (refusal) throw new Error(refusal);
-  /*
-   * **THE DATABASE IS CHECKED HERE, NOT WHEN THE SERVER STARTS**, because the
-   * server starts after the wallet sync, which takes minutes.
-   */
   loadEnvFile();
-  if (process.env.DATABASE_URL) {
-    const { default: postgres } = await import('postgres');
-    const sql = postgres(process.env.DATABASE_URL, { onnotice: () => {} });
-    try {
-      const outOfDate = await refuseWhileMigrationsPending(sql as never);
-      if (outOfDate) throw new Error(outOfDate);
-    } finally {
-      await sql.end();
-    }
-  }
-  /*
-   * **READ BEFORE ANY WALLET IS BROUGHT UP**, so a missing ceiling stops this
-   * here rather than after the slow part.
-   */
+  /* Started here, before the wallet sync that takes minutes; set after `.env` is read, so a database named there is not used. */
+  const local = await startTheLocalDatabase(localDatabaseDir(NETWORK), 'RUN-WEB', process.env, good);
+  database = local;
+  /* The library's own exit hook takes SIGINT and SIGTERM only; this one also stops it on SIGHUP and on process.exit. */
+  stopOnExit(() => void local.stop());
+  process.env.DATABASE_URL = local.url;
+  /* Read before any wallet is brought up, so a missing ceiling stops this before the slow part. */
   const ceiling = feeCeilingFrom(process.env);
-  /*
-   * **WHICH APPLICATION GOES ON THE APPLICATION'S ORIGIN**, read from the
-   * setting; unset, it is the one in `apps/web`.
-   */
   const chosen = applicationPageFrom(process.env);
   if ('refusal' in chosen) throw new Error(chosen.refusal);
   const plan = pageStartsFor(posture, chosen.page);
@@ -170,45 +121,58 @@ async function main() {
   if ('refusals' in plan) throw new Error(plan.refusals.join('; '));
   good('the authority is recorded, the contract is compiled, the prover answers,');
   good('and the wallet that pays has a seed on this machine');
-  /*
-   * **THE NEW APPLICATION'S PROVING FILES ARE PUT IN PLACE BEFORE IT IS SERVED**,
-   * and before the slow part, so what cannot be fetched is said now. Done here
-   * and awaited, rather than left to the server's own check at start, so the two
-   * never write into the same folder at once: by the time the server looks,
-   * everything this could fetch is already there.
-   */
+  /* Awaited here, not left to the server's own check at start, so the two never write into one folder at once. */
   let parametersInPlace = true;
   if (chosen.page === 'web') {
     good('putting in place the files the page proves with (the first time, this downloads them)');
     const places = vaultArtefactPlaces(ROOT, process.env);
     const said = parametersBeforeServing(
-      await ensureProvingParameters({ places, sources: parameterSources(process.env) }), places.params);
+      await ensureProvingParameters({ places, sources: parameterSources(process.env) }),
+      places.params
+    );
     parametersInPlace = said.inPlace;
     for (const l of said.lines) good(l);
   }
+  return { posture, ceiling, plan, parametersInPlace };
+}
 
-  /* ---------------------------------------------------------------- 2 */
+/** Step 2: the wallet that pays, held so a later fee can bring it up again. */
+async function bringUpThePayer() {
   step(2, 5, 'Bringing up the wallet that pays (this is the slow part: a sync, then DUST)');
 
-  const logger: any = {
-    info: () => {}, warn: () => {}, error: () => {}, debug: () => {}, trace: () => {},
-    fatal: () => {}, silent: () => {}, level: 'silent',
-    child() { return this; },
+  const logger = {
+    info: () => undefined,
+    warn: () => undefined,
+    error: () => undefined,
+    debug: () => undefined,
+    trace: () => undefined,
+    fatal: () => undefined,
+    silent: () => undefined,
+    level: 'silent',
+    child() {
+      return this;
+    }
   };
   const { env, how } = testEnvironmentFor(NETWORK, logger);
   good(how);
-  const cfg = await startEnvironment(
-    env, new StaticProofServerContainer(PROVER_PORT), (s) => good(s));
+  const cfg = await startEnvironment(env, new StaticProofServerContainer(PROVER_PORT), (s) => good(s));
 
   const payerSeed = readFileSync(SPONSOR_SEED_FILE, 'utf8').trim();
-  const bringUpPayer = (): Promise<LiveWallet> => bringUpWallet(
-    logger, cfg, payerSeed, NETWORK, ROOT, { withDust: true, requireDust: true, onNote: (m) => good(m) });
+  const bringUpPayer = (): Promise<LiveWallet> =>
+    bringUpWallet(logger, cfg, payerSeed, NETWORK, ROOT, { withDust: true, requireDust: true, onNote: (m) => good(m) });
   const payerLive = await bringUpPayer();
-  const payer = feePayerHeldFrom(
-    payerLive, bringUpPayer, { seed: payerSeed, network: NETWORK, root: ROOT }, (line) => good(line));
+  const payer = feePayerHeldFrom(payerLive, bringUpPayer, { seed: payerSeed, network: NETWORK, root: ROOT }, (note) =>
+    good(note)
+  );
   good(`the wallet that pays holds ${payerLive.night()} NIGHT and ${payerLive.dust()} DUST`);
+  return { payerLive, payer };
+}
 
-  /* ---------------------------------------------------------------- 3 */
+/** Step 3: the fee payer handed to the product before the server exists. */
+async function handInTheFeePayer(
+  payer: Awaited<ReturnType<typeof bringUpThePayer>>['payer'],
+  ceiling: Awaited<ReturnType<typeof checkWhatThisMachineHas>>['ceiling']
+) {
   step(3, 5, 'Handing the fee payer to the product, before the server exists');
 
   const E = ENDPOINTS[NETWORK]!;
@@ -221,82 +185,81 @@ async function main() {
       paidFeeFrom(publicData),
       fileFeeSink(FEE_RECORD, (p, l) => appendFileSync(p, l)),
       ({ fee, remaining }) => {
-        good(`paid ${fee ?? 'an amount that was not read back'}; `
-          + `${remaining} DUST reported after (it lags, and is not a capacity reading)`);
+        good(
+          `paid ${fee ?? 'an amount that was not read back'}; ` +
+            `${remaining} DUST reported after (it lags, and is not a capacity reading)`
+        );
         void payer.save();
       },
-      ceiling,
+      ceiling
     ),
-    /* The company's side holds nothing: see the header. */
-    customer: await coinlessCustomer(),
+    /* The company's side holds nothing; its money comes from its own signer's wallet. */
+    customer: await coinlessCustomer()
   });
-  good('no company wallet is brought up: a company\'s money comes from its own signer\'s wallet');
+  good("no company wallet is brought up: a company's money comes from its own signer's wallet");
   good(`every fee paid is recorded in ${FEE_RECORD}`);
   good(`no transaction may spend more than ${ceiling.perTransaction} SPECKs of DUST`);
+}
 
-  /* ---------------------------------------------------------------- 4 */
+/** Step 4: the server started with the posture, refused unless it says it can write. */
+async function startTheServerWith(posture: Awaited<ReturnType<typeof checkWhatThisMachineHas>>['posture']) {
   step(4, 5, 'Starting the server');
 
   for (const [k, v] of Object.entries(posture)) process.env[k] = v;
   /* Left behind even when this shell inherited it, not only when the script declares it. */
   for (const n of POSTURE_NOT_CARRIED) delete process.env[n];
-  process.env.DATA_PATH = DATA;
-  good(`companies are recorded in ${DATA}`);
-  /*
-   * **THE SERVER READS WHAT IT WAS HANDED ONCE, WHILE IT IS BEING LOADED**, which
-   * is why it was handed over above this line and not below it.
-   */
+  /* The server reads what it was handed once, while it loads: the hand-over is above this line, not below it. */
   const { said, port } = await startTheServer(ROOT);
 
-  /*
-   * **THE SERVER IS ASKED WHAT IT CAN DO, AND ITS OWN WORDS DECIDE.** A server
-   * that came up read-only would render every screen and fail at the button,
-   * in front of whoever pressed it.
-   */
+  /* Its own words decide: a server that came up read-only would fail at the button, in front of whoever pressed it. */
   const cannot = refuseWhatTheServerSaid('can write', said, port);
   if (cannot) throw new Error(cannot);
   good(`the server says: ${said}`);
+}
 
-  /* ---------------------------------------------------------------- 5 */
+/** Step 5: the page and the wallet started, and READY once the paying wallet is caught up. */
+async function startThePagesAndTheWallet(
+  plan: Awaited<ReturnType<typeof checkWhatThisMachineHas>>['plan'],
+  posture: Awaited<ReturnType<typeof checkWhatThisMachineHas>>['posture'],
+  payerLive: LiveWallet,
+  parametersInPlace: boolean
+) {
   step(5, 5, 'Starting the page and the wallet');
 
-  /*
-   * **ON THIS MACHINE'S OWN LOOPBACK ONLY.** A page whose server can spend is
-   * not offered to the rest of the network it happens to be on.
-   */
+  /* Loopback only: a page whose server can spend is not offered to the rest of the network. */
   const taken = await somethingAlreadyServes(plan.starts, answersAt);
   if (taken) throw new Error(taken);
   const started = startThePages(ROOT, plan.starts, { ...process.env, ...posture });
   good('waiting for the page and the wallet to answer');
   await waitForThePages({ starts: plan.starts, started, answersAt });
   good(`${plan.starts.map((s) => `${s.label} answers at ${s.origin}`).join('; ')}`);
-  /*
-   * Ready only with the wallet that pays caught up: the server and the pages
-   * took a while to start, and a fee paid from a view behind the network can
-   * be refused. So the view is read against the indexer once more here.
-   */
+  /* Ready only once the paying wallet's view is caught up again: a fee paid from a view behind the network can be refused. */
   good('checking once more that the wallet that pays has every DUST event the network holds');
   const atReady = await dustViewAtTip(payerLive, (m) => good(m));
   if ('why' in atReady) {
-    throw new Error(`${atReady.why}. The run is not ready, and the server and the pages are stopped: a fee paid from `
-      + 'a view behind the network can be refused. Start again. If it stops here again, look at the indexer or this '
-      + 'machine\'s connection to it.');
+    throw new Error(
+      `${atReady.why}. The run is not ready, and the server and the pages are stopped: a fee paid from ` +
+        'a view behind the network can be refused. Start again. If it stops here again, look at the indexer or this ' +
+        "machine's connection to it."
+    );
   }
   good(`the wallet that pays is caught up: ${describeDustView(atReady.applied, atReady.tip)}`);
   line();
   line(`  READY. Open ${posture.APP_ORIGIN}, sign in with your wallet, and create a company.`);
-  if (!parametersInPlace) line('  NOT EVERYTHING THE PAGE PROVES WITH IS IN PLACE: step 1 above says what, and what fixes it.');
+  if (!parametersInPlace)
+    line('  NOT EVERYTHING THE PAGE PROVES WITH IS IN PLACE: step 1 above says what, and what fixes it.');
   line('  Each company created spends a network fee from the wallet that pays.');
-  line('  Closing this window stops the server, the page and the wallet.');
+  line('  Closing this window stops the server, the page, the wallet and the local database.');
   line();
 }
 
-main().catch((e: any) => {
+main().catch(async (e: unknown) => {
+  await database?.stop();
   stopChildren();
   line();
   line('  THE PRODUCT WAS NOT SERVED WITH WALLETS.');
   line();
-  line(`  ${String(e?.message ?? e)}`);
+  line(`  ${messageOf(e)}`);
   line();
   process.exit(1);
 });

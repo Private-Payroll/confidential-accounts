@@ -1,34 +1,24 @@
-/**
- * **A VAULT'S START AND ITS SECRET, ANSWERED IN THE PROVING WORKER.** Where the start stands, read off both contracts
- * at one block, and the calls that set the secret and write its sealed copies, each handed back to the page that asked
- * as base64. The seat's signing secret and the vault's secret come from the page on this device and are kept here by
- * nothing.
- */
-import { fromBase64, toBase64 } from './base64-bytes.js';
-import type { VaultBuilderDeps } from './vault-builder.js';
-import { buildSetNonceSecret, buildWriteSecretCopy, type SecretRunOnTheWire } from './vault-secret-built.js';
+/** A vault's start and its secret, answered in the proving worker and handed back as base64; the seat's signing
+ * secret and the vault's secret are kept here by nothing. */
+import type { ChargedState } from '@midnight-ntwrk/compact-runtime';
+
 import {
-  secretRunOf,
-  startStandingOf,
-  type AccountLedgerForAStart,
-  type AccountStartPure,
   type RoundMadeOf,
   type RoundStanding,
   type SecretRun,
+  secretRunOf,
   type StartStanding,
-  type VaultLedgerForAStart,
-  type VaultStartPure
+  startStandingOf
 } from '../../../src/midnight/vault-start.js';
-import { approvalMarkerOf } from './governed-call-builder.js';
+import { approvalMarkerOf } from './account-rounds-read.js';
+import { fromBase64, toBase64 } from './base64-bytes.js';
+import type { VaultBuilderDeps } from './vault-builder.js';
+import { buildSetNonceSecret, buildWriteSecretCopy, type SecretRunOnTheWire } from './vault-secret-built.js';
 import type { VaultAnswer, VaultAsk } from './vault-worker-client.js';
 import type { WorkerDeps } from './vault-worker-entry.js';
 
-/**
- * **HOW FAR A VAULT'S START HAS GOT**, as the worker read it off the account's
- * and the vault's ledgers at one block: adopted or not, where the adoption round
- * stands, and, once the company's record of the secret has been read, where the
- * first secret run, the secret and each sealed copy stand.
- */
+/** How far a vault's start has got, as the worker read both ledgers at one block: the adoption, and once the
+ * company's record of the secret is read, the first secret run, the secret and each sealed copy. */
 export interface StartStandingOnTheWire {
   readonly adopted: boolean;
   readonly removals: number;
@@ -59,7 +49,7 @@ type Asked<K extends VaultAsk['ask']> = Extract<VaultAsk, { ask: K }>;
 type Answered<K extends VaultAsk['ask']> = Extract<VaultAnswer, { ask: K }>;
 
 /** The first secret run, as it crosses to the page. */
-const secretRunToWire = (r: SecretRun): SecretRunOnTheWire => ({
+export const secretRunToWire = (r: SecretRun): SecretRunOnTheWire => ({
   vault: r.vault,
   previous: r.previous,
   commitment: r.commitment,
@@ -85,7 +75,7 @@ const secretRunToWire = (r: SecretRun): SecretRunOnTheWire => ({
 });
 
 /** Where a vault's start stands, as it crosses to the page. */
-const standingToWire = (s: StartStanding): StartStandingOnTheWire => {
+export const standingToWire = (s: StartStanding): StartStandingOnTheWire => {
   if (s.secret === undefined) return { adopted: s.adopted, adoption: s.adoption, removals: s.removals };
   const { run, raise, written, ...rest } = s.secret;
   return {
@@ -103,17 +93,10 @@ const standingToWire = (s: StartStanding): StartStandingOnTheWire => {
   };
 };
 
-/**
- * **HOW FAR A VAULT'S START HAS GOT, READ HERE FROM BOTH CONTRACTS AS ONE
- * BLOCK SAW THEM.** With the secret the page opened from the company's
- * record, the first secret run is made here too, with the contracts' own
- * functions, and handed back for the steps the page then asks for.
- */
+/** How far a vault's start has got, read here from both contracts at one block; with the secret the page opened,
+ * the first secret run is made here too, with the contracts' own functions. */
 export function startStandingAnswered(d: WorkerDeps, ask: Asked<'start-standing'>): Answered<'start-standing'> {
-  const circuits = {
-    vault: d.vault.pureCircuits as VaultStartPure,
-    account: d.accountPure as unknown as AccountStartPure
-  };
+  const circuits = { vault: d.vault.pureCircuits, account: d.accountPure };
   const run =
     ask.secret === undefined
       ? undefined
@@ -123,18 +106,16 @@ export function startStandingAnswered(d: WorkerDeps, ask: Asked<'start-standing'
           readers: ask.readers ?? [],
           ...(ask.previous === undefined ? {} : { previous: ask.previous })
         });
-  const ledgerOf = (b64: string, read: (data: unknown) => unknown) =>
-    read((d.runtimeState.deserialize(fromBase64(b64)) as { data: unknown }).data);
-  const account = ledgerOf(ask.accountState, d.accountLedger) as AccountLedgerForAStart & {
-    readonly approvals: { member(m: Uint8Array): boolean };
-  };
+  const ledgerOf = <L>(b64: string, read: (data: ChargedState) => L): L =>
+    read(d.runtimeState.deserialize(fromBase64(b64)).data);
+  const account = ledgerOf(ask.accountState, d.accountLedger);
   /* This seat's approval marker, made with the account's own derivation; the signing secret stays in this worker. */
   const markerOf =
     ask.seat === undefined ? undefined : approvalMarkerOf(d, { account: ask.account, signingSecret: ask.seat });
   const standing = startStandingOf(circuits, {
     vault: ask.vault,
     account,
-    vaultLedger: ledgerOf(ask.vaultState, d.vault.ledger) as VaultLedgerForAStart,
+    vaultLedger: ledgerOf(ask.vaultState, d.vault.ledger),
     ...(run === undefined ? {} : { run, ...(ask.earlier === undefined ? {} : { earlier: ask.earlier }) }),
     now: BigInt(ask.now),
     ...(ask.window === undefined

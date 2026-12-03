@@ -1,9 +1,7 @@
-/*
- * What a person does on a screen to open an action panel and press it, as steps each counted apart by the count harness: the
- * panel's own root, a press on a button, a press and the words the page says when it went through, the opening of a panel by a
- * press on the screen that draws it, and the steps of one press taken as one.
- */
+/* What a person does on a screen to open an action panel and press it, as steps the count harness counts apart: the panel's
+ * root, a press, a press with the words the page then says, a panel opened by a press, and one press's steps as one. */
 import { fireEvent } from '@testing-library/react';
+
 import { untilShown } from '../page-shown.test-support.js';
 import type { Step } from './company-harness.test-support.js';
 

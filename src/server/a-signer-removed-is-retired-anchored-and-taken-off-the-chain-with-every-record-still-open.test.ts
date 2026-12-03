@@ -1,36 +1,36 @@
-/**
- * **ONE SIGNER REMOVED, FOLLOWED FROM THE SIGNERS' OWN DEVICES TO THE CHAIN,
- * WITH EVERY RECORD THE COMPANY KEEPS STILL OPEN TO THE SIGNERS WHO STAY.**
- * Cy, an admin who filed the vault's spending policy, is removed: Ada's device
- * raises the removal and approves it, signing Cy's retirement with the press;
- * Bo's device approves it, signing the retirement too, and carries it out -
- * the retirement filed and anchored, and only then the chain asked to take
- * Cy's leaf off. Before the raise, Cy's policy and a directory version are
- * filed and not anchored: the raising device anchors them first, so the
- * retirement's boundary is drawn over them and the chain is asked only once
- * the anchor holds them. Then every
- * store the company keeps is read as a device reads it: the directory, the
- * roster, the company's records from their first header, the policy, the chain.
- * Last, Bo's device changes the company's key, and what the service stores
- * holds neither the new key nor anything it seals in the clear.
- *
- * Over real HTTP: the page's own device functions (`removeSignerOnDevice`) and
- * the service's own directory, records, roster and proposal routes, with the
- * company and its stand-ins as `a-company-whose-signers-change-on-the-chain`
- * names them. Each assertion names the step whose loss turns it red.
- */
-import { throughAView } from '../testing/anchor-doors-through-a-view.js';
-import { describe, it, expect } from 'vitest';
+/** One signer removed, followed from the signers' own devices to the chain, with every record still open to those who stay. */
+import { companyKeyHere, rotateTheCompanyKeyHere } from 'vaults-web-shared/company-key-here.js';
+import { anchorTheRecordsHere } from 'vaults-web-shared/records-anchored-here.js';
+import { rosterHere } from 'vaults-web-shared/roster-here.js';
 import { seatsLeavingHere } from 'vaults-web-shared/seats-leaving-here.js';
 import { removeSignerOnDevice } from 'vaults-web-shared/signer-removed-on-device.js';
-import { rosterHere } from 'vaults-web-shared/roster-here.js';
 import { attestedIn } from 'vaults-web-shared/vault-page-doors.js';
-import { anchorTheRecordsHere } from 'vaults-web-shared/records-anchored-here.js';
-import { companyKeyHere, rotateTheCompanyKeyHere } from 'vaults-web-shared/company-key-here.js';
+import { describe, expect, it } from 'vitest';
+
+import { throughAView } from '../testing/anchor-doors-through-a-view.js';
 import { aRecordFiledBy } from './a-company-of-two-seats.test-support.js';
 import {
-  aCompanyWhoseSignersChange, anchorDoorsOf, aPolicyFiledBy, ADA, BO, CO, companyKeyDoorsOf, CY, deviceOf, directoryOf, events, KEY, policyReadBy,
-  recordsReadBy, rosterDoorsOf, seatOf, seatsOnTheChain, sendAs, store, walletOf,
+  aCompanyWhoseSignersChange,
+  ADA,
+  anchorDoorsOf,
+  aPolicyFiledBy,
+  BO,
+  CO,
+  companyKeyDoorsOf,
+  CY,
+  deviceOf,
+  directoryOf,
+  events,
+  everyRowHeld,
+  KEY,
+  policyReadBy,
+  recordsReadBy,
+  rosterDoorsOf,
+  seatOf,
+  seatsOnTheChain,
+  sendAs,
+  store,
+  walletOf
 } from './a-company-whose-signers-change-on-the-chain.test-support.js';
 
 aCompanyWhoseSignersChange();
@@ -43,15 +43,18 @@ const EVERY_POLICY = { kinds: [{ store: 'company' as const, kind: 'spending-poli
  * the service keeps beside her first and every device passes over. Returns its version.
  */
 const aSecondEntryForAdasSeat = async (): Promise<number> => {
-  const version = store.directoryFilingsOf(CO).length + 1;
+  const version = (await store().directoryFilingsOf(CO)).length + 1;
   const filing = { company: CO, version, change: { kind: 'claim', entry: seatOf('ada', 1).entry } };
-  const r = await sendAs('ada')(`/api/accounts/${CO}/directory/${version}`, { method: 'POST', body: JSON.stringify(filing) });
+  const r = await sendAs('ada')(`/api/accounts/${CO}/directory/${version}`, {
+    method: 'POST',
+    body: JSON.stringify(filing)
+  });
   expect(r.status, JSON.stringify(r.body)).toBe(201);
   return version;
 };
 
-describe('A SIGNER REMOVED FROM THE SIGNERS\' OWN DEVICES, TRACED TO THE CHAIN', () => {
-  it('CY IS RETIRED IN THE DIRECTORY, ANCHORED, TAKEN OFF THE CHAIN AND LEFT OUT OF THE ROSTER, AND THE POLICY CY FILED STILL OPENS FOR ADA AND BO; BO\'S DEVICE THEN CHANGES THE KEY, AND THE SERVICE STORES NONE OF IT IN THE CLEAR', async () => {
+describe("A SIGNER REMOVED FROM THE SIGNERS' OWN DEVICES, TRACED TO THE CHAIN", () => {
+  it("CY IS RETIRED IN THE DIRECTORY, ANCHORED, TAKEN OFF THE CHAIN AND LEFT OUT OF THE ROSTER, AND THE POLICY CY FILED STILL OPENS FOR ADA AND BO; BO'S DEVICE THEN CHANGES THE KEY, AND THE SERVICE STORES NONE OF IT IN THE CLEAR", async () => {
     /* Before: Cy files a policy record and anchors it from Cy's own seat. */
     await CY.entered.enter([await aRecordFiledBy(CY, 'pol_filed_by_cy')]);
     expect((await anchorTheRecordsHere(throughAView(anchorDoorsOf(CY)))).anchored).toBeGreaterThan(0);
@@ -85,26 +88,40 @@ describe('A SIGNER REMOVED FROM THE SIGNERS\' OWN DEVICES, TRACED TO THE CHAIN',
      * beside the proposal, or the retirement is filed and not anchored at once.
      */
     expect(carried).toMatchObject({ state: 'done' });
-    const proposal = store.listProposals(CO).at(-1)!;
+    const proposal = (await store().listProposals(CO)).at(-1)!;
     expect(proposal.status).toBe('executed');
-    expect(new Set(proposal.retirementSignatures?.map((x) => `${x.signedFor} ${x.publicKey}`)))
-      .toEqual(new Set([`5 ${ADA.statement.signingKey}`, `5 ${BO.statement.signingKey}`]));
+    expect(new Set(proposal.retirementSignatures?.map((x) => `${x.signedFor} ${x.publicKey}`))).toEqual(
+      new Set([`5 ${ADA.statement.signingKey}`, `5 ${BO.statement.signingKey}`])
+    );
 
     /* RED WHEN: the chain is asked to take the leaf off before the retirement is filed and anchored, or the leaver's own policy before it. */
     expect(events).toEqual([
-      'anchored', 'chain propose', 'chain approve', 'directory 5 retire', 'anchored', `chain removeSignerAndSetThreshold removing ${CY.seat}`,
+      'anchored',
+      'chain propose',
+      'chain approve',
+      'directory 5 retire',
+      'anchored',
+      `chain removeSignerAndSetThreshold removing ${CY.seat}`
     ]);
     /* RED WHEN: the chain call is not relayed, or the chain keeps the leaf. */
     expect(seatsOnTheChain()).toEqual([ADA.seat, BO.seat]);
 
     /* The directory, as each staying device believes it: Cy retired at the seat bar, keeping the policy version Cy filed, with Cy's own statement. */
-    const filed = store.directoryFilingsOf(CO).at(-1)!;
-    expect(filed.change).toMatchObject({ kind: 'retire', seat: CY.seat, threshold: 2, statement: { recordsKey: walletOf(CY).recordsKey.recordsKey } });
+    const filed = (await store().directoryFilingsOf(CO)).at(-1)!;
+    expect(filed.change).toMatchObject({
+      kind: 'retire',
+      seat: CY.seat,
+      threshold: 2,
+      statement: { recordsKey: walletOf(CY).recordsKey.recordsKey }
+    });
     for (const s of [ADA, BO]) {
       const here = await directoryOf(s)();
       const cy = here.dir.seats.find((x) => x.seat === CY.seat)!;
       /* RED WHEN: the directory judge does not retire the seat its quorum signed off. */
-      expect(Object.entries(cy.retired ?? {}).sort(), s.person).toEqual([['policy:pol_filed_by_cy', 1], [expect.stringMatching(/^spending-policy:/u), 1]]);
+      expect(Object.entries(cy.retired ?? {}).sort(), s.person).toEqual([
+        ['policy:pol_filed_by_cy', 1],
+        [expect.stringMatching(/^spending-policy:/u), 1]
+      ]);
       expect(here.records.directory.has(5), s.person).toBe(true);
     }
 
@@ -124,7 +141,10 @@ describe('A SIGNER REMOVED FROM THE SIGNERS\' OWN DEVICES, TRACED TO THE CHAIN',
       const read = await recordsReadBy(s, EVERY_POLICY);
       /* RED WHEN: a batch anchored before the removal - one by Cy's own seat - is judged by the directory as it stands now. */
       expect(read.records.stopped, s.person).toBeNull();
-      expect([...read.records.history.keys()].some((k) => k.startsWith('company:spending-policy:')), s.person).toBe(true);
+      expect(
+        [...read.records.history.keys()].some((k) => k.startsWith('company:spending-policy:')),
+        s.person
+      ).toBe(true);
     }
 
     /* The policy Cy filed still opens for the signers who stay, at the version the chain's commitment is made from. */
@@ -135,13 +155,16 @@ describe('A SIGNER REMOVED FROM THE SIGNERS\' OWN DEVICES, TRACED TO THE CHAIN',
 
     /* Bo's device changes the company's key once the removal is done, and reads it back. */
     const doors = {
-      ...companyKeyDoorsOf(BO), accountId: CO, material: { signingSecret: BO.signingSecret }, records: deviceOf(BO).records!,
-      leaving: async () => new Set<string>(),
+      ...companyKeyDoorsOf(BO),
+      accountId: CO,
+      material: { signingSecret: BO.signingSecret },
+      records: deviceOf(BO).records!,
+      leaving: async () => new Set<string>()
     };
     expect(await rotateTheCompanyKeyHere(doors, { leaf: CY.seat })).toMatchObject({ state: 'rotated', epoch: 1 });
     const keys = await companyKeyHere(doors);
     expect(keys.epoch).toBe(1);
-    const held = JSON.stringify(store.snapshot()).toLowerCase();
+    const held = (await everyRowHeld()).toLowerCase();
     /* RED WHEN: the change of the company's key leaves the new key, or the payout seed it carries, readable in what the service stores. */
     expect(held).not.toContain(keys.key.toLowerCase().replace(/^0x/u, ''));
     expect(keys.seeds.map((x) => x.epoch)).toEqual([1]);

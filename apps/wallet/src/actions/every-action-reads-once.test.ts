@@ -1,23 +1,12 @@
-/*
- * Every wallet action that reads a company reads the same at every size of the company: each one this harness runs is
- * run on a device that has checked the company before, step by step, then again after the company grows to twice its
- * people, vendors, vaults and open proposals. Every route each step calls and every holders, chain, builder and indexer
- * read it makes must count the same at both sizes. What the service's answers carry is held to what the service holds:
- * a list carries every record of its kind once, and a read carries what it asked and every version filed of a record
- * read whole, so it grows only by the records the larger company added; a read asks the same records of each kind at
- * both sizes, or one more for each one more the company holds where the action is granted it. No step writes a record,
- * an entry or a header again with no read of it since its own write of it, and no run files a roster version it does not
- * change. The tables of the pins this run measures are written from it by the pins writer. What each count file runs is
- * its entry in one list (`RUN_BY_COUNT_FILE`): every count file present has an entry and every entry a file, no count
- * file skips or keeps apart a test, and every row of every table of the pins and every grant of growth is of an action an
- * entry names. An action on the inventory no count file runs yet is named with why, so none is passed over unsaid.
- */
+/* Every wallet action that reads a company reads the same at every size of it: each is run on a company that grows to twice its records, and its routes, door reads, writes and asks are held to pinned counts. */
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+
+import type { ActIntent } from 'midnight-identity/profile/request';
 import { describe, expect, it } from 'vitest';
+
 import { COMPANY_VIEW_INVENTORY } from '../../../../packages/web-shared/src/company-view-inventory.js';
 import { ADA } from '../../../../src/server/a-company-whose-signers-change-on-the-chain.test-support.js';
-import { aCompanyOf, runIntentAs } from './company-harness.test-support.js';
 import { ACTION_PINS, CARRIED_PINS, FILED_ACTION_PINS } from './action-count-pins.test-support.js';
 import {
   countedAtBothSizes,
@@ -26,9 +15,10 @@ import {
   runsOn,
   writesOverAnOldRead
 } from './action-counts.test-support.js';
-import { UPKEEP_AFTER_AN_ADMISSION } from './actions-set-up-first.test-support.js';
 import { RUN_BY_COUNT_FILE, runsOfThisCountFile } from './actions-each-count-file-runs.test-support.js';
+import { UPKEEP_AFTER_AN_ADMISSION } from './actions-set-up-first.test-support.js';
 import { ASKED_GROWS_WITH, ASKED_WITH_EVERY_PROPOSAL } from './asked-by-kind.test-support.js';
+import { aCompanyOf, runIntentAs } from './company-harness.test-support.js';
 
 const company = aCompanyOf({ people: 3, vendors: 2, vaults: 2, proposals: 1 });
 const RUNS = { timeout: 160_000 };
@@ -140,8 +130,10 @@ describe('EVERY WALLET ACTION THAT READS A COMPANY READS THE SAME AT EVERY SIZE 
   );
 
   it("a step that writes a record, an entry or a header again with no read of it since its own write of it is found, and one with the record's newest version read between is not, in a step's own log with its write sent again", async () => {
-    const windowOf = (seconds: string) =>
-      ({ name: 'set-recovery-window', fields: { ...company.fields, seconds } }) as never;
+    const windowOf = (seconds: string): ActIntent => ({
+      name: 'set-recovery-window',
+      fields: { ...company.fields, seconds }
+    });
     const real = await runIntentAs('set-recovery-window', windowOf('86400'), company, ADA.person, (steps) => steps);
     const read = new Set<string>();
     const write = real.log.find((c) => {
@@ -156,11 +148,7 @@ describe('EVERY WALLET ACTION THAT READS A COMPANY READS THE SAME AT EVERY SIZE 
       JSON.stringify(real.log.map((c) => `${c.step} ${c.method} ${c.path} ${c.body ?? ''}`.slice(0, 200)))
     ).toBeDefined();
     expect(writesOverAnOldRead(real.log)).toEqual([]);
-    /*
-     * The step's own log with its write sent again at once after it, and once more with the record's newest version asked
-     * between the two, as a filer numbers its next version from it: the step sends its write through its view, which no
-     * test reaches, so the second write is put in its log after the first.
-     */
+    /* The step's own log with its write sent again at once after it, and once more with the record's newest version asked between the two. */
     const [, kind, id] = /\/records\/([^/]+)\/([^/]+)\//u.exec(write!.path)!;
     const at = real.log.indexOf(write!);
     const newest = {

@@ -1,37 +1,39 @@
-/**
- * **THE ANCHOR CALL, BUILT ON THE SIGNER'S OWN DEVICE: FROM THE HEAD IT READ,
- * WITH ITS SIGNER'S THREE AND NOTHING ELSE, AND SENT ONLY FROM THE GUARANTEED
- * SECTION OF ITS TRANSACTION.**
- *
- * A call in the guaranteed section that reads a head another device has since
- * moved fails the whole transaction, fee and all; in the fallible section the
- * transaction lands, its fee paid, and the anchor is not written. So where the
- * call landed is read off the transaction before anything is proved. A
- * recovery alone may land in the fallible section - its checks are over the
- * guaranteed section's budget - and where it landed is handed back.
- *
- * The call builder and the prover are stand-ins here, so every decision the
- * builder makes before and after them can be watched; the account's own
- * `anchorHeadOf` makes the heads.
- */
+/* The anchor call, built on the signer's own device from the head it read, with its signer's three only, and sent only from
+ * its transaction's guaranteed section; the call builder and the prover are stand-ins, so every decision around them shows. */
+import {
+  CompactTypeBytes,
+  CompactTypeMerkleTreeDigest,
+  ContractOperation,
+  ContractState,
+  StateBoundedMerkleTree
+} from '@midnight-ntwrk/compact-runtime';
+import * as Ledger from '@midnightntwrk/ledger-v9';
 import { describe, expect, it } from 'vitest';
-import { CompactTypeBytes, CompactTypeMerkleTreeDigest, StateBoundedMerkleTree } from '@midnight-ntwrk/compact-runtime';
-import { anchorServiceThrough } from './anchored-through-the-view.js';
-import { viewOver } from '../../../src/testing/writes-over-a-send.js';
-import { readRoutesOver } from '../../../src/testing/service-routes-in-memory.js';
-import { CREATION_STEPS } from '../../../src/midnight/deferral.js';
+
 import { pureCircuits } from '../../../contracts/managed/contract/index.js';
+import { CREATION_STEPS } from '../../../src/midnight/deferral.js';
+import {
+  aCallBuilder,
+  builtUnchanged,
+  type CallHanded,
+  fieldHandedIn
+} from '../../../src/testing/a-call-builder-that-builds-nothing.js';
+import {
+  anAccountLedger,
+  aReaderOfEachState
+} from '../../../src/testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
+import { readRoutesOver } from '../../../src/testing/service-routes-in-memory.js';
+import { viewOver } from '../../../src/testing/writes-over-a-send.js';
+import { anchorPlacementOf, buildAnchorCall, buildRecoverAnchorCall } from './anchor-call-builder.js';
+import { anchorServiceThrough } from './anchored-through-the-view.js';
 import {
   accountDeployedIn,
   anchorHeadsAfter,
-  anchorsLandedIn,
-  anchorPlacementOf,
   AnchorNotBuilt,
-  buildAnchorCall,
-  buildRecoverAnchorCall,
+  anchorsLandedIn,
+  type GovernedCallDeps,
   lastRecoveryIn,
-  signerRootOf,
-  type GovernedCallDeps
+  signerRootOf
 } from './governed-call-builder.js';
 
 const ACCOUNT = 'c0'.repeat(32);
@@ -40,16 +42,13 @@ const chain = { accountState: new Uint8Array([1]), parameters: new Uint8Array([2
 const PREVIOUS = 'ab'.repeat(32);
 const BATCH = 'cd'.repeat(32);
 const hex = (b: Uint8Array) => Buffer.from(b).toString('hex');
+const bytes = (h: string) => Uint8Array.from(Buffer.from(h, 'hex'));
 /** Who held the account as the batch was judged, as its header names them and the call is handed them. */
 const HELD = { approvals: 2, signerRoot: '0a'.repeat(32) };
-const accountTree = {
-  StateBoundedMerkleTree,
-  CompactTypeBytes,
-  CompactTypeMerkleTreeDigest
-} as unknown as GovernedCallDeps['accountTree'];
+const accountTree = { StateBoundedMerkleTree, CompactTypeBytes, CompactTypeMerkleTreeDigest };
 
 /** A transaction holding these calls, in one intent, as the ledger's own type lays them out. */
-const txOf = (...calls: Array<{ entryPoint: string | Uint8Array; guaranteed?: boolean; fallible?: boolean }>) => ({
+const txOf = (...calls: { entryPoint: string | Uint8Array; guaranteed?: boolean; fallible?: boolean }[]) => ({
   intents: new Map([
     [
       1,
@@ -64,32 +63,24 @@ const txOf = (...calls: Array<{ entryPoint: string | Uint8Array; guaranteed?: bo
   ])
 });
 
-const depsWith = (log: string[], unproven: unknown, handed: any[] = []): GovernedCallDeps =>
-  ({
-    ledger: {
-      ZswapSecretKeys: { fromSeed: () => ({ coinPublicKey: 'cpk', encryptionPublicKey: 'epk', clear: () => {} }) },
-      ZswapChainState: class {},
-      LedgerParameters: { deserialize: (b: Uint8Array) => ({ parameters: [...b] }) }
-    },
-    runtimeState: { deserialize: (b: Uint8Array) => ({ state: [...b], data: 'DATA' }) },
-    contracts: {
-      buildCall: async (_zk: unknown, options: any) => {
-        log.push(`built ${options.circuitId}`);
-        handed.push(options);
-        return {
-          private: { nextPrivateState: options.initialPrivateState, unprovenTx: unproven, transaction: unproven }
-        };
-      }
-    },
-    accountCompiled: 'COMPILED',
-    accountZkConfig: 'ZK',
-    accountPure: { ...(pureCircuits as any) },
-    prove: async (_u: unknown, circuit?: string) => {
-      log.push(`proved ${circuit}`);
-      return { serialize: () => new Uint8Array([9]) };
-    },
-    random: (n: number) => new Uint8Array(n).fill(7)
-  }) as unknown as GovernedCallDeps;
+/* The call builder answers `transaction` as the ledger's reading of what it built, which is where the call is read to land. */
+const depsWith = (log: string[], transaction: unknown, handed: CallHanded[] = []): GovernedCallDeps => ({
+  ledger: Ledger,
+  runtimeState: { deserialize: () => new ContractState() },
+  contracts: aCallBuilder(handed, async (asked) => {
+    log.push(`built ${asked.circuitId}`);
+    return builtUnchanged(asked, transaction);
+  }),
+  network: 'undeployed',
+  accountCompiled: 'COMPILED',
+  accountZkConfig: 'ZK',
+  accountPure: pureCircuits,
+  prove: async (_u, circuit) => {
+    log.push(`proved ${circuit}`);
+    return { serialize: () => new Uint8Array([9]) };
+  },
+  random: (n: number) => new Uint8Array(n).fill(7)
+});
 
 describe('WHERE THE ANCHOR CALL LANDS', () => {
   it('reads one anchor call in the guaranteed section as guaranteed, and anything else as fallible or unread', () => {
@@ -110,7 +101,7 @@ describe('WHERE THE ANCHOR CALL LANDS', () => {
 describe('ONE ANCHOR CALL', () => {
   it("is built from the head this device read and the batch, with the signer's three only, and proved for the anchor", async () => {
     const log: string[] = [];
-    const handed: any[] = [];
+    const handed: CallHanded[] = [];
     const out = await buildAnchorCall(depsWith(log, txOf({ entryPoint: 'anchor' }), handed), {
       account: ACCOUNT.toUpperCase(),
       material,
@@ -121,16 +112,16 @@ describe('ONE ANCHOR CALL', () => {
     });
     expect(out.proven).toEqual(new Uint8Array([9]));
     expect(log).toEqual(['built anchor', 'proved anchor']);
-    const options = handed[0]!;
-    expect(options.contractAddress).toBe(ACCOUNT);
+    const { asked } = handed[0]!;
+    expect(asked.contractAddress).toBe(ACCOUNT);
     /* RED WHEN: the head and the batch change places, or either is taken from anywhere but what was handed in. */
-    expect(options.args.slice(0, 2).map(hex)).toEqual([PREVIOUS, BATCH]);
+    expect(asked.args?.slice(0, 2)).toEqual([bytes(PREVIOUS), bytes(BATCH)]);
     /* RED WHEN: the call does not name who held the account as the batch was judged - it would land whoever holds it now. */
-    expect(options.args.slice(2)).toEqual([2n, { field: BigInt(`0x${HELD.signerRoot}`) }]);
+    expect(asked.args?.slice(2)).toEqual([2n, { field: BigInt(`0x${HELD.signerRoot}`) }]);
     /* RED WHEN: the record answers an account field: the anchor needs none, and an answer would be a guess proved against. */
-    expect(() => options.initialPrivateState.proposalSalt).toThrow(/the anchor call read "proposalSalt"/u);
+    expect(() => fieldHandedIn(asked, 'proposalSalt')).toThrow(/the anchor call read "proposalSalt"/u);
     /* RED WHEN: the signer's three are left in memory after the call. */
-    expect(hex(options.initialPrivateState.secretKey)).toBe('00'.repeat(32));
+    expect(fieldHandedIn(asked, 'secretKey')).toEqual(new Uint8Array(32));
   });
 
   it('A CALL THAT WOULD LAND IN THE FALLIBLE SECTION IS NEVER PROVED OR SENT', async () => {
@@ -190,7 +181,6 @@ describe('ONE RECOVERY OF THE RECORD ANCHOR', () => {
   const SALT = '3c'.repeat(32);
   const LATEST = '1800003600';
   const LAST = '4d'.repeat(32);
-  const bytes = (h: string) => Uint8Array.from(Buffer.from(h, 'hex'));
   /* The approved proposal, as the account's own functions make its identity from the recovery's three values and its salt. */
   const idOf = (resumes: string, latest: string, last: string, salt: string) =>
     hex(
@@ -203,7 +193,7 @@ describe('ONE RECOVERY OF THE RECORD ANCHOR', () => {
   const PROPOSAL = idOf(RESUMES, LATEST, LAST, SALT);
   it("is built as an anchor call is, naming the head it resumes from, its last time, the latest recovery's head and its approved proposal, with the proposal's salt the one thing answered", async () => {
     const log: string[] = [];
-    const handed: any[] = [];
+    const handed: CallHanded[] = [];
     const out = await buildRecoverAnchorCall(depsWith(log, txOf({ entryPoint: 'recoverAnchor' }), handed), {
       account: ACCOUNT,
       material,
@@ -221,19 +211,19 @@ describe('ONE RECOVERY OF THE RECORD ANCHOR', () => {
     expect(out.placement).toBe('guaranteed');
     /* RED WHEN: the recovery is built or proved as another circuit - an anchor call would never resume from anything. */
     expect(log).toEqual(['built recoverAnchor', 'proved recoverAnchor']);
-    const options = handed[0]!;
+    const { asked } = handed[0]!;
     /* RED WHEN: the head it resumes from, its last time, the latest recovery's head and the proposal change places, or any is not the one handed in. */
-    expect(options.args.slice(0, 2).map(hex)).toEqual([PREVIOUS, BATCH]);
-    expect(options.args.slice(2, 4)).toEqual([2n, { field: BigInt(`0x${HELD.signerRoot}`) }]);
-    expect(hex(options.args[4])).toBe(RESUMES);
-    expect(options.args[5]).toBe(BigInt(LATEST));
-    expect(hex(options.args[6])).toBe(LAST);
-    expect(hex(options.args[7])).toBe(PROPOSAL);
-    expect(options.args).toHaveLength(8);
+    expect(asked.args?.slice(0, 2)).toEqual([bytes(PREVIOUS), bytes(BATCH)]);
+    expect(asked.args?.slice(2, 4)).toEqual([2n, { field: BigInt(`0x${HELD.signerRoot}`) }]);
+    expect(asked.args?.[4]).toEqual(bytes(RESUMES));
+    expect(asked.args?.[5]).toBe(BigInt(LATEST));
+    expect(asked.args?.[6]).toEqual(bytes(LAST));
+    expect(asked.args?.[7]).toEqual(bytes(PROPOSAL));
+    expect(asked.args).toHaveLength(8);
     /* RED WHEN: the proposal's salt is not answered: the account could not make the identity of the proposal it carries out. */
-    expect(hex(options.initialPrivateState.proposalSalt)).toBe(SALT);
+    expect(fieldHandedIn(asked, 'proposalSalt')).toEqual(bytes(SALT));
     /* RED WHEN: the record answers anything else the recovery never needs. */
-    expect(() => options.initialPrivateState.assetBlinding).toThrow(/the recovery call read "assetBlinding"/u);
+    expect(() => fieldHandedIn(asked, 'assetBlinding')).toThrow(/the recovery call read "assetBlinding"/u);
   });
   it('is proved where it lands in the fallible section, saying so, and never where the transaction is an anchor call instead', async () => {
     const log: string[] = [];
@@ -316,14 +306,15 @@ describe('ONE RECOVERY OF THE RECORD ANCHOR', () => {
 
 describe("THE HEADS, MADE WITH THE ACCOUNT'S OWN FUNCTIONS", () => {
   const at = (held: string | null): Pick<GovernedCallDeps, 'accountPure' | 'accountLedger' | 'runtimeState'> => ({
-    accountPure: pureCircuits as any,
-    runtimeState: { deserialize: () => ({ data: 'DATA' }) },
-    accountLedger: () => ({
-      signerRoles: {
-        member: (k: Uint8Array) => held !== null && hex(k) === hex(pureCircuits.anchorKey()),
-        lookup: () => Buffer.from(held!, 'hex')
-      }
-    })
+    accountPure: pureCircuits,
+    runtimeState: { deserialize: () => new ContractState() },
+    accountLedger: () =>
+      anAccountLedger({
+        signerRoles: {
+          member: (k: Uint8Array) => held !== null && hex(k) === hex(pureCircuits.anchorKey()),
+          lookup: () => Buffer.from(held!, 'hex')
+        }
+      })
   });
   it("reads the head under the anchor's own key, the empty head before the first anchor, and the head after each batch", () => {
     const step = { state: new Uint8Array([1]), block: { height: 4, at: 4_000 } };
@@ -340,15 +331,17 @@ describe("THE HEADS, MADE WITH THE ACCOUNT'S OWN FUNCTIONS", () => {
     const heads = ['', 'a1'.repeat(32), 'a2'.repeat(32)];
     const tags = ['', 'c1'.repeat(32), 'c2'.repeat(32)];
     const seatKey = hex(pureCircuits.anchorSeatKey());
+    /* Each state answered by its first byte. */
     const each: Pick<GovernedCallDeps, 'accountPure' | 'accountLedger' | 'runtimeState'> = {
-      accountPure: pureCircuits as any,
-      runtimeState: { deserialize: (b: Uint8Array) => ({ data: b[0] }) } as any,
-      accountLedger: (data: unknown) => ({
-        signerRoles: {
-          member: () => data !== 0,
-          lookup: (k: Uint8Array) => Buffer.from((hex(k) === seatKey ? tags : heads)[data as number]!, 'hex')
-        }
-      })
+      accountPure: pureCircuits,
+      ...aReaderOfEachState(([read = 0]) =>
+        anAccountLedger({
+          signerRoles: {
+            member: () => read !== 0,
+            lookup: (k: Uint8Array) => Buffer.from((hex(k) === seatKey ? tags : heads)[read]!, 'hex')
+          }
+        })
+      )
     };
     const landed = anchorsLandedIn(
       each,
@@ -376,14 +369,15 @@ describe("THE HEADS, MADE WITH THE ACCOUNT'S OWN FUNCTIONS", () => {
     const roles = (
       entries: Record<string, string>
     ): Pick<GovernedCallDeps, 'accountPure' | 'accountLedger' | 'runtimeState'> => ({
-      accountPure: pureCircuits as any,
-      runtimeState: { deserialize: () => ({ data: 'DATA' }) },
-      accountLedger: () => ({
-        signerRoles: {
-          member: (k: Uint8Array) => hex(k) in entries,
-          lookup: (k: Uint8Array) => Buffer.from(entries[hex(k)]!, 'hex')
-        }
-      })
+      accountPure: pureCircuits,
+      runtimeState: { deserialize: () => new ContractState() },
+      accountLedger: () =>
+        anAccountLedger({
+          signerRoles: {
+            member: (k: Uint8Array) => hex(k) in entries,
+            lookup: (k: Uint8Array) => Buffer.from(entries[hex(k)]!, 'hex')
+          }
+        })
     });
     const recoveryKey = hex(pureCircuits.lastRecoveryKey());
     const anchorKey = hex(pureCircuits.anchorKey());
@@ -393,23 +387,25 @@ describe("THE HEADS, MADE WITH THE ACCOUNT'S OWN FUNCTIONS", () => {
     expect(lastRecoveryIn(roles({ [anchorKey]: PREVIOUS, [recoveryKey]: BATCH }), new Uint8Array([1]))).toBe(BATCH);
     /* RED WHEN: a device not given the account's key reads the latest recovery some other way. */
     const { lastRecoveryKey: _, ...without } = pureCircuits;
-    expect(() => lastRecoveryIn({ ...roles({}), accountPure: without as any }, new Uint8Array([1]))).toThrow(
+    expect(() => lastRecoveryIn({ ...roles({}), accountPure: without }, new Uint8Array([1]))).toThrow(
       /not given the account's reader for its latest recovery.*Reload the page/su
     );
   });
 
   it("counts the calls that moved the anchor in each landing's block, and whether a recovery was one, from the calls the history names", () => {
     const heads = ['', 'a1'.repeat(32), 'a2'.repeat(32)];
+    /* Each state answered by its first byte. */
     const each: Pick<GovernedCallDeps, 'accountPure' | 'accountLedger' | 'runtimeState'> = {
-      accountPure: pureCircuits as any,
-      runtimeState: { deserialize: (b: Uint8Array) => ({ data: b[0] }) } as any,
-      accountLedger: (data: unknown) => ({
-        signerRoles: {
-          member: () => data !== 0,
-          lookup: (k: Uint8Array) =>
-            Buffer.from(hex(k) === hex(pureCircuits.anchorSeatKey()) ? 'c1'.repeat(32) : heads[data as number]!, 'hex')
-        }
-      })
+      accountPure: pureCircuits,
+      ...aReaderOfEachState(([read = 0]) =>
+        anAccountLedger({
+          signerRoles: {
+            member: () => read !== 0,
+            lookup: (k: Uint8Array) =>
+              Buffer.from(hex(k) === hex(pureCircuits.anchorSeatKey()) ? 'c1'.repeat(32) : heads[read]!, 'hex')
+          }
+        })
+      )
     };
     const step = (n: number, height: number, entryPoint: string, succeeded = true) => ({
       state: new Uint8Array([n]),
@@ -441,7 +437,7 @@ describe("THE HEADS, MADE WITH THE ACCOUNT'S OWN FUNCTIONS", () => {
   });
 
   it('the head after a batch folds the batch with the holders its header names, and the seats are believed only when they make the root', () => {
-    const deps = { accountPure: pureCircuits as any, accountTree };
+    const deps = { accountPure: pureCircuits, accountTree };
     const signers = ['a1'.repeat(32), hex(pureCircuits.vacantSlot()), 'a3'.repeat(32)];
     const held = { approvals: 2, signerRoot: signerRootOf(deps, signers), signers };
     const TAG = 'c7'.repeat(32);
@@ -497,7 +493,7 @@ describe("THE HEADS, MADE WITH THE ACCOUNT'S OWN FUNCTIONS", () => {
 
 describe("THE ANCHOR'S ROUTES, THROUGH A VIEW OVER THE SERVICE", () => {
   it("builds the call on the account the call-state route serves and sends the proven anchor to the account's proven-call route", async () => {
-    const asked: Array<[string, RequestInit | undefined]> = [];
+    const asked: [string, RequestInit | undefined][] = [];
     const view = viewOver(
       readRoutesOver(
         async (path, init) => {
@@ -525,9 +521,13 @@ describe('HOW THE ACCOUNT WAS DEPLOYED, AS ITS FIRST STEP SHOWS IT', () => {
   /** Who holds the account, as its seats reader reads that step's bytes. */
   const seatsIn = () => ({ seats: [SEAT], committee: [KEY], threshold: 1 });
   /** The contract runtime's reading of the deploy's state: the authority it carries and the circuits it already ran. */
-  const reading = (maintenanceAuthority: unknown, ops: string[] = []): Pick<GovernedCallDeps, 'runtimeState'> => ({
-    runtimeState: { deserialize: () => ({ maintenanceAuthority, operations: () => ops }) } as any
-  });
+  const reading = (maintenanceAuthority: unknown, ops: string[] = []): Pick<GovernedCallDeps, 'runtimeState'> => {
+    const state = new ContractState();
+    for (const op of ops) state.setOperation(op, new ContractOperation());
+    /* The authority as a reading of the deploy's bytes gives it, well-formed or not. */
+    Object.defineProperty(state, 'maintenanceAuthority', { value: maintenanceAuthority });
+    return { runtimeState: { deserialize: () => state } };
+  };
   const held = (counter: unknown) => ({ committee: [KEY], threshold: 1, counter });
   const deploy = [{ kind: 'deploy', state: new Uint8Array([1]) }];
 

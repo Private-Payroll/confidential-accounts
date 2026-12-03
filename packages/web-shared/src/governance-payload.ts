@@ -1,8 +1,6 @@
 /**
- * **THE PAYLOAD A GOVERNANCE PROPOSAL COMMITS TO, MADE BY THE ACCOUNT'S OWN FUNCTIONS**, and the values a change travels
- * as between the page and the proving worker, each checked before it is used: thirty-two bytes, a whole number, a
- * threshold of at least one. A device that was not handed one of the account's functions refuses by name, so nothing is
- * built from a payload this device made some other way.
+ * The payload a governance proposal commits to, made by the account's own functions, and the checked values a change
+ * travels as between the page and the proving worker; a device without the function refuses by name.
  */
 import { fromHex } from '../../../src/core/crypto.js';
 import { HEX64 } from '../../../src/midnight/directory-change-shape.js';
@@ -33,20 +31,15 @@ export const thresholdOf = (value: string): bigint => {
   return t;
 };
 
-/**
- * The threshold a removal sets, as the digits it travels as: a whole number, where 0 keeps the threshold in force. Whether
- * the signers left can meet it is the chain's to refuse.
- */
+/** The threshold a removal sets, as its digits: a whole number, 0 keeping the one in force; whether it can be met is the chain's to refuse. */
 export const removalThresholdOf = (value: string): bigint => digitsOf('threshold', value);
 
 /** The largest number the account stores as a threshold (`Uint<64>`). */
 const MOST_A_THRESHOLD_CAN_BE = 2n ** 64n - 1n;
 
 /**
- * What an invitation sets the threshold to once its seat is taken, as the digits it travels as: none or 0 keeps the
- * threshold in force. The account binds it into the invitation's payload, so the invitee carries out the same number
- * the signers approved. Refused above the largest number the account stores; whether the seats can meet it is the
- * chain's to refuse when the seat is taken.
+ * What an invitation sets the threshold to once its seat is taken (none or 0 keeps it), bound into the payload so the
+ * invitee carries out the number approved; refused above the largest the account stores.
  */
 export const invitationThresholdOf = (value: string | undefined): bigint => {
   if (value === undefined) return 0n;
@@ -66,10 +59,7 @@ export const policyBarOf = (value: string): bigint => {
   return t;
 };
 
-/**
- * The contract's own payload for taking `leaf` off the account and setting the threshold to `threshold` (0 keeps the one in
- * force), refused by name where this device was not given the function.
- */
+/** The contract's own payload for taking `leaf` off and setting `threshold` (0 keeps it), refused by name without the function. */
 export const removalPayloadOf = (
   deps: Pick<GovernedCallDeps, 'accountPure'>,
   leaf: string,

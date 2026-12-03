@@ -1,18 +1,15 @@
-/*
- * How a screen's reads are counted and compared, for every file that counts them: the pages the inventory names and the
- * ones this harness cannot open, what a page read when opened twice by the founding seat's page (the second opening
- * counted), and the comparison of that with the pinned reads, each difference named by its screen, page and route or ask.
- * A file for one size of the company makes the company, then calls `screensCountedOn` once. Each page is a test of its own, so
- * a page that is red is named, and one page is run alone by its name (`-t 'page vault '`).
- */
-import { describe, expect, it } from 'vitest';
+/* How a screen's reads are counted and compared for every count file: what a page read when opened twice by the founding
+ * seat's page (the second counted) against its pinned reads. Each page is a test of its own, runnable alone by name. */
 import { COMPANY_VIEW_INVENTORY } from 'vaults-web-shared/company-view-inventory.js';
-import { PAGES } from '../pages.js';
+import { describe, expect, it } from 'vitest';
+
+import { type PAGES } from '../pages.js';
 import {
-  openScreen,
   type CompanyHeld,
   type CompanyOpened,
   type CompanySize,
+  openScreen,
+  pageIdOf,
   type ScreenCount
 } from './company-harness.test-support.js';
 import { askedBeyondWhatGrew, carriedNotAsHeldIn } from './screen-carried.test-support.js';
@@ -53,8 +50,8 @@ export const differences = (where: string, was: Reads, now: Reads, labels: reado
 /** A page opened twice by the founding seat's page, the second opening counted. */
 export const openedTwice = async (company: CompanyOpened, page: string): Promise<ScreenCount> => {
   const founder = company.seats()[0]!.person;
-  await openScreen(company, founder, page as PageId, paramsOf(company, page));
-  return openScreen(company, founder, page as PageId, paramsOf(company, page));
+  await openScreen(company, founder, pageIdOf(page), paramsOf(company, page));
+  return openScreen(company, founder, pageIdOf(page), paramsOf(company, page));
 };
 
 /** What this company asks of each page beyond the pinned reads: `more`, by read, is what every page asks more than the pinned count. */
@@ -66,10 +63,7 @@ export interface SeedHeld {
   readonly labels: readonly [string, string];
 }
 
-/**
- * Opens every page on the inventory on `company` and holds each to its pinned reads, with `more` added to the pinned count
- * of each read it names.
- */
+/** Opens every page on the inventory on `company` and holds each to its pinned reads, with `more` added to each read it names. */
 export function screensCountedOn(company: CompanyOpened, held: SeedHeld): void {
   const opened = PAGES_OPENED.filter(({ page }) => held.only?.(page) ?? true);
   describe(
@@ -101,12 +95,8 @@ export function screensCountedOn(company: CompanyOpened, held: SeedHeld): void {
   );
 }
 
-/*
- * The company the pages are counted on as its money grows: no person only invited (a run is drawn only when everyone on the
- * roster is admitted), a run raised and paid, a one-off payment open and a spending policy set at its first size; then more
- * of each, each by a number of its own, so a page that reads one record more for each run, paid run, one-off payment or
- * policy is told apart.
- */
+/* The company the pages are counted on as its money grows: a run raised and paid, a one-off payment open and a policy set,
+ * then more of each by a number of its own, so a page reading one more per item is told apart. */
 export const MONEY_FIRST: CompanySize = {
   people: 0,
   vendors: 2,
@@ -120,10 +110,8 @@ export const MONEY_FIRST: CompanySize = {
 export const MONEY_GROWN: CompanySize = { ...MONEY_FIRST, runs: 5, payments: 4, oneOffs: 2, policies: 3 };
 
 /**
- * Opens every page this file opens (`only`) on `company`, made at `MONEY_FIRST`, then again after it grows its runs, paid
- * runs, one-off payments and spending policies (`MONEY_GROWN`): every read counts the same at both, each kind of record a
- * read asks is asked the same number of times or one more for each one more of what the kind grows with, and every answer
- * carries what the service holds and what was asked.
+ * Opens every page in `only` on `company` at `MONEY_FIRST` and again at `MONEY_GROWN`: every read counts the same at both, and
+ * each kind is asked the same number of times or one more per one more of what it grows with.
  */
 export function screensCountedAsMoneyGrows(company: CompanyOpened, only: (page: string) => boolean): void {
   const opened = PAGES_OPENED.filter(({ page }) => only(page));
@@ -136,7 +124,7 @@ export function screensCountedAsMoneyGrows(company: CompanyOpened, only: (page: 
       for (const { page } of opened) {
         it(`page ${page} is counted on the company at its first size`, async () => {
           const count = await openedTwice(company, page);
-          atN.set(page, { count, held: company.held() });
+          atN.set(page, { count, held: await company.held() });
           /* RED WHEN: a page reads nothing of the company, so a count of it holds nothing to grow. */
           expect(Object.keys(readsOf(count))).not.toEqual([]);
           /* RED WHEN: an answer to this page carries a record twice, a list carries other than every record of its kind the service holds, or a read carries other than what it asked. */
@@ -159,7 +147,7 @@ export function screensCountedAsMoneyGrows(company: CompanyOpened, only: (page: 
               `${screen} (${page})`,
               was.count.calls,
               now.calls,
-              [was.held, company.held()],
+              [was.held, await company.held()],
               labels,
               page
             )

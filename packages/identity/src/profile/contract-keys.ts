@@ -1,22 +1,13 @@
 /**
- * **A CONTRACT'S VERIFIER KEYS: WHAT A WRITE OF ONE MUST BE, WHETHER A CONTRACT
- * CARRIES THE KEYS A BUILD PRODUCED, AND THE ONE UPDATE THAT FINISHES CREATING
- * A COMPANY'S ACCOUNT.**
- *
- * One module for the wallet, the page and the service. A key is what a
- * contract checks a proof against, so a contract carrying another key under a
- * circuit's name accepts proofs of another statement under that name: these
- * are the checks that say whether it does, and they are written once.
- *
- * **THIS FILE LOADS NO WEBASSEMBLY.** The ledger's classes are handed in by the
- * caller, so the same code runs in the wallet, in a browser worker, on the
- * service and in a test.
+ * A contract's verifier keys: what a write of one must be, whether a contract carries a build's keys, and the update
+ * that finishes creating a company's account. Loads no WebAssembly: the caller hands in the ledger's classes.
  */
 import { sha256 } from '@noble/hashes/sha2.js';
+
 import {
-  RELEASED_VERSIONS,
   expectedKeysOf,
   type KeySlot,
+  RELEASED_VERSIONS,
   type ReleasedContract,
   type ReleasedVersion
 } from '../wallet/released-versions.js';
@@ -33,19 +24,13 @@ export interface VerifierKeyWrite {
   operation: string;
   /** The ledger's operation version, of which it has exactly two. */
   version: 'v3' | 'v4';
-  /**
-   * The verifier key exactly as the built artefact holds it, header included.
-   * The ledger strips the header on the way in and hands back the file's bytes,
-   * header and all, when the operation is read, so the file is what is compared.
-   */
+  /** The verifier key as the built artefact holds it, header included: the ledger hands back the file's bytes, so the
+   * file is what is compared. */
   verifierKey: Uint8Array;
 }
 
-/**
- * **WHAT IS REFUSED ABOUT A VERIFIER KEY BEFORE ANY UPDATE IS BUILT**: an
- * unnamed entry point, empty bytes, and a version the ledger does not have.
- * Whether the bytes are this build's is `verifierKeysMatch`'s question.
- */
+/** What is refused about a verifier key before any update is built: an unnamed entry point, empty bytes, a version the
+ * ledger does not have. Whether the bytes are this build's is `verifierKeysMatch`'s question. */
 export function verifierKeyRefusals(writes: readonly VerifierKeyWrite[]): VerifierKeyRefusal[] {
   const out: VerifierKeyRefusal[] = [];
   for (const [i, w] of writes.entries()) {
@@ -81,13 +66,8 @@ export function verifierKeyRefusals(writes: readonly VerifierKeyWrite[]): Verifi
   return out;
 }
 
-/**
- * One verifier key in one of an operation's two slots, as the ledger hands it
- * back: the key file's own bytes, header included. `v2` holds a key compiled
- * against the older proving system and `v3` one compiled against the newer; the
- * ledger checks each proof against the slot of the proof's own version, so a
- * key in either slot is live.
- */
+/** One key in one of an operation's two slots, as the key file's own bytes: `v2` holds a key of the older proving
+ * system, `v3` one of the newer; the ledger checks each proof against its own version's slot, so either is live. */
 export interface SlotKey {
   readonly slot: KeySlot;
   readonly key: Uint8Array;
@@ -96,11 +76,8 @@ export interface SlotKey {
 /** One entry point and its verifier keys, as a contract carries it. */
 export interface OnChainOperation {
   name: string;
-  /**
-   * The one key the ledger's own `verifierKey` reads: the `v3` slot's, or the
-   * `v2` slot's when `v3` is empty. Never enough to judge an operation by,
-   * since the other slot does not show here; `slots` holds both.
-   */
+  /** The one key the ledger's own `verifierKey` reads: `v3`'s, or `v2`'s when `v3` is empty. Never enough to judge an
+   * operation by; `slots` holds both. */
   verifierKey: Uint8Array;
   /** Every filled slot, read from the operation's serialized bytes. */
   slots: readonly SlotKey[];
@@ -126,11 +103,8 @@ const joined = (a: Uint8Array, b: Uint8Array): Uint8Array => {
   return out;
 };
 
-/**
- * A compact length prefix as the ledger writes one: its value and how many
- * bytes it took, or null. Only the one-, two- and four-byte forms are read; a
- * key never needs the long form, so meeting it is a refusal.
- */
+/** A compact length prefix as the ledger writes one: its value and how many bytes it took, or null. Only the one-,
+ * two- and four-byte forms are read; a key never needs the long form. */
 function lengthAt(b: Uint8Array, at: number): { value: number; size: number } | null {
   const first = b[at];
   if (first === undefined) return null;
@@ -141,14 +115,8 @@ function lengthAt(b: Uint8Array, at: number): { value: number; size: number } | 
   return { value: Math.floor(value / 4), size };
 }
 
-/**
- * **EVERY FILLED KEY SLOT OF ONE OPERATION, FROM ITS SERIALIZED BYTES**, each
- * as the key file it was written from; null for bytes not laid out as an
- * operation. The bytes are the operation's header, then each slot in turn, `v2`
- * and `v3`, as a one-byte present flag and, when present, the key's length and
- * body; then the operation's circuit description: when its flag says it is
- * absent nothing may follow, and when present it is not read.
- */
+/** Every filled key slot of one operation, from its serialized bytes: header, then `v2` and `v3` each as a present flag
+ * and the key's length and body, then the circuit description's flag. Null for bytes not laid out as an operation. */
 export function slotsOfOperationBytes(bytes: Uint8Array): SlotKey[] | null {
   if (!sameBytes(bytes.slice(0, OPERATION_HEADER.length), OPERATION_HEADER)) return null;
   let at = OPERATION_HEADER.length;
@@ -168,19 +136,15 @@ export function slotsOfOperationBytes(bytes: Uint8Array): SlotKey[] | null {
   return bytes[at] === 1 ? slots : null;
 }
 
-/**
- * One operation's filled slots, or why they cannot be read. The slot the
- * ledger's own reading shows must be among them byte for byte, so a reading of
- * the bytes that has gone wrong is refused rather than believed.
- */
+/** One operation's filled slots, or why they cannot be read; the slot the ledger's own reading shows must be among
+ * them byte for byte, so a reading that has gone wrong is refused. */
 function slotsOf(op: unknown, shown: Uint8Array, name: string): SlotKey[] | string {
-  const serialize = (op as { serialize?: unknown }).serialize;
-  if (typeof serialize !== 'function') {
+  if (typeof op !== 'object' || op === null || !('serialize' in op) || typeof op.serialize !== 'function') {
     return `entry point "${name}" carries no serialized form, so its other key slot cannot be read.`;
   }
   let bytes: unknown;
   try {
-    bytes = serialize.call(op);
+    bytes = op.serialize();
   } catch (e) {
     return `serializing entry point "${name}" threw: ${e instanceof Error ? e.message : String(e)}`;
   }
@@ -192,11 +156,8 @@ function slotsOf(op: unknown, shown: Uint8Array, name: string): SlotKey[] | stri
   return slots;
 }
 
-/**
- * The entry points and every key each holds off a contract's state, or why
- * they cannot be read. Structural rather than typed against the ledger's class,
- * so this boundary states what it relies on.
- */
+/** The entry points and every key each holds off a contract's state, or why they cannot be read. Structural rather
+ * than typed against the ledger's class, so this boundary states what it relies on. */
 export function operationsFromContractState(state: unknown, address: string): OperationsRead {
   if (!state || typeof state !== 'object') {
     return { state: 'unreadable', address, why: 'contract state was not an object' };
@@ -241,7 +202,7 @@ export function operationsFromContractState(state: unknown, address: string): Op
         why: `reading entry point "${name}" threw: ${e instanceof Error ? e.message : String(e)}`
       };
     }
-    const vk = (op as { verifierKey?: unknown } | undefined)?.verifierKey;
+    const vk = typeof op === 'object' && op !== null && 'verifierKey' in op ? op.verifierKey : undefined;
     if (!(vk instanceof Uint8Array)) {
       return {
         state: 'unreadable',
@@ -259,11 +220,8 @@ export function operationsFromContractState(state: unknown, address: string): Op
   return { state: 'read', address, operations };
 }
 
-/**
- * One key file as an operation holding it alone, in the slot its header names:
- * `v2` for the older proving system, `v3` for the newer. Null for a file whose
- * header names neither, which the ledger itself would not take.
- */
+/** One key file as an operation holding it alone, in the slot its header names (`v2` older, `v3` newer); null for a
+ * file whose header names neither, which the ledger would not take. */
 export function operationOfKeyFile(name: string, key: Uint8Array): OnChainOperation | null {
   const version = operationVersionOfKeyFile(key);
   if (version === null) return null;
@@ -320,18 +278,8 @@ function sortedByMatch(
   return out;
 }
 
-/**
- * **DOES EVERY ENTRY POINT HOLD EXACTLY THE KEYS EXPECTED OF IT, IN EVERY
- * SLOT?** The one matcher. `expected` names, for each circuit, the keys of
- * every slot it must fill, each as `digest` makes it from the key file's bytes
- * (by default the bytes themselves); a key file's header names its slot, so a
- * key in the wrong slot does not match. An operation agrees only when its
- * filled slots hold exactly those keys: a second key beside the expected one,
- * in either slot, is a disagreement. A missing or extra entry point is
- * reported in its own list and makes the verdict `disagree`; an unreadable
- * state, and a comparison over nothing, are `unknown`, which refuses like a
- * disagreement.
- */
+/** Whether every entry point holds exactly the keys `expected` names for each slot (each as `digest` makes it). A missing
+ * or extra entry point makes it `disagree`; an unreadable state or an empty comparison is `unknown`, which refuses. */
 export function verifierKeysMatch(
   read: OperationsRead,
   expected: ReadonlyMap<string, readonly Uint8Array[]>,
@@ -414,13 +362,8 @@ export type ReleasedKeysAnswer =
   | { readonly released: true; readonly version: number; readonly why: string }
   | { readonly released: false; readonly why: string };
 
-/**
- * **WHICH RELEASED VERSION ARE THESE KEYS?** A contract read off the chain is
- * matched, every circuit and every slot, against each version in the released
- * list, newest first. It is that version only when it holds exactly that
- * version's keys for this kind of contract and nothing else; a version marked
- * withdrawn is named and refused.
- */
+/** Which released version these keys are: matched, every circuit and slot, against the released list newest first;
+ * a version marked withdrawn is named and refused. */
 export function releasedVersionOf(
   read: OperationsRead,
   contract: ReleasedContract,
@@ -442,18 +385,17 @@ export function releasedVersionOf(
 
 /* ------------------------------------------- the second step of a company's creation */
 
-/** The ledger pieces the second step is built from. `@midnightntwrk/ledger-v9` satisfies it. */
-export interface CreationInsertPrimitives {
-  VerifierKeyInsert: new (operation: string, vk: object) => object;
-  ContractOperationVersionedVerifierKey: new (version: 'v3' | 'v4', rawVk: Uint8Array) => object;
-  MaintenanceUpdate: new (
-    address: string,
-    updates: object[],
-    counter: bigint
-  ) => {
-    readonly dataToSign: Uint8Array;
-    addSignature(idx: bigint, signature: { tag: string; value: string }): unknown;
-  };
+/** The maintenance update the second step builds, as far as a signer reads and signs it. */
+export interface CreationUpdate {
+  readonly dataToSign: Uint8Array;
+  addSignature(idx: bigint, signature: { tag: string; value: string }): unknown;
+}
+
+/** The ledger pieces the second step is built from: a versioned key `K`, its insert `I`, the update `U`. `@midnightntwrk/ledger-v9` satisfies it. */
+export interface CreationInsertPrimitives<K = object, I = object, U extends CreationUpdate = CreationUpdate> {
+  VerifierKeyInsert: new (operation: string, vk: K) => I;
+  ContractOperationVersionedVerifierKey: new (version: 'v3' | 'v4', rawVk: Uint8Array) => K;
+  MaintenanceUpdate: new (address: string, updates: I[], counter: bigint) => U;
 }
 
 /** Which of the account's circuits its deploy carries, and which the second step inserts. */
@@ -470,21 +412,10 @@ export function operationVersionOfKeyFile(vk: Uint8Array): 'v3' | 'v4' | null {
   return null;
 }
 
-/**
- * **THE SECOND STEP OF A COMPANY'S CREATION: ONE MAINTENANCE UPDATE THAT ONLY
- * INSERTS.** One `VerifierKeyInsert` for each circuit of the second step, in
- * that order, and nothing else: no key is removed and the authority is not
- * replaced. Refused, before anything is built: a key set that is not exactly
- * the second step; a key whose file names no version the ledger takes, or that
- * `verifierKeyRefusals` refuses; an account that does not carry the first step;
- * and one that already carries any of the second, because the ledger refuses an
- * insert over a key already there after the fee is spent.
- *
- * Each key goes in under the version its own file's header names, so the insert
- * can never wrap a key as another version than it was compiled as.
- */
-export function buildCreationInsert<P extends CreationInsertPrimitives>(
-  P: P,
+/** The second step of a company's creation: one maintenance update inserting each second-step key under the version
+ * its own file names, and nothing else. Refused before anything is built for any other key set or account. */
+export function buildCreationInsert<K, I, U extends CreationUpdate>(
+  P: CreationInsertPrimitives<K, I, U>,
   args: {
     address: string;
     /** The contract's maintenance counter now: zero straight after its deploy. */
@@ -494,7 +425,7 @@ export function buildCreationInsert<P extends CreationInsertPrimitives>(
     keys: ReadonlyMap<string, Uint8Array>;
     steps: CreationSteps;
   }
-): { update: InstanceType<P['MaintenanceUpdate']>; inserted: string[] } {
+): { update: U; inserted: string[] } {
   const wanted = [...args.steps.second];
   const given = [...args.keys.keys()].sort();
   if (given.length !== wanted.length || [...wanted].sort().some((n, i) => n !== given[i])) {
@@ -533,8 +464,5 @@ export function buildCreationInsert<P extends CreationInsertPrimitives>(
   const updates = writes.map(
     (w) => new P.VerifierKeyInsert(w.operation, new P.ContractOperationVersionedVerifierKey(w.version, w.verifierKey))
   );
-  return {
-    update: new P.MaintenanceUpdate(args.address, updates, args.counter) as InstanceType<P['MaintenanceUpdate']>,
-    inserted: wanted
-  };
+  return { update: new P.MaintenanceUpdate(args.address, updates, args.counter), inserted: wanted };
 }

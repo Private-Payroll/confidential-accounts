@@ -1,20 +1,10 @@
 // @vitest-environment jsdom
-/*
- * Every action panel a company is read from, every panel opened inside its screen and pressed there, and every branch of a page
- * the stand-ins' usual answers do not reach, reads the same however many runs, paid runs, one-off payments and spending
- * policies the company holds: each is counted on a company with a run raised and paid, a one-off payment open and a spending
- * policy set, the second of two openings on a device that has checked the company before, then again after the company holds
- * more of each, each by a number of its own. Every read counts the same at both; each kind of record a read of a panel, an
- * opening or a branch asks is asked the same number of times or one more for each one more of what the kind grows with, as
- * its page holds it (`PAGE_ASKED_GROWS_WITH`); a press asks the first size's kinds; every answer carries what the service holds
- * and what was asked. The panels and branches are the ones every-panel-reads-once.test.tsx counts as the company's people,
- * vendors, vaults and proposals grow.
- */
+/* Every action panel, panel opened inside its screen and pressed, and page branch the stand-ins' usual answers miss reads
+ * the same however many runs, paid runs, one-off payments and spending policies the company holds. */
 import { createElement } from 'react';
 import { beforeAll, describe, expect, it } from 'vitest';
+
 import { aCompanyOf, openPanel, type ScreenCount } from './company-harness.test-support.js';
-import { differences, MONEY_FIRST, MONEY_GROWN, readsOf, type Reads } from './screen-counts.test-support.js';
-import type { Called } from './screen-carried.test-support.js';
 import {
   branchesOn,
   DRAWS,
@@ -25,6 +15,8 @@ import {
   panelCountsOn,
   panelsOn
 } from './panels-counted.test-support.js';
+import type { Called } from './screen-carried.test-support.js';
+import { differences, MONEY_FIRST, MONEY_GROWN, type Reads, readsOf } from './screen-counts.test-support.js';
 
 const company = aCompanyOf(MONEY_FIRST);
 const OPENINGS = { timeout: 160_000 };

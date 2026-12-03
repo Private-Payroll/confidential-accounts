@@ -1,42 +1,41 @@
-/*
- * A private deposit files its coin in the vault's deposit journal before it is built. Every failure from then until
- * the transaction is handed to something that could send it ends that line, so no check says a deposit that cannot
- * land is on its way; a line that cannot be marked is said in the refusal. The built transaction must end inside
- * the deposit's window with the whole margin for clocks kept, however long the build took.
- */
-import { describe, expect, it } from 'vitest';
-import {
-  DEPOSIT_TIME_TO_LIVE_MS,
-  type DepositInFlight,
-  DepositMayOutliveItsWindow,
-  DepositNotYetSeen,
-  depositIntoCompanyVault
-} from './vault-private-deposit.js';
-import { type PaymentInFlight } from './vault-payment-in-flight.js';
-import { checkWhatThisBrowserDeposited } from './check-what-this-browser-sent.js';
-import { openCompanyVaultPool } from './vault-pool-opened.js';
-import { DepositLineNotEnded } from './deposit-line-ended.js';
+/* A deposit whose coin is filed and which fails before it is handed over ends its journal line, or says why not; the
+ * built transaction ends inside the deposit's window with the whole margin for clocks kept. */
+import { assert, describe, expect, it } from 'vitest';
+
 import { recordsKeypairFrom } from '../../../src/midnight/company-nonce-secret.js';
-import { MemorySealedPoolStore, openPool, type SealedPool } from '../../../src/midnight/vault-pool.js';
+import { depositNonceKeyFor } from '../../../src/midnight/deposit-nonce.js';
 import type { WireRecord } from '../../../src/midnight/sealed-record-wire.js';
-import type { VaultBuilderClient } from './vault-worker-client.js';
+import { DepositJournalInStore } from '../../../src/midnight/vault-journal.js';
+import { MemorySealedPoolStore, type SealedPool } from '../../../src/midnight/vault-pool.js';
+import { checkWhatThisBrowserDeposited } from './check-what-this-browser-sent.js';
+import { DepositLineNotEnded } from './deposit-line-ended.js';
 import {
   ACCOUNT,
-  LABEL,
-  VAULT,
   builder,
-  inFlightInMemory,
   indexerOf,
+  inFlightInMemory,
+  LABEL,
   nothingToCheck,
   pacing,
   serviceFrom,
+  VAULT,
   view,
   walletReadsTheVault
 } from './vault-operation.test-support.js';
+import { type PaymentInFlight } from './vault-payment-in-flight.js';
+import { openCompanyVaultPool } from './vault-pool-opened.js';
+import {
+  DEPOSIT_TIME_TO_LIVE_MS,
+  type DepositInFlight,
+  depositIntoCompanyVault,
+  DepositMayOutliveItsWindow,
+  DepositNotYetSeen
+} from './vault-private-deposit.js';
+import type { VaultBuilderClient } from './vault-worker-client.js';
 
 const wrapping = recordsKeypairFrom(new Uint8Array(32).fill(6));
 const me = { signerId: 'ada', wrappingSecret: wrapping.secret, companyKey: new Uint8Array(32).fill(6) };
-const MONEY = { token: 'ab'.repeat(32) as never, value: 9n };
+const MONEY = { token: 'ab'.repeat(32), value: 9n };
 const NOW = Date.parse('2026-11-07T09:00:00Z');
 type Coin = { nonce: string; token: string; value: string };
 const signers = async () => [{ id: 'ada', wrappingPublicKey: wrapping.publicKey }];
@@ -106,16 +105,15 @@ const aCompany = async () => {
     }
   };
   await openCompanyVaultPool(doors, VAULT, nothingToCheck);
-  const lines = async () => {
-    const rec = await journal.get(VAULT);
-    return rec === null
-      ? []
-      : (
-          openPool(rec, 'ada', wrapping.secret, { record: 'deposit-journal' }) as {
-            notes: Array<{ nonce: string; ended?: true }>;
-          }
-        ).notes;
-  };
+  /* Opening the journal derives no nonce, so the key only fills the reader's place. */
+  const reader = new DepositJournalInStore(
+    journal,
+    VAULT,
+    { id: me.signerId, wrappingSecret: me.wrappingSecret },
+    signers,
+    depositNonceKeyFor(me.companyKey, VAULT)
+  );
+  const lines = async () => (await reader.open()).attempts;
   return { w, doors, journal, inFlight, lines };
 };
 
@@ -189,9 +187,9 @@ describe('A DEPOSIT STOPPED AFTER ITS COIN IS FILED AND BEFORE IT IS HANDED OVER
     };
     const e = await depositIntoCompanyVault(doors, VAULT, MONEY).catch((x: unknown) => x);
     /* RED WHEN: a line left on its way because it could not be marked is passed over in silence. */
-    expect(e).toBeInstanceOf(DepositLineNotEnded);
-    expect((e as DepositLineNotEnded).stopped).toBe(stopped);
-    expect((e as Error).message).toMatch(
+    assert.instanceOf(e, DepositLineNotEnded);
+    expect(e.stopped).toBe(stopped);
+    expect(e.message).toMatch(
       /^the proof could not be made\. This deposit's line .* could not be marked as never sent \(the service did not answer\), so until its window passes a check of this vault may say it is still on its way\. It was not sent and cannot arrive\.$/u
     );
     c.journal.refuse = null;
@@ -213,8 +211,8 @@ describe('A DEPOSIT STOPPED AFTER ITS COIN IS FILED AND BEFORE IT IS HANDED OVER
     };
     const e = await depositIntoCompanyVault(doors, VAULT, MONEY).catch((x: unknown) => x);
     /* RED WHEN: a deposit refused for its window whose line could not be marked does not say the line still reads as on its way. */
-    expect(e).toBeInstanceOf(DepositLineNotEnded);
-    expect((e as DepositLineNotEnded).stopped).toBeInstanceOf(DepositMayOutliveItsWindow);
+    assert.instanceOf(e, DepositLineNotEnded);
+    expect(e.stopped).toBeInstanceOf(DepositMayOutliveItsWindow);
   });
 });
 

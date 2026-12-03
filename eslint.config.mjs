@@ -19,10 +19,11 @@ const root = import.meta.dirname;
 
 // No tsconfig.json of their own: tsconfig.scripts.json is the configuration that types them.
 const TYPED_BY_SCRIPTS_CONFIG = ['scripts/**/*.ts', 'contracts/**/*.ts', 'vitest.config.ts'];
-// Two library tests that reach into the wallet: the wallet's configuration types them.
+// Tests that reach into the wallet: the wallet's configuration types them.
 const TYPED_BY_WALLET_CONFIG = [
   'packages/identity/src/profile/registry-open.test.tsx',
-  'packages/identity/src/profile/unlock.test.ts'
+  'packages/identity/src/profile/unlock.test.ts',
+  'contracts/test/a-run-is-raised-approved-and-paid-on-the-signers-devices.test.ts'
 ];
 // In no TypeScript configuration: linted without type information, so the promise rules do not reach them.
 const UNTYPED = ['**/*.mjs', 'packages/identity/vitest.config.ts'];
@@ -42,11 +43,6 @@ export default defineConfig(
       'contracts/managed*/**',
       'contracts/fixtures/**'
     ]
-  },
-  {
-    // A stale disable comment for a rule this configuration does not enable, left while each test is rewritten.
-    files: ['src/core/wallet-sign-in.test.ts', 'src/server/two-companies.test.ts'],
-    linterOptions: { reportUnusedDisableDirectives: 'off' }
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,

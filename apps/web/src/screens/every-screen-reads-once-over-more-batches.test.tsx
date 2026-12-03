@@ -1,7 +1,5 @@
 // @vitest-environment jsdom
-/*
- * Every screen reads the same on a company of twice the records anchored in four batches as on the company of the first size, opened on a device that has checked the company before.
- */
+/* Every screen reads the same on a company of twice the records anchored in four batches as at the first size. */
 import { aCompanyOf } from './company-harness.test-support.js';
 import { SCREEN_PINS } from './screen-count-pins.test-support.js';
 import { screensCountedOn } from './screen-counts.test-support.js';

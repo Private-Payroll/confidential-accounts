@@ -1,29 +1,37 @@
 /**
- * **A PROPOSAL AS A SIGNER'S DEVICE WRITES IT DOWN: SEALED THERE, SIGNED BY
- * THE SEAT THAT RAISED IT.**
- *
- * What a proposal changes, who raised it and the salt its identity is made
- * with are sealed on the raising device under the company's key in force, the
- * way every signer's device opens them. Beside the envelope go only the facts
- * the chain shows anyway: its identity there, the payload that identity is
- * made from, and the key epoch it was sealed at. The whole filing is signed by
- * the raising seat's filing key, so the service can check it was a seat of the
- * company that wrote it (`filerSeatOf`) and every device can check the same.
- *
- * Pure: the page and the service both import it, and it loads nothing else.
+ * A proposal as a signer's device writes it down: sealed there under the company's key in force, beside only what the
+ * chain shows, and signed by the seat that raised it. Pure: the page and the service both import it.
  */
-import { keyOf, type KeysHeld } from './company-key.js';
 import type { Vouched } from '../midnight/record-tree.js';
-import { canonical, commit, parseCanonical, seal, sign, signingPublicKeyOf, unseal, verify, type Hex, type Sealed } from './crypto.js';
+import type { ProposalOpened } from './add-signer-filing.js';
+import { keyOf, type KeysHeld } from './company-key.js';
+import {
+  canonical,
+  commit,
+  type Hex,
+  parseCanonical,
+  seal,
+  type Sealed,
+  sign,
+  signingPublicKeyOf,
+  unseal,
+  verify
+} from './crypto.js';
+import { type PaymentChecked, paymentsCheckedDigest } from './device-raise.js';
+import type { Inviter, SignedSeatInvitation } from './invitation.js';
 import { openRecord, sealRecord } from './sealed-records.js';
 import type { ProposalKind, Role, SealedProposal, ShieldedEntry } from './types.js';
-import type { Inviter, SignedSeatInvitation } from './invitation.js';
-import { paymentsCheckedDigest, type PaymentChecked } from './device-raise.js';
-import type { ProposalOpened } from './add-signer-filing.js';
 
 export {
-  addSignerByAddressIn, addSignerInvitationRefusalIn, addressesInvitedIn, invitationsByAddressIn, seatInvitationIn, seatInviterIn, seatStillProposedFor,
-  type AddressInvited, type AddSignerByAddress,
+  addressesInvitedIn,
+  type AddressInvited,
+  type AddSignerByAddress,
+  addSignerByAddressIn,
+  addSignerInvitationRefusalIn,
+  invitationsByAddressIn,
+  seatInvitationIn,
+  seatInviterIn,
+  seatStillProposedFor
 } from './add-signer-filing.js';
 
 const DOMAIN = 'confidential-accounts/proposal-filing/v1';
@@ -34,8 +42,9 @@ export const PROPOSAL_ID = /^prp_[A-Za-z0-9_-]{12}$/u;
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-';
 
 /** A new proposal's name, made where the proposal is written down. */
-export const newProposalId = (random: (n: number) => Uint8Array = (n) => crypto.getRandomValues(new Uint8Array(n))): string =>
-  `prp_${Array.from(random(12), (b) => ALPHABET[b & 63]).join('')}`;
+export const newProposalId = (
+  random: (n: number) => Uint8Array = (n) => crypto.getRandomValues(new Uint8Array(n))
+): string => `prp_${Array.from(random(12), (b) => ALPHABET[b & 63]).join('')}`;
 
 /** What a device files for a proposal: the plain facts the chain shows, and the envelope. */
 export interface ProposalFiling {
@@ -46,11 +55,8 @@ export interface ProposalFiling {
   readonly createdAt: string;
   readonly sealed: Sealed;
   /**
-   * **WHAT A PAYROLL PROPOSAL PAYS, COMMITTED TO**: `paysCommitmentOf` over the
-   * vault, the asset and every payment's kind, token and amount, keyed with the
-   * proposal's salt and the company's asset blinding. Present on a payroll
-   * proposal and only there. The service keeps it and never sees what it commits
-   * to; every signer's device holds it to the run it builds again.
+   * What a payroll proposal pays, committed to by `paysCommitmentOf`; present on a payroll proposal and only there,
+   * so every signer's device holds it to the run it builds again while the service never sees what it commits to.
    */
   readonly pays?: Hex;
 }
@@ -68,78 +74,119 @@ export const RAISE_WINDOW_SECONDS = 86_400;
 export const raiseByOf = (createdAt: string): string => {
   const at = Date.parse(createdAt);
   if (typeof createdAt !== 'string' || Number.isNaN(at)) {
-    throw new Error('this proposal\'s record does not say when it was written down, so the time it may be sent to the chain by is not known');
+    throw new Error(
+      "this proposal's record does not say when it was written down, so the time it may be sent to the chain by is not known"
+    );
   }
   return String(Math.floor(at / 1000) + RAISE_WINDOW_SECONDS);
 };
 
 /**
  * Whether a raise carrying the deadline `raiseBy` (whole seconds, as `raiseByOf` gives it) may still reach the chain at
- * the time `atMs`, in milliseconds: the chain takes it only before that deadline. A withdrawal waits on this, since a
- * record withdrawn while its raise may still land could leave the chain holding a proposal its records say is gone.
+ * `atMs`: a withdrawal waits on this, so the chain never holds a proposal its records say is gone.
  */
 export const raiseMayStillLandAt = (raiseBy: string, atMs: number): boolean => atMs < Number(raiseBy) * 1000;
 
 /**
- * Whether a written-down proposal that is not on the chain still holds what it names (an address it invites) at the
- * chain time `atMs`: while its raise may still land, and only when its deadline is no further off than one raise
- * window and the lag `CLOCK_AHEAD_SECONDS` allows. The time a record was written down is chosen by its filer, so a deadline
- * further off than any record written now could carry was written with a clock ahead of the chain, and holding it would let one seat keep an
- * address from ever being invited again.
- */
-export const raiseHoldsWhatItNamesAt = (raiseBy: string, atMs: number): boolean =>
-  raiseMayStillLandAt(raiseBy, atMs) && Number(raiseBy) * 1000 <= atMs + (RAISE_WINDOW_SECONDS + CLOCK_AHEAD_SECONDS) * 1000;
-
-/**
- * How far, in seconds, a filer's clock may run ahead of the newest block an indexer shows and its record still hold
- * what it names: a record is written down by the filer's clock, and the chain's time trails it by a block and the
- * indexer's lag, so a record filed a moment ago must not read as written ahead of the chain.
+ * How far, in seconds, a filer's clock may run ahead of the newest block an indexer shows and its record still hold what
+ * it names: the chain's time trails the filer's clock by a block and the indexer's lag.
  */
 export const CLOCK_AHEAD_SECONDS = 600;
 
+/**
+ * Whether a written-down proposal not on the chain still holds what it names at chain time `atMs`: while its raise may
+ * land, and only when its deadline is within one raise window and `CLOCK_AHEAD_SECONDS`, so no seat holds an address for ever.
+ */
+export const raiseHoldsWhatItNamesAt = (raiseBy: string, atMs: number): boolean =>
+  raiseMayStillLandAt(raiseBy, atMs) &&
+  Number(raiseBy) * 1000 <= atMs + (RAISE_WINDOW_SECONDS + CLOCK_AHEAD_SECONDS) * 1000;
+
 /** The raising seat's signature over the filing, and the key it is checked against. */
-export interface ProposalFiledBy { readonly publicKey: Hex; readonly signature: Hex }
+export interface ProposalFiledBy {
+  readonly publicKey: Hex;
+  readonly signature: Hex;
+}
 
 export type SignedProposalFiling = ProposalFiling & { readonly filedBy: ProposalFiledBy };
 
 /** The exact text the raising seat signs: the company, then every field of the filing. */
-export const proposalFilingMessage = (company: string, f: ProposalFiling): string => canonical({
-  domain: DOMAIN, company, id: f.id, digest: f.digest, chainId: f.chainId, keyEpoch: f.keyEpoch, createdAt: f.createdAt,
-  sealed: { iv: f.sealed.iv, tag: f.sealed.tag, body: f.sealed.body },
-  ...(f.pays === undefined ? {} : { pays: f.pays }),
-});
+export const proposalFilingMessage = (company: string, f: ProposalFiling): string =>
+  canonical({
+    domain: DOMAIN,
+    company,
+    id: f.id,
+    digest: f.digest,
+    chainId: f.chainId,
+    keyEpoch: f.keyEpoch,
+    createdAt: f.createdAt,
+    sealed: { iv: f.sealed.iv, tag: f.sealed.tag, body: f.sealed.body },
+    ...(f.pays === undefined ? {} : { pays: f.pays })
+  });
 
 /** The filing, signed by the seat raising it. The signing secret stays on the device. */
 export const signProposalFiling = (company: string, f: ProposalFiling, signingSecret: Hex): SignedProposalFiling => ({
-  id: f.id, digest: f.digest, chainId: f.chainId, keyEpoch: f.keyEpoch, createdAt: f.createdAt, sealed: f.sealed,
+  id: f.id,
+  digest: f.digest,
+  chainId: f.chainId,
+  keyEpoch: f.keyEpoch,
+  createdAt: f.createdAt,
+  sealed: f.sealed,
   ...(f.pays === undefined ? {} : { pays: f.pays }),
-  filedBy: { publicKey: signingPublicKeyOf(signingSecret), signature: sign(proposalFilingMessage(company, f), signingSecret) },
+  filedBy: {
+    publicKey: signingPublicKeyOf(signingSecret),
+    signature: sign(proposalFilingMessage(company, f), signingSecret)
+  }
 });
 
 /**
- * **WHY THIS IS NOT A PROPOSAL FILING FOR `company`, OR NULL WHEN IT IS ONE**
- * whose signature covers exactly it. Who the signing key belongs to is the
- * directory's question, asked by the caller.
+ * Why this is not a proposal filing for `company` whose signature covers exactly it, or null when it is one. Who the
+ * signing key belongs to is the directory's question, asked by the caller.
  */
 export const proposalFilingRefusal = (company: string, f: unknown): string | null => {
   if (typeof f !== 'object' || f === null) return 'it is not a proposal';
   const r = f as Partial<SignedProposalFiling>;
-  if (typeof r.id !== 'string' || !PROPOSAL_ID.test(r.id)) return 'it does not carry a proposal\'s name';
+  if (typeof r.id !== 'string' || !PROPOSAL_ID.test(r.id)) return "it does not carry a proposal's name";
   if (typeof r.digest !== 'string' || !HEX64.test(r.digest)) return 'it does not carry what the proposal commits to';
-  if (typeof r.chainId !== 'string' || !HEX64.test(r.chainId)) return 'it does not carry the proposal\'s identity on the chain';
-  if (!Number.isInteger(r.keyEpoch) || (r.keyEpoch as number) < 0) return 'it does not say which key it is sealed under';
-  if (typeof r.createdAt !== 'string' || Number.isNaN(Date.parse(r.createdAt))) return 'it does not say when it was written';
+  if (typeof r.chainId !== 'string' || !HEX64.test(r.chainId))
+    return "it does not carry the proposal's identity on the chain";
+  if (typeof r.keyEpoch !== 'number' || !Number.isInteger(r.keyEpoch) || r.keyEpoch < 0)
+    return 'it does not say which key it is sealed under';
+  if (typeof r.createdAt !== 'string' || Number.isNaN(Date.parse(r.createdAt)))
+    return 'it does not say when it was written';
   const s = r.sealed as Partial<Sealed> | undefined;
-  if (typeof s !== 'object' || s === null || typeof s.iv !== 'string' || typeof s.tag !== 'string' || typeof s.body !== 'string') {
+  if (
+    typeof s !== 'object' ||
+    s === null ||
+    typeof s.iv !== 'string' ||
+    typeof s.tag !== 'string' ||
+    typeof s.body !== 'string'
+  ) {
     return 'it carries no sealed proposal';
   }
-  if (r.pays !== undefined && (typeof r.pays !== 'string' || !HEX64.test(r.pays))) return 'what it says it pays is not a commitment';
+  if (r.pays !== undefined && (typeof r.pays !== 'string' || !HEX64.test(r.pays)))
+    return 'what it says it pays is not a commitment';
   const by = r.filedBy as Partial<ProposalFiledBy> | undefined;
   if (typeof by?.publicKey !== 'string' || typeof by.signature !== 'string') return 'it is not signed';
-  let ok = false;
-  try { ok = verify(proposalFilingMessage(company, r as ProposalFiling), by.signature, by.publicKey); } catch { ok = false; }
-  return ok ? null : 'its signature does not cover exactly this proposal for this company';
+  const filing: ProposalFiling = {
+    id: r.id,
+    digest: r.digest,
+    chainId: r.chainId,
+    keyEpoch: r.keyEpoch,
+    createdAt: r.createdAt,
+    sealed: { iv: s.iv, tag: s.tag, body: s.body },
+    ...(r.pays === undefined ? {} : { pays: r.pays })
+  };
+  const uncovered = 'its signature does not cover exactly this proposal for this company';
+  try {
+    return verify(proposalFilingMessage(company, filing), by.signature, by.publicKey) ? null : uncovered;
+  } catch {
+    return uncovered;
+  }
 };
+
+/** Whether `f` is a proposal filing for `company` whose signature covers exactly it, as `proposalFilingRefusal` reads it. */
+export const isProposalFilingFor = (company: string, f: unknown): f is SignedProposalFiling =>
+  proposalFilingRefusal(company, f) === null;
 
 /** What a payroll proposal pays: the vault, the asset, and each payment's kind, token and amount. */
 export interface ProposalPays {
@@ -149,48 +196,51 @@ export interface ProposalPays {
 }
 
 /**
- * **THE COMMITMENT A PAYROLL PROPOSAL'S FILING CARRIES TO WHAT IT PAYS**, keyed
- * with the proposal's salt and the company's asset blinding. The service is
- * handed the salt with every filing, so a commitment keyed by the salt alone
- * could be opened there by trying amounts; the asset blinding is held only by
- * the company's signers. The payments are taken in order and as
- * `paymentsCheckedDigest` takes them.
+ * The commitment a payroll proposal's filing carries to what it pays, keyed with its salt and the company's asset blinding,
+ * which only the signers hold, so the service, handed the salt, cannot open it by trying amounts.
  */
 export const paysCommitmentOf = (pays: ProposalPays, salt: string, assetBlinding: string): Hex => {
   if (!HEX64.test(salt.toLowerCase()) || !HEX64.test(assetBlinding.toLowerCase())) {
-    throw new Error('what a proposal pays is committed to with its salt and the company\'s asset blinding, and one of them is missing.');
+    throw new Error(
+      "what a proposal pays is committed to with its salt and the company's asset blinding, and one of them is missing."
+    );
   }
-  const key = commit(canonical({ domain: `${DOMAIN}/pays-key`, salt: salt.toLowerCase() }), assetBlinding.toLowerCase() as Hex);
-  return commit(canonical({
-    domain: `${DOMAIN}/pays`, vault: pays.vault.toLowerCase(), asset: pays.asset.toLowerCase(),
-    payments: paymentsCheckedDigest(pays.payments),
-  }), key);
+  const key = commit(
+    canonical({ domain: `${DOMAIN}/pays-key`, salt: salt.toLowerCase() }),
+    assetBlinding.toLowerCase() as Hex
+  );
+  return commit(
+    canonical({
+      domain: `${DOMAIN}/pays`,
+      vault: pays.vault.toLowerCase(),
+      asset: pays.asset.toLowerCase(),
+      payments: paymentsCheckedDigest(pays.payments)
+    }),
+    key
+  );
 };
 
 /** What a governance proposal changes, as its sealed payload holds it. */
 export type GovernancePayloadBody =
   /**
-   * A seat by invitation: the person invited, the commitment to their address and the rights their seat will carry
-   * (`invite`, what the proposal's payload is made from), the signed invitation naming their leaf, carried to their
-   * own entry once seated, and the seat raising it as an inviter record (`inviter`), handed to the person's wallet on
-   * its first records-key ask. An invitation made by address waits for nobody, so it names no request
-   * (`signerId`); its invitation names the proposal instead, and the proposal carries the coin key of the address
-   * typed (`coinPublicKey`), sealed like the rest, so every signer's device can tell a wallet already seated or
-   * already invited from a new person: the commitment alone hides it under a fresh salt each time.
+   * A seat by invitation: the person, their address's commitment and rights, the signed invitation and the inviter record;
+   * one made by address names no request, and carries the address's coin key so a device tells a seated wallet from a new one.
    */
   | {
-    readonly signerId?: string; readonly invite: { readonly address: string; readonly scope: string };
-    readonly invited?: SignedSeatInvitation; readonly inviter?: Inviter; readonly coinPublicKey?: Hex;
-  }
+      readonly signerId?: string;
+      readonly invite: { readonly address: string; readonly scope: string };
+      readonly invited?: SignedSeatInvitation;
+      readonly inviter?: Inviter;
+      readonly coinPublicKey?: Hex;
+    }
   | { readonly newThreshold: number }
   | { readonly vault: Hex; readonly newThreshold: number }
   /** A vault's spending policy for one currency: the currency's blinded key, never the currency, and the policy's commitment. */
   | { readonly vault: Hex; readonly assetKey: Hex; readonly commitment: Hex }
   | { readonly newPolicyBar: number }
   /**
-   * A signer removed: the leaf the chain takes off, the threshold the company is left at (none or 0 keeps the one in
-   * force), and the retirement of its seat in the company's directory that every approving device signs with its
-   * approval. No retirement for a leaf the company's directory holds no entry for.
+   * A signer removed: the leaf the chain takes off, the threshold left (none or 0 keeps the one in force), and the
+   * retirement of its seat every approving device signs; none for a leaf the company's directory holds no entry for.
    */
   | { readonly leaf: Hex; readonly newThreshold?: number; readonly retirement?: RetirementTerms }
   /**
@@ -202,18 +252,14 @@ export type GovernancePayloadBody =
   | { readonly commitment: Hex };
 
 /**
- * **WHAT A REMOVAL'S RETIREMENT SAYS, AS ITS PROPOSAL CARRIES IT**: the last
- * version of each record the leaving seat filed, its records-key statement as
- * its own wallet signed it where one exists, and the approvals it is signed
- * at. Every approving device signs exactly these, over the directory version
- * next when it signs, and refuses terms it would not have made itself.
+ * What a removal's retirement says: the last version of each record the leaving seat filed, its records-key statement
+ * where one exists, and the approvals it is signed at; every approving device refuses terms it would not have made.
  */
 export interface RetirementTerms {
   readonly filedUpTo: Readonly<Record<string, number>>;
   /**
-   * The anchored head `filedUpTo` was taken at, as the anchor names it: what every approving device judges the
-   * boundary against, so what the leaving seat anchors after it voids nothing. Absent on terms raised before heads were
-   * named, which no device approves.
+   * The anchored head `filedUpTo` was taken at, which every approving device judges the boundary against; absent on
+   * terms raised before heads were named, which no device approves.
    */
   readonly atHead?: string;
   readonly statement?: { readonly recordsKey: string; readonly seat: string; readonly signature: string };
@@ -221,13 +267,16 @@ export interface RetirementTerms {
 }
 
 /**
- * The governance kinds a device seals. A vault's spending policy, the
- * approvals a policy change needs, a new vault's adoption and the pay-record
- * key are named here and not yet among the kinds the company's proposal list
- * says in words, which reads each as a change to the company.
+ * The governance kinds a device seals; the last four are not yet among the kinds the company's proposal list says in
+ * words, which reads each as a change to the company.
  */
-type GovernanceKind = Extract<ProposalKind, 'add-signer' | 'remove-signer' | 'set-threshold' | 'set-vault-threshold'> | 'set-spending-policy'
-  | 'set-policy-bar' | typeof ADOPT_VAULT | typeof PAY_KEY | typeof RETIRE_VAULT;
+type GovernanceKind =
+  | Extract<ProposalKind, 'add-signer' | 'remove-signer' | 'set-threshold' | 'set-vault-threshold'>
+  | 'set-spending-policy'
+  | 'set-policy-bar'
+  | typeof ADOPT_VAULT
+  | typeof PAY_KEY
+  | typeof RETIRE_VAULT;
 
 /**
  * The company's account committed to its pay-record key: raised by the founding seat's device when it finishes the
@@ -242,41 +291,53 @@ export const PAY_KEY_SUMMARY = 'Commit the company to its pay-record key';
 export const ADOPT_VAULT = 'adopt-vault';
 
 /**
- * A vault retired from the company's account: approved at the company's threshold, then carried by the vault itself,
- * which refuses while it holds any money. Its salt stays in the company's sealed record, since whoever holds it may ask
- * the account to retire the vault directly.
+ * A vault retired from the company's account: approved at the company's threshold, then carried by the vault, which
+ * refuses while it holds money. Its salt stays sealed, since whoever holds it may ask the account to retire the vault.
  */
 export const RETIRE_VAULT = 'retire-vault';
 
 /**
- * A new vault's first secret run: the run its signers approve the vault's
- * first secret under. It moves no money and is approved only from setting the
- * vault up, never from the proposals list.
+ * A new vault's first secret run: it moves no money and is approved only from setting the vault up, never from the
+ * proposals list.
  */
 export const VAULT_SECRET = 'vault-secret';
+
+/** The proposal kind a one-off payment from a vault is raised as. */
+export const TRANSFER = 'transfer' satisfies ProposalKind;
 
 /** The two proposals setting up a new vault raises, which a device acts on only from setting that vault up. */
 export const VAULT_START_KINDS: readonly string[] = Object.freeze([ADOPT_VAULT, VAULT_SECRET]);
 
 /**
- * **A GOVERNANCE PROPOSAL'S ENVELOPE, SEALED ON THE DEVICE RAISING IT**, in the
- * shape every signer's device opens a proposal: what it is, what the person is
- * shown, the vault it concerns (none, for governance), and the payload with the
- * change its identity is made from. A governance proposal moves no money, so its
- * change is zero in the reserved "no asset".
+ * A governance proposal's envelope, sealed on the device raising it in the shape every signer's device opens: what it is,
+ * what the person is shown, no vault, and the payload with its change, zero in the reserved "no asset".
  */
 export const sealGovernanceProposal = (input: {
-  readonly accountId: string; readonly viewingKey: Hex; readonly kind: GovernanceKind;
-  readonly summary: string; readonly noVault: Hex; readonly body: GovernancePayloadBody;
+  readonly accountId: string;
+  readonly viewingKey: Hex;
+  readonly kind: GovernanceKind;
+  readonly summary: string;
+  readonly noVault: Hex;
+  readonly body: GovernancePayloadBody;
   readonly change: { readonly asset: string; readonly amount: bigint; readonly batchDigest: Hex; readonly salt: Hex };
   /** The seat raising it, and its role, as the company's directory holds them. */
-  readonly proposedBy: string; readonly proposerRole?: Role;
-}): Sealed => sealRecord('proposals', input.accountId, {
-  vault: input.noVault, kind: input.kind, summary: input.summary,
-  sealedPayload: seal(canonical({ ...input.body, entries: [], __change: input.change }), input.viewingKey),
-  proposedBy: input.proposedBy, ...(input.proposerRole === undefined ? {} : { proposerRole: input.proposerRole }),
-  approvals: [],
-}, input.viewingKey);
+  readonly proposedBy: string;
+  readonly proposerRole?: Role;
+}): Sealed =>
+  sealRecord(
+    'proposals',
+    input.accountId,
+    {
+      vault: input.noVault,
+      kind: input.kind,
+      summary: input.summary,
+      sealedPayload: seal(canonical({ ...input.body, entries: [], __change: input.change }), input.viewingKey),
+      proposedBy: input.proposedBy,
+      ...(input.proposerRole === undefined ? {} : { proposerRole: input.proposerRole }),
+      approvals: []
+    },
+    input.viewingKey
+  );
 
 /** **THE PAY-RECORD KEY'S PROPOSAL, AS ITS RECORD HOLDS IT** (`payKeyProposalIn`). */
 export interface PayKeyProposal {
@@ -288,26 +349,42 @@ export interface PayKeyProposal {
 }
 
 /**
- * **OPENS THE RECORD OF THE PAY-RECORD KEY'S PROPOSAL**: a filing signed as this company's, sealed under a key this
- * device holds, of kind `pay-key`, with a commitment and a salt. Null for anything else. Who filed it, and whether its
- * identity on the chain is the one its parts make, is the caller's to check.
+ * Opens the record of the pay-record key's proposal: a filing signed as this company's, under a key this device holds,
+ * of kind `pay-key`, with a commitment and a salt; null for anything else. Who filed it is the caller's to check.
  */
 export const payKeyProposalIn = (
-  rec: ProposalOpened & Partial<Pick<SealedProposal, 'chainId' | 'digest'>>, accountId: string, viewingKey: KeysHeld,
+  rec: ProposalOpened & Partial<Pick<SealedProposal, 'chainId' | 'digest'>>,
+  accountId: string,
+  viewingKey: KeysHeld
 ): PayKeyProposal | null => {
-  if (proposalFilingRefusal(accountId, rec) !== null || typeof rec.chainId !== 'string' || typeof rec.digest !== 'string') return null;
+  if (
+    proposalFilingRefusal(accountId, rec) !== null ||
+    typeof rec.chainId !== 'string' ||
+    typeof rec.digest !== 'string'
+  )
+    return null;
   try {
     const key = keyOf(viewingKey, rec.keyEpoch);
-    const envelope = openRecord<{ kind: string; vault?: unknown; sealedPayload: Sealed }>('proposals', accountId, rec.sealed, key);
+    const envelope = openRecord<{ kind: string; vault?: unknown; sealedPayload: Sealed }>(
+      'proposals',
+      accountId,
+      rec.sealed,
+      key
+    );
     if (envelope.kind !== PAY_KEY) return null;
-    const body = parseCanonical<{ commitment?: unknown; __change?: { salt?: unknown } | null }>(unseal(envelope.sealedPayload, key));
+    const body = parseCanonical<{ commitment?: unknown; __change?: { salt?: unknown } | null }>(
+      unseal(envelope.sealedPayload, key)
+    );
     const commitment = typeof body.commitment === 'string' ? body.commitment.toLowerCase() : '';
     const salt = typeof body.__change?.salt === 'string' ? body.__change.salt.toLowerCase() : '';
     const vault = typeof envelope.vault === 'string' ? envelope.vault.toLowerCase() : '';
     if (![commitment, salt, vault].every((h) => HEX64.test(h))) return null;
     return {
-      chainId: rec.chainId.toLowerCase() as Hex, digest: rec.digest.toLowerCase() as Hex, commitment: commitment as Hex, salt: salt as Hex,
-      vault: vault as Hex,
+      chainId: rec.chainId.toLowerCase() as Hex,
+      digest: rec.digest.toLowerCase() as Hex,
+      commitment: commitment as Hex,
+      salt: salt as Hex,
+      vault: vault as Hex
     };
   } catch {
     return null;
@@ -315,17 +392,22 @@ export const payKeyProposalIn = (
 };
 
 /**
- * **OPENS THE RECORD OF A VAULT'S RETIRE**: a filing signed as this company's, sealed under a key this device holds, of
- * kind `retire-vault`, naming a vault and the salt its identity is made with. Null for anything else. Whether its
- * identity on the chain is the one the vault and the salt make is the caller's to check.
+ * Opens the record of a vault's retire: a filing signed as this company's, under a key this device holds, naming a vault
+ * and its salt; null for anything else. Whether its identity on the chain is the one they make is the caller's to check.
  */
-export const retireProposalIn = (rec: ProposalOpened, accountId: string, viewingKey: KeysHeld): { readonly vault: Hex; readonly salt: Hex } | null => {
+export const retireProposalIn = (
+  rec: ProposalOpened,
+  accountId: string,
+  viewingKey: KeysHeld
+): { readonly vault: Hex; readonly salt: Hex } | null => {
   if (proposalFilingRefusal(accountId, rec) !== null) return null;
   try {
     const key = keyOf(viewingKey, rec.keyEpoch);
     const envelope = openRecord<{ kind: string; sealedPayload: Sealed }>('proposals', accountId, rec.sealed, key);
     if (envelope.kind !== RETIRE_VAULT) return null;
-    const body = parseCanonical<{ vault?: unknown; __change?: { salt?: unknown } | null }>(unseal(envelope.sealedPayload, key));
+    const body = parseCanonical<{ vault?: unknown; __change?: { salt?: unknown } | null }>(
+      unseal(envelope.sealedPayload, key)
+    );
     const vault = typeof body.vault === 'string' ? body.vault.toLowerCase() : '';
     const salt = typeof body.__change?.salt === 'string' ? body.__change.salt.toLowerCase() : '';
     return HEX64.test(vault) && HEX64.test(salt) ? { vault: vault as Hex, salt: salt as Hex } : null;
@@ -336,132 +418,192 @@ export const retireProposalIn = (rec: ProposalOpened, accountId: string, viewing
 };
 
 /**
- * **THE VAULT A RUN'S RECORD NAMES**: a filing signed as this company's, sealed under a key this device holds, of kind
- * `payroll`, `transfer` or `vault-secret`, naming the vault it is a run of. `unopened` for a record this device cannot
- * open or believe, which may be a run of any vault; null for a record of another kind.
+ * The vault a run's record names: a filing signed as this company's, of kind `payroll`, `transfer` or `vault-secret`;
+ * `unopened` for a record this device cannot open or believe, null for a record of another kind.
  */
 export const runVaultIn = (rec: ProposalOpened, accountId: string, viewingKey: KeysHeld): Hex | 'unopened' | null => {
   if (proposalFilingRefusal(accountId, rec) !== null) return 'unopened';
   let envelope: { kind: string; vault?: unknown };
   try {
-    envelope = openRecord<{ kind: string; vault?: unknown }>('proposals', accountId, rec.sealed, keyOf(viewingKey, rec.keyEpoch));
+    envelope = openRecord<{ kind: string; vault?: unknown }>(
+      'proposals',
+      accountId,
+      rec.sealed,
+      keyOf(viewingKey, rec.keyEpoch)
+    );
   } catch {
     /* Not passed over: a record this device cannot open is said as unopened, never as a record of another vault. */
     return 'unopened';
   }
   if (envelope.kind !== 'payroll' && envelope.kind !== TRANSFER && envelope.kind !== VAULT_SECRET) return null;
   const vault = typeof envelope.vault === 'string' ? envelope.vault.toLowerCase() : '';
-  return HEX64.test(vault) ? vault as Hex : 'unopened';
+  return HEX64.test(vault) ? (vault as Hex) : 'unopened';
 };
 
 /** Whether a value names a proposal kind this file seals. */
 export const isGovernanceKind = (kind: unknown): kind is GovernanceKind =>
-  kind === 'add-signer' || kind === 'remove-signer' || kind === 'set-threshold' || kind === 'set-vault-threshold'
-  || kind === 'set-spending-policy' || kind === 'set-policy-bar' || kind === ADOPT_VAULT || kind === PAY_KEY || kind === RETIRE_VAULT;
+  kind === 'add-signer' ||
+  kind === 'remove-signer' ||
+  kind === 'set-threshold' ||
+  kind === 'set-vault-threshold' ||
+  kind === 'set-spending-policy' ||
+  kind === 'set-policy-bar' ||
+  kind === ADOPT_VAULT ||
+  kind === PAY_KEY ||
+  kind === RETIRE_VAULT;
 
 /** What a round's entries commit to, folded into the change its proposal seals. */
 export const batchDigestOf = (entries: readonly ShieldedEntry[]): Hex => commit(canonical(entries), '');
 
 /**
- * **A PAYROLL RUN'S LEG, SEALED AS A PROPOSAL OF THE COMPANY'S**, exactly as a
- * governance proposal is: the vault that pays it, a summary, the payload - the
- * run, the leg's form and its entries, the window the run is raised with,
- * the change and the approvals the run's total needs - sealed under the company's viewing key, and the seat raising
- * it. The device raising the leg seals it and signs the filing.
+ * A payroll run's leg, sealed as a proposal of the company's as a governance proposal is: its vault, a summary, the payload
+ * (the run, the leg's form and entries, its window, its change and the approvals its total needs) and the raising seat.
  */
 export const sealPayrollProposal = (input: {
-  readonly accountId: string; readonly viewingKey: Hex; readonly vault: Hex; readonly summary: string;
+  readonly accountId: string;
+  readonly viewingKey: Hex;
+  readonly vault: Hex;
+  readonly summary: string;
   readonly payload: {
-    readonly runId: string; readonly form: string; readonly entries: readonly ShieldedEntry[];
+    readonly runId: string;
+    readonly form: string;
+    readonly entries: readonly ShieldedEntry[];
     /**
-     * The leg's root, its payee count and the run's window, as its identity
-     * on chain is made from them: where a device reads when the run's window
-     * closes, checked against that identity.
+     * The leg's root, its payee count and the run's window, as its identity on chain is made from them: where a device
+     * reads when the run's window closes, checked against that identity.
      */
-    readonly window: { readonly root: Hex; readonly payees: string; readonly opensAt: string; readonly closesAt: string };
+    readonly window: {
+      readonly root: Hex;
+      readonly payees: string;
+      readonly opensAt: string;
+      readonly closesAt: string;
+    };
   };
   /**
    * The change, with what the salt is made from beside it - the head its raiser
    * checked and a random value: the one place they are kept.
    */
-  readonly change: { readonly asset: string; readonly amount: bigint; readonly batchDigest: Hex; readonly salt: Hex; readonly vouched: Vouched };
+  readonly change: {
+    readonly asset: string;
+    readonly amount: bigint;
+    readonly batchDigest: Hex;
+    readonly salt: Hex;
+    readonly vouched: Vouched;
+  };
   readonly required?: bigint;
-  readonly proposedBy: string; readonly proposerRole?: Role;
-}): Sealed => sealRecord('proposals', input.accountId, {
-  vault: input.vault, kind: 'payroll', summary: input.summary,
-  sealedPayload: seal(canonical({
-    ...input.payload, __change: input.change, ...(input.required ? { __required: input.required } : {}),
-  }), input.viewingKey),
-  proposedBy: input.proposedBy, ...(input.proposerRole === undefined ? {} : { proposerRole: input.proposerRole }),
-  approvals: [],
-}, input.viewingKey);
+  readonly proposedBy: string;
+  readonly proposerRole?: Role;
+}): Sealed =>
+  sealRecord(
+    'proposals',
+    input.accountId,
+    {
+      vault: input.vault,
+      kind: 'payroll',
+      summary: input.summary,
+      sealedPayload: seal(
+        canonical({
+          ...input.payload,
+          __change: input.change,
+          ...(input.required ? { __required: input.required } : {})
+        }),
+        input.viewingKey
+      ),
+      proposedBy: input.proposedBy,
+      ...(input.proposerRole === undefined ? {} : { proposerRole: input.proposerRole }),
+      approvals: []
+    },
+    input.viewingKey
+  );
 
 /**
- * **A VAULT'S SECRET RUN, SEALED AS A PROPOSAL OF THE COMPANY'S** on the device
- * raising it, for its first secret or one replacing it: the vault, the run's
- * root, payee count and window with the salt in its change, which together make
- * its identity on the chain again (`proposalIdOf` over the run's payload, the
- * vault and the salt), so any signer's device can check the record is the run
- * the chain holds. With them, `previous` (the commitment the run replaces, absent
- * for a first secret) and every reader's sealed copy of the new secret, each
- * sealed to that reader's own records key (`sealSecretCopy`): the copies the
- * vault will write, public once written. A signer opens only their own copy, so
- * every signer can approve and carry the run, and none is given the secret, the
- * run's nonce or another reader's copy in a form they can open.
+ * A vault's secret run, sealed as a proposal of the company's: its vault, root, payees, window and salt (which make its
+ * identity on the chain again), `previous`, and each reader's copy of the new secret sealed to that reader alone.
  */
 export const sealVaultSecretProposal = (input: {
-  readonly accountId: string; readonly viewingKey: Hex; readonly summary: string;
+  readonly accountId: string;
+  readonly viewingKey: Hex;
+  readonly summary: string;
   readonly run: {
-    readonly vault: Hex; readonly root: Hex; readonly payees: string; readonly opensAt: string; readonly closesAt: string;
-    readonly previous?: Hex; readonly copies?: readonly { readonly reader: Hex; readonly parts: readonly Hex[] }[];
+    readonly vault: Hex;
+    readonly root: Hex;
+    readonly payees: string;
+    readonly opensAt: string;
+    readonly closesAt: string;
+    readonly previous?: Hex;
+    readonly copies?: readonly { readonly reader: Hex; readonly parts: readonly Hex[] }[];
   };
   readonly change: { readonly asset: string; readonly amount: bigint; readonly batchDigest: Hex; readonly salt: Hex };
   readonly proposedBy: string;
-}): Sealed => sealRecord('proposals', input.accountId, {
-  vault: input.run.vault, kind: VAULT_SECRET, summary: input.summary,
-  sealedPayload: seal(canonical({
-    vault: input.run.vault, root: input.run.root, payees: input.run.payees, opensAt: input.run.opensAt, closesAt: input.run.closesAt,
-    ...(input.run.previous === undefined ? {} : { previous: input.run.previous }),
-    ...(input.run.copies === undefined ? {} : { copies: input.run.copies.map((c) => ({ reader: c.reader, parts: [...c.parts] })) }),
-    __change: input.change,
-  }), input.viewingKey),
-  proposedBy: input.proposedBy, approvals: [],
-}, input.viewingKey);
+}): Sealed =>
+  sealRecord(
+    'proposals',
+    input.accountId,
+    {
+      vault: input.run.vault,
+      kind: VAULT_SECRET,
+      summary: input.summary,
+      sealedPayload: seal(
+        canonical({
+          vault: input.run.vault,
+          root: input.run.root,
+          payees: input.run.payees,
+          opensAt: input.run.opensAt,
+          closesAt: input.run.closesAt,
+          ...(input.run.previous === undefined ? {} : { previous: input.run.previous }),
+          ...(input.run.copies === undefined
+            ? {}
+            : { copies: input.run.copies.map((c) => ({ reader: c.reader, parts: [...c.parts] })) }),
+          __change: input.change
+        }),
+        input.viewingKey
+      ),
+      proposedBy: input.proposedBy,
+      approvals: []
+    },
+    input.viewingKey
+  );
 
 /** The one size every one-off proposal's payload is sealed at: its record's name, its change and room to spare. */
 export const TRANSFER_PAYLOAD_BYTES = 1024;
 
 const paddedTransferPayload = (text: string): string => {
   const bytes = new TextEncoder().encode(text).length;
-  if (bytes > TRANSFER_PAYLOAD_BYTES) throw new Error('this one-off payment\'s proposal does not fit the size every one is sealed at');
+  if (bytes > TRANSFER_PAYLOAD_BYTES)
+    throw new Error("this one-off payment's proposal does not fit the size every one is sealed at");
   return text + ' '.repeat(TRANSFER_PAYLOAD_BYTES - bytes);
 };
 
-/** The proposal kind a one-off payment from a vault is raised as. */
-export const TRANSFER = 'transfer' satisfies ProposalKind;
-
 /**
- * **A ONE-OFF PAYMENT, SEALED AS A PROPOSAL OF THE COMPANY'S** on the device
- * raising it: the vault and the one-off record it is raised over, by its id and
- * version, with the salt and the amount in its change, as every proposal
- * carries its change. To whom it pays and why are in that record
- * (`one-off-record.ts`), sealed under the company's one-offs key, never here:
- * any signer's device opens the record, rebuilds the run from it and checks it
- * is the run the chain holds. Never one of payroll's proposals.
- *
- * **SEALED AT ONE SIZE**, as its record is: the payload is padded to
- * `TRANSFER_PAYLOAD_BYTES`, so the length the service keeps says nothing of how
- * many digits the amount in its change has.
+ * A one-off payment, sealed as a proposal of the company's over its one-off record (by id and version) with its change,
+ * padded to `TRANSFER_PAYLOAD_BYTES` so its length says nothing of the amount; whom it pays is in that record alone.
  */
 export const sealTransferProposal = (input: {
-  readonly accountId: string; readonly viewingKey: Hex; readonly vault: Hex; readonly summary: string;
+  readonly accountId: string;
+  readonly viewingKey: Hex;
+  readonly vault: Hex;
+  readonly summary: string;
   readonly oneOff: { readonly id: string; readonly version: number };
   readonly change: { readonly asset: string; readonly amount: bigint; readonly batchDigest: Hex; readonly salt: Hex };
-  readonly proposedBy: string; readonly proposerRole?: Role;
-}): Sealed => sealRecord('proposals', input.accountId, {
-  vault: input.vault, kind: TRANSFER, summary: input.summary,
-  sealedPayload: seal(paddedTransferPayload(canonical({ oneOff: { id: input.oneOff.id, version: input.oneOff.version }, __change: input.change })),
-    input.viewingKey),
-  proposedBy: input.proposedBy, ...(input.proposerRole === undefined ? {} : { proposerRole: input.proposerRole }),
-  approvals: [],
-}, input.viewingKey);
+  readonly proposedBy: string;
+  readonly proposerRole?: Role;
+}): Sealed =>
+  sealRecord(
+    'proposals',
+    input.accountId,
+    {
+      vault: input.vault,
+      kind: TRANSFER,
+      summary: input.summary,
+      sealedPayload: seal(
+        paddedTransferPayload(
+          canonical({ oneOff: { id: input.oneOff.id, version: input.oneOff.version }, __change: input.change })
+        ),
+        input.viewingKey
+      ),
+      proposedBy: input.proposedBy,
+      ...(input.proposerRole === undefined ? {} : { proposerRole: input.proposerRole }),
+      approvals: []
+    },
+    input.viewingKey
+  );

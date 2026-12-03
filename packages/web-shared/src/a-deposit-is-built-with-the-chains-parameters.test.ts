@@ -1,50 +1,45 @@
-/**
- * **A DEPOSIT IS BUILT WITH THE LEDGER PARAMETERS THE CHAIN HOLDS NOW, AND WITH
- * NO OTHERS.** The ledger, the transaction builder and the prover are handed to
- * the builder, so each is stood in here by an object that answers only what
- * the builder may ask - the ledger's starting parameters included, which
- * refuse to be asked at all.
- */
-import { describe, it, expect } from 'vitest';
-import { buildDeposit, type VaultBuilderDeps } from './vault-builder.js';
-import { answerVaultAsk } from './vault-worker-entry.js';
-import { LEDGER_PARAMETERS_HEADER } from './vault-private-deposit.js';
+/** A deposit is built with the ledger parameters the chain holds now and no others: the ledger's starting parameters
+ * refuse to be asked, and the call builder and prover are stand-ins that record what they were handed. */
+import { LedgerTransaction } from '@midnight-ntwrk/midnight-js-types';
 import * as L from '@midnightntwrk/ledger-v9';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { workerDepsWith } from '../../../src/testing/a-worker-built-with-only-what-a-test-hands-it.js';
+import { buildDeposit, type VaultBuilderDeps } from './vault-builder.js';
+import { LEDGER_PARAMETERS_HEADER } from './vault-private-deposit.js';
+import type { WorkerDeps } from './vault-worker-deps.js';
+import { answerVaultAsk } from './vault-worker-entry.js';
 
 const VAULT = 'cd'.repeat(32);
 const COIN = { nonce: 'c1'.repeat(32), token: 'ab'.repeat(32), value: 5n };
 const CHAIN_PARAMETERS = new Uint8Array([9, 8, 7, 6, 5]);
 const base64 = (b: Uint8Array) => Buffer.from(b).toString('base64');
 
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
 const standIns = () => {
-  const asked: Array<{ circuitId: string; parameters: Uint8Array; network: string }> = [];
-  const ledger = {
-    ZswapSecretKeys: { fromSeed: () => ({ coinPublicKey: 'cpk', encryptionPublicKey: 'epk' }) },
-    LedgerParameters: {
-      initialParameters: () => {
-        throw new Error("the ledger's starting parameters were asked for");
-      }
-    }
-  };
-  const deps: VaultBuilderDeps = {
-    ledger,
-    runtimeState: { deserialize: () => ({ state: true }) },
+  vi.spyOn(L.LedgerParameters, 'initialParameters').mockImplementation(() => {
+    throw new Error("the ledger's starting parameters were asked for");
+  });
+  const asked: { circuitId: string; parameters: Uint8Array; network: string }[] = [];
+  const unprovenTx = LedgerTransaction.seal('v9', 'Unproven', L.Transaction.fromParts('undeployed'));
+  const worker: WorkerDeps = workerDepsWith({
     contracts: {
       buildDeploy: async () => {
         throw new Error('no deploy here');
       },
       buildCall: async (_zk, call) => {
         asked.push({ circuitId: call.circuitId, parameters: call.read.parameters, network: call.network });
-        return { private: { unprovenTx: 'unproven' as never, transaction: null, nextZswapLocalState: null } };
+        return { private: { unprovenTx, transaction: null, nextZswapLocalState: null } };
       }
     },
-    compiled: {},
-    zkConfig: {},
     prove: async () => ({ serialize: () => new Uint8Array([1]) }),
-    network: 'undeployed',
     random: (n) => new Uint8Array(n).fill(4)
-  };
-  return { deps, asked };
+  });
+  const deps: VaultBuilderDeps = { ...worker, network: 'undeployed' };
+  return { worker, deps, asked };
 };
 
 describe('the ledger parameters a deposit is built with', () => {
@@ -60,18 +55,20 @@ describe('the ledger parameters a deposit is built with', () => {
 
   it('REFUSES TO BUILD WITH NO PARAMETERS, AND BUILDS NOTHING', async () => {
     const { deps, asked } = standIns();
-    for (const parameters of [new Uint8Array(0), undefined as unknown as Uint8Array]) {
-      /* RED WHEN: a deposit with no parameters falls back to some others instead of refusing. */
-      await expect(
-        buildDeposit(deps, { vault: VAULT, coin: COIN, state: new Uint8Array([1]), parameters })
-      ).rejects.toThrow(/current ledger parameters were not handed over, so nothing was built or sent/);
-    }
+    /* RED WHEN: a deposit with no parameters falls back to some others instead of refusing. */
+    await expect(
+      buildDeposit(deps, { vault: VAULT, coin: COIN, state: new Uint8Array([1]), parameters: new Uint8Array(0) })
+    ).rejects.toThrow(/current ledger parameters were not handed over, so nothing was built or sent/);
+    await expect(
+      // @ts-expect-error a deposit's parameters are bytes, but an untyped caller can hand none
+      buildDeposit(deps, { vault: VAULT, coin: COIN, state: new Uint8Array([1]), parameters: undefined })
+    ).rejects.toThrow(/current ledger parameters were not handed over, so nothing was built or sent/);
     expect(asked).toEqual([]);
   });
 
   it("REACH THE BUILDER FROM THE PAGE'S ASK, THROUGH THE WORKER, AS THE SAME BYTES", async () => {
-    const { deps, asked } = standIns();
-    const answer = await answerVaultAsk(async () => deps as never, {
+    const { worker, asked } = standIns();
+    const answer = await answerVaultAsk(async () => worker, {
       id: 7,
       network: 'undeployed',
       ask: 'deposit',
@@ -85,14 +82,15 @@ describe('the ledger parameters a deposit is built with', () => {
     expect(asked.map((a) => Array.from(a.parameters))).toEqual([Array.from(CHAIN_PARAMETERS)]);
     /* An ask that names none is refused by the builder, not built with some. */
     await expect(
-      answerVaultAsk(async () => deps as never, {
+      // @ts-expect-error an ask arrives untyped on the worker's port, and this one names no parameters
+      answerVaultAsk(async () => worker, {
         id: 8,
         network: 'undeployed',
         ask: 'deposit',
         vault: VAULT,
         coin: { nonce: COIN.nonce, token: COIN.token, value: '5' },
         state: base64(new Uint8Array([1]))
-      } as never)
+      })
     ).rejects.toThrow(/parameters were not handed over/);
     expect(asked).toHaveLength(1);
   });

@@ -1,30 +1,26 @@
-/**
- * **EVERY RECORD OPENS WITH THE KEY ITS READER HOLDS FOR ITS PURPOSE.** A holder of the company key opens every
- * purpose; a holder given the roster alone opens the signers and the seats' proofs and is refused the company's people,
- * which are sealed under their own purpose, apart from the payroll runs. The purposes a read grant names for each
- * reader role come from one place.
- */
+/** Every record opens with the key its reader holds for its purpose; the purposes a read grant names come from one place. */
 import { describe, expect, it } from 'vitest';
-import { keysByPurpose } from './keys-by-purpose.js';
-import { purposeWrapsHeldFrom } from './purpose-wraps.js';
-import { grantEntryOf, purposeWrapsFor, readerIdOf } from '../../../src/midnight/grants-record.js';
-import { recordsKeypairFrom } from '../../../src/midnight/company-nonce-secret.js';
-import { newSigningKeypair, signingPublicKeyOf, wrapKey, type Hex } from '../../../src/core/crypto.js';
+
+import { type Hex, newSigningKeypair, signingPublicKeyOf, wrapKey } from '../../../src/core/crypto.js';
+import { openPerson, sealPerson } from '../../../src/core/person-record.js';
+import { grantPurposes, READER_ROLES, SIGNER_ROLES } from '../../../src/core/roles.js';
+import { openRoster, sealRoster } from '../../../src/core/roster-record.js';
 import {
   keyForThePurpose,
   openRecord,
   purposeKey,
-  PURPOSES,
-  type PurposeKeys
+  type PurposeKeys,
+  PURPOSES
 } from '../../../src/core/sealed-records.js';
-import { openPerson, PERSON_PURPOSE, sealPerson } from '../../../src/core/person-record.js';
-import { openRoster, sealRoster } from '../../../src/core/roster-record.js';
 import { openSeatProof, sealSeatProof } from '../../../src/core/seat-opening.js';
-import { proofsOpenedWith } from '../../../src/midnight/seat-directory.js';
-import { SEALED_UNDER_PURPOSE } from '../../../src/midnight/sealed-record-wire.js';
-import { grantPurposes, READER_ROLES, SIGNER_ROLES } from '../../../src/core/roles.js';
-import { seatOpenedFor } from '../../../src/testing/directory-seats.js';
 import type { RosterEmployee } from '../../../src/core/types.js';
+import { recordsKeypairFrom } from '../../../src/midnight/company-nonce-secret.js';
+import { grantEntryOf, purposeWrapsFor, readerIdOf } from '../../../src/midnight/grants-record.js';
+import { SEALED_UNDER_PURPOSE } from '../../../src/midnight/sealed-record-wire.js';
+import { type DirectoryEntry, proofsOpenedWith } from '../../../src/midnight/seat-directory.js';
+import { seatOpenedFor } from '../../../src/testing/directory-seats.js';
+import { keysByPurpose } from './keys-by-purpose.js';
+import { purposeWrapsHeldFrom } from './purpose-wraps.js';
 
 const CO = 'acme';
 const KEY = '33'.repeat(32) as Hex;
@@ -54,15 +50,15 @@ const bo: RosterEmployee = {
   admittedBy: null,
   admittedAt: null,
   madeBy: signingPublicKeyOf(SEAT),
-  madeAt: '2026-09-01T00:00:00Z'
-} as never;
+  madeAt: '2026-09-01T00:00:00Z',
+  selfRaised: false
+};
 const person = sealPerson(bo, 1, 0, KEY);
 const roster = sealRoster(CO, { name: 'Acme', signers: [] }, 1, 0, KEY);
 
 describe('a record opened with the key its reader holds for its purpose', () => {
   /* RED WHEN: a person is sealed under the payroll runs' key, so a reader of the runs reads every person too. */
   it('seals a person under the people key, apart from the payroll runs', () => {
-    expect(PERSON_PURPOSE).toBe('people');
     expect(openRecord<{ name: string }>('people', CO, person.sealed, KEY).name).toBe('Bo');
     expect(() => openRecord('payroll', CO, person.sealed, KEY)).toThrow(/will not open/u);
   });
@@ -88,7 +84,18 @@ describe('a record opened with the key its reader holds for its purpose', () => 
     const proof = { committeeKey: wallet, signature: 'ab'.repeat(64), opening };
     const sealed = sealSeatProof(CO, proof, KEY);
     expect(openSeatProof(CO, sealed, rosterAlone)?.signature).toBe('ab'.repeat(64));
-    expect(proofsOpenedWith(CO, [rosterAlone])({ proof: sealed } as never)?.signature).toBe('ab'.repeat(64));
+    const entry: DirectoryEntry = {
+      person: 'bo',
+      statement: {
+        account: 'aa'.repeat(32),
+        signingKey: 'bb'.repeat(32),
+        wrappingKey: 'cc'.repeat(32),
+        seat: 'dd'.repeat(32)
+      },
+      proof: sealed,
+      signature: 'ee'.repeat(64)
+    };
+    expect(proofsOpenedWith(CO, [rosterAlone])(entry)?.signature).toBe('ab'.repeat(64));
     const peopleAlone: PurposeKeys = { keyFor: (p, c) => (p === 'people' ? purposeKey(KEY, c, 'people') : null) };
     expect(openSeatProof(CO, sealed, peopleAlone)).toBeNull();
   });
@@ -170,7 +177,10 @@ describe('what a read grant names for each reader role', () => {
 
   /* RED WHEN: a signer role, which holds the company key, is given a read grant as if it were a reader. */
   it('refuses to make a read grant for a signer role', () => {
-    for (const role of SIGNER_ROLES) expect(() => grantPurposes(role as never)).toThrow(/not a reader role/u);
+    for (const role of SIGNER_ROLES) {
+      // @ts-expect-error a signer role is not a reader role, and is refused at run time as well as by its type.
+      expect(() => grantPurposes(role)).toThrow(/not a reader role/u);
+    }
     for (const role of READER_ROLES) expect(grantPurposes(role).every((p) => PURPOSES.includes(p))).toBe(true);
   });
 });

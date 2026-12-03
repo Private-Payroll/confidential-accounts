@@ -1,23 +1,18 @@
-/**
- * **THE DOOR THAT CREATES A COMPANY DEPLOYS A CONTRACT AND SPENDS A FEE, SO A
- * SESSION MAY WRITE IT AND MAY NOT RUN IT. THESE CASES ARE HOW ITS REFUSALS ARE
- * WATCHED FIRING ANYWAY.**
- *
- * Every decision that door makes is next door in plain functions over plain
- * values, precisely so that none of them is reachable only by arranging a
- * wallet. A guard whose failure can only be seen by funding something is a
- * guard nobody has ever seen fire.
- */
-import { describe, it, expect } from 'vitest';
+/** The company door's refusals watched firing over plain values: the door spends a fee, so it is never run here. */
+import { describe, expect, it } from 'vitest';
+
 import {
   CREATED,
+  type CreatePreconditions,
+  endingAfterAFailure,
+  FEE_MAY_BE_SPENT,
   NOT_CREATED,
   PARTLY_CREATED,
   PRECONDITIONS,
   refuseIncompleteSetup,
   refuseUnprovenCompany,
   refuseUnseatableCompany,
-  type CreatePreconditions
+  theOneSignedIn
 } from './create-company-rules.js';
 
 const ready = (over: Partial<CreatePreconditions> = {}): CreatePreconditions => ({
@@ -35,14 +30,7 @@ describe('what has to be arranged before anything is spent', () => {
   });
 
   it('names EVERY missing piece and not the first one', () => {
-    /*
-     * **A DOOR THAT STOPS AT THE FIRST IS A DOOR SOMEBODY RUNS FIVE TIMES**,
-     * arranging one thing per run, and every one of those runs is minutes of
-     * waiting for a wallet to sync before it reaches the refusal.
-     *
-     * RED WHEN: the filter is replaced by a `find`, or the loop returns inside
-     * its first iteration.
-     */
+    /* RED WHEN the filter becomes a `find`, or the loop returns inside its first turn: every missing piece is named. */
     const said = refuseIncompleteSetup(
       ready({
         maintenanceAuthority: false,
@@ -56,26 +44,13 @@ describe('what has to be arranged before anything is spent', () => {
   });
 
   it('names them in the order the work happens', () => {
-    /*
-     * Acquisition order, not alphabetical and not the order they happen to be
-     * checked in: whoever reads this is about to go and arrange them.
-     *
-     * RED WHEN: `PRECONDITIONS` is reordered so the wallet comes before the
-     * decision and the compile - which is the order that has somebody funding a
-     * wallet for a contract they have not compiled.
-     */
+    /* RED WHEN PRECONDITIONS is reordered so the wallet comes before the authority and the compile. */
     expect(PRECONDITIONS[0]).toBe('maintenanceAuthority');
     expect(PRECONDITIONS.indexOf('compiledContract')).toBeLessThan(PRECONDITIONS.indexOf('fundedSeed'));
   });
 
   it('says plainly that nothing was spent', () => {
-    /*
-     * **THE SENTENCE SOMEBODY ACTUALLY NEEDS.** A refusal from a door whose job
-     * is to spend money leaves a reader wondering whether it spent any, and a
-     * person who is unsure will not run it again.
-     *
-     * RED WHEN: the closing sentence is dropped.
-     */
+    /* RED WHEN the closing sentence, that nothing was spent, is dropped. */
     expect(refuseIncompleteSetup(ready({ fundedSeed: false }))!).toMatch(
       /nothing has been deployed and nothing has been spent/i
     );
@@ -97,37 +72,17 @@ describe('what this path can seat', () => {
   });
 
   it('refuses more than one rather than seating the first and dropping the rest', () => {
-    /*
-     * **A REFUSAL AND NOT A TRUNCATION, AND THE DIFFERENCE IS A DEPLOYED
-     * CONTRACT AND A SPENT FEE.** The contract creates the founder's seat and
-     * nothing else. A door that accepted three names would deploy a company
-     * whose record says three signers and whose chain holds one, report
-     * success, and tell nobody - and a record and a chain that disagree about
-     * who may approve is the shape of every way this product can lose money.
-     *
-     * RED WHEN: the `> 1` branch is removed, or turned into a warning.
-     */
+    /* RED WHEN the `> 1` branch is removed or made a warning: the record would say three signers and the chain one. */
     expect(refuseUnseatableCompany(3, 2)).toMatch(/can seat one signer and was given 3/);
   });
 
   it('refuses none, because a company with no seat can never gain one', () => {
-    /*
-     * It is dead on arrival, permanently: adding a signer requires an existing
-     * signer to ask, so there would be nobody able to seat the first.
-     *
-     * RED WHEN: the `< 1` branch is removed.
-     */
+    /* RED WHEN the `< 1` branch is removed: with no signer there is nobody to seat the first. */
     expect(refuseUnseatableCompany(0, 1)).toMatch(/needs a founding signer/);
   });
 
   it('refuses a bar one signer cannot reach', () => {
-    /*
-     * An account that cannot meet its own threshold cannot lower it either,
-     * because lowering it is a change that has to be approved first.
-     *
-     * RED WHEN: the threshold branch is dropped, or written as `< 1`, which
-     * lets a one-signer company be created at five.
-     */
+    /* RED WHEN the threshold branch is dropped, or written as `< 1`: a one-signer company at five cannot lower it. */
     expect(refuseUnseatableCompany(1, 5)).toMatch(/cannot have a threshold of 5/);
     expect(refuseUnseatableCompany(1, 0)).not.toBeNull();
   });
@@ -153,53 +108,23 @@ describe('what counts as proof that a company was created', () => {
   });
 
   it('refuses a company with no address, because nobody can ever read it again', () => {
-    /*
-     * The address exists only where the chain assigned it. A company filed
-     * without one has a contract on a chain that nothing can find.
-     *
-     * RED WHEN: the address check is removed.
-     */
+    /* RED WHEN the address check is removed: a contract nothing can find. */
     expect(refuseUnprovenCompany({ ...created, recordedAddress: null })).toMatch(/no contract address was recorded/);
   });
 
   it('refuses an address no chain assigned, which is the whole point of the check', () => {
-    /*
-     * **SIXTY-FOUR HEX CHARACTERS CANNOT BE TOLD FROM SIXTY-FOUR HEX CHARACTERS
-     * SOME PROCESS INVENTED FOR ITSELF.** A door that reported success on the
-     * presence of an address would report success for a company that exists
-     * only in a file, and reading a company at an invented address shows the
-     * same balances and the same rounds to everybody.
-     *
-     * RED WHEN: the `addressSource` check is removed, or loosened to a
-     * truthiness test - the value below is truthy.
-     */
+    /* RED WHEN the addressSource check is removed, or loosened to a truthiness test (the value below is truthy). */
     expect(refuseUnprovenCompany({ ...created, addressSource: 'simulated' })).toMatch(/no chain assigned/);
     expect(refuseUnprovenCompany({ ...created, addressSource: null })).toMatch(/no chain assigned/);
   });
 
   it('refuses a record another boundary wrote', () => {
-    /*
-     * A record is read back by the word it carries, so a company marked
-     * otherwise cannot be shown beside one a chain wrote and nothing afterwards
-     * could work out which it was.
-     *
-     * RED WHEN: the `wiring` check is removed.
-     */
+    /* RED WHEN the wiring check is removed: a record is read back by the word it carries. */
     expect(refuseUnprovenCompany({ ...created, wiring: 'simulated' })).toMatch(/rather than by the chain boundary/);
   });
 
   it('has a third answer for a company that WAS created and then something failed', () => {
-    /*
-     * **A COMPANY IS CREATED ON THE CHAIN BEFORE IT IS READ BACK.** The
-     * read-back, the checks on the record and the shutting down of the wallets
-     * can all fail against a company that exists and was paid for. Reported as
-     * *nothing above this line succeeded*, that is a person being told to do
-     * the one thing the door warns against twice.
-     *
-     * RED WHEN: `PARTLY_CREATED` is deleted, or is written so that it reads as
-     * one of the other two - the assertions below are about what a person takes
-     * from it, not about its wording.
-     */
+    /* RED WHEN PARTLY_CREATED is deleted, or reads as one of the other two: a paid-for company is not "nothing". */
     expect(PARTLY_CREATED).toMatch(/was created/i);
     expect(PARTLY_CREATED).toMatch(/spent/i);
     expect(PARTLY_CREATED, 'the middle answer reads as the failing one').not.toContain(NOT_CREATED);
@@ -207,14 +132,46 @@ describe('what counts as proof that a company was created', () => {
   });
 
   it('and the two verdict lines cannot be mistaken for each other', () => {
-    /*
-     * They are constants so that the sentence a person reads and the sentence
-     * anything else looks for cannot drift apart.
-     *
-     * RED WHEN: either becomes a substring of the other, which is what happens
-     * the day somebody writes the failing one as "NOT " plus the passing one.
-     */
+    /* RED WHEN either ending becomes a substring of the other. */
     expect(NOT_CREATED).not.toContain(CREATED);
     expect(CREATED).not.toContain(NOT_CREATED);
+  });
+});
+
+describe('how a founding that failed ends, by how far it got', () => {
+  const where = { feeRecord: '/m/.midnight/preprod/sponsored-fees.jsonl', databaseDir: '/h/postgres/preprod' };
+
+  // RED WHEN a run that failed before asking the chain for anything says more than that nothing was created.
+  it('says nothing was created when it failed before the chain was asked for the company', () => {
+    expect(endingAfterAFailure({ at: 'nothing-asked' }, where)).toEqual([NOT_CREATED]);
+  });
+
+  // RED WHEN a run that asked the chain for the company and failed before it came back says nothing succeeded.
+  it('says a fee may have been spent, names the fee record and says not to run again, once the chain was asked', () => {
+    const said = endingAfterAFailure({ at: 'create-asked' }, where);
+    expect(said[0]).toBe(FEE_MAY_BE_SPENT);
+    expect(FEE_MAY_BE_SPENT).toMatch(/^A FEE MAY HAVE BEEN SPENT/u);
+    expect(said.join('\n')).toContain(where.feeRecord);
+    expect(said.join('\n')).toMatch(/do not run this again until you have checked/iu);
+    expect(said.join('\n')).not.toMatch(/nothing (above this line )?succeeded|no company was created/iu);
+  });
+
+  // RED WHEN a run that created the company and then failed reads as one that may not have, or as one that made nothing.
+  it('names the company and its database and says not to run again, once the company was created', () => {
+    const said = endingAfterAFailure({ at: 'created', accountId: 'acc_made' }, where);
+    expect(said[0]).toBe(PARTLY_CREATED);
+    expect(said.join('\n')).toContain('"acc_made"');
+    expect(said.join('\n')).toContain(where.databaseDir);
+    expect(said.join('\n')).toMatch(/DO NOT RUN THIS AGAIN/u);
+    expect(said.join('\n')).not.toContain(NOT_CREATED);
+  });
+});
+
+describe('whom CREATE-MY-COMPANY seats', () => {
+  // RED WHEN the door is handed a person to seat while nobody, or more than one person, is signed in.
+  it('is the one person signed in, and never a choice among several or none', () => {
+    expect(theOneSignedIn(['usr_a'])).toEqual({ code: 0, stdout: 'usr_a', stderr: '' });
+    expect(theOneSignedIn([])).toEqual({ code: 4, stdout: '', stderr: '' });
+    expect(theOneSignedIn(['usr_a', 'usr_b'])).toEqual({ code: 5, stdout: '', stderr: '    usr_a\n    usr_b\n' });
   });
 });

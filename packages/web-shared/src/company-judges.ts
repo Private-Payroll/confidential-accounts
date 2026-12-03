@@ -1,73 +1,68 @@
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
 import { readAccountAddress, readCompanyLabel } from 'midnight-identity/profile/company-label';
 import type { AccountHoldersRead } from 'midnight-identity/profile/records-key';
-import { signingPublicKeyOf, type Hex } from '../../../src/core/crypto.js';
-import type { Account, SealedAccount, SealedProposal } from '../../../src/core/types.js';
+
 import type { CompanyKeys, KeysHeld } from '../../../src/core/company-key.js';
+import { SERVED, servedOr, servedProposalsOf } from '../../../src/core/company-records-served.js';
+import { type Hex, signingPublicKeyOf } from '../../../src/core/crypto.js';
+import type { ProposalIdentityOf } from '../../../src/core/invitation.js';
+import type { RefusedEntry } from '../../../src/core/roster-record.js';
+import type { Account, SealedAccount } from '../../../src/core/types.js';
 import type { SealedCompanyRecord } from '../../../src/midnight/sealed-record-wire.js';
-import {
-  CompanyKeyNotOpened,
-  companyKeyHere,
-  keysInTheFilings,
-  type CompanyKeyHere,
-  type CompanyKeyHereOptions
-} from './company-key-here.js';
-import { vouchedRunsHere } from './run-rebuilt-here.js';
-import {
-  ROSTER_CHECK,
-  rosterBelievedHere,
-  RosterNotBelieved,
-  seatsAdmittedHere,
-  type BelievedAccount,
-  type RosterReads
-} from './roster-here.js';
-import { NoIndexerToReadTheChain, seatsAskedTogether, type InvitedSeatsRead } from './seat-not-read-on-the-chain.js';
 import { builderAnswersOf, type OpeningAsked } from './builder-answers-kept.js';
 import {
-  attestedIn,
-  directoryHere,
-  directoryJudge,
-  directoryWithItsRecordsHere,
-  type DirectoryHereDeps,
-  type DirectoryRead
-} from './vault-page-doors.js';
-import type { FreshJudge } from './http-sealed-pool-store.js';
-import { treeKeptInMemory, type TreeKept } from './tree-kept-here.js';
-import type { AnchorDoors } from './records-anchored-here.js';
-import { tagSeatsHere } from './seat-openings-here.js';
-import { revokedAtHere } from './purpose-wraps.js';
+  type CompanyKeyHere,
+  companyKeyHere,
+  type CompanyKeyHereOptions,
+  CompanyKeyNotOpened,
+  keysInTheFilings
+} from './company-key-here.js';
+import type { HeldReader } from './company-view.js';
 import {
+  type HeldDoorsHere,
   heldReaderOver,
   heldThrough,
   inOrder,
-  judgeReadsOf,
-  type HeldDoorsHere,
   type JudgeReads,
+  judgeReadsOf,
   type JudgeView,
   type OpenedInOrder
 } from './company-view-judges.js';
-import type { HeldReader } from './company-view.js';
-import type { VaultBuilderClient } from './vault-worker-client.js';
+import type { FreshJudge } from './http-sealed-pool-store.js';
 import type { AccountKeys } from './keyring-blob.js';
-import type { RefusedEntry } from '../../../src/core/roster-record.js';
-import type { ProposalIdentityOf } from '../../../src/core/invitation.js';
+import { vouchedRunsHere } from './payroll-rounds-here.js';
+import { revokedAtHere } from './purpose-wraps.js';
+import type { AnchorDoors } from './records-anchored-here.js';
+import { AnchorNotMade } from './records-as-anchored.js';
+import {
+  type BelievedAccount,
+  ROSTER_CHECK,
+  rosterBelievedHere,
+  RosterNotBelieved,
+  type RosterReads,
+  seatsAdmittedHere
+} from './roster-here.js';
+import { type InvitedSeatsRead, NoIndexerToReadTheChain, seatsAskedTogether } from './seat-not-read-on-the-chain.js';
+import { tagSeatsHere } from './seat-openings-here.js';
+import { type TreeKept, treeKeptInMemory } from './tree-kept-here.js';
+import {
+  attestedIn,
+  directoryHere,
+  type DirectoryHereDeps,
+  directoryJudge,
+  type DirectoryRead,
+  directoryWithItsRecordsHere
+} from './vault-page-doors.js';
+import type { VaultBuilderClient } from './vault-worker-client.js';
 
 /*
- * WHO A DEVICE BELIEVES FILED A COMPANY'S RECORDS, the one way every reader
- * asks it, wherever it runs: the company's seat directory, who holds the
- * account as the device's own chain read says, and the records-key statements
- * in the roster it opened. Every record the service holds is taken as a claim
- * and judged here against the chain and the directory; the doors say where the
- * device reads the chain, the service and its own keys. Every read goes through
- * the company's view, so the judges of one step or one screen share one read of
- * each thing. The page and the wallet each build one set of these from their
- * own doors.
+ * Who a device believes filed a company's records: its seat directory, who holds the account by its own chain read, and
+ * the roster's records-key statements; every served record is a claim judged here, each read through the company's view.
  */
 
 /**
- * A company as a device believes it: its roster record opened and each entry held to its own signer's witnesses, with each
- * entry refused on its own. `waited` holds the seats the chain holds that the roster read waits for someone invited to be
- * admitted to; it is absent from a page's own opener that does not read them.
+ * A company as a device believes it: its roster opened, each entry held to its signer's witnesses and refused on its own;
+ * `waited` holds the chain's seats the roster waits to see admitted on an invitation (absent where a page does not read them).
  */
 export type OpenedAccount = BelievedAccount & {
   readonly refused: readonly RefusedEntry[];
@@ -156,14 +151,21 @@ interface CompanyJudgeDoors {
 /** What a roster is opened with: the company's view, and this device's seat and served key. */
 type RosterDoors = Pick<CompanyJudgeDoors, 'view' | 'keysFor' | 'servedKeyFor'>;
 
+/** Why no run vouched for a header: the account or the proposals the service served are not what they claim to be. */
+export const VOUCHING_NOT_READ =
+  "the service's answer for the company's account or its proposals is not one, so no run's approval was read to " +
+  "check its records from. Reload the page; if it happens again, the service is not serving the company's records";
+
 const NO_ACCOUNT_TO_READ_SIGNERS_BY =
   'This company has no account on the chain that names who holds its seats, so this ' +
   'device does not read its signers.';
 
+/* A served answer a run's vouching cannot read is the anchor's refusal, zod's error kept as its cause. */
+const vouchingNotRead = (cause: unknown): AnchorNotMade => new AnchorNotMade(VOUCHING_NOT_READ, { cause });
+
 /**
- * The arguments a roster is read with on this device. Without `invitedSeats` a seat the chain holds that was taken on an
- * invitation by address is a read not made, so the roster stops while it leaves that seat out until Finish adding admits it;
- * without `identity` no directory entry made on such an invitation is believed, nor is such a seat admitted.
+ * The arguments a roster is read with here: without `invitedSeats` a seat taken on an invitation by address is left out
+ * until Finish adding admits it; without `identity` no such directory entry is believed, nor such a seat admitted.
  */
 async function rosterReadWith(
   d: RosterDoors,
@@ -204,19 +206,14 @@ async function rosterReadWith(
         ...(identity === undefined ? {} : { proposalIdentity: identity })
       },
       own: { signerId: keys.signerId, signingPublicKey: keys.signingPublicKey.toLowerCase() as Hex },
-      proposals: async () => judgeReadsOf(d, rec.id).list('proposals') as Promise<SealedProposal[]>
+      proposals: async () => servedProposalsOf(await judgeReadsOf(d, rec.id).list('proposals'))
     }
   ];
 }
 
 /**
- * **THE COMPANY AS THIS DEVICE BELIEVES IT**, read from its roster record only
- * (`rosterBelievedHere`): filed by a seat the company's directory believes,
- * read with the chain as `holders` reads it, each entry held to its own
- * signer's witnesses, this device's own key among them for its own entry. A
- * refusal throws `RosterNotBelieved`; each entry refused on its own is handed
- * back beside the company, with why, and the seats the roster read waits for (`waited`). Null when this device holds no keys for
- * the company, or cannot open the company's key the service wrapped to it.
+ * The company as this device believes it from its roster record (`rosterBelievedHere`), held to the chain and each entry's
+ * witnesses; throws `RosterNotBelieved`, hands back refused entries and `waited`; null when this device holds no keys for it.
  */
 export async function openAccountWith(
   d: RosterDoors,
@@ -263,10 +260,8 @@ const whereOf = (
   sealed: SealedAccount
 ): { readonly company: CompanyLabel; readonly account: AccountAddress } | null => {
   const company = sealed.companyLabel as CompanyLabel | undefined | null;
-  const account = sealed.contractAddress as AccountAddress | undefined | null;
-  return company === undefined || company === null || account === undefined || account === null
-    ? null
-    : { company, account };
+  const account = readAccountAddress(sealed.contractAddress ?? null);
+  return company === undefined || company === null || account === null ? null : { company, account };
 };
 
 /** The judges' reads of a company and of the chain, every one built from `d`: what each judge below reads through. */
@@ -300,8 +295,8 @@ function chainReadsOf(d: CompanyJudgeDoors) {
   const vouchingFor = (companyId: string): NonNullable<AnchorDoors['vouching']> => ({
     runs: async (chainIds) => {
       const reads = readsFor(companyId);
-      const sealed = (await reads.account()) as SealedAccount;
-      const proposals = (await reads.list('proposals')) as SealedProposal[];
+      const sealed = servedOr(SERVED.account, await reads.account(), vouchingNotRead);
+      const proposals = servedOr(SERVED.proposals, await reads.list('proposals'), vouchingNotRead);
       return vouchedRunsHere(proposals, companyId, await keysFoundFor(companyId, sealed), chainIds);
     },
     identity: async (run) => (await d.builder()).vouchedRunIdentity(run)
@@ -341,11 +336,8 @@ function chainReadsOf(d: CompanyJudgeDoors) {
       readsFor(companyId, { company, account }).anchored(directory, asked);
 
   /*
-   * The same records as a reader's wallet holds them: it has no seat and no company key, so it reads no run that vouched
-   * for an anchor and tags no seat. An anchor this cannot reach is refused, never taken on the service's word; the next
-   * act of any seat files a newer anchor that it reaches. **IT KEEPS NO CHECKPOINT BETWEEN READS**: a reader's act is
-   * given its record id, label and account by the page, and nothing ties them together before the read, so the heads it
-   * checks are held for that one read only and can never stand in for the heads this device keeps for the company.
+   * As a reader's wallet holds the records: no seat or company key, so no vouched run and no tagged seat; an unreachable
+   * anchor is refused. It keeps no checkpoint: the heads it checks hold for this one read only, never for the company's.
    */
   const anchoredForAReader =
     (companyId: string, company: CompanyLabel, account: AccountAddress): DirectoryHereDeps['anchored'] =>
@@ -371,10 +363,8 @@ function chainReadsOf(d: CompanyJudgeDoors) {
     builderAnswersOf(await d.builder()).proposalIdentity(change, salt);
 
   /**
-   * The seat each invitation's proposal took, read through the indexer this device's own chain read names, and nowhere
-   * else. Every reader asks it through `seatsTakenAsked`, which gives a failed read its one meaning. Given the company's
-   * record id, the proposals are asked together and each answer is kept in that company's view, among its reads of the
-   * chain, until the view writes anything or ends (`seatsAskedTogether`), so one read of the view asks the chain about a proposal once.
+   * The seat each invitation's proposal took, read only through the indexer this device's chain read names (`seatsTakenAsked`);
+   * with the record id, asked together and kept in the company's view (`seatsAskedTogether`), so the chain is asked once a read.
    */
   const invitedSeatsFor = (company: CompanyLabel, account: AccountAddress, companyId?: string): InvitedSeatsRead => {
     const read: InvitedSeatsRead = async (proposals) => {
@@ -427,9 +417,8 @@ function directoryDepsOf(d: CompanyJudgeDoors, c: ChainReads) {
   });
 
   /**
-   * The company's key for each epoch held here: the released key when the
-   * wallet released one, asked for once and kept for the read; never more than
-   * one ask in one read.
+   * The company's key for each epoch held here: the released key when the wallet released one, asked for once and kept for
+   * the read; never more than one ask in one read.
    */
   const releasedOnceHere = (companyId: string): (() => Promise<Hex | null>) => {
     let asked: Promise<Hex | null> | null = null;
@@ -484,10 +473,8 @@ function openedWithOf(d: CompanyJudgeDoors, c: ChainReads) {
 }
 
 /**
- * What this seat builds on the company's directory, in the one order (`inOrder`): the directory with an empty roster,
- * the company's keys found in its filings and believed there, the roster opened with them, and the directory with the
- * roster. The seat is found by its signing key, or by that key's public half alone when the caller reads and signs
- * nothing; a quiet read (a page loading) never asks the wallet, and uses the key released on this visit, if any.
+ * What this seat builds on the company's directory in the one order (`inOrder`): directory, keys found and believed, roster,
+ * directory with roster. The seat is found by its key or that key's public half; a quiet read never asks the wallet.
  */
 const openingOfFor =
   (d: CompanyJudgeDoors, c: ChainReads, dd: DirectoryDeps, openedWith: ReturnType<typeof openedWithOf>['openedWith']) =>
@@ -603,9 +590,8 @@ function seatJudgesOf(d: CompanyJudgeDoors, c: ChainReads, dd: DirectoryDeps) {
   const openedHere = (sealed: SealedAccount): Promise<OpenedAccount | null> => rosterOf(sealed);
 
   /**
-   * The company opened as a page load reads it: the wallet is never asked. A copy of the company's key the wallet has not
-   * released on this visit is left unopened; when that is why the company cannot be read (the error, or one it was thrown
-   * from, is `CompanyKeyNotOpened`), it is told as that. Any other error, a roster the device does not believe included, is told as itself.
+   * The company opened as a page load reads it, never asking the wallet: when an unreleased key is why it cannot be read
+   * (`CompanyKeyNotOpened`, or a cause of it) it is told as that; any other error is told as itself.
    */
   const openedQuietlyHere = async (sealed: SealedAccount): Promise<OpenedAccount | null> => {
     try {
@@ -617,9 +603,8 @@ function seatJudgesOf(d: CompanyJudgeDoors, c: ChainReads, dd: DirectoryDeps) {
   };
 
   /**
-   * What this seat builds on the company's directory, in the one order, read through the company's view: the
-   * directory used to open its keys, its keys, its roster, and the directory with the roster and its judge.
-   * Null when this device holds no seat on the company; `d.noAccount` when the company has no account yet.
+   * What this seat builds on the company's directory in the one order, through the company's view: directory, keys, roster,
+   * then directory with roster and judge. Null when this device holds no seat; `d.noAccount` when the company has no account.
    */
   const openedInOrder = (
     sealed: SealedAccount,

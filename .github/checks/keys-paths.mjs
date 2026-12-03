@@ -42,6 +42,9 @@ export const KEYS_PATHS = Object.freeze([
   '.nvmrc',
   'tsconfig.json',
   'vitest.config.ts',
+  'db/migrations/**',
+  'scripts/embedded-server.ts',
+  'scripts/local-database-rules.ts',
   // the workflow that runs them, this list, and the build it shares with the other checks
   '.github/workflows/ci.yml',
   '.github/checks/keys-paths.mjs',

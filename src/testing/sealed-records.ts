@@ -1,16 +1,14 @@
-/**
- * **THE COMPANY'S RECORDS AS A SIGNER'S DEVICE READS THEM, FOR TESTS.**
- *
- * `sealedProposalFor` seals a proposal with the product's own sealing, so a page
- * that reads it runs its own opening unchanged. `opensAs` stands in for that
- * opening where a test's builder does not check what was read: each proposal
- * named opens with its identity and nothing else. Where what was read is the
- * subject, the real opening is used over real records.
- */
-import { canonical, seal, type Hex } from '../core/crypto.js';
+/** The company's records as a signer's device seals them, and stand-ins for their opening, for tests. */
+import type { OpenedRound } from 'vaults-web-shared/governed-call-builder.js';
+
+import { canonical, type Hex, seal } from '../core/crypto.js';
 import { sealRecord } from '../core/sealed-records.js';
 import type { SealedProposal } from '../core/types.js';
-import type { OpenedRound } from 'vaults-web-shared/governed-call-builder.js';
+import {
+  type CompanyRecordKind,
+  SEALED_UNDER_PURPOSE,
+  type SealedCompanyRecord
+} from '../midnight/sealed-record-wire.js';
 
 export interface ARecord {
   readonly id: string;
@@ -27,25 +25,63 @@ export interface ARecord {
   readonly payload?: Record<string, unknown>;
 }
 
+/** The header the company stores a proposal under: open, with no approval yet, at the first key. */
+export const aProposalHeader = (
+  accountId: string,
+  id: string,
+  chainId: string,
+  digest: string = '00'.repeat(32)
+): Omit<SealedProposal, 'sealed'> => ({
+  id,
+  accountId,
+  status: 'open',
+  createdAt: '2026-09-26T00:00:00.000Z',
+  digest,
+  chainId,
+  approvalCount: 0,
+  keyEpoch: 0
+});
+
 /** One proposal, sealed as the company stores it, for the company named. */
 export function sealedProposalFor(accountId: string, viewingKey: Hex, r: ARecord): SealedProposal {
-  const change = { asset: r.asset ?? 'GBP', amount: r.amount ?? 0n, batchDigest: r.batchDigest ?? '77'.repeat(32), salt: r.salt };
+  const change = {
+    asset: r.asset ?? 'GBP',
+    amount: r.amount ?? 0n,
+    batchDigest: r.batchDigest ?? '77'.repeat(32),
+    salt: r.salt
+  };
   const payload = { entries: [], __change: change, ...(r.payload ?? {}) };
   if (payload.__change === undefined) delete (payload as { __change?: unknown }).__change;
   const sealedPayload = seal(canonical(payload), viewingKey);
   return {
-    id: r.id, accountId, status: 'open', createdAt: '2026-09-26T00:00:00.000Z',
-    digest: (r.digest ?? '00'.repeat(32)) as Hex, chainId: r.chainId as Hex, approvalCount: 0, keyEpoch: 0,
-    sealed: sealRecord('proposals', accountId, {
-      kind: r.kind ?? 'payroll', summary: r.summary ?? 'a round', vault: r.vault ?? '99'.repeat(32), sealedPayload,
-      proposedBy: 'sgn_1', approvals: [],
-    }, viewingKey),
-  } as SealedProposal;
+    ...aProposalHeader(accountId, r.id, r.chainId, r.digest),
+    sealed: sealRecord(
+      'proposals',
+      accountId,
+      {
+        kind: r.kind ?? 'payroll',
+        summary: r.summary ?? 'a round',
+        vault: r.vault ?? '99'.repeat(32),
+        sealedPayload,
+        proposedBy: 'sgn_1',
+        approvals: []
+      },
+      viewingKey
+    )
+  };
 }
 
 /** The device's opening, stood in for: each proposal named opens with the identity given. */
-export const opensAs = (chainIds: Readonly<Record<string, string>>) => async (proposalId: string): Promise<OpenedRound> => {
-  const chainId = chainIds[proposalId];
-  if (chainId === undefined) throw new Error(`no record of ${proposalId} to open`);
-  return { chainId, digest: '', vault: '', salt: '', summary: '' };
-};
+export const opensAs =
+  (chainIds: Readonly<Record<string, string>>) =>
+  async (proposalId: string): Promise<OpenedRound> => {
+    const chainId = chainIds[proposalId];
+    if (chainId === undefined) throw new Error(`no record of ${proposalId} to open`);
+    return { chainId, digest: '', vault: '', salt: '', summary: '' };
+  };
+
+/** The keys a test's company record carries for the database to keep it: one seat's for a kind under the company's key, none under a purpose key. */
+export const wrappedForTheDatabase = (kind: CompanyRecordKind, signerId: string): SealedCompanyRecord['wrapped'] =>
+  SEALED_UNDER_PURPOSE[kind] === undefined
+    ? [{ signerId, wrapped: { ephemeral: 'ee'.repeat(32), iv: 'i', tag: 't', body: 'b' } }]
+    : [];

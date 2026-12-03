@@ -1,26 +1,24 @@
-/**
- * **WHERE EACH OF A COMPANY'S PROPOSALS STANDS, READ FROM ITS ACCOUNT'S OWN
- * HISTORY IN THE PAGE'S WORKER**, never from the company's service.
- *
- * What is real here: the account is the compiled account, moved on by its own
- * `propose`, `approve` and `cancel` circuits; each state of its history is that
- * account's own serialised state; the worker's own handler reads them with the
- * account's own ledger reader. What is the test's: the indexer, which serves
- * those states as the account's history, each step naming the circuit its call
- * called, and every step of one block carrying the state after that whole
- * block, as the indexer serves it: it reads one contract state per block, at
- * that block, for every action of the contract in it. Approvals given in the
- * block that closes a proposal are never seen. Which call of a block raised or
- * closed a proposal is read from its transaction's bytes where a step carries
- * them: those transactions are the ledger's own, built from the operations the
- * compiled circuits ran, left unproven because no proof is made here. A step
- * that carries no bytes is read with the rest of its block. One case drives the
- * reader alone over a ledger view of the test's, for the one standing no
- * circuit here reaches: a run charged to its period.
- */
-import { describe, expect, it } from 'vitest';
+/* Where each of a company's proposals stands, read in the page's worker from its account's own history, never from the
+ * company's service; a run charged to its period, which no circuit here reaches, by the reader over a view of the test's. */
 import * as runtime from '@midnight-ntwrk/compact-runtime';
-import * as accountModule from '../managed/contract/index.js';
+import * as L from '@midnightntwrk/ledger-v9';
+import { roundsOnChainIn } from 'vaults-web-shared/account-rounds-read.js';
+import type { GovernedCallDeps } from 'vaults-web-shared/governed-call-builder.js';
+import { vouchedRunIdentityOf, vouchingRunsIn } from 'vaults-web-shared/governed-call-builder.js';
+import { standingOnChainHere } from 'vaults-web-shared/run-rebuilt-here.js';
+import { answerVaultAsk } from 'vaults-web-shared/vault-worker-entry.js';
+import { describe, expect, it } from 'vitest';
+
+import type { ContractHistory, ContractHistoryEntry } from '../../src/midnight/contract-history.js';
+import { payoutLeafOf, sumTreeOfLeaves } from '../../src/midnight/payout-tree.js';
+import { vouchedFreshOf } from '../../src/midnight/record-tree.js';
+import { NO_LEG } from '../../src/midnight/spending-policy-record.js';
+import { adoptionRoundOf } from '../../src/midnight/vault-start.js';
+import { answeredTo, workerDepsWith } from '../../src/testing/a-worker-built-with-only-what-a-test-hands-it.js';
+import {
+  anAccountLedger,
+  type LedgerAnswers
+} from '../../src/testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
 import { pureCircuits } from '../managed/contract/index.js';
 import {
   AccountSimulator,
@@ -32,15 +30,6 @@ import {
   TEST_TOKEN_BYTES,
   transactionOfCalls
 } from './simulator.js';
-import { payoutLeafOf, sumTreeOfLeaves } from '../../src/midnight/payout-tree.js';
-import { answerVaultAsk } from 'vaults-web-shared/vault-worker-entry.js';
-import { roundsOnChainIn, vouchedRunIdentityOf, vouchingRunsIn } from 'vaults-web-shared/governed-call-builder.js';
-import { vouchedFreshOf } from '../../src/midnight/record-tree.js';
-import { NO_LEG } from '../../src/midnight/spending-policy-record.js';
-import { adoptionRoundOf } from '../../src/midnight/vault-start.js';
-import type { ContractHistory, ContractHistoryEntry } from '../../src/midnight/contract-history.js';
-import * as L from '@midnightntwrk/ledger-v9';
-import { standingOnChainHere } from 'vaults-web-shared/run-rebuilt-here.js';
 
 const A = privateStateFor(1);
 const B = privateStateFor(2);
@@ -49,8 +38,13 @@ const INDEXER = {
   indexerUri: 'https://indexer.example/api/v4/graphql',
   indexerWsUri: 'wss://indexer.example/api/v4/graphql/ws'
 };
-const stateOf = (sim: AccountSimulator): Uint8Array =>
-  (sim.contractStateForCall as { serialize(): Uint8Array }).serialize();
+const stateOf = (sim: AccountSimulator): Uint8Array => {
+  const state = sim.contractStateForCall;
+  if (!(state instanceof runtime.ContractState)) throw new Error("the simulator's account holds no contract state");
+  return state.serialize();
+};
+/** What the account's rounds are read with. */
+type ReadsOfRounds = Parameters<typeof roundsOnChainIn>[0];
 
 const roundsAsked = (
   history: ContractHistory,
@@ -59,15 +53,12 @@ const roundsAsked = (
 ) =>
   answerVaultAsk(
     async () =>
-      ({
-        accountPure: pureCircuits,
-        accountLedger: (accountModule as any).ledger,
-        runtimeState: (runtime as any).ContractState,
+      workerDepsWith({
         historyAt: (indexer: typeof INDEXER) => {
           expect(indexer).toEqual(INDEXER);
           return history;
         }
-      }) as never,
+      }),
     {
       id: 1,
       network: 'undeployed',
@@ -76,22 +67,25 @@ const roundsAsked = (
       indexer: INDEXER,
       chainIds,
       ...(seat === undefined ? {} : { seat: seat.signingSecret })
-    } as never
-  );
-
-/*
- * The ledger the worker is handed: the installed one, reading the test's transactions, which carry no proof, with the
- * `pre-proof` marker, and recording which form it was asked for.
- */
-const formsAsked: string[][] = [];
-const unprovenLedger = {
-  Transaction: {
-    deserialize: (s: string, p: string, b: string, raw: Uint8Array) => {
-      formsAsked.push([s, p, b]);
-      return L.Transaction.deserialize('signature', 'pre-proof', 'binding', raw);
     }
-  }
-};
+  ).then((answer) => answeredTo(answer, 'rounds-on-chain').rounds);
+
+/* The installed ledger with its transactions read by `read`, handed the form asked for: the test's carry no proof, so a
+ * stand-in reads them in the `pre-proof` form whatever form the worker asks for. */
+const ledgerReading = (read: (form: string[], raw: Uint8Array) => unknown): typeof L => ({
+  ...L,
+  Transaction: new Proxy(L.Transaction, {
+    get: (transactions, name) =>
+      name === 'deserialize'
+        ? (s: string, p: string, b: string, raw: Uint8Array) => read([s, p, b], raw)
+        : Reflect.get(transactions, name)
+  })
+});
+const formsAsked: string[][] = [];
+const unprovenLedger = ledgerReading((form, raw) => {
+  formsAsked.push(form);
+  return L.Transaction.deserialize('signature', 'pre-proof', 'binding', raw);
+});
 
 /** A governance proposal `by` raises, with the salt `seed` picks: its payload, the device carrying its salt, and its identity. */
 const aChange = (sim: AccountSimulator, by: typeof A, n: number, seed: number) => {
@@ -111,7 +105,7 @@ describe("WHERE A PROPOSAL STANDS, READ FROM THE ACCOUNT'S HISTORY IN THE WORKER
     sim.at(1_800_000_000);
     const steps: ContractHistoryEntry[] = [];
     /* Every step of one block carries the state after the whole block, as the indexer serves it. */
-    const block = (height: number, calls: ReadonlyArray<readonly [string, string]>) => {
+    const block = (height: number, calls: readonly (readonly [string, string])[]) => {
       const state = stateOf(sim);
       for (const [entryPoint, tx] of calls)
         steps.push({
@@ -150,12 +144,10 @@ describe("WHERE A PROPOSAL STANDS, READ FROM THE ACCOUNT'S HISTORY IN THE WORKER
       ['propose', '16'.repeat(32)]
     ]);
     const history: ContractHistory = { latest: async () => steps.at(-1)!.transaction, of: async () => [...steps] };
-    const answer = (await roundsAsked(
+    const r = await roundsAsked(
       history,
       [kept.id, withdrawn.id, never.id, twice.id].map((id) => hex(id).toUpperCase())
-    )) as any;
-    expect(answer.ok).toBe(true);
-    const r = answer.rounds as Record<string, unknown>;
+    );
     /* RED WHEN: a proposal the account holds is read with a count other than the account's, or raised at another block or by another call. */
     expect(r[hex(kept.id)]).toEqual({
       held: 'open',
@@ -184,7 +176,7 @@ describe("WHERE A PROPOSAL STANDS, READ FROM THE ACCOUNT'S HISTORY IN THE WORKER
     const sim = await AccountSimulator.liveAccount([A, B], 2n);
     sim.at(1_800_000_000);
     const steps: ContractHistoryEntry[] = [];
-    const block = (height: number, calls: ReadonlyArray<readonly [string, string]>) => {
+    const block = (height: number, calls: readonly (readonly [string, string])[]) => {
       const state = stateOf(sim);
       for (const [entryPoint, tx] of calls)
         steps.push({
@@ -215,33 +207,29 @@ describe("WHERE A PROPOSAL STANDS, READ FROM THE ACCOUNT'S HISTORY IN THE WORKER
     const history: ContractHistory = { latest: async () => steps.at(-1)!.transaction, of: async () => [...steps] };
     const ids = [byA.id, byB.id, never.id].map(hex);
     const account = hex(sim.selfBytes());
-    const asA = ((await roundsAsked(history, ids, { account, signingSecret: hex(A.secretKey) })) as any)
-      .rounds as Record<string, any>;
+    const asA = await roundsAsked(history, ids, { account, signingSecret: hex(A.secretKey) });
     /* RED WHEN: a raise counted as its raiser's approval is not read as that seat's - the raiser is then asked to approve again. */
-    expect(asA[hex(byA.id)].approvedHere).toBe(true);
+    expect(asA[hex(byA.id)]!.approvedHere).toBe(true);
     /* RED WHEN: another seat's approval is read as this one's - this seat then never approves. */
-    expect(asA[hex(byB.id)].approvedHere).toBe(false);
+    expect(asA[hex(byB.id)]!.approvedHere).toBe(false);
     expect(asA[hex(never.id)]).toEqual({ held: 'never', approvals: 0, approvedHere: false });
     await sim.as(B).approve(byA.id);
     block(12, [['approve', '13'.repeat(32)]]);
-    const asB = ((await roundsAsked(history, ids, { account, signingSecret: hex(B.secretKey) })) as any)
-      .rounds as Record<string, any>;
+    const asB = await roundsAsked(history, ids, { account, signingSecret: hex(B.secretKey) });
     /* RED WHEN: an approval landing is not read as the seat that sent it. */
-    expect([asB[hex(byA.id)].approvedHere, asB[hex(byB.id)].approvedHere]).toEqual([true, true]);
-    const elsewhere = (
-      (await roundsAsked(history, ids, { account: 'ad'.repeat(32), signingSecret: hex(A.secretKey) })) as any
-    ).rounds as Record<string, any>;
+    expect([asB[hex(byA.id)]!.approvedHere, asB[hex(byB.id)]!.approvedHere]).toEqual([true, true]);
+    const elsewhere = await roundsAsked(history, ids, { account: 'ad'.repeat(32), signingSecret: hex(A.secretKey) });
     /* RED WHEN: the marker is made over another account than the one asked about, so a seat's approval elsewhere reads as approved here. */
-    expect(elsewhere[hex(byA.id)].approvedHere).toBe(false);
+    expect(elsewhere[hex(byA.id)]!.approvedHere).toBe(false);
     /* Asked with no seat, nothing is said of any seat's approval. */
-    expect('approvedHere' in ((await roundsAsked(history, ids)) as any).rounds[hex(byA.id)]).toBe(false);
+    expect((await roundsAsked(history, ids))[hex(byA.id)]).not.toHaveProperty('approvedHere');
   });
 
   it('WITH A SEAT, A PROPOSAL HELD SAYS WHETHER THAT SEAT RAISED IT, BY THE WITHDRAW KEY ITS HOLD CARRIES', async () => {
     const sim = await AccountSimulator.liveAccount([A, B], 2n);
     sim.at(1_800_000_000);
     const steps: ContractHistoryEntry[] = [];
-    const block = (height: number, calls: ReadonlyArray<readonly [string, string]>) => {
+    const block = (height: number, calls: readonly (readonly [string, string])[]) => {
       const state = stateOf(sim);
       for (const [entryPoint, tx] of calls)
         steps.push({
@@ -274,36 +262,30 @@ describe("WHERE A PROPOSAL STANDS, READ FROM THE ACCOUNT'S HISTORY IN THE WORKER
     const history: ContractHistory = { latest: async () => steps.at(-1)!.transaction, of: async () => [...steps] };
     const ids = [byA.id, byB.id, never.id].map(hex);
     const account = hex(sim.selfBytes());
-    const asA = ((await roundsAsked(history, ids, { account, signingSecret: hex(A.secretKey) })) as any)
-      .rounds as Record<string, any>;
-    const asB = ((await roundsAsked(history, ids, { account, signingSecret: hex(B.secretKey) })) as any)
-      .rounds as Record<string, any>;
+    const asA = await roundsAsked(history, ids, { account, signingSecret: hex(A.secretKey) });
+    const asB = await roundsAsked(history, ids, { account, signingSecret: hex(B.secretKey) });
     /* RED WHEN: the seat that raised a proposal is not read as its raiser - its raiser then cannot withdraw it from the wallet. */
-    expect([asA[hex(byA.id)].raisedHere, asB[hex(byB.id)].raisedHere]).toEqual([true, true]);
+    expect([asA[hex(byA.id)]!.raisedHere, asB[hex(byB.id)]!.raisedHere]).toEqual([true, true]);
     /* RED WHEN: a seat that approved, or never touched, another seat's proposal is read as its raiser - the wallet then builds a withdrawal the account refuses. */
-    expect([asA[hex(byB.id)].raisedHere, asB[hex(byA.id)].raisedHere]).toEqual([false, false]);
-    const elsewhere = (
-      (await roundsAsked(history, ids, { account: 'ad'.repeat(32), signingSecret: hex(A.secretKey) })) as any
-    ).rounds as Record<string, any>;
+    expect([asA[hex(byB.id)]!.raisedHere, asB[hex(byA.id)]!.raisedHere]).toEqual([false, false]);
+    const elsewhere = await roundsAsked(history, ids, { account: 'ad'.repeat(32), signingSecret: hex(A.secretKey) });
     /* RED WHEN: the withdraw key is made over another account than the one asked about. */
-    expect(elsewhere[hex(byA.id)].raisedHere).toBe(false);
+    expect(elsewhere[hex(byA.id)]!.raisedHere).toBe(false);
     /* Never held, or asked with no seat, nothing is said of who raised it. */
-    expect('raisedHere' in asA[hex(never.id)]).toBe(false);
-    expect('raisedHere' in ((await roundsAsked(history, ids)) as any).rounds[hex(byA.id)]).toBe(false);
+    expect('raisedHere' in asA[hex(never.id)]!).toBe(false);
+    expect((await roundsAsked(history, ids))[hex(byA.id)]).not.toHaveProperty('raisedHere');
     /* The account takes the raiser's own withdrawal; once it no longer holds the proposal, nothing is said of who raised it. */
     await sim.as(A).cancel(byA.id);
     block(13, [['cancel', '24'.repeat(32)]]);
-    const closed = ((await roundsAsked(history, ids, { account, signingSecret: hex(A.secretKey) })) as any).rounds[
-      hex(byA.id)
-    ];
-    expect(closed.held).toBe('closed');
-    expect('raisedHere' in closed).toBe(false);
+    const closed = (await roundsAsked(history, ids, { account, signingSecret: hex(A.secretKey) }))[hex(byA.id)];
+    expect(closed?.held).toBe('closed');
+    expect(closed).not.toHaveProperty('raisedHere');
   });
 
   it("A VAULT'S START, ASKED WITH A SEAT, SAYS WHETHER THAT SEAT'S APPROVAL OF ITS ADOPTION IS ON THE CHAIN, OVER THIS ACCOUNT", async () => {
     const sim = await AccountSimulator.liveAccount([A, B], 2n);
     const VAULT = '5a'.repeat(32);
-    const round = adoptionRoundOf(pureCircuits as never, VAULT);
+    const round = adoptionRoundOf(pureCircuits, VAULT);
     await sim
       .as(sim.applying(A, { ...change(0n, 731), salt: Buffer.from(round.salt, 'hex') }))
       .propose(Buffer.from(round.payload, 'hex'));
@@ -311,56 +293,40 @@ describe("WHERE A PROPOSAL STANDS, READ FROM THE ACCOUNT'S HISTORY IN THE WORKER
     const state = Buffer.from(stateOf(sim)).toString('base64');
     /* The worker's own handler, over the account's own ledger reader; no first secret is asked about, so the vault's state is not read. */
     const standingAsked = async (account: string, seat?: Uint8Array) =>
-      (
-        (await answerVaultAsk(
-          async () =>
-            ({
-              accountPure: pureCircuits,
-              accountLedger: (accountModule as any).ledger,
-              runtimeState: (runtime as any).ContractState,
-              vault: { pureCircuits: {}, ledger: () => ({}) }
-            }) as never,
-          {
-            id: 1,
-            network: 'undeployed',
-            ask: 'start-standing',
-            vault: VAULT,
-            account,
-            accountState: state,
-            vaultState: state,
-            now: '1',
-            ...(seat === undefined ? {} : { seat: hex(seat) })
-          } as never
-        )) as any
-      ).standing.adoption;
-    const account = hex(sim.selfBytes());
-    /* RED WHEN: the worker drops the seat it was asked with - the raiser's start then cannot tell its raise counted. */
-    expect((await standingAsked(account, A.secretKey)).approvedHere).toBe(true);
-    /* RED WHEN: another seat's approval is read as this one's - that seat then never approves the adoption. */
-    expect((await standingAsked(account, B.secretKey)).approvedHere).toBe(false);
-    /* RED WHEN: the marker is made over another account than the one asked about. */
-    expect((await standingAsked('ad'.repeat(32), A.secretKey)).approvedHere).toBe(false);
-    expect('approvedHere' in (await standingAsked(account))).toBe(false);
-    const whole = (
-      (await answerVaultAsk(
-        async () =>
-          ({
-            accountPure: pureCircuits,
-            accountLedger: (accountModule as any).ledger,
-            runtimeState: (runtime as any).ContractState,
-            vault: { pureCircuits: {}, ledger: () => ({}) }
-          }) as never,
-        {
-          id: 2,
+      answeredTo(
+        await answerVaultAsk(async () => workerDepsWith({}), {
+          id: 1,
           network: 'undeployed',
           ask: 'start-standing',
           vault: VAULT,
           account,
           accountState: state,
           vaultState: state,
-          now: '1'
-        } as never
-      )) as any
+          now: '1',
+          ...(seat === undefined ? {} : { seat: hex(seat) })
+        }),
+        'start-standing'
+      ).standing.adoption;
+    const account = hex(sim.selfBytes());
+    /* RED WHEN: the worker drops the seat it was asked with - the raiser's start then cannot tell its raise counted. */
+    expect((await standingAsked(account, A.secretKey))?.approvedHere).toBe(true);
+    /* RED WHEN: another seat's approval is read as this one's - that seat then never approves the adoption. */
+    expect((await standingAsked(account, B.secretKey))?.approvedHere).toBe(false);
+    /* RED WHEN: the marker is made over another account than the one asked about. */
+    expect((await standingAsked('ad'.repeat(32), A.secretKey))?.approvedHere).toBe(false);
+    expect(await standingAsked(account)).not.toHaveProperty('approvedHere');
+    const whole = answeredTo(
+      await answerVaultAsk(async () => workerDepsWith({}), {
+        id: 2,
+        network: 'undeployed',
+        ask: 'start-standing',
+        vault: VAULT,
+        account,
+        accountState: state,
+        vaultState: state,
+        now: '1'
+      }),
+      'start-standing'
     ).standing;
     /* RED WHEN: the worker drops the account's count of removals, so no device can tell a secret a leaver may open. */
     expect(whole.removals).toBe(0);
@@ -371,7 +337,7 @@ describe("WHERE A PROPOSAL STANDS, READ FROM THE ACCOUNT'S HISTORY IN THE WORKER
     sim.at(1_800_000_000);
     const steps: ContractHistoryEntry[] = [];
     /* Every step of one block carries the state after the whole block; a call names whether its transaction succeeded in full. */
-    const block = (height: number, calls: ReadonlyArray<readonly [string, string, boolean?]>) => {
+    const block = (height: number, calls: readonly (readonly [string, string, boolean?])[]) => {
       const state = stateOf(sim);
       for (const [entryPoint, tx, ok] of calls) {
         steps.push({
@@ -425,16 +391,14 @@ describe("WHERE A PROPOSAL STANDS, READ FROM THE ACCOUNT'S HISTORY IN THE WORKER
       ['cancel', '2b'.repeat(32)]
     ]);
     const history: ContractHistory = { latest: async () => steps.at(-1)!.transaction, of: async () => [...steps] };
-    const answer = (await roundsAsked(
+    const r = await roundsAsked(
       history,
       [carried.id, again.id, quick.id].map((id) => hex(id))
-    )) as any;
-    expect(answer.ok).toBe(true);
-    const r = answer.rounds as Record<string, any>;
+    );
     /* RED WHEN: a failed call of the block that closed it is named among the calls that closed it - a change carried out beside a failed withdrawal would read withdrawn. */
-    expect(r[hex(carried.id)].closedBy).toEqual(['seatInvited']);
+    expect(r[hex(carried.id)]!.closedBy).toEqual(['seatInvited']);
     /* RED WHEN: a propose whose transaction failed is counted beside the one that raised it, so the one that did is not named. */
-    expect(r[hex(carried.id)].txRef).toBe('22'.repeat(32));
+    expect(r[hex(carried.id)]!.txRef).toBe('22'.repeat(32));
     /* RED WHEN: a proposal carried out reads with no approvals, or without the bar it was carried at: it closed at 2 of 2. */
     expect(r[hex(carried.id)]).toMatchObject({ held: 'closed', approvals: 2, needed: 2 });
     /* RED WHEN: an identity held again after it closed is read from its first time held - closed, with that time's block and call. */
@@ -448,16 +412,16 @@ describe("WHERE A PROPOSAL STANDS, READ FROM THE ACCOUNT'S HISTORY IN THE WORKER
     const sim = await AccountSimulator.liveAccount([A, B], 2n);
     sim.at(1_800_000_000);
     const steps: ContractHistoryEntry[] = [];
-    let pending: Array<{
+    let pending: {
       readonly tx: string;
       readonly entryPoint: string;
-      readonly calls: Array<{ call: unknown; entryPoint: string; address?: string }>;
-    }> = [];
+      readonly calls: { call: unknown; entryPoint: string; address?: string }[];
+    }[] = [];
     /* The call the simulator just ran, in a transaction of its own, with any call to another contract the test adds beside it. */
     const ran = (
       tx: string,
       entryPoint: string,
-      beside: Array<{ call: unknown; entryPoint: string; address?: string }> = []
+      beside: { call: unknown; entryPoint: string; address?: string }[] = []
     ) => {
       pending.push({ tx, entryPoint, calls: [{ call: sim.lastCall, entryPoint }, ...beside] });
     };
@@ -501,15 +465,12 @@ describe("WHERE A PROPOSAL STANDS, READ FROM THE ACCOUNT'S HISTORY IN THE WORKER
     block(13);
     const history: ContractHistory = { latest: async () => steps.at(-1)!.transaction, of: async () => [...steps] };
     formsAsked.length = 0;
-    const asked = (await answerVaultAsk(
+    const asked = await answerVaultAsk(
       async () =>
-        ({
-          accountPure: pureCircuits,
-          accountLedger: (accountModule as any).ledger,
-          runtimeState: (runtime as any).ContractState,
+        workerDepsWith({
           ledger: unprovenLedger,
           historyAt: () => history
-        }) as never,
+        }),
       {
         id: 1,
         network: 'undeployed',
@@ -517,17 +478,16 @@ describe("WHERE A PROPOSAL STANDS, READ FROM THE ACCOUNT'S HISTORY IN THE WORKER
         account: sim.address,
         indexer: INDEXER,
         chainIds: [hex(carried.id), hex(withdrawn.id)]
-      } as never
-    )) as any;
-    expect(asked.ok).toBe(true);
-    const r = asked.rounds as Record<string, any>;
+      }
+    );
+    const r = answeredTo(asked, 'rounds-on-chain').rounds;
     /* RED WHEN: a raise is named only when it is the one propose of its block, so two raised in one block name no transaction. */
-    expect([r[hex(carried.id)].txRef, r[hex(withdrawn.id)].txRef]).toEqual(['51'.repeat(32), '52'.repeat(32)]);
+    expect([r[hex(carried.id)]?.txRef, r[hex(withdrawn.id)]?.txRef]).toEqual(['51'.repeat(32), '52'.repeat(32)]);
     /* RED WHEN: a close is named by every call of its block: a change carried out beside another proposal's withdrawal reads withdrawn. */
     expect(r[hex(carried.id)]).toMatchObject({ held: 'closed', approvals: 2, needed: 2, closedBy: ['seatInvited'] });
     /* RED WHEN: a call to another contract in the withdrawal's transaction is read as the account's. */
     expect(r[hex(withdrawn.id)]).toMatchObject({ held: 'closed', closedBy: ['cancel'] });
-    const [wasCarried, wasWithdrawn] = await standingOnChainHere({ roundsOnChain: async () => r } as never, [
+    const [wasCarried, wasWithdrawn] = await standingOnChainHere({ roundsOnChain: async () => r }, [
       { id: 'carried', chainId: hex(carried.id), status: 'open' },
       { id: 'withdrawn', chainId: hex(withdrawn.id), status: 'open' }
     ]);
@@ -541,19 +501,12 @@ describe("WHERE A PROPOSAL STANDS, READ FROM THE ACCOUNT'S HISTORY IN THE WORKER
     await expect(
       answerVaultAsk(
         async () =>
-          ({
-            accountPure: pureCircuits,
-            accountLedger: (accountModule as any).ledger,
-            runtimeState: (runtime as any).ContractState,
-            ledger: {
-              Transaction: {
-                deserialize: () => {
-                  throw new Error('not a transaction');
-                }
-              }
-            },
+          workerDepsWith({
+            ledger: ledgerReading(() => {
+              throw new Error('not a transaction');
+            }),
             historyAt: () => broken
-          }) as never,
+          }),
         {
           id: 2,
           network: 'undeployed',
@@ -561,7 +514,7 @@ describe("WHERE A PROPOSAL STANDS, READ FROM THE ACCOUNT'S HISTORY IN THE WORKER
           account: 'ab'.repeat(32),
           indexer: INDEXER,
           chainIds: [hex(carried.id)]
-        } as never
+        }
       )
     ).rejects.toThrow(/could not be read/u);
     /* RED WHEN: a close no call of its block's transactions explains is answered as closed by no call - read as withdrawn, or as carried out. Asked at another indexer, so the worker reads this history afresh. */
@@ -575,13 +528,10 @@ describe("WHERE A PROPOSAL STANDS, READ FROM THE ACCOUNT'S HISTORY IN THE WORKER
     await expect(
       answerVaultAsk(
         async () =>
-          ({
-            accountPure: pureCircuits,
-            accountLedger: (accountModule as any).ledger,
-            runtimeState: (runtime as any).ContractState,
+          workerDepsWith({
             ledger: unprovenLedger,
             historyAt: () => unexplained
-          }) as never,
+          }),
         {
           id: 3,
           network: 'undeployed',
@@ -589,7 +539,7 @@ describe("WHERE A PROPOSAL STANDS, READ FROM THE ACCOUNT'S HISTORY IN THE WORKER
           account: sim.address,
           indexer: { ...INDEXER, indexerUri: 'https://another.indexer.example' },
           chainIds: [hex(carried.id)]
-        } as never
+        }
       )
     ).rejects.toThrow(/no call read from that block's transactions closed it/u);
   });
@@ -598,7 +548,7 @@ describe("WHERE A PROPOSAL STANDS, READ FROM THE ACCOUNT'S HISTORY IN THE WORKER
     const sim = await AccountSimulator.liveAccount([A, B], 2n);
     sim.at(1_800_000_000);
     const steps: ContractHistoryEntry[] = [];
-    const block = (height: number, calls: ReadonlyArray<readonly [string, string]>) => {
+    const block = (height: number, calls: readonly (readonly [string, string])[]) => {
       const state = stateOf(sim);
       for (const [entryPoint, tx] of calls)
         steps.push({
@@ -628,7 +578,7 @@ describe("WHERE A PROPOSAL STANDS, READ FROM THE ACCOUNT'S HISTORY IN THE WORKER
       ['seatInvited', '33'.repeat(32)]
     ]);
     const history: ContractHistory = { latest: async () => steps.at(-1)!.transaction, of: async () => [...steps] };
-    const r = ((await roundsAsked(history, [hex(carried.id)])) as any).rounds as Record<string, unknown>;
+    const r = await roundsAsked(history, [hex(carried.id)]);
     /* RED WHEN: a closed proposal is read with no count at all, rather than the count of the last state that held it. */
     expect(r[hex(carried.id)]).toEqual({
       held: 'closed',
@@ -649,7 +599,7 @@ describe("WHERE A PROPOSAL STANDS, READ FROM THE ACCOUNT'S HISTORY IN THE WORKER
     sim.at(NOW);
     await sim.adoptVault(VAULT, [A, B]);
     const steps: ContractHistoryEntry[] = [];
-    const block = (height: number, calls: ReadonlyArray<readonly [string, string]>) => {
+    const block = (height: number, calls: readonly (readonly [string, string])[]) => {
       const state = stateOf(sim);
       for (const [entryPoint, tx] of calls)
         steps.push({
@@ -670,8 +620,8 @@ describe("WHERE A PROPOSAL STANDS, READ FROM THE ACCOUNT'S HISTORY IN THE WORKER
     });
     const leaves = [0x41, 0x42].map((n) =>
       payoutLeafOf({
-        details: hex(new Uint8Array(32).fill(n)) as never,
-        nonce: hex(new Uint8Array(32).fill(n + 0x10)) as never
+        details: hex(new Uint8Array(32).fill(n)),
+        nonce: hex(new Uint8Array(32).fill(n + 0x10))
       })
     );
     const root = rootOfTestLeaves(leaves);
@@ -681,11 +631,11 @@ describe("WHERE A PROPOSAL STANDS, READ FROM THE ACCOUNT'S HISTORY IN THE WORKER
       .proposeRun({ root: Buffer.from(root, 'hex'), payees: 2n, from: OPENS, until: CLOSES, vault: VAULT });
     const id = sim.proposalId(pureCircuits.runPayload(Buffer.from(root, 'hex'), 2n, OPENS, CLOSES, 0n), c.salt, VAULT);
     block(11, [['propose', '41'.repeat(32)]]);
-    const asked = (await roundsAsked({ latest: async () => steps.at(-1)!.transaction, of: async () => [...steps] }, [
+    const rounds = await roundsAsked({ latest: async () => steps.at(-1)!.transaction, of: async () => [...steps] }, [
       hex(id)
-    ])) as any;
+    ]);
     /* RED WHEN: a run's window is not read off the chain, so a device cannot tell a run that has not opened yet from one that has. */
-    expect(asked.rounds[hex(id)]).toMatchObject({ held: 'open', approvals: 1, opensAt: Number(OPENS) });
+    expect(rounds[hex(id)]).toMatchObject({ held: 'open', approvals: 1, opensAt: Number(OPENS) });
     await sim.as(sim.applying(B, c)).approve(id);
     await sim.as(sim.applying(A, c)).recordPaymentFromVault({
       proposal: id,
@@ -702,7 +652,7 @@ describe("WHERE A PROPOSAL STANDS, READ FROM THE ACCOUNT'S HISTORY IN THE WORKER
       path: sumTreeOfLeaves(
         leaves,
         leaves.map(() => TEST_AMOUNT),
-        hex(TEST_TOKEN_BYTES) as never
+        hex(TEST_TOKEN_BYTES)
       ).pathFor(0)
     });
     block(12, [
@@ -710,17 +660,14 @@ describe("WHERE A PROPOSAL STANDS, READ FROM THE ACCOUNT'S HISTORY IN THE WORKER
       ['recordPaymentFromVault', '43'.repeat(32)]
     ]);
     const history: ContractHistory = { latest: async () => steps.at(-1)!.transaction, of: async () => [...steps] };
-    const paid = (await answerVaultAsk(
+    const paid = await answerVaultAsk(
       async () =>
-        ({
-          accountPure: pureCircuits,
-          accountLedger: (accountModule as any).ledger,
-          runtimeState: (runtime as any).ContractState,
+        workerDepsWith({
           historyAt: (indexer: typeof INDEXER) => {
             expect(indexer).toEqual(INDEXER);
             return history;
           }
-        }) as never,
+        }),
       {
         id: 1,
         network: 'undeployed',
@@ -728,8 +675,8 @@ describe("WHERE A PROPOSAL STANDS, READ FROM THE ACCOUNT'S HISTORY IN THE WORKER
         account: 'ad'.repeat(32),
         indexer: INDEXER,
         leaves: leaves.map((l) => l.toUpperCase())
-      } as never
-    )) as any;
+      }
+    );
     /* RED WHEN: the worker cannot say from the account's latest state whether a leaf is paid, or says an unpaid leaf is paid. */
     expect(paid).toEqual({
       id: 1,
@@ -742,16 +689,17 @@ describe("WHERE A PROPOSAL STANDS, READ FROM THE ACCOUNT'S HISTORY IN THE WORKER
   it('A RUN CHARGED TO ITS PERIOD IS CLEARED, AND AN IDENTITY THAT IS NOT THIRTY-TWO BYTES IS NOT ASKED ABOUT', () => {
     const ID = 'ab'.repeat(32);
     /* A ledger view of the test's: the run held under the mark `clearRun` writes. */
-    const view = (entry: Uint8Array | null) => ({
-      openProposals: { member: () => entry !== null, lookup: () => entry! },
-      approvalCounts: { member: () => entry !== null, lookup: () => 2n }
+    const deps = (entry: Uint8Array | null): ReadsOfRounds => ({
+      accountPure: pureCircuits,
+      accountLedger: () =>
+        anAccountLedger({
+          openProposals: { member: () => entry !== null, lookup: () => entry! },
+          approvalCounts: { member: () => entry !== null, lookup: () => 2n },
+          proposalHolds: { member: () => false },
+          runWindow: { member: () => false }
+        }),
+      runtimeState: { deserialize: () => new runtime.ContractState() }
     });
-    const deps = (entry: Uint8Array | null) =>
-      ({
-        accountPure: pureCircuits,
-        accountLedger: () => view(entry),
-        runtimeState: { deserialize: () => ({ data: null }) }
-      }) as never;
     const steps = [
       {
         kind: 'call',
@@ -775,18 +723,18 @@ describe("WHERE A PROPOSAL STANDS, READ FROM THE ACCOUNT'S HISTORY IN THE WORKER
   });
   it('A PROPOSAL HELD WHOSE HOLD CARRIES NO WITHDRAW KEY SAYS NOTHING OF WHO RAISED IT, NEVER THAT ANOTHER SEAT DID', () => {
     const ID = 'ab'.repeat(32);
-    const view = (holds: unknown) => ({
-      approvals: { member: () => false },
-      openProposals: { member: () => true, lookup: () => new Uint8Array(32).fill(7) },
-      approvalCounts: { member: () => true, lookup: () => 1n },
-      ...(holds === undefined ? {} : { proposalHolds: holds })
+    const deps = (holds?: LedgerAnswers['proposalHolds']): ReadsOfRounds => ({
+      accountPure: pureCircuits,
+      accountLedger: () =>
+        anAccountLedger({
+          approvals: { member: () => false },
+          openProposals: { member: () => true, lookup: () => new Uint8Array(32).fill(7) },
+          approvalCounts: { member: () => true, lookup: () => 1n },
+          runWindow: { member: () => false },
+          proposalHolds: holds ?? { member: () => false }
+        }),
+      runtimeState: { deserialize: () => new runtime.ContractState() }
     });
-    const deps = (holds: unknown) =>
-      ({
-        accountPure: pureCircuits,
-        accountLedger: () => view(holds),
-        runtimeState: { deserialize: () => ({ data: null }) }
-      }) as never;
     const steps = [
       {
         kind: 'call',
@@ -799,9 +747,10 @@ describe("WHERE A PROPOSAL STANDS, READ FROM THE ACCOUNT'S HISTORY IN THE WORKER
     ];
     const seat = { account: 'ad'.repeat(32), signingSecret: hex(A.secretKey) };
     /* RED WHEN: a raiser whose hold could not be read is told another signer raised the proposal, rather than that who raised it was not read. */
-    expect('raisedHere' in roundsOnChainIn(deps(undefined), steps, [ID], seat).get(ID)!).toBe(false);
+    expect(roundsOnChainIn(deps(), steps, [ID], seat).get(ID)).not.toHaveProperty('raisedHere');
     const noKey = { member: () => true, lookup: () => ({ removals: 0n, needed: 1n }) };
-    expect('raisedHere' in roundsOnChainIn(deps(noKey), steps, [ID], seat).get(ID)!).toBe(false);
+    // @ts-expect-error a hold carrying no withdraw key, which the account's own type always carries
+    expect(roundsOnChainIn(deps(noKey), steps, [ID], seat).get(ID)).not.toHaveProperty('raisedHere');
   });
 });
 
@@ -832,12 +781,13 @@ describe("A PAYROLL RUN VOUCHES FOR THE HEAD IT WAS RAISED OVER ONLY ONCE PAID O
         releaseRemovals: 0n
       }
     });
-    return {
+    return anAccountLedger({
       threshold: st.threshold,
+      runWindow: { member: () => false },
       openProposals: {
         member: (id: Uint8Array) => hex(id) in st.held,
         lookup: (id: Uint8Array) => st.held[hex(id)]!.change,
-        [Symbol.iterator]: function* () {
+        [Symbol.iterator]: function* (): Generator<[Uint8Array, Uint8Array]> {
           for (const id of ids) yield [Buffer.from(id, 'hex'), st.held[id]!.change];
         }
       },
@@ -853,15 +803,28 @@ describe("A PAYROLL RUN VOUCHES FOR THE HEAD IT WAS RAISED OVER ONLY ONCE PAID O
             ? hold(undefined, st.removals)
             : hold(st.held[hex(id)], st.held[hex(id)]!.raisedAtRemovals)
       }
+    });
+  };
+  /* Each state's bytes name its place by their first byte: the reader answers for the state read last. */
+  const readerOver = (
+    states: readonly State[],
+    accountPure: GovernedCallDeps['accountPure'] = pureCircuits
+  ): ReadsOfRounds => {
+    let read = 0;
+    return {
+      accountPure,
+      runtimeState: {
+        deserialize: (state: Uint8Array) => {
+          read = state[0] ?? 0;
+          return new runtime.ContractState();
+        }
+      },
+      accountLedger: () => viewOf(states[read]!)
     };
   };
-  const vouching = (states: readonly State[], accountPure: Partial<typeof pureCircuits> = pureCircuits) =>
+  const vouching = (states: readonly State[], accountPure: GovernedCallDeps['accountPure'] = pureCircuits) =>
     vouchingRunsIn(
-      {
-        accountPure,
-        accountLedger: (data: unknown) => viewOf(states[data as number]!),
-        runtimeState: { deserialize: (state: Uint8Array) => ({ data: state[0] }) }
-      } as never,
+      readerOver(states, accountPure),
       states.map((_, i) => ({ state: Uint8Array.of(i), block: { height: 30 + i, at: 3000 + i } }))
     );
   const cleared = (approvals: bigint, raisedAtRemovals = 0n): Held => ({
@@ -880,11 +843,7 @@ describe("A PAYROLL RUN VOUCHES FOR THE HEAD IT WAS RAISED OVER ONLY ONCE PAID O
   it('AN OPEN PROPOSAL RAISED BEFORE A SIGNER WAS REMOVED IS READ AS ONE THE ACCOUNT WILL NEVER CARRY OUT', () => {
     const standing = (states: readonly State[]) =>
       roundsOnChainIn(
-        {
-          accountPure: pureCircuits,
-          accountLedger: (data: unknown) => viewOf(states[data as number]!),
-          runtimeState: { deserialize: (state: Uint8Array) => ({ data: state[0] }) }
-        } as never,
+        readerOver(states),
         states.map((_, i) => ({
           kind: 'call',
           transaction: `3${i}`.repeat(32),
@@ -921,11 +880,7 @@ describe("A PAYROLL RUN VOUCHES FOR THE HEAD IT WAS RAISED OVER ONLY ONCE PAID O
   it('AN OPEN PROPOSAL CARRIES THE APPROVALS THE ACCOUNT RECORDED IT AS NEEDING WHEN IT WAS RAISED, AND NONE WHERE IT HOLDS NO HOLD FOR IT', () => {
     const standing = (states: readonly State[]) =>
       roundsOnChainIn(
-        {
-          accountPure: pureCircuits,
-          accountLedger: (data: unknown) => viewOf(states[data as number]!),
-          runtimeState: { deserialize: (state: Uint8Array) => ({ data: state[0] }) }
-        } as never,
+        readerOver(states),
         states.map((_, i) => ({
           kind: 'call',
           transaction: `3${i}`.repeat(32),
@@ -1047,12 +1002,12 @@ describe("THE IDENTITY A LEG'S RUN HAS, RAISED OVER THE HEAD IT SEALS, IS MADE A
       pureCircuits.proposalIdOf(
         pureCircuits.runPayload(Buffer.from(run.root, 'hex'), 3n, 1_800_000_000n, 1_800_600_000n, 2n),
         Buffer.from(run.vault, 'hex'),
-        pureCircuits.retrySaltOf(NO_LEG(), Buffer.from(vouchedFreshOf(head as never, run.r as never), 'hex'))
+        pureCircuits.retrySaltOf(NO_LEG(), Buffer.from(vouchedFreshOf(head, run.r), 'hex'))
       )
     );
 
   it('IS THE IDENTITY ITS RAISER PROPOSED, AND ANOTHER HEAD, WINDOW OR VAULT MAKES ANOTHER; A RUN OF NO VAULT VOUCHES FOR NOTHING', () => {
-    const deps = { accountPure: pureCircuits } as never;
+    const deps = { accountPure: pureCircuits };
     /* RED WHEN: the identity is made other than as every raising device makes it - its salt over no leg and the fresh half made from the head and value. */
     expect(vouchedRunIdentityOf(deps, run)).toBe(raisedAs(run.head));
     /* RED WHEN: the head is left out of what the identity is made from, so a run vouches for any head. */

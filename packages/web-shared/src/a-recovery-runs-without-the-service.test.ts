@@ -1,64 +1,51 @@
-/**
- * **A RECOVERY OF THE RECORD ANCHOR IS RAISED, APPROVED AND CARRIED OUT ON THE
- * SIGNERS' OWN DEVICES, AND NONE OF IT NEEDS THE COMPANY'S SERVICE.**
- *
- * A batch no device can check - its header kept by nobody, or false - stops
- * every device's read of the company's records. The quorum moves the anchor
- * on past it from the last header their devices checked. The seat raising it
- * hands the others a file; each device checks the file against the chain at
- * the indexer the person's own wallet names, and approves only where its own
- * read holds to the rule: the header the recovery resumes from is one
- * it checked, and the header right after is one it cannot. A call is believed
- * sent only when the chain shows it; one the service will not send, or says it
- * sent and the chain does not show, goes from the person's own wallet when the
- * person chooses it. The one to read first is "A HEADER NOBODY KEPT".
- */
-import { describe, expect, it } from 'vitest';
+/* A recovery of the record anchor is raised, approved and carried out on the signers' own devices, none of it needing the
+ * company's service; the one to read first is "A HEADER NOBODY KEPT". */
 import { seatBarOf } from 'midnight-identity/profile/records-key';
-import { newSigningKeypair, type Hex } from '../../../src/core/crypto.js';
-import { signManifestEntry, type ManifestEntryBody } from '../../../src/midnight/record-manifest.js';
+import { describe, expect, it } from 'vitest';
+
+import { pureCircuits } from '../../../contracts/managed/contract/index.js';
+import { type Hex, newSigningKeypair } from '../../../src/core/crypto.js';
+import type { BatchHolders } from '../../../src/midnight/record-manifest.js';
+import { type ManifestEntryBody, signManifestEntry } from '../../../src/midnight/record-manifest.js';
 import { nextTreeHeader, signTreeHeader, type TreeHeader } from '../../../src/midnight/record-tree.js';
+import { RECOVERY_WINDOW_RANGE, RECOVERY_WINDOW_WHEN_NONE } from '../../../src/midnight/recovery-window-record.js';
 import {
+  accountStateReader,
+  accountStateServed,
+  aGovernedCallInItsOwnWords
+} from '../../../src/testing/an-account-on-a-test-chain.js';
+import {
+  ACCOUNT_IN_A_TEST,
   anchorFunctions,
   aTreeCompany,
   headAfterStep,
   headsByTheAccount,
-  ACCOUNT_IN_A_TEST,
   tagInATest
 } from '../../../src/testing/record-tree-double.js';
-import { pureCircuits } from '../../../contracts/managed/contract/index.js';
-import {
-  buildGovernedCall,
-  identityOfAChange,
-  lastRecoveryIn,
-  type GovernanceOnTheWire,
-  type GovernedCallDeps
-} from './governed-call-builder.js';
-import type { BatchHolders } from '../../../src/midnight/record-manifest.js';
-import type { VaultBuilderClient } from './vault-worker-client.js';
-import { fullCheckHere } from './records-anchored-here.js';
-import { treeKeptInMemory, type TreeKept } from './tree-kept-here.js';
-import { RECOVERY_WINDOW_RANGE, RECOVERY_WINDOW_WHEN_NONE } from '../../../src/midnight/recovery-window-record.js';
-import { keepRecoveryWindowHere } from './recovery-window-here.js';
 import {
   PROPOSAL_FILE_FORMAT,
+  type ProposalFile,
   proposalFileRead,
   proposalFileText,
-  sentFromHere,
-  type ProposalFile
+  sentFromHere
 } from './governance-from-the-chain.js';
+import { type GovernanceOnTheWire, identityOfAChange, lastRecoveryIn } from './governed-call-builder.js';
+import { ApprovalNotOwed } from './proposal-approved-on-device.js';
+import { fullCheckHere } from './records-anchored-here.js';
 import {
   approveRecoveryHere,
   carryOutRecoveryHere,
+  type OwnStanding,
   raiseRecoveryHere,
+  type RecoveryDoors,
   recoveryFileOf,
   RecoveryNotCarriedOut,
   recoveryPartsOf,
-  recoveryRefusal,
-  type OwnStanding,
-  type RecoveryDoors
+  recoveryRefusal
 } from './records-recovered-here.js';
-import { ApprovalNotOwed } from './proposal-approved-on-device.js';
+import { keepRecoveryWindowHere } from './recovery-window-here.js';
+import { type TreeKept, treeKeptInMemory } from './tree-kept-here.js';
+import type { VaultBuilderClient } from './vault-worker-client.js';
 
 const COMPANY = 'acct_recovered';
 const ACCOUNT = ACCOUNT_IN_A_TEST;
@@ -91,20 +78,8 @@ const DAY_S = 24 * 60 * 60;
 const LATEST = new Date('2026-10-12T00:00:00Z');
 const LATEST_SECONDS = String(LATEST.getTime() / 1000);
 
-/**
- * **THE ACCOUNT ON A TEST'S CHAIN, AS THE WALLET'S INDEXER SHOWS IT**: proposals
- * opened by a raise, counted by approvals from distinct seats, and closed by
- * the recovery that carries one out. A recovery naming another head than the
- * one the chain holds lands refused, as one in its transaction's fallible
- * section does - its fee paid, nothing written, its proposal left open and the
- * refused call in the history - and so do one past its last time and one naming
- * another latest recovery than the account holds; one for other holders is
- * refused whole. `bar` is the approvals a recovery needs, as the account
- * counts them (the higher of its threshold and its policy bar). The account's
- * state, as the wallet's indexer hands it over, holds its record anchor's head
- * and the head the latest recovery carried out wrote, under the account's own
- * keys; `handed` is every state it handed over.
- */
+/* The account on a test's chain as the wallet's indexer shows it: proposals opened, approved and closed, a refused recovery
+ * landing as one in the fallible section does, `bar` the approvals a recovery needs, `handed` every state handed over. */
 const aChain = (c: ReturnType<typeof aTreeCompany>) => {
   const proposals = new Map<
     string,
@@ -169,11 +144,9 @@ const aChain = (c: ReturnType<typeof aTreeCompany>) => {
   };
   /* The account's state now, as the indexer the wallet names hands it over. */
   const state = (): string => {
-    const s = b64(
-      JSON.stringify({
-        anchor: c.landed.length === 0 ? '00'.repeat(32) : c.landed[c.landed.length - 1]!.head,
-        lastRecovery: latest.recovery
-      })
+    const s = accountStateServed(
+      c.landed.length === 0 ? '00'.repeat(32) : c.landed[c.landed.length - 1]!.head,
+      latest.recovery
     );
     handed.add(s);
     return s;
@@ -181,117 +154,66 @@ const aChain = (c: ReturnType<typeof aTreeCompany>) => {
   return { proposals, sent, takes, time, bar, latest, state, handed };
 };
 
-const hexOfBytes = (b: Uint8Array): string => Buffer.from(b).toString('hex');
-/** The account's own reader of a test chain's state: its roles, under the account's own keys for the anchor and the latest recovery. */
-const stateReader = {
-  accountPure: pureCircuits as unknown as GovernedCallDeps['accountPure'],
-  runtimeState: { deserialize: (b: Uint8Array) => ({ data: b }) },
-  accountLedger: (data: unknown) => {
-    const o = JSON.parse(Buffer.from(data as Uint8Array).toString()) as { anchor: string; lastRecovery: string | null };
-    const roles = new Map<string, string>([[hexOfBytes(pureCircuits.anchorKey()), o.anchor]]);
-    if (o.lastRecovery !== null) roles.set(hexOfBytes(pureCircuits.lastRecoveryKey()), o.lastRecovery);
-    return {
-      signerRoles: {
-        member: (k: Uint8Array) => roles.has(hexOfBytes(k)),
-        lookup: (k: Uint8Array) => Buffer.from(roles.get(hexOfBytes(k))!, 'hex')
-      }
-    };
-  }
-};
+/** The account's own reader of a test chain's state. */
+const stateReader = accountStateReader();
 
 /** A device's worker, as a test builds it: the account's own functions, and the real builder of a raise and an approval with no proof. */
-const workerFor = (chain: ReturnType<typeof aChain>): RecoveryDoors['builder'] =>
-  ({
-    proposalIdentity: async (change: GovernanceOnTheWire, salt: string) =>
-      identityOfAChange({ accountPure: pureCircuits as unknown as GovernedCallDeps['accountPure'] }, change, salt),
-    governedCall: async (input: Parameters<VaultBuilderClient['governedCall']>[0]) => {
-      let circuit = '';
-      const deps = {
-        ledger: {
-          ZswapSecretKeys: { fromSeed: () => ({ coinPublicKey: 'cpk', encryptionPublicKey: 'epk', clear: () => {} }) },
-          ZswapChainState: class {},
-          LedgerParameters: { deserialize: (b: Uint8Array) => b }
-        },
-        runtimeState: { deserialize: (b: Uint8Array) => ({ data: b }) },
-        contracts: {
-          buildCall: async (_zk: unknown, o: any) => {
-            circuit = o.circuitId;
-            return { private: { nextPrivateState: o.initialPrivateState, unprovenTx: 'UNPROVEN' } };
-          }
-        },
-        accountCompiled: 'COMPILED',
-        accountZkConfig: 'ZK',
-        accountPure: pureCircuits,
-        prove: async () => ({ serialize: () => new TextEncoder().encode('proved') }),
-        random: (n: number) => new Uint8Array(n).fill(7),
-        /* The device's clock a raise's deadline is judged by: this test's chain time, which its devices keep. */
-        now: () => chain.time.now * 1000
-      } as unknown as GovernedCallDeps;
-      await buildGovernedCall(deps, {
-        ...input,
-        chain: { accountState: new Uint8Array(0), parameters: new Uint8Array(0) }
-      });
-      return {
-        tx: b64(
-          JSON.stringify({
-            circuit,
-            proposal: String(input.order.proposal).toLowerCase(),
-            by: input.material.signingSecret
-          })
-        )
-      };
-    },
-    /* Asked with a seat, each also says whether the test's chain holds that seat's approval: its raise or its approve. */
-    roundsOnChain: async ({ chainIds, seat }: { chainIds: readonly string[]; seat?: string }) =>
-      Object.fromEntries(
-        chainIds.map((id) => {
-          const p = chain.proposals.get(id.toLowerCase());
-          const mine = seat === undefined ? {} : { approvedHere: p?.by.has(seat) ?? false };
-          return [
-            id.toLowerCase(),
-            p === undefined
-              ? { held: 'never' as const, approvals: 0, ...mine }
-              : {
-                  held: p.held,
-                  approvals: p.approvals,
-                  ...(p.failed.length === 0 ? {} : { failedCalls: [...p.failed] }),
-                  ...mine
-                }
-          ];
+const workerFor = (chain: ReturnType<typeof aChain>): RecoveryDoors['builder'] => ({
+  proposalIdentity: async (change: GovernanceOnTheWire, salt: string) =>
+    identityOfAChange({ accountPure: pureCircuits }, change, salt),
+  /* The device's clock a raise's deadline is judged by: this test's chain time, which its devices keep. */
+  governedCall: aGovernedCallInItsOwnWords(() => chain.time.now * 1000),
+  /* Asked with a seat, each also says whether the test's chain holds that seat's approval: its raise or its approve. */
+  roundsOnChain: async ({ chainIds, seat }: { chainIds: readonly string[]; seat?: string }) =>
+    Object.fromEntries(
+      chainIds.map((id) => {
+        const p = chain.proposals.get(id.toLowerCase());
+        const mine = seat === undefined ? {} : { approvedHere: p?.by.has(seat) ?? false };
+        return [
+          id.toLowerCase(),
+          p === undefined
+            ? { held: 'never' as const, approvals: 0, ...mine }
+            : {
+                held: p.held,
+                approvals: p.approvals,
+                ...(p.failed.length === 0 ? {} : { failedCalls: [...p.failed] }),
+                ...mine
+              }
+        ];
+      })
+    ),
+  /* The account's state, only at the indexer the person's own wallet names. */
+  accountCallChain: async (q: { account: string; indexer: typeof INDEXER }) =>
+    q.account === ACCOUNT &&
+    q.indexer.indexerUri === INDEXER.indexerUri &&
+    q.indexer.indexerWsUri === INDEXER.indexerWsUri
+      ? { blockHash: 'b1'.repeat(32), accountState: chain.state(), parameters: '' }
+      : null,
+  /* The account's own reader and key over the state given. */
+  lastRecovery: async ({ accountState }: { accountState: string }) =>
+    lastRecoveryIn(stateReader, Buffer.from(accountState, 'base64')),
+  /* The account's own check of the approvals, as building the call runs it: the real one is held by the keyed test on the chain. */
+  recoverAnchor: async (input: Parameters<VaultBuilderClient['recoverAnchor']>[0]) => {
+    if ((chain.proposals.get(String(input.proposal).toLowerCase())?.approvals ?? 0) < chain.bar.needed) {
+      throw new Error(
+        "the recovery of the company's records was not carried out: not enough approvals yet. Nothing was built or sent."
+      );
+    }
+    return {
+      tx: b64(
+        JSON.stringify({
+          circuit: 'recoverAnchor',
+          ...input,
+          material: undefined,
+          tag: tagInATest(input.material.signingSecret as Hex, ACCOUNT, input.material.blinding as Hex)
         })
       ),
-    /* The account's state, only at the indexer the person's own wallet names. */
-    accountCallChain: async (q: { account: string; indexer: typeof INDEXER }) =>
-      q.account === ACCOUNT &&
-      q.indexer.indexerUri === INDEXER.indexerUri &&
-      q.indexer.indexerWsUri === INDEXER.indexerWsUri
-        ? { blockHash: 'b1'.repeat(32), accountState: chain.state(), parameters: '' }
-        : null,
-    /* The account's own reader and key over the state given. */
-    lastRecovery: async ({ accountState }: { accountState: string }) =>
-      lastRecoveryIn(stateReader, Buffer.from(accountState, 'base64')),
-    /* The account's own check of the approvals, as building the call runs it: the real one is held by the keyed test on the chain. */
-    recoverAnchor: async (input: Parameters<VaultBuilderClient['recoverAnchor']>[0]) => {
-      if ((chain.proposals.get(String(input.proposal).toLowerCase())?.approvals ?? 0) < chain.bar.needed) {
-        throw new Error(
-          "the recovery of the company's records was not carried out: not enough approvals yet. Nothing was built or sent."
-        );
-      }
-      return {
-        tx: b64(
-          JSON.stringify({
-            circuit: 'recoverAnchor',
-            ...input,
-            material: undefined,
-            tag: tagInATest(input.material.signingSecret as Hex, ACCOUNT, input.material.blinding as Hex)
-          })
-        ),
-        placement: 'fallible' as const
-      };
-    },
-    anchorTag: anchorFunctions.anchorTag,
-    anchorHeads: anchorFunctions.anchorHeads
-  }) as unknown as RecoveryDoors['builder'];
+      placement: 'fallible' as const
+    };
+  },
+  anchorTag: anchorFunctions.anchorTag,
+  anchorHeads: anchorFunctions.anchorHeads
+});
 
 /** A company of three seats, any two of which hold its account; its first batch anchored by A, honestly. */
 const aCompany = async () => {
@@ -336,7 +258,7 @@ const aDevice = (
         }
       }
     },
-    watch: { everyMs: 1000, withinMs: 3000, sleep: async () => {} },
+    watch: { everyMs: 1000, withinMs: 3000, sleep: async () => undefined },
     read: async () => {
       if (over.serviceGone === true) throw new Error('the service did not answer');
       return fullCheckHere({
@@ -606,11 +528,9 @@ describe("A RECOVERY ON THE SIGNERS' OWN DEVICES", () => {
         },
         B.secret
       )!.header;
+      const { resumesFrom: _from, salt: _salt, ...anchored } = made;
       /* A recovery nobody approved, landed as if it were the anchor: what a seat outside the rules sends. */
-      return signTreeHeader(
-        { ...made, kind: 'anchor', resumesFrom: undefined, salt: undefined, previous: c.checkedAt(0).head } as never,
-        B.secret
-      );
+      return signTreeHeader({ ...anchored, kind: 'anchor', previous: c.checkedAt(0).head }, B.secret);
     })();
     await c.land(given);
     const a = aDevice(c, chain, A);
@@ -872,10 +792,15 @@ describe("A RECOVERY ON THE SIGNERS' OWN DEVICES", () => {
     await readTo(b);
     const { file } = await raiseRecoveryHere(a.doors, { latest: LATEST });
     const before = [...chain.sent];
-    const refused = async (f: unknown, words: RegExp) => {
-      await expect(approveRecoveryHere(b.doors, f as ProposalFile)).rejects.toThrow(words);
+    const refused = async (f: ProposalFile, words: RegExp) => {
+      await expect(approveRecoveryHere(b.doors, f)).rejects.toThrow(words);
       expect(chain.sent).toEqual(before);
     };
+    const { change } = file;
+    if (change.kind !== 'recover-anchor') throw new Error('the file raised is not a recovery');
+    const resumesFrom = file.resumesFrom!.head;
+    const noLastTime = { kind: 'recover-anchor' as const, resumesFrom, lastRecovery: '00'.repeat(32) };
+    const noLatestRecovery = { kind: 'recover-anchor' as const, resumesFrom, latest: LATEST_SECONDS };
     /* RED WHEN: a file is acted on for a company other than the one open here. */
     await refused({ ...file, company: 'acct_other' }, /another company/u);
     /* RED WHEN: a file whose salt was changed is approved: its identity is made again here from the change and the salt. */
@@ -887,29 +812,32 @@ describe("A RECOVERY ON THE SIGNERS' OWN DEVICES", () => {
     );
     /* RED WHEN: a file whose last time was moved later is approved: the identity made again from the change refuses it. */
     await refused(
-      { ...file, change: { ...file.change, latest: String(Number(LATEST_SECONDS) + 1) } },
+      { ...file, change: { ...change, latest: String(Number(LATEST_SECONDS) + 1) } },
       /make another proposal/u
     );
     /* RED WHEN: a recovery file that names no last time is read at all. */
     await refused(
-      {
-        ...file,
-        change: { kind: 'recover-anchor', resumesFrom: file.resumesFrom!.head, lastRecovery: '00'.repeat(32) }
-      },
+      // @ts-expect-error a recovery naming no last time, as a file from another device may
+      { ...file, change: noLastTime },
       /until when the recovery may be carried out/u
     );
     /* RED WHEN: a recovery file that names no latest recovery carried out, or one that is not thirty-two bytes, is read at all. */
     await refused(
-      { ...file, change: { kind: 'recover-anchor', resumesFrom: file.resumesFrom!.head, latest: LATEST_SECONDS } },
+      // @ts-expect-error a recovery naming no latest recovery, as a file from another device may
+      { ...file, change: noLatestRecovery },
       /which recovery of the company's records was the latest carried out when it was raised/u
     );
     await refused(
-      { ...file, change: { ...file.change, lastRecovery: '00'.repeat(31) } },
+      { ...file, change: { ...change, lastRecovery: '00'.repeat(31) } },
       /which recovery of the company's records was the latest carried out/u
     );
     /* RED WHEN: a file naming another latest recovery than the one its approvals bind is approved: the identity made again from the change refuses it. */
-    await refused({ ...file, change: { ...file.change, lastRecovery: '11'.repeat(32) } }, /make another proposal/u);
-    await refused({ ...file, format: 'something-else' }, /not a proposal/u);
+    await refused({ ...file, change: { ...change, lastRecovery: '11'.repeat(32) } }, /make another proposal/u);
+    await refused(
+      // @ts-expect-error a file of another format, as one from elsewhere may be
+      { ...file, format: 'something-else' },
+      /not a proposal/u
+    );
     /* RED WHEN: a proposal the chain does not hold open is approved: one closed already, or never raised. */
     chain.proposals.get(file.chainId)!.held = 'closed';
     await refused(file, /no longer holds this proposal open/u);
@@ -991,7 +919,7 @@ describe("A RECOVERY ON THE SIGNERS' OWN DEVICES", () => {
       (e: unknown) => e
     );
     expect(said).toBeInstanceOf(RecoveryNotCarriedOut);
-    expect((said as Error).message).toMatch(
+    expect(said instanceof Error ? said.message : String(said)).toMatch(
       /another anchor of the company's records got there first, so this carrying out wrote nothing and its fee was paid\. The recovery is still open: carry it out again before 2026-10-12T00:00:00\.000Z/u
     );
     expect(chain.sent.at(-1)).toBe('recoverAnchor');
@@ -1425,7 +1353,9 @@ describe("A RECOVERY ON THE SIGNERS' OWN DEVICES", () => {
     /* RED WHEN: the device waits on a service that never answers - the service could stop the call by saying nothing. */
     const silent = () => {
       went.push('service handed it');
-      return new Promise<never>(() => {});
+      return new Promise<never>(() => {
+        /* Never settles: the service says nothing. */
+      });
     };
     expect(
       (await sentFromHere({ send: { service: silent, ownWallet: wallet(true) }, watch }, 'tx', shows)).sentBy

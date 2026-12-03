@@ -1,0 +1,141 @@
+/**
+ * Companies as their founding signer's device leaves them, each with a run drawn and its seat in the directory, and the
+ * raise that device sends for it: the run as raised and its proposal, signed by the seat, written down by nothing yet.
+ */
+import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
+
+import { AccountService } from '../core/account.js';
+import { assets as productAssets, SEED_ASSETS } from '../core/assets.js';
+import { type Hex, newWrappingKeypair } from '../core/crypto.js';
+import type { SignedProposalFiling } from '../core/proposal-filing.js';
+import { type SignedRunFiling, signRunFiling } from '../core/run-filing.js';
+import { walletKeyOf } from '../core/stored-keys.js';
+import type { RosterEmployee, SealedRun } from '../core/types.js';
+import type { PostgresStore } from '../db/postgres-store.js';
+import { MidnightCommitments } from '../midnight/commitments.js';
+import type { NetworkName } from '../midnight/network.js';
+import { aLegWrittenDownHere } from '../testing/a-leg-written-down-here.js';
+import { directorySeats } from '../testing/directory-seats.js';
+import { payeeFor } from '../testing/payees.js';
+import { aRunDrawnHere, type CompanyHere, payeeHere, payingStateOf } from '../testing/payslips-of-a-run-drawn-here.js';
+import { addressOfSlot } from '../testing/wallet-session.js';
+
+/** Whichever asset this build can pay privately; the tests name none. */
+const PRIVATE = SEED_ASSETS.find((a) => a.ledger.shielded !== null)!;
+
+/** A company its founding signer made, with one run drawn on their device and kept. */
+export interface ACompanyRaising {
+  readonly account: string;
+  readonly runId: string;
+  readonly signer: string;
+  readonly signingSecret: Hex;
+  readonly here: CompanyHere;
+  readonly people: readonly RosterEmployee[];
+  readonly address: string | null;
+}
+
+/** What a device sends to raise a run: its proposal and the run as raised, both signed by the raising seat. */
+export interface ARaise {
+  readonly proposal: SignedProposalFiling;
+  readonly salt: Hex;
+  readonly run: SignedRunFiling;
+}
+
+/** The person every company here is founded by, signed in from wallet slot `slot`. */
+export const aFounder = async (
+  store: PostgresStore,
+  user: string,
+  slot: number,
+  network: NetworkName
+): Promise<void> => {
+  await store.putUser(
+    {
+      id: user,
+      email: `${user}@example.com`,
+      name: user,
+      keyBundle: null,
+      keyBundleVersion: 0,
+      walletKey: walletKeyOf(addressOfSlot(slot, network)),
+      createdAt: '2026-09-23T00:00:00.000Z'
+    },
+    0
+  );
+};
+
+/** Founds companies on `store` over `ledger`, each with its founder's seat claimed in the directory the chain answers. */
+export const companiesThatRaiseRuns = (
+  store: PostgresStore,
+  ledger: ConstructorParameters<typeof AccountService>[1],
+  network: NetworkName
+) => {
+  const seats = directorySeats();
+  const accounts = new AccountService(store, ledger, MidnightCommitments);
+  let made = 0;
+  const aCompany = async (name: string, user: string): Promise<ACompanyRaising> => {
+    made += 1;
+    const created = await accounts.create(
+      name,
+      [{ name: 'Ada', role: 'admin', userId: user }],
+      1,
+      undefined,
+      drawCompanyLabel()
+    );
+    const account = created.account.id;
+    const rec = (await store.getAccount(account))!;
+    const seat = created.secrets[0]!;
+    await seats.claimOn(store, account, user, seat.signingSecret, 0x60 + made);
+    const viewingKey = created.viewingKey as Hex;
+    const sealedState = (await ledger.fetch(account, 0))!.sealedState;
+    const here: CompanyHere = {
+      accountId: account,
+      viewingKey,
+      label: rec.companyLabel!,
+      registry: productAssets,
+      ...payingStateOf(sealedState, viewingKey)
+    };
+    const people = [0, 1].map((i) =>
+      payeeHere(here, {
+        name: `${name} payee ${i}`,
+        email: `p${i}@${name.toLowerCase()}.example`,
+        asset: PRIVATE.code,
+        baseAmount: BigInt(100 + i) * 1_000_000n,
+        address: payeeFor((made * 16 + i + 1).toString(16).padStart(2, '0').repeat(32), network),
+        payslipKey: newWrappingKeypair().publicKey,
+        keyFrom: null
+      })
+    );
+    const address = rec.contractAddress ?? null;
+    const runId = await aRunDrawnHere(store, here, '2026-08', people, address);
+    return { account, runId, signer: seat.signerId, signingSecret: seat.signingSecret as Hex, here, people, address };
+  };
+  return { aCompany, directoryChain: seats.directoryChain };
+};
+
+/**
+ * The raise `c`'s device makes of its kept run for `vault`, open over `window`: made as the device's raise writes it, and
+ * kept nowhere, so the route is what writes it down.
+ */
+export const theRaiseOf = async (
+  store: Pick<PostgresStore, 'getRun'>,
+  c: ACompanyRaising,
+  vault: Hex,
+  window: { readonly opensAt: bigint; readonly closesAt: bigint }
+): Promise<ARaise> => {
+  const raised = new Map<string, SealedRun>();
+  const made = await aLegWrittenDownHere(
+    {
+      getRun: async (id) => raised.get(id) ?? (await store.getRun(id)),
+      putRun: async (r) => raised.set(r.id, r).size,
+      putProposal: async () => 1
+    },
+    c.here,
+    c.runId,
+    c.people,
+    { ...window, vault, account: c.address, seat: c.signer, signingSecret: c.signingSecret }
+  );
+  return {
+    proposal: made.filing,
+    salt: made.salt,
+    run: signRunFiling(c.account, raised.get(c.runId)!, c.signingSecret)
+  };
+};

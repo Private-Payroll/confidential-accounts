@@ -1,0 +1,257 @@
+import type express from 'express';
+import { z } from 'zod';
+
+import type { Hex } from '../core/crypto.js';
+import { chainHoldsIt, standingOf } from '../core/proposal-standing.js';
+import type { SealedProposal } from '../core/types.js';
+import { messageOf } from '../core/what-was-thrown.js';
+import { FILER, HEX64, type ProposalRelayDeps, type RelaySteps } from './proposal-relay-steps.js';
+
+/** A secret run's public parts, as the call that set its secret disclosed them; `previous` only for one that replaced a secret. */
+const SECRET_RUN_PARTS = z
+  .object({
+    root: z.string().regex(HEX64),
+    opensAt: z.string().regex(/^[0-9]{1,20}$/u),
+    closesAt: z.string().regex(/^[0-9]{1,20}$/u),
+    salt: z.string().regex(HEX64),
+    nonce: z.string().regex(HEX64),
+    copiesRoot: z.string().regex(HEX64),
+    count: z.string().regex(/^[0-9]{1,20}$/u),
+    previous: z.string().regex(HEX64).optional()
+  })
+  .strict();
+
+/** Mounts the routes that write a proposal down as carried out or withdrawn, from this service's own read of the chain, and send nothing. */
+export function closedRoutes(router: express.Router, deps: ProposalRelayDeps, steps: RelaySteps): void {
+  const { json, now, requireProposal, actingSeat, onTheNewest, parsed, readTheChain, written } = steps;
+
+  /** A refusal answered with nothing sent. */
+  const refusing = (res: express.Response) => (status: number, error: string) => {
+    res.status(status).json({ nothingWasSent: true, error });
+  };
+  /** The proposal the path names, once the filer is a seat that may act for its company; null once refused. */
+  const proposalTheSeatMayActOn = async (
+    req: express.Request,
+    res: express.Response,
+    filer: string
+  ): Promise<SealedProposal | null> => {
+    const p = await requireProposal(String(req.params.id));
+    const refuse = refusing(res);
+    try {
+      await actingSeat(p.accountId, (req as { userId?: unknown }).userId, filer);
+    } catch (e) {
+      refuse(403, messageOf(e));
+      return null;
+    }
+    return p;
+  };
+
+  /** What will tell whether the chain shows the vault's adoption or secret run done; undefined once refused. */
+  const shownOnTheChain = (
+    p: SealedProposal,
+    b: { run?: z.infer<typeof SECRET_RUN_PARTS>; again?: string },
+    vault: Hex,
+    refuse: (status: number, error: string) => void
+  ): (() => Promise<string | null>) | undefined => {
+    let shown: () => Promise<string | null>;
+    if (b.run === undefined) {
+      if (deps.adoptionOf === undefined || deps.vaultsAdopted === undefined) {
+        refuse(
+          409,
+          'this service cannot check which vaults the company adopted, so it does not mark the adoption done. The vault is not affected. ' +
+            'Tell whoever runs this service'
+        );
+        return;
+      }
+      const round = deps.adoptionOf(vault, b.again?.toLowerCase() as Hex | undefined);
+      if (
+        round.proposal.toLowerCase() !== p.chainId.toLowerCase() ||
+        round.payload.toLowerCase() !== p.digest.toLowerCase()
+      ) {
+        refuse(
+          409,
+          'this proposal is not the adoption of that vault, so it is not marked done here. The vault is not affected'
+        );
+        return;
+      }
+      const vaultsAdopted = deps.vaultsAdopted;
+      shown = async () => {
+        const adopted = await vaultsAdopted(p.accountId).catch(() => null);
+        if (adopted === null) return null;
+        return adopted.some((v) => v.toLowerCase() === vault)
+          ? 'shown'
+          : "the service's read of the chain does not show this vault adopted yet, so it does not mark the adoption done. The vault is not affected. " +
+              'Press again in a minute';
+      };
+    } else {
+      if (deps.firstSecretRunOf === undefined || deps.vaultSecretOf === undefined) {
+        refuse(
+          409,
+          'this service cannot check which secret a vault holds, so it does not mark the secret run done. The vault is not affected. ' +
+            'Tell whoever runs this service'
+        );
+        return;
+      }
+      const made = deps.firstSecretRunOf(vault, b.run);
+      if (
+        made.proposal.toLowerCase() !== p.chainId.toLowerCase() ||
+        made.payload.toLowerCase() !== p.digest.toLowerCase()
+      ) {
+        refuse(
+          409,
+          'this proposal is not the secret run of that vault with those parts, so it is not marked done here. The vault is not affected'
+        );
+        return;
+      }
+      const vaultSecretOf = deps.vaultSecretOf;
+      const root = b.run.root.toLowerCase();
+      shown = async () => {
+        const read = await vaultSecretOf(vault).catch(() => null);
+        if (read === null) return null;
+        const held = read.commitment;
+        if (!/[1-9a-f]/u.test(held.toLowerCase())) {
+          return (
+            "the service's read of the chain does not show this vault's secret set yet, so it does not mark the secret run done. " +
+            'The vault is not affected. Press again in a minute'
+          );
+        }
+        if (made.rootUnder(held.toLowerCase()).toLowerCase() !== root) {
+          return 'the secret this vault holds on the chain is not the one this run sets, so the run is not marked done. The vault is not affected';
+        }
+        return read.started
+          ? 'shown'
+          : "the service's read of the chain shows this vault's secret set and not every signer's sealed copy of it written, so the " +
+              'secret run is not marked done until it is. The vault is not affected. Approving it again from the wallet writes the copies';
+      };
+    }
+    return shown;
+  };
+
+  /*
+   * A vault's adoption or secret run the chain carried out, written down as carried out: only for a seat that may act, once
+   * this server's own read no longer holds it open, and only when the chain shows it done; absence alone writes nothing.
+   */
+  router.post('/api/proposals/:id/carried', deps.signedIn, json, deps.ownsProposal, async (req, res) => {
+    const b = parsed(
+      res,
+      z
+        .object({
+          vault: z.string().regex(HEX64),
+          filer: FILER,
+          run: SECRET_RUN_PARTS.optional(),
+          again: z.string().regex(HEX64).optional()
+        })
+        .strict(),
+      req.body,
+      "a vault's adoption or secret run carried out on the chain"
+    );
+    if (b === null) return;
+    const p = await proposalTheSeatMayActOn(req, res, b.filer);
+    if (p === null) return;
+    const refuse = refusing(res);
+    if (p.status === 'executed') {
+      res.json(standingOf(p));
+      return;
+    }
+    const vault = b.vault.toLowerCase() as Hex;
+    const what = b.run === undefined ? 'adoption' : 'secret run';
+    const shown = shownOnTheChain(p, b, vault, refuse);
+    if (shown === undefined) return;
+    if ((p.status !== 'open' && p.status !== 'approved') || !p.raisedAt) {
+      refuse(
+        409,
+        p.raisedAt
+          ? `this ${what} is ${p.status} in the company's proposals, so it is not marked done. The vault is not affected`
+          : `the service has no record of this ${what} being raised, so it does not mark it done. The vault is not affected. Tell whoever runs this service`
+      );
+      return;
+    }
+    const [status, seen] = await Promise.all([readTheChain(p.accountId), shown()]);
+    if (status === null || seen === null) {
+      refuse(
+        503,
+        `the service could not read the chain, so it does not mark the ${what} done yet. The vault is not affected. Press again in a minute`
+      );
+      return;
+    }
+    if (chainHoldsIt({ chainId: p.chainId }, status) !== 'absent') {
+      refuse(
+        409,
+        `the service's read of the chain still shows this ${what} open, so it does not mark it done yet. The vault is not affected. Press again in a minute`
+      );
+      return;
+    }
+    if (seen !== 'shown') {
+      refuse(409, seen);
+      return;
+    }
+    /* Written on the version read before the chain was; one written since is read again, and carried only while still open. */
+    const carried = await onTheNewest(
+      p.id,
+      (q) =>
+        (q.status === 'open' || q.status === 'approved') && q.raisedAt
+          ? { ...q, status: 'executed', executedAt: now() }
+          : q,
+      p
+    );
+    res.json(standingOf(carried));
+  });
+
+  /*
+   * A proposal a wallet carried out or withdrew straight on the chain, closed here on this service's own read of the account's
+   * history, never the device's word; while the chain still holds it, the record is answered as it stands.
+   */
+  router.post('/api/proposals/:id/closed', deps.signedIn, json, deps.ownsProposal, async (req, res) => {
+    const b = parsed(
+      res,
+      z.object({ filer: FILER, how: z.enum(['carried', 'withdrawn']).optional() }).strict(),
+      req.body,
+      'a proposal closed on the chain'
+    );
+    if (b === null) return;
+    const p = await proposalTheSeatMayActOn(req, res, b.filer);
+    if (p === null) return;
+    const refuse = refusing(res);
+    if (p.status === 'executed' || p.status === 'cancelled') {
+      res.json(standingOf(p));
+      return;
+    }
+    if (p.status !== 'open' && p.status !== 'approved') {
+      refuse(409, `this proposal is ${p.status}, so it is not closed here. Nothing was closed.`);
+      return;
+    }
+    if (deps.closedOnChain === undefined) {
+      refuse(
+        409,
+        'this service cannot read how the chain closed a proposal, so it does not close it. Nothing was closed. ' +
+          'Tell whoever runs this service'
+      );
+      return;
+    }
+    const read = await deps.closedOnChain(p.accountId, p.chainId);
+    if (read === 'open') {
+      res.json(standingOf(await written(p.id, await readTheChain(p.accountId))));
+      return;
+    }
+    if (read === 'unknown') {
+      res.json(standingOf(p));
+      return;
+    }
+    if (read === 'never') {
+      refuse(409, 'the chain never held this proposal, so it is not closed here. Nothing was closed.');
+      return;
+    }
+    if (b.how !== undefined && b.how !== read) {
+      refuse(
+        409,
+        `the chain shows this proposal ${read === 'carried' ? 'carried out' : 'withdrawn'}, not as this request says, ` +
+          'so it is not closed here. Nothing was closed. Read where it stands again'
+      );
+      return;
+    }
+    const closed = await onTheNewest(p.id, (latest) =>
+      read === 'carried' ? { ...latest, status: 'executed', executedAt: now() } : { ...latest, status: 'cancelled' }
+    );
+    res.json(standingOf(closed));
+  });
+}

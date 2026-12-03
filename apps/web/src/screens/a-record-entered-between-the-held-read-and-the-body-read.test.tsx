@@ -1,29 +1,27 @@
 // @vitest-environment jsdom
-/*
- * A seat enters a newer version of a record between the page's held read and its read of the record's body, on the page's own
- * view and its own judge. The body is newer than the held answer, so the page judges it again once over a fresh held read and
- * draws the vault's name from the new version; a version the company's records still do not name is refused after that one
- * fresh read. Each case names vaults of its own, so each runs alone and in any order. A second refusal in a row is held at the
- * store, by packages/web-shared/src/a-body-newer-than-the-held-answer-is-judged-again.test.ts (the view lets go of its held
- * answer only once: letGo [true, false]), and the page's stores judge through the same judgedOnce.
- */
-import { aCompanyOf, beforeTheCall, openScreen } from './company-harness.test-support.js';
-import { describe, expect, it } from 'vitest';
+/* A seat enters a newer version of a record between the page's held read and its body read: the page judges it once more over a fresh held read, and refuses a version the company's records still do not name. */
+/* First, so the page's byte types are in place before any other module loads. */
+import './company-harness.test-support.js';
+
+import type { RecordsEntered } from 'vaults-web-shared/record-entered-here.js';
 import { fileVaultInfoHere } from 'vaults-web-shared/vault-info-filed-here.js';
 import { vaultInfoRecordsFor } from 'vaults-web-shared/vault-info-here.js';
 import { judgeIn } from 'vaults-web-shared/vault-page-doors.js';
-import { storeReachOver } from '../../../../src/testing/writes-over-a-send.js';
+import { describe, expect, it } from 'vitest';
+
 import type { Hex } from '../../../../src/core/crypto.js';
 import {
   ADA,
   CO,
-  KEY,
   directoryOf,
+  KEY,
   sendAs
 } from '../../../../src/server/a-company-whose-signers-change-on-the-chain.test-support.js';
-import { readsOf } from './screen-counts.test-support.js';
 /* The service's test supports type a request by the signed-in person; this file's typecheck does not reach them otherwise. */
 import type {} from '../../../../src/server/signed-in-request.js';
+import { storeReachOver } from '../../../../src/testing/writes-over-a-send.js';
+import { aCompanyOf, beforeTheCall, openScreen } from './company-harness.test-support.js';
+import { readsOf } from './screen-counts.test-support.js';
 
 const company = aCompanyOf({ people: 2, vendors: 1, vaults: 3, proposals: 1 });
 const FOUNDER = company.seats()[0]!.person;
@@ -35,11 +33,11 @@ const filed = new Map<number, number>();
 const named = (name: string, enters: boolean, which: number) => async (): Promise<void> => {
   const over = filed.get(which) ?? 1;
   filed.set(which, over + 1);
-  const entered = enters ? ADA.entered : ({ enter: async () => {} } as unknown as typeof ADA.entered);
+  const entered: RecordsEntered = enters ? ADA.entered : { enter: async () => undefined };
   await fileVaultInfoHere(
     {
       accountId: CO,
-      companyKeys: KEY as never,
+      companyKeys: KEY,
       signingSecret: ADA.signingSecret as Hex,
       directory: directoryOf(ADA),
       entered,
@@ -47,7 +45,7 @@ const named = (name: string, enters: boolean, which: number) => async (): Promis
         CO,
         ADA.signingSecret as Hex,
         async (asked) => judgeIn(await directoryOf(ADA)(asked)),
-        storeReachOver((path, init) => sendAs(ADA.person)(path, init as never), CO)
+        storeReachOver((path, init) => sendAs(ADA.person)(path, init), CO)
       )
     },
     { vault: company.vaults()[which]!, name, description: '', over }

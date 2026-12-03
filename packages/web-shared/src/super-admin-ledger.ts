@@ -1,9 +1,7 @@
-/**
- * **THE LEDGER'S PART IN A CHANGE OF THE SUPER ADMINS**: the bytes each contract's update is signed over, and the two
- * signature checks a change is judged by. Made here where the ledger loads (the vault worker, or a test); the page asks
- * the vault worker for each (`vault-worker-client.ts`), so no part of the ledger loads on the page.
- */
+/** The ledger's part in a change of the super admins: the bytes each update is signed over and the signature checks.
+ * Made where the ledger loads (the vault worker or a test); the page asks the worker, so the ledger never loads there. */
 import { joinedBy } from 'midnight-identity/profile/committee-sign';
+
 import { committeeReplacement, type ReplacementPrimitives } from '../../../src/midnight/vault-committee.js';
 
 type Key = { readonly tag: string; readonly value: string };
@@ -25,7 +23,7 @@ export interface SuperAdminLedger {
 }
 
 /** What the ledger is asked for: its classes that make an update, and its signature check. */
-export type LedgerHere = ReplacementPrimitives & {
+type LedgerHere = ReplacementPrimitives & {
   verifySignature(key: Key, data: Uint8Array, signature: Key): boolean;
 };
 

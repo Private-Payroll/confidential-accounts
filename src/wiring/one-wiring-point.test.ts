@@ -1,56 +1,19 @@
 /**
- * **NOTHING ON THE PRODUCT PATH REACHES A SIMULATED IMPLEMENTATION DIRECTLY.**
- *
- * A sweeping change is verified by looking for what should be GONE, not by
- * re-running what changed. Four selection sites were collapsed into
- * `selection.ts`, so the check is a search for a fifth — and a search anybody has to remember to run is
- * a check that stops being run.
- *
- * ── WHY THIS ONE READS THE SOURCE, WHERE ITS NEIGHBOURS BUILD ────────────
- *
- * The checks that built the earlier application's page both
- * argued, at length and correctly, that reading the source is a WEAKER claim than
- * asking the bundler — a grep says the text is not in one tree, not that the
- * browser never downloads it. **That argument does not transfer here, and the
- * reason is worth stating rather than assuming.** Their claim is about what ends
- * up in a file a browser downloads. This claim is about WHERE A DECISION IS
- * TAKEN, and a bundle cannot answer it: `SimulatedCommitments` is in the built
- * page either way, because the selector puts it there. What must not exist is a
- * second place that reaches for it. That is a fact about the source, so the
- * source is the right thing to read.
- *
- * ── WHAT IT STRIPS BEFORE IT LOOKS, AND WHY THAT IS NOT CHEATING ─────────
- *
- * Comments and string literals are removed first. These names are DISCUSSED all
- * over this repository — `src/core/payroll.ts` explains that the reason nothing
- * has lost money today is that the server still runs `SimulatedLedger`, and
- * `src/midnight/ledger.ts` throws an error whose text names it. A check that
- * counted prose would fail on the next honest comment, and a check that fails
- * for a reason nobody believes is a check that gets deleted. What is left after
- * stripping is code, and code is what the invariant is about.
- *
- * ── AND IT ASSERTS A PRESENCE, WHICH IS WHAT MAKES THE ABSENCE MEAN ANYTHING ──
- *
- * "No file reaches a simulated implementation" is also true of a walk that found
- * no files, a pattern that matches nothing, and a stripper that ate the whole
- * file. So the selector itself is asserted to still reach all three, and the
- * walk is asserted to have read a plausible number of files.
+ * Checks no module on the product path names a simulated implementation in code, so `wiring()` stays the one place that chooses.
+ * It reads the source, comments and strings blanked, because where a decision is taken is a fact no bundle can answer.
  */
-import { describe, it, expect } from 'vitest';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import { join, relative } from 'node:path';
-/*
- * **A TEST NAMES ITS OWN WORLD OUT LOUD**, which is the same reason `sources()`
- * below excludes `*.test.ts` from the walk. These three are imported so the
- * last test in this file can assert on the OBJECT the product is handed rather
- * than on the text of the literal that built it.
- */
+import { fileURLToPath } from 'node:url';
+
+import { describe, expect, it } from 'vitest';
+
+/* Imported so the last tests assert on the object the product is handed, not on the text that built it. */
 import { MidnightCommitments } from '../midnight/commitments.js';
 import { wiring } from './selection.js';
 
 /** The item at a place in a list; an item that is not there fails the test here rather than being read through. */
-const itemAt = <T,>(xs: readonly T[], i: number): T => {
+const itemAt = <T>(xs: readonly T[], i: number): T => {
   const x = xs[i];
   if (x === undefined) throw new Error(`expected an item at place ${i}, and the list holds ${xs.length}`);
   return x;
@@ -62,84 +25,17 @@ const SHARED = fileURLToPath(new URL('../../packages/web-shared/src', import.met
 
 const NAMES = /Simulated(Ledger|ProofSystem|Commitments)/;
 
-/**
- * **THE SEAM A TEST USES TO DRIVE THE SERVER'S ROUTES OVER A DOUBLE, AND THE
- * NAME NO SHIPPED MODULE MAY SPEAK.**
- *
- * The product cannot write to a chain without a wallet, so the routes where
- * approval-signature verification, invitation sealing and payee disclosure live
- * are exercised by handing the entry point a whole boundary implementation the
- * test built itself. **That is a test naming its own world, which is what the
- * walk below exists to distinguish from a second decision hidden in the
- * product.**
- *
- * It is searched by exactly the same walk, with exactly the same exclusion of
- * test files, and with one allowed mention: the file that defines it.
- */
+/** The seam a test hands the entry point its own boundary through; only the file that defines it may name it. */
 const THE_SEAM = /handInWiring/;
 
 const SEAM_DEFINER = 'wiring/handed-in.ts';
 
-/**
- * The files allowed to name one, and why each is allowed.
- *
- * `core/ledger.ts` DEFINES them, and that is now the ONLY entry.
- *
- * **`wiring/selection.ts` WAS THE SECOND AND IS NOT ANY MORE, WHICH IS THE
- * WHOLE OF WHAT CHANGED HERE.** It was allowed because it was the one place
- * that CHOSE the simulated set. The product selects the chain, so it chooses
- * nothing simulated, and an allow-list entry that no longer excuses anything is
- * an entry that will one day excuse something. **The simulated implementations
- * are a test double: they are still defined, still exercised by the files this
- * walk excludes, and reached by no module the product runs.**
- *
- * **`core/account.ts` IS NOT ON THIS LIST.** Its `commitments` is a required
- * argument with no default, so it has no import that feeds one, and its only
- * remaining mention of a simulated implementation is prose, which `stripped`
- * blanks. An allow-list entry that no longer excuses anything is an entry that
- * will one day excuse something, so there is one name here and no empty second.
- */
-const ALLOWED = new Set([
-  'core/ledger.ts',
-]);
+/** The files allowed to name a simulated implementation: the ones that define them. */
+const ALLOWED = new Set(['core/ledger.ts', 'core/proof-system.ts']);
 
 /**
- * Block comments, line comments, then quoted strings of all three kinds.
- *
- * **BLANKED RATHER THAN DELETED, AND THAT IS NOT A STYLE CHOICE.** The first
- * version replaced each match with a single space, which collapses a
- * twenty-line comment into one line and shifts every line number after it. The
- * check still passed and still failed correctly — and the file:line it would
- * have printed while failing named the wrong line, in a repository whose
- * standing complaint about its own citations is that they were checked by
- * reading rather than by opening. Every non-newline character becomes a space,
- * so the stripped text is the same shape as the file.
- *
- * **NO STRING PASS MAY CROSS A NEWLINE.** A pattern whose quote body could
- * match `\n` and whose opener accepted an apostrophe with no context would
- * treat `company's` in JSX prose as the start of a string running to the next
- * apostrophe ANYWHERE in the file, and every genuine literal after that false
- * close would then be mis-paired, so a large part of a file would never be read.
- *
- * **THE FIX IS THAT NO STRING PASS MAY CROSS A NEWLINE, AND THE ORDER OF THE
- * TWO IS PART OF IT.** Quotes first, with a body that cannot contain a newline
- * and an opener that refuses to follow an identifier character, `)` or `]` —
- * no valid string literal begins immediately after one, and every prose
- * apostrophe does. Then backticks, also bounded to one line.
- *
- * **TEMPLATES ARE NOT TAKEN FIRST AND ARE NOT ALLOWED TO SPAN LINES.** A
- * backtick inside a `'…'` string, a backtick in a TRAILING `//` comment (only
- * whole-line comments are blanked above), and one stray backtick with no
- * partner would each open a template span that ran to the next backtick
- * anywhere and hid the code between. That is the same failure on a different
- * delimiter, which is why the order and the newline exclusion are both
- * load-bearing and why the controls below write all three.
- *
- * **THE PRICE, PAID DELIBERATELY: the INTERIOR of a genuine multi-line
- * template is not blanked and is READ as code.** That is the safe direction:
- * text this does not blank is text the search sees, so it can add an offender
- * and cannot hide one, and a mis-opened quote costs its own line rather than
- * the rest of the file.
+ * Blanks block comments, line comments, then quoted strings, keeping every newline so a reported file:line stays true.
+ * No string pass may cross a newline, or one prose apostrophe or stray backtick hides the code up to the next one.
  */
 const blank = (m: string): string => m.replace(/[^\n]/g, ' ');
 
@@ -160,13 +56,7 @@ const sources = (dir: string): string[] => {
       continue;
     }
     if (!/\.tsx?$/.test(name)) continue;
-    /*
-     * Tests are excluded on purpose. A test names its own world out loud —
-     * `new SimulatedLedger()` in a test is the test SAYING which implementation
-     * it is exercising, which is the opposite of a hidden second decision. So
-     * is the helper a test builds its world with, which is why `testing/` is
-     * left out above.
-     */
+    /* Tests and `testing/` are left out: a test names its own world, which is not a hidden second decision. */
     if (/\.test\.tsx?$/.test(name)) continue;
     out.push(full);
   }
@@ -178,86 +68,41 @@ describe('one wiring point', () => {
 
   it('read the tree it thinks it read', () => {
     expect(files.length).toBeGreaterThan(40);
-    expect(files.map(f => relative(SRC, f))).toContain('wiring/selection.ts');
+    expect(files.map((f) => relative(SRC, f))).toContain('wiring/selection.ts');
     /* RED WHEN the shared browser package drops out of the walk. */
-    expect(files.map(f => relative(SHARED, f))).toContain('vault-worker-entry.ts');
+    expect(files.map((f) => relative(SHARED, f))).toContain('vault-worker-entry.ts');
   });
 
-  /**
-   * **THE POSITIVE CONTROL HAD TO BE REPLACED RATHER THAN DELETED, AND THE
-   * REASON IS THE POINT OF IT.**
-   *
-   * It used to assert that `wiring/selection.ts` names all three simulated
-   * implementations - which proved the search below could see something,
-   * because the one file exempt from that search was known to contain them.
-   * **The selector reaches none of them now**, so that control would assert the
-   * opposite of what is true, and simply removing it would leave the search
-   * below with nothing behind it: a check that finds no offenders in a tree
-   * that contains none is indistinguishable from a check that cannot read.
-   *
-   * So the control is on the DETECTOR instead of on a file. Fixed
-   * text, through the same `stripped` pass and the same pattern the walk uses,
-   * in every place a real one could appear.
-   */
+  /** The positive control is on the detector: fixed text through the same `stripped` pass and pattern the walk uses. */
   it('the search can see a simulated implementation when there is one to see', () => {
     const written = [
       "import { SimulatedLedger } from '../core/ledger.js';",
       'const l = new SimulatedProofSystem();',
-      'export const scheme = SimulatedCommitments;',
+      'export const scheme = SimulatedCommitments;'
     ];
     for (const line of written) {
       expect(NAMES.test(stripped(line)), `the walk cannot see: ${line}`).toBe(true);
     }
-    /*
-     * **AND THE NEGATIVE HALF, WHICH IS WHERE A DETECTOR GOES WRONG QUIETLY.**
-     * A pattern that matched the word in prose would report offenders that are
-     * comments, and whoever met that would widen the allow-list to shut it up.
-     */
+    /* The negative half: a name in prose must not be reported, or the allow-list gets widened to silence it. */
     expect(NAMES.test(stripped('/* SimulatedLedger is the test double. */'))).toBe(false);
     expect(NAMES.test(stripped("const why = 'SimulatedLedger';"))).toBe(false);
   });
 
-  /**
-   * **AND THE FILE THAT USED TO BE THE EXEMPTION IS NOW HELD TO THE RULE.**
-   *
-   * This is not covered by the walk below as a special case - it is covered
-   * because it is no longer on the allow-list, and the walk includes it. This
-   * case says so out loud, so that whoever puts it back on the list meets a
-   * second red rather than a green suite. **Measured: with the entry restored
-   * AND a simulated import added, this case still fails.**
-   */
+  /** RED WHEN the selector, held to the walk's rule like any other file, names a simulated implementation again. */
   it('the selector names no simulated implementation at all', () => {
     const code = stripped(readFileSync(join(SRC, 'wiring/selection.ts'), 'utf8'));
-    expect(NAMES.test(code),
-      'the selector reaches a simulated implementation again; the product selects the chain '
-      + 'and the simulated set is a test double')
-      .toBe(false);
+    expect(
+      NAMES.test(code),
+      'the selector reaches a simulated implementation again; the product selects the chain ' +
+        'and the simulated set is a test double'
+    ).toBe(false);
   });
 
-  /**
-   * **A CONTROL THAT READS A FILE WHERE A STRING PASS CAN GO WRONG.**
-   *
-   * The search below would stay green while it could not read a large part of
-   * a file it walks, and nothing would say so. The two controls above assert
-   * PRESENCE over `wiring/selection.ts`, and that file cannot trip a
-   * mis-opened quote: its prose apostrophes all sit inside block comments that
-   * the first pass blanks before the quote pass runs.
-   *
-   * **A DETECTOR WHOSE GREEN IS CHEAP NEEDS A CONTROL THAT COSTS SOMETHING**,
-   * and the three below are it: the exact failure on a fixture, the same
-   * failure on the real tree, and a negative control that the fix did not buy
-   * its sight by blanking less than it must.
-   */
+  /** A control that costs something: the cascade on a fixture, on the real tree, and proof the fix did not just blank less. */
   it('a prose apostrophe does not blind the search, on a fixture and on the tree', () => {
-    /*
-     * **THE EXACT FAILURE, WRITTEN OUT.** Two apostrophes in JSX prose, nine
-     * lines apart, with real code between them. The old pattern opened a string
-     * at the first, closed it at the second, and blanked everything in between
-     * — and then read every genuine literal in the rest of the file with the
-     * quotes paired the wrong way round.
-     */
+    /* RED WHEN two prose apostrophes in JSX open and close a string that blanks the code between them. */
     const fixture = [
-      "      <p>Your company's payroll is ready.</p>",   // opens, under the old pattern
+      "      <p>Your company's payroll is ready.</p>", // opens, under the old pattern
       '      <span>Nothing here should disappear.</span>',
       '      {rows.map(r => (',
       '        <Row key={r.id} />',
@@ -265,7 +110,7 @@ describe('one wiring point', () => {
       '      const found = new SimulatedLedger(SimulatedCommitments);',
       '      <span>Nor should this.</span>',
       '      {done ? <Ok /> : <Wait />}',
-      "      <p>and it doesn't close until here.</p>",  // closes, under the old pattern
+      "      <p>and it doesn't close until here.</p>" // closes, under the old pattern
     ].join('\n');
     const seen = stripped(fixture);
 
@@ -280,20 +125,14 @@ describe('one wiring point', () => {
     expect(seen.split('\n')).toHaveLength(fixture.split('\n').length);
     expect(seen).toHaveLength(fixture.length);
 
-    /*
-     * **THE NEGATIVE CONTROL, AND IT IS NOT DECORATION.** Reading more is only
-     * correct if the things that MUST be blanked still are. A name inside a
-     * genuine literal is a mention, not a second wiring point, and if this
-     * stopped being blanked the search above would go red on prose and be
-     * turned off by whoever it inconvenienced.
-     */
+    /* The negative control: a name inside a genuine literal is a mention and must stay blanked. */
     const literals = [
       "const label = 'SimulatedLedger';",
       'const other = "SimulatedProofSystem";',
       'const tpl = `a template naming SimulatedCommitments`;',
       "const esc = 'it\\'s a SimulatedLedger by name only';",
       '/* a block comment naming SimulatedLedger */',
-      '  // a line comment naming SimulatedProofSystem',
+      '  // a line comment naming SimulatedProofSystem'
     ];
     for (const line of literals) {
       expect(NAMES.test(stripped(line)), `still blanked: ${line}`).toBe(false);
@@ -301,79 +140,40 @@ describe('one wiring point', () => {
     /* And the sanity of that loop: the same names ARE found when they are code. */
     expect(NAMES.test(stripped('const l = new SimulatedLedger(x);'))).toBe(true);
 
-    /*
-     * **AND THE SAME FAILURE ON THE OTHER DELIMITER.** Three cases: a backtick
-     * inside a `'…'` string, a backtick in a TRAILING `//` comment — only
-     * whole-line comments are blanked — and one stray backtick with no partner
-     * anywhere. Each would open a template span that ran to the next backtick
-     * and swallowed the code between. One assertion each, on the line that
-     * matters.
-     */
+    /* RED WHEN a backtick in a string, in a trailing `//` comment, or alone opens a template that hides the code after it. */
     const cascades = [
-      ["  const hint = 'press ` for the console';",
+      [
+        "  const hint = 'press ` for the console';",
         '  const evil = new SimulatedLedger(SimulatedCommitments);',
-        "  const tail = 'and ` again';"],
-      ['  const a = 1; // press ` to open',
+        "  const tail = 'and ` again';"
+      ],
+      [
+        '  const a = 1; // press ` to open',
         '  const evil = new SimulatedProofSystem();',
-        '  const b = 2; // and ` again'],
-      ['  const a = 1; // a stray ` here',
-        '  const evil = new SimulatedCommitments();',
-        '  const c = 3;'],
-      /*
-       * **AND ONE CASE PER DEFENCE.** The stripper's quote pass has two
-       * independent guards, the body may not cross a newline and the opener
-       * may not follow an identifier character, and the cases above alone would
-       * stay green with either one removed.
-       *
-       * This one is the NEWLINE BOUND on its own: an odd `"` in prose has no
-       * partner on its line, so a line-bounded pass simply does not match and
-       * the code below stays readable. Let the body cross a newline and it runs
-       * to the next one anywhere and swallows what is between. **The quote is
-       * preceded by a space on purpose — after a digit or a letter the
-       * lookbehind refuses it and this plant would measure that guard instead,
-       * which is the next assertion's job.**
-       */
-      ['  const label = <p>status: "open</p>;',
+        '  const b = 2; // and ` again'
+      ],
+      ['  const a = 1; // a stray ` here', '  const evil = new SimulatedCommitments();', '  const c = 3;'],
+      /* RED WHEN the quote pass may cross a newline; the space before the quote keeps the lookbehind out of this case. */
+      [
+        '  const label = <p>status: "open</p>;',
         '  const evil = new SimulatedLedger(SimulatedCommitments);',
-        '  const other = <p>and "closed</p>;'],
+        '  const other = <p>and "closed</p>;'
+      ]
     ];
     for (const plant of cascades) {
       const middle = itemAt(stripped(plant.join('\n')).split('\n'), 1);
       expect(NAMES.test(middle), `a stray delimiter blinded the line after: ${plant[0]}`).toBe(true);
     }
 
-    /*
-     * **AND THE LOOKBEHIND ON ITS OWN**, which no multi-line plant can reach:
-     * with the newline bound in place, a mis-opened apostrophe costs at most its
-     * own line — so the only way to see it is a line where the code sits BETWEEN
-     * two prose apostrophes. `company's` … `isn't` is what JSX prose looks like
-     * and it is what the bug was made of.
-     */
+    /* RED WHEN the quote pass's lookbehind goes: code between two prose apostrophes on one line is then hidden. */
     const oneLine = "      <p>the company's {new SimulatedLedger(x)} isn't ready</p>";
-    expect(
-      NAMES.test(stripped(oneLine)),
-      'a prose apostrophe blanked code on its own line',
-    ).toBe(true);
+    expect(NAMES.test(stripped(oneLine)), 'a prose apostrophe blanked code on its own line').toBe(true);
 
-    /*
-     * **THE PRICE, ASSERTED SO IT IS A DECISION AND NOT A SURPRISE.** Because no
-     * string pass may cross a newline, the INTERIOR of a genuine multi-line
-     * template is read as code rather than blanked. That is the fail-open
-     * direction — it can only add an offender — and this pins it so a later
-     * change meets it as a stated choice.
-     */
+    /* A multi-line template's interior is read as code, the fail-open direction, pinned so a change meets it as a choice. */
     const template = ['const q = `', '  SELECT * FROM t', '`;'].join('\n');
     expect(stripped(template).split('\n')[1]).toBe('  SELECT * FROM t');
 
-    /*
-     * **THE SAME CLAIM ON THE REAL TREE, WHICH IS WHERE IT WENT WRONG.**
-     * A line carrying no quote character at all and not opening a comment is
-     * code; the fraction of those a file keeps is how much of it the search can
-     * see. The floor is set at .90. The three files read here score 1.000 today,
-     * and with a quote allowed to run across lines they score .210, .862 and
-     * .847, so this case goes red on the tree if the cascade comes back, without
-     * pinning a symbol somebody may rename.
-     */
+    /* RED WHEN a quote may run across lines again: the share of quote-free code lines these files keep falls below .90. */
     for (const rel of ['core/assets.ts', 'core/sessions.ts', 'db/migrate.ts']) {
       const text = readFileSync(join(SRC, rel), 'utf8');
       const raw = text.split('\n');
@@ -388,25 +188,14 @@ describe('one wiring point', () => {
         if (seenLines[i] === line) kept += 1;
       });
       expect(counted, `${rel} has quoteless code lines to measure`).toBeGreaterThan(50);
-      expect(kept / counted, `${rel}: the search can only read ${kept} of ${counted} quoteless code lines`)
-        .toBeGreaterThan(0.9);
+      expect(
+        kept / counted,
+        `${rel}: the search can only read ${kept} of ${counted} quoteless code lines`
+      ).toBeGreaterThan(0.9);
     }
   });
 
-  /**
-   * **AND THE SEAM IS SEARCHED BY THE SAME WALK, WHICH IS THE WHOLE OF WHAT
-   * KEEPS IT OUT OF A SHIPPED BUILD.**
-   *
-   * A test hands the entry point a boundary implementation it built itself, so
-   * that the routes a wallet-less deployment cannot exercise are still
-   * exercised. **A shipped module doing the same thing would be the rehearsal
-   * coming back in through the door marked *for tests*** - and nothing about
-   * the shape of such a module would say so.
-   *
-   * So the name is refused everywhere the simulated implementations are
-   * refused, on the same terms, and the file that defines it is its only
-   * allowed mention.
-   */
+  /** The seam is searched by the same walk: a shipped module handing in its own boundary would bring the test double back. */
   it('no shipped module takes the seam that hands a test its own boundary', () => {
     const offenders: string[] = [];
     for (const file of files) {
@@ -417,15 +206,16 @@ describe('one wiring point', () => {
         if (THE_SEAM.test(line)) offenders.push(`${rel}:${i + 1}  ${line.trim()}`);
       });
     }
-    expect(offenders,
-      `these hand the entry point a boundary implementation from the product path, which is `
-      + `the rehearsal coming back through a door marked for tests:\n${offenders.join('\n')}`)
-      .toEqual([]);
+    expect(
+      offenders,
+      `these hand the entry point a boundary implementation from the product path, which is ` +
+        `the rehearsal coming back through a door marked for tests:\n${offenders.join('\n')}`
+    ).toEqual([]);
 
     /* The control: the walk can see the name when a module speaks it. */
-    expect(THE_SEAM.test(stripped("handInWiring(mySet);"))).toBe(true);
+    expect(THE_SEAM.test(stripped('handInWiring(mySet);'))).toBe(true);
     /* And the definer is in the walk, so the exemption above is doing work. */
-    expect(files.map(f => relative(SRC, f).split('\\').join('/'))).toContain(SEAM_DEFINER);
+    expect(files.map((f) => relative(SRC, f).split('\\').join('/'))).toContain(SEAM_DEFINER);
   });
 
   it('no other file on the product path names a simulated implementation in code', () => {
@@ -438,137 +228,55 @@ describe('one wiring point', () => {
         if (NAMES.test(line)) offenders.push(`${rel}:${i + 1}  ${line.trim()}`);
       });
     }
-    /*
-     * The message matters as much as the assertion: whoever sees this red is
-     * being told that a second selection has appeared, not that a name is
-     * banned. The fix is to take what it needs from `wiring()`.
-     */
-    expect(offenders, `these reach a simulated implementation directly instead of through wiring():\n${offenders.join('\n')}`)
-      .toEqual([]);
+    /* The message names a second selection, not a banned word: the fix is to take what it needs from `wiring()`. */
+    expect(
+      offenders,
+      `these reach a simulated implementation directly instead of through wiring():\n${offenders.join('\n')}`
+    ).toEqual([]);
   });
 
-  /**
-   * **THE LEDGER AND THE SERVICE GET THE SAME SCHEME OBJECT, FROM ONE FIELD.**
-   *
-   * `AccountService` is handed `wiring().commitments`; the ledger is built by
-   * `wiring().createLedger()`. A mismatched pair no longer merely disagrees, it
-   * raises governance rounds no ledger will execute.
-   *
-   * This reads the source for the same reason the checks above do: the claim
-   * is about **where a decision is taken**, which no built artifact can answer.
-   *
-   * **AND IT IS DELIBERATELY NARROW.** It pins the PRODUCT path, the one
-   * object `wiring()` returns. It says nothing about a caller that constructs
-   * the pair by hand with two different schemes, which needs `SimulatedLedger`
-   * itself to read the scheme from the same place or refuse a stranger. What
-   * keeps the product path matched today is that nobody has written the code
-   * that would break it.
-   */
-  /**
-   * **THE IMPORT LIST IS READ FROM THE SOURCE AND NOT FROM THE STRIPPED TEXT,
-   * AND THE FIRST VERSION OF THIS CASE GOT IT WRONG.**
-   *
-   * `stripped` blanks string literals - which is every import path - so a
-   * search for `'./chain.js'` in stripped text can never match anything, and
-   * the case was green for a reason that had nothing to do with what it
-   * claimed. **It was the control below that said so**, which is the only
-   * reason it was not shipped as a check that cannot fail.
-   *
-   * So this reads import SPECIFIERS out of the raw source. Raw text cannot be
-   * searched loosely either: the selector's own prose names `node:fs` while
-   * explaining why it must not import it, and a substring search over the raw
-   * source would report the sentence as the offence.
-   */
+  /** Import and export specifiers read from the raw source, since `stripped` blanks every import path. */
   const specifiers = (text: string): string[] =>
-    [...text.matchAll(/^\s*(?:import|export)[\s\S]*?from\s*['"]([^'"]+)['"]/gm)]
-      .map(m => m[1]!);
+    [...text.matchAll(/^\s*(?:import|export)[\s\S]*?from\s*['"]([^'"]+)['"]/gm)].map((m) => m[1]!);
 
-  it('the selector does not import these named modules, and the build is what covers the '
-    + 'rest', () => {
+  it('the selector does not import these named modules, and the build is what covers the ' + 'rest', () => {
     /*
-     * **THE FAILURE: A BROWSER PAGE IMPORTS THIS MODULE.** Anything that
-     * builds a chain ledger reaches a sealed-state store on a filesystem, so an
-     * import of it here puts `node:fs` in a browser bundle - which does not
-     * build - and the contract's whole runtime into the page. A dynamic import
-     * does not help: measured, an entry reaching the chain set pulled the same
-     * 25 WebAssembly modules behind `await import()` as it did statically,
-     * because a bundler resolves both.
-     */
-    /*
-     * **WHAT THIS MEASURES, WHICH IS NARROWER THAN WHAT IT PROTECTS.** It reads
-     * `import ... from '<x>'` and `export ... from '<x>'` specifiers and refuses
-     * four names. **It cannot see a side-effect import (`import './chain.js'`),
-     * a dynamic `await import()`, a re-export, or a reach into
-     * `../midnight/ledger.js` by some other path** - each of those puts a ledger
-     * in the page just as effectively.
-     * **It catches the mistake somebody actually makes, in milliseconds
-     * rather than in a build.**
+     * RED WHEN the selector imports a module that builds a chain ledger, which puts `node:fs` and the contract runtime in the page.
+     * It reads import and export specifiers only: a side-effect, dynamic or re-exported import is not seen.
      */
     const found = specifiers(readFileSync(join(SRC, 'wiring/selection.ts'), 'utf8'));
-    const banned = found.filter(spec =>
-      spec === './chain.js' || spec === './product.js' || spec === './deployment.js'
-      || spec.startsWith('node:'));
-    expect(banned,
-      `the module the page loads imports ${banned.join(', ')}, and anything that carries a `
-      + 'ledger puts a filesystem and the contract runtime into a browser bundle')
-      .toEqual([]);
+    const banned = found.filter(
+      (spec) =>
+        spec === './chain.js' || spec === './product.js' || spec === './deployment.js' || spec.startsWith('node:')
+    );
+    expect(
+      banned,
+      `the module the page loads imports ${banned.join(', ')}, and anything that carries a ` +
+        'ledger puts a filesystem and the contract runtime into a browser bundle'
+    ).toEqual([]);
 
-    /*
-     * **THE CONTROL, AND IT HAS ALREADY EARNED ITS PLACE.** It is what caught
-     * the first version of this case reading text in which no import path can
-     * appear.
-     */
-    expect(found,
-      'the selector no longer takes its scheme from the contract, so the check above is '
-      + 'reading a file whose imports it cannot see')
-      .toContain('../midnight/commitments.js');
+    /* The control: the specifiers read include the selector's own scheme import, so the check above is reading imports. */
+    expect(
+      found,
+      'the selector no longer takes its scheme from the contract, so the check above is ' +
+        'reading a file whose imports it cannot see'
+    ).toContain('../midnight/commitments.js');
 
     /* And the pattern refuses a banned specifier when there is one to refuse. */
     expect(specifiers("import { chainWiring } from './chain.js';\n")).toEqual(['./chain.js']);
   });
 
-  /**
-   * **AND THE SAME CLAIM ABOUT THE OBJECT, NOT THE TEXT.**
-   *
-   * The checks above read source, because the claim they make is about **where
-   * a decision is taken**, which no built artefact can answer. This one reads
-   * the object the product is actually handed, because a text pattern over a
-   * literal cannot see a rebinding - two one-line edits inside the selector
-   * were once demonstrated that produce a mismatched pair on the product path
-   * and leave every text check green.
-   *
-   * **IT PINS TODAY'S SELECTION DELIBERATELY.** The selection line is the whole
-   * of what changing the wiring means, so a change of selection is a deliberate
-   * edit, and this is one of the places it must pass through. That is the
-   * intent, not an oversight.
-   */
-  it('the OBJECT the product is handed is the chain selection and the contract\'s scheme', () => {
+  /** The object the product is handed is the chain selection with the contract's scheme; a text check cannot see a rebinding. */
+  it("the OBJECT the product is handed is the chain selection and the contract's scheme", () => {
     const chosen = wiring();
     /* One object, not a fresh one per call - otherwise identity means nothing. */
     expect(wiring()).toBe(chosen);
     expect(chosen.name).toBe('chain');
-    /*
-     * **IDENTITY AND NOT EQUIVALENCE - `toBe`, not `toEqual`.** Two objects
-     * that answer the same today and diverge tomorrow are exactly the second
-     * definition this product forbids, and a structural compare would call them
-     * the same. Measured: replacing the scheme with a spread copy of itself
-     * turns this red and turns nothing else red.
-     */
+    /* Identity, not equality: a copy that answers the same today is a second definition. */
     expect(chosen.commitments).toBe(MidnightCommitments);
   });
 
-  /**
-   * **A LEDGER IS NOT BUILT HERE, AND THE REFUSAL IS THE ASSERTION.**
-   *
-   * The module the page loads cannot hold a ledger - see the import check
-   * above - so asking it for one is asking a build that has resolved no
-   * deployment. **What comes back is a sentence naming the four facts that are
-   * missing, not a ledger that looks ready.**
-   *
-   * The message is asserted and not merely the throw. A refusal whose words do
-   * not name what is missing sends whoever reads it to look in the wrong place,
-   * and this one is read by somebody holding a browser console.
-   */
+  /** The page's selector holds no deployment, so asking it for a ledger refuses with words that name what is missing. */
   it('asking the selector for a ledger refuses, and names what is missing', () => {
     const chosen = wiring();
     expect(() => chosen.createLedger()).toThrow(/has not resolved a deployment/);

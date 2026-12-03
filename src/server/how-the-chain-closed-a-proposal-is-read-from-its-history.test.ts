@@ -2,21 +2,29 @@
  * **HOW THE CHAIN CLOSED A PROPOSAL IS READ FROM THE ACCOUNT'S OWN HISTORY**, with the account's reader of where each
  * proposal stands (`roundsOnChainIn`) stood in for by what each case says the chain shows.
  */
-import { describe, it, expect, vi } from 'vitest';
+import { ContractState } from '@midnight-ntwrk/compact-runtime';
+import * as Ledger from '@midnightntwrk/ledger-v9';
+import { describe, expect, it, vi } from 'vitest';
+
+import { ledger as accountLedger, pureCircuits } from '../../contracts/managed/contract/index.js';
 
 const chain = vi.hoisted(() => ({ shows: undefined as unknown, asked: [] as string[] }));
-vi.mock('../../packages/web-shared/src/governed-call-builder.js', () => ({
+vi.mock('../../packages/web-shared/src/account-rounds-read.js', () => ({
   roundsOnChainIn: (_d: unknown, _steps: unknown, ids: readonly string[]) => {
     chain.asked.push(...ids);
     return new Map(chain.shows === undefined ? [] : [[ids[0]!.toLowerCase(), chain.shows]]);
-  },
+  }
 }));
 
 import { closedOnChain, type ClosedOnChainDeps } from './proposal-closed-on-chain.js';
 
 const ID = 'AB'.repeat(32);
 const deps = (history: ClosedOnChainDeps['history'] = async () => []): ClosedOnChainDeps => ({
-  accountPure: {}, accountLedger: () => ({}), runtimeState: {}, ledger: {}, history,
+  accountPure: pureCircuits,
+  accountLedger,
+  runtimeState: ContractState,
+  ledger: Ledger,
+  history
 });
 const read = async (shows: unknown, history?: ClosedOnChainDeps['history']) => {
   chain.shows = shows;
@@ -37,7 +45,11 @@ describe('HOW THE CHAIN CLOSED A PROPOSAL', () => {
     expect(await read({ held: 'open', approvals: 1 })).toBe('open');
     expect(await read({ held: 'never', approvals: 0 })).toBe('never');
     /* RED WHEN: a history that could not be read closes a record. */
-    expect(await read({ held: 'closed', closedBy: ['cancel'] }, async () => { throw new Error('the indexer did not answer'); })).toBe('unknown');
+    expect(
+      await read({ held: 'closed', closedBy: ['cancel'] }, async () => {
+        throw new Error('the indexer did not answer');
+      })
+    ).toBe('unknown');
     expect(await read(undefined)).toBe('unknown');
   });
 });

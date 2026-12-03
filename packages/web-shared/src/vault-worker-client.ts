@@ -1,33 +1,30 @@
 /**
- * **THE PAGE'S SIDE OF THE VAULT WORKER.** One request, one answer, matched by
- * id. The page never loads what the worker loads; it only sends what to build
- * and receives proven bytes back. Every ask answers or fails with a reason
- * (`VaultAskFailed`) inside the proof time limit, a worker that stops is
- * replaced on the next ask, and the page can read how long each proof in
- * progress has run (`proofsInProgress`).
+ * The page's side of the vault worker: one request, one answer, matched by id; every ask answers or fails with a reason
+ * inside the proof time limit, and a worker that stops is replaced on the next ask.
  */
-import type { Committee } from '../../../src/midnight/vault-committee.js';
-import type { SealedCompanyRecord } from '../../../src/midnight/sealed-record-wire.js';
-import type { PrivatePaymentOnTheWire } from '../../../src/midnight/private-payment-wire.js';
-import type { PaymentsFitAnswer } from '../../../src/midnight/vault-notes.js';
-import type { EventOnTheWire, NoteOnTheWire, PaymentConfirmation, TransactionRead } from './vault-builder.js';
-import type { SecretRunOnTheWire } from './vault-secret-built.js';
-import type { OwnChainCopy } from '../../../src/midnight/sealed-secret-copy.js';
-import type { VaultCallOnChain } from '../../../src/midnight/note-index.js';
-import type { StartStandingOnTheWire } from './vault-worker-start.js';
-import type { StepOnTheWire, VaultRebuildAsked, VaultRebuilt } from './vault-rebuild-wire.js';
-import { superAdminWorkerOver, type SuperAdminWorker } from './super-admin-asks.js';
-import type { RetireAsk } from './vault-retire-built.js';
-import { PROOF_CEILING_MS } from './proof-ceiling.js';
-import { FAILED_BECAUSE, VaultAskFailed, type VaultAskFailure } from './vault-ask-failed.js';
-import { ReadRanOutOfTime, SERVICE_READ_BOUND_MS } from './read-bound.js';
-
-import type {
-  AnchorPlacement, AnchorsOnChain, GovernedCallOrder, HeadStepAsked, OpenedRound, ProposalIdentity, RoundChangeOnTheWire, RoundOnChain, SignerMaterial, SpendingPolicyKeys, VouchedRunOnTheWire,
-} from './governed-call-builder.js';
-import type { BatchHolders } from '../../../src/midnight/record-manifest.js';
 import type { AddressClaimFor, UnshieldedAddressClaim } from 'midnight-identity/profile/address-claim';
+
+import type { VaultCallOnChain } from '../../../src/midnight/note-index.js';
+import type { PrivatePaymentOnTheWire } from '../../../src/midnight/private-payment-wire.js';
+import type { BatchHolders } from '../../../src/midnight/record-manifest.js';
+import type { SealedCompanyRecord } from '../../../src/midnight/sealed-record-wire.js';
+import type { OwnChainCopy } from '../../../src/midnight/sealed-secret-copy.js';
+import type { Committee } from '../../../src/midnight/vault-committee.js';
+import type { PaymentsFitAnswer } from '../../../src/midnight/vault-notes.js';
+import type { AnchorPlacement } from './anchor-call-builder.js';
+import type {
+  AnchorsOnChain, GovernedCallOrder, HeadStepAsked, OpenedRound, ProposalIdentity, RoundChangeOnTheWire, RoundOnChain, SignerMaterial, SpendingPolicyKeys, VouchedRunOnTheWire,
+} from './governed-call-builder.js';
+import { PROOF_CEILING_MS } from './proof-ceiling.js';
+import { ReadRanOutOfTime, SERVICE_READ_BOUND_MS } from './read-bound.js';
 import type { PeriodTotalAskOnTheWire, RunChargeStanding, RunToChargeOnTheWire, RunTreeOnTheWire } from './run-charge-builder.js';
+import { type SuperAdminWorker,superAdminWorkerOver } from './super-admin-asks.js';
+import { FAILED_BECAUSE, VaultAskFailed, type VaultAskFailure } from './vault-ask-failed.js';
+import type { EventOnTheWire, NoteOnTheWire, PaymentConfirmation, TransactionRead } from './vault-builder.js';
+import type { StepOnTheWire, VaultRebuildAsked, VaultRebuilt } from './vault-rebuild-wire.js';
+import type { RetireAsk } from './vault-retire-built.js';
+import type { SecretRunOnTheWire } from './vault-secret-built.js';
+import type { StartStandingOnTheWire } from './vault-worker-start.js';
 
 export type * from './vault-worker-wire.js';
 import type {
@@ -38,33 +35,23 @@ export { VaultAskFailed };
 
 /** What the page needs from wherever vault transactions are built. */
 export interface VaultBuilderClient {
-  /**
-   * The proofs the worker is working out now, each with how long it has run,
-   * read off the worker's own word as each starts and ends. Every client this
-   * file makes has it.
-   */
+  /** The proofs the worker is working out now, each with how long it has run, read off the worker's own word. */
   readonly proofsInProgress: () => readonly ProofInProgress[];
   deploy(account: string): Promise<{ vault: string; temporaryKey: SigningKeyOnTheWire; tx: string }>;
   /**
-   * The company's account, deployed held by the founding signer's committee key
-   * from its first transaction, proved; and the keys of this build the second
-   * step inserts, each checked against the compiled account's own digest, as
-   * base64 of their files, for the founding signer's wallet to check again.
+   * The company's account deployed held by the founding signer's committee key, proved, and the keys of this build the
+   * second step inserts, each checked against the compiled account's digest, for the founding signer's wallet to check.
    */
   accountDeploy?(input: { foundingLeaf: string; label: string; foundingKey: SigningKeyOnTheWire; clockOffsetMs?: number }): Promise<{
-    account: string; tx: string; insert: ReadonlyArray<{ circuit: string; key: string }>;
+    account: string; tx: string; insert: readonly { circuit: string; key: string }[];
   }>;
   /** The second step of the account's creation, with the founding signer's wallet's signature on it, proved. */
   finishedCreation?(input: { account: string; signature: SigningKeyOnTheWire; clockOffsetMs?: number }): Promise<{ tx: string }>;
   /** A vault deployed held by the company's committee at its threshold from its first transaction, proved. */
   bornHeldVault?(input: { account: string; holders: Committee }): Promise<{ vault: string; tx: string }>;
   /**
-   * The vault as its deploy made it, read in the worker from the deploy the
-   * chain holds for its address, at the indexer the person's own wallet names:
-   * null when it was born held by `holders`, pinned to `account`, with this
-   * build's circuits and nothing written; otherwise the sentence that says what
-   * it is instead. With `again`, a vault the company retired and adopts again,
-   * who holds it and its circuits are read off its state today instead.
+   * The vault as its deploy made it, read in the worker at the wallet's indexer: null when born held by `holders`, pinned to
+   * `account`, with this build's circuits; else why not. With `again`, read off its state today.
    */
   vaultAsDeployed?(input: { vault: string; account: string; holders: Committee; again?: boolean; indexer: { indexerUri: string; indexerWsUri: string } }): Promise<{ refusal: string | null }>;
   handover(input: { vault: string; counter: bigint; temporaryKey: SigningKeyOnTheWire; to: Committee }): Promise<{ tx: string }>;
@@ -76,23 +63,14 @@ export interface VaultBuilderClient {
    */
   publicDeposit?(input: { vault: string; token: string; amount: string; state: string; parameters: string }): Promise<{ tx: string }>;
   commitments(input: { vault: string; coin: CoinOnTheWire }): Promise<{ output: string; held: string }>;
-  /**
-   * The one coin a step written in the vault's payment journal kept, if it
-   * landed, worked out with the vault's own functions under `secret`: a merge's
-   * coin, or a payment's change; `null` when it kept none.
-   */
+  /** The one coin a journalled step kept, worked out with the vault's own functions under `secret`; null when it kept none. */
   stepKept(input: { vault: string; secret: string; step: StepOnTheWire }): Promise<NoteOnTheWire | null>;
   /**
-   * **THE VAULT'S NOTES, REBUILT**: every note the chain holds that the records handed in, the walk over the company's
-   * own amounts (when `walk` is given) and the chain's split journal name, each with both its commitments; the chain
-   * notes nothing names; and, with `copyFor`, this signer's sealed copy of the vault's secret read off `state`.
+   * The vault's notes rebuilt from the records handed in, the walk over the company's amounts and the chain's split
+   * journal; with `copyFor`, this signer's sealed copy of the vault's secret read off `state`.
    */
   vaultRebuilt?(input: VaultRebuildAsked): Promise<VaultRebuilt>;
-  /**
-   * The vault as the chain holds it, read in this worker from the indexer the
-   * person's own wallet names (`indexer`), and from nowhere else; with
-   * `account`, whether that account's circuits are this app's too.
-   */
+  /** The vault as the chain holds it, read in this worker at the wallet's indexer only; with `account`, whether its circuits are this app's. */
   vaultOnChain(input: { vault: string; account?: string; indexer: { indexerUri: string; indexerWsUri: string } }): Promise<VaultOnChainOnTheWire>;
   /**
    * Every vault named, read as `vaultOnChain` reads one, their states and the account's in one request to the indexer
@@ -100,26 +78,17 @@ export interface VaultBuilderClient {
    */
   vaultsOnChain(input: { vaults: readonly string[]; account?: string; indexer: { indexerUri: string; indexerWsUri: string } }): Promise<VaultOnChainOnTheWire[]>;
   /**
-   * **WHAT A STEP OUT OF THE VAULT IS BUILT ON**, read in this worker at the
-   * indexer the person's own wallet names: one block, named first, and as of it
-   * the vault's state, the commitment tree, the ledger's parameters and the
-   * state of `account`. Null while that block holds either contract not yet.
+   * What a step out of the vault is built on, read in this worker at the wallet's indexer at one block: the vault's state,
+   * the commitment tree, the ledger's parameters and `account`'s state; null while that block holds either not yet.
    */
   chainAtOneBlock(input: { vault: string; account: string; indexer: { indexerUri: string; indexerWsUri: string } }): Promise<PayoutChainOnTheWire | null>;
   /** Every zswap event the chain holds for one transaction, read in this worker at the indexer the wallet names. */
   eventsOf(input: { transactionHash: string; indexer: { indexerUri: string; indexerWsUri: string } }): Promise<EventOnTheWire[]>;
-  /**
-   * Which of the vault's own transactions created the output with this
-   * commitment, and its events, read in this worker at the indexer the wallet
-   * names; null while no transaction the chain lists for the vault does.
-   */
+  /** Which of the vault's own transactions created the output with this commitment, and its events; null while none did. */
   createdBy(input: { vault: string; commitment: string; indexer: { indexerUri: string; indexerWsUri: string } }): Promise<{ transactionHash: string; events: EventOnTheWire[] } | null>;
   /**
-   * **WHETHER ONE CALL TO `vault` IN A TRANSACTION THIS DEVICE HOLDS TOOK EFFECT ON THE CHAIN**, read in this worker at
-   * the indexer the wallet names: `transaction` (base64, finished or not yet bound) is looked for by its own
-   * identifiers, and judged by the part of it that carries the call to one of `entryPoints` (`vaultCallOnChain`). A hash
-   * the service answered with is never asked for: it is the service's word. Refuses bytes it cannot read, or that name
-   * no identifier.
+   * Whether one call to `vault` in a transaction this device holds took effect, looked for at the wallet's indexer by the
+   * transaction's own identifiers, never by a hash the service gave; refuses bytes it cannot read.
    */
   vaultCallOnChain?(input: {
     vault: string; entryPoints: string[]; transaction: string; indexer: { indexerUri: string; indexerWsUri: string };
@@ -138,35 +107,25 @@ export interface VaultBuilderClient {
   ownSeat(material: SignerMaterial): Promise<string>;
   /** A company's deploy and its signed second step carried again in fresh transactions, as base64. */
   creationAgain?(input: { deploy: string; insert: string; clockOffsetMs?: number }): Promise<{ account: string; deploy: string; insert: string }>;
-  /**
-   * Whether `secret` is the one the vault's commitment names in `state` (base64
-   * of the vault's state): its commitment, worked out with the vault's own
-   * function, against the one the state holds.
-   */
+  /** Whether `secret` is the one the vault's commitment in `state` (base64) names, by the vault's own function. */
   secretIsTheVaults(input: { vault: string; state: string; secret: string }): Promise<boolean>;
   /**
-   * This reader's sealed copy of the vault's secret, read off `state` (base64 of the vault's state) under the
-   * commitment `of` names: the one the vault holds now, or the one whose copies were last all written. Sealed: only
-   * the reader's own key opens it, on the page.
+   * This reader's sealed copy of the vault's secret, read off `state` under the commitment `of` names; only the reader's
+   * own key opens it, on the page.
    */
   ownChainCopy?(input: { vault: string; state: string; reader: string; of: 'commitment' | 'copies-written' }): Promise<OwnChainCopy>;
   /**
-   * The account's removal count before the block that set the vault's secret `commitment`, lowered to the count the run
-   * that set it was raised at (`removalsWhenTheSecretWasSet`). Read in this worker from the history of the vault and
-   * `account` at the indexer the person's own wallet names, and from nowhere else.
+   * The account's removal count before the block that set the vault's secret `commitment`, read in this worker from the
+   * histories of the vault and `account` at the wallet's indexer, and from nowhere else.
    */
   secretSetAt?(input: { vault: string; account: string; commitment: string; indexer: { indexerUri: string; indexerWsUri: string } }): Promise<number>;
-  /**
-   * The notes a payment spends, by the one choice every payment makes: in place
-   * order, the first the one the vault is offered and the rest the further notes
-   * the payment takes. Refuses with what the pool holds.
-   */
+  /** The notes a payment spends, in place order, by the one choice every payment makes; refuses with what the pool holds. */
   notesForPayment(input: { notes: readonly NoteOnTheWire[]; token: string; amount: string }): Promise<NoteOnTheWire[]>;
   /**
    * Whether the notes can make every payment in turn: `fits`, or `does-not-fit`
    * naming the first they cannot. Refuses only when it could not ask.
    */
-  paymentsFit(input: { notes: readonly NoteOnTheWire[]; payments: ReadonlyArray<{ token: string; amount: string }> }): Promise<PaymentsFitAnswer>;
+  paymentsFit(input: { notes: readonly NoteOnTheWire[]; payments: readonly { token: string; amount: string }[] }): Promise<PaymentsFitAnswer>;
   /** The pool after a payment landed: `spent` and every `further` note gone, the change added. */
   afterPayment(input: {
     notes: readonly NoteOnTheWire[]; spent: string; further?: readonly string[]; amount: string;
@@ -184,18 +143,14 @@ export interface VaultBuilderClient {
     vault: string; account: string; order: OrderOnTheWire; payment: PrivatePaymentOnTheWire;
     note: NoteOnTheWire; events: readonly EventOnTheWire[];
     /** The further notes the payment draws on, in place order, each with the events of the transaction that created it. */
-    further?: ReadonlyArray<{ readonly note: NoteOnTheWire; readonly events: readonly EventOnTheWire[] }>;
+    further?: readonly { readonly note: NoteOnTheWire; readonly events: readonly EventOnTheWire[] }[];
     chain: PayoutChainOnTheWire;
     /** The vault's current nonce secret, opened on this device. */
     secret: string;
   }): Promise<{ tx: string; spent: string; change: NoteOnTheWire | null }>;
-  /**
-   * A merge of two to four of the vault's own notes into one, built and
-   * proved: the notes in place order, each with the events of the transaction
-   * that created it. Answers the notes spent and the one coin the vault keeps.
-   */
+  /** A merge of two to four of the vault's notes into one, built and proved; answers the notes spent and the coin kept. */
   mergeNotes(input: {
-    vault: string; notes: ReadonlyArray<{ readonly note: NoteOnTheWire; readonly events: readonly EventOnTheWire[] }>;
+    vault: string; notes: readonly { readonly note: NoteOnTheWire; readonly events: readonly EventOnTheWire[] }[];
     chain: PayoutChainOnTheWire;
     /** The vault's current nonce secret, opened on this device. */
     secret: string;
@@ -204,26 +159,15 @@ export interface VaultBuilderClient {
   payoutPublicly(input: {
     vault: string; account: string; order: OrderOnTheWire; payment: PrivatePaymentOnTheWire; chain: PayoutChainOnTheWire;
   }): Promise<{ tx: string }>;
-  /**
-   * **A GOVERNANCE PROPOSAL'S IDENTITY, MADE HERE WITH THE CONTRACT'S OWN
-   * FUNCTIONS**: the payload the change commits to, and its identity on the
-   * chain under the salt given and no vault. A vault's adoption and the
-   * pay-record key are named here as every other change is.
-   */
+  /** A governance proposal's payload and its identity on chain under the salt given and no vault, by the contract's own functions. */
   proposalIdentity(change: RoundChangeOnTheWire, salt: string): Promise<ProposalIdentity>;
-  /**
-   * **THE IDENTITY ON CHAIN A LEG'S RUN WOULD HAVE, RAISED OVER THE HEAD IT
-   * SEALS**, made here with the contract's own functions (`vouchedRunIdentityOf`);
-   * null for a run of no vault.
-   */
+  /** The identity on chain a leg's run would have, raised over the head it seals; null for a run of no vault. */
   vouchedRunIdentity(run: VouchedRunOnTheWire): Promise<string | null>;
   /** The value a company-wide run names in place of a vault, made with the account's own function. */
   companyWide(): Promise<string>;
   /**
-   * Where the chain keeps a vault's spending policy for a currency, its marker
-   * and the approvals a policy change needs, and with `policy` the commitment it
-   * makes, and with `policy` and a run's `total` the approvals its band needs,
-   * each made with the account's own functions.
+   * Where the chain keeps a vault's spending policy for a currency, its marker and the approvals a change needs; with
+   * `policy` its commitment, and with a run's `total` the approvals its band needs.
    */
   spendingPolicyKeys(input: SpendingPolicyKeysAsked): Promise<SpendingPolicyKeys>;
   /**
@@ -234,9 +178,8 @@ export interface VaultBuilderClient {
   /** The key the account keeps the approvals any change to a spending policy needs under, made with the account's own function. */
   policyBarKey(): Promise<string>;
   /**
-   * Why a wallet's claim of an unshielded address does not prove it for this company, record and payslip key, or null
-   * when it does, checked with the ledger in the worker (`signedClaimRefusal`). Absent from a builder that cannot check
-   * one, and a read that needs it then fails rather than skip the check.
+   * Why a wallet's claim of an unshielded address does not prove it for this company, record and key, or null; absent from a
+   * builder that cannot check one, and a read that needs it then fails rather than skip the check.
    */
   addressClaimRefusal?(claim: UnshieldedAddressClaim, f: AddressClaimFor): Promise<string | null>;
   /**
@@ -251,38 +194,21 @@ export interface VaultBuilderClient {
     opened: OpenedRound;
   }): Promise<{ tx: string }>;
   /**
-   * **AN APPROVED RUN CHARGED TO ITS VAULT'S PERIOD**, built and proved here
-   * against the account's state at one block (base64), with the period's
-   * running total worked out again from that state and `runs`, the company's
-   * runs that may have been charged to it. `tx` is null when the chain already
-   * holds the run as charged; `spent` is the period's total before this charge.
+   * An approved run charged to its vault's period, built and proved against the account's state at one block; `tx` is null
+   * when the chain already holds it as charged, `spent` the period's total before this charge.
    */
   clearRun(input: {
     account: string; run: RunToChargeOnTheWire; runs: readonly RunTreeOnTheWire[]; chain: { accountState: string; parameters: string };
   }): Promise<{ tx: string | null; spent: string | null }>;
-  /**
-   * **WHAT A VAULT HAS BEEN CHARGED IN ONE PERIOD**, worked out again from the
-   * account's state at one block (base64) and the company's runs, and taken only
-   * when it opens the commitment the chain holds. Decimal digits.
-   */
+  /** What a vault has been charged in one period, worked out again and taken only when it opens the chain's commitment. */
   periodTotal(input: { accountState: string; total: PeriodTotalAskOnTheWire }): Promise<string>;
-  /**
-   * **WHETHER THE CHAIN HOLDS A RUN AS CHARGED**, read off the account's state
-   * at one block (base64): its proposal open and charged, open and not yet
-   * charged, or not open.
-   */
+  /** Whether the chain holds a run as charged, read off the account's state at one block. */
   runCharged(input: { accountState: string; proposal: string }): Promise<RunChargeStanding>;
-  /**
-   * The head the latest recovery carried out wrote (hex), thirty-two zero bytes before any, read off the account's
-   * state (base64) by the account's own reader and key. Reads no chain: the caller reads the state at the indexer the
-   * person's own wallet names.
-   */
+  /** The head the latest recovery carried out wrote (hex; zero bytes before any), read off the account's state. Reads no chain. */
   lastRecovery(input: { accountState: string }): Promise<string>;
   /**
-   * The head after each batch asked about, each made with the account's own `anchorHeadOf` over `anchorHeldOf` of the
-   * batch and the holders its header names, and the seats those holders' leaves name when they make the root they name
-   * (null when they do not); and the same seats for each of `holders`, as a directory version's leaf names them. Hex.
-   * Reads no chain.
+   * The head after each batch asked about, by the account's own functions, and the seats its holders' leaves name where
+   * they make the root named (null where not); the same seats for each of `holders`. Reads no chain.
    */
   anchorHeads(input: {
     after: readonly HeadStepAsked[]; holders?: readonly BatchHolders[];
@@ -297,35 +223,23 @@ export interface VaultBuilderClient {
    * the tag that seat anchors under in `account`; with `own`, this signer's own opening, leaf and tag. Hex. Reads no chain.
    */
   seatOpenings(input: {
-    account: string; openings: ReadonlyArray<{ publicKey: string; scope: string; blinding: string }>; own?: SignerMaterial;
+    account: string; openings: readonly { publicKey: string; scope: string; blinding: string }[]; own?: SignerMaterial;
   }): Promise<SeatOpeningsAnswer>;
   /**
-   * **EVERY HEAD THE ACCOUNT'S HISTORY SHOWS, OLDEST FIRST, AND WHO HOLDS THE
-   * ACCOUNT IN ITS LATEST STATE**, read in this worker from the account's
-   * history at the indexer the person's own wallet names (`indexer`), and from
-   * nowhere else: the head the last anchor call of each block left, the
-   * committee after that block, and the block; the last is the head the account
-   * holds. `now` is who holds it in the history's latest state, as a batch's
-   * header names them, and `seatsNow` the seats it names.
+   * Every head the account's history shows, oldest first, and who holds the account in its latest state, read in this
+   * worker at the wallet's indexer and from nowhere else.
    */
   anchorsOnChain(input: { account: string; indexer: { indexerUri: string; indexerWsUri: string } }): Promise<AnchorsOnChain>;
   /**
-   * **WHERE EACH PROPOSAL ASKED ABOUT STANDS ON THE CHAIN**, by its identity on
-   * chain, read in this worker from the same history at the indexer the
-   * person's own wallet names (`indexer`), and from nowhere else. With `seat`,
-   * this device's signing secret, each says whether that seat's approval is
-   * already counted (`approvedHere`) and, while held, whether that seat raised
-   * it (`raisedHere`), which decides who may withdraw a change to the company.
+   * Where each proposal asked about stands on the chain, read in this worker at the wallet's indexer; with `seat`, also
+   * whether that seat approved it and, while held, raised it.
    */
   roundsOnChain(input: {
     account: string; indexer: { indexerUri: string; indexerWsUri: string }; chainIds: readonly string[]; seat?: string;
   }): Promise<Record<string, RoundOnChain>>;
   /**
-   * **WHICH OF THE LEAVES ASKED ABOUT THE ACCOUNT RECORDS PAID**, by each leaf as 64 lower-case hex digits: true once
-   * the account's `movements` hold the entry its own `paidMovementOf` makes of that leaf. Read in this worker from the
-   * latest state of the history at the indexer the person's own wallet names, and from nowhere else; a state that
-   * cannot be read is refused, never answered "not paid". `false` means only "not seen in the newest state this indexer
-   * holds", which an indexer behind the chain gives for a leaf just paid: never "owed", always "not yet seen".
+   * Which leaves the account records paid, read at the wallet's indexer from the newest state; `false` means only not yet
+   * seen there, never owed, and a state that cannot be read is refused.
    */
   paidLeaves(input: { account: string; indexer: { indexerUri: string; indexerWsUri: string }; leaves: readonly string[] }): Promise<Record<string, boolean>>;
   /**
@@ -334,10 +248,8 @@ export interface VaultBuilderClient {
    */
   runsOutrun(input: { account: string; indexer: { indexerUri: string; indexerWsUri: string } }): Promise<Record<string, number>>;
   /**
-   * **THE SEAT EACH INVITATION'S PROPOSAL TOOK**, by the proposal's identity on chain: the one leaf the `seatInvited`
-   * call that closed it put into the account's signers, read from that call's own transaction, or null where no such
-   * call closed it (`seatsInvitedIn`). Read in this worker from the history at the indexer the person's own wallet
-   * names, and from nowhere else; a seating it cannot read is refused, never answered as no seat.
+   * The seat each invitation's proposal took, from the `seatInvited` call that closed it, or null where none did; read at
+   * the wallet's indexer, and a seating it cannot read is refused, never answered as none.
    */
   invitedSeats(input: {
     account: string; indexer: { indexerUri: string; indexerWsUri: string }; proposals: readonly string[];
@@ -356,39 +268,24 @@ export interface VaultBuilderClient {
     held: Pick<BatchHolders, 'approvals' | 'signerRoot'>;
   }): Promise<{ tx: string }>;
   /**
-   * **A RECOVERY OF THE RECORD ANCHOR, BUILT AND PROVED HERE**, as an anchor
-   * call: the recovery's batch folded into the head this device read, resuming
-   * from the head `resumesFrom` its quorum approved under `proposal`, raised
-   * with `proposalSalt`, before `latest`, while the head the latest recovery
-   * carried out wrote is still `lastRecovery`; refused unless that proposal is
-   * approved and the holders named still hold the account. `placement` is the
-   * section of its transaction the call lands in, read off it: in the fallible
-   * one, a carrying out another anchor beats pays its fee.
+   * A recovery of the record anchor built and proved here, resuming from the head its quorum approved; refused unless that
+   * proposal is approved and the holders named still hold the account. `placement` is where the call lands.
    */
   recoverAnchor(input: {
     account: string; material: SignerMaterial; chain: AccountCallChainOnTheWire; previous: string; batch: string;
     held: Pick<BatchHolders, 'approvals' | 'signerRoot'>; resumesFrom: string; latest: string; lastRecovery: string;
     proposal: string; proposalSalt: string;
   }): Promise<{ tx: string; placement: AnchorPlacement }>;
-  /**
-   * **WHAT A CALL TO THE ACCOUNT ALONE IS BUILT ON**, read in this worker at one
-   * block from the indexer the person's own wallet names (`indexer`), and never
-   * from the company's service: the account's state and the ledger's
-   * parameters. Null while the indexer holds the account at no block.
-   */
+  /** What a call to the account alone is built on, read at one block at the wallet's indexer; null while it holds none. */
   accountCallChain(input: { account: string; indexer: { indexerUri: string; indexerWsUri: string } }): Promise<AccountCallChainOnTheWire | null>;
   /**
-   * **WHETHER THE COMPANY'S ACCOUNT IS ON THE CHAIN, BY THE CHAIN'S OWN TIME**, read in this worker at the indexer the
-   * person's own wallet names and never from the service: whether a contract is held at the address, the time of the
-   * newest block named in the same answer, and the newest time to live of the kept transactions (`transactions`, base64),
-   * null when one of them cannot be read. It throws when the indexer cannot say.
+   * Whether the company's account is on the chain by the chain's own time, read at the wallet's indexer: whether it is held,
+   * the newest block's time, and the newest time to live of `transactions`; throws when the indexer cannot say.
    */
   accountPresence?(input: { account: string; indexer: { indexerUri: string; indexerWsUri: string }; transactions: string[] }): Promise<AccountPresenceOnTheWire>;
   /**
-   * Where a vault's start stands, read off both contracts' states at one block
-   * (base64), and with `secret` the secret run made from it over `previous` (the
-   * commitment it replaces; zero when absent), finding among `earlier` the secret
-   * a replacement carries. `now` is this device's clock in seconds, as digits.
+   * Where a vault's start stands, read off both contracts' states at one block, and with `secret` the secret run made over
+   * `previous`, finding among `earlier` the one a replacement carries. `now` is this device's clock in seconds.
    */
   startStanding(input: {
     vault: string; account: string; accountState: string; vaultState: string;
@@ -409,12 +306,7 @@ export interface VaultBuilderClient {
   writeSecretCopy(input: { vault: string; run: SecretRunOnTheWire; place: number; state: string; parameters: string }): Promise<{ tx: string }>;
   /** The vault retired under the proposal its signers approved and that proposal's salt, built against one block's view of both contracts. */
   retire?(input: Omit<RetireAsk, 'id' | 'network' | 'ask'>): Promise<{ tx: string }>;
-  /**
-   * Has the worker fetch and check, ahead of any proof, the public parameters the
-   * circuits this app proves need, through the same checked source a proof reads.
-   * Resolves once they are held on this device; refuses with the worker's own
-   * words when one could not be fetched or is not the published file.
-   */
+  /** Fetches and checks the public parameters every circuit this app proves needs, ahead of any proof. */
   provingWarmed?(): Promise<void>;
 }
 
@@ -453,13 +345,19 @@ export const CHAIN_READS: ReadonlySet<string> = new Set([
 
 /** The answers for `asked`, in its order, or a refusal when the worker left a vault out or answered for another. */
 export const everyVaultAnswered = (
-  asked: readonly string[], reads: ReadonlyArray<{ readonly vault: string; readonly read: VaultOnChainOnTheWire }>,
+  asked: readonly string[], reads: readonly { readonly vault: string; readonly read: VaultOnChainOnTheWire }[],
 ): VaultOnChainOnTheWire[] => {
   if (!Array.isArray(reads) || reads.length !== asked.length || reads.some((r, i) => r?.vault !== asked[i])) {
     throw new Error('the read of the vaults on the chain did not answer for every vault asked, so none of it is used.');
   }
   return reads.map((r) => r.read);
 };
+
+/** Whether a message from the worker is an answer: it carries the ask's number and whether it was answered. */
+const isAnswer = (data: object): data is VaultAnswer => 'id' in data && typeof data.id === 'number' && 'ok' in data && typeof data.ok === 'boolean';
+
+/** Whether an answer answers the ask `ask`: answered, and for that ask. */
+export const answers = <A extends VaultAsk['ask']>(a: VaultAnswer, ask: A): a is Extract<VaultAnswer, { ask: A }> => a.ok && a.ask === ask;
 
 /** What the worker says when its code is loaded and it starts on an ask: a read's time limit starts here. */
 export const ASK_STARTED = 'vault-ask-started';
@@ -472,21 +370,8 @@ interface Reached {
 type Reach = (hear: (data: unknown) => void, stopped: (reason: 'stopped' | 'unreadable-answer') => void) => Promise<Reached>;
 
 /**
- * **EVERY ASK ANSWERS OR FAILS WITH A REASON INSIDE THE TIME LIMIT.** An ask
- * fails when `PROOF_CEILING_MS` passes since the later of its own posting and
- * the worker's last word about work in progress: a proof starting or ending, or
- * a fetch of proving material starting or ending. An answer to another ask is
- * not such a word, so an ask whose work never finishes is not held open by the
- * asks answered around it. A proof on this device's one
- * thread blocks the worker, so its silence is what this hears. A failure stops
- * the worker and fails every ask waiting on it, since the page cannot tell which
- * ask held it up; the next ask reaches a new one. Nothing a stopped worker still
- * says is heard.
- *
- * A read of the network is also held to SERVICE_READ_BOUND_MS, from when the
- * worker says it has started it: the worker loads its code on its first ask,
- * and that load is bounded by the time limit above, not by the read's. The
- * worker saying it started an ask is not a word about work in progress.
+ * Every ask answers or fails with a reason inside the time limit, counted from the later of its posting and the worker's
+ * last word about work in progress; a failure stops the worker and fails every ask waiting, and a read is bounded too.
  */
 function askOver(reach: Reach, network: string, now: () => number) {
   let next = 1;
@@ -542,12 +427,12 @@ function askOver(reach: Reach, network: string, now: () => number) {
       arm();
       return;
     }
-    if (typeof m.id !== 'number') return;
-    const w = waiting.get(m.id);
+    if (!isAnswer(data)) return;
+    const w = waiting.get(data.id);
     if (w === undefined) return;
-    waiting.delete(m.id);
-    proofs.delete(m.id);
-    w.resolve(data as VaultAnswer);
+    waiting.delete(data.id);
+    proofs.delete(data.id);
+    w.resolve(data);
     arm();
   };
   const reached = (): Promise<{ readonly at: number; readonly reached: Reached }> => {
@@ -571,7 +456,8 @@ function askOver(reach: Reach, network: string, now: () => number) {
     try {
       live = await reached();
     } catch (e) {
-      throw new VaultAskFailed(request.ask, 'did-not-start', (e as Error)?.message ?? FAILED_BECAUSE['did-not-start']);
+      const why = typeof e === 'object' && e !== null && 'message' in e && typeof e.message === 'string' ? e.message : undefined;
+      throw new VaultAskFailed(request.ask, 'did-not-start', why ?? FAILED_BECAUSE['did-not-start']);
     }
     const id = next;
     next += 1;
@@ -579,11 +465,11 @@ function askOver(reach: Reach, network: string, now: () => number) {
       waiting.set(id, { ask: request.ask, postedAt: now(), resolve, reject });
     });
     const read = CHAIN_READS.has(request.ask);
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let readTimer: ReturnType<typeof setTimeout> | undefined;
     const outOfTime = new Promise<never>((_, refuse) => {
       if (!read) return;
       readStarts.set(id, () => {
-        timer = setTimeout(() => {
+        readTimer = setTimeout(() => {
           waiting.delete(id);
           proofs.delete(id);
           arm();
@@ -601,19 +487,19 @@ function askOver(reach: Reach, network: string, now: () => number) {
     arm();
     let a: VaultAnswer;
     if (read) {
-      try { a = await Promise.race([answered, outOfTime]); } finally { clearTimeout(timer); readStarts.delete(id); }
+      try { a = await Promise.race([answered, outOfTime]); } finally { clearTimeout(readTimer); readStarts.delete(id); }
     } else {
       a = await answered;
     }
     if (a.ok !== true) {
-      const refused = a as { error: string; name?: string; kind?: string };
+      const refused = a;
       throw new VaultAskFailed(request.ask, 'answered', refused.error, {
         ...(typeof refused.name === 'string' ? { name: refused.name } : {}),
         ...(typeof refused.kind === 'string' ? { kind: refused.kind } : {}),
       });
     }
-    if (a.ask !== request.ask) throw new Error('the vault worker answered a different question.');
-    return a as Extract<VaultAnswer, { ask: A }>;
+    if (!answers(a, request.ask)) throw new Error('the vault worker answered a different question.');
+    return a;
   };
   const proofsInProgress = (): readonly ProofInProgress[] => {
     const t = now();
@@ -622,25 +508,16 @@ function askOver(reach: Reach, network: string, now: () => number) {
   return { ask, proofsInProgress, opened: () => reached().then(() => undefined) };
 }
 
-/**
- * A client over a worker that is already running and listened to for its
- * messages only. `network` is the deployment's own network name. It has the
- * time limit; a failure cannot stop this worker, so the next ask goes to it
- * again.
- */
+/** A client over a worker already running and listened to; a failure cannot stop this worker, so the next ask goes to it. */
 export function vaultBuilderOver(worker: WorkerLike, network: string, now: () => number = Date.now): VaultBuilderClient {
-  let hearNow: (data: unknown) => void = () => {};
+  let hearNow: (data: unknown) => void = () => { /* nothing is heard before the client is first asked */ };
   worker.addEventListener('message', (event) => hearNow(event.data));
-  const reached: Reached = { post: (m) => worker.postMessage(m), stop: () => {} };
+  const reached: Reached = { post: (m) => worker.postMessage(m), stop: () => { /* a worker this client did not start is not its to stop */ } };
   const { ask, proofsInProgress } = askOver(async (hear) => { hearNow = hear; return reached; }, network, now);
   return clientFrom(ask, proofsInProgress);
 }
 
-/**
- * **THE WORKER STARTED ONLY WHEN AN ASK NEEDS ONE.** Each worker `start` makes
- * is waited for until it says it is ready, for thirty seconds; its error after
- * that fails every ask waiting on it, and the next ask starts another.
- */
+/** Starts a worker only when an ask needs one, waiting thirty seconds for it to say it is ready. */
 const reachOver = (start: () => VaultWorkerLike): Reach => (hear, stopped) => new Promise<Reached>((resolve, reject) => {
   const worker = start();
   let ready = false;
@@ -650,7 +527,8 @@ const reachOver = (start: () => VaultWorkerLike): Reach => (hear, stopped) => ne
   }, START_MS);
   worker.addEventListener('message', (event) => {
     if (!ready) {
-      if ((event.data as { kind?: unknown } | null)?.kind !== 'vault-worker-ready') return;
+      const said: unknown = event.data;
+      if (typeof said !== 'object' || said === null || !('kind' in said) || said.kind !== 'vault-worker-ready') return;
       ready = true;
       clearTimeout(timer);
       resolve({ post: (m) => worker.postMessage(m), stop: () => worker.terminate() });
@@ -674,16 +552,12 @@ export function vaultBuilderOnWorkers(start: () => VaultWorkerLike, network: str
   return clientFrom(ask, proofsInProgress);
 }
 
-/**
- * The name the person's wallet gives its own vault builder's worker: a worker
- * of that name is started by the wallet, with the wallet's own keys and
- * prover, and the builder does not start itself again in it with the page's.
- */
+/** The name the wallet gives its own vault builder's worker, in which the page's builder does not start itself. */
 export const WALLET_VAULT_BUILDER = 'wallet-vault-builder';
 
 /** The page's client, once its first worker has said it is ready; a later worker is started when an ask needs one. */
 export function startVaultBuilder(network: string): Promise<VaultBuilderClient> {
-  const start = () => new Worker(new URL('./vault-worker-entry.js', import.meta.url), { type: 'module', name: 'vault-builder' }) as unknown as VaultWorkerLike;
+  const start = () => new Worker(new URL('./vault-worker-entry.js', import.meta.url), { type: 'module', name: 'vault-builder' });
   const { ask, proofsInProgress, opened } = askOver(reachOver(start), network, Date.now);
   return opened().then(() => clientFrom(ask, proofsInProgress));
 }

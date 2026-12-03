@@ -1,45 +1,28 @@
 /**
- * **PAYROLL RUNS AND THEIR RETRIES, RAISED AND SENT FROM THIS DEVICE.**
- *
- * What the device sends is made from the company's records here, and before
- * anything is built it checks that the payments are the ones written down for
- * the proposal and that the vault can pay them. It refuses a leg the service
- * names in another asset or form than asked, a payment it cannot check, and an
- * order that is not the raise it was asked to send. It also says which unpaid
- * people a closed run may retry, which retries are still pending, and whether
- * a run may still be withdrawn.
+ * Payroll runs and their retries, raised and sent from this device: made from the company's records here, and refused
+ * before anything is built unless the payments are the proposal's and the vault can pay them.
  */
-import type { KeysHeld } from '../../../src/core/company-key.js';
 import {
-  assets as theAssets,
-  symbolOf,
   type AssetId,
   type AssetRegistry,
-  type LedgerForm
+  assets as theAssets,
+  type LedgerForm,
+  symbolOf
 } from '../../../src/core/assets.js';
-import {
-  refuseWhatTheVaultCannotPay,
-  type PaymentAsked,
-  type VaultHoldings
-} from '../../../src/core/vault-holdings.js';
+import type { KeysHeld } from '../../../src/core/company-key.js';
 import {
   DEVICE_RAISE_VERSION,
-  WRITTEN_DOWN_IS_NOT_WHAT_IS_CHECKED,
+  type PaymentChecked,
   paymentsCheckedDigest,
-  type PaymentChecked
+  WRITTEN_DOWN_IS_NOT_WHAT_IS_CHECKED
 } from '../../../src/core/device-raise.js';
-import type { RaiseRunOrder } from './governed-call-builder.js';
-import type { CompanyRecordsHere } from './run-rebuilt-here.js';
-import { handedOver } from './hand-over.js';
-import { raiseLegHere, raiseRetryHere, type LegRaiseDoors } from './run-raised-here.js';
 import { paysCommitmentOf } from '../../../src/core/proposal-filing.js';
 import {
-  legPaymentsHere,
-  raiseOrderHere,
-  retryOrderHere,
-  retryPaymentsHere,
-  NotMadeHere
-} from './material-made-here.js';
+  type PaymentAsked,
+  refuseWhatTheVaultCannotPay,
+  type VaultHoldings
+} from '../../../src/core/vault-holdings.js';
+import type { RaiseRunOrder } from './governed-call-builder.js';
 import {
   filerHere,
   type GovernedCallDoors,
@@ -49,35 +32,38 @@ import {
   theRoundAsked,
   waitFor
 } from './governed-call-on-device.js';
+import { handedOver } from './hand-over.js';
+import {
+  legPaymentsHere,
+  NotMadeHere,
+  raiseOrderHere,
+  retryOrderHere,
+  retryPaymentsHere
+} from './material-made-here.js';
+import { raiseRetryHere } from './retry-raised-here.js';
+import { type LegRaiseDoors, raiseLegHere } from './run-raised-here.js';
+import type { CompanyRecordsHere } from './run-rebuilt-here.js';
 
 /** A proposal written down and not yet sent, as the service hands it to the device that builds it. */
 export interface RaiseOrderOnTheWire {
   readonly proposalId: string;
   readonly chainId: string;
   readonly order: RaiseRunOrder;
-  /**
-   * What the proposal written down commits to paying, from its own record: the
-   * commitment its filing carries (`paysCommitmentOf`), keyed with the salt and
-   * the company's asset blinding in `order.half`. The payments the vault is
-   * checked for are held to it.
-   */
+  /** The commitment the proposal's filing carries to what it pays; the payments the vault is checked for are held to it. */
   readonly pays: string;
 }
 
 /** A retry written down and not yet sent: its proposal, and the people it pays as positions in the leg. */
 export interface RetryOrderOnTheWire extends RaiseOrderOnTheWire {
-  readonly indices: ReadonlyArray<number>;
+  readonly indices: readonly number[];
 }
 
-/**
- * What raising one leg will ask its vault to pay, as the service hands it over:
- * a kind, a token and an amount per payment, and nothing about who is paid.
- */
+/** What raising one leg asks its vault to pay: a kind, a token and an amount per payment, and nothing about who is paid. */
 export interface LegPaymentsOnTheWire {
   readonly asset: string;
   /** The form the leg pays in: privately from notes, or publicly from the vault's balance. */
   readonly form?: LedgerForm;
-  readonly payments: ReadonlyArray<PaymentChecked<string, string>>;
+  readonly payments: readonly PaymentChecked<string, string>[];
 }
 
 /** What a raise or a retry is built from and checked against, each made on this device. */
@@ -127,11 +113,7 @@ const madeFor = (doors: GovernedCallDoors): MadeHereDoors => {
   return madeFromTheRecords(doors.records, doors.accountId);
 };
 
-/**
- * **WHAT IS SENT AGAIN IS A RAISE, OF THE PROPOSAL IT NAMES.** Anything else is
- * refused before the worker is asked, which also builds the run again and holds
- * it to the proposal's identity.
- */
+/* What is sent again must be a raise of the proposal it names; anything else is refused before the worker is asked. */
 function refuseAnOrderThatIsNotThisRaise(order: RaiseOrderOnTheWire): void {
   const o = order.order as { circuit?: unknown; proposal?: unknown };
   if (o.circuit !== 'propose' || String(o.proposal).toLowerCase() !== String(order.chainId).toLowerCase()) {
@@ -141,14 +123,15 @@ function refuseAnOrderThatIsNotThisRaise(order: RaiseOrderOnTheWire): void {
   }
 }
 
+/* Which leg a call names: its token, and its form only where the run pays that token both privately and publicly. */
+const legAsked = (input: { asset?: string; form?: LedgerForm }): { asset?: string; form?: LedgerForm } => ({
+  ...(input.asset === undefined ? {} : { asset: input.asset }),
+  ...(input.form === undefined ? {} : { form: input.form })
+});
+
 /**
- * Builds the proposal written down, sends it, and waits for the chain to hold
- * it. **What it is built from is made on this device from the company's
- * records**, never handed over by the service. **The vault is checked on this
- * device first, every time** - a first send and a send again alike - because a
- * proposal written down days ago is paid from the vault as it is now. What was
- * checked is held to the commitment the proposal written down carries, and the
- * send carries only the proven call: the service is told nothing of what it pays.
+ * Builds the proposal written down from the company's records here, checks the vault as it is now, sends it and waits for
+ * the chain to hold it; the service is told nothing of what it pays.
  */
 export async function sendRaiseFromDevice(
   doors: RaiseDoors,
@@ -176,10 +159,7 @@ export async function sendRaiseFromDevice(
   );
 }
 
-/**
- * Builds and proves what the service wrote down, hands it to `send` (or, on another way, to the person's wallet or the company's own service),
- * and waits for the chain to hold it.
- */
+/* Builds and proves what the service wrote down, hands it to `send` (or the wallet, or the company's own service), and waits for the chain. */
 async function buildAndSend(
   doors: GovernedCallDoors,
   order: RaiseOrderOnTheWire,
@@ -219,24 +199,9 @@ export interface RaiseDoors extends GovernedCallDoors {
 
 const DIGITS = /^[0-9]+$/u;
 
-/**
- * **WHICH LEG A CALL NAMES**: its token, and its form where the run pays that
- * token both privately and publicly, as two legs side by side. Either is left
- * out where the run leaves no doubt, and nothing else is sent.
- */
-const legAsked = (input: { asset?: string; form?: LedgerForm }): { asset?: string; form?: LedgerForm } => ({
-  ...(input.asset === undefined ? {} : { asset: input.asset }),
-  ...(input.form === undefined ? {} : { form: input.form })
-});
-
-/**
- * **WHETHER THE VAULT CAN PAY THIS LEG'S PAYMENTS, PRIVATE OR PUBLIC, ASKED
- * HERE BEFORE ANYTHING IS SENT.** The vault's notes are opened on this device
- * and nowhere else, and the service no longer asks about public money either,
- * so this is the one place the question is answered for both forms. The leg's
- * payments are made on this device from the company's records; nothing about
- * them goes to the service. A refusal writes nothing and spends nothing. What
- * comes back is the digest of the payments checked.
+/*
+ * Whether the vault can pay this leg, privately or publicly, asked here before anything is sent: the one place it is
+ * answered for both forms. A refusal writes and spends nothing; returns the digest of the payments checked.
  */
 async function refuseALegTheVaultCannotPay(
   doors: RaiseDoors,
@@ -253,21 +218,14 @@ async function refuseALegTheVaultCannotPay(
   return refusePaymentsTheVaultCannotPay(doors, leg, input);
 }
 
-/**
- * **THE CHECK ITSELF, OVER THE PAYMENTS MADE HERE FROM THE COMPANY'S RECORDS** -
- * a leg's, or a retry's. The digest returned is over exactly those payments, in
- * their order.
- *
- * **AND, WHEN A PROPOSAL IS WRITTEN DOWN, AGAINST THAT PROPOSAL.** Its digest
- * must be the digest of these payments, and its count of payees is the count
- * the payments are checked against, so what is checked is what will be built
- * and sent. Before anything is written down there is no proposal yet, and the
- * service compares what it writes down with the digest this returns.
+/*
+ * Checks the payments made here (a leg's or a retry's) and, once a proposal is written down, that its digest and payee
+ * count are these payments', so what is checked is what is sent. Returns the digest over them, in order.
  */
 async function refusePaymentsTheVaultCannotPay(
   doors: RaiseDoors,
   leg: LegPaymentsOnTheWire,
-  input: { asset?: string; form?: LedgerForm; vault: string; order?: RaiseOrderOnTheWire }
+  input: { asset?: string; form?: LedgerForm; vault: string; order?: RaiseOrderOnTheWire; sentAgain?: boolean }
 ): Promise<string> {
   if (
     (input.asset !== undefined && leg.asset !== input.asset) ||
@@ -294,12 +252,7 @@ async function refusePaymentsTheVaultCannotPay(
   const checked = paymentsCheckedDigest(leg.payments);
   let payees = BigInt(payments.length);
   if (input.order !== undefined) {
-    /*
-     * **WHAT IS CHECKED IS WHAT THE PROPOSAL WRITTEN DOWN COMMITS TO PAYING.**
-     * The payments come from the run's record of the leg; the commitment from
-     * the proposal's own record, signed by the seat that filed it. Two records,
-     * so a run changed after its proposal was written down is refused here.
-     */
+    /* Payments from the run's record, commitment from the proposal's signed record: a run changed after its proposal is refused. */
     const half = input.order.order.half as { proposalSalt?: unknown; assetBlinding?: unknown } | undefined;
     const salt = String(half?.proposalSalt ?? '');
     const assetBlinding = String(half?.assetBlinding ?? '');
@@ -319,9 +272,6 @@ async function refusePaymentsTheVaultCannotPay(
       );
     }
     payees = BigInt(input.order.order.run.payees);
-    /* A retry is raised over its leg's own tree and pays only the people it names. */
-    const named = (input.order as { indices?: unknown }).indices;
-    if (Array.isArray(named)) payees = BigInt(named.length);
   }
   await refuseWhatTheVaultCannotPay(
     doors.holdings,
@@ -330,7 +280,8 @@ async function refusePaymentsTheVaultCannotPay(
       asset: (doors.assets ?? theAssets).require(leg.asset as AssetId),
       total: payments.reduce((a, p) => a + p.amount, 0n),
       payees,
-      payments
+      payments,
+      sentAgain: input.sentAgain === true
     },
     ['shielded', 'unshielded']
   );
@@ -338,23 +289,12 @@ async function refusePaymentsTheVaultCannotPay(
 }
 
 /**
- * **ONE LEG OF A RUN, RAISED FROM THIS DEVICE** (`raiseLegHere`), and waited
- * on until the chain holds it. The proposal and the run as raised are filed with
- * the proven raise, so a device that stops part way leaves a proposal that can
- * be sent again with `sendRaiseFromDevice`, never a second proposal over the
- * same people.
+ * Raises one leg of a run from this device and waits for the chain; filed with the proven raise, so a device that stops
+ * part way leaves a proposal `sendRaiseFromDevice` sends again, never a second one over the same people.
  */
 export async function raiseRunOnDevice(
   doors: LegRaiseDoors,
-  input: {
-    runId: string;
-    viewingKey: KeysHeld;
-    asset?: string;
-    form?: LedgerForm;
-    vault: string;
-    opensAt: string;
-    closesAt: string;
-  }
+  input: Parameters<typeof raiseLegHere>[1]
 ): Promise<RoundOnThePage> {
   const sent = await onChainHere(doors, await raiseLegHere(doors, input));
   if (sent.raisedAt) return sent;
@@ -362,38 +302,21 @@ export async function raiseRunOnDevice(
 }
 
 /**
- * **WHO A RETRY OF A STOPPED RUN PAYS: THE PEOPLE THE RUN HAS NOT PAID, AND
- * NOBODY ELSE.** Read from the run's own payment view, as positions in the leg.
- * A person the account records as paid is never named, and neither is one a
- * person decided not to pay. Nothing is offered when the view could not say who
- * was paid, or could not prove its people are this run's: a retry chosen from an
- * answer about another payroll would be a retry of the wrong people.
- *
- * **AND ONLY WHEN THE RETRY CAN BE RAISED: NOBODY WHILE THE RUN'S WINDOW HAS NOT
- * CLOSED, AND NOBODY A SENT RETRY CAN STILL PAY.** While the run's own round can
- * still pay them a retry would be a second round over the same people, and so
- * would a retry over people another retry on the chain still covers; the
- * company refuses both. So the people offered are the view's `stranded` - owed,
- * with nothing left that can pay them - and none of its `outstanding` beyond.
+ * Who a retry of a stopped run pays: the people it has not paid, and nobody once a sent retry can still pay them or while
+ * the run's window is open; nobody when the view could not prove who was paid. Positions in the leg.
  */
 export function unpaidToRetry(
   view: {
     readonly answered: boolean;
     readonly status?: {
       readonly verified: boolean;
-      readonly outstanding: ReadonlyArray<{ readonly index: number; readonly state: string }>;
+      readonly outstanding: readonly { readonly index: number; readonly state: string }[];
       readonly phase?: string;
-      readonly stranded?: ReadonlyArray<{ readonly index: number; readonly state: string }>;
+      readonly stranded?: readonly { readonly index: number; readonly state: string }[];
     };
   },
-  /**
-   * People a retry not yet seen on chain already covers: written down and not
-   * sent, sent and not yet seen, or whose raise did not answer. The view counts
-   * only retries the chain holds, so it still lists these people as stranded;
-   * the company refuses a second retry over them while that one's window is
-   * open. They are not offered here - their own retry is, to be sent.
-   */
-  covered: ReadonlyArray<number> = []
+  /** People a retry not yet seen on chain already covers; not offered here, since their own retry is to be sent. */
+  covered: readonly number[] = []
 ): number[] {
   if (!view.answered || !view.status?.verified) return [];
   if (view.status.phase !== 'closed') return [];
@@ -404,11 +327,7 @@ export function unpaidToRetry(
     .sort((a, b) => a - b);
 }
 
-/**
- * **A RETRY WRITTEN DOWN AND NOT YET SENT, BUILT AND SENT FROM THIS DEVICE.**
- * The vault is checked here for exactly the retry's payments right before the
- * send, every time, as a leg's are.
- */
+/** Builds and sends a retry written down and not yet sent, checking the vault for exactly its payments first, every time. */
 export async function sendRetryFromDevice(
   doors: RaiseDoors,
   input: {
@@ -433,7 +352,7 @@ export async function sendRetryFromDevice(
   await refusePaymentsTheVaultCannotPay(
     doors,
     await madeFor(doors).retryPayments(input.runId, input.viewingKey, order.indices, asked),
-    { ...asked, vault: order.order.run.vault, order }
+    { ...asked, vault: order.order.run.vault, order, sentAgain: true }
   );
   return buildAndSend(doors, order, input.viewingKey, (tx) =>
     service.send(order.proposalId, { tx, version: DEVICE_RAISE_VERSION, filer: filerHere(doors) })
@@ -441,23 +360,12 @@ export async function sendRetryFromDevice(
 }
 
 /**
- * **A RETRY OF SOME OF ONE LEG'S PEOPLE, RAISED FROM THIS DEVICE** over a tree
- * of its own (`raiseRetryHere`), and waited on until the chain holds it. A
- * device that stops part way leaves a retry written down that
- * `sendRetryFromDevice` sends as itself.
+ * Raises a retry of some of one leg's people over a tree of its own and waits for the chain; a device that stops part
+ * way leaves a retry written down that `sendRetryFromDevice` sends.
  */
 export async function raiseRetryOnDevice(
   doors: LegRaiseDoors,
-  input: {
-    runId: string;
-    viewingKey: KeysHeld;
-    asset?: string;
-    form?: LedgerForm;
-    indices: ReadonlyArray<number>;
-    vault: string;
-    opensAt: string;
-    closesAt: string;
-  }
+  input: Parameters<typeof raiseRetryHere>[1]
 ): Promise<RoundOnThePage> {
   const sent = await onChainHere(doors, await raiseRetryHere(doors, input));
   if (sent.raisedAt) return sent;

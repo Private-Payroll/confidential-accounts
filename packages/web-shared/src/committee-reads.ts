@@ -1,10 +1,7 @@
-/**
- * **WHO HOLDS EACH OF THE COMPANY'S CONTRACTS, AS THE CHAIN SHOWS IT, AND WHICH VAULTS ITS ACCOUNT LISTS.** The reads
- * `committee-here.ts` judges the super admins by, as plain answers that can cross from the vault worker to the page:
- * the ledger's state reader and the account's compiled reader stay where they load (the vault worker, or a test), and
- * the page asks for what they read (`vault-worker-client.ts`).
- */
+/* Who holds each of the company's contracts as the chain shows it, and which vaults its account lists: plain answers
+ * that cross from the vault worker, where the ledger's readers load, to the page (`vault-worker-client.ts`). */
 import { authorityIn, type ContractAuthority } from 'midnight-identity/profile/contract-authority';
+
 import type { VaultChainSource } from './vault-on-chain-here.js';
 
 /** A contract's authority as its state carries it, or the sentence naming what is missing (`authorityIn`). */
@@ -23,20 +20,26 @@ export interface CommitteeReads {
   readonly authorityAt: (address: string) => Promise<AuthorityRead | null>;
 }
 
+/** What these reads read of the account's ledger: the vaults it adopted, and those it retired with when. */
+export interface AccountVaultsView {
+  readonly vaults?: Iterable<Uint8Array>;
+  readonly retiredAt?: Iterable<[Uint8Array, unknown]>;
+}
+
 /** What the reads are made with where the ledger loads: the runtime's state reader and the account's compiled reader. */
-interface ReadersHere {
-  readonly runtimeState: { deserialize(bytes: Uint8Array): unknown };
-  readonly accountLedger: (data: unknown) => unknown;
+interface ReadersHere<D> {
+  readonly runtimeState: { deserialize(bytes: Uint8Array): { readonly data: D } };
+  readonly accountLedger: (data: D) => AccountVaultsView | null;
 }
 
 const hexOf = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
 
 /** A contract's state at the wallet's indexer, deserialized, or null when the indexer holds none there. */
-async function stateAt(
-  deps: ReadersHere,
+async function stateAt<D>(
+  deps: ReadersHere<D>,
   chain: Pick<VaultChainSource, 'contractState'>,
   address: string
-): Promise<unknown | null> {
+): Promise<{ readonly data: D } | null> {
   const served = await chain.contractState(address);
   return served === null || served === undefined ? null : deps.runtimeState.deserialize(served.serialize());
 }
@@ -45,8 +48,8 @@ async function stateAt(
  * The reads, made with the ledger's readers over `chain`. The account's lists are read off the same state as its
  * authority, and only once that authority could be read.
  */
-export const committeeReadsOf = (
-  deps: ReadersHere,
+export const committeeReadsOf = <D>(
+  deps: ReadersHere<D>,
   chain: Pick<VaultChainSource, 'contractState'>
 ): CommitteeReads => ({
   accountAt: async (account) => {
@@ -54,10 +57,7 @@ export const committeeReadsOf = (
     if (state === null) return null;
     const authority = authorityIn(state);
     if ('why' in authority) return { authority, vaults: null };
-    const view = deps.accountLedger((state as { data: unknown }).data) as {
-      vaults?: Iterable<Uint8Array>;
-      retiredAt?: Iterable<[Uint8Array, unknown]>;
-    } | null;
+    const view = deps.accountLedger(state.data);
     if (view?.vaults === undefined || view.retiredAt === undefined) return { authority, vaults: null };
     return {
       authority,

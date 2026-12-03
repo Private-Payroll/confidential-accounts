@@ -1,47 +1,24 @@
+import type { SignatureVerifyingKey, SigningKey } from '@midnightntwrk/ledger-v9';
 import { base64 } from '@scure/base';
+
 import type { Identity } from '../keys/derivation.js';
 import { committeeKeyFor, committeeSigningKeyFor } from './committee-key.js';
-import { usableOrigin } from './origin.js';
-import { readAccountAddress, readCompanyLabel } from './company-label.js';
 import type { AccountAddress, CompanyLabel } from './company-label.js';
-import type { CommitteeKeyOnTheWire, CreationRequest } from './request.js';
+import { readAccountAddress, readCompanyLabel } from './company-label.js';
 import {
   buildCreationInsert,
+  type CreationInsertPrimitives,
+  type CreationUpdate,
+  type OnChainOperation,
   operationOfKeyFile,
   operationsFromContractState,
-  verifierKeysMatch,
-  type CreationInsertPrimitives,
-  type OnChainOperation
+  verifierKeysMatch
 } from './contract-keys.js';
+import { usableOrigin } from './origin.js';
+import type { CommitteeKeyOnTheWire, CreationRequest } from './request.js';
 
-/**
- * WHAT THE FOUNDING SIGNER'S WALLET SHOWS, CHECKS AND SIGNS WHEN A PAGE ASKS IT
- * TO FINISH CREATING A COMPANY'S ACCOUNT.
- *
- * **NOTHING IS SENT UNTIL THIS IS SIGNED.** The account is created in two
- * transactions: the deploy, and one update that inserts the rest of its
- * circuits. The deploy is held from its first transaction by this person's own
- * committee key for the label this wallet drew, at a threshold of one, so the
- * update needs exactly one signature, this one.
- *
- * **THE WALLET READS THE DEPLOY ITSELF AND BUILDS WHAT IT SIGNS.** From the
- * unsent deploy: its address, worked out by the ledger from the deploy itself;
- * that it is held by this wallet's own key and nothing else, at a threshold of
- * one, never changed; that it carries the label this wallet drew; and that it
- * runs exactly this build's first circuits, each holding this build's key and
- * no other in either of its two key slots. From the keys the page names: that
- * they are exactly this build's other circuits. Only then does it build the one
- * update that inserts those keys into that address and nothing else, and sign
- * it. The address is what the person's wallet pins as the company's account.
- *
- * **WHAT "THIS BUILD'S" MEANS HERE**: digests of this build's compiled verifier
- * keys, taken when the wallet was built from the same files the page and the
- * service compile against, handed in by the screen. This file computes nothing
- * about keys on its own authority.
- *
- * **THIS FILE LOADS NO WEBASSEMBLY.** The ledger's classes and the label reader
- * are handed in by the screen, which loads them.
- */
+/** What the founding signer's wallet shows, checks and signs to finish creating a company's account: it reads the deploy
+ * itself and builds the one update it signs. It loads no WebAssembly: the screen hands in the ledger's classes. */
 
 export const CREATION_SIGNATURE_SCHEMA = 'midnight-identity/creation-signature/v1';
 
@@ -75,9 +52,13 @@ export interface ThisBuildsAccountKeys {
 }
 
 /** The ledger pieces this needs. `@midnightntwrk/ledger-v9` satisfies it. */
-export interface CreationLedger extends CreationInsertPrimitives {
+export interface CreationLedger<
+  K = object,
+  I = object,
+  U extends CreationUpdate = CreationUpdate
+> extends CreationInsertPrimitives<K, I, U> {
   Transaction: { deserialize(s: 'signature', p: 'proof', b: 'pre-binding', bytes: Uint8Array): unknown };
-  signData(signingKey: never, data: Uint8Array): { tag: string; value: string };
+  signData(signingKey: SigningKey, data: Uint8Array): { tag: string; value: string };
 }
 
 /** What the screen shows: worked out by this wallet, never taken from the page. */
@@ -96,38 +77,75 @@ const refuse = (why: string): never => {
   throw new CreationSignError(`${why} ${NOTHING}`);
 };
 
-interface DeployShape {
-  intents?: unknown;
-  guaranteedOffer?: unknown;
-  fallibleOffer?: unknown;
-}
+/** The address and starting state of the one contract a deploy creates. */
 interface DeployAction {
-  address?: unknown;
-  initialState?: {
-    maintenanceAuthority?: { committee?: Array<{ tag: string; value: string }>; threshold?: number; counter?: bigint };
-    serialize?: () => Uint8Array;
-  };
-  entryPoint?: unknown;
+  readonly address: unknown;
+  readonly initialState: object;
 }
 
+const isObject = (x: unknown): x is object => typeof x === 'object' && x !== null;
+
 /** The one deploy an unsent transaction carries, or a refusal. Read off the ledger's own objects. */
-function theOneDeploy(L: CreationLedger, deploy: string): DeployAction {
-  let tx: DeployShape;
+function theOneDeploy(L: Pick<CreationLedger, 'Transaction'>, deploy: string): DeployAction {
+  let tx: unknown;
   try {
-    tx = L.Transaction.deserialize('signature', 'proof', 'pre-binding', base64.decode(deploy)) as DeployShape;
+    tx = L.Transaction.deserialize('signature', 'proof', 'pre-binding', base64.decode(deploy));
   } catch {
     return refuse('What the page sent as the deploy is not a transaction this wallet can read.');
   }
-  const intents = tx.intents instanceof Map ? [...tx.intents.values()] : null;
-  const actions = intents?.length === 1 ? (intents[0] as { actions?: unknown }).actions : null;
-  if (!Array.isArray(actions) || actions.length !== 1 || tx.guaranteedOffer || tx.fallibleOffer) {
+  const intents: unknown[] | null =
+    isObject(tx) && 'intents' in tx && tx.intents instanceof Map ? [...tx.intents.values()] : null;
+  const intent = intents?.length === 1 ? intents[0] : undefined;
+  const actions = isObject(intent) && 'actions' in intent ? intent.actions : null;
+  const movesCoins =
+    isObject(tx) && (('guaranteedOffer' in tx && tx.guaranteedOffer) || ('fallibleOffer' in tx && tx.fallibleOffer));
+  if (!Array.isArray(actions) || actions.length !== 1 || movesCoins) {
     return refuse('What the page sent does one thing more than deploy one contract, or moves coins.');
   }
-  const action = actions[0] as DeployAction;
-  if (action.initialState === undefined || action.address === undefined || action.entryPoint !== undefined) {
+  const action: unknown = actions[0];
+  const address = isObject(action) && 'address' in action ? action.address : undefined;
+  const initialState = isObject(action) && 'initialState' in action ? action.initialState : undefined;
+  const entryPoint = isObject(action) && 'entryPoint' in action ? action.entryPoint : undefined;
+  if (!isObject(initialState) || address === undefined || entryPoint !== undefined) {
     return refuse('What the page sent does something other than deploy a contract.');
   }
-  return action;
+  return { address, initialState };
+}
+
+/** Whether a committee key is the kind a company's account is held by. */
+const isSchnorr = (key: SignatureVerifyingKey): key is CommitteeKeyOnTheWire => key.tag === 'schnorr';
+
+/** Whether a deploy's starting state is held by `mine` alone, at a threshold of one, never changed. */
+function heldByMineAlone(state: object, mine: CommitteeKeyOnTheWire): boolean {
+  const authority = 'maintenanceAuthority' in state ? state.maintenanceAuthority : undefined;
+  if (!isObject(authority)) return false;
+  const committee: unknown[] =
+    'committee' in authority && Array.isArray(authority.committee) ? authority.committee : [];
+  const key = committee[0];
+  return (
+    committee.length === 1 &&
+    isObject(key) &&
+    String('tag' in key ? key.tag : undefined) === 'schnorr' &&
+    String('value' in key ? key.value : undefined).toLowerCase() === mine.value &&
+    'threshold' in authority &&
+    authority.threshold === 1 &&
+    'counter' in authority &&
+    authority.counter === 0n
+  );
+}
+
+/** The label a deploy's starting state carries, or null where it carries none this wallet can read. */
+function labelCarried(
+  state: object,
+  labelIn: (serializedState: Uint8Array) => CompanyLabel | null
+): CompanyLabel | null {
+  try {
+    const serialize = 'serialize' in state ? state.serialize : undefined;
+    return typeof serialize === 'function' ? labelIn(serialize.call(state)) : null;
+  } catch {
+    // A state that cannot be read back carries no label, and the deploy is refused for that.
+    return null;
+  }
 }
 
 /**
@@ -154,9 +172,9 @@ function keysAreThisBuilds(
  * refusal naming the first thing wrong with what the page sent.
  */
 export function creationShown(
-  L: CreationLedger,
+  L: Pick<CreationLedger, 'Transaction'>,
   identity: Identity,
-  request: CreationRequest,
+  request: Pick<CreationRequest, 'company' | 'account' | 'deploy' | 'insert'>,
   build: ThisBuildsAccountKeys,
   digest: (b: Uint8Array) => Uint8Array,
   labelIn: (serializedState: Uint8Array) => CompanyLabel | null
@@ -166,24 +184,11 @@ export function creationShown(
   if (account === null || account !== request.account) {
     return refuse('The page names an account the deploy it sent does not create.');
   }
-  const mine = committeeKeyFor(identity, request.company) as unknown as CommitteeKeyOnTheWire;
-  const authority = action.initialState!.maintenanceAuthority;
-  const keys = authority?.committee ?? [];
-  if (
-    keys.length !== 1 ||
-    String(keys[0]!.tag) !== 'schnorr' ||
-    String(keys[0]!.value).toLowerCase() !== mine.value ||
-    authority?.threshold !== 1 ||
-    authority?.counter !== 0n
-  ) {
+  const mine = committeeKeyFor(identity, request.company);
+  if (!isSchnorr(mine) || !heldByMineAlone(action.initialState, mine)) {
     return refuse('The deploy is not held by your own key for this company alone, from its first transaction.');
   }
-  let label: CompanyLabel | null;
-  try {
-    label = labelIn(action.initialState!.serialize!());
-  } catch {
-    label = null;
-  }
+  const label = labelCarried(action.initialState, labelIn);
   if (label === null || label !== request.company) {
     return refuse('The deploy does not carry the label this wallet drew for the company.');
   }
@@ -208,8 +213,8 @@ export function creationShown(
  * **THE PRESS.** Builds the second step from what was checked and signs it.
  * The signing key is worked out here, used, and not kept or returned.
  */
-export function creationSignatureFor(
-  L: CreationLedger,
+export function creationSignatureFor<K, I, U extends CreationUpdate>(
+  L: CreationLedger<K, I, U>,
   identity: Identity,
   request: CreationRequest,
   at: number,
@@ -229,7 +234,7 @@ export function creationSignatureFor(
     keys,
     steps: { first: shown.deployed, second: shown.inserted }
   });
-  const signature = L.signData(committeeSigningKeyFor(identity, request.company) as never, built.update.dataToSign);
+  const signature = L.signData(committeeSigningKeyFor(identity, request.company), built.update.dataToSign);
   return Object.freeze({
     schema: CREATION_SIGNATURE_SCHEMA,
     origin: request.requester.origin,
@@ -257,12 +262,8 @@ export type CreationSignatureRead =
 const HEX64 = /^[0-9a-f]{64}$/u;
 const HEX = /^[0-9a-f]+$/u;
 
-/**
- * THE PAGE'S SIDE. Every expectation is the page's own: where it is, the nonce
- * it chose, the label the wallet drew, the account it built and the committee
- * key the wallet gave when it drew the label. An answer for anything else is
- * refused.
- */
+/** The page's side: an answer is refused unless it meets every expectation the page itself holds (where it is, its nonce,
+ * the label drawn, the account built, the committee key the wallet gave). */
 export function readCreationSignature(
   message: unknown,
   expecting: {
@@ -273,34 +274,38 @@ export function readCreationSignature(
     readonly signer: CommitteeKeyOnTheWire;
   }
 ): CreationSignatureRead {
-  const body = message as Partial<CreationSignature> | null;
-  if (typeof body !== 'object' || body === null || body.schema !== CREATION_SIGNATURE_SCHEMA) {
+  if (!isObject(message) || !('schema' in message) || message.schema !== CREATION_SIGNATURE_SCHEMA) {
     return { ok: false, code: 'not-an-answer', says: 'that is not a signed creation.' };
   }
-  if (body.origin !== expecting.atOrigin) {
+  const origin = 'origin' in message ? message.origin : undefined;
+  if (origin !== expecting.atOrigin) {
     return {
       ok: false,
       code: 'origin-mismatch',
-      says: `this was signed for ${String(body.origin)} and arrived at ${expecting.atOrigin}. It is refused.`
+      says: `this was signed for ${String(origin)} and arrived at ${expecting.atOrigin}. It is refused.`
     };
   }
-  if (body.nonce !== expecting.expectingNonce) {
+  if (!('nonce' in message) || message.nonce !== expecting.expectingNonce) {
     return { ok: false, code: 'nonce-mismatch', says: 'this answers a different request from the one that was sent.' };
   }
-  if (readCompanyLabel(body.company) !== expecting.company || readAccountAddress(body.account) !== expecting.account) {
+  const company = 'company' in message ? message.company : undefined;
+  const account = 'account' in message ? message.account : undefined;
+  if (readCompanyLabel(company) !== expecting.company || readAccountAddress(account) !== expecting.account) {
     return {
       ok: false,
       code: 'other-company',
       says: 'this signs the creation of a different company or account from the one asked about. It is refused.'
     };
   }
-  const signer = body.signer;
+  const signer = 'signer' in message ? message.signer : undefined;
+  const signerValue = isObject(signer) && 'value' in signer ? signer.value : undefined;
   if (
-    typeof signer !== 'object' ||
-    signer === null ||
+    !isObject(signer) ||
+    !('tag' in signer) ||
     signer.tag !== 'schnorr' ||
-    !HEX64.test(String(signer.value)) ||
-    signer.value !== expecting.signer.value
+    typeof signerValue !== 'string' ||
+    !HEX64.test(signerValue) ||
+    signerValue !== expecting.signer.value
   ) {
     return {
       ok: false,
@@ -308,16 +313,21 @@ export function readCreationSignature(
       says: 'this was signed by a key other than the one your wallet gave for this company. It is refused.'
     };
   }
-  const sig = body.signature;
+  const sig = 'signature' in message ? message.signature : undefined;
+  const sigTag = isObject(sig) && 'tag' in sig ? sig.tag : undefined;
+  const sigValue = isObject(sig) && 'value' in sig ? sig.value : undefined;
+  const at = 'at' in message ? message.at : undefined;
   if (
-    typeof sig !== 'object' ||
-    sig === null ||
-    typeof sig.tag !== 'string' ||
-    !HEX.test(String(sig.value)) ||
-    typeof body.at !== 'number' ||
-    !Number.isSafeInteger(body.at)
+    typeof sigTag !== 'string' ||
+    !HEX.test(String(sigValue)) ||
+    typeof at !== 'number' ||
+    !Number.isSafeInteger(at)
   ) {
     return { ok: false, code: 'not-an-answer', says: 'that is not a signed creation.' };
   }
-  return { ok: true, signer: { tag: 'schnorr', value: signer.value }, signature: { tag: sig.tag, value: sig.value } };
+  return {
+    ok: true,
+    signer: { tag: 'schnorr', value: signerValue },
+    signature: { tag: sigTag, value: String(sigValue) }
+  };
 }

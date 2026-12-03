@@ -1,45 +1,28 @@
-import type { SealedAccount } from '../../../../src/core/types.js';
-import { provedSeatsOf, type BelievedAccount } from 'vaults-web-shared/roster-here.js';
-import { rosterEntryRefusal, type RosterWitnesses } from '../../../../src/core/roster-record.js';
-import type { OpenedVaultKeysOffer } from '../../../../src/core/vault-keys.js';
-import { rosterVaultKeys } from '../../../../src/core/vault-keys.js';
-import { READER_REFUSAL, rosterRefusalOf } from '../../../../src/midnight/secret-readers.js';
+/** Creating a company's vault as one action in the person's wallet, which builds, proves, seals and signs all of it;
+ * this page names the company, makes the service calls, and turns where the action ended into a state or reason. */
+import { readAccountAddress } from 'midnight-identity/profile/company-label';
+import type { CompanyKeyHere } from 'vaults-web-shared/company-key-here.js';
 import { actOnACompanyInTheWallet, canOpenCompanies, openKeysWithWallet } from 'vaults-web-shared/keyring.js';
-import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
-import { SAID, START_STOP, type SaidCode, type StartStopCode } from 'vaults-web-shared/vault-start-stops.js';
+import { type BelievedAccount, provedSeatsOf } from 'vaults-web-shared/roster-here.js';
 import { type VaultInfoGiven } from 'vaults-web-shared/vault-created-and-started.js';
 import { readersIn } from 'vaults-web-shared/vault-page-doors.js';
-import { Fault, FAULT } from '../faults.js';
+import { SAID, type SaidCode, START_STOP, type StartStopCode } from 'vaults-web-shared/vault-start-stops.js';
+
+import { rosterEntryRefusal, type RosterWitnesses } from '../../../../src/core/roster-record.js';
+import type { SealedAccount } from '../../../../src/core/types.js';
+import { type OpenedVaultKeysOffer, rosterVaultKeys } from '../../../../src/core/vault-keys.js';
+import { READER_REFUSAL, rosterRefusalOf } from '../../../../src/midnight/secret-readers.js';
+import { FAULT, Fault } from '../faults.js';
+import { companyKeysFor, directoryHereFor, namedIn, openedHere, type PageView, sealedIn } from './filing-judge.js';
 import { keyringFor, keysOnTheWayIn } from './keyring-person.js';
-import { namedIn } from './filing-judge.js';
-import { ACT_REFUSAL, ACTED, refusalOf, type ActRefusal } from './refusals.js';
+import { ACT_REFUSAL, ACTED, type ActRefusal, refusalOf } from './refusals.js';
 import { ACCOUNT_ORIGIN } from './session.js';
-import { companyKeysFor, directoryHereFor, openedHere, sealedIn, type PageView } from './filing-judge.js';
-import type { CompanyKeyHere } from 'vaults-web-shared/company-key-here.js';
 import { offersOpenHere } from './vault-keys.js';
 import { LIST } from './view-asks.js';
 
-/*
- * CREATING A COMPANY'S VAULT, AS ONE ACTION IN THE PERSON'S WALLET.
- *
- * The wallet runs the whole of it: it gives this person's own vault keys,
- * reads the committee the vault is born held by from the chain, builds and
- * proves the vault and every step of its start, makes the vault's secret and
- * seals it only to the seats the chain holds, and hands each transaction and
- * filing to this page to send. This file names the company to it from the
- * service's public record of it, makes the calls to the service the action's
- * route list names, and turns where the action ended into a fixed state or
- * reason. It signs nothing and holds no seat's secret.
- *
- * A VAULT SENT AND NOT YET STARTED IS SAID AS THAT, WITH ITS ADDRESS. The vault takes no money until it is started,
- * and `finishStarting` has the wallet carry on from where the chain shows it stopped.
- */
-
 /**
- * Where creating a vault has got to, each said on the screen in its own words. The wallet's action reports only which
- * of its steps it is on (`stageOfTheStep`): `building` while it builds, sends and starts the vault, `checking` while it
- * brings the company's records up to date and files this person's vault keys before that and the records after it,
- * and `done` once it has ended.
+ * Where creating a vault has got to, from the step the wallet is on (`stageOfTheStep`): `building` while it builds,
+ * sends and starts the vault, `checking` on every step before and after that, and `done` once it has ended.
  */
 export const CREATING = { checking: 'checking', building: 'building', done: 'done' } as const;
 export type Creating = (typeof CREATING)[keyof typeof CREATING];
@@ -62,9 +45,8 @@ const WALLET = {
 } as const;
 
 /**
- * The stage a step of the wallet's create-vault action is shown as. The action's steps are, in order: the company's
- * records brought up to date, this person's directory entry, their vault keys offered, the vault built, sent and
- * started, and the company's records filed again; so the step before the last is the vault's own.
+ * The stage a step of the wallet's create-vault action is shown as: its last two steps are the vault built, sent and
+ * started, then the company's records filed again, so the step before the last is the vault's own.
  */
 const stageOfTheStep = (at: { readonly step: number; readonly steps: number }): Creating =>
   at.step === at.steps - 1 ? CREATING.building : CREATING.checking;
@@ -73,9 +55,8 @@ export { SAID };
 export type { SaidCode };
 
 /**
- * What creating a vault, or carrying one on, came to. `done` is a vault started. `said`, on a vault
- * started or waiting, is the kind of each thing the press could not leave in the company's records - its name, or a
- * setup proposal - for the page to word; the vault carries on without them.
+ * What creating a vault, or carrying one on, came to. `said` names each thing the press could not leave in the
+ * company's records (its name, or a setup proposal) for the page to word; the vault carries on without them.
  */
 export type VaultCreated =
   | { of: typeof ACTED.done; vault: string; said?: readonly SaidCode[] }
@@ -99,11 +80,8 @@ export type VaultCreated =
 export const STARTING = { owed: 'start-owed', awaiting: 'awaiting-approvals' } as const;
 
 /**
- * **WHAT STOPPED A START, AND WHAT RESOLVES IT**, said on the screen in its own
- * words: the wallet reading the company again or being asked again, the
- * directory read again, every signer set up for vaults, the signers changed,
- * or nothing a press can clear, because the vault cannot be set up as it
- * stands.
+ * What stopped a start, and what resolves it, said on the screen in its own words: the wallet or the directory read
+ * again, the wallet asked again, the signers set up or changed, or nothing a press can clear (`pressingAgainCanClear`).
  */
 export const STOPPED = {
   wallet: 'wallet',
@@ -156,7 +134,7 @@ export const READY = {
   /** The keys saved for this person are not open in this tab: their wallet opens them when they approve. */
   locked: 'locked'
 } as const;
-export type Ready = (typeof READY)[keyof typeof READY];
+type Ready = (typeof READY)[keyof typeof READY];
 export type Readiness = { of: Ready } | { of: typeof ACTED.refused; why: ActRefusal };
 
 type Opened = {
@@ -176,13 +154,8 @@ type Opened = {
 const LOCKED = READY.locked;
 
 /**
- * The company as this device opens it, for this person, or why not: read with
- * this seat's public halves and the keys the person's wallet opened for this
- * tab, never a seat's secret. The wallet is asked to read the keys saved for
- * them when `open` says to (an action the person pressed); a read never asks
- * it, and says the keys are not open yet rather than that they are on another
- * device. The company's keys are not opened here: what is handed back reads them
- * through the view when asked (`companyKeys`).
+ * The company as this device opens it for this person, or why not, never with a seat's secret. The wallet is asked to
+ * open the saved keys only when `open` says so (a press); a read says they are not open yet (`LOCKED`).
  */
 export async function openedForAVault(
   personId: string,
@@ -217,39 +190,26 @@ export async function openedForAVault(
 }
 
 /**
- * WHETHER A VAULT CAN BE CREATED NOW for the company `companyId`, read from
- * what the signers themselves have given and this device believes, never from
- * a committee the service reports: a vault is ready when every active signer
- * of the roster this device believes has vault keys it can open - folded into
- * that roster, or still open as the signer's own offer - on a seat the
- * company's directory holds for them, which is a reader only when the signer's
- * own wallet attested the records key that seat names. These are the readers
- * the vault's start wraps its secret to. It is ready only when the first
- * secret's own check of the signers against the account (`rosterRefusalOf`)
- * would pass over that roster; an open offer counts only when the fold would
- * take it. A signer short of keys is this person's (`yoursMissing`) or
- * another's (`othersMissing`, which is also said while that check refuses).
- * Nothing is asked of the wallet.
+ * Whether a vault can be created now, from what the signers gave and this device believes, never the service's
+ * committee: every active signer has keys it can open on a seat the directory holds, and `rosterRefusalOf` passes.
  */
 export async function readVaultReadiness(personId: string, view: PageView): Promise<Readiness> {
   try {
     const o = await openedForAVault(personId, view, false);
     if (o === LOCKED) return { of: READY.locked };
     if (typeof o === 'string') return { of: ACTED.refused, why: o };
-    const label = o.sealed.companyLabel,
-      account = o.sealed.contractAddress;
-    const authority = (await view.authority()) as { company?: unknown } | null;
-    if (authority?.company === null || typeof label !== 'string' || typeof account !== 'string')
-      return { of: READY.notOnChain };
+    const companyLabel = o.sealed.companyLabel;
+    const accountAddress = readAccountAddress(o.sealed.contractAddress);
+    const authority: unknown = await view.authority();
+    const answered: { company?: unknown } = typeof authority === 'object' && authority !== null ? authority : {};
+    const offChain = answered.company === null;
+    if (offChain || typeof companyLabel !== 'string' || accountAddress === null) return { of: READY.notOnChain };
     const [named, served] = await Promise.all([o.roster(), o.view.list(LIST.vaultKeyOffers)]);
-    const [companyLabel, accountAddress] = [label as CompanyLabel, account as AccountAddress];
     const believed = await o.companyKeys();
     const offers = offersOpenHere(view.company, served, believed, companyLabel, accountAddress);
     /*
-     * The roster as pressing Create would fold it: a signer with no keys in the roster takes the keys of their own open
-     * offer, on their own seat, and only an offer the fold would take (`rosterEntryRefusal`, against the seats and entries
-     * the directory shows). Those keys count only if the signer's own signing key signed them (`rosterVaultKeys`), and
-     * their wallet's statement in them is what makes their seat a reader the directory believes.
+     * The roster as pressing Create would fold it: a signer with no keys takes those of their own open offer, only one
+     * the fold would take (`rosterEntryRefusal`) and counted only if their own signing key signed it (`rosterVaultKeys`).
      */
     const withOffers = (taken: (s: BelievedAccount['signers'][number], offer: OpenedVaultKeysOffer) => boolean) => ({
       ...named,
@@ -314,16 +274,12 @@ export async function readVaultReadiness(personId: string, view: PageView): Prom
 }
 
 /** What a stopped start of a vault is told as, by the code the wallet's action ended with. */
-const STOPPED_CODES = new Set<string>(Object.keys(STOPPED_BY));
+const STOPPED_BY_CODE = new Map<string, StartStopped>(Object.entries(STOPPED_BY));
 const SAID_CODES = new Set<string>(Object.values(SAID));
 
 /**
- * CREATE A VAULT for the company `companyId`, born held by its committee, or,
- * with `resume`, carry on starting the vault named: one action in the person's
- * wallet, which gives their own vault keys first, then builds, proves and signs
- * every step itself and hands each to this page to send. This page names the
- * company and the vault's name and description, and reads back only where the
- * action got to.
+ * Creates a vault born held by the company's committee, or with `resume` carries on starting that vault: one action in
+ * the person's wallet, which builds, proves and signs every step; this page reads back only where it got to.
  */
 async function run(
   personId: string,
@@ -358,10 +314,9 @@ async function run(
       typeof toldSaid === 'string' ? { said: toldSaid.split(',').filter((c): c is SaidCode => SAID_CODES.has(c)) } : {};
     if (ended.of === 'stopped') {
       if (vault === null) return { of: ACTED.refused, why: ACT_REFUSAL.didNotFinish };
-      const stopped = told[WALLET.stopped];
-      return typeof stopped === 'string' && STOPPED_CODES.has(stopped)
-        ? { of: STARTING.owed, vault, stopped: STOPPED_BY[stopped as StartStopCode] }
-        : { of: STARTING.owed, vault };
+      const stopCode = told[WALLET.stopped];
+      const stopped = typeof stopCode === 'string' ? STOPPED_BY_CODE.get(stopCode) : undefined;
+      return stopped === undefined ? { of: STARTING.owed, vault } : { of: STARTING.owed, vault, stopped };
     }
     if (vault === null) return { of: ACTED.refused, why: ACT_REFUSAL.didNotFinish };
     onStage(CREATING.done);
@@ -416,10 +371,9 @@ export const createVault = (
 ): Promise<VaultCreated> => run(personId, view, onStage, undefined, info);
 
 /**
- * CARRY ON SETTING UP the vault `vault`, which the committee has held since it was sent and which is not started: from
- * any signer's wallet, which approves its adoption and its first secret with this signer's own keys once every key that
- * secret is sealed to checks out. `info`, when given, is the vault's name and description, filed before the set up
- * carries on, for a vault none was filed for; one filed already is kept and said.
+ * Carries on setting up the vault `vault`, sent and not started, from any signer's wallet, which approves its adoption
+ * and first secret with this signer's own keys once every key that secret is sealed to checks out.
+ * @param info The vault's name and description, filed first for a vault none was filed for; one filed already is kept.
  */
 export const finishStarting = (
   personId: string,
@@ -430,9 +384,8 @@ export const finishStarting = (
 ): Promise<VaultCreated> => run(personId, view, onStage, vault, info);
 
 /**
- * ADOPT AGAIN the vault `vault`, which the company retired under its record `retired` and which still holds money: the
- * set-up carried on from any signer's wallet, which makes the adoption from the retire the chain shows carried out, so
- * every way of paying out of the vault opens again.
+ * Adopts again the vault `vault`, retired under the record `retired` and still holding money, from any signer's
+ * wallet, so every way of paying out of the vault opens again.
  */
 export const adoptAgain = (
   personId: string,
@@ -443,9 +396,8 @@ export const adoptAgain = (
 ): Promise<VaultCreated> => run(personId, view, onStage, vault, undefined, retired);
 
 /**
- * GIVE YOUR VAULT KEYS to the company `companyId`, on their own: one action in
- * the person's wallet, which signs their records key and directory entry,
- * files the entry and offers the company their seat's vault keys itself.
+ * Gives this person's vault keys to the company on their own: one action in their wallet, which signs their records
+ * key and directory entry, files the entry and offers the company their seat's vault keys.
  */
 export async function giveYourVaultKeys(
   personId: string,
