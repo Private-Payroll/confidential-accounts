@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-/*
- * Every screen reads one request more of the newest versions for each 256 records it names past the first 256, and nothing else more: a company of 520 people names more than twice 256 records, so every page asks two more requests than the pinned company's, which names far fewer.
- */
+/* Every screen reads one request more of the newest versions per 256 records named past the first 256, and nothing else more:
+ * a company of 520 people asks two more than the pinned company. */
 import { aCompanyOf } from './company-harness.test-support.js';
 import { SCREEN_PINS } from './screen-count-pins.test-support.js';
 import { inTheSettings, screensCountedOn } from './screen-counts.test-support.js';

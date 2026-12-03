@@ -1,31 +1,17 @@
-/**
- * **A SIGNER INVITED BY ADDRESS, RAISED AND APPROVED FROM THIS DEVICE.**
- *
- * The proposal must carry the invitation it was raised for, the address must be
- * the one the invited person's own coin key commits to, and the person, rights,
- * role and approvals shown on the page must be the ones the proposal holds. An
- * address already seated or invited, or a second invitation filed under the
- * same proposal, is refused before anything is approved.
- */
-import type { SignerByAddressDoors } from './invitation-on-device.js';
+/** A signer invited by address, raised and approved from this device, each only for the invitation, address, person, rights,
+ * role and approvals its proposal holds; an address already seated or invited is refused before anything is approved. */
 import type { KeysHeld } from '../../../src/core/company-key.js';
-import type { OpenedRound } from './governed-call-builder.js';
 import type { Hex } from '../../../src/core/crypto.js';
-import { invitedSeatRightsOf } from '../../../src/core/seat-rights.js';
-import type { Role, SealedProposal } from '../../../src/core/types.js';
-import { standingOnChainHere } from './run-rebuilt-here.js';
-import { NotOpenedOnThisDevice } from './round-opened-here.js';
-import { addSignerByAddressIn, addSignerInvitationRefusalIn } from '../../../src/core/proposal-filing.js';
-import { believedSeatingsUnder, rosterHere, sameInvitation, seatingOf, type RosterDoors } from './roster-here.js';
-import { invitationByAddressRefusal, NOT_APPROVED_SAID } from './invitation-signed-by-a-seat.js';
 import {
   approvedInvitationRefusal,
-  seatByAddressChangeOf,
   type Inviter,
+  seatByAddressChangeOf,
   type SignedSeatInvitation
 } from '../../../src/core/invitation.js';
+import { addSignerByAddressIn, addSignerInvitationRefusalIn } from '../../../src/core/proposal-filing.js';
+import { invitedSeatRightsOf } from '../../../src/core/seat-rights.js';
+import type { Role, SealedProposal } from '../../../src/core/types.js';
 import { addressReadsOf, addressSeatedOrInvitedRefusal, type InviteAddressOf } from './address-seated-or-invited.js';
-import { kindAsked } from './vault-page-doors.js';
 import {
   type GovernanceDoors,
   type GovernedOutcome,
@@ -33,7 +19,15 @@ import {
   InvitationNotBound,
   proposalIdentityOn
 } from './company-change-on-device.js';
+import type { OpenedRound } from './governed-call-builder.js';
+import type { SignerByAddressDoors } from './invitation-on-device.js';
+import { invitationByAddressRefusal, NOT_APPROVED_SAID } from './invitation-signed-by-a-seat.js';
 import { ApprovalNotOwed } from './proposal-approved-on-device.js';
+import { type RosterDoors, rosterHere } from './roster-here.js';
+import { NotOpenedOnThisDevice } from './round-opened-here.js';
+import { standingOnChainHere } from './run-rebuilt-here.js';
+import { believedSeatingsUnder, sameInvitation, seatingOf } from './seat-request-here.js';
+import { kindAsked } from './vault-page-doors.js';
 
 /** An inviter record as a proposal carries it: the wallet key, the signed entry and the opening, and nothing else. */
 const inviterRecordOf = (x: Inviter): Inviter => ({
@@ -42,12 +36,8 @@ const inviterRecordOf = (x: Inviter): Inviter => ({
   opening: x.opening
 });
 
-/**
- * An invitation by address as its raise needs it: the signed invitation, the salt its proposal is raised under, and
- * the coin key of the address typed. A device that raises the proposal must give the coin key, which the proposal
- * carries sealed; a device that approves a proposal already raised gives the one the proposal carries, checked again
- * against the commitment, or none.
- */
+/** An invitation by address as its raise needs it: the signed invitation, its proposal's salt, and the coin key of the
+ * address typed (given by the raising device; the one the proposal carries, checked again, when approving). */
 export interface SeatInvitationToRaise {
   readonly invited: SignedSeatInvitation;
   /** The salt the proposal's identity was made with: the one the invitation makes (`invitationProposalSalt`), and the invitee's wallet carries. */
@@ -57,18 +47,8 @@ export interface SeatInvitationToRaise {
   readonly coinPublicKey?: Hex;
 }
 
-/**
- * **A SEAT OFFERED BY ADDRESS, RAISED BEFORE ANYBODY HAS ACCEPTED IT, AND APPROVED.** The invitation names the
- * commitment to the address that was typed, the rights the seat carries, the threshold it sets once taken (where it
- * names one) and the proposal raised for it; this device checks it was signed by a seated signer who may invite, that
- * the salt is the one the invitation itself makes, and that the proposal it raises or approves is exactly the one its
- * change and that salt make (the one raise step, `raiseTheSeatHere`), so it commits to the whole invitation. A threshold it sets is checked before
- * every send as the chain will check it, and against every vault (`refuseASeatThresholdHere`), with the seat counted on
- * the vaults its role's rights reach (`invitedSeatRightsOf`). Nothing waits for an acceptance and no fingerprint is read: the invitee's own wallet takes the
- * seat (`seatInvited`), proving it holds the address, once the approvals reach the seat bar, and this device never
- * carries it out. Called again from another seat's device, it approves the same proposal; asked only to approve
- * (`approveOnly`, the proposal's identity on the chain), it raises nothing.
- */
+/** Raises, or with `approveOnly` only approves, the proposal a seat offered by address names, after checking the coin key
+ * makes the invitation's address; the invitee's own wallet takes the seat once approved, never this device. */
 export async function raiseSeatInvitationOnDevice(
   doors: GovernanceDoors & { readonly roster: RosterDoors },
   input: { readonly viewingKey: KeysHeld } & SeatInvitationToRaise,
@@ -119,19 +99,8 @@ export async function raiseSeatInvitationOnDevice(
   });
 }
 
-/**
- * **THE ONE RAISE STEP FOR A SIGNER INVITATION**, by address or by a link or a
- * code. The invitation must be signed by a seat this device believes may
- * invite, offering only vaults within its own, and name the address the
- * proposal invites (`invitationByAddressRefusal`); the proposal is the one its
- * change (`seatByAddressChangeOf`) and the salt its own signed terms make
- * (`approvedInvitationRefusal`), filed under that salt so the approvers'
- * signatures commit to the whole invitation, and the new seat is counted on
- * the vaults its role's rights reach (`invitedSeatRightsOf`). `byItsProposal`
- * finds an open round by the proposal the invitation names; otherwise by its
- * change, as a second device's own signature makes another proposal. `body`
- * adds what the way in carries beside the invitation.
- */
+/** The one raise step for a signer invitation: refused unless a seat that may invite signed it and the proposal is the one
+ * its change and salt make; `byItsProposal` finds an open round by the proposal it names, else by its change. */
 export async function raiseTheSeatHere(
   doors: GovernanceDoors & { readonly roster: RosterDoors },
   input: {
@@ -195,46 +164,15 @@ export interface SeatInvitationShown {
   readonly threshold?: string;
 }
 
-/**
- * **A SEAT OFFERED BY ADDRESS, APPROVED FROM ANOTHER SEAT'S DEVICE, EXACTLY AS IT WAS SHOWN.** The proposal is opened
- * here from the company's records (`addSignerByAddressIn`) and approved only when it invites the very name, role,
- * commitment, rights, threshold once seated and coin key shown, the coin key makes that commitment under the invitation's salt, and the wallet behind it
- * holds no seat here and no other open invitation, on the chain or written down with a raise that may still land by the
- * chain's time (`addressSeatedOrInvitedRefusal`, with the coin keys the roster this device believes records), and no other proposal this device believes under the same id on the network carries
- * another invitation (`believedSeatingsUnder`, which believes only a record whose invitation makes that id, so a second
- * invitation filed under it is passed over), which the admission would refuse after the seat is taken. It is then approved as every seat offered by address is
- * (`raiseSeatInvitationOnDevice`), which raises nothing: unless the chain already holds that proposal raised, nothing
- * is sent. A proposal the chain has already carried out is refused as owed nothing (`ApprovalNotOwed`), and so is
- * an approval the chain already counts for this seat. Every refusal comes before anything is built or sent.
- */
-export async function approveSeatInvitationOnDevice(
-  doors: GovernanceDoors & { readonly roster: RosterDoors },
-  input: {
-    readonly viewingKey: KeysHeld;
-    readonly shown: SeatInvitationShown;
-    readonly chainTime?: () => Promise<number>;
-  },
+const low = (x: unknown): string => String(x).toLowerCase();
+type AddSignerByAddress = NonNullable<ReturnType<typeof addSignerByAddressIn>>;
+
+/** Refuses a proposal inviting another person, address, rights, threshold or role than shown, or whose coin key does not make its address. */
+function heldAsShown(
+  body: AddSignerByAddress,
+  shown: SeatInvitationShown,
   inviteAddressOf: InviteAddressOf
-): Promise<GovernedOutcome> {
-  const low = (x: unknown): string => String(x).toLowerCase();
-  const { shown } = input;
-  if (!doors.service.sealedProposals) {
-    throw new NotOpenedOnThisDevice(
-      "This page cannot read the company's proposals, so it cannot approve this one. Reload the page " +
-        'to get the current version. Nothing was sent.'
-    );
-  }
-  const rec = ((await doors.service.sealedProposals(doors.accountId)) as readonly SealedProposal[]).find(
-    (p) => p.id === shown.proposal
-  );
-  const body = rec === undefined ? null : addSignerByAddressIn(rec, doors.accountId, input.viewingKey);
-  if (body === null) {
-    throw new InvitationNotBound(
-      (rec === undefined ? null : addSignerInvitationRefusalIn(rec, doors.accountId, input.viewingKey)) ??
-        'The company holds no proposal to add a seat by address under that name that this device can open, ' +
-          'so nothing was approved. Nothing was sent. Reload the page.'
-    );
-  }
+): asserts body is AddSignerByAddress & { readonly coinPublicKey: string } {
   const invite = body.invited.terms.invite!;
   if (
     body.invited.terms.name !== shown.name ||
@@ -268,6 +206,38 @@ export async function approveSeatInvitationOnDevice(
         'was approved. Nothing was sent. Do not approve it.'
     );
   }
+}
+
+/** Approves a seat offered by address from another seat's device only as shown, its address unseated and uninvited, no
+ * other invitation believed under its id, and not carried out on the chain; every refusal comes before anything is sent. */
+export async function approveSeatInvitationOnDevice(
+  doors: GovernanceDoors & { readonly roster: RosterDoors },
+  input: {
+    readonly viewingKey: KeysHeld;
+    readonly shown: SeatInvitationShown;
+    readonly chainTime?: () => Promise<number>;
+  },
+  inviteAddressOf: InviteAddressOf
+): Promise<GovernedOutcome> {
+  const { shown } = input;
+  if (!doors.service.sealedProposals) {
+    throw new NotOpenedOnThisDevice(
+      "This page cannot read the company's proposals, so it cannot approve this one. Reload the page " +
+        'to get the current version. Nothing was sent.'
+    );
+  }
+  const rec = ((await doors.service.sealedProposals(doors.accountId)) as readonly SealedProposal[]).find(
+    (p) => p.id === shown.proposal
+  );
+  const body = rec === undefined ? null : addSignerByAddressIn(rec, doors.accountId, input.viewingKey);
+  if (body === null) {
+    throw new InvitationNotBound(
+      (rec === undefined ? null : addSignerInvitationRefusalIn(rec, doors.accountId, input.viewingKey)) ??
+        'The company holds no proposal to add a seat by address under that name that this device can open, ' +
+          'so nothing was approved. Nothing was sent. Reload the page.'
+    );
+  }
+  heldAsShown(body, shown, inviteAddressOf);
   /* Where the proposal stands is read from the chain, never the service's status: closed by being carried out, it owes no approval. */
   if (doors.records?.roundsOnChain !== undefined) {
     const [standing] = await standingOnChainHere(doors.records, [
@@ -316,14 +286,8 @@ export async function approveSeatInvitationOnDevice(
   );
 }
 
-/**
- * The doors `inviteHere` raises a seat offered by address through, from this seat's governance doors: where this
- * device keeps the invitation before it is raised (`keep`), whether the address's wallet is already seated or invited
- * here (`addressSeatedOrInvitedRefusal`, from the company's proposals and this device's own read of the chain and its
- * time, `chainTime`), the
- * proposal's identity as this device's builder makes it, and the raise itself (`raiseSeatInvitationOnDevice`), which
- * checks the coin key against the commitment before the proposal carries it.
- */
+/** The doors a seat offered by address is raised through, from this seat's governance doors: where the invitation is kept,
+ * whether the address is already seated or invited, the proposal's identity, and the raise itself. */
 export const signerByAddressDoorsOf = (
   doors: GovernanceDoors & { readonly roster: RosterDoors },
   viewingKey: KeysHeld,

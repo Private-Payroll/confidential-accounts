@@ -2,26 +2,29 @@
  * **WHAT THE STAGENET LAUNCHER REFUSES BEFORE IT BRINGS ANY WALLET UP, AND
  * THE ORDER IT DOES THINGS IN.**
  */
-import { describe, it, expect } from 'vitest';
-import { readFileSync } from 'node:fs';
 import { EventEmitter } from 'node:events';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+
+import { describe, expect, it } from 'vitest';
+
+import { PAIR_NETWORK } from '../src/midnight/network.js';
+import { servedCircuits } from '../src/server/proving-parameters.js';
+import { refuseIncompleteSetup } from './create-company-rules.js';
 import {
   PAGES_START_WITHIN_MS,
+  type PagesSoFar,
   pagesVerdict,
-  somethingAlreadyServes,
-  waitForThePages,
   parametersBeforeServing,
+  POSTURE_NOT_CARRIED,
+  POSTURE_REQUIRED,
   postureFrom,
   refuseToServe,
   seedsAreOneParty,
   showNoTokenInTheConsole,
-  POSTURE_NOT_CARRIED,
-  POSTURE_REQUIRED
+  somethingAlreadyServes,
+  waitForThePages
 } from './serve-with-wallets-rules.js';
-import { refuseIncompleteSetup } from './create-company-rules.js';
-import { servedCircuits } from '../src/server/proving-parameters.js';
-import { PAIR_NETWORK } from '../src/midnight/network.js';
 
 const ROOT = join(import.meta.dirname, '..');
 const ALL_PRESENT = {
@@ -44,11 +47,7 @@ describe('the posture is read off the development script', () => {
     expect(postureFrom('ALLOW_SIMULATED_COMPANY_ADDRESS=1 A=b sh -c x')).toEqual({ A: 'b' });
   });
 
-  /*
-   * RED WHEN: the page's error report is left out of what the launcher serves with -
-   * the development script stops declaring the sink for the page and the report
-   * route for the server, or the launcher stops carrying them.
-   */
+  // RED WHEN the script stops declaring the page's error sink and the server's report route, or the launcher stops carrying them.
   it('carries the page error sink and the report route into what it starts', () => {
     const p = postureFrom(DEV);
     expect(p['VITE_DEV_ERROR_SINK']).toBe('1');
@@ -120,11 +119,7 @@ describe('refusals before anything is brought up', () => {
     expect(seedsAreOneParty('ab12', 'ab13')).toBe(false);
   });
 
-  /*
-   * RED WHEN: origins the product cannot be started on reach the slow part -
-   * a wallet on the application's own origin would be refused only after the
-   * paying wallet had synced.
-   */
+  // RED WHEN origins the product cannot start on reach the slow part, refused only after the paying wallet synced.
   it('refuses origins it cannot start before anything is brought up', () => {
     const onePort = {
       ...postureFrom(DEV),
@@ -142,11 +137,24 @@ describe('the launcher hands the pair over before the server exists', () => {
     ''
   );
 
-  /*
-   * RED WHEN: the server is imported before the hand-in. The server reads the
-   * pair once while it is evaluated, so a late hand-in serves read-only and the
-   * button fails in front of whoever pressed it.
-   */
+  // RED WHEN the server is not handed the local database's URL, is handed it before `.env` is read, or the database is not stopped with the launcher.
+  it('hands the server its own local database, after `.env` is read, and stops that database on every exit', () => {
+    const env = launcher.indexOf('loadEnvFile();');
+    const start = launcher.indexOf('await startTheLocalDatabase(localDatabaseDir(NETWORK)');
+    const stop = launcher.indexOf('stopOnExit(() => void local.stop());');
+    const set = launcher.indexOf('process.env.DATABASE_URL = local.url;');
+    const serve = launcher.indexOf('await startTheServer(ROOT)');
+    expect(env).toBeGreaterThan(-1);
+    expect(env).toBeLessThan(start);
+    expect(start).toBeLessThan(stop);
+    expect(stop).toBeLessThan(set);
+    expect(set).toBeLessThan(serve);
+    const refused = launcher.slice(launcher.indexOf('main().catch('));
+    expect(refused.indexOf('await database?.stop();')).toBeGreaterThan(-1);
+    expect(refused.indexOf('await database?.stop();')).toBeLessThan(refused.indexOf('process.exit(1)'));
+  });
+
+  // RED WHEN the server is imported before the hand-in: it reads the pair once while it loads, and serves read-only.
   it('hands in, then starts the server', () => {
     const handIn = launcher.indexOf('handInFundedParties(');
     const serve = launcher.indexOf('await startTheServer(ROOT)');
@@ -191,15 +199,11 @@ describe('the launcher hands the pair over before the server exists', () => {
     expect(ceiling, 'the launcher does not read the ceiling').toBeGreaterThan(-1);
     expect(ceiling, 'the launcher brings a wallet up before reading the ceiling').toBeLessThan(bringUp);
     expect(launcher, 'the launcher does not pass the ceiling to the fee payer').toMatch(
-      /(fundedPartiesOver|feePayerOver|feePayerHeldOver)\([\s\S]*?\bceiling,\s*\)/
+      /(fundedPartiesOver|feePayerOver|feePayerHeldOver)\([\s\S]*?\bceiling,?\s*\)/
     );
   });
 
-  /*
-   * RED WHEN: an allowance the launcher leaves behind is still in the
-   * environment when the server is imported - inherited from the shell rather
-   * than declared by the script.
-   */
+  // RED WHEN an allowance the launcher leaves behind is still in the environment when the server is imported.
   it('removes the settings it does not carry before the server is imported', () => {
     const removed = launcher.indexOf('for (const n of POSTURE_NOT_CARRIED) delete process.env[n];');
     const serve = launcher.indexOf('await startTheServer(ROOT)');
@@ -309,18 +313,14 @@ describe("the new application's proving files, before it is served", () => {
     expect(said).not.toContain(`${network[0]!.label}: its compiled circuit is not here, so the page`);
   });
 
-  /*
-   * RED WHEN: the new application is served without its proving files being put
-   * in place first, the check runs after a wallet is brought up (a problem would
-   * then be said minutes late).
-   */
+  // RED WHEN the new application is served before its proving files are in place, or the check runs after a wallet.
   it('puts them in place for the new application only, before any wallet and before any page', () => {
     const ensure = launcher.indexOf('await ensureProvingParameters(');
     expect(ensure).toBeGreaterThan(-1);
     expect(launcher.slice(launcher.lastIndexOf('if (', ensure), ensure)).toMatch(/if \(chosen\.page === 'web'\) \{/);
     expect(ensure).toBeLessThan(launcher.indexOf('bringUpWallet('));
     expect(ensure).toBeLessThan(launcher.indexOf('startThePages('));
-    expect(launcher).toMatch(/if \(!parametersInPlace\) line\(/);
+    expect(launcher).toMatch(/if \(!parametersInPlace\)\s*line\(/);
     /* RED WHEN: the warning's trigger is never set from what was found, so it can never print. */
     const block = launcher.slice(launcher.indexOf("if (chosen.page === 'web') {"), launcher.indexOf('bringUpWallet('));
     expect(block).toMatch(/parametersInPlace = said\.inPlace;/);
@@ -329,7 +329,7 @@ describe("the new application's proving files, before it is served", () => {
 
 describe('ready means every page answers', () => {
   const labels = ['the application', 'the wallet'];
-  const so = (over: Partial<import('./serve-with-wallets-rules.js').PagesSoFar>) => ({
+  const so = (over: Partial<PagesSoFar>) => ({
     labels,
     answered: [],
     ended: [],
@@ -378,7 +378,7 @@ describe('ready means every page answers', () => {
     expect(launcher.indexOf('READY.')).toBeGreaterThan(wait);
     /* A page counts as answering only on a success status. */
     expect(launcher).toMatch(
-      /async function answersAt\(origin: string\): Promise<boolean> \{\n  try \{\n    const r = await fetch\(`\$\{origin\}\/`, \{ signal: AbortSignal\.timeout\(2000\) \}\);\n    await r\.body\?\.cancel\(\);\n    return r\.ok;/
+      /async function answersAt\(origin: string\): Promise<boolean> \{\n {2}try \{\n {4}const r = await fetch\(`\$\{origin\}\/`, \{ signal: AbortSignal\.timeout\(2000\) \}\);\n {4}await r\.body\?\.cancel\(\);\n {4}return r\.ok;/
     );
   });
 });
@@ -484,14 +484,18 @@ describe("the launcher's console shows no project token", () => {
   const LEVELS = ['log', 'info', 'warn', 'error', 'debug'] as const;
   const fake = () => {
     const seen: unknown[][] = [];
-    const target = Object.fromEntries(
-      LEVELS.map((level) => [
-        level,
-        (...parts: unknown[]) => {
-          seen.push([level, ...parts]);
-        }
-      ])
-    ) as unknown as Pick<Console, (typeof LEVELS)[number]>;
+    const seenAt =
+      (level: (typeof LEVELS)[number]) =>
+      (...parts: unknown[]): void => {
+        seen.push([level, ...parts]);
+      };
+    const target: Pick<Console, (typeof LEVELS)[number]> = {
+      log: seenAt('log'),
+      info: seenAt('info'),
+      warn: seenAt('warn'),
+      error: seenAt('error'),
+      debug: seenAt('debug')
+    };
     return { seen, target };
   };
 

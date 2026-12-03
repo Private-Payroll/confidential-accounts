@@ -21,7 +21,7 @@ import {
 import { describe, expect, it } from 'vitest';
 
 import { EVERY_SUPER_ADMIN_NEEDED, ONE_SUPER_ADMIN_LEFT, type SuperAdminShown } from './committee-here.js';
-import { committeeReadsOf } from './committee-reads.js';
+import { type AccountVaultsView, committeeReadsOf } from './committee-reads.js';
 import {
   approveFromAFile,
   fileCheckedAgainstTheChain,
@@ -79,7 +79,7 @@ interface Contract {
   committee: Key[];
   threshold: number;
   counter: bigint;
-  view?: Record<string, unknown>;
+  view?: AccountVaultsView & Record<string, unknown>;
 }
 
 /** The company on the chain: Alice and Bob hold the account and two vaults at two; a vault it created is still held by Olga alone. */
@@ -144,7 +144,7 @@ function world(contracts = companyOnChain()) {
   };
   const readers = {
     runtimeState: { deserialize: (b: Uint8Array) => stateOf(hex(b)) },
-    accountLedger: (data: unknown) => data
+    accountLedger: (data: AccountVaultsView) => data
   };
   const chain = {
     contractState: async (address: string) =>

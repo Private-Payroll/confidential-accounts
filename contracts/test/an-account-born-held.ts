@@ -1,39 +1,44 @@
-/**
- * **A COMPANY'S ACCOUNT, CREATED AS ITS FOUNDING SIGNER'S BROWSER CREATES ONE**:
- * the device's own builder deploys it held by the founding signer's committee
- * key for the label, the wallet's own code reads that deploy and signs the
- * second step, and the device builds that step with the signature on it.
- * Nothing is sent: a test applies the two to its own chain, in order.
- *
- * One place every test that needs a company's account makes it, so no test
- * makes one another way.
- */
+/** The one place a test makes a company's account, as its founding signer's browser and wallet create it: the deploy
+ * held by that signer's committee key, then the second step the wallet signs; nothing is sent. */
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import * as L from '@midnightntwrk/ledger-v9';
-import * as runtime from '@midnight-ntwrk/compact-runtime';
-import { callsTheProductBuilds } from './the-calls-the-product-builds.js';
+
 import { CompiledContract } from '@midnight-ntwrk/compact-js';
+import * as runtime from '@midnight-ntwrk/compact-runtime';
 import { NodeZkConfigProvider } from '@midnight-ntwrk/midnight-js-node-zk-config-provider';
+import * as L from '@midnightntwrk/ledger-v9';
 import type { Identity } from 'midnight-identity';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
-import { REQUEST_SCHEMA, parseAsk, type CreationRequest } from 'midnight-identity/profile/request';
+import type { CompanyLabel } from 'midnight-identity/profile/company-label';
 import {
-  creationSignatureFor,
   type CreationSignature,
+  creationSignatureFor,
   type ThisBuildsAccountKeys
 } from 'midnight-identity/profile/creation-sign';
-import type { CompanyLabel } from 'midnight-identity/profile/company-label';
+import { type CreationRequest, parseAsk, REQUEST_SCHEMA } from 'midnight-identity/profile/request';
+
+import { labelInAccountState } from '../../apps/wallet/src/chain/company-label-on-chain.js';
+import { buildAccountDeploy, finishedCreation } from '../../packages/web-shared/src/vault-builder.js';
+import type { Provable } from '../../packages/web-shared/src/vault-proof-workers.js';
+import { CREATION_STEPS } from '../../src/midnight/deferral.js';
+import type { NetworkName } from '../../src/midnight/network.js';
 import * as account from '../managed/contract/index.js';
 import { witnesses } from '../src/witnesses.js';
-import { buildAccountDeploy, finishedCreation } from '../../packages/web-shared/src/vault-builder.js';
-import { labelInAccountState } from '../../apps/wallet/src/chain/company-label-on-chain.js';
-import { CREATION_STEPS } from '../../src/midnight/deferral.js';
+import { callsTheProductBuilds } from './the-calls-the-product-builds.js';
 
 const MANAGED = join(import.meta.dirname, '..', 'managed');
 const ORIGIN = 'https://payroll.example';
 const b64 = (b: Uint8Array) => Buffer.from(b).toString('base64');
+const NEVER_ASKED = {
+  check: async () => {
+    throw new Error('asked to check a circuit');
+  },
+  prove: async () => {
+    throw new Error('asked to prove a circuit');
+  },
+  lookupKey: async () => undefined
+};
 const fromHex = (h: string) => Uint8Array.from(h.match(/../gu)!, (x) => Number.parseInt(x, 16));
 
 /** One of this build's account verifier key files. */
@@ -43,41 +48,34 @@ export const accountKeyFile = (c: string): Uint8Array =>
 /** SHA-256, as the wallet takes a key's digest. */
 export const digest = (b: Uint8Array): Uint8Array => new Uint8Array(createHash('sha256').update(b).digest());
 
-/**
- * This build's account keys as the wallet holds them: the digests the compiler wrote beside the keys it made. Read
- * only when a test that runs asks, never when this module is loaded: a compile without keys carries none.
- */
+const compiledDigestOf = (circuit: string): Uint8Array => {
+  const written = account.expectedVk[circuit];
+  if (written === undefined) throw new Error(`the compiler wrote no key digest for ${circuit}`);
+  return fromHex(written);
+};
+
+/** This build's account keys as the wallet holds them, the digests the compiler wrote; read only when a test asks,
+ * since a compile without keys carries none. */
 export const thisBuilds = (): ThisBuildsAccountKeys => ({
-  first: new Map(CREATION_STEPS.first.map((c) => [c, fromHex((account as any).expectedVk[c])] as [string, Uint8Array])),
-  second: new Map(
-    CREATION_STEPS.second.map((c) => [c, fromHex((account as any).expectedVk[c])] as [string, Uint8Array])
-  )
+  first: new Map(CREATION_STEPS.first.map((c) => [c, compiledDigestOf(c)] as [string, Uint8Array])),
+  second: new Map(CREATION_STEPS.second.map((c) => [c, compiledDigestOf(c)] as [string, Uint8Array]))
 });
 
 /** The device's builder's deps for an account, as the vault worker loads them. Nothing is proved: a deploy and an update call no circuit. */
-export const accountBuilderDeps = (network: string) => {
+export const accountBuilderDeps = (network: NetworkName) => {
   return {
     ledger: L,
-    runtimeState: (runtime as any).ContractState,
+    runtimeState: runtime.ContractState,
     contracts: callsTheProductBuilds(),
     network,
-    accountCompiled: CompiledContract.make('ConfidentialAccount', (account as any).Contract).pipe(
-      CompiledContract.withWitnesses(witnesses as never)
+    accountCompiled: CompiledContract.make('ConfidentialAccount', account.Contract).pipe(
+      CompiledContract.withWitnesses(witnesses)
     ),
     accountKeys: new NodeZkConfigProvider(MANAGED),
-    prove: async (tx: any) =>
-      tx.prove(
-        {
-          check: async () => {
-            throw new Error('asked to check a circuit');
-          },
-          prove: async () => {
-            throw new Error('asked to prove a circuit');
-          },
-          lookupKey: async () => undefined
-        } as never,
-        L.CostModel.initialCostModel()
-      )
+    prove: async (unproven: Provable) => {
+      if (!(unproven instanceof L.Transaction)) throw new Error('a deploy and an update are each a ledger transaction');
+      return unproven.prove(NEVER_ASKED, L.CostModel.initialCostModel());
+    }
   };
 };
 
@@ -88,8 +86,8 @@ export const creationAskOf = (
   address: string,
   now: number,
   over: Record<string, unknown> = {}
-): CreationRequest =>
-  parseAsk(
+): CreationRequest => {
+  const ask = parseAsk(
     {
       schema: REQUEST_SCHEMA,
       kind: 'creation',
@@ -105,7 +103,10 @@ export const creationAskOf = (
     },
     ORIGIN,
     now
-  ) as CreationRequest;
+  );
+  if (ask.kind !== 'creation') throw new Error('the ask read back is not a creation');
+  return ask;
+};
 
 export interface AnAccountBornHeld {
   /** The deploy, held by the founding signer's committee key at 1, counter 0. */
@@ -120,7 +121,7 @@ export interface AnAccountBornHeld {
 
 /** A company's account as its founding signer's two presses make it, not sent. */
 export async function anAccountBornHeld(input: {
-  readonly network: string;
+  readonly network: NetworkName;
   readonly founder: Identity;
   readonly label: CompanyLabel;
   readonly foundingLeaf: string;
@@ -131,7 +132,7 @@ export async function anAccountBornHeld(input: {
   const deps = accountBuilderDeps(input.network);
   const deploy = await buildAccountDeploy(deps, { foundingLeaf: input.foundingLeaf, label: input.label, foundingKey });
   const answer = creationSignatureFor(
-    L as never,
+    L,
     input.founder,
     creationAskOf(input.label, deploy.proven, deploy.address, now),
     now,

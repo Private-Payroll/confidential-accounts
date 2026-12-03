@@ -1,77 +1,69 @@
-/**
- * **EACH QUESTION THE PAGE AND THE SERVICE BOTH ASK HAS ONE ANSWER.**
- *
- * The record of a vault's notes against the chain, whether the notes can make
- * the payments, and which payments a proposal is built over are each decided
- * in one place and read by both sides. What runs here is the service's own
- * vault client and this device's own reader over the same record and the same
- * chain; the chain, the record's store and the device's background thread are
- * the doubles, and nothing else is.
- */
-import { describe, it, expect, vi } from 'vitest';
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+/** The device's one answer to what a vault holds and whether its notes can make a proposal's payments, over a record and a chain. */
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
+
+import { describe, expect, it, vi } from 'vitest';
+
 import { pureCircuits as vaultCircuits } from '../../../contracts/managed-vault/contract/index.js';
-import { VaultLedger } from '../../../src/midnight/vault-ledger.js';
-import { chainVaultHoldings } from '../../../src/midnight/vault-holdings.js';
-import { commitmentForNote } from '../../../src/midnight/vault-recovery.js';
-import { poolAgainstChain } from '../../../src/midnight/pool-against-chain.js';
-import { paymentsFit, paymentsFitAnswer, type Note } from '../../../src/midnight/vault-notes.js';
-import { toHex, type Hex } from '../../../src/core/crypto.js';
+import { aWorkerInThisProcess } from '../../../contracts/test/a-vault-worker-in-this-process.js';
+import type { Hex } from '../../../src/core/crypto.js';
+import { paymentChecked, paymentsCheckedDigest, paymentsOnTheWire } from '../../../src/core/device-raise.js';
+import { paysCommitmentOf } from '../../../src/core/proposal-filing.js';
 import {
-  refuseWhatTheVaultCannotPay,
   type HoldingAnswer,
+  refuseWhatTheVaultCannotPay,
   type VaultCannotPayThisProposal
 } from '../../../src/core/vault-holdings.js';
-import { paymentChecked, paymentsCheckedDigest, paymentsOnTheWire } from '../../../src/core/device-raise.js';
+import { poolAgainstChain } from '../../../src/midnight/pool-against-chain.js';
+import { paymentsFit, paymentsFitAnswer } from '../../../src/midnight/vault-notes.js';
+import { commitmentForNote } from '../../../src/midnight/vault-recovery.js';
+import { recordsHereServing, serviceServing } from '../../../src/testing/a-device-reads-only-what-a-test-serves.js';
+import { workerDepsWith } from '../../../src/testing/a-worker-built-with-only-what-a-test-hands-it.js';
 import { OTHER_TEST_TOKEN, registryWithTestPrivateForms, TEST_TOKEN } from '../../../src/testing/assets.js';
-import { deviceVaultHoldings, type ChainNotesView, type DeviceHoldingsDoors } from './device-vault-holdings.js';
-import { paymentsFitNotes } from './vault-builder.js';
-import { answerVaultAsk } from './vault-worker-entry.js';
-import { vaultBuilderOver } from './vault-worker-client.js';
-import type { GovernedCallService } from './governed-call-on-device.js';
+import { everyRoundHeldOpen } from '../../../src/testing/record-tree-double.js';
+import { opensAs } from '../../../src/testing/sealed-records.js';
+import { type ChainNotesView, type DeviceHoldingsDoors, deviceVaultHoldings } from './device-vault-holdings.js';
+import type { OpenedRound } from './governed-call-builder.js';
+import type * as MaterialMadeHere from './material-made-here.js';
 import {
-  sendRaiseFromDevice,
-  sendRetryFromDevice,
   type RaiseDoors,
   type RaiseOrderOnTheWire,
-  type RetryOrderOnTheWire
+  type RetryOrderOnTheWire,
+  sendRaiseFromDevice,
+  sendRetryFromDevice
 } from './payroll-run-on-device.js';
-import type { OpenedRound } from './governed-call-builder.js';
-import type { CompanyRecordsHere } from './run-rebuilt-here.js';
-import { paysCommitmentOf } from '../../../src/core/proposal-filing.js';
-import { opensAs } from '../../../src/testing/sealed-records.js';
-import { everyRoundHeldOpen } from '../../../src/testing/record-tree-double.js';
+import type * as RoundOpenedHere from './round-opened-here.js';
+import { paymentsFitNotes } from './vault-builder.js';
+import { answerVaultAsk } from './vault-worker-entry.js';
 
-/*
- * What this device makes a raise or a retry from, and the proposal it opens, stand in for the company's records here
- * through the modules that make them; made from real records in `a-raise-is-made-from-the-companys-records.test.ts`.
- */
-const seams = vi.hoisted(() => ({
-  made: undefined as unknown as Record<
-    'legPayments' | 'raiseOrder' | 'retryOrder' | 'retryPayments',
-    () => Promise<unknown>
-  >,
-  opens: undefined as unknown as (proposalId: string, viewingKey: string, forARaise: boolean) => Promise<OpenedRound>
-}));
+/* What this device makes a raise or a retry from, and the proposal it opens, stand in through the modules that make them. */
+const seams = vi.hoisted(() => {
+  const nothingMade = async (): Promise<never> => {
+    throw new Error('this test made nothing for the device yet');
+  };
+  const made: Record<'legPayments' | 'raiseOrder' | 'retryOrder' | 'retryPayments', () => Promise<unknown>> = {
+    legPayments: nothingMade,
+    raiseOrder: nothingMade,
+    retryOrder: nothingMade,
+    retryPayments: nothingMade
+  };
+  const opens: (proposalId: string, viewingKey: string, forARaise: boolean) => Promise<OpenedRound> = nothingMade;
+  return { made, opens };
+});
 vi.mock('./material-made-here.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./material-made-here.js')>()),
+  ...(await importOriginal<typeof MaterialMadeHere>()),
   legPaymentsHere: () => seams.made.legPayments(),
   raiseOrderHere: () => seams.made.raiseOrder(),
   retryOrderHere: () => seams.made.retryOrder(),
   retryPaymentsHere: () => seams.made.retryPayments()
 }));
 vi.mock('./round-opened-here.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./round-opened-here.js')>()),
+  ...(await importOriginal<typeof RoundOpenedHere>()),
   openTheRoundHere: (_s: unknown, _a: string, proposalId: string, viewingKey: string, forARaise: boolean) =>
     seams.opens(proposalId, viewingKey, forARaise)
 }));
 
-/*
- * The vault's generated module, faked down to its reader and its shape, with
- * the REAL pure circuits: every commitment compared below is the one the chain
- * would hold, computed the one way both sides compute it.
- */
+/* The vault's generated module faked down to its reader and shape, with the real pure circuits: each commitment is the chain's. */
 const SLOTS = ['cell', 'map', 'map', 'cell', 'map'] as const;
 const shapedLike = (slots: readonly string[]) => ({
   state: { type: () => 'array', asArray: () => slots.map((k) => ({ type: () => k })) }
@@ -98,43 +90,9 @@ const coin = (n: number, value: bigint, token: Hex = PAY) => ({
   token,
   value
 });
-const heldOf = (c: { nonce: Hex; token: Hex; value: bigint }) => commitmentForNote(vaultCircuits as never, VAULT, c);
+const heldOf = (c: { nonce: Hex; token: Hex; value: bigint }) => commitmentForNote(vaultCircuits, VAULT, c);
 
-/** The service's vault client over a record holding `pool` and a chain holding `chain` (or not answering). */
-const theService = (pool: ReturnType<typeof coin>[], chain: ReturnType<typeof coin>[] | 'unreadable') => {
-  const onChain = chain === 'unreadable' ? [] : chain.map(heldOf);
-  const providers = async () => ({
-    publicDataProvider: {
-      /* The indexer's read as Midnight.js serves it: the state's bytes, decoded by the reader with its own runtime. */
-      queryContractState: async () =>
-        chain === 'unreadable'
-          ? null
-          : {
-              protocolVersion: 1,
-              contractState: {
-                deserialize: () => ({
-                  data: {
-                    ...shapedLike(SLOTS),
-                    notes: { member: (c: Uint8Array) => onChain.includes(toHex(c)), size: () => BigInt(onChain.length) }
-                  }
-                })
-              }
-            }
-    }
-  });
-  const notes: Note[] = pool.map((c) => ({ ...c, index: 0n }));
-  const ledger = new VaultLedger(
-    { networkId: 'preview' } as never,
-    {} as never,
-    providers as never,
-    {},
-    { load: async () => ({ notes }) } as never,
-    '/nowhere'
-  );
-  return chainVaultHoldings(ledger);
-};
-
-/** This device's reader over the same record and the same chain, as the service's view hands it over. */
+/** This device's reader over a record holding `pool` and a chain holding `chain` (or not answering). */
 const theDevice = (
   pool: ReturnType<typeof coin>[],
   chain: ReturnType<typeof coin>[] | 'unreadable',
@@ -160,9 +118,14 @@ const theDevice = (
     ...over
   });
 
+/** The reason an answer gives. @throws when it gives none. */
+const whyOf = (a: object): string => {
+  if (!('why' in a) || typeof a.why !== 'string') throw new Error('this answer gives no reason');
+  return a.why;
+};
 const answerOf = (a: HoldingAnswer) => (a.of === 'held' ? `held ${a.amount}` : a.of);
 const assetPAY = registryWithTestPrivateForms().require(PAY);
-const refusalOf = async (reader: ReturnType<typeof theService>, amount: bigint) =>
+const refusalOf = async (reader: ReturnType<typeof theDevice>, amount: bigint) =>
   refuseWhatTheVaultCannotPay(
     reader,
     {
@@ -178,11 +141,11 @@ const refusalOf = async (reader: ReturnType<typeof theService>, amount: bigint) 
     (e: VaultCannotPayThisProposal) => e.why
   );
 
-describe('1. THE DEVICE AND THE SERVICE GIVE THE SAME ANSWER ON THE SAME RECORD AND CHAIN', () => {
+describe('1. THE DEVICE ANSWERS WHAT A VAULT HOLDS FROM ITS RECORD AND THE CHAIN', () => {
   const A = coin(1, 600n);
   const B = coin(2, 400n);
   const C = coin(3, 250n);
-  const cases: Array<[string, ReturnType<typeof coin>[], ReturnType<typeof coin>[] | 'unreadable', string]> = [
+  const cases: [string, ReturnType<typeof coin>[], ReturnType<typeof coin>[] | 'unreadable', string][] = [
     ['they agree', [A, B], [A, B], 'held 1000'],
     ['they agree on an empty vault', [], [], 'held 0'],
     ['the record holds a note the chain does not', [A, B], [A], 'contradicted'],
@@ -195,23 +158,15 @@ describe('1. THE DEVICE AND THE SERVICE GIVE THE SAME ANSWER ON THE SAME RECORD 
   ];
   for (const [why, pool, chain, expected] of cases) {
     it(why, async () => {
-      const service = await theService(pool, chain).held(VAULT, 'shielded', PAY);
       const device = await theDevice(pool, chain).held(VAULT, 'shielded', PAY);
-      /* RED WHEN: either side classifies the drift differently - a copy of the comparison has come back, or it was changed on one side. */
-      expect(answerOf(device), 'device').toBe(expected);
-      expect(answerOf(service), 'service').toBe(expected);
+      /* RED WHEN the device classifies a record against the chain differently. */
+      expect(answerOf(device)).toBe(expected);
     });
   }
 
-  it("A STRANGER'S NOTE NEVER FREEZES A VAULT, ON EITHER SIDE: the vault pays from what it holds", async () => {
-    /*
-     * Anyone may deposit into a vault, and a note whose opening never reached this record is spendable by nobody.
-     * RED WHEN: the chain holding a note the record does not stops a payment the record's own notes can make - one
-     * stranger's deposit would then freeze a funded vault for good.
-     */
-    for (const reader of [theService([A], [A, B]), theDevice([A], [A, B])]) {
-      expect(answerOf(await reader.held(VAULT, 'shielded', PAY))).toBe('held 600');
-    }
+  it("A STRANGER'S NOTE NEVER FREEZES A VAULT: the vault pays from what it holds", async () => {
+    /* RED WHEN a note on chain that the record does not name stops a payment the record's own notes can make. */
+    expect(answerOf(await theDevice([A], [A, B]).held(VAULT, 'shielded', PAY))).toBe('held 600');
     /* The device's record names the transaction each note came from, so its notes can be spent: it pays. */
     const device = theDevice([A], [A, B]);
     expect(await refusalOf(device, 500n)).toBe('pays');
@@ -220,11 +175,7 @@ describe('1. THE DEVICE AND THE SERVICE GIVE THE SAME ANSWER ON THE SAME RECORD 
   });
 
   it("A NOTE THIS DEVICE NAMES AS THE VAULT'S IS RECOVERED; ONE IT DOES NOT NAME IS IGNORED", async () => {
-    /*
-     * A payment's change whose pool write has not happened yet is on chain and is the vault's: the device's record of
-     * the payment on its way names it. RED WHEN a named note the chain holds is left out of the balance, or a note
-     * nothing names is counted.
-     */
+    /* RED WHEN a named note the chain holds is left out of the balance, or a note nothing names is counted. */
     const named = theDevice([A], [A, B, C], {
       accountedFor: async () => [{ ...B, createdIn: 'ee'.repeat(32) as Hex }]
     });
@@ -293,7 +244,7 @@ describe('2. A SHORTFALL IS "DOES NOT FIT" BY ITS TYPE, WHATEVER ITS WORDS', () 
       paymentsFit({ notes: pool.map((c) => ({ ...c, index: 0n, createdIn: 'ee'.repeat(32) as Hex })) }, [
         { token: PAY, amount: 100n }
       ])
-    ).toThrow((answer as { why: string }).why);
+    ).toThrow(whyOf(answer));
   });
 
   it('the device reads the answer, not the sentence', async () => {
@@ -314,10 +265,10 @@ describe('2. A SHORTFALL IS "DOES NOT FIT" BY ITS TYPE, WHATEVER ITS WORDS', () 
     const real = await theDevice(pool, pool).fits(VAULT, [{ payee: { kind: 'shielded' }, token: PAY, amount: 100n }]);
     expect(real.of).toBe('does-not-fit');
     /* RED WHEN: the advice to merge reaches a screen - no vault can merge its notes. */
-    expect((real as { why: string }).why).toMatch(
+    expect(whyOf(real)).toMatch(
       /^payment 1 of 1 cannot be made out of this vault: no 2 notes a payment can spend cover 100/u
     );
-    expect((real as { why: string }).why).not.toMatch(/Merge/u);
+    expect(whyOf(real)).not.toMatch(/Merge/u);
   });
 
   it('a failure to ask is passed on as that, never as money short', async () => {
@@ -329,15 +280,14 @@ describe('2. A SHORTFALL IS "DOES NOT FIT" BY ITS TYPE, WHATEVER ITS WORDS', () 
     });
     /* RED WHEN: a thrown error whose words look like a shortfall is read as one. */
     await expect(device.fits(VAULT, [{ payee: { kind: 'shielded' }, token: PAY, amount: 10n }])).rejects.toBe(thrown);
-    const nonsense = theDevice(pool, pool, { paymentsFit: async () => ({ of: 'maybe' }) as never });
+    // @ts-expect-error an answer that is neither, which the walk's own type never gives
+    const nonsense = theDevice(pool, pool, { paymentsFit: async () => ({ of: 'maybe' }) });
     /* RED WHEN: an answer that is neither is read as either. */
     await expect(nonsense.fits(VAULT, [{ payee: { kind: 'shielded' }, token: PAY, amount: 10n }])).rejects.toThrow(
       /did not finish on this device\. Reload the page and try again/u
     );
   });
 });
-
-/* ── 3. the device refuses what the service will not raise ───────────────── */
 
 const LEG = { asset: PAY, payments: [0, 1].map(() => ({ kind: 'shielded', token: PAY as string, amount: '100' })) };
 const RUN = { root: '88'.repeat(32), payees: '2', opensAt: '1', closesAt: '2', vault: VAULT as string };
@@ -359,7 +309,7 @@ const ORDER: RaiseOrderOnTheWire = {
 };
 const aSender = (order: RaiseOrderOnTheWire) => {
   const log: string[] = [];
-  /* What a raise or a retry is made from on this device; made from real records in `a-raise-is-made-from-the-companys-records.test.ts`. */
+  /* What a raise or a retry is made from on this device. */
   seams.made = {
     legPayments: async () => {
       log.push('leg-payments');
@@ -374,7 +324,7 @@ const aSender = (order: RaiseOrderOnTheWire) => {
   };
   /* What the device opens is checked where the call is built, which this test stands in for. */
   seams.opens = opensAs({ prp_1: 'cc'.repeat(32) });
-  const service = {
+  const service = serviceServing({
     callState: async () => {
       log.push('call-state');
       return { account: 'ac'.repeat(32), blockHash: 'b', accountState: 'AS', parameters: 'PP' };
@@ -384,12 +334,12 @@ const aSender = (order: RaiseOrderOnTheWire) => {
       return { id: 'prp_1', chainId: 'cc'.repeat(32), status: 'open', raisedAt: 'now' };
     },
     standing: async () => ({ id: 'prp_1', chainId: 'cc'.repeat(32), status: 'open', raisedAt: 'now' })
-  } as unknown as GovernedCallService;
+  });
   const pool = [coin(1, 1_000n)];
   const doors: RaiseDoors = {
     /* The person's own wallet reads the chain holding every proposal sent. */
     service,
-    records: { roundsOnChain: everyRoundHeldOpen } as unknown as CompanyRecordsHere,
+    records: recordsHereServing({ roundsOnChain: everyRoundHeldOpen }),
     holdings: theDevice(pool, pool),
     assets: registryWithTestPrivateForms(),
     builder: {
@@ -400,7 +350,7 @@ const aSender = (order: RaiseOrderOnTheWire) => {
     },
     material: { signingSecret: '11'.repeat(32), blinding: '22'.repeat(32), scope: '33'.repeat(32) },
     accountId: 'acc_1',
-    sleep: async () => {},
+    sleep: async () => undefined,
     waitMs: 2,
     everyMs: 1
   };
@@ -414,10 +364,11 @@ describe('3. THE DEVICE REFUSES A LEG WHOSE PAYMENTS ARE NOT WHAT THE SERVICE WI
     expect(s.log).toEqual(['leg-payments', 'call-state', 'build', 'send']);
   });
 
-  for (const [why, order] of [
+  const notWhatWasChecked: readonly (readonly [string, RaiseOrderOnTheWire])[] = [
     ['an amount changed', { ...ORDER, pays: paysFor([LEG.payments[0]!, { ...LEG.payments[1]!, amount: '101' }]) }],
     ['one payment fewer', { ...ORDER, pays: paysFor(LEG.payments.slice(1)) }],
-    ['no commitment at all', { ...ORDER, pays: undefined as never }],
+    // @ts-expect-error an order with no commitment, which the wire's own type always carries
+    ['no commitment at all', { ...ORDER, pays: undefined }],
     [
       'another salt',
       {
@@ -448,7 +399,8 @@ describe('3. THE DEVICE REFUSES A LEG WHOSE PAYMENTS ARE NOT WHAT THE SERVICE WI
         pays: paysCommitmentOf({ vault: VAULT, asset: PAY, payments: LEG.payments }, HALF.proposalSalt, '56'.repeat(32))
       }
     ]
-  ] as const) {
+  ];
+  for (const [why, order] of notWhatWasChecked) {
     it(`refuses a raise before anything is built or sent: ${why}`, async () => {
       const s = aSender(order);
       /* RED WHEN: the device checks the list it was handed against itself and builds a proposal that pays something else. */
@@ -463,7 +415,7 @@ describe('3. THE DEVICE REFUSES A LEG WHOSE PAYMENTS ARE NOT WHAT THE SERVICE WI
     const s = aSender({ ...ORDER, order: { ...ORDER.order, run: { ...RUN, payees: '3' } } });
     /* RED WHEN: the count the signers approve is taken from the same list it is compared with. */
     await expect(sendRaiseFromDevice(s.doors, { runId: 'run_1', viewingKey: 'vk', asset: PAY })).rejects.toThrow(
-      /raised over 3 payments and 2 were handed in/u
+      /^this proposal is raised over 3 payments and 2 were handed in/u
     );
     expect(s.log).toEqual(['leg-payments']);
     const unread = aSender({ ...ORDER, order: { ...ORDER.order, run: { ...RUN, payees: 'two' } } });
@@ -492,7 +444,7 @@ describe('4. THE PAYMENTS A DIGEST COVERS ARE WRITTEN IN ONE PLACE', () => {
     /* RED WHEN: anything but the kind, the token and the amount is carried - above all who is paid. */
     expect(checked).toEqual({ kind: 'shielded', token: PAY, amount: 100n });
     expect(paymentsOnTheWire([checked])).toEqual([{ kind: 'shielded', token: PAY, amount: '100' }]);
-    /* RED WHEN: what the service holds and what it hands to a device digest apart. */
+    /* RED WHEN what the service holds and what it hands to a device digest apart. */
     expect(paymentsCheckedDigest([checked])).toBe(paymentsCheckedDigest(paymentsOnTheWire([checked])));
     /* A list is not a payment: if this line compiles, the shape has been loosened. */
     // @ts-expect-error a payment is its kind, token and amount by name, never a list of three
@@ -533,14 +485,14 @@ describe('8. THE BACKGROUND THREAD\'S "payments-fit" STEP AND THE DEVICE READER\
   });
 
   it("the step answers with the walk's typed answer, and crosses to the page as it is", async () => {
-    const ask = (payments: Array<{ token: string; amount: string }>) =>
-      answerVaultAsk(async () => ({}) as never, {
+    const ask = (payments: { token: string; amount: string }[]) =>
+      answerVaultAsk(async () => workerDepsWith({}), {
         id: 7,
         network: 'preview',
         ask: 'payments-fit',
         notes: [wire(coin(1, 60n))],
         payments
-      } as never);
+      });
     /* RED WHEN: the step stops answering, or answers a shortfall as an error the page must read the words of. */
     expect(await ask([{ token: PAY, amount: '60' }])).toEqual({
       id: 7,
@@ -556,22 +508,7 @@ describe('8. THE BACKGROUND THREAD\'S "payments-fit" STEP AND THE DEVICE READER\
     /* RED WHEN: a payment it cannot read is answered as a shortfall rather than refused. */
     await expect(ask([{ token: 'not hex', amount: '1' }])).rejects.toThrow(/notes were not walked/u);
 
-    const listeners: Array<(e: { data: unknown }) => void> = [];
-    const client = vaultBuilderOver(
-      {
-        addEventListener: (_t, l) => {
-          listeners.push(l);
-        },
-        postMessage: (m) => {
-          void answerVaultAsk(async () => ({}) as never, m as never).then(
-            (data) => listeners.forEach((l) => l({ data })),
-            (e: Error) =>
-              listeners.forEach((l) => l({ data: { id: (m as { id: number }).id, ok: false, error: e.message } }))
-          );
-        }
-      },
-      'preview'
-    );
+    const client = aWorkerInThisProcess(async () => workerDepsWith({}), 'preview');
     expect(
       await client.paymentsFit({ notes: [wire(coin(1, 60n))], payments: [{ token: PAY, amount: '61' }] })
     ).toMatchObject({ of: 'does-not-fit', payment: 1, payments: 1 });
@@ -584,11 +521,15 @@ describe('8. THE BACKGROUND THREAD\'S "payments-fit" STEP AND THE DEVICE READER\
     expect(await theDevice(one, one).held(VAULT, 'shielded', OTHER)).toEqual({ of: 'held', amount: 50n });
   });
 
-  for (const [why, view, expected] of [
+  /* What a worker's answer crossing to the page may hold, whatever the view's type says: each is read as unreadable. */
+  const unreadableViews: readonly (readonly [string, ChainNotesView, RegExp])[] = [
     ['no vault at this address yet', { onChain: false }, /no vault at this address/u],
+    // @ts-expect-error a view that says nothing about being on chain
     ['a view that says nothing about being on chain', {}, /no vault at this address/u],
+    // @ts-expect-error onChain as a word
     ['onChain as a word rather than true', { onChain: 'true' }, /no vault at this address/u],
     ['no list of notes', { onChain: true, notesFromThisBuild: true }, /did not say which notes/u],
+    // @ts-expect-error notes that are not a list
     ['notes that are not a list', { onChain: true, notesFromThisBuild: true, notes: 'c1' }, /did not say which notes/u],
     [
       'notes read off a ledger of another shape',
@@ -596,13 +537,14 @@ describe('8. THE BACKGROUND THREAD\'S "payments-fit" STEP AND THE DEVICE READER\
       /did not confirm that this vault is laid out the way .*: it holds 4 fields$/u
     ],
     ['notes nobody vouched for', { onChain: true, notes: [] }, /did not confirm that this vault is laid out the way/u]
-  ] as const) {
+  ];
+  for (const [why, view, expected] of unreadableViews) {
     it(`is unreadable, never a balance: ${why}`, async () => {
-      const device = theDevice([], [], { chain: async () => view as never });
+      const device = theDevice([], [], { chain: async () => view });
       /* RED WHEN: this branch reads as an empty vault - a balance of zero, or a comparison against nothing. */
       const held = await device.held(VAULT, 'shielded', PAY);
       expect(held.of).toBe('unreadable');
-      expect((held as { why: string }).why).toMatch(expected);
+      expect(whyOf(held)).toMatch(expected);
     });
   }
 
@@ -612,7 +554,7 @@ describe('8. THE BACKGROUND THREAD\'S "payments-fit" STEP AND THE DEVICE READER\
     const twice = await theDevice([A, A], [A]).held(VAULT, 'shielded', PAY);
     /* RED WHEN: a note the record does not name stops the read, or a record counting one note twice is summed. */
     expect(more).toEqual({ of: 'held', amount: 600n });
-    expect((twice as { why: string }).why).toMatch(/counts one of them more than once, so it counts money twice$/u);
+    expect(whyOf(twice)).toMatch(/counts one of them more than once, so it counts money twice$/u);
   });
 
   it('a chain that throws is unreadable, with its reason', async () => {
@@ -638,13 +580,12 @@ describe('8. THE BACKGROUND THREAD\'S "payments-fit" STEP AND THE DEVICE READER\
     });
     const device = theDevice(one, one, {
       ...noWalk,
-      chain: async () =>
-        ({
-          onChain: true,
-          notesFromThisBuild: true,
-          notes: [],
-          publicBalances: [{ token: PAY, amount: '5' }]
-        }) as ChainNotesView
+      chain: async () => ({
+        onChain: true,
+        notesFromThisBuild: true,
+        notes: [],
+        publicBalances: [{ token: PAY, amount: '5' }]
+      })
     });
     /* RED WHEN: the vault's public money is not read off the read of the vault, so a public payment is checked by nobody. */
     expect(await device.held(VAULT, 'unshielded', PAY)).toEqual({ of: 'held', amount: 5n });

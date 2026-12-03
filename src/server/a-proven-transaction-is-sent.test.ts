@@ -1,37 +1,32 @@
 /**
- * **THE ROUTE A SIGNER'S DEVICE SENDS A PROVEN TRANSACTION TO.**
- *
- * Driven over a test double, and said here so nobody reads these cases as
- * evidence about a chain: the ledger under the route is the simulated one with
- * a recording `submitProven` added. What is under test is who reaches the
- * ledger, what it is handed, and whether the answer says anything was sent.
+ * The route a signer's device sends a proven transaction to, over the simulated ledger with a recording submitProven:
+ * who reaches the ledger, what it is handed, and whether the answer says anything was sent.
  */
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
-import { importTheServer, useOnlyTheseSettings } from '../testing/server-under-test.js';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import type { Server } from 'node:http';
+
 import { TEST_MNEMONIC } from '@midnight-ntwrk/testkit-js';
 import { signatureVerifyingKey } from '@midnightntwrk/ledger-v9';
 import { identityFromWords } from 'midnight-identity';
+import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import { addressOfVerifyingKey, mint } from 'midnight-identity/profile/disclosure';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { bodyField, bodyString } from '../testing/answer-body.js';
+import { aDatabaseForTheWholeFile } from '../testing/fresh-store.js';
+import { importTheServer, useOnlyTheseSettings } from '../testing/server-under-test.js';
 
 useOnlyTheseSettings({
   ALLOW_SIMULATED_COMPANY_ADDRESS: '1',
-  ALLOW_MEMORY_SESSIONS: '1',
-  DATABASE_URL: '',
+  DATABASE_URL: (await aDatabaseForTheWholeFile()).url,
   SERVE: '0',
-  APP_ORIGIN: 'https://payroll.example',
-  DATA_PATH: join(mkdtempSync(join(tmpdir(), 'mn-proven-')), 'db.json'),
+  APP_ORIGIN: 'https://payroll.example'
 });
 
 const ORIGIN = 'https://payroll.example';
 
 type Mode = 'absent' | 'sends' | 'refuses' | 'fails' | 'unpaid' | 'fails-with-a-code';
 let mode: Mode = 'sends';
-const sent: Array<{ accountId: string; bytes: number[] }> = [];
+const sent: { accountId: string; bytes: number[] }[] = [];
 
 const { SimulatedLedger, SimulatedProofSystem, SimulatedCommitments } = await import('../core/ledger.js');
 const { NothingWasSent } = await import('../core/jobs.js');
@@ -43,7 +38,8 @@ const submitProven = async (accountId: string, bytes: Uint8Array) => {
   if (mode === 'refuses') throw new NothingWasSent('the fee payer refused: over the ceiling');
   if (mode === 'fails') throw new Error('the node closed the socket');
   if (mode === 'unpaid') throw new FeeNotPaid('the fee payer did not pay this fee. Nothing was sent.');
-  if (mode === 'fails-with-a-code') throw Object.assign(new Error('the node closed the socket'), { code: 'fee-not-paid' });
+  if (mode === 'fails-with-a-code')
+    throw Object.assign(new Error('the node closed the socket'), { code: 'fee-not-paid' });
   return { ref: 'ref-proven', at: '' };
 };
 
@@ -57,10 +53,10 @@ handInWiring({
         if (prop === 'submitProven') return mode === 'absent' ? undefined : submitProven;
         const v = Reflect.get(t, prop, recv);
         return typeof v === 'function' ? v.bind(t) : v;
-      },
+      }
     });
   },
-  createProofSystem: () => new SimulatedProofSystem(),
+  createProofSystem: () => new SimulatedProofSystem()
 });
 
 const { app } = await importTheServer();
@@ -68,33 +64,40 @@ const { theNetwork } = await import('../midnight/network.js');
 const NETWORK = theNetwork();
 
 const identity = identityFromWords(TEST_MNEMONIC);
-const addressOf = (slot: number): string => addressOfVerifyingKey(
-  signatureVerifyingKey({
-    tag: 'schnorr',
-    value: Buffer.from(identity.moneyAt(slot).night).toString('hex'),
-  }).value, NETWORK);
+const addressOf = (slot: number): string =>
+  addressOfVerifyingKey(
+    signatureVerifyingKey({
+      tag: 'schnorr',
+      value: Buffer.from(identity.moneyAt(slot).night).toString('hex')
+    }).value,
+    NETWORK
+  );
 
 let server: Server;
 let base: string;
 
 beforeAll(async () => {
-  server = await new Promise<Server>(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+  server = await new Promise<Server>((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
   const a = server.address();
   if (!a || typeof a === 'string') throw new Error('no port');
   base = `http://127.0.0.1:${a.port}`;
 });
-afterAll(async () => { await new Promise<void>(r => server.close(() => r())); });
+afterAll(async () => {
+  await new Promise<void>((r) => server.close(() => r()));
+});
 
-type Res = { status: number; body: any };
+type Res = { status: number; body: unknown };
 
 const call = async (method: string, path: string, opts: { token?: string; body?: unknown } = {}): Promise<Res> => {
   const r = await fetch(base + path, {
     method,
     headers: {
       'content-type': 'application/json',
-      ...(opts.token ? { authorization: `Bearer ${opts.token}` } : {}),
+      ...(opts.token ? { authorization: `Bearer ${opts.token}` } : {})
     },
-    body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+    body: opts.body === undefined ? undefined : JSON.stringify(opts.body)
   });
   return { status: r.status, body: await r.json().catch(() => null) };
 };
@@ -103,30 +106,40 @@ const signedIn = async (slot: number): Promise<string> => {
   const asked = await call('POST', '/api/auth/wallet/challenge');
   expect(asked.status, JSON.stringify(asked.body)).toBe(200);
   const response = mint(identity, slot, {
-    origin: ORIGIN, nonce: asked.body.nonce, address: addressOf(slot), at: Date.now(),
-    disclosed: [], declined: [], requesterSaidItWas: { name: 'Payroll', rdns: 'example.payroll' },
+    origin: ORIGIN,
+    nonce: bodyString(asked.body, 'nonce'),
+    address: addressOf(slot),
+    at: Date.now(),
+    disclosed: [],
+    declined: [],
+    requesterSaidItWas: { name: 'Payroll', rdns: 'example.payroll' }
   }).response;
   const inHere = await call('POST', '/api/auth/wallet', {
-    body: { handle: asked.body.handle, nonce: asked.body.nonce, response },
+    body: { handle: bodyField(asked.body, 'handle'), nonce: bodyField(asked.body, 'nonce'), response }
   });
   expect(inHere.status, JSON.stringify(inHere.body)).toBe(200);
-  return inHere.body.session.token as string;
+  return bodyString(bodyField(inHere.body, 'session'), 'token');
 };
 
 const aCompany = async (token: string): Promise<string> => {
   const made = await call('POST', '/api/accounts', {
     token,
-    body: { companyLabel: drawCompanyLabel(), name: 'Northwind', signers: [{ name: 'Ada', role: 'admin' }], threshold: 1 },
+    body: {
+      companyLabel: drawCompanyLabel(),
+      name: 'Northwind',
+      signers: [{ name: 'Ada', role: 'admin' }],
+      threshold: 1
+    }
   });
   expect(made.status, JSON.stringify(made.body)).toBe(200);
-  return made.body.account.id as string;
+  return bodyString(bodyField(made.body, 'account'), 'id');
 };
 
 const TX = Buffer.from([7, 8, 9]).toString('base64');
 
 describe('POST /api/accounts/:id/proven', () => {
   /* RED WHEN: the route stops handing the ledger the account and the exact bytes, or answers without the reference. */
-  it('hands a member\'s proven transaction to the ledger and answers its reference', async () => {
+  it("hands a member's proven transaction to the ledger and answers its reference", async () => {
     mode = 'sends';
     sent.length = 0;
     const token = await signedIn(21);
@@ -164,7 +177,9 @@ describe('POST /api/accounts/:id/proven', () => {
     mode = 'fails';
     const failed = await call('POST', `/api/accounts/${id}/proven`, { token, body: { tx: TX } });
     expect(failed.status).toBe(502);
-    expect(failed.body.nothingWasSent, 'a submission that may have landed was called nothing sent').toBe(false);
+    expect(bodyField(failed.body, 'nothingWasSent'), 'a submission that may have landed was called nothing sent').toBe(
+      false
+    );
   });
 
   /*
@@ -181,7 +196,7 @@ describe('POST /api/accounts/:id/proven', () => {
     mode = 'fails-with-a-code';
     const failed = await call('POST', `/api/accounts/${id}/proven`, { token, body: { tx: TX } });
     expect(failed.status).toBe(502);
-    expect(failed.body.code).toBeUndefined();
+    expect(bodyField(failed.body, 'code')).toBeUndefined();
     mode = 'sends';
   });
 
@@ -193,15 +208,15 @@ describe('POST /api/accounts/:id/proven', () => {
     sent.length = 0;
     const empty = await call('POST', `/api/accounts/${id}/proven`, { token, body: {} });
     expect(empty.status).toBe(400);
-    expect(empty.body.nothingWasSent).toBe(true);
+    expect(bodyField(empty.body, 'nothingWasSent')).toBe(true);
     /* Just over what the route takes, and still under what the body parser takes. */
     const large = await call('POST', `/api/accounts/${id}/proven`, { token, body: { tx: 'A'.repeat(1_000_001) } });
     expect(large.status).toBe(400);
-    expect(large.body.nothingWasSent).toBe(true);
+    expect(bodyField(large.body, 'nothingWasSent')).toBe(true);
     mode = 'absent';
     const unable = await call('POST', `/api/accounts/${id}/proven`, { token, body: { tx: TX } });
     expect(unable.status).toBe(503);
-    expect(unable.body.nothingWasSent).toBe(true);
+    expect(bodyField(unable.body, 'nothingWasSent')).toBe(true);
     expect(sent).toEqual([]);
     mode = 'sends';
   });

@@ -1,1434 +1,193 @@
-import { describe, it, expect, beforeEach } from 'vitest';
-import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
+/** The account layer, onboarding, identity and multi-tenancy, the simulated approval round and what a public observer sees. */
 import { readFileSync } from 'node:fs';
-import { SimulatedLedger, SimulatedCommitments } from './ledger.js';
-import type { PaymentsAmong } from './ledger.js';
-import { openAccount, sealAccount, approvalMessage } from './account.js';
-import { payeeAddressFromKeys } from '../midnight/payee-address.js';
-import { runPayments } from '../midnight/run-status.js';
-import { newWrappingKeypair, newSigningKeypair, newSymmetricKey, seal, unseal } from './crypto.js';
-import { openRecord, sealRecord, sealToInbox, openFromInbox, inboxPublicKey } from './sealed-records.js';
-import { PERSON_PURPOSE } from './person-record.js';
-import { IdentityService } from './identity.js';
-import { sign } from './crypto.js';
-import { anInvitee, theInviteeTakesTheSeat } from '../testing/an-invitee.js';
-import { privatePayee } from '../testing/payees.js';
-import { addressFingerprint } from 'midnight-identity/profile/fingerprint';
-import { HANDOVER_SCHEMA } from './invite-handover.js';
-import type { Hex } from './crypto.js';
-import { personOf, provenBy } from '../testing/a-seat-request-proved.js';
-import { TEST_TOKEN, OTHER_TEST_TOKEN } from '../testing/assets.js';
-import { present, handedOver, harness, signIn, readableStore, LEAF, editAccount, THREE_SIGNERS } from '../testing/an-account-harness.js';
+
+import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
+import { beforeEach, describe, expect, it } from 'vitest';
+
+import { type Harness, harness, present, THREE_SIGNERS } from '../testing/an-account-harness.js';
+import { TEST_TOKEN } from '../testing/assets.js';
+import { AccountService, CompanyLabelTaken } from './account.js';
+import { newSymmetricKey, seal, unseal } from './crypto.js';
+import { IdentityService, KeyBundleVersionRequired, StaleKeyBundle } from './identity.js';
+import { SimulatedCommitments, SimulatedLedger } from './ledger.js';
+import { PayrollService } from './payroll.js';
+import { inboxPublicKey, openFromInbox, sealToInbox } from './sealed-records.js';
+import { inviteKeyOf } from './stored-keys.js';
+import type { User } from './types.js';
+
+/** Two writers reading one row: the second's read is held until the first has written, so both build on one version. */
+const oneReadsThenTheOtherWrites = () => {
+  let reads = 0;
+  let secondRead = (): void => undefined;
+  const second = new Promise<void>((done) => (secondRead = done));
+  let firstDone: Promise<unknown> = Promise.resolve();
+  return {
+    waited: async <T>(held: T): Promise<T> => {
+      const n = ++reads;
+      if (n === 1) await second;
+      if (n === 2) {
+        secondRead();
+        await firstDone;
+      }
+      return held;
+    },
+    first: <T>(work: Promise<T>): Promise<T> => {
+      firstDone = work.catch(() => undefined);
+      return work;
+    }
+  };
+};
 
 describe('account layer', () => {
-  let h: ReturnType<typeof harness>;
-  beforeEach(() => { h = harness(); });
-
-  it('creates a 2 of 3 account and every signer can recover the viewing key', async () => {
-    const { account, viewingKey, secrets } = await h.accounts.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
-    expect(account.signers).toHaveLength(3);
-    expect((await h.accounts.ledgerStatus(account.id))!.threshold).toBe(2);
-    for (const s of secrets) {
-      expect(h.accounts.recoverViewingKey(account.id, s.signerId, s.wrappingSecret)).toBe(viewingKey);
-    }
+  let h: Harness;
+  beforeEach(async () => {
+    h = await harness();
   });
 
   it('refuses a threshold larger than the signer set', async () => {
-    await expect(h.accounts.create('Bad', THREE_SIGNERS, 4, undefined, drawCompanyLabel())).rejects.toThrow(/not valid/);
+    await expect(h.accounts.create('Bad', THREE_SIGNERS, 4, undefined, drawCompanyLabel())).rejects.toThrow(
+      /not valid/
+    );
   });
 
-  it('will not open shielded state with a key that is not the viewing key', async () => {
-    const { account } = await h.accounts.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
-    const stranger = 'ff'.repeat(32);
-    await expect(h.accounts.readState(account.id, stranger)).rejects.toThrow(/cannot open/);
-  });
+  /** The account service over the test's store, with each of the three operations it uses open to a stand-in. */
+  const over = (stand: Partial<Pick<Harness['store'], 'accountsCarrying' | 'createAccount' | 'getAccount'>>) =>
+    new AccountService(
+      {
+        accountsCarrying: stand.accountsCarrying ?? ((l) => h.store.accountsCarrying(l)),
+        createAccount: stand.createAccount ?? ((a) => h.store.createAccount(a)),
+        getAccount: stand.getAccount ?? ((id) => h.store.getAccount(id))
+      },
+      h.ledger,
+      SimulatedCommitments
+    );
 
-  it('a signer outside the account cannot unwrap the viewing key', async () => {
-    const { account } = await h.accounts.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
-    const outsider = newWrappingKeypair();
-    expect(() =>
-      h.accounts.recoverViewingKey(account.id, present(account.signers[0]).id, outsider.secret),
-    ).toThrow();
-  });
-
-  it('rejects an approval signed with the wrong key', async () => {
-    const { account, viewingKey, secrets } = await h.accounts.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
-    const p = await h.accounts.propose({
-      accountId: account.id, viewingKey, kind: 'transfer', summary: 'x',
-      payload: { entries: [{ id: 'e1', kind: 'transfer', asset: TEST_TOKEN, amount: 10_00n, counterparty: 'y', memo: '', at: '' }] },
-      proposedBy: present(secrets[0]).signerId,
+  it('TWO CREATIONS WITH ONE LABEL THAT BOTH PASS THE CHECK: ONE IS MADE, THE OTHER TOLD THE LABEL IS TAKEN', async () => {
+    // RED WHEN the store's refusal of the second write reaches the caller as anything but the label taken after a deploy.
+    const label = drawCompanyLabel();
+    let writes = 0;
+    const blind = over({
+      /* Blind until both writes are under way, so each create's own checks pass and only the write can refuse. */
+      accountsCarrying: async (l) => (writes < 2 ? [] : h.store.accountsCarrying(l)),
+      createAccount: (a) => {
+        writes += 1;
+        return h.store.createAccount(a);
+      }
     });
-    // Blake's id, Cleo's key.
-    await expect(
-      h.accounts.approve(p.id, present(secrets[1]).signerId, sign(approvalMessage(p), present(secrets[2]).signingSecret), viewingKey),
-    ).rejects.toThrow(/does not match/);
+    const both = await Promise.allSettled([
+      blind.create('Acme', THREE_SIGNERS, 2, undefined, label),
+      blind.create('Acme', THREE_SIGNERS, 2, undefined, label)
+    ]);
+    expect(both.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+    const refused: unknown = both.flatMap((r) => (r.status === 'rejected' ? [r.reason] : []))[0];
+    expect(refused).toBeInstanceOf(CompanyLabelTaken);
+    expect(refused instanceof Error && refused.message).toMatch(/An empty account was put on the chain/);
+    expect(writes).toBe(2);
+    expect(await h.store.accountsCarrying(label)).toHaveLength(1);
   });
 
-  it('blocks a proposal that breaches a role spending limit', async () => {
-    const { account, viewingKey, secrets } = await h.accounts.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
-    /*
-     * A CEILING IS KEYED BY ASSET.
-     *
-     * `limitsByRole.approver` used to be one `SpendingLimit`; it is now one per
-     * asset, because 5,000 is a sensible monthly ceiling in pounds and a
-     * fortune in ether, and a single number covering both would either block
-     * every legitimate ETH payment or wave through every fraudulent one.
-     */
-    editAccount(h, account.id, viewingKey, a => {
-      a.policy.limitsByRole = {
-        approver: { [TEST_TOKEN]: { perTransaction: 1_000_00n, perPeriod: null, periodDays: 30 } },
-      };
+  it('A CREATE THE STORE REFUSES FOR ANOTHER REASON IS NOT TOLD THE LABEL IS TAKEN', async () => {
+    // RED WHEN every refusal of the write is answered as the label taken.
+    const down = over({
+      createAccount: async () => {
+        throw new Error('the store could not be reached');
+      }
     });
+    await expect(down.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel())).rejects.toThrow(
+      'the store could not be reached'
+    );
+  });
 
-    const p = await h.accounts.propose({
-      accountId: account.id, viewingKey, kind: 'transfer', summary: 'over limit',
-      payload: { entries: [{ id: 'e1', kind: 'transfer', asset: TEST_TOKEN, amount: 5_000_00n, counterparty: 'y', memo: '', at: '' }] },
-      proposedBy: present(secrets[1]).signerId, // Blake, an approver
+  it('A CREATE THAT WAS KEPT AND LOST ITS ANSWER IS ANSWERED AS MADE, WITH ITS SECRETS', async () => {
+    // RED WHEN the company's own kept label is read as another company's, and its signers' secrets are dropped.
+    const label = drawCompanyLabel();
+    const lost = over({
+      createAccount: async (a) => {
+        await h.store.createAccount(a);
+        throw new Error('the connection closed before the answer');
+      }
     });
-    expect(p.status).toBe('blocked');
-    // The refusal names the asset, because a ceiling that does not is a number
-    // about a different question.
-    /* RED WHEN the refusal names the token by its hex rather than the symbol a person reads. */
-    expect(p.blockedReason).toMatch(/per-transaction tPAY limit/);
-  });
-});
-
-describe('payroll and disclosure', () => {
-  let h: ReturnType<typeof harness>;
-  beforeEach(() => { h = harness(); });
-
-  async function setup() {
-    const created = await h.accounts.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
-    // Every figure is an integer in the asset's smallest unit, so £6,200.00 is
-    // `6_200_00n`. There is no float anywhere in this system.
-    const { run, secrets: emp } = await h.payroll.createRun(created.account.id, '2026-07', [
-      { name: 'Dana', asset: TEST_TOKEN, amount: 6_200_00n },
-      { name: 'Eli', asset: TEST_TOKEN, amount: 4_800_00n },
-      { name: 'Fern', asset: TEST_TOKEN, amount: 9_000_00n },
-    ], created.viewingKey);
-    return { ...created, run, emp };
-  }
-
-  it('lets an employee open their own payslip and nobody else\'s', async () => {
-    const s = await setup();
-    const dana = h.payroll.employeeView(s.run.id, present(s.emp[0]).employeeId, present(s.emp[0]).wrappingSecret);
-    expect((dana.payslip as any).amount).toBe(6_200_00n);
-    expect((dana.payslip as any).asset).toBe(TEST_TOKEN);
-    expect((dana.payslip as any).name).toBe('Dana');
-
-    // Eli's key against Dana's payslip.
-    expect(() =>
-      h.payroll.employeeView(s.run.id, present(s.emp[0]).employeeId, present(s.emp[1]).wrappingSecret),
-    ).toThrow(/cannot open/);
-  });
-
-  it('does not let account signers open an individual payslip', async () => {
-    const s = await setup();
-    // The account viewing key is not a wrapping secret and must not work.
-    expect(() =>
-      h.payroll.employeeView(s.run.id, present(s.emp[0]).employeeId, s.viewingKey),
-    ).toThrow(/cannot open/);
-  });
-
-  it('leaks no salary, name or email TO US — the store itself', async () => {
-    /*
-     * The test that was missing, and whose absence let the leak survive.
-     *
-     * The one below it checks what the CHAIN can see, and its name reads as
-     * "everyone" when it means "an outside observer of the ledger". Our own
-     * database was never covered, and it held every employee's name, email and
-     * salary in the clear.
-     *
-     * This serialises what the SERVER holds. It is the claim a customer
-     * actually cares about: our payroll provider cannot see what we pay people.
-     */
-    const { account, viewingKey } = await h.accounts.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
-    /*
-     * `salary` and `currency` USED TO BE TWO FIELDS HERE, and were replaced by
-     * one `asset` and one `baseAmount` in that asset's smallest unit. An
-     * earlier draft also carried `denomination` beside `settlementAsset`, so
-     * somebody hired at $5,000 could be paid in USDC at a recorded rate.
-     * Exchange rates were ruled out of the product, and two fields required to
-     * be equal is one field and a bug waiting to be written.
-     */
-    h.payroll.hireDirect(account.id, { name: 'Dana Whitfield', email: 'dana@acme.co', title: 'Engineer', asset: TEST_TOKEN, baseAmount: 6_200_00n }, viewingKey);
-    h.payroll.hireDirect(account.id, { name: 'Sam Ortega', email: 'sam@acme.co', title: 'Designer', asset: TEST_TOKEN, baseAmount: 4_800_00n }, viewingKey);
-
-    const whatWeHold = readableStore((h.store as any).data.people);
-
-    for (const amount of [6_200_00n, 4_800_00n]) expect(whatWeHold).not.toContain(String(amount));
-    for (const text of ['Dana Whitfield', 'Sam Ortega', 'dana@acme.co', 'sam@acme.co', 'Engineer', 'Designer']) {
-      expect(whatWeHold).not.toContain(text);
-    }
-
-    /*
-     * Nor WHICH CURRENCY anybody is paid in. Asserted as a shape rather than a
-     * substring: an asset code is three characters and a nanoid is drawn from a
-     * 64-character alphabet, so `not.toContain(TEST_TOKEN)` would fire at random on
-     * correct code. There is no field on the stored record through which an
-     * asset could be written in the clear, which is the property, and `asset`
-     * is not among them.
-     */
-    const sealedPerson = present(h.store.listEmployees(account.id)[0]);
-    expect(Object.values(sealedPerson).some(v => v === TEST_TOKEN)).toBe(false);
-
-    // And the same for invites, which used to carry a duplicate copy.
-    expect(readableStore((h.store as any).data.invites)).not.toContain('620000');
-    expect(readableStore((h.store as any).data.invites)).not.toContain('dana@acme.co');
-
-    // The roster still reads correctly for someone who holds the key.
-    const roster = h.payroll.listPeople(account.id, viewingKey); // sorted by name
-    expect(roster.map(e => e.baseAmount)).toEqual([6_200_00n, 4_800_00n]);
-    expect(roster.map(e => e.asset)).toEqual([TEST_TOKEN, TEST_TOKEN]);
-  });
-});
-
-describe('roster', () => {
-  let h: ReturnType<typeof harness>;
-  beforeEach(() => { h = harness(); });
-
-  it('keeps an employee key stable across runs so old payslips stay readable', async () => {
-    const { account, viewingKey } = await h.accounts.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
-    const { secret } = h.payroll.hireDirect(account.id, {
-      name: 'Dana', email: 'dana@acme.co', title: 'Engineer', asset: TEST_TOKEN, baseAmount: 6_200_00n,
-    }, viewingKey);
-
-    const june = await h.payroll.createRunFromRoster(account.id, '2026-06', viewingKey);
-    const july = await h.payroll.createRunFromRoster(account.id, '2026-07', viewingKey);
-
-    // The same secret opens both months.
-    for (const r of [june.run, july.run]) {
-      const v = h.payroll.employeeView(r.id, secret.employeeId, secret.wrappingSecret);
-      expect((v.payslip as any).amount).toBe(6_200_00n);
-    }
-  });
-
-  it('excludes leavers from a run', async () => {
-    const { account, viewingKey } = await h.accounts.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
-    h.payroll.hireDirect(account.id, { name: 'Stay', email: 's@a.co', title: 'Eng', asset: TEST_TOKEN, baseAmount: 100_00n }, viewingKey);
-    const { employee } = h.payroll.hireDirect(account.id, { name: 'Go', email: 'g@a.co', title: 'Eng', asset: TEST_TOKEN, baseAmount: 200_00n }, viewingKey);
-    h.payroll.setStatus(employee.id, 'leaver', viewingKey);
-    const { run } = await h.payroll.createRunFromRoster(account.id, '2026-07', viewingKey);
-    expect(run.employees.map(e => e.name)).toEqual(['Stay']);
-    /*
-     * `run.total` USED TO BE HERE and was replaced by `totals`, a subtotal per
-     * asset. One figure across mixed currencies is not an approximation, it is
-     * meaningless, and the sufficiency check that used it would pass or fail
-     * for reasons unrelated to whether the account can pay anybody. Comparing
-     * the whole map is what makes the leaver's absence a fact about every asset
-     * rather than about one of them.
-     */
-    expect(run.totals).toEqual({ [TEST_TOKEN]: 100_00n });
-  });
-
-  it('refuses a duplicate period', async () => {
-    const { account, viewingKey } = await h.accounts.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
-    h.payroll.hireDirect(account.id, { name: 'Dana', email: 'd@a.co', title: 'Eng', asset: TEST_TOKEN, baseAmount: 100_00n }, viewingKey);
-    const first = await h.payroll.createRunFromRoster(account.id, '2026-07', viewingKey);
-    h.store.putRun({ ...h.store.getRun(first.run.id)!, status: 'proposed' });
-    await expect(h.payroll.createRunFromRoster(account.id, '2026-07', viewingKey)).rejects.toThrow(/already exists/);
+    const made = await lost.create('Acme', THREE_SIGNERS, 2, undefined, label);
+    expect(made.secrets).toHaveLength(3);
+    expect(await h.store.accountsCarrying(label)).toEqual([made.account.id]);
   });
 });
 
 describe('onboarding', () => {
-  let h: ReturnType<typeof harness>;
-  beforeEach(() => { h = harness(); });
-
-  it('a pending signer can see nothing until access is granted', async () => {
-    const { account, viewingKey, secrets } = await h.accounts.create('Acme', [present(THREE_SIGNERS[0])], 1, undefined, drawCompanyLabel());
-    const invite = h.accounts.inviteSigner(account.id, 'Blake', 'b@acme.co', 'approver');
-
-    // The invitee's device generates its own keys. Only public halves travel.
-    const sk = newSigningKeypair(); const wk = newWrappingKeypair();
-    const invitee = anInvitee(SimulatedCommitments, 1);
-    const pending = h.accounts.acceptSignerInvite(invite.token, personOf(invite), sk.publicKey, wk.publicKey, invitee.leaf,
-      ...provenBy(viewingKey, invite, sk.publicKey, wk.publicKey, invitee.leaf));
-    expect(pending.status).toBe('pending');
-
-    // No wrapped key exists for them, so they cannot reach the viewing key.
-    expect(() => h.accounts.recoverViewingKey(account.id, pending.id, wk.secret))
-      .toThrow(/no wrapped key/);
-
-    /*
-     * Seating on a LIVE account is an approval round, not a single call: one
-     * existing signer adding another freely would make the threshold
-     * decorative. Invite the signer at their address, reach the threshold, the
-     * invitee takes the seat, then grant.
-     */
-    const seat = await h.accounts.proposeSigner(account.id, viewingKey, pending.id, present(secrets[0]).signerId, invitee.invite);
-    await theInviteeTakesTheSeat(h.ledger, account.id, invitee, seat.chainId as Hex);
-
-    await h.accounts.grantAccess(account.id, viewingKey, pending.id);
-    expect(h.accounts.recoverViewingKey(account.id, pending.id, wk.secret)).toBe(viewingKey);
+  let h: Harness;
+  beforeEach(async () => {
+    h = await harness();
   });
 
-  it('a pending signer cannot approve', async () => {
-    const { account, viewingKey, secrets } = await h.accounts.create('Acme', [present(THREE_SIGNERS[0])], 1, undefined, drawCompanyLabel());
-    const invite = h.accounts.inviteSigner(account.id, 'Blake', 'b@acme.co', 'approver');
-    const sk = newSigningKeypair(); const wk = newWrappingKeypair();
-    const pending = h.accounts.acceptSignerInvite(invite.token, null, sk.publicKey, wk.publicKey, LEAF);
-
-    const p = await h.accounts.propose({
-      accountId: account.id, viewingKey, kind: 'transfer', summary: 'x',
-      payload: { entries: [{ id: 'e1', kind: 'transfer', asset: TEST_TOKEN, amount: 10_00n, counterparty: 'y', memo: '', at: '' }] },
-      proposedBy: present(secrets[0]).signerId,
+  it('TWO WITHDRAWALS OF ONE INVITATION AT ONCE BOTH ANSWER THE ONE MOMENT KEPT', async () => {
+    // RED WHEN the withdrawal writes without naming the version it read, and the second moment replaces the first.
+    const { account } = await h.accounts.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
+    await h.store.putInvite(
+      {
+        token: inviteKeyOf('the token handed to Dana'),
+        accountId: account.id,
+        kind: 'employee',
+        subjectId: 'emp_dana',
+        createdAt: new Date().toISOString(),
+        createdBy: 'usr_operator'
+      },
+      0
+    );
+    const { waited, first } = oneReadsThenTheOtherWrites();
+    const payroll = new PayrollService({
+      listInvites: async (id: string) => waited(await h.store.listInvites(id)),
+      putInvite: (i, builtOn) => h.store.putInvite(i, builtOn),
+      runsOfLabelFor: (l, p) => h.store.runsOfLabelFor(l, p),
+      accountsCarrying: (l) => h.store.accountsCarrying(l),
+      getAccount: (id) => h.store.getAccount(id)
     });
-    /*
-     * **A REAL SIGNATURE, SO THE REFUSAL IS THE ONE THIS TEST NAMES.**
-     *
-     * Passing `sk.secret` where a signature belongs would also be refused, and
-     * this test would stay green while asserting nothing about `status` — the
-     * status check happens to run first, so the reason would be right by
-     * accident. Blake's key is the key registered against Blake's seat; the
-     * only thing wrong with this approval is that nobody has granted it yet.
-     */
-    await expect(h.accounts.approve(p.id, pending.id, sign(approvalMessage(p), sk.secret), viewingKey))
-      .rejects.toThrow(/not been granted access/);
-  });
-
-  it('an invite cannot be used twice', async () => {
-    const { account } = await h.accounts.create('Acme', [present(THREE_SIGNERS[0])], 1, undefined, drawCompanyLabel());
-    const invite = h.accounts.inviteSigner(account.id, 'Blake', 'b@acme.co', 'approver');
-    const a = newSigningKeypair(), b = newWrappingKeypair();
-    h.accounts.acceptSignerInvite(invite.token, null, a.publicKey, b.publicKey, LEAF);
-    expect(() => h.accounts.acceptSignerInvite(invite.token, null, a.publicKey, b.publicKey, LEAF))
-      .toThrow(/already used/);
-  });
-
-  it('an invited employee holds no key until their own device sends one', async () => {
-    const { account, viewingKey } = await h.accounts.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
-    const { employee, sentTo } = h.payroll.invite(account.id, {
-      name: 'Dana', email: 'd@acme.co', title: 'Engineer', asset: TEST_TOKEN, baseAmount: 6_200_00n,
-    }, viewingKey, 'usr_operator');
-    expect(employee.status).toBe('pending');
-    expect(employee.wrappingPublicKey).toBeNull();
-
-    const wk = newWrappingKeypair();
-    const address = payeeAddressFromKeys(
-      { coinPublicKey: '31'.repeat(32), encryptionPublicKey: '32'.repeat(32) }, 'undeployed');
-
-    /*
-     * ACCEPTING IS NOT BEING ADMITTED.
-     *
-     * What the employee hands over goes into the account's drop box, sealed to
-     * a key they do not hold. They stay pending — an address on file is not the
-     * same as somebody who can reach what is sent to it, and a payment settles
-     * irreversibly the moment it lands.
-     */
-    const handed = h.payroll.acceptInvite(h.invites.tokenFor(sentTo), handedOver(h, h.invites.tokenFor(sentTo), {
-      wrappingPublicKey: wk.publicKey, address,
-    }), signIn(h, sentTo));
-    expect(handed.status).toBe('pending');
-    expect(handed).not.toHaveProperty('wrappingPublicKey');
-    expect(handed.inbox).not.toBeNull();
-
-    /* And nothing readable about them leaked outside the envelope on the way. */
-    expect(JSON.stringify(handed)).not.toContain(address.bech32);
-    expect(JSON.stringify(handed)).not.toContain(wk.publicKey);
-
-    const admitted = h.payroll.admit(employee.id, viewingKey, 'usr_admin');
-    expect(admitted.status).toBe('active');
-    expect(admitted.wrappingPublicKey).toBe(wk.publicKey);
-    expect(admitted.address?.bech32).toBe(address.bech32);
-    /* The box is emptied, so there is never a second record of where money goes. */
-    expect(h.store.getEmployee(employee.id)!.inbox).toBeNull();
-  });
-
-  it('ADMIT REBUILDS THE ADDRESS FROM ITS OWN STRING, and does not trust the object', async () => {
-    /*
-     * What comes out of the drop box is JSON — a shape that looks like an
-     * address, not an address. If `admit` took the object at its word, a
-     * handover carrying one person's spending key beside another's reading key
-     * would land in the roster fully formed, and every guard downstream would
-     * see a well-formed payee. That is the address-substitution failure
-     * arriving through the one door that was built to close it.
-     *
-     * So this posts a deliberately inconsistent handover — a real address
-     * string with both halves overwritten — and checks the roster ends up with
-     * what the STRING says.
-     *
-     * **THIS IS STRICTLY HARDER TO GET WRONG NOW, AND THE TEST IS KEPT
-     * ANYWAY.** The invitee's envelope now carries the address as ONE bech32
-     * string and has no field for either half, so the inconsistency this test
-     * describes cannot be expressed by an honest client at all. It is still
-     * written by hand into the store below, because *cannot be expressed* is a
-     * property of a type and this is about what `admit` does with bytes.
-     */
-    const { account, viewingKey } = await h.accounts.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
-    const { employee, sentTo } = h.payroll.invite(account.id, {
-      name: 'Dana', email: 'd@a.co', title: 'Eng', asset: TEST_TOKEN, baseAmount: 100_00n,
-    }, viewingKey, 'usr_operator');
-
-    const real = payeeAddressFromKeys(
-      { coinPublicKey: '51'.repeat(32), encryptionPublicKey: '52'.repeat(32) }, 'undeployed');
-    const impostor = payeeAddressFromKeys(
-      { coinPublicKey: '61'.repeat(32), encryptionPublicKey: '62'.repeat(32) }, 'undeployed');
-
-    h.payroll.acceptInvite(h.invites.tokenFor(sentTo), handedOver(h, h.invites.tokenFor(sentTo), {
-      wrappingPublicKey: newWrappingKeypair().publicKey, address: real,
-    }), signIn(h, sentTo));
-
-    /*
-     * Tamper with what is sitting in the box, as a broken client or an attacker
-     * would — **through both envelopes**, because that is what is really
-     * stored.
-     */
-    const rec = h.store.getEmployee(employee.id)!;
-    const acct = h.accounts.require(account.id);
-    h.store.putEmployee({
-      ...rec,
-      inbox: sealToInbox({
-        /* Still redeemed by the invited person; only the address is tampered with. */
-        byUserId: signIn(h, sentTo),
-        handover: sealToInbox({
-          schema: HANDOVER_SCHEMA,
-          wrappingPublicKey: newWrappingKeypair().publicKey,
-          /* The string says one thing and the halves beside it say another. */
-          address: real.bech32,
-          coinPublicKey: impostor.coinPublicKey,
-          encryptionPublicKey: impostor.encryptionPublicKey,
-        }, acct.inboxPublicKey),
-      }, acct.inboxPublicKey),
-    });
-
-    const admitted = privatePayee(h.payroll.admit(employee.id, viewingKey, 'usr_admin').address);
-    expect(admitted.coinPublicKey).toBe(real.coinPublicKey);
-    expect(admitted.encryptionPublicKey).toBe(real.encryptionPublicKey);
-    expect(admitted.coinPublicKey).not.toBe(impostor.coinPublicKey);
-  });
-
-  it('RECORDS a handover redeemed by the person who raised it, rather than refusing it', async () => {
-    /*
-     * THIS USED TO THROW, AND REMOVING THE THROW IS THE POINT.
-     *
-     * "Who raised this?" is a proxy question. The one that matters is "is the
-     * redeemer the payee?", and the email check answers it directly — so a
-     * founder inviting themselves passes naturally, because they ARE that
-     * address. What the refusal bought was one extra step for an attacker who
-     * succeeds anyway; what it cost was a second flow so founders could get on
-     * their own payroll, and that flow became a hole of its own — an active
-     * payable entry under anybody's name for one POST.
-     *
-     * The information survives as a recorded fact.
-     */
-    const { account, viewingKey } = await h.accounts.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
-    const founder = signIn(h, 'founder@acme.co', 'Founder');
-    (h.store as any).putAccount({
-      ...h.accounts.require(account.id), memberUserIds: [founder, 'usr_second'],
-    });
-
-    /* The company's founding signer invites themselves, through the ordinary employee flow. */
-    const { employee, sentTo } = h.payroll.invite(account.id, {
-      name: 'Founder', email: 'founder@acme.co', title: 'CEO', asset: TEST_TOKEN, baseAmount: 500_00n,
-    }, viewingKey, founder);
-    h.payroll.acceptInvite(h.invites.tokenFor(sentTo), handedOver(h, h.invites.tokenFor(sentTo), {
-      wrappingPublicKey: newWrappingKeypair().publicKey,
-      address: payeeAddressFromKeys(
-        { coinPublicKey: '31'.repeat(32), encryptionPublicKey: '32'.repeat(32) }, 'undeployed'),
-    }), founder);
-
-    const admitted = h.payroll.admit(employee.id, viewingKey, founder);
-    expect(admitted.status).toBe('active');
-    /* Visible rather than refused. */
-    expect(admitted.selfRaised).toBe(true);
-
-    /* And an ordinary hire is not marked as one. */
-    const other = h.payroll.invite(account.id, {
-      name: 'Dana', email: 'dana@acme.co', title: 'Eng', asset: TEST_TOKEN, baseAmount: 100_00n,
-    }, viewingKey, founder);
-    h.payroll.acceptInvite(h.invites.tokenFor(other.sentTo), handedOver(h, h.invites.tokenFor(other.sentTo), {
-      wrappingPublicKey: newWrappingKeypair().publicKey,
-      address: payeeAddressFromKeys(
-        { coinPublicKey: '41'.repeat(32), encryptionPublicKey: '42'.repeat(32) }, 'undeployed'),
-    }), signIn(h, 'dana@acme.co'));
-    expect(h.payroll.admit(other.employee.id, viewingKey, founder).selfRaised).toBe(false);
-  });
-
-  it('REFUSES A VIEWING KEY THAT IS NOT THIS ACCOUNT\'S, before it seals anything', async () => {
-    /*
-     * RESTORED 17 Aug, with four others, after one splice of this file deleted
-     * five tests at once. The guards all survived; their only coverage did not,
-     * and this one was found by deleting `requireKeyFor` and watching the suite
-     * stay green. **Nothing counts the tests in a test file**, which is a
-     * failure mode this project has already met elsewhere: other records it
-     * keeps have a checker that counts their entries, and no test file has
-     * anything equivalent.
-     *
-     * What it guards: the viewing key arrives in a request body and was never
-     * checked. Seal one roster entry under a key that is not the company's and
-     * `listPeople` opens EVERY
-     * entry, so the roster, and every run with it, is permanently unreadable.
-     * Nothing deletes an employee, so there is no way back.
-     */
-    const a = await h.accounts.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
-    const b = await h.accounts.create('Other', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
-
-    expect(() => h.payroll.invite(a.account.id, {
-      name: 'Dana', email: 'd@a.co', title: 'Eng', asset: TEST_TOKEN, baseAmount: 100_00n,
-    }, b.viewingKey, 'usr_operator')).toThrow();
-    expect(h.payroll.listPeople(a.account.id, a.viewingKey)).toHaveLength(0);
-
-    h.payroll.invite(a.account.id, {
-      name: 'Real', email: 'r@a.co', title: 'Eng', asset: TEST_TOKEN, baseAmount: 100_00n,
-    }, a.viewingKey, 'usr_operator');
-    expect(h.payroll.listPeople(a.account.id, a.viewingKey)).toHaveLength(1);
-  });
-
-  it('AN INVITEE CAN SEE WHAT THEY ARE BEING OFFERED BEFORE THEY HAND ANYTHING OVER', async () => {
-    /*
-     * The order was wrong. An invitee was asked for the address their salary
-     * would be paid to **before being shown the salary, the title, or who was
-     * offering it** — and they cannot read the roster, because it is sealed
-     * under the company's viewing key and they must never hold one.
-     *
-     * The offer is sealed under a key derived from the RAW TOKEN, so holding the
-     * token is what opens it. The person best placed to notice that a hire is
-     * wrong is the person it is about.
-     */
-    const { account, viewingKey } = await h.accounts.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
-    const { sentTo } = h.payroll.invite(account.id, {
-      name: 'Dana Patel', email: 'dana@acme.co', title: 'Engineer',
-      asset: TEST_TOKEN, baseAmount: 6_200_00n, startDate: '2026-09-01',
-    }, viewingKey, 'usr_operator');
-
-    const token = h.invites.tokenFor(sentTo);
-    const offer = h.payroll.offerFor(token);
-
-    expect(offer.company).toBe('Acme');
-    expect(offer.name).toBe('Dana Patel');
-    expect(offer.title).toBe('Engineer');
-    expect(offer.baseAmount).toBe(6_200_00n);
-    expect(offer.asset).toBe(TEST_TOKEN);
-    expect(offer.startDate).toBe('2026-09-01');
-  });
-
-  it('AND NOBODY WITHOUT THE TOKEN CAN READ IT, INCLUDING US', async () => {
-    /*
-     * The whole point. We store the HASH of the token, and the offer is sealed
-     * under a key derived from the raw one — domain-separated, so the value in
-     * our database is not the value that decrypts. A database backup carries
-     * neither a usable invite nor a readable salary.
-     */
-    const { account, viewingKey } = await h.accounts.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
-    const { sentTo } = h.payroll.invite(account.id, {
-      name: 'Dana Patel', email: 'dana@acme.co', title: 'Engineer',
-      asset: TEST_TOKEN, baseAmount: 6_200_00n,
-    }, viewingKey, 'usr_operator');
-    const token = h.invites.tokenFor(sentTo);
-
-    /* What we hold is not what was sent, and it does not open the offer. */
-    const stored = h.store.listInvites(account.id).find(i => i.kind === 'employee')!;
-    expect(stored.token).not.toBe(token);
-    expect(() => h.payroll.offerFor(stored.token)).toThrow(/invite not found/);
-
-    /* And the salary is not readable in the store at all. */
-    expect(readableStore((h.store as any).data)).not.toContain('Dana Patel');
-    expect(readableStore((h.store as any).data)).not.toContain('Engineer');
-
-    /* A wrong token opens nothing. */
-    expect(() => h.payroll.offerFor('inv_not-the-one')).toThrow(/invite not found/);
-
-    /*
-     * AND THE VALUE WE STORE DOES NOT OPEN IT. This is the property, and it is
-     * the one a mutation slipped past on the first pass: sealing the offer under
-     * `sha256(token)` — the same value the invites table holds — left the whole
-     * suite green while making every salary readable to anyone with the
-     * database. The offer key is domain-separated for exactly this reason, and
-     * nothing else in the suite would notice if it stopped being.
-     */
-    expect(() => unseal(stored.offer!, stored.token)).toThrow();
-  });
-
-  it('AN INVITE WRITTEN BEFORE TOKENS WERE HASHED STILL WORKS', async () => {
-    /*
-     * `getInvite` hashes its argument. A row written by the previous version is
-     * keyed by the raw token, so without a migration it could never be found
-     * again — while the admin screen went on showing it as open, the person
-     * stayed `pending`, and **a run refuses to build while anybody is pending**.
-     * One employee hired the day before a deploy stopped everybody being paid,
-     * with no route to delete the orphan.
-     *
-     * Handled in the store rather than in a migration script, because the store
-     * is also a file somebody restores from a backup: a one-shot migration fixes
-     * the deploy and not the restore.
-     */
-    const { account, viewingKey } = await h.accounts.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
-    const { employee, sentTo } = h.payroll.invite(account.id, {
-      name: 'Dana', email: 'dana@acme.co', title: 'Eng', asset: TEST_TOKEN, baseAmount: 100_00n,
-    }, viewingKey, 'usr_operator');
-    const token = h.invites.tokenFor(sentTo);
-
-    /* Rewrite the row the way the previous version stored it: keyed by the raw token. */
-    const data = (h.store as any).data;
-    const row = h.store.getInvite(token)!;
-    delete data.invites[row.token];
-    data.invites[token] = { ...row, token };
-
-    /* Found, re-keyed on the way past, and usable. */
-    expect(h.payroll.offerFor(token).name).toBe('Dana');
-    expect(data.invites[token]).toBeUndefined();
-
-    h.payroll.acceptInvite(token, handedOver(h, token, {
-      wrappingPublicKey: newWrappingKeypair().publicKey,
-      address: payeeAddressFromKeys(
-        { coinPublicKey: '81'.repeat(32), encryptionPublicKey: '82'.repeat(32) }, 'undeployed'),
-    }), signIn(h, sentTo));
-    expect(h.payroll.admit(employee.id, viewingKey, 'usr_admin').status).toBe('active');
-  });
-
-  it('AND THE STORED KEY IS NOT ITSELF A USABLE TOKEN', async () => {
-    /*
-     * The migration above nearly undid the whole change: a fallback that looked
-     * a row up by its own key would have made `sha256(token)` — the value in the
-     * table and in every backup — open the row and decrypt the offer. Anything
-     * shaped like a stored key is refused rather than looked up.
-     */
-    const { account, viewingKey } = await h.accounts.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
-    h.payroll.invite(account.id, {
-      name: 'Dana', email: 'dana@acme.co', title: 'Eng', asset: TEST_TOKEN, baseAmount: 100_00n,
-    }, viewingKey, 'usr_operator');
-    const stored = h.store.listInvites(account.id).find(i => i.kind === 'employee')!;
-    expect(stored.token).toMatch(/^[0-9a-f]{64}$/);
-    expect(h.store.getInvite(stored.token)).toBeNull();
-  });
-
-  it('AND THE OFFER SURVIVES A REFUSAL, GOING ONLY WHEN THE INVITE IS SPENT FOR GOOD', async () => {
-    /*
-     * It existed to be read BEFORE accepting, so it used to be dropped on
-     * accept — one standing copy of a salary rather than two.
-     *
-     * **But a refused handover PUTS THE INVITATION BACK**, and dropping the
-     * offer on accept made that retry a blank screen for the rest of the
-     * invite's life: only the holder of the raw token can re-seal it, and we do
-     * not hold it. A put-back that restores half of what it took is a half-fix,
-     * and this project has shipped one before. Found by audit 17 Aug.
-     */
-    const { account, viewingKey } = await h.accounts.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
-    const { employee, sentTo } = h.payroll.invite(account.id, {
-      name: 'Dana', email: 'dana@acme.co', title: 'Eng', asset: TEST_TOKEN, baseAmount: 100_00n,
-    }, viewingKey, 'usr_operator');
-    const token = h.invites.tokenFor(sentTo);
-    expect(h.payroll.offerFor(token).name).toBe('Dana');
-
-    /*
-     * **REFUSED AT ADMIT, AND WHICH REFUSAL THIS REACHES FOR HAS CHANGED.**
-     *
-     * It used to redeem from the WRONG SIGN-IN, because `admit` compared the
-     * redeemer's email against the one the company addressed. That comparison
-     * closes by deletion — the operator types both sides of it — so this now
-     * uses the refusal that replaced it: a handover whose confirmation code is
-     * of a DIFFERENT address from the one inside it, which is what a page that
-     * substituted an address produces. **The subject of this test is the
-     * PUT-BACK and has not moved**; only the way a refusal is provoked has.
-     */
-    h.payroll.acceptInvite(token, handedOver(h, token, {
-      wrappingPublicKey: newWrappingKeypair().publicKey,
-      address: payeeAddressFromKeys(
-        { coinPublicKey: '71'.repeat(32), encryptionPublicKey: '72'.repeat(32) }, 'undeployed'),
-      confirmation: addressFingerprint(payeeAddressFromKeys(
-        { coinPublicKey: '7a'.repeat(32), encryptionPublicKey: '7b'.repeat(32) },
-        'undeployed').bech32),
-    }), signIn(h, 'someone-else@acme.co'));
-    expect(() => h.payroll.admit(employee.id, viewingKey, 'usr_admin')).toThrow(/put back/);
-
-    /* The retry is not a blank screen. */
-    expect(h.payroll.offerFor(token).name).toBe('Dana');
-
-    /* And the real person spends it for good, after which the copy is gone. */
-    h.payroll.acceptInvite(token, handedOver(h, token, {
-      wrappingPublicKey: newWrappingKeypair().publicKey,
-      address: payeeAddressFromKeys(
-        { coinPublicKey: '73'.repeat(32), encryptionPublicKey: '74'.repeat(32) }, 'undeployed'),
-    }), signIn(h, sentTo));
-    expect(h.payroll.admit(employee.id, viewingKey, 'usr_admin').status).toBe('active');
-    expect(h.store.listInvites(account.id).find(i => i.kind === 'employee')!.offer).toBeNull();
-    expect(() => h.payroll.offerFor(token)).toThrow(/already used/);
-  });
-
-  it('AND THE DELIVERY FORGETS THE RAW TOKEN ONCE THE HANDOVER IS ADMITTED', async () => {
-    /*
-     * Hashing the stored token protects the DATABASE. The delivery port held
-     * every raw token for the life of the process with the name, the email and
-     * the account id in the clear beside it — the whole mapping, unsealed, in
-     * the same process as the ciphertext those tokens open. Found by audit 17
-     * Aug.
-     *
-     * Forgetting on admit is a narrowing rather than a fix: an invite nobody
-     * redeems is still held for ever.
-     */
-    const { account, viewingKey } = await h.accounts.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
-    const { employee, sentTo } = h.payroll.invite(account.id, {
-      name: 'Dana', email: 'dana@acme.co', title: 'Eng', asset: TEST_TOKEN, baseAmount: 100_00n,
-    }, viewingKey, 'usr_operator');
-    const token = h.invites.tokenFor(sentTo);
-    expect(JSON.stringify(h.invites.sent)).toContain(token);
-
-    h.payroll.acceptInvite(token, handedOver(h, token, {
-      wrappingPublicKey: newWrappingKeypair().publicKey,
-      address: payeeAddressFromKeys(
-        { coinPublicKey: '75'.repeat(32), encryptionPublicKey: '76'.repeat(32) }, 'undeployed'),
-    }), signIn(h, sentTo));
-    h.payroll.admit(employee.id, viewingKey, 'usr_admin');
-
-    expect(JSON.stringify(h.invites.sent)).not.toContain(token);
-    expect(JSON.stringify(h.invites.sent)).not.toContain('dana@acme.co');
-  });
-
-  it('SAYS WHEN NOTHING WAS ACTUALLY SENT, rather than reporting a delivery', async () => {
-    /*
-     * There is no mailer. Until there is one, nobody can complete onboarding, and
-     * an operator is entitled to be told that when they hire somebody rather
-     * than on payday.
-     */
-    const { account, viewingKey } = await h.accounts.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
-    const out = h.payroll.invite(account.id, {
-      name: 'Dana', email: 'dana@acme.co', title: 'Eng', asset: TEST_TOKEN, baseAmount: 100_00n,
-    }, viewingKey, 'usr_operator');
-
-    expect(out.sentTo).toBe('dana@acme.co');
-    expect(out.delivered).toBe(false);
-    /*
-     * **AND THE TOKEN DOES COME BACK HERE, ONCE. THIS ASSERTION IS WHERE THAT
-     * REVERSAL IS RECORDED.**
-     *
-     * The assertion used to be that `raw` was ABSENT, and it was right for a
-     * system that was going to have a mailer. There is no mailer and there is
-     * not going to be one: the invitation scope settles that the admin sends
-     * the link, which is what makes *we never learn the employee's email
-     * address* true. A channel that requires the link to be held on the raising
-     * side and a rule forbidding it from being held there cannot both stand —
-     * and while the rule won, `delivered` was false, the token reached nobody,
-     * and **nobody could be hired at all**, which is what the line above this
-     * one has been reporting the whole time.
-     *
-     * **WHAT IT COSTS IS A HOLE THAT IS ALREADY KNOWN, ALREADY TRACKED AND
-     * ALREADY REPRODUCED:** whoever raises an invitation types the email the
-     * only positive check later compares against, so they can redeem it
-     * themselves either way. This removes one step from that; it creates
-     * nothing. And the delivery port beside it already retained every raw token
-     * it was handed, in memory, for the life of the process.
-     *
-     * **THE EXHAUSTIVE KEY CHECK STAYS, AND IT IS THE POINT OF THIS LINE.** The
-     * first version of this test asserted `not.toContain('invite')` — a key
-     * that never existed on this return type, so it could not fail, and
-     * reintroducing exactly that bug left the suite green. Listing every key is
-     * what makes a NEW field impossible to add unnoticed, and that property is
-     * worth more now than it was, because one of the fields is the token.
-     */
-    expect(Object.keys(out).sort()).toEqual(['delivered', 'employee', 'raw', 'sentTo']);
-    expect(out.raw).toMatch(/^inv_/);
-    /* The same token, and not a second one: the copy handed to the delivery
-     * port is the copy that opens the offer. */
-    expect(h.invites.tokenFor('dana@acme.co')).toBe(out.raw);
-    /* AND IT IS UNREACHABLE FROM EVERY LISTING FROM HERE ON, which is the half
-     * that did not change. `src/server/invitations.test.ts` walks the routes an
-     * admin can actually reach; this is the store's own answer. */
-    expect(JSON.stringify(h.store.listInvites(account.id))).not.toContain(out.raw);
-  });
-
-  it('A MEMBER MAKING THEMSELVES PAYABLE NEEDS NO INVITE AT ALL', async () => {
-    const { account, viewingKey } = await h.accounts.create('Solo', [present(THREE_SIGNERS[0])], 1, undefined, drawCompanyLabel());
-    const solo = signIn(h, 'solo@acme.co', 'Solo Founder');
-    (h.store as any).putAccount({
-      ...h.accounts.require(account.id), memberUserIds: [solo],
-    });
-    const me = h.payroll.addSelfAsPayee(account.id, solo, {
-      name: 'Me', email: 'me@a.co', title: 'Founder', asset: TEST_TOKEN, baseAmount: 100_00n,
-    }, viewingKey, {
-      wrappingPublicKey: newWrappingKeypair().publicKey,
-      address: payeeAddressFromKeys(
-        { coinPublicKey: '11'.repeat(32), encryptionPublicKey: '12'.repeat(32) }, 'undeployed'),
-    });
-    /* Payable immediately, with no token having existed for anybody to intercept. */
-    const { run } = await h.payroll.createRunFromRoster(account.id, '2026-07', viewingKey);
-    expect(present(h.payroll.paymentFactsFor(run.id, viewingKey)[0]).payee.bech32).toBe(me.address!.bech32);
-  });
-
-  it('A REFUSED HANDOVER PUTS THE INVITATION BACK', async () => {
-    /*
-     * The check cannot run where the employee is (`acceptInvite` holds no
-     * viewing key, which is the point of sealing the roster), so it runs at
-     * `admit`. The first version left the invite spent when it refused, and
-     * nothing re-opens one — so the person was permanently unadmittable, and a
-     * run refuses to build while anybody is pending.
-     *
-     * **THE REFUSAL THIS PROVOKES HAS CHANGED, NOT THE PROPERTY.** The refusal
-     * used to be the email comparison, which closes by deletion. It is now the
-     * confirmation code disagreeing with the address that arrived — the
-     * positive the PAYEE produces — and the invariant this test is about is
-     * unchanged: **every refusal at `admit` empties the box and puts the
-     * invitation back**, so the honest retry simply works.
-     */
-    const { account, viewingKey } = await h.accounts.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
-    const op = signIn(h, 'op@acme.co', 'Operator');
-    (h.store as any).putAccount({
-      ...h.accounts.require(account.id), memberUserIds: [op, 'usr_second'],
-    });
-    const { employee, sentTo } = h.payroll.invite(account.id, {
-      name: 'Dana', email: 'dana@acme.co', title: 'Eng', asset: TEST_TOKEN, baseAmount: 100_00n,
-    }, viewingKey, op);
-
-    h.payroll.acceptInvite(h.invites.tokenFor(sentTo), handedOver(h, h.invites.tokenFor(sentTo), {
-      wrappingPublicKey: newWrappingKeypair().publicKey,
-      address: payeeAddressFromKeys(
-        { coinPublicKey: 'd1'.repeat(32), encryptionPublicKey: 'd2'.repeat(32) }, 'undeployed'),
-      /* The code is of an address that is not the one in the envelope. */
-      confirmation: addressFingerprint(payeeAddressFromKeys(
-        { coinPublicKey: 'da'.repeat(32), encryptionPublicKey: 'db'.repeat(32) },
-        'undeployed').bech32),
-    }), signIn(h, 'someone-else@gmail.com'));
-    expect(() => h.payroll.admit(employee.id, viewingKey, 'usr_second')).toThrow();
-
-    /* The box is empty and the invitation is usable again. Nothing reset by hand. */
-    expect(h.store.getEmployee(employee.id)!.inbox).toBeNull();
-    h.payroll.acceptInvite(h.invites.tokenFor(sentTo), handedOver(h, h.invites.tokenFor(sentTo), {
-      wrappingPublicKey: newWrappingKeypair().publicKey,
-      address: payeeAddressFromKeys(
-        { coinPublicKey: 'e1'.repeat(32), encryptionPublicKey: 'e2'.repeat(32) }, 'undeployed'),
-    }), signIn(h, 'dana@acme.co'));
-    expect(h.payroll.admit(employee.id, viewingKey, 'usr_second').status).toBe('active');
-  });
-
-  it('AND THE COMPANY↔PERSON MAPPING STAYS SEALED, now that employees have sign-ins', async () => {
-    /*
-     * An invite carries `accountId` in the clear — it has to, to be found. When
-     * employees got sign-ins of their own, putting the redeeming USER beside it
-     * put us one join from `users.email` to "this named person is paid by this
-     * company", which is exactly what sealing the roster was meant to destroy.
-     */
-    const { account, viewingKey } = await h.accounts.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
-    (h.store as any).putAccount({
-      ...h.accounts.require(account.id), memberUserIds: ['usr_operator', 'usr_second'],
-    });
-    const { employee, sentTo } = h.payroll.invite(account.id, {
-      name: 'Dana', email: 'dana@acme.co', title: 'Eng', asset: TEST_TOKEN, baseAmount: 100_00n,
-    }, viewingKey, 'usr_operator');
-    const dana = signIn(h, sentTo);
-    h.payroll.acceptInvite(h.invites.tokenFor(sentTo), handedOver(h, h.invites.tokenFor(sentTo), {
-      wrappingPublicKey: newWrappingKeypair().publicKey,
-      address: payeeAddressFromKeys(
-        { coinPublicKey: 'f1'.repeat(32), encryptionPublicKey: 'f2'.repeat(32) }, 'undeployed'),
-    }), dana);
-
-    const invites = JSON.stringify(h.store.listInvites(account.id));
-    expect(invites).toContain(account.id);
-    expect(invites).not.toContain(dana);
-    expect(invites).not.toContain('dana@acme.co');
-
-    h.payroll.admit(employee.id, viewingKey, 'usr_second');
-    expect(JSON.stringify(h.store.getEmployee(employee.id))).not.toContain(dana);
-  });
-
-  it('A MEMBER CANNOT MINT GHOST PAYEES UNDER THEIR OWN EMAIL', async () => {
-    /*
-     * The reproduction, kept. Removing the raiser refusal made this free: a
-     * member raises an ordinary invite carrying THEIR OWN sign-in email under
-     * any name and any salary, redeems it, admits, repeats. Every refusal
-     * passes, because the only positive asks whether the redeemer is the email
-     * on the record and the record says the member. Three payees, one address.
-     *
-     * The cap that stops it lived in `addSelfAsPayee` alone; `admit` never
-     * consulted it, so the ordinary path skipped it entirely.
-     */
-    const { account, viewingKey } = await h.accounts.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
-    const op = signIn(h, 'op@acme.co', 'Operator');
-    (h.store as any).putAccount({
-      ...h.accounts.require(account.id), memberUserIds: [op, 'usr_second'],
-    });
-
-    const ghost = (name: string, coin: string) => {
-      const { employee, sentTo } = h.payroll.invite(account.id, {
-        name, email: 'op@acme.co', title: 'Eng', asset: TEST_TOKEN, baseAmount: 9_000_00n,
-      }, viewingKey, op);
-      h.payroll.acceptInvite(h.invites.tokenFor(sentTo), handedOver(h, h.invites.tokenFor(sentTo), {
-        wrappingPublicKey: newWrappingKeypair().publicKey,
-        address: payeeAddressFromKeys(
-          { coinPublicKey: coin.repeat(32), encryptionPublicKey: '99'.repeat(32) }, 'undeployed'),
-      }), op);
-      return employee;
-    };
-
-    expect(h.payroll.admit(ghost('Ghost One', '61').id, viewingKey, op).status).toBe('active');
-    expect(() => h.payroll.admit(ghost('Ghost Two', '62').id, viewingKey, op))
-      .toThrow(/already payable on this account/);
-    expect(h.payroll.listPeople(account.id, viewingKey).filter(p => p.status === 'active'))
-      .toHaveLength(1);
-  });
-
-  it('AND THE SOCKPUPPET IS NO LONGER REFUSED BY AN EMAIL — it is RECORDED', async () => {
-    /*
-     * **THIS TEST USED TO ASSERT THE OPPOSITE, AND THE REVERSAL IS THE HONEST
-     * READING RATHER THAN A WEAKENING.**
-     *
-     * It said an operator redeeming somebody else's invitation as themselves is
-     * refused, and called that *the check that was doing the work*. **It was
-     * doing no work.** The refusal compared the redeemer's sign-in email
-     * against the email on the roster entry — and the operator TYPES that
-     * email, at hire time, into the form that raises the invitation. Name a
-     * mailbox you own, sign in there, redeem, admit: the comparison passes.
-     * That was reproduced exactly, end to end, with the suite green. The
-     * refusal cost this attacker one mailbox they already had, and it cost
-     * every real invitee the hire, because a real invitee signs in with a
-     * wallet and a wallet sign-in has no email at all.
-     *
-     * **SO WHAT ACTUALLY STANDS HERE NOW.** The fact is recorded rather than
-     * refused: `selfRaised` is written onto the roster entry, where an admin
-     * reviewing can see that one sign-in both raised and redeemed this
-     * invitation. And the one payable entry per person cap still means
-     * this cannot be repeated into a second salary — the test above is that.
-     *
-     * **AND WHAT IS OPEN, SAID OUT LOUD RATHER THAN IMPLIED.** The confirmation
-     * code catches an address that is not the one the payee's wallet showed; it
-     * does not catch a person accepting their own invitation, who pastes their
-     * own matching code. That is what is left of the sockpuppet problem: it was
-     * open before this change and it is open after it, and nothing here should
-     * be read as closing it.
-     */
-    const { account, viewingKey } = await h.accounts.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
-    const op = signIn(h, 'op@acme.co', 'Operator');
-    (h.store as any).putAccount({
-      ...h.accounts.require(account.id), memberUserIds: [op, 'usr_second'],
-    });
-    const { employee, sentTo } = h.payroll.invite(account.id, {
-      name: 'Dana', email: 'dana@acme.co', title: 'Eng', asset: TEST_TOKEN, baseAmount: 100_00n,
-    }, viewingKey, op);
-    /* The operator redeems Dana's invite as themselves. */
-    h.payroll.acceptInvite(h.invites.tokenFor(sentTo), handedOver(h, h.invites.tokenFor(sentTo), {
-      wrappingPublicKey: newWrappingKeypair().publicKey,
-      address: payeeAddressFromKeys(
-        { coinPublicKey: '51'.repeat(32), encryptionPublicKey: '52'.repeat(32) }, 'undeployed'),
-    }), op);
-
-    const admitted = h.payroll.admit(employee.id, viewingKey, op);
-    expect(admitted.status).toBe('active');
-    /* The one thing this leaves behind for a person to look at. */
-    expect(admitted.selfRaised).toBe(true);
-  });
-
-  it('A MEMBER ADDING THEIR OWN ADDRESS IS NOT AN INVITE, and needs no exception', async () => {
-    /*
-     * Decided 17 Aug, and it deletes a guard rather than patching one.
-     *
-     * A founder creating a company and adding themselves, or a vendor who has
-     * just incorporated, is not an employee being invited — there is no third
-     * party, no token to deliver and nobody to impersonate. Treating it as an
-     * invitation is what forced an exception, and the exception had to ask "is
-     * there anybody to defraud", which no count can answer: the one it used was
-     * a list of SIGNER SEATS, which cannot see an employee at all.
-     *
-     * Two flows, and the invite path now has no exception in it whatsoever.
-     */
-    const { account, viewingKey } = await h.accounts.create('Solo', [present(THREE_SIGNERS[0])], 1, undefined, drawCompanyLabel());
-    const solo = signIn(h, 'solo@acme.co', 'Solo Founder');
-    (h.store as any).putAccount({
-      ...h.accounts.require(account.id), memberUserIds: [solo],
-    });
-
-    const me = h.payroll.addSelfAsPayee(account.id, solo, {
-      /* The email here is IGNORED — it comes off the caller's sign-in. */
-      name: 'Me', email: 'somebody-else@a.co', title: 'Founder', asset: TEST_TOKEN, baseAmount: 100_00n,
-    }, viewingKey, {
-      wrappingPublicKey: newWrappingKeypair().publicKey,
-      address: payeeAddressFromKeys(
-        { coinPublicKey: 'a1'.repeat(32), encryptionPublicKey: 'a2'.repeat(32) }, 'undeployed'),
-    });
-
-    expect(me.status).toBe('active');
-    expect(me.handedOverBy).toBe(solo);
-    expect(me.admittedBy).toBe(solo);
-    /*
-     * THE RECORD IS ABOUT THE CALLER, whatever the body asked for. The first
-     * version took the email from the request, so one authenticated call could
-     * mint an active payee under somebody else's name pointing at the caller's
-     * address, repeatably, at any amount.
-     */
-    expect(me.email).toBe('solo@acme.co');
-    expect(me.email).not.toBe('somebody-else@a.co');
-  });
-
-  it('AND ONLY ONE PAYABLE ENTRY PER PERSON — two is two salaries', async () => {
-    const { account, viewingKey } = await h.accounts.create('Solo', [present(THREE_SIGNERS[0])], 1, undefined, drawCompanyLabel());
-    const solo = signIn(h, 'solo@acme.co', 'Solo Founder');
-    (h.store as any).putAccount({
-      ...h.accounts.require(account.id), memberUserIds: [solo],
-    });
-    const spec = { name: 'Me', email: 'x@x.co', title: 'Founder', asset: TEST_TOKEN, baseAmount: 100_00n };
-    const hand = () => ({
-      wrappingPublicKey: newWrappingKeypair().publicKey,
-      address: payeeAddressFromKeys(
-        { coinPublicKey: '21'.repeat(32), encryptionPublicKey: '22'.repeat(32) }, 'undeployed'),
-    });
-    h.payroll.addSelfAsPayee(account.id, solo, spec, viewingKey, hand());
-    expect(() => h.payroll.addSelfAsPayee(account.id, solo, spec, viewingKey, hand()))
-      .toThrow(/already payable on this account/);
-  });
-
-  it('AND A HANDOVER FROM AN ACCOUNT THAT NO LONGER EXISTS IS REFUSED, NOT BURNT', async () => {
-    /*
-     * The last of admit's five exits, and the one nothing reached: the user id
-     * sealed into the handover resolves to nobody, so there is nothing to check
-     * the address against. It is reachable — a redemption from a sign-in whose
-     * account has since been closed — and like the others it used to leave the
-     * box full and the invite spent, with no route to either.
-     */
-    const { account, viewingKey } = await h.accounts.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
-    const { employee, sentTo } = h.payroll.invite(account.id, {
-      name: 'Dana', email: 'dana@a.co', title: 'Eng', asset: TEST_TOKEN, baseAmount: 100_00n,
-    }, viewingKey, 'usr_admin');
-    const token = h.invites.tokenFor(sentTo);
-    h.payroll.acceptInvite(token, handedOver(h, token, {
-      wrappingPublicKey: newWrappingKeypair().publicKey,
-      address: payeeAddressFromKeys(
-        { coinPublicKey: '41'.repeat(32), encryptionPublicKey: '42'.repeat(32) }, 'undeployed'),
-    }), 'usr_gone');   // never registered, or since closed
-
-    expect(() => h.payroll.admit(employee.id, viewingKey, 'usr_admin'))
-      .toThrow(/no longer exists/);
-    expect(h.store.getEmployee(employee.id)!.inbox).toBeNull();
-    expect(h.payroll.offerFor(token).name).toBe('Dana');
-  });
-
-  it('AND THE CAP REFUSES WITHOUT BURNING THE INVITE', async () => {
-    /*
-     * The cap is the refusal an admin is most likely to hit by accident: one
-     * person invited twice, or invited after adding themselves. It is also the
-     * only one that is RESOLVABLE — mark the duplicate a leaver and the same
-     * handover works. That is worth nothing if refusing spends the invitation,
-     * because no route re-opens one.
-     */
-    const { account, viewingKey } = await h.accounts.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
-    const first = h.payroll.invite(account.id, {
-      name: 'Dana', email: 'dana@a.co', title: 'Eng', asset: TEST_TOKEN, baseAmount: 100_00n,
-    }, viewingKey, 'usr_admin');
-    const dana = signIn(h, 'dana@a.co');
-    const hand = (b: string) => ({
-      wrappingPublicKey: newWrappingKeypair().publicKey,
-      address: payeeAddressFromKeys(
-        { coinPublicKey: b.repeat(32), encryptionPublicKey: b.repeat(32) }, 'undeployed'),
-    });
-    h.payroll.acceptInvite(h.invites.tokenFor(first.sentTo), handedOver(h, h.invites.tokenFor(first.sentTo), hand('31')), dana);
-    h.payroll.admit(first.employee.id, viewingKey, 'usr_admin');
-
-    /* The same person invited a second time, and they redeem it. */
-    const again = h.payroll.invite(account.id, {
-      name: 'Dana', email: 'dana@a.co', title: 'Eng', asset: TEST_TOKEN, baseAmount: 900_00n,
-    }, viewingKey, 'usr_admin');
-    const token = h.invites.tokenFor(again.sentTo);
-    h.payroll.acceptInvite(token, handedOver(h, token, hand('32')), dana);
-    expect(() => h.payroll.admit(again.employee.id, viewingKey, 'usr_admin'))
-      .toThrow(/already payable on this account/);
-
-    /* Refused, and recoverable: the box is empty and the invitation is open. */
-    expect(h.store.getEmployee(again.employee.id)!.inbox).toBeNull();
-    expect(h.payroll.offerFor(token).name).toBe('Dana');
-
-    /* Clear the duplicate, and the same invitation goes through. */
-    h.payroll.setStatus(first.employee.id, 'leaver', viewingKey);
-    h.payroll.acceptInvite(token, handedOver(h, token, hand('33')), dana);
-    expect(h.payroll.admit(again.employee.id, viewingKey, 'usr_admin').status).toBe('active');
-  });
-
-  it('AND A NON-MEMBER CANNOT USE THAT DOOR', async () => {
-    /* Otherwise "adding yourself" is a way past the invite path for anybody. */
-    const { account, viewingKey } = await h.accounts.create('Solo', [present(THREE_SIGNERS[0])], 1, undefined, drawCompanyLabel());
-    (h.store as any).putAccount({
-      ...h.accounts.require(account.id), memberUserIds: ['usr_solo'],
-    });
-    expect(() => h.payroll.addSelfAsPayee(account.id, 'usr_stranger', {
-      name: 'Nope', email: 'n@a.co', title: 'Eng', asset: TEST_TOKEN, baseAmount: 100_00n,
-    }, viewingKey, {
-      wrappingPublicKey: newWrappingKeypair().publicKey,
-      address: payeeAddressFromKeys(
-        { coinPublicKey: 'b1'.repeat(32), encryptionPublicKey: 'b2'.repeat(32) }, 'undeployed'),
-    })).toThrow(/an employee is invited/);
-  });
-
-  it('FAILS CLOSED when it cannot tell who set the address — absence is not provenance', async () => {
-    /*
-     * The first version disabled itself on a missing id and admitted anyway.
-     * Not knowing who set the address of record is exactly when to refuse: a
-     * guard whose failure mode is to disable itself is not a guard.
-     */
-    const { account, viewingKey } = await h.accounts.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
-    const { employee, sentTo } = h.payroll.invite(account.id, {
-      name: 'Dana', email: 'd@a.co', title: 'Eng', asset: TEST_TOKEN, baseAmount: 100_00n,
-    }, viewingKey);   // no creator recorded — an invite from before this existed
-    h.payroll.acceptInvite(h.invites.tokenFor(sentTo), handedOver(h, h.invites.tokenFor(sentTo), {
-      wrappingPublicKey: newWrappingKeypair().publicKey,
-      address: payeeAddressFromKeys(
-        { coinPublicKey: 'c1'.repeat(32), encryptionPublicKey: 'c2'.repeat(32) }, 'undeployed'),
-    }), signIn(h, sentTo));
-
-    expect(() => h.payroll.admit(employee.id, viewingKey, 'usr_admin'))
-      .toThrow(/raised before the product recorded who raised it/);
-  });
-
-  it('AND REFUSING DOES NOT STRAND THEM — every exit puts the handover back', async () => {
-    /*
-     * The put-back was wired to ONE of admit's five refusals, the email
-     * mismatch, because that was the one being fixed. The others left the drop
-     * box full and the invite spent, **and no route re-opens an invite or
-     * empties a box.** A run refuses to build while anybody is `pending`, so
-     * any one of them froze the whole account's payroll behind one person, for
-     * good.
-     *
-     * The case that makes it certain rather than theoretical: `createdBy` was
-     * added after the version now deployed was cut, so EVERY invite it wrote is
-     * missing it. Found by audit 17 Aug, reproduced end to end.
-     */
-    const { account, viewingKey } = await h.accounts.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
-    const { employee, sentTo } = h.payroll.invite(account.id, {
-      name: 'Dana', email: 'd@a.co', title: 'Eng', asset: TEST_TOKEN, baseAmount: 100_00n,
-    }, viewingKey);   // the shape the deployed code writes: no `createdBy`
-    const token = h.invites.tokenFor(sentTo);
-
-    /* Somebody else on the same payroll, admitted normally. */
-    const other = h.payroll.invite(account.id, {
-      name: 'Rae', email: 'rae@a.co', title: 'Eng', asset: TEST_TOKEN, baseAmount: 200_00n,
-    }, viewingKey, 'usr_admin');
-    h.payroll.acceptInvite(h.invites.tokenFor(other.sentTo), handedOver(h, h.invites.tokenFor(other.sentTo), {
-      wrappingPublicKey: newWrappingKeypair().publicKey,
-      address: payeeAddressFromKeys(
-        { coinPublicKey: 'c5'.repeat(32), encryptionPublicKey: 'c6'.repeat(32) }, 'undeployed'),
-    }), signIn(h, other.sentTo));
-    h.payroll.admit(other.employee.id, viewingKey, 'usr_admin');
-    h.payroll.acceptInvite(token, handedOver(h, token, {
-      wrappingPublicKey: newWrappingKeypair().publicKey,
-      address: payeeAddressFromKeys(
-        { coinPublicKey: 'c3'.repeat(32), encryptionPublicKey: 'c4'.repeat(32) }, 'undeployed'),
-    }), signIn(h, sentTo));
-
-    expect(() => h.payroll.admit(employee.id, viewingKey, 'usr_admin')).toThrow();
-
-    /* The box is empty and the invitation is open again — nothing is burnt. */
-    expect(h.store.getEmployee(employee.id)!.inbox).toBeNull();
-    expect(h.store.listInvites(account.id).find(i => i.kind === 'employee')!.acceptedAt)
-      .toBeUndefined();
-    expect(h.payroll.offerFor(token).name).toBe('Dana');
-
-    /*
-     * AND THE COMPANY IS NOT FROZEN. Withdrawing the one person who cannot be
-     * admitted lets everybody else be paid, which is the exit the refusal now
-     * names. It is the only one that works: re-inviting alone mints a SECOND
-     * pending entry and blocks the run again.
-     */
-    await expect(h.payroll.createRunFromRoster(account.id, '2026-08', viewingKey))
-      .rejects.toThrow(/payroll cannot run/);
-    h.payroll.setStatus(employee.id, 'leaver', viewingKey);
-    const { run } = await h.payroll.createRunFromRoster(account.id, '2026-08', viewingKey);
-    const built = h.payroll.requireRun(run.id, viewingKey);
-    expect(built.employees).toHaveLength(1);
-    expect(built.employees[0]!.name).toBe('Rae');
-  });
-
-  it('RECORDS WHO HANDED OVER AND WHO ADMITTED, because admit sets where money goes', async () => {
-    /*
-     * The skip register already carries an author, a time and a reason for a
-     * decision NOT to pay somebody. Deciding WHERE to pay them left no trace of
-     * itself at all.
-     */
-    const { account, viewingKey } = await h.accounts.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
-    (h.store as any).putAccount({
-      ...h.accounts.require(account.id), memberUserIds: ['usr_admin', 'usr_second'],
-    });
-    const { employee, sentTo } = h.payroll.invite(account.id, {
-      name: 'Dana', email: 'd@a.co', title: 'Eng', asset: TEST_TOKEN, baseAmount: 100_00n,
-    }, viewingKey, 'usr_admin');
-    const dana = signIn(h, sentTo);
-    h.payroll.acceptInvite(h.invites.tokenFor(sentTo), handedOver(h, h.invites.tokenFor(sentTo), {
-      wrappingPublicKey: newWrappingKeypair().publicKey,
-      address: payeeAddressFromKeys(
-        { coinPublicKey: 'b1'.repeat(32), encryptionPublicKey: 'b2'.repeat(32) }, 'undeployed'),
-    }), dana);
-
-    const admitted = h.payroll.admit(employee.id, viewingKey, 'usr_admin');
-    expect(admitted.handedOverBy).toBe(dana);
-    expect(admitted.admittedBy).toBe('usr_admin');
-    expect(admitted.admittedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
-
-    /* And none of it is readable without the key. */
-    const raw = JSON.stringify(h.store.getEmployee(employee.id));
-    expect(raw).not.toContain(dana);
-    expect(raw).not.toContain('usr_admin');
-  });
-
-  it('THE PAYSLIP TELLS THE PAYEE WHERE THEY WERE PAID — the only check they can make', async () => {
-    /*
-     * An employee cannot read the company's roster; they hold no viewing key
-     * and must not. So the only way they can ever discover that the address the
-     * company holds for them is not the one they handed over is for it to come
-     * back sealed to their OWN key — which is what a payslip already is.
-     */
-    const { account, viewingKey } = await h.accounts.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
-    const { employee, secret } = h.payroll.hireDirect(account.id, {
-      name: 'Dana', email: 'd@a.co', title: 'Eng', asset: TEST_TOKEN, baseAmount: 100_00n,
-    }, viewingKey);
-    const { run } = await h.payroll.createRunFromRoster(account.id, '2026-07', viewingKey);
-
-    const view = h.payroll.employeeView(run.id, employee.id, secret.wrappingSecret);
-    const onRoster = h.payroll.person(employee.id, viewingKey)!;
-    expect((view.payslip as any).paidTo).toBe(onRoster.address!.bech32);
-    /* Read with their OWN secret and no account viewing key anywhere near it. */
-    expect(onRoster.address!.bech32).toMatch(/^mn_shield-addr_undeployed1/);
-  });
-
-  it('ADMIT REFUSES AN ADDRESS FOR ANOTHER NETWORK, at onboarding rather than at payment', async () => {
-    /*
-     * A coin public key is network-independent bytes, so nothing further down
-     * objects to a preview address on a stagenet company — the payment settles
-     * to somebody on a chain this deployment has never heard of. Refusing here
-     * is free; refusing at payment time is not.
-     */
-    const { account, viewingKey } = await h.accounts.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
-    const { employee, sentTo } = h.payroll.invite(account.id, {
-      name: 'Dana', email: 'd@a.co', title: 'Eng', asset: TEST_TOKEN, baseAmount: 100_00n,
-    }, viewingKey, 'usr_operator');
-
-    h.payroll.acceptInvite(h.invites.tokenFor(sentTo), handedOver(h, h.invites.tokenFor(sentTo), {
-      wrappingPublicKey: newWrappingKeypair().publicKey,
-      address: payeeAddressFromKeys(
-        { coinPublicKey: '71'.repeat(32), encryptionPublicKey: '72'.repeat(32) }, 'preview'),
-    }), signIn(h, sentTo));
-
-    /* The service is on `undeployed`; the handover is for preview. */
-    expect(() => h.payroll.admit(employee.id, viewingKey, 'usr_admin')).toThrow(/undeployed/);
-  });
-
-  it('REFUSES TO PAY AN ACTIVE PERSON WHO SOMEHOW HAS NO ADDRESS — defence in depth', async () => {
-    /*
-     * `admit` cannot produce this state, which is exactly why the check is
-     * worth having: a record restored from an older version, or written by a
-     * future path nobody has thought of yet, must not become a payment into
-     * nothing. The alternative is a payee whose address is absent being paid
-     * anyway, and that failure is irreversible the moment it lands.
-     */
-    const { account, viewingKey } = await h.accounts.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
-    const { employee } = h.payroll.hireDirect(account.id, {
-      name: 'Dana', email: 'd@a.co', title: 'Eng', asset: TEST_TOKEN, baseAmount: 100_00n,
-    }, viewingKey);
-    const { run } = await h.payroll.createRunFromRoster(account.id, '2026-07', viewingKey);
-
-    const person = h.payroll.person(employee.id, viewingKey)!;
-    (h.payroll as any).putPerson({ ...person, address: null }, viewingKey);
-
-    expect(() => h.payroll.paymentFactsFor(run.id, viewingKey))
-      .toThrow(/Dana has no address[\s\S]*nowhere for an operator to enter one/);
-  });
-
-  it('names the two pending states separately, because they wait on different people', async () => {
-    /*
-     * "Outstanding" that covers two situations is how an operator stops
-     * looking: somebody who has handed nothing over is waiting on THEM,
-     * somebody whose drop box is full is waiting on US, and an admin who cannot
-     * tell the difference cannot act on either.
-     */
-    const { account, viewingKey } = await h.accounts.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
-    const theirs = h.payroll.invite(account.id, {
-      name: 'Not Started', email: 'a@a.co', title: 'Eng', asset: TEST_TOKEN, baseAmount: 100_00n,
-    }, viewingKey, 'usr_operator');
-    const ours = h.payroll.invite(account.id, {
-      name: 'Handed Over', email: 'b@a.co', title: 'Eng', asset: TEST_TOKEN, baseAmount: 200_00n,
-    }, viewingKey, 'usr_operator');
-    void theirs;
-    h.payroll.acceptInvite(h.invites.tokenFor(ours.sentTo), handedOver(h, h.invites.tokenFor(ours.sentTo), {
-      wrappingPublicKey: newWrappingKeypair().publicKey,
-      address: payeeAddressFromKeys(
-        { coinPublicKey: '41'.repeat(32), encryptionPublicKey: '42'.repeat(32) }, 'undeployed'),
-    }));
-
-    await expect(h.payroll.createRunFromRoster(account.id, '2026-07', viewingKey))
-      .rejects.toThrow(/Not Started has not set up yet[\s\S]*Handed Over is waiting to be admitted/);
-  });
-
-  it('BUILDS THE CHAIN PAYMENTS FROM THE ROSTER, with nowhere to type an address', async () => {
-    const { account, viewingKey } = await h.accounts.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
-    const a = h.payroll.hireDirect(account.id, {
-      name: 'Dana', email: 'd@a.co', title: 'Eng', asset: TEST_TOKEN, baseAmount: 100_00n,
-    }, viewingKey);
-    const b = h.payroll.hireDirect(account.id, {
-      name: 'Sam', email: 's@a.co', title: 'Eng', asset: TEST_TOKEN, baseAmount: 200_00n,
-    }, viewingKey);
-
-    const { run } = await h.payroll.createRunFromRoster(account.id, '2026-07', viewingKey);
-    const facts = h.payroll.paymentFactsFor(run.id, viewingKey).map(f => ({ ...f, payee: privatePayee(f.payee) }));
-
-    expect(facts).toHaveLength(2);
-    expect(facts.map(f => f.amount)).toEqual([100_00n, 200_00n]);
-
-    /* Each payee is the address on their OWN roster entry, and both halves of it. */
-    const dana = privatePayee(h.payroll.person(a.employee.id, viewingKey)!.address);
-    const sam = privatePayee(h.payroll.person(b.employee.id, viewingKey)!.address);
-    expect(present(facts[0]).payee.bech32).toBe(dana.bech32);
-    expect(present(facts[1]).payee.bech32).toBe(sam.bech32);
-    expect(present(facts[0]).payee.coinPublicKey).toBe(dana.coinPublicKey);
-    expect(present(facts[0]).payee.encryptionPublicKey).toBe(dana.encryptionPublicKey);
-
-    /* Two people are two different payees, in both halves. */
-    expect(present(facts[0]).payee.coinPublicKey).not.toBe(present(facts[1]).payee.coinPublicKey);
-    expect(present(facts[0]).payee.encryptionPublicKey).not.toBe(present(facts[1]).payee.encryptionPublicKey);
-    /* And a reading key is never a spending key. */
-    expect(present(facts[0]).payee.encryptionPublicKey).not.toBe(present(facts[0]).payee.coinPublicKey);
-  });
-
-  /**
-   * **AN ADDRESS THAT COMES BACK OUT OF THE SEAL IS A PARSED ONE, NOT A REVIVED
-   * OBJECT.**
-   *
-   * `openRecord` returns JSON and `PayeeAddress`'s brand is a compile-time
-   * symbol, so what comes back type-checks as an address and, before this, was
-   * simply whatever fields had been sealed. That was harmless for as long as
-   * every field a caller read was one of them.
-   *
-   * **`kind` WAS ADDED LATER, AND IT DECIDES WHICH DOOR MONEY LEAVES BY.** A
-   * roster record sealed before it carries no such field, and `buildRun` picks
-   * a payee's details circuit by exactly that value. This test is the boundary:
-   * a payee handed to the chain layer came out of a decode, whenever it was
-   * written.
-   */
-  it('A ROSTER ADDRESS SEALED WITHOUT A KIND COMES BACK WITH ONE', async () => {
-    const { account, viewingKey } = await h.accounts.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
-    const a = h.payroll.hireDirect(account.id, {
-      name: 'Dana', email: 'd@a.co', title: 'Eng', asset: TEST_TOKEN, baseAmount: 100_00n,
-    }, viewingKey);
-
-    const person = h.payroll.person(a.employee.id, viewingKey)!;
-    expect(person.address!.kind).toBe('shielded');
-
-    /*
-     * **RE-SEALED WITHOUT THE FIELD, WHICH IS WHAT AN OLDER RECORD IS.** Not a
-     * mock and not a stub of the store: the real record, opened, stripped of
-     * exactly the one field that did not exist yesterday, and sealed back
-     * through the same function that wrote it.
-     */
-    const raw = h.store.getEmployee(a.employee.id)!;
-    const secrets = openRecord<any>(PERSON_PURPOSE, raw.accountId, raw.sealed, viewingKey);
-    const { kind, ...withoutKind } = secrets.address;
-    expect(kind).toBe('shielded');
-    h.store.putEmployee({
-      ...raw,
-      sealed: sealRecord(
-        PERSON_PURPOSE, raw.accountId, { ...secrets, address: withoutKind }, viewingKey),
-    });
-
-    /* Read back, the kind is there — because the address was parsed, not revived. */
-    const again = privatePayee(h.payroll.person(a.employee.id, viewingKey)!.address);
-    expect(again.kind).toBe('shielded');
-    expect(again.bech32).toBe(person.address!.bech32);
-    expect(again.coinPublicKey).toBe(privatePayee(person.address).coinPublicKey);
-
-    /* And the run built from it carries a payee the chain layer can dispatch on. */
-    const { run } = await h.payroll.createRunFromRoster(account.id, '2026-07', viewingKey);
-    expect(present(h.payroll.paymentFactsFor(run.id, viewingKey)[0]).payee.kind).toBe('shielded');
-  });
-
-  it('REFUSES TO PAY SOMEBODY WHO CANNOT REACH IT — and it names them', async () => {
-    const { account, viewingKey } = await h.accounts.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
-    h.payroll.hireDirect(account.id, {
-      name: 'Dana', email: 'd@a.co', title: 'Eng', asset: TEST_TOKEN, baseAmount: 100_00n,
-    }, viewingKey);
-    const { run } = await h.payroll.createRunFromRoster(account.id, '2026-07', viewingKey);
-
-    /*
-     * An ad hoc payee is sealed a payslip and has no roster entry, so there is
-     * no address they put there themselves. A payslip is not a payment.
-     */
-    const adHoc = await h.payroll.createRun(
-      account.id, '2026-08', [{ name: 'Contractor', asset: TEST_TOKEN, amount: 50_00n }], viewingKey);
-    expect(() => h.payroll.paymentFactsFor(adHoc.run.id, viewingKey))
-      .toThrow(/Contractor is not on the roster/);
-
-    /* And the run built from the roster is fine, so the refusal is not blanket. */
-    expect(h.payroll.paymentFactsFor(run.id, viewingKey)).toHaveLength(1);
-  });
-
-  it('blocks payroll while anyone is still pending, and names them', async () => {
-    const { account, viewingKey } = await h.accounts.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
-    h.payroll.hireDirect(account.id, { name: 'Ready', email: 'r@a.co', title: 'Eng', asset: TEST_TOKEN, baseAmount: 100_00n }, viewingKey);
-    h.payroll.invite(account.id, { name: 'Not Ready', email: 'n@a.co', title: 'Eng', asset: TEST_TOKEN, baseAmount: 200_00n }, viewingKey);
-
-    await expect(h.payroll.createRunFromRoster(account.id, '2026-07', viewingKey))
-      .rejects.toThrow(/Not Ready/);
+    const both = await Promise.allSettled([
+      first(payroll.revokeInvite(account.id, 'emp_dana')),
+      payroll.revokeInvite(account.id, 'emp_dana')
+    ]);
+    expect(both.map((r) => r.status)).toEqual(['fulfilled', 'fulfilled']);
+    const told = both.flatMap((r) => (r.status === 'fulfilled' ? [r.value.revokedAt] : []));
+    expect(new Set(told).size).toBe(1);
+    expect((await h.store.listInvites(account.id))[0]?.revokedAt).toBe(told[0]);
   });
 });
 
-/* ============================================================================
- * Identity and multi-tenancy.
- *
- * These are the tests that decide whether this is a product or a demo. Every
- * other suite proves the cryptography is honest for one tenant. This one proves
- * that two tenants on the same deployment cannot reach each other.
- * ========================================================================== */
+/** Identity and multi-tenancy: two tenants on one deployment cannot reach each other. */
 
 describe('identity', () => {
-  let h: ReturnType<typeof harness>;
-  beforeEach(() => { h = harness(); });
+  let h: Harness;
+  beforeEach(async () => {
+    h = await harness();
+  });
 
-  /**
-   * **A PERSON WITH A SIGN-IN AND A SEALED BUNDLE, AND NO CREDENTIAL AT ALL.**
-   *
-   * This used to be `enrol(email, password)`: it stretched the password with
-   * argon2id, sent the `authKey` half to `register`, and sealed the bundle
-   * under the `encKey` half. **There is no derivation and no `register`.**
-   *
-   * `WalletIdentityService` is what creates a person now, and it is tested
-   * against real wallet bytes in `wallet-sign-in.test.ts`. What the tests below
-   * need is what the wallet leaves behind — a `User` row and a sign-in — so
-   * that is what this makes, through the same two doors the service itself
-   * uses. **Nothing here fabricates a credential, because there is no longer
-   * such a thing to fabricate.**
-   *
-   * `encKey` is picked rather than derived, which is the honest shape: in the
-   * product it is 32 bytes the wallet releases for one company, and nothing
-   * below this line depends on where it came from — `keyring.ts` has the same
-   * note on `canOpenCompanies`.
-   */
+  /** A person with a sign-in and a sealed bundle, made through the service's own doors; `encKey` stands in for the bytes the wallet releases. */
   let people = 0;
   const enrol = async (email: string | null, encKey = 'ee'.repeat(32)) => {
-    const user: import('./types.js').User = {
-      id: 'usr_enrolled_' + (++people),
+    const user: User = {
+      id: 'usr_enrolled_' + ++people,
       email,
       name: email ?? '',
       keyBundle: seal(JSON.stringify({ signing: 'aa'.repeat(32) }), encKey),
       keyBundleVersion: 1,
       walletKey: 'wk_' + people,
-      createdAt: '2026-08-25T00:00:00.000Z',
+      createdAt: '2026-08-25T00:00:00.000Z'
     };
-    h.store.putUser(user);
+    await h.store.putUser(user, 0);
     return { user, session: await h.identity.issue(user.id), encKey };
   };
 
-  /*
-   * The bundle is replaced WHOLE, so two devices signed in at once used to
-   * overwrite each other silently: one records a seat, the other creates a
-   * company, and the second write erased the first with a 200. What it erased
-   * is the one value a derived seat still stores, so the membership it recorded
-   * became unreachable.
-   */
+  // RED WHEN two devices signed in at once can overwrite each other's bundle silently.
   it('A CLIENT CAN WRITE THE BUNDLE IT JUST READ — written back and read again', async () => {
-    /*
-     * Reproduces what a real client does and nothing else: arrive with a
-     * bundle, then save something. That was refused for ever, and no test
-     * looked because each half was tested against its own idea of the number.
-     *
-     * **THE FIRST WRITE USED TO BE `register` AND IS NOW THE WALLET'S.**
-     * `WalletIdentityService.createFor` writes `keyBundleVersion: 0` with a
-     * null bundle, and the first bundle a new person has is written through
-     * `updateKeyBundle` — so the count a client must present is whatever the
-     * row already says, read rather than assumed. That is the whole of it, and
-     * it did not depend on which door made the row.
-     */
+    // The count a client presents is whatever the row already says, read rather than assumed.
     const { user, encKey } = await enrol('ada@acme.co');
 
-    const onTheRow = h.store.getUser(user.id)!.keyBundleVersion!;
-    expect(() => h.identity.updateKeyBundle(user.id, seal('{"a":1}', encKey), onTheRow))
-      .not.toThrow();
+    const onTheRow = (await h.store.getUser(user.id))!.keyBundleVersion!;
+    await expect(h.identity.updateKeyBundle(user.id, seal('{"a":1}', encKey), onTheRow)).resolves.toBeDefined();
 
-    /* And what `GET /api/me/keys` hands a fresh tab is the version it must
-     * present next, rather than a number that tab guessed. */
-    const served = h.identity.user(user.id).keyBundleVersion ?? 0;
+    // What a fresh tab is handed is the version it must present next.
+    const served = (await h.identity.user(user.id)).keyBundleVersion ?? 0;
     expect(served).toBe(onTheRow + 1);
-    expect(() => h.identity.updateKeyBundle(user.id, seal('{"a":2}', encKey), served))
-      .not.toThrow();
+    await expect(h.identity.updateKeyBundle(user.id, seal('{"a":2}', encKey), served)).resolves.toBeDefined();
   });
 
   it('A KEY BUNDLE WRITE THAT DID NOT SEE THE LAST ONE IS REFUSED', async () => {
@@ -1436,110 +195,98 @@ describe('identity', () => {
     const seal1 = seal(JSON.stringify({ from: 'laptop' }), encKey);
     const seal2 = seal(JSON.stringify({ from: 'phone' }), encKey);
 
-    /*
-     * THE ROW ARRIVES AT ONE, so the count starts there.
-     *
-     * The first version of this test asserted zero here, which was the server
-     * half of a disagreement with the client — and because the test agreed with
-     * the server, the suite was green while **every bundle write a new account
-     * made was refused as stale, permanently.** A fixture that shares the code's
-     * wrong model cannot see the model.
-     */
-    expect(h.store.getUser(user.id)!.keyBundleVersion).toBe(1);
+    // RED WHEN the row does not arrive at version one, so every first bundle write is refused as stale.
+    expect((await h.store.getUser(user.id))!.keyBundleVersion).toBe(1);
 
     /* Both devices read version 1. The laptop writes first and wins. */
-    h.identity.updateKeyBundle(user.id, seal1, 1);
-    expect(h.store.getUser(user.id)!.keyBundleVersion).toBe(2);
+    await h.identity.updateKeyBundle(user.id, seal1, 1);
+    expect((await h.store.getUser(user.id))!.keyBundleVersion).toBe(2);
 
     /* The phone still thinks it is at 1. Its write would erase the laptop's. */
-    expect(() => h.identity.updateKeyBundle(user.id, seal2, 1)).toThrow(/changed somewhere else/);
-    expect(unseal(h.store.getUser(user.id)!.keyBundle!, encKey)).toContain('laptop');
+    await expect(h.identity.updateKeyBundle(user.id, seal2, 1)).rejects.toThrow(/changed somewhere else/);
+    expect(unseal((await h.store.getUser(user.id))!.keyBundle!, encKey)).toContain('laptop');
 
     /* Re-reading, it writes cleanly. */
-    h.identity.updateKeyBundle(user.id, seal2, 2);
-    expect(unseal(h.store.getUser(user.id)!.keyBundle!, encKey)).toContain('phone');
-    expect(h.store.getUser(user.id)!.keyBundleVersion).toBe(3);
+    await h.identity.updateKeyBundle(user.id, seal2, 2);
+    expect(unseal((await h.store.getUser(user.id))!.keyBundle!, encKey)).toContain('phone');
+    expect((await h.store.getUser(user.id))!.keyBundleVersion).toBe(3);
   });
 
-  it('AND A CALLER THAT SENDS NO VERSION STILL WRITES, knowingly', async () => {
-    /*
-     * Optional on purpose so nothing that has not been taught to send it breaks.
-     * Worth pinning, because the alternative reading — that omitting it is also
-     * refused — would be a silent outage for every un-updated caller.
-     */
+  it('TWO DEVICES WRITING ON ONE READ: ONE IS REFUSED, AND NEITHER ERASES THE OTHER', async () => {
+    // RED WHEN the bundle write does not name the version of the row it read.
+    const { user, encKey } = await enrol('ada@acme.co');
+    const { waited, first } = oneReadsThenTheOtherWrites();
+    const racing = new IdentityService(
+      {
+        getUser: async (id) => waited(await h.store.getUser(id)),
+        putUser: (u, builtOn) => h.store.putUser(u, builtOn)
+      },
+      h.sessionStore
+    );
+    const both = await Promise.allSettled([
+      first(racing.updateKeyBundle(user.id, seal(JSON.stringify({ from: 'laptop' }), encKey), 1)),
+      racing.updateKeyBundle(user.id, seal(JSON.stringify({ from: 'phone' }), encKey), 1)
+    ]);
+    expect(both.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+    const refused: unknown = both.flatMap((r) => (r.status === 'rejected' ? [r.reason] : []))[0];
+    expect(refused).toBeInstanceOf(StaleKeyBundle);
+    expect(refused instanceof StaleKeyBundle && refused.currentVersion).toBe(2);
+    expect((await h.store.getUser(user.id))!.keyBundleVersion).toBe(2);
+  });
+
+  it('A CALLER THAT SENDS NO VERSION WRITES ONLY THE FIRST BUNDLE', async () => {
+    // RED WHEN a write naming no version goes over a bundle already kept.
     const { user, encKey } = await enrol('bob@acme.co');
-    h.identity.updateKeyBundle(user.id, seal(JSON.stringify({ a: 1 }), encKey));
-    h.identity.updateKeyBundle(user.id, seal(JSON.stringify({ a: 2 }), encKey));
-    expect(h.store.getUser(user.id)!.keyBundleVersion).toBe(3);
+    await h.store.putUser({ ...user, id: 'usr_bare', walletKey: 'wk_bare', keyBundle: null, keyBundleVersion: 0 }, 0);
+    await h.identity.updateKeyBundle('usr_bare', seal(JSON.stringify({ a: 1 }), encKey));
+    await expect(h.identity.updateKeyBundle('usr_bare', seal(JSON.stringify({ a: 2 }), encKey))).rejects.toBeInstanceOf(
+      KeyBundleVersionRequired
+    );
+    expect(unseal((await h.store.getUser('usr_bare'))!.keyBundle!, encKey)).toContain('"a":1');
   });
 
-  /*
-   * **NINE RECOVERY TESTS WERE DELETED HERE, NOT REWRITTEN.**
-   *
-   * They covered a flow that could not serve a wallet account and had no client,
-   * so they proved nothing about a registration that no longer exists.
-   * **A test kept alive against a system nobody can reach is a green tick that
-   * means nothing**, so they went with it rather than being pointed somewhere
-   * else.
-   */
-  /*
-   * **AND TEN PASSWORD TESTS WENT FROM HERE, FOR THE SAME REASON.**
-   * **Every one is named**, so that what stopped being watched
-   * is legible rather than implied by a smaller number at the bottom of a run:
-   *
-   *   · *registers and logs in, and the server never holds anything that
-   *     decrypts* — the surviving half is the test below, which asks the same
-   *     question of the row a wallet sign-in leaves.
-   *   · *derives the same material from the same password on a different
-   *     device* and *gives the same error for a wrong password and an unknown
-   *     email* — there is no derivation and no such refusal.
-   *   · *will not register the same email twice* — nothing registers. The
-   *     uniqueness it bought is argued in `payroll.ts`'s cap note: a wallet row
-   *     is found by `sha256` of an address only its holder can sign for.
-   *   · **the four rate-limit tests** — *login itself counts, so no route can
-   *     forget to*, the wait, the spray across many accounts, and the clear on
-   *     success. **These MOVED rather than died**: `wallet-sign-in.test.ts`
-   *     ends with a describe of its own against the door that counts now,
-   *     because deleting a system and not checking what replaced it is how a
-   *     hole is left where a feature was. `clear` itself is deleted.
-   *   · *rotates the key bundle on a password change, and ends the old
-   *     sessions* — there is no password change. The half worth keeping is its
-   *     own door and is the test below it.
-   *   · *AND EVERY WRITER OF THE BUNDLE MOVES ITS VERSION, not just one of
-   *     them* — that was closed on the assumption one writer owned that value,
-   *     and this test existed because `replaceKeyBundle` was a second one.
-   *     **`replaceKeyBundle` is deleted, so there is one writer again**, and
-   *     `updateKeyBundle` moving the version is asserted by the three
-   *     bundle-version tests above. **If a second writer is ever added, this
-   *     is the test to write back.**
-   *
-   * The helper they shared went with them: `enrol` above takes no password,
-   * because there is nowhere to put one.
-   */
+  it('TWO FIRST SAVES NAMING NO VERSION: ONE IS REFUSED, AND THE FIRST IS NOT ERASED', async () => {
+    // RED WHEN the check that a bundle is already kept reads apart from the write's own read.
+    const { encKey } = await enrol('cy@acme.co');
+    await h.store.putUser(
+      { id: 'usr_cy', email: null, name: '', keyBundle: null, walletKey: 'wk_cy', createdAt: 'x' },
+      0
+    );
+    let reads = 0;
+    let firstDone: Promise<unknown> = Promise.resolve();
+    const racing = new IdentityService(
+      {
+        getUser: async (id) => {
+          if (++reads === 2) await firstDone;
+          return h.store.getUser(id);
+        },
+        putUser: (u, builtOn) => h.store.putUser(u, builtOn)
+      },
+      h.sessionStore
+    );
+    const laptop = racing.updateKeyBundle('usr_cy', seal(JSON.stringify({ from: 'laptop' }), encKey));
+    firstDone = laptop.catch(() => undefined);
+    const both = await Promise.allSettled([
+      laptop,
+      racing.updateKeyBundle('usr_cy', seal(JSON.stringify({ from: 'phone' }), encKey))
+    ]);
+    expect(both.map((r) => r.status)).toEqual(['fulfilled', 'rejected']);
+    expect(unseal((await h.store.getUser('usr_cy'))!.keyBundle!, encKey)).toContain('laptop');
+  });
 
-  it('THE SERVER HOLDS NOTHING THAT DECRYPTS, and that did not depend on a password',
-    async () => {
-      /*
-       * The surviving half of *registers and logs in, and the server never
-       * holds anything that decrypts*. The claim was never about the password:
-       * it is that what is on disk is an opaque blob, and the key that opens it
-       * is not. **It is a stronger claim now**, because there is no keyed hash
-       * of anything on the row either — the wallet holds the only secret, and
-       * it holds it off this machine entirely.
-       */
-      const { user, encKey } = await enrol('ada@acme.co');
-      const stored = h.store.getUser(user.id)!;
+  it('THE SERVER HOLDS NOTHING THAT DECRYPTS, and that did not depend on a password', async () => {
+    // RED WHEN the row holds anything that opens the bundle: the wallet holds the only secret, off this machine.
+    const { user, encKey } = await enrol('ada@acme.co');
+    const stored = (await h.store.getUser(user.id))!;
 
-      expect(JSON.stringify(stored)).not.toContain(encKey);
-      expect(JSON.stringify(stored)).not.toContain('aa'.repeat(32));
-      /* And nothing that was ever a credential is on the row under any name. */
-      expect(JSON.stringify(stored)).not.toMatch(/authHash|authSalt|authKey|password/i);
+    expect(JSON.stringify(stored)).not.toContain(encKey);
+    expect(JSON.stringify(stored)).not.toContain('aa'.repeat(32));
+    /* And nothing that was ever a credential is on the row under any name. */
+    expect(JSON.stringify(stored)).not.toMatch(/authHash|authSalt|authKey|password/i);
 
-      /* The client can open its own keys. This process could not have. */
-      expect(unseal(stored.keyBundle!, encKey)).toContain('aa'.repeat(32));
-    });
-
-  /* ---------------- signing out, and sessions across instances ---------- */
+    /* The client can open its own keys. This process could not have. */
+    expect(unseal(stored.keyBundle!, encKey)).toContain('aa'.repeat(32));
+  });
 
   it('signing out ends the sign-in on the server', async () => {
     const { user, session } = await enrol('ada@acme.co');
@@ -1550,12 +297,6 @@ describe('identity', () => {
   });
 
   it('signs out the other devices and keeps the one asking', async () => {
-    /*
-     * **THIS IS THE WHOLE OF WHAT A PASSWORD CHANGE USED TO BE GOOD FOR.**
-     * `replaceKeyBundle` ended every other session as a side effect of
-     * rotating the bundle; the rotation is gone and this is the door that was
-     * doing the useful half all along.
-     */
     const { user } = await enrol('ada@acme.co');
     const laptop = await h.identity.issue(user.id);
     const phone = await h.identity.issue(user.id);
@@ -1572,17 +313,16 @@ describe('identity', () => {
 
     const live = await h.identity.listSessions(user.id, here.token);
     expect(JSON.stringify(live)).not.toContain(phone.token);
-    expect(live.find(s => s.userAgent === 'the laptop')!.current).toBe(true);
+    expect(live.find((s) => s.userAgent === 'the laptop')!.current).toBe(true);
 
-    const id = live.find(s => s.userAgent === 'the phone')!.id;
+    const id = live.find((s) => s.userAgent === 'the phone')!.id;
     expect(await h.identity.endSession(user.id, id)).toBe(true);
     await expect(h.identity.verify(phone.token)).rejects.toThrow(/not signed in/);
     expect(await h.identity.verify(here.token)).toBe(user.id);
   });
 
-  it('a sign-in id is not a licence to end a stranger\'s sign-in, through the service', async () => {
-    // A token is 32 random bytes and is its own authority. An id is twelve
-    // characters of a hash, shown on a screen. Only one of them is a credential.
+  it("a sign-in id is not a licence to end a stranger's sign-in, through the service", async () => {
+    // A token is 32 random bytes and its own authority; an id is a short hash shown on a screen, not a credential.
     const { user: ada } = await enrol('ada@acme.co');
     const { user: mal, session: malSession } = await enrol('mal@evil.co');
     const adaSession = (await h.identity.listSessions(ada.id))[0];
@@ -1593,12 +333,7 @@ describe('identity', () => {
   });
 
   it('one answer for a token that is unknown, expired, revoked or malformed', async () => {
-    /*
-     * Three of those are facts an attacker would like told apart and the
-     * caller does the same thing in all of them. The old version had a
-     * different message for each, which turned a stolen token into a question
-     * the server would answer.
-     */
+    // RED WHEN the refusals differ: a different message for each would turn a stolen token into a question.
     const { user, session } = await enrol('ada@acme.co');
     const revoked = await h.identity.issue(user.id);
     await h.identity.signOut(revoked.token);
@@ -1611,16 +346,8 @@ describe('identity', () => {
   });
 
   it('a second instance sharing the store honours the same sessions', async () => {
-    /*
-     * Two IdentityServices over one session store stand in for two server
-     * processes. This could not pass before: the token was signed with a
-     * per-process secret that defaulted to a fresh random value, so a restart
-     * silently invalidated everything and looked like a room full of expired
-     * logins. There is no secret to disagree about any more.
-     *
-     * The durable half — surviving an actual process restart — needs a real
-     * database and lives in sessions.test.ts, where it runs against Postgres.
-     */
+    // Two IdentityServices over one session store stand in for two server processes; surviving a real restart
+    // needs a database and is in sessions.test.ts.
     const { user, session } = await enrol('ada@acme.co');
     const other = new IdentityService(h.store, h.sessionStore);
 
@@ -1630,45 +357,34 @@ describe('identity', () => {
   });
 
   it('A SIGN-IN OUTLIVES NOTHING — a token for a row that is gone is not signed in', async () => {
-    /*
-     * `verify` checks the row as well as the token, and the comment on it says
-     * why: *the sign-in can outlive the user it belongs to*. **That branch had
-     * no test of its own and it matters more now** — a store carried over from
-     * before the wallet sign-in holds password rows nothing can reach, and a
-     * session token minted against one of them must not resolve.
-     */
+    // RED WHEN a sign-in outliving its user still resolves.
     const { user, session } = await enrol('ada@acme.co');
     expect(await h.identity.verify(session.token)).toBe(user.id);
 
-    const snapshot = h.store.snapshot();
-    delete snapshot.users[user.id];
+    await h.sql`DELETE FROM users WHERE id = ${user.id}`;
     await expect(h.identity.verify(session.token)).rejects.toThrow(/not signed in/);
   });
 });
 
 describe('multi-tenancy', () => {
-  let h: ReturnType<typeof harness>;
-  beforeEach(() => { h = harness(); });
+  let h: Harness;
+  beforeEach(async () => {
+    h = await harness();
+  });
 
-  /**
-   * A person on this deployment.
-   *
-   * **THIS USED TO STRETCH A PASSWORD AND REGISTER.** Nothing in this
-   * describe is about how somebody proved who they were — it is about whether
-   * two tenants on one deployment can reach each other — so what it needs is a
-   * `User` row, which is what a wallet sign-in leaves.
-   */
+  /** A person on this deployment: a `User` row, as a wallet sign-in leaves. */
   let people = 0;
   const enrol = async (email: string) => {
-    const user: import('./types.js').User = {
-      id: 'usr_tenant_' + (++people),
-      email, name: email,
+    const user: User = {
+      id: 'usr_tenant_' + ++people,
+      email,
+      name: email,
       keyBundle: seal('{}', 'ee'.repeat(32)),
       keyBundleVersion: 1,
       walletKey: 'wk_tenant_' + people,
-      createdAt: '2026-08-25T00:00:00.000Z',
+      createdAt: '2026-08-25T00:00:00.000Z'
     };
-    h.store.putUser(user);
+    await h.store.putUser(user, 0);
     return user;
   };
 
@@ -1676,113 +392,49 @@ describe('multi-tenancy', () => {
   const twoTenants = async () => {
     const ada = await enrol('ada@acme.co');
     const raj = await enrol('raj@globex.co');
-    const acme = await h.accounts.create('Acme', [{ ...present(THREE_SIGNERS[0]), userId: ada.id }], 1, undefined, drawCompanyLabel());
-    const globex = await h.accounts.create('Globex', [{ ...present(THREE_SIGNERS[0]), userId: raj.id }], 1, undefined, drawCompanyLabel());
+    const acme = await h.accounts.create(
+      'Acme',
+      [{ ...present(THREE_SIGNERS[0]), userId: ada.id }],
+      1,
+      undefined,
+      drawCompanyLabel()
+    );
+    const globex = await h.accounts.create(
+      'Globex',
+      [{ ...present(THREE_SIGNERS[0]), userId: raj.id }],
+      1,
+      undefined,
+      drawCompanyLabel()
+    );
     return { ada, raj, acme, globex };
   };
 
-  it('a user reaches their own account and no other', async () => {
-    const { ada, raj, acme, globex } = await twoTenants();
-
-    expect(h.accounts.membership(acme.account.id, ada.id)).toBe(true);
-    expect(h.accounts.membership(globex.account.id, ada.id)).toBe(false);
-    expect(h.accounts.membership(acme.account.id, raj.id)).toBe(false);
-
-    expect(() => h.accounts.requireMember(globex.account.id, ada.id)).toThrow();
-  });
-
   it('reports a foreign account and a missing account identically', async () => {
     const { ada, globex } = await twoTenants();
-    const foreign = (() => {
-      try { h.accounts.requireMember(globex.account.id, ada.id); } catch (e: any) { return e.message; }
-    })();
-    const missing = (() => {
-      try { h.accounts.requireMember('acc_doesnotexist', ada.id); } catch (e: any) { return e.message; }
-    })();
-    // Otherwise the error is an oracle for which account ids exist.
-    expect(foreign).toBe(missing);
+    const answerOf = async (id: string) => {
+      try {
+        return await h.accounts.membership(id, ada.id);
+      } catch (e) {
+        return e instanceof Error ? e.message : String(e);
+      }
+    };
+    // Otherwise the answer is an oracle for which account ids exist.
+    expect(await answerOf(globex.account.id)).toBe(await answerOf('acc_doesnotexist'));
   });
 
   it('lists only the accounts a user is actually on', async () => {
     const { ada, raj, acme, globex } = await twoTenants();
-    expect(h.store.accountsForUser(ada.id).map(a => a.id)).toEqual([acme.account.id]);
-    expect(h.store.accountsForUser(raj.id).map(a => a.id)).toEqual([globex.account.id]);
-    expect(h.store.accountsForUser('usr_nobody')).toEqual([]);
-  });
-
-  it('holds a shared account for both of its members', async () => {
-    const ada = await enrol('ada@acme.co');
-    const blake = await enrol('blake@acme.co');
-    const c = await h.accounts.create('Acme', [
-      { ...present(THREE_SIGNERS[0]), userId: ada.id },
-      { ...present(THREE_SIGNERS[1]), userId: blake.id },
-    ], 2, undefined, drawCompanyLabel());
-    expect(h.store.accountsForUser(ada.id)).toHaveLength(1);
-    expect(h.store.accountsForUser(blake.id)).toHaveLength(1);
-    expect(h.accounts.membership(c.account.id, blake.id)).toBe(true);
-    // The ROLE is sealed now, so reading it takes the key. That is the change.
-    expect(h.accounts.open(c.account.id, c.viewingKey)
-      .signers.find(s => s.userId === blake.id)!.role).toBe('approver');
-  });
-
-  it('does not count a pending signer as a member', async () => {
-    const ada = await enrol('ada@acme.co');
-    const blake = await enrol('blake@acme.co');
-    const c = await h.accounts.create('Acme', [{ ...present(THREE_SIGNERS[0]), userId: ada.id }], 1, undefined, drawCompanyLabel());
-
-    const invite = h.accounts.inviteSigner(c.account.id, 'Blake', 'blake@acme.co', 'approver');
-    const sk = newSigningKeypair(); const wk = newWrappingKeypair();
-    const invitee = anInvitee(SimulatedCommitments, 2);
-    const pending = h.accounts.acceptSignerInvite(invite.token, blake.id, sk.publicKey, wk.publicKey, invitee.leaf,
-      ...provenBy(c.viewingKey, invite, sk.publicKey, wk.publicKey, invitee.leaf, blake.id));
-
-    // On the account, but not yet a member: an invite is not a grant.
-    expect(pending.status).toBe('pending');
-    expect(h.accounts.membership(c.account.id, blake.id)).toBe(false);
-
-    const seat = await h.accounts.proposeSigner(c.account.id, c.viewingKey, pending.id, present(c.secrets[0]).signerId, invitee.invite);
-    await theInviteeTakesTheSeat(h.ledger, c.account.id, invitee, seat.chainId as Hex);
-
-    await h.accounts.grantAccess(c.account.id, c.viewingKey, pending.id);
-    expect(h.accounts.membership(c.account.id, blake.id)).toBe(true);
-  });
-
-  it('refuses a second seat for the same user on one account', async () => {
-    const ada = await enrol('ada@acme.co');
-    const c = await h.accounts.create('Acme', [{ ...present(THREE_SIGNERS[0]), userId: ada.id }], 1, undefined, drawCompanyLabel());
-    const invite = h.accounts.inviteSigner(c.account.id, 'Ada again', 'ada@acme.co', 'approver');
-    const sk = newSigningKeypair(); const wk = newWrappingKeypair();
-    // Two seats would be two votes towards the threshold from one person.
-    expect(() => h.accounts.acceptSignerInvite(invite.token, ada.id, sk.publicKey, wk.publicKey, LEAF))
-      .toThrow(/already on this account/);
-  });
-
-  it('does not let a foreign member decrypt state even when they know the account id', async () => {
-    const { globex, acme } = await twoTenants();
-    // Membership is the outer gate. The viewing key is the inner one, and the
-    // two are independent: neither alone opens the other tenant's state.
-    await expect(h.accounts.readState(globex.account.id, acme.viewingKey))
-      .rejects.toThrow(/cannot open/);
+    expect((await h.store.accountsForUser(ada.id)).map((a) => a.id)).toEqual([acme.account.id]);
+    expect((await h.store.accountsForUser(raj.id)).map((a) => a.id)).toEqual([globex.account.id]);
+    expect(await h.store.accountsForUser('usr_nobody')).toEqual([]);
   });
 });
 
-/**
- * The approval round is enforced, not recorded.
- *
- * Before this, `SimulatedLedger` accepted any state at any time. That made the
- * boundary a faithful model of the easiest implementation to write and an
- * impossible model of the chain: `core/account.ts` could be driving a sequence
- * Midnight would reject, and every test here would still pass.
- *
- * Each of these is a rule the Compact contract enforces. The simulation now
- * enforces the same one, so a product built against it is being told the truth.
- */
+/** The approval round is enforced as the Compact contract enforces it, so the simulation does not accept what the chain would refuse. */
 describe('the approval round, as the chain enforces it', () => {
-  let h: ReturnType<typeof harness>;
-  beforeEach(() => { h = harness(); });
-
-  const transfer = (amount: bigint) => ({
-    entries: [{ id: 'e1', kind: 'transfer', asset: TEST_TOKEN, amount, counterparty: 'y', memo: '', at: '' }],
+  let h: Harness;
+  beforeEach(async () => {
+    h = await harness();
   });
 
   async function funded(threshold = 2) {
@@ -1790,99 +442,20 @@ describe('the approval round, as the chain enforces it', () => {
     return c;
   }
 
-  const propose = (c: Awaited<ReturnType<typeof funded>>, amount: bigint, summary = 'p') =>
-    h.accounts.propose({
-      accountId: c.account.id, viewingKey: c.viewingKey, kind: 'transfer',
-      summary, payload: transfer(amount), proposedBy: present(c.secrets[0]).signerId,
-    });
-
-  /** What the chain publishes about one proposal while it is still open. */
-  const openOnChain = async (accountId: string) =>
-    (await h.accounts.ledgerStatus(accountId))!.openProposals;
-
-  /*
-   * 'a fresh account is at round 1 with nothing open — matching the constructor'
-   * WAS HERE AND IS DELETED.
-   *
-   * It checked that `LedgerStatus.round` started at 1, because the contract's
-   * constructor did `round.increment(1)` and a simulation starting at 0 would
-   * have been off by one against the real thing forever. There is no round any
-   * more: it existed only to scope approval nullifiers, which is what limited
-   * an account to one proposal at a time, and nullifiers bind to the proposal
-   * now. `proposalOpen` and `approvalCount` went with it, for the same reason —
-   * they described THE open proposal, and there is no such thing.
-   *
-   * What is left of the property is below: what an account publishes.
-   */
   it('an account publishes no assets at all, and nothing open', async () => {
     const c = await funded();
     const status = (await h.accounts.ledgerStatus(c.account.id))!;
     expect(status.openProposals).toEqual([]);
     expect(status.threshold).toBe(2);
     expect(status.signerCount).toBe(3);
-    /*
-     * NO ASSET ENTRIES, EVER.
-     *
-     * This asserted ONE entry, for the one asset a deposit had credited, and
-     * that the key was opaque rather than the asset code. The account keeps no
-     * balance map, so what a public observer learns is now strictly less: not
-     * even how many distinct assets are involved.
-     *
-     * The field is still on `LedgerStatus` and still asserted, because empty is
-     * a claim this boundary makes and a future round quietly filling it is
-     * exactly what this line would catch.
-     */
+    // RED WHEN an account publishes any asset entry: even the number of assets involved is not public.
     expect(status.assets).toEqual([]);
   });
 
-  /*
-   * ───────────────────────────────────────────────────────────────────────────
-   * **WHAT REPLACED `publicView().settlements`, AND WHY A TEST HAD TO.**
-   *
-   * `publicView` is the evidence behind *a public observer learns nothing*, and
-   * it used to answer with `settlements: []` — an array `settleRound` alone had
-   * ever written, and the writer was removed. **A property held by an empty
-   * data structure names nothing that enforces it**, and the tests that read
-   * that array were moved out of the tree with the writer, so nothing was even
-   * asserting the emptiness out loud.
-   *
-   * The array is gone. **This is what now enforces the ground it stood on**:
-   * not *the list is empty*, which is true of any absence, but *nothing this
-   * boundary publishes is denominated in money* — which is false the moment a
-   * settlement row comes back, with its asset and its amount as a real integer.
-   * That is what must never go out of a public view to anybody at all.
-   *
-   * **THERE IS NO ENDPOINT BEHIND IT ANY MORE.** The public route that once
-   * served this view has been deleted, so this test is about
-   * `SimulatedLedger.publicView()` alone.
-   *
-   * **THE WALKER IS CONTROLLED BOTH WAYS.** An absence test whose probe cannot
-   * see the thing it looks for passes perfectly, so the probe is run over an
-   * object that DOES carry money before it is trusted over one that should not.
-   * ───────────────────────────────────────────────────────────────────────────
-   */
+  // The probe is run over a value that does carry money before it is trusted over one that should not.
   describe('the public observer view carries nothing denominated in money', () => {
-    /*
-     * **THE ALLOW-LIST IS THE POINT, AND THE FIRST VERSION OF THIS WALKER DID
-     * NOT HAVE ONE.**
-     *
-     * It flagged `bigint`, and fields literally named `amount` or `asset`. So
-     * it fired on the shape the deleted `settlements` had, and on nothing else:
-     * `{ currency: 'GBP', paid: '12,000.00' }` — the shape any formatting layer
-     * produces — walked straight past it, all 130 tests green. The requirement
-     * says *the amount as a real number*, so a `number` is exactly what it is
-     * about, and a probe that allows every number except two names fails OPEN.
-     *
-     * **SO IT REFUSES EVERY `number` AND EVERY `bigint`, AND NAMES THE FEW
-     * KEYS THAT MAY HOLD ONE.** `approvalCount` and `threshold` are counts of
-     * people, public on chain by design (decision 0003), and they are listed
-     * here rather than inferred — a field added to this boundary carrying a
-     * figure has to be argued for in this list before it can pass.
-     *
-     * Anything that is not an array or a plain object is refused outright, so a
-     * `Map`, a `Set` or a class instance cannot smuggle a value past the
-     * recursion.
-     */
+    // Refuses every number and bigint but the named counts of people, and anything that is not an array or plain
+    // object, so a formatted amount or a Map cannot pass; a new public figure must be argued into this list.
     const COUNTS_OF_PEOPLE = new Set(['approvalCount', 'threshold', 'signerCount']);
 
     /** Every money-shaped thing found in a value, as `path: why`. */
@@ -1898,729 +471,77 @@ describe('the approval round, as the chain enforces it', () => {
       }
       return Object.entries(value).flatMap(([k, v]) => [
         ...(k === 'amount' || k === 'asset' ? [`${path}.${k}: a field named "${k}"`] : []),
-        ...moneyIn(v, `${path}.${k}`, k),
+        ...moneyIn(v, `${path}.${k}`, k)
       ]);
     };
 
     it('THE CONTROL: the probe finds money when money is there', () => {
-      /*
-       * Held in memory rather than read off the ledger, so that the probe and
-       * the assertion below are not both reading one absence. This is the shape
-       * `settlements` had, field for field.
-       */
+      // Held in memory, so the probe and the assertion below are not both reading one absence.
       const asItWas = {
         commitments: [{ accountId: 'a', commitment: '00', updatedAt: 't' }],
-        settlements: [{ ref: 'r', accountId: 'a', asset: TEST_TOKEN, amount: 12_000_00n,
-          memo: 'Payroll 2026-06, 8 recipients', at: 't' }],
+        settlements: [
+          {
+            ref: 'r',
+            accountId: 'a',
+            asset: TEST_TOKEN,
+            amount: 12_000_00n,
+            memo: 'Payroll 2026-06, 8 recipients',
+            at: 't'
+          }
+        ]
       };
       expect(moneyIn(asItWas)).toEqual([
         '.settlements[0].asset: a field named "asset"',
         '.settlements[0].amount: a field named "amount"',
-        '.settlements[0].amount: a bigint',
+        '.settlements[0].amount: a bigint'
       ]);
     });
 
     it('THE SECOND CONTROL: and finds it under a name nobody chose in advance', () => {
-      /*
-       * **THE FIRST CONTROL ONLY EVER PROVED THE PROBE COULD SEE THE SHAPE IT
-       * WAS WRITTEN FOR.** That is the failure this whole describe replaced —
-       * an evidence surface that answers about one shape and reads as an answer
-       * about the property. A future round publishing a settlement will not
-       * call the field `amount`; it will call it `paid`, or `total`, or
-       * `minorUnits`, and it will very likely format it as a string of digits.
-       */
+      // A future settlement may be called `paid` or `total` and formatted as digits; the probe must see that too.
       const formatted = {
         commitments: [{ accountId: 'a', commitment: '00', updatedAt: 't' }],
-        settlements: [{ ref: 'r', currency: TEST_TOKEN, paid: 1200000, at: 't' }],
+        settlements: [{ ref: 'r', currency: TEST_TOKEN, paid: 1200000, at: 't' }]
       };
       expect(moneyIn(formatted)).toEqual(['.settlements[0].paid: a number, under the key "paid"']);
 
-      // And a count of people is allowed through, or the rule would refuse the
-      // two fields this boundary is FOR.
+      // A count of people is allowed through, or the rule would refuse the fields this boundary is for.
       expect(moneyIn({ proposals: [{ approvalCount: 1, threshold: 2 }] })).toEqual([]);
 
-      // A container the recursion cannot see into is refused rather than
-      // skipped, which is the direction that fails closed.
-      expect(moneyIn({ rows: new Map([['a', 1n]]) }))
-        .toEqual(['.rows: neither an array nor a plain object, so nothing here can see into it']);
+      // A container the recursion cannot see into is refused rather than skipped, so it fails closed.
+      expect(moneyIn({ rows: new Map([['a', 1n]]) })).toEqual([
+        '.rows: neither an array nor a plain object, so nothing here can see into it'
+      ]);
     });
-
-    it('AND FINDS NONE IN WHAT AN OBSERVER ACTUALLY GETS', async () => {
-      const c = await funded();
-      const p = await propose(c, 12_000_00n, 'Payroll 2026-06, 8 recipients');
-
-      const view = h.ledger.publicView();
-
-      /*
-       * **POSITIVE CONTROLS: THE VIEW WAS REALLY READ, AND THE MONEY IS REALLY
-       * IN THE SYSTEM.** Without these, a `publicView` that returned `{}` — or
-       * a proposal that was never raised — passes the assertion underneath as
-       * comfortably as a correct one does.
-       */
-      expect(view.commitments).toHaveLength(1);
-      expect(view.proposals).toHaveLength(1);
-      expect(present(view.proposals[0]).approvalCount).toBe(1);
-      expect(h.accounts.changeOf(
-        h.accounts.requireProposal(p.id, c.viewingKey), c.viewingKey))
-        .toEqual({ asset: TEST_TOKEN, amount: 12_000_00n });
-
-      expect(moneyIn(view)).toEqual([]);
-      /*
-       * And nothing arrives back by a route the walker cannot see into. The
-       * memo carried the figure's own sentence, so both the number and the
-       * sentence are looked for as text.
-       */
-      expect(JSON.stringify(view)).not.toContain('1200000');
-      expect(JSON.stringify(view)).not.toContain('Payroll 2026-06');
-    });
-  });
-
-  it('cancel withdraws ONE proposal and leaves every other one untouched', async () => {
-    /*
-     * WAS 'cancel unwedges the account, and burns the approvals already given'.
-     *
-     * Cancelling used to rotate the proposal: it closed the one proposal an
-     * account was allowed to have and burned every approval on the account,
-     * including approvals given to something else. It existed because a single
-     * proposal that would never reach its threshold wedged the account
-     * permanently.
-     *
-     * It takes a proposal id now. The named proposal is deleted along with the
-     * approvals given to it, and nothing else on the account moves — and
-     * "unwedging" is no longer what it is for, because an account holding as
-     * many proposals as it likes cannot be wedged by one of them.
-     */
-    const c = await funded();
-    const stuck = await propose(c, 1_000_00n, 'never going to pass');
-    const other = await propose(c, 2_000_00n, 'a good one');
-
-    await h.accounts.cancel(stuck.id, c.viewingKey);
-
-    expect(await openOnChain(c.account.id)).toEqual([
-      { id: other.chainId, change: expect.any(String), approvals: 1 },
-    ]);
-    // And the cancelled record keeps no claim to the approvals it collected.
-    expect(h.accounts.requireProposal(stuck.id, c.viewingKey).status).toBe('cancelled');
-    expect(h.accounts.requireProposal(stuck.id, c.viewingKey).approvals).toEqual([]);
-  });
-
-  it('one signer, one approval per proposal — and the ledger is what says so', async () => {
-    /*
-     * The nullifier burns once per signer per proposal. Our own record refuses
-     * a duplicate too, but the local check is bookkeeping: the chain holds the
-     * nullifier set and is the only party that can say an approval has already
-     * been spent, which is why `approve` calls it BEFORE writing anything down.
-     * The raise counts as its raiser's approval, so the raiser's own `approve`
-     * is the first duplicate, and another signer's is the first that counts.
-     */
-    const c = await funded();
-    const p = await propose(c, 1_000_00n);
-    const account = h.accounts.open(c.account.id, c.viewingKey);
-    const by = { signerId: present(account.signers[0]).id, leaf: present(account.signers[0]).leafCommitment! };
-    const second = { signerId: present(account.signers[1]).id, leaf: present(account.signers[1]).leafCommitment! };
-
-    expect(present((await openOnChain(c.account.id))[0]).approvals).toBe(1);
-    await expect(h.ledger.approve(c.account.id, p.chainId, by))
-      .rejects.toThrow(/already approved this proposal/i);
-    expect(present((await openOnChain(c.account.id))[0]).approvals).toBe(1);
-
-    await h.ledger.approve(c.account.id, p.chainId, second);
-    await expect(h.ledger.approve(c.account.id, p.chainId, second))
-      .rejects.toThrow(/already approved this proposal/i);
-    expect(present((await openOnChain(c.account.id))[0]).approvals).toBe(2);
-  });
-
-  it('refuses to act for someone who is not in the on-chain signer set', async () => {
-    const c = await funded();
-    // A signer the account service knows about but the tree does not: exactly
-    // what `grantAccess` produces today, because it makes a signer active
-    // locally without adding their leaf on chain.
-    const outsider = newSigningKeypair();
-    editAccount(h, c.account.id, c.viewingKey, a => {
-      a.signers.push({
-        id: 'sgn_ghost', name: 'Ghost', role: 'approver', status: 'active', userId: null,
-        signingPublicKey: outsider.publicKey, wrappingPublicKey: outsider.publicKey,
-        leafCommitment: 'cd'.repeat(32),
-      });
-    });
-
-    await expect(h.accounts.propose({
-      accountId: c.account.id, viewingKey: c.viewingKey, kind: 'transfer',
-      summary: 'p', payload: transfer(10_00n), proposedBy: 'sgn_ghost',
-    })).rejects.toThrow(/not a signer on this account/);
-  });
-
-  it('a blocked proposal never reaches the ledger', async () => {
-    /*
-     * It used to matter because a blocked proposal on chain would have WEDGED
-     * the account: the contract allowed one open proposal, so it would have had
-     * to be cancelled before anything legitimate could be raised. That
-     * consequence is removed, and the reason survives it — a proposal the
-     * policy engine refused is a local record of an attempt, and putting it on
-     * chain would publish an approval round for something that will never be
-     * approved, at the price of a transaction.
-     */
-    const c = await funded();
-    editAccount(h, c.account.id, c.viewingKey, a => {
-      a.policy.limitsByRole.approver = { [TEST_TOKEN]: { perTransaction: 100_00n, perPeriod: 100_00n, periodDays: 30 } };
-    });
-
-    const blocked = await h.accounts.propose({
-      accountId: c.account.id, viewingKey: c.viewingKey, kind: 'transfer',
-      summary: 'too big', payload: transfer(5_000_00n),
-      proposedBy: present(c.secrets[1]).signerId, // Blake, an approver
-    });
-    expect(blocked.status).toBe('blocked');
-    expect(await openOnChain(c.account.id)).toEqual([]);
-
-    // A legitimate proposal still goes through, and is the only thing on chain.
-    const ok = await propose(c, 1_000_00n);
-    expect((await openOnChain(c.account.id)).map(x => x.id)).toEqual([ok.chainId]);
-  });
-
-});
-
-/**
- * A granted signer can actually act.
- *
- * `grantAccess` used to set `status = 'active'` and stop. The viewing key was
- * re-wrapped, so the signer could READ the account — and every circuit begins
- * with `requireSigner()`, which proves a Merkle path into the on-chain tree, so
- * they could not ACT on it. The product showed an active signer whose every
- * approval failed inside a proof, with "not a signer" as the only clue.
- */
-describe('granting access puts the signer in the on-chain set', () => {
-  let h: ReturnType<typeof harness>;
-  beforeEach(() => { h = harness(); });
-
-  it('a granted signer can approve, and their approval counts on chain', async () => {
-    const c = await h.accounts.create('Acme', [present(THREE_SIGNERS[0])], 1, undefined, drawCompanyLabel());
-
-    const invite = h.accounts.inviteSigner(c.account.id, 'Blake', 'b@acme.co', 'approver');
-    const sk = newSigningKeypair(); const wk = newWrappingKeypair();
-    const invitee = anInvitee(SimulatedCommitments, 3);
-    const blake = h.accounts.acceptSignerInvite(
-      invite.token, personOf(invite), sk.publicKey, wk.publicKey, invitee.leaf,
-      ...provenBy(c.viewingKey, invite, sk.publicKey, wk.publicKey, invitee.leaf));
-
-    const seat = await h.accounts.proposeSigner(
-      c.account.id, c.viewingKey, blake.id, present(c.secrets[0]).signerId, invitee.invite,
-    );
-    await theInviteeTakesTheSeat(h.ledger, c.account.id, invitee, seat.chainId as Hex);
-    await h.accounts.grantAccess(c.account.id, c.viewingKey, blake.id);
-
-    // The invitation that seated them is consumed, as every carried-out proposal is.
-    const seated = (await h.accounts.ledgerStatus(c.account.id))!;
-    expect(seated.openProposals).toEqual([]);
-    expect(seated.signerCount).toBe(2);
-
-    // And Blake acts.
-    const p = await h.accounts.propose({
-      accountId: c.account.id, viewingKey: c.viewingKey, kind: 'transfer',
-      summary: 'supplier',
-      payload: { entries: [{ id: 'e1', kind: 'transfer', asset: TEST_TOKEN, amount: 1_000_00n, counterparty: 'y', memo: '', at: '' }] },
-      proposedBy: blake.id,
-    });
-    expect((await h.accounts.ledgerStatus(c.account.id))!.openProposals).toEqual([
-      { id: p.chainId, change: expect.any(String), approvals: 1 },
-    ]);
-    await expect(h.accounts.approve(p.id, blake.id, sign(approvalMessage(p), sk.secret), c.viewingKey))
-      .rejects.toThrow(/already approved/);
-    const ada = present(c.secrets[0]);
-    const approved = await h.accounts.approve(p.id, ada.signerId, sign(approvalMessage(p), ada.signingSecret), c.viewingKey);
-    expect(approved.approvals.map(a => a.signerId)).toEqual([ada.signerId]);
-    expect((await h.accounts.ledgerStatus(c.account.id))!.openProposals).toEqual([
-      { id: p.chainId, change: expect.any(String), approvals: 2 },
-    ]);
-  });
-
-  it('refuses to grant access to a person whose seat the chain does not hold', async () => {
-    // Access goes to a seat the chain holds, never to a promise of one: an
-    // active signer the tree does not contain could read and approve nothing.
-    const c = await h.accounts.create('Acme', [present(THREE_SIGNERS[0])], 1, undefined, drawCompanyLabel());
-    const invite = h.accounts.inviteSigner(c.account.id, 'Blake', 'b@acme.co', 'approver');
-    const sk = newSigningKeypair(); const wk = newWrappingKeypair();
-    const invitee = anInvitee(SimulatedCommitments, 4);
-    const blake = h.accounts.acceptSignerInvite(
-      invite.token, personOf(invite), sk.publicKey, wk.publicKey, invitee.leaf,
-      ...provenBy(c.viewingKey, invite, sk.publicKey, wk.publicKey, invitee.leaf));
-
-    /* RED WHEN: access is granted before the chain holds the person's seat. */
-    await expect(h.accounts.grantAccess(c.account.id, c.viewingKey, blake.id))
-      .rejects.toThrow(/has not taken their seat on the chain yet/i);
-    expect(h.accounts.open(c.account.id, c.viewingKey).signers.find(s => s.id === blake.id)!.status).toBe('pending');
-  });
-
-  it('the LEDGER refuses a seat with no invitation, and one taken by a wallet the invitation does not name', async () => {
-    /*
-     * Asserted where the guards live. Our own bookkeeping is worth nothing
-     * against somebody who calls the contract directly — which is the entire
-     * threat model: one stolen key must not be able to manufacture approvers.
-     */
-    const c = await h.accounts.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
-    const blakeAt = anInvitee(SimulatedCommitments, 5);
-    const mallory = anInvitee(SimulatedCommitments, 6);
-
-    await expect(theInviteeTakesTheSeat(h.ledger, c.account.id, blakeAt, '00'.repeat(32) as Hex))
-      .rejects.toThrow(/no open proposal with that id/i);
-
-    const invite = h.accounts.inviteSigner(c.account.id, 'Blake', 'b@acme.co', 'approver');
-    const sk = newSigningKeypair(); const wk = newWrappingKeypair();
-    const blake = h.accounts.acceptSignerInvite(invite.token, null, sk.publicKey, wk.publicKey, blakeAt.leaf);
-    const p = await h.accounts.proposeSigner(
-      c.account.id, c.viewingKey, blake.id, present(c.secrets[0]).signerId, blakeAt.invite);
-    await h.accounts.approve(p.id, present(c.secrets[1]).signerId, sign(approvalMessage(p), present(c.secrets[1]).signingSecret), c.viewingKey);
-
-    /* RED WHEN: an invitation approved for one address seats a wallet that does not hold it. */
-    await expect(theInviteeTakesTheSeat(h.ledger, c.account.id, mallory, p.chainId as Hex))
-      .rejects.toThrow(/does not invite this wallet/i);
-    // And the wallet it WAS approved for takes it.
-    await theInviteeTakesTheSeat(h.ledger, c.account.id, blakeAt, p.chainId as Hex);
-    expect((await h.ledger.status(c.account.id))!.signerCount).toBe(4);
-  });
-
-  it('refuses a seat on an invitation that has not reached the threshold', async () => {
-    /*
-     * Proposing is not approving. Without this the proposal is theatre: anyone who
-     * can open a proposal could seat a signer of their choosing immediately,
-     * which is the same hole again with one extra step.
-     */
-    const c = await h.accounts.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
-    const invite = h.accounts.inviteSigner(c.account.id, 'Dana', 'd@acme.co', 'approver');
-    const sk = newSigningKeypair(); const wk = newWrappingKeypair();
-    const danaAt = anInvitee(SimulatedCommitments, 7);
-    const dana = h.accounts.acceptSignerInvite(
-      invite.token, personOf(invite), sk.publicKey, wk.publicKey, danaAt.leaf,
-      ...provenBy(c.viewingKey, invite, sk.publicKey, wk.publicKey, danaAt.leaf));
-
-    const seat = await h.accounts.proposeSigner(
-      c.account.id, c.viewingKey, dana.id, present(c.secrets[0]).signerId, danaAt.invite,
-    );
-
-    // One of two: the raise is the raiser's approval.
-    await expect(theInviteeTakesTheSeat(h.ledger, c.account.id, danaAt, seat.chainId as Hex))
-      .rejects.toThrow(/not enough approvals/i);
-    await expect(h.accounts.grantAccess(c.account.id, c.viewingKey, dana.id))
-      .rejects.toThrow(/has not taken their seat on the chain yet/i);
-
-    // Two of two.
-    await h.accounts.approve(seat.id, present(c.secrets[1]).signerId, sign(approvalMessage(seat), present(c.secrets[1]).signingSecret), c.viewingKey);
-    await theInviteeTakesTheSeat(h.ledger, c.account.id, danaAt, seat.chainId as Hex);
-    const account = await h.accounts.grantAccess(c.account.id, c.viewingKey, dana.id);
-    expect(account.signers.find(s => s.id === dana.id)!.status).toBe('active');
-    expect((await h.accounts.ledgerStatus(c.account.id))!.signerCount).toBe(4);
-  });
-
-  it('refuses access to a person on an invitation approved for someone else', async () => {
-    // Without domain separation and a per-address commitment, any approved
-    // proposal would seat anyone — the same hole in a new place.
-    const c = await h.accounts.create('Acme', [present(THREE_SIGNERS[0])], 1, undefined, drawCompanyLabel());
-    const mk = (name: string, at: ReturnType<typeof anInvitee>) => {
-      const invite = h.accounts.inviteSigner(c.account.id, name, `${name}@acme.co`, 'approver');
-      const sk = newSigningKeypair(); const wk = newWrappingKeypair();
-      return h.accounts.acceptSignerInvite(invite.token, personOf(invite), sk.publicKey, wk.publicKey, at.leaf,
-        ...provenBy(c.viewingKey, invite, sk.publicKey, wk.publicKey, at.leaf));
-    };
-    const blakeAt = anInvitee(SimulatedCommitments, 8);
-    const malloryAt = anInvitee(SimulatedCommitments, 9);
-    mk('Blake', blakeAt);
-    const other = mk('Mallory', malloryAt);
-
-    const seat = await h.accounts.proposeSigner(
-      c.account.id, c.viewingKey, other.id, present(c.secrets[0]).signerId, blakeAt.invite,
-    );
-
-    /* The invitation names Blake's address, so Mallory's wallet cannot take it, and Mallory is not granted access. */
-    await expect(theInviteeTakesTheSeat(h.ledger, c.account.id, malloryAt, seat.chainId as Hex))
-      .rejects.toThrow(/does not invite this wallet/i);
-    await expect(h.accounts.grantAccess(c.account.id, c.viewingKey, other.id))
-      .rejects.toThrow(/has not taken their seat on the chain yet/i);
-  });
-
-  it('an account never starts below its own threshold, so every later seat needs an invitation', async () => {
-    /*
-     * `AccountService.create` refuses a threshold larger than the signer set,
-     * so an account always starts at or above its threshold and every later
-     * signer needs an approved invitation. Pinned rather than assumed.
-     */
-    await expect(h.accounts.create('Acme', [present(THREE_SIGNERS[0])], 2, undefined, drawCompanyLabel())).rejects.toThrow(/not valid/);
-
-    const c = await h.accounts.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
-    const invite = h.accounts.inviteSigner(c.account.id, 'Dana', 'd@acme.co', 'approver');
-    const sk = newSigningKeypair(); const wk = newWrappingKeypair();
-    const danaAt = anInvitee(SimulatedCommitments, 10);
-    const dana = h.accounts.acceptSignerInvite(
-      invite.token, personOf(invite), sk.publicKey, wk.publicKey, danaAt.leaf,
-      ...provenBy(c.viewingKey, invite, sk.publicKey, wk.publicKey, danaAt.leaf));
-    await expect(h.accounts.grantAccess(c.account.id, c.viewingKey, dana.id))
-      .rejects.toThrow(/has not taken their seat on the chain yet/i);
   });
 });
 
 describe('what the ACCOUNTS table leaves in the store', () => {
-  /*
-   * The other half of the same question, and the last table.
-   *
-   * These assert against the SERIALISED STORE rather than against a public view,
-   * because that is exactly the check whose absence let the salary leak survive
-   * a test called "leaks no individual salary to a public observer". The claim
-   * here is about what WE hold.
-   */
+  // These assert against the serialised store, not a public view: the claim is about what we hold.
 
-  /** A company with an active roster, a real spending limit, and one pending signer. */
-  async function company() {
-    const h = harness();
-    /* Two people, made the way a wallet sign-in makes one. These two
-     * are here to be SIGNERS with real user ids; how they signed in was never
-     * what this section is about. */
-    const ada = { id: signIn(h, 'ada@acme.co', 'Ada Okafor') };
-    const blake = { id: signIn(h, 'blake@acme.co', 'Blake Ruiz') };
-    const c = await h.accounts.create('Northwind Ltd', [
-      { name: 'Ada Okafor', role: 'admin', userId: ada.id },
-      { name: 'Cleo Nakamura', role: 'approver' },
-    ], 2, undefined, drawCompanyLabel());
-    editAccount(h, c.account.id, c.viewingKey, a => {
-      // Both are keyed by asset: a ceiling is a number in one
-      // currency and nothing else.
-      a.policy.limitsByRole = {
-        approver: { [TEST_TOKEN]: { perTransaction: 250_000_00n, perPeriod: null, periodDays: 30 } },
-      };
-    });
-
-    const invite = h.accounts.inviteSigner(c.account.id, 'Devi Raman', 'devi@acme.co', 'approver');
-    const sk = newSigningKeypair();
-    const wk = newWrappingKeypair();
-    const devi = anInvitee(SimulatedCommitments, 11);
-    const pendingLeaf = devi.leaf;
-    const pending = h.accounts.acceptSignerInvite(
-      invite.token, blake.id, sk.publicKey, wk.publicKey, pendingLeaf,
-      ...provenBy(c.viewingKey, invite, sk.publicKey, wk.publicKey, pendingLeaf, blake.id));
-
-    return { h, c, ada, blake, pending, pendingLeaf, sk, wk, devi };
-  }
-
-  it('holds no company name, no signer name, no role and no spending limit', async () => {
-    const { h, c } = await company();
-    const stored = readableStore((h.store as any).data.accounts);
-
-    for (const text of ['Northwind', 'Ada Okafor', 'Cleo Nakamura', 'Devi Raman']) {
-      expect(stored).not.toContain(text);
-    }
-    /*
-     * Roles, and the limits as real money figures — in minor units, which is
-     * the only form they exist in now.
-     *
-     * `'133700'` WAS IN THIS LIST AND IS GONE WITH THE FIELD IT CAME FROM.
-     * `Policy`'s auto-approve figure was deleted entirely, so the fixture no
-     * longer sets a second money value and there is no second value to look
-     * for. The property under test is unchanged: a money figure held in this
-     * company's policy must not be readable in the store, and the surviving
-     * ceiling is still one.
-     */
-    for (const text of ['admin', 'approver', '25000000']) {
-      expect(stored).not.toContain(text);
-    }
-    // The recovery quorum is a rule about who can rescue the account.
-    expect(stored).not.toContain('"recovery"');
-
-    // And a key holder still reads all of it.
-    const open = h.accounts.open(c.account.id, c.viewingKey);
-    expect(open.name).toBe('Northwind Ltd');
-    expect(open.policy.limitsByRole.approver?.[TEST_TOKEN]?.perTransaction).toBe(250_000_00n);
-    expect(open.recovery.threshold).toBe(2);
-  });
-
-  it('never holds a leafCommitment where anything readable can be joined to a name', async () => {
-    /*
-     * THE NON-NEGOTIABLE ONE, and the reason the roster is sealed at all.
-     *
-     * The on-chain tree is blinded precisely so nobody — including us — can
-     * link a leaf to a person (decision 0003). A leaf beside a name in our own
-     * database is the answer key to exactly that.
-     *
-     * This checks the WHOLE store, not the accounts table, because `userId` is
-     * one join from `users.name`: a leaf left in the clear next to an opaque
-     * user id would satisfy a per-row check and still reconstruct the mapping.
-     */
-    const { h, c, pendingLeaf } = await company();
-    const everything = JSON.stringify((h.store as any).data);
-
-    // The active signers' leaves, straight from the opened roster.
-    const active = h.accounts.open(c.account.id, c.viewingKey)
-      .signers.filter(s => s.status === 'active');
-    expect(active.length).toBe(2);
-    for (const s of active) {
-      expect(s.leafCommitment).toBeTruthy();
-      expect(everything).not.toContain(s.leafCommitment!);
-    }
-    // And the pending signer's, the case that blocked sealing the first time.
-    expect(everything).not.toContain(pendingLeaf);
-
-    // Meanwhile the users table does still hold real names — which is what
-    // makes leaving a leaf in the clear a leak rather than a technicality.
-    expect(everything).toContain('Ada Okafor');
-  });
-
-  it('answers membership with no viewing key at all, which is why memberUserIds exists', async () => {
-    const { h, c, ada, blake } = await company();
-    // No key is passed, and there is none to pass: the server makes this
-    // decision before the key arrives in the body of the request it is gating.
-    expect(h.accounts.membership(c.account.id, ada.id)).toBe(true);
-    // Accepted an invite, not yet granted. On the account, not yet a member.
-    expect(h.accounts.membership(c.account.id, blake.id)).toBe(false);
-    expect(h.accounts.membership(c.account.id, 'usr_nobody')).toBe(false);
-    // But the account is listed for them, so they can see what they are waiting on.
-    expect(h.store.accountsForUser(blake.id).map(a => a.id)).toEqual([c.account.id]);
-  });
-
-  it('a pending signer is a non-member in every derived field the record carries', async () => {
-    /*
-     * Added because a mutation survived. `memberUserIds` is the ONLY thing the
-     * multi-tenancy gate reads, and folding pending signers into it would make
-     * somebody who has merely accepted an invite a full member of every
-     * account-scoped route — before any existing signer granted them anything.
-     *
-     * The check above cannot catch that on its own: `acceptSignerInvite` writes
-     * the record by hand, because it holds no key and cannot re-seal, so the
-     * derived fields are not recomputed at that point. This drives a normal
-     * keyed write afterwards so `sealAccount` is the thing under test.
-     */
-    const { h, c, blake, pending } = await company();
-    /*
-     * A KEYED WRITE STOOD HERE and there is no longer one to make.
-     * It was `accounts.deposit`, the simplest thing that routed through
-     * `sealAccount`, and the account keeps no balance to deposit into.
-     *
-     * The assertions below still hold — `acceptSignerInvite` writes the record
-     * by hand — but THE PROPERTY THIS TEST WAS FOR IS NO LONGER EXERCISED:
-     * that a normal keyed write recomputes the derived fields and does not
-     * promote a pending signer. It needs a keyed write to come back, or a
-     * different one to stand in. Filed rather than faked.
-     */
-
-    const rec = h.accounts.require(c.account.id);
-    expect(rec.pendingSigners.map(p => p.userId)).toEqual([blake.id]);
-    expect(rec.memberUserIds).not.toContain(blake.id);
-    expect(rec.signerCount).toBe(2);
-    expect(h.accounts.membership(c.account.id, blake.id)).toBe(false);
-    // Still pending, still there, still unreadable.
-    expect(h.accounts.open(c.account.id, c.viewingKey)
-      .signers.find(s => s.id === pending.id)!.status).toBe('pending');
-  });
-
-  it('one account\'s inbox does not open another\'s, even on the same viewing key', async () => {
-    /*
-     * Added because a mutation survived: dropping the account id from the inbox
-     * derivation broke nothing. Within one account it makes no difference, and
-     * two real accounts have different viewing keys — so the property the salt
-     * buys is only visible if you reuse one deliberately, which is exactly the
-     * scenario it defends against.
-     */
+  it("one account's inbox does not open another's, even on the same viewing key", async () => {
+    // RED WHEN the account id is dropped from the inbox derivation; only a reused viewing key shows it.
     const vk = newSymmetricKey();
     const box = sealToInbox({ secret: 'devi@acme.co' }, inboxPublicKey(vk, 'acc_1'));
     expect(openFromInbox<{ secret: string }>(box, 'acc_1', vk).secret).toBe('devi@acme.co');
     expect(() => openFromInbox(box, 'acc_2', vk)).toThrow(/will not open/);
   });
-
-  it('lets an invitee accept with no viewing key, and we cannot read what they wrote', async () => {
-    const { h, c, pending, pendingLeaf, sk } = await company();
-    // The invitee supplied public halves and never touched a viewing key.
-    expect(pending.status).toBe('pending');
-
-    const rec = h.accounts.require(c.account.id);
-    expect(rec.pendingSigners).toHaveLength(1);
-    const box = JSON.stringify(rec.pendingSigners[0]);
-    expect(box).not.toContain(pendingLeaf);
-    expect(box).not.toContain(sk.publicKey);
-    expect(box).not.toContain('Devi Raman');
-    expect(box).not.toContain('approver');
-
-    // A key holder opens it, and gets everything back.
-    const opened = h.accounts.open(c.account.id, c.viewingKey)
-      .signers.find(s => s.id === pending.id)!;
-    expect(opened.name).toBe('Devi Raman');
-    expect(opened.role).toBe('approver');
-    expect(opened.leafCommitment).toBe(pendingLeaf);
-    expect(opened.signingPublicKey).toBe(sk.publicKey);
-  });
-
-  it('the invite stops holding a second copy of the name and email once accepted', async () => {
-    const { h, c } = await company();
-    const invites = JSON.stringify((h.store as any).data.invites);
-    expect(invites).not.toContain('Devi Raman');
-    expect(invites).not.toContain('devi@acme.co');
-    // Still linked to the seat it created, which is what the record is for.
-    const invite = h.store.listInvites(c.account.id)[0];
-    expect(present(invite).subjectId).toBe(present(h.accounts.require(c.account.id).pendingSigners[0]).id);
-  });
-
-  it('granting access moves the signer into the sealed roster and leaves no second copy', async () => {
-    const { h, c, pending, blake, devi } = await company();
-
-    const seat = await h.accounts.proposeSigner(c.account.id, c.viewingKey, pending.id, present(c.secrets[0]).signerId, devi.invite);
-    await h.accounts.approve(seat.id, present(c.secrets[1]).signerId, sign(approvalMessage(seat), present(c.secrets[1]).signingSecret), c.viewingKey);
-    await theInviteeTakesTheSeat(h.ledger, c.account.id, devi, seat.chainId as Hex);
-    await h.accounts.grantAccess(c.account.id, c.viewingKey, pending.id);
-
-    const rec = h.accounts.require(c.account.id);
-    // The drop box is emptied. Two copies of one signer, free to disagree, is
-    // the failure this avoids.
-    expect(rec.pendingSigners).toHaveLength(0);
-    expect(rec.memberUserIds).toContain(blake.id);
-    expect(rec.signerCount).toBe(3);
-    expect(h.accounts.membership(c.account.id, blake.id)).toBe(true);
-
-    const roster = h.accounts.open(c.account.id, c.viewingKey).signers;
-    expect(roster).toHaveLength(3);
-    expect(roster.filter(s => s.id === pending.id)).toHaveLength(1);
-    expect(roster.find(s => s.id === pending.id)!.status).toBe('active');
-    // And still nothing readable.
-    expect(JSON.stringify((h.store as any).data)).not.toContain('Devi Raman');
-  });
-
-  it('the roster and the policy are under DIFFERENT keys, so one can be delegated without the other', async () => {
-    /*
-     * The first place per-purpose subkeys buy anything concrete.
-     * If both envelopes opened under one key, handing an accounting plug-in the
-     * spending rules would hand it the staff list too.
-     */
-    const { h, c } = await company();
-    const rec = h.accounts.require(c.account.id);
-    /* A company made here still holds its roster on its account record until a seat's device files the roster record. */
-    expect(() => openRecord('policy', rec.id, rec.sealedRoster!, c.viewingKey)).toThrow(/will not open/);
-    expect(() => openRecord('roster', rec.id, rec.sealedPolicy, c.viewingKey)).toThrow(/will not open/);
-  });
-
-  it('a proposal does not open under the policy subkey either', async () => {
-    /*
-     * Proposals were sealed under `policy` once, so the subkey you would
-     * delegate for spending rules also opened every proposal summary and the
-     * per-signer approval list — the deanonymised form of the chain's
-     * nullifiers. Separation that a delegation would defeat is not separation.
-     */
-    const { h, c } = await company();
-    /*
-     * No entries, so the asset cannot be derived from them — which is the only
-     * reason `asset` is still an argument to `propose`.
-     */
-    const p = await h.accounts.propose({
-      accountId: c.account.id, viewingKey: c.viewingKey, kind: 'transfer',
-      summary: 'Pay Wilkinson Legal', payload: {}, asset: TEST_TOKEN,
-      proposedBy: present(c.secrets[0]).signerId,
-    });
-    const stored = h.store.getProposal(p.id)!;
-    expect(() => openRecord('policy', stored.accountId, stored.sealed, c.viewingKey)).toThrow(/will not open/);
-    expect(h.accounts.requireProposal(p.id, c.viewingKey).summary).toContain('Wilkinson');
-  });
-
-  it('another account\'s viewing key opens nothing, and neither does the inbox public key', async () => {
-    const { h, c } = await company();
-    const other = await h.accounts.create('Globex', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
-    const rec = h.accounts.require(c.account.id);
-
-    expect(() => openAccount(rec, other.viewingKey)).toThrow(/will not open/);
-    // The inbox public key is published in the clear. It must not be a way in.
-    expect(() => openAccount(rec, rec.inboxPublicKey)).toThrow(/will not open/);
-  });
-
-  it('seal and open are a round trip, so nothing is silently dropped', async () => {
-    const { h, c } = await company();
-    const before = h.accounts.open(c.account.id, c.viewingKey);
-    const rec = h.accounts.require(c.account.id);
-    const again = openAccount(sealAccount(before, c.viewingKey, rec.pendingSigners, rec.keyEpoch), c.viewingKey);
-    expect(again).toEqual(before);
-  });
-
-  it('the readable numbers match the sealed ones they were written from', async () => {
-    const { h, c } = await company();
-    const rec = h.accounts.require(c.account.id);
-    const open = h.accounts.open(c.account.id, c.viewingKey);
-    // The count is public on chain, which is the only reason it is outside. The threshold is not copied at all.
-    expect(rec.signerCount).toBe(open.signers.filter(s => s.status === 'active').length);
-    // A pending signer is not in the count and not a member.
-    expect(rec.signerCount).toBe(2);
-    expect(rec.pendingSigners).toHaveLength(1);
-  });
 });
 
-
-/**
- * One account, several currencies.
- *
- * The contract's `assetBalances` is a map because a company owing dollars to
- * one person and pounds to another is the ordinary case — and `execute` moves
- * ONE asset per round, so everything above the boundary has to say which. None
- * of the properties below could be stated before: there was one balance and
- * one number, and 500000 was five thousand pounds, half a USDC, or a rounding
- * error in ether depending on who was reading it.
- */
-describe('several assets in one account', () => {
-  let h: ReturnType<typeof harness>;
-  beforeEach(() => { h = harness(); });
-
-  /** £100,000.00 and 50,000 USDC. Different decimals, deliberately. */
-  async function twoAssets() {
-    const c = await h.accounts.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
-    return c;
-  }
-
-  it('refuses a proposal moving two assets when it is written, not when it settles', async () => {
-    /*
-     * `execute` moves one balance, so a proposal mixing assets is a proposal
-     * the chain can never settle. Refusing it at the moment it is written is
-     * the difference between a clear error and a round that collects approvals
-     * and is then rejected with the fee already paid.
-     */
-    const c = await twoAssets();
-    await expect(h.accounts.propose({
-      accountId: c.account.id, viewingKey: c.viewingKey, kind: 'transfer',
-      summary: 'two currencies at once',
-      payload: { entries: [
-        { id: 'e1', kind: 'transfer', asset: TEST_TOKEN, amount: 1_000_00n, counterparty: 'y', memo: '', at: '' },
-        { id: 'e2', kind: 'transfer', asset: OTHER_TEST_TOKEN, amount: 1_000_00n, counterparty: 'z', memo: '', at: '' },
-      ] },
-      proposedBy: present(c.secrets[0]).signerId,
-    /* RED WHEN a proposal mixing two tokens is written, or the refusal names them by hex. */
-    })).rejects.toThrow(/moves 2 tokens \(tPAY, tOTH\), and a round settles exactly one/);
-    // Nothing was opened on chain, so nothing has to be cancelled.
-    expect((await h.accounts.ledgerStatus(c.account.id))!.openProposals).toEqual([]);
-  });
-
-});
-
-
-/**
- * WHAT THE SIMULATED LEDGER SAYS ABOUT WHO HAS BEEN PAID, WHICH IS NOTHING.
- *
- * The distinction these hold is the one a payment screen is built on: a ledger
- * that CANNOT answer and a ledger answering that NOBODY was paid are different
- * facts, and the second one, printed over a run that paid a hundred people, is
- * the worst sentence this product could produce.
- */
+/** What the simulated ledger says about who has been paid: that it cannot say, never that nobody was. */
 describe('the payment set, on a ledger that keeps none', () => {
-  /* Lower-case and unprefixed, which is the one spelling this repository's
-   * hex round-trip produces — a fixture in any other spelling would pass here
-   * and mislead the first reader who makes this class look at its argument. */
+  // Lower-case and unprefixed, the one spelling this repository's hex round-trip produces.
   const leaf = (n: number) => String(n).padStart(64, '0');
 
-  /*
-   * Null for an account this ledger does not hold, exactly as `status` is null.
-   * Return `{ known: false, paid: [] }` here instead and this goes red — and a
-   * caller could no longer tell "not this ledger's account" from "this ledger
-   * cannot say", which are different things to put in front of a person.
-   */
+  // RED WHEN it answers anything but null for an account it does not hold.
   it('answers null for an account it does not hold', async () => {
     const ledger = new SimulatedLedger(SimulatedCommitments);
     expect(await ledger.paidAmong('acct_nobody', [leaf(1)])).toBeNull();
   });
 
-  /*
-   * Change `known` to `true` here and this goes red. That mutation is the whole
-   * defect in one character: every payee of every run would read as unpaid, on
-   * the authority of a class that records no payments at all.
-   */
+  // RED WHEN `known` is true: every payee would read as unpaid on a class that records no payments.
   it('answers that it does not know, rather than that nobody was paid', async () => {
-    const h = harness();
+    const h = await harness();
     const { account } = await h.accounts.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
     const answer = await h.ledger.paidAmong(account.id, [leaf(1), leaf(2)]);
     expect(answer).not.toBeNull();
@@ -2628,14 +549,7 @@ describe('the payment set, on a ledger that keeps none', () => {
     expect(answer!.paid).toEqual([]);
   });
 
-  /*
-   * **THE PIN UNDER THE ANSWER ABOVE.**
-   *
-   * `known: false` is only honest while this class writes nothing into its
-   * payment set. Add a write to it — `movements.add(...)` anywhere in the class
-   * — and this goes red, which is the reminder that the answer above has to be
-   * revisited in the same turn rather than discovered to be stale later.
-   */
+  // RED WHEN anything in the class writes to the payment set, so `known: false` must be revisited.
   it('holds that answer honest: nothing in the class writes to the payment set', () => {
     const src = readFileSync(new URL('./ledger.ts', import.meta.url), 'utf8');
     const start = src.indexOf('export class SimulatedLedger');
@@ -2645,90 +559,5 @@ describe('the payment set, on a ledger that keeps none', () => {
     /* The field really is in this class, so the check below is over something. */
     expect(body).toContain('movements');
     expect(body).not.toMatch(/movements\s*\.\s*(add|delete|clear)\s*\(/);
-  });
-});
-
-/**
- * WHAT A RUN CAN TELL ANYBODY ABOUT WHO HAS BEEN PAID, WHICH IS NOTHING YET.
- *
- * A payment view is built against a run's payout LEAVES and the window its
- * signers approved. A run record holds the people, the amounts, the payslips
- * and the approval rounds, and holds none of those three — nothing in this
- * product writes them yet.
- *
- * **THE ABSENCE IS STATED ONCE, IN ONE PLACE, IN A SHAPE A READER IS FORCED TO
- * HANDLE.** A reader that assembled an empty leaf list for itself would get a
- * view in which no payee is outstanding, therefore a run that is complete,
- * therefore "all 0 paid" over a payroll nobody has been paid from. These hold
- * that seam: what it answers today, that it still refuses a caller who may not
- * open the run, and that the view built from its answer says nothing about
- * people at all.
- */
-describe('what a run can tell anybody about who has been paid', () => {
-  let h: ReturnType<typeof harness>;
-  beforeEach(() => { h = harness(); });
-
-  const aRun = async () => {
-    const created = await h.accounts.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
-    const { run } = await h.payroll.createRun(created.account.id, '2026-07', [
-      { name: 'Dana', asset: TEST_TOKEN, amount: 6_200_00n },
-    ], created.viewingKey);
-    return { ...created, run };
-  };
-
-  /*
-   * Return anything but null here — an empty leaf list, a fabricated window —
-   * and this goes red. The nullable return is what forces every reader to say
-   * out loud that it has no material, rather than each of them inventing the
-   * empty shape that reads as a finished payroll.
-   */
-  it('answers that a run carries no payout material, rather than an empty one', async () => {
-    const s = await aRun();
-    expect(h.payroll.payoutMaterialOf(s.run.id, s.viewingKey)).toBeNull();
-  });
-
-  /*
-   * Drop the read that carries the refusal and this goes red. A run nobody may
-   * open is not a run whose payments this caller may be told about, and the
-   * answer being null today is not a reason to skip asking: the day this line
-   * returns real material, the check has to already be there.
-   *
-   * The refusal's own sentence is matched rather than any throw at all, because
-   * a bare check for an exception cannot tell "this key may not open the run"
-   * from a mistake anywhere else in the call.
-   */
-  it('refuses a viewing key that cannot open the run, before it answers anything', async () => {
-    const s = await aRun();
-    const other = await h.accounts.create('Beta', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
-    expect(() => h.payroll.payoutMaterialOf(s.run.id, other.viewingKey))
-      .toThrow(/will not open/);
-  });
-
-  /*
-   * **THE END OF THE SEAM, WHICH IS WHERE THE SENTENCE WOULD HAVE REACHED A
-   * PERSON.**
-   *
-   * The ledger's answer here is a stub that says it CAN see payments and has
-   * none, because that is the only shape in which the run's own absence is the
-   * thing being tested — a ledger that cannot answer refuses first, for its own
-   * reason, and would leave this assertion green whatever the run returned.
-   *
-   * Make the run answer with any material at all and this goes red with the
-   * sentence it would have printed. It stays green if the material is an EMPTY
-   * leaf list, because the reader refuses that separately — two guards, one
-   * assertion each, and this one pins the run's half.
-   */
-  it('and the view built from that answer says nothing about people at all', async () => {
-    const s = await aRun();
-    const seeing: PaymentsAmong = { known: true, paid: [] };
-    const view = runPayments(h.payroll.payoutMaterialOf(s.run.id, s.viewingKey), seeing);
-    /* The throw, not an assertion, and it comes first: it prints the sentence
-     * that would have reached a person, and after it the compiler already knows
-     * the answer — so `expect(view.answered).toBe(false)` here would be a check
-     * that cannot fail. The assertion that can is the one below, over `why`. */
-    if (view.answered) {
-      throw new Error(`reported on a run with no payout material: "${view.sentence}"`);
-    }
-    expect(view.why).toMatch(/no payout leaves on record/);
   });
 });

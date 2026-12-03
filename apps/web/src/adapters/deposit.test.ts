@@ -1,6 +1,13 @@
 // @vitest-environment jsdom
-import { aViewOf } from './page-view.test-support.js';
+import type * as CheckWhatThisBrowserSent from 'vaults-web-shared/check-what-this-browser-sent.js';
+import type * as InFlightInThisBrowser from 'vaults-web-shared/in-flight-in-this-browser.js';
+import type * as Keyring from 'vaults-web-shared/keyring.js';
+import type * as ServiceTransport from 'vaults-web-shared/service-transport.js';
+import type * as VaultPrivateDeposit from 'vaults-web-shared/vault-private-deposit.js';
+import type * as VaultPublicDeposit from 'vaults-web-shared/vault-public-deposit.js';
+import type * as WalletAsks from 'vaults-web-shared/wallet-asks.js';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
 import type { Asset, AssetRegistry } from '../../../../src/core/assets.js';
 import type {
   AmountRefusal,
@@ -13,14 +20,10 @@ import type {
   LastDepositChecked,
   PutMoneyIn
 } from './deposit.js';
+import { aViewOf } from './page-view.test-support.js';
 
-/*
- * PUTTING MONEY INTO A VAULT FROM A SCREEN, THROUGH THE ADAPTER. The person's
- * wallet, the service, the seat this device holds and the vault's two deposit
- * steps are stood in for; the amount, what each deposit is given, the one
- * holders ask its own reads of the vault share, the deposit kept in this tab
- * and what its end says are the adapter's own, as they run.
- */
+/* Putting money into a vault from a screen, through the adapter: the wallet, the service, this device's seat and the two
+ * deposit steps are stood in for; the amount, each deposit's input, the holders ask and the tab's deposit are the adapter's. */
 const VAULT = 'ab'.repeat(32);
 const OTHER_VAULT = 'cd'.repeat(32);
 const LABEL = `co_${'c1'.repeat(32)}`;
@@ -60,12 +63,7 @@ const st = vi.hoisted(() => ({
   holdersAsked: 0,
   holdersFail: 0,
   paid: [] as unknown[],
-  runs: [] as Array<{
-    kind: 'private' | 'public';
-    doors: Doors;
-    vault: string;
-    money: { token: string; value: bigint };
-  }>,
+  runs: [] as { kind: 'private' | 'public'; doors: Doors; vault: string; money: { token: string; value: bigint } }[],
   privateRun: null as
     null | ((doors: Doors, vault: string, money: { token: string; value: bigint }) => Promise<unknown>),
   publicRun: null as
@@ -73,13 +71,13 @@ const st = vi.hoisted(() => ({
   check: null as null | ((doors: Doors, vault: string) => Promise<unknown>),
   seat: null as null | ((personId: string, companyId: string, release?: () => Promise<unknown>) => Promise<unknown>),
   /* Every private deposit asked of the wallet, as the page names it, and how the wallet's action ends. */
-  acts: [] as Array<Record<string, unknown>>,
+  acts: [] as Record<string, unknown>[],
   act: null as
     null | ((ask: Record<string, unknown>, onStep: (at: { step: number; steps: number }) => void) => Promise<unknown>),
   checkedHow: [] as unknown[]
 }));
 vi.mock('vaults-web-shared/keyring.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/keyring.js')>()),
+  ...(await real<typeof Keyring>()),
   companyKeyReleasedFor: () => st.companyKey,
   companyKeysForVaults: async () => {
     st.released += 1;
@@ -93,11 +91,11 @@ vi.mock('vaults-web-shared/keyring.js', async (real) => ({
     opts: { onStep?: (at: { step: number; steps: number }) => void } = {}
   ) => {
     st.acts.push(ask);
-    return st.act!(ask, opts.onStep ?? (() => {}));
+    return st.act!(ask, opts.onStep ?? (() => undefined));
   }
 }));
 vi.mock('vaults-web-shared/wallet-asks.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/wallet-asks.js')>()),
+  ...(await real<typeof WalletAsks>()),
   holdersFromTheWallet: async () => {
     st.holdersAsked += 1;
     if (st.holdersFail > 0) {
@@ -113,7 +111,7 @@ vi.mock('vaults-web-shared/wallet-asks.js', async (real) => ({
 }));
 vi.mock('vaults-web-shared/service-transport.js', async (real) =>
   (await import('./service-in-memory.test-support.js')).withTheView({
-    ...(await real<typeof import('vaults-web-shared/service-transport.js')>()),
+    ...(await real<typeof ServiceTransport>()),
     api: async (path: string) => {
       if (path === '/api/accounts/c1') return { id: 'c1', companyLabel: LABEL, contractAddress: ACCOUNT };
       throw new Error(`no answer for ${path}`);
@@ -123,7 +121,7 @@ vi.mock('vaults-web-shared/service-transport.js', async (real) =>
 vi.mock('./keyring-person.js', () => ({ keyringFor: async () => st.signedIn }));
 vi.mock('./vault-builder.js', () => ({ theVaultBuilder: async () => ({ isTheBuilder: true }) }));
 vi.mock('vaults-web-shared/in-flight-in-this-browser.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/in-flight-in-this-browser.js')>()),
+  ...(await real<typeof InFlightInThisBrowser>()),
   browserInFlightRecords: () => ({ isThisBrowser: true }),
   browserDepositsInFlight: (opener: unknown) => ({ isDepositsInFlight: true, opener })
 }));
@@ -134,21 +132,21 @@ vi.mock('./vault-private-money.js', () => ({
   seatAndRecordsHere: (...a: [string, string, (() => Promise<unknown>)?]) => st.seat!(...a)
 }));
 vi.mock('vaults-web-shared/vault-private-deposit.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/vault-private-deposit.js')>()),
+  ...(await real<typeof VaultPrivateDeposit>()),
   depositIntoCompanyVault: (doors: Doors, vault: string, money: { token: string; value: bigint }) => {
     st.runs.push({ kind: 'private', doors, vault, money });
     return st.privateRun!(doors, vault, money);
   }
 }));
 vi.mock('vaults-web-shared/vault-public-deposit.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/vault-public-deposit.js')>()),
+  ...(await real<typeof VaultPublicDeposit>()),
   depositPubliclyIntoCompanyVault: (doors: Doors, vault: string, money: { token: string; value: bigint }) => {
     st.runs.push({ kind: 'public', doors, vault, money });
     return st.publicRun!(doors, vault, money);
   }
 }));
 vi.mock('vaults-web-shared/check-what-this-browser-sent.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/check-what-this-browser-sent.js')>()),
+  ...(await real<typeof CheckWhatThisBrowserSent>()),
   checkWhatThisBrowserDeposited: (doors: Doors, vault: string, how?: unknown) => {
     st.checkedHow.push(how);
     return st.check!(doors, vault);
@@ -305,7 +303,7 @@ describe('the amount a person types', () => {
       const answer: AmountToPutIn = m.amountToPutIn(typed, pick, held, REG);
       return answer.of === m.PUT_IN.refused ? answer.why : answer.units;
     };
-    const rows: Array<[string, AmountRefusal | bigint, string, (bigint | null)?, DepositPick?]> = [
+    const rows: [string, AmountRefusal | bigint, string, (bigint | null)?, DepositPick?][] = [
       ['', 'empty', 'nothing typed is taken as an amount'],
       ['   ', 'empty', 'spaces alone are taken as an amount'],
       ['abc', 'not-a-number', 'words are taken as an amount'],
@@ -342,7 +340,8 @@ describe('the amount a person types', () => {
         'token-not-known',
         'a way of putting money in that is neither private nor public is taken',
         HELD,
-        { code: TDUST, kind: 'sideways' as never }
+        // @ts-expect-error: a way of putting money in that is neither kind, as a tampered screen could ask
+        { code: TDUST, kind: 'sideways' }
       ],
       ['1.5', 1_500_000n, "a plain amount is not turned into the token's smallest units exactly"],
       ['1.500000000', 1_500_000n, "trailing zeros past the token's decimals refuse a plain amount"],
@@ -467,7 +466,7 @@ describe('the way money goes in is the row the person picked', () => {
 describe('a deposit runs in this tab, whatever the screen does', () => {
   it('keeps running when the panel closes, and keeps its result until it is put away', async () => {
     const { m } = await load();
-    let finish: () => void = () => {};
+    let finish: () => void = () => undefined;
     st.act = async (_i, onStep) => {
       onStep({ step: 1, steps: 2 });
       onStep({ step: 2, steps: 2 });
@@ -476,7 +475,7 @@ describe('a deposit runs in this tab, whatever the screen does', () => {
       });
       return { of: 'done', steps: 2, relayed: 1, outcome: { vault: VAULT, state: 'recorded', created: HASH } };
     };
-    const seen: Array<string | undefined> = [];
+    const seen: (string | undefined)[] = [];
     const stop = m.watchDeposit(VAULT, () => {
       seen.push(m.depositNow(VAULT)?.of);
     });
@@ -507,7 +506,7 @@ describe('a deposit runs in this tab, whatever the screen does', () => {
 
   it('sends nothing for a second press while a deposit into the vault runs', async () => {
     const { m } = await load();
-    let finish: () => void = () => {};
+    let finish: () => void = () => undefined;
     st.act = async () => {
       await new Promise<void>((r) => {
         finish = r;
@@ -580,7 +579,7 @@ describe('the steps a deposit shows', () => {
         ]
       ]
     ] as const) {
-      const steps: Array<[number, DepositStep]> = [];
+      const steps: [number, DepositStep][] = [];
       const stop = m.watchDeposit(VAULT, () => {
         const now = m.depositNow(VAULT);
         if (now?.of === 'running' && steps.at(-1)?.[1] !== now.step) steps.push([now.n, now.step]);
@@ -627,9 +626,14 @@ describe('how a deposit ended, and whether anything may have been sent', () => {
     const K = 'act.private-deposit.why.';
     /* A held refusal arrives after the wallet told state not-yet-seen, with the 422 deposit POST counted as handed over. */
     const held = { vault: VAULT, state: 'not-yet-seen' };
-    const cases: Array<
-      [Record<string, unknown>, number, Record<string, string> | undefined, string | undefined, boolean, string]
-    > = [
+    const cases: [
+      Record<string, unknown>,
+      number,
+      Record<string, string> | undefined,
+      string | undefined,
+      boolean,
+      string
+    ][] = [
       [
         { refused: `${K}not-made`, code: 'not-made' },
         0,
@@ -700,7 +704,7 @@ describe('how a deposit ended, and whether anything may have been sent', () => {
 
   it('says a stop with no outcome may have sent the deposit when anything was handed over, and not when nothing was', async () => {
     const { m } = await load();
-    const cases: Array<[number, number, boolean]> = [
+    const cases: [number, number, boolean][] = [
       [1, 0, true],
       [0, 1, true],
       [2, 1, true],
@@ -727,11 +731,11 @@ describe('how a deposit ended, and whether anything may have been sent', () => {
       throw e;
     };
     const SENDING = ['checking the vault', 'building the deposit', 'asking your wallet', 'sending the deposit'];
-    const privateCases: Array<[string, NonNullable<typeof st.act>, boolean, string, string]> = [
+    const privateCases: [string, NonNullable<typeof st.act>, boolean, string, string][] = [
       [
         'declined in the window',
         async () => {
-          throw new WalletClosed({ of: 'declined' } as never, 'declined');
+          throw new WalletClosed({ of: 'declined' }, 'declined');
         },
         false,
         'declined',
@@ -808,7 +812,7 @@ describe('how a deposit ended, and whether anything may have been sent', () => {
       });
       m.putAwayEndedDeposit(VAULT);
     }
-    const publicCases: Array<[string, (doors: Doors) => Promise<unknown>, boolean, string]> = [
+    const publicCases: [string, (doors: Doors) => Promise<unknown>, boolean, string][] = [
       [
         'public not yet seen, its stage unsaid',
         at([], new op.PublicDepositNotYetSeen(VAULT, 1)),

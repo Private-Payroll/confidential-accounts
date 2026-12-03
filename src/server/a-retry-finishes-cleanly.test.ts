@@ -1,46 +1,45 @@
 /**
- * **A RETRY IS REFUSED OVER ANYONE THE RUN MARKED NOT TO BE PAID, AND ITS
- * PEOPLE ARE RELEASED WHEN THE PAYMENT RUN THAT COVERED THEM CAN NO LONGER PAY.**
- *
- * What runs is the payroll service itself, with the simulated ledger under it.
- * **Two pieces are doubles, and they are named here**: the ledger's answer to
- * *who has been paid*, because the simulated ledger records no payments, and
- * this machine's clock, so a window can close without the test waiting for it.
- *
- * Each company has three people on one private leg, raised and held by the
- * chain, with a window that has closed by the time any retry is asked for.
+ * A retry is refused over anyone the run marked not to be paid, and its people are released once the run that covered them
+ * can no longer pay. Runs the device's own raise checks by name; the company's records and the clock are named doubles.
  */
-import { describe, it, expect, afterAll, vi } from 'vitest';
-vi.mock('midnight-identity/network', async (original) => (await import('../testing/a-test-network.js')).aBuildForTheTestNetwork(original));
+import { afterAll, describe, expect, it, vi } from 'vitest';
+vi.mock('midnight-identity/network', async (original) =>
+  (await import('../testing/a-test-network.js')).aBuildForTheTestNetwork(original)
+);
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import type { FactsHere } from 'vaults-web-shared/raise-checks-here.js';
+
+import type { Hex } from '../core/crypto.js';
+import type { PayrollRun } from '../core/types.js';
 
 const { SimulatedLedger } = await import('../core/ledger.js');
 const { MidnightCommitments } = await import('../midnight/commitments.js');
-const { FileStore } = await import('../core/store-file.js');
-const { AccountService } = await import('../core/account.js');
-const { PayrollService, runLegOf } = await import('../core/payroll.js');
+const { aDatabaseForTheWholeFile } = await import('../testing/fresh-store.js');
+const { AccountService, openAccount } = await import('../core/account.js');
 const { SEED_ASSETS, assets: productAssets } = await import('../core/assets.js');
-const { runMaterialFor, retryMaterialFor } = await import('../midnight/run-material.js');
-const { vaultDetails } = await import('../testing/vault-details.js');
-const { aVaultHolding } = await import('../testing/assets.js');
-const { toHex } = await import('../core/crypto.js');
-type Hex = import('../core/crypto.js').Hex;
-type PayrollRun = import('../core/types.js').PayrollRun;
+const { aRunDrawnHere, payeeHere, payingStateOf } = await import('../testing/payslips-of-a-run-drawn-here.js');
+const { aLegWrittenDownHere, aRetryWrittenDownHere } = await import('../testing/a-leg-written-down-here.js');
+const { aCompanysRecordsReadHere } = await import('../testing/a-companys-records-read-here.js');
+const { payeeFor } = await import('../testing/payees.js');
+const { openSealedRun, runLegOf, sealedRunOf } = await import('../core/run-legs.js');
+const { theNetwork } = await import('../midnight/network.js');
+const { PostgresStore, versionOf } = await import('../db/postgres-store.js');
+const { toHex, newWrappingKeypair } = await import('../core/crypto.js');
+const { RAISE_CHECKS } = await import('vaults-web-shared/raise-checks-here.js');
+const { proposalsListedHere } = await import('vaults-web-shared/run-rebuilt-here.js');
+const { payrollRoundsHere } = await import('vaults-web-shared/payroll-rounds-here.js');
 
+const NETWORK = theNetwork();
 const VAULT = toHex(new Uint8Array(32).fill(0xc5));
 const PRIVATE = SEED_ASSETS.find((a) => a.ledger.shielded !== null)!;
-const HELD = 1n << 100n;
-const DATA = join(mkdtempSync(join(tmpdir(), 'mn-retry-cleanly-')), 'db.json');
+const LEG_OF = runLegOf(PRIVATE.code, 'shielded');
 
 const ledger = new SimulatedLedger(MidnightCommitments);
-/* The simulated ledger records no payments, so this file says nobody has been paid. */
-Object.assign(ledger, { paidAmong: async () => ({ known: true, paid: [] }) });
 
 vi.useFakeTimers({ toFake: ['Date'] });
-afterAll(() => { vi.useRealTimers(); });
+afterAll(() => {
+  vi.useRealTimers();
+});
 const now = Math.floor(Date.now() / 1000);
 const at = (s: number) => vi.setSystemTime((now + s) * 1000);
 const LEG = { opensAt: now - 60, closesAt: now + 30 };
@@ -49,61 +48,224 @@ const EARLY = { opensAt: now + 30, closesAt: now + 600 };
 const LATER = { opensAt: now + 30, closesAt: now + 3_600 };
 const UNOPENED = { opensAt: now + 5_000, closesAt: now + 9_000 };
 
-const store = new FileStore(DATA);
-const accounts = new AccountService(store, ledger, MidnightCommitments, productAssets, aVaultHolding(HELD));
-const payroll = new PayrollService(store, accounts, productAssets);
+const store = await PostgresStore.open((await aDatabaseForTheWholeFile()).sql);
+/* The service makes each company; its people, run, leg and retries are made as a signer's device makes them. */
+const accounts = new AccountService(store, ledger, MidnightCommitments);
 
 const aCompany = async (name: string) => {
   const created = await accounts.create(name, [{ name: 'Ada', role: 'admin' }], 1, undefined, drawCompanyLabel());
   const { viewingKey } = created;
   const account = created.account.id;
-  for (let i = 0; i < 3; i++) {
-    payroll.hireDirect(account, {
-      name: `${name} payee ${i}`, email: `p${i}@${name.toLowerCase()}.example`, title: 'Eng', asset: PRIVATE.code,
+  const rec = (await store.getAccount(account))!;
+  const sealedState = (await ledger.fetch(account, 0))!.sealedState;
+  const here = {
+    accountId: account,
+    viewingKey: viewingKey as Hex,
+    label: rec.companyLabel!,
+    registry: productAssets,
+    ...payingStateOf(sealedState, viewingKey as Hex)
+  };
+  const people = [0, 1, 2].map((i) =>
+    payeeHere(here, {
+      name: `${name} payee ${i}`,
+      email: `p${i}@${name.toLowerCase()}.example`,
+      asset: PRIVATE.code,
       baseAmount: BigInt(100 + i) * 1_000_000n,
-    }, viewingKey);
-  }
-  const { run } = await payroll.createRunFromRoster(account, '2026-08', viewingKey);
-  const inputs = await payroll.runMaterialInputs(run.id, viewingKey);
+      address: payeeFor((i + 1).toString(16).padStart(2, '0').repeat(32), NETWORK),
+      payslipKey: newWrappingKeypair().publicKey,
+      keyFrom: null
+    })
+  );
+  const companyAddress = rec.contractAddress ?? null;
+  const runId = await aRunDrawnHere(store, here, '2026-08', people, companyAddress);
   const seat = created.secrets[0]!;
+  const by = { seat: seat.signerId, signingSecret: seat.signingSecret as Hex, vault: VAULT, account: companyAddress };
+  const leaf = openAccount(rec, viewingKey, await store.newestRoster(account)).signers.find(
+    (s) => s.id === seat.signerId
+  )!.leafCommitment;
+  if (typeof leaf !== 'string') throw new Error("the founding signer's seat has no leaf");
   at(0);
-  const leg = await payroll.proposeRun(run.id, viewingKey, seat.signerId, await runMaterialFor({
-    accountId: inputs.accountId, runId: inputs.runId, seeds: inputs.seeds, facts: inputs.facts, pay: inputs.pay, asset: inputs.asset,
-    opensAt: BigInt(LEG.opensAt), closesAt: BigInt(LEG.closesAt), vault: VAULT, detailsOf: vaultDetails,
-  }));
-  if (!leg.raisedAt) throw new Error(`the ${name} leg did not reach the chain`);
+  const leg = await aLegWrittenDownHere(store, here, runId, people, {
+    ...by,
+    opensAt: BigInt(LEG.opensAt),
+    closesAt: BigInt(LEG.closesAt)
+  });
+  const raised = openSealedRun((await store.getRun(runId))!, viewingKey as Hex).payout![LEG_OF]!;
+  await ledger.proposeRun(
+    account,
+    {
+      root: raised.root,
+      payees: raised.payees,
+      opensAt: raised.opensAt,
+      closesAt: raised.closesAt,
+      vault: VAULT
+    },
+    { asset: PRIVATE.code, amount: leg.amount, batchDigest: leg.batchDigest, salt: leg.salt },
+    { signerId: seat.signerId, leaf }
+  );
   at(60);
-  return { account, viewingKey, runId: run.id, seat };
+  /* The chain's rounds this company's proposals were withdrawn from by a `cancel` call; any other that closed was carried out. */
+  const cancelled = new Set<string>();
+  const records = await aCompanysRecordsReadHere({
+    company: account,
+    person: 'usr_ada',
+    sealedState,
+    registry: productAssets,
+    kept: () => store,
+    openOnChain: async () => (await ledger.status(account))?.openProposals ?? [],
+    closedBy: (chainId) => (cancelled.has(chainId.toLowerCase()) ? ['cancel'] : ['a call this test does not name'])
+  });
+  return { account, viewingKey: viewingKey as Hex, runId, seat, here, by, leaf, records, cancelled };
 };
 type Company = Awaited<ReturnType<typeof aCompany>>;
 
-const aRetry = async (c: Company, indices: number[], w: { opensAt: number; closesAt: number } = LATER) =>
-  payroll.proposeRetry(c.runId, c.viewingKey, c.seat.signerId, await retryMaterialFor({
-    rebuild: (await payroll.payoutRebuildOf(c.runId, c.viewingKey))!, indices,
-    opensAt: BigInt(w.opensAt), closesAt: BigInt(w.closesAt), vault: VAULT, detailsOf: vaultDetails,
-  }));
-const retriesOf = (c: Company) => payroll.requireRun(c.runId, c.viewingKey).payout![runLegOf(PRIVATE.code, 'shielded')]!.retries ?? [];
-const retryRoundsOf = (c: Company) =>
-  accounts.payrollRoundsOf(c.account, c.viewingKey).filter((r) => r.retry !== undefined);
+const runOf = async (c: Company): Promise<PayrollRun> => openSealedRun((await store.getRun(c.runId))!, c.viewingKey);
 
-/**
- * **THE RUN'S RECORD OF WHO IT LEFT OUT, NAMING SOMEBODY ON THE LEG.** The
- * product writes that record only over people it could not put on the leg, so
- * this state is reached here by writing the run directly: the refusal is for
- * the day the two meet, and a direct request that names such a person.
- */
-const markNotToBePaid = (c: Company, legIndex: number, over: Partial<{ proposalId: string; unskip: boolean }> = {}) => {
-  const run = payroll.requireRun(c.runId, c.viewingKey) as PayrollRun;
+/** What the retry checks read, as the device reads it: proposals and their chain standing, the rounds, the time; anything else throws. */
+const retryFactsOf = async (c: Company): Promise<FactsHere> => {
+  const records = c.records;
+  const proposals = await proposalsListedHere({ ...records, proposals: records.proposals! });
+  const nowInSeconds = BigInt(Math.floor(Date.now() / 1000));
+  const notRead = (what: string): never => {
+    throw new Error(`the retry checks do not read ${what}`);
+  };
+  return {
+    rounds: payrollRoundsHere(proposals, c.account, c.viewingKey, { identity: records.roundIdentity, nowInSeconds }),
+    standingOf: (id) => proposals.find((p) => p.id === id && p.accountId === c.account),
+    nowInSeconds,
+    registry: productAssets,
+    get people() {
+      return notRead('the people');
+    },
+    get directory() {
+      return notRead('the directory');
+    },
+    get policy() {
+      return notRead('the policy');
+    },
+    get others() {
+      return notRead('other runs');
+    },
+    get live() {
+      return notRead('live runs');
+    },
+    get circuits() {
+      return notRead('the payments');
+    },
+    get spendingPolicy() {
+      return notRead('the spending policy');
+    }
+  };
+};
+
+/** The checks a retry of a written-down leg is refused by, in the order every raise and approval runs them. */
+const RETRY_CHECKS = ['leg-no-longer-pays', 'not-on-another-retry', 'decided-not-to-pay'];
+const checksOf = () => RAISE_CHECKS.filter((c) => RETRY_CHECKS.includes(c.name));
+
+/** A retry of the people at `indices` for window `w`, checked as the device checks it and, if none refuses, written down as it writes it. */
+const aRetry = async (c: Company, indices: number[], w: { opensAt: number; closesAt: number } = LATER) => {
+  const run = await runOf(c);
+  const leg = run.payout![LEG_OF]!;
+  const round = {
+    run,
+    leg: LEG_OF,
+    filedBy: c.seat.signerId,
+    vault: VAULT,
+    made: {
+      kind: 'payroll' as const,
+      seeds: c.here.seeds,
+      payKey: c.here.payKey,
+      identity: { accountId: c.account, runId: leg.runId, epoch: leg.epoch },
+      facts: leg.facts,
+      records: leg.records ?? [],
+      asset: PRIVATE.code,
+      opensAt: String(w.opensAt),
+      closesAt: String(w.closesAt),
+      required: '0',
+      retry: indices
+    }
+  };
+  const facts = await retryFactsOf(c);
+  for (const check of checksOf()) check.check(round, facts);
+  return aRetryWrittenDownHere(store, c.here, c.runId, indices, {
+    ...c.by,
+    opensAt: BigInt(w.opensAt),
+    closesAt: BigInt(w.closesAt)
+  });
+};
+const retriesOf = async (c: Company) => (await runOf(c)).payout![LEG_OF]!.retries ?? [];
+const retryRoundsOf = async (c: Company) => (await retryFactsOf(c)).rounds.filter((r) => r.retry !== undefined);
+const putRun = async (c: Company, run: PayrollRun) => {
+  const kept = (await store.getRun(c.runId))!;
+  await store.putRun({ ...kept, ...sealedRunOf(run, c.viewingKey, kept.keyEpoch) }, versionOf(kept));
+};
+
+/** The run's record of who it left out, naming somebody on the leg: reached by writing the run directly, as no product path makes it. */
+const markNotToBePaid = async (
+  c: Company,
+  legIndex: number,
+  over: Partial<{ proposalId: string; unskip: boolean }> = {}
+) => {
+  const run = await runOf(c);
   const person = run.employees.filter((e) => e.asset === PRIVATE.code)[legIndex]!;
   const decided = { index: 0, skip: true, by: c.seat.signerId, at: new Date().toISOString(), reason: 'left in August' };
   run.skips = {
     people: [{ employeeId: person.id, name: person.name, waiting: 'them' }],
     decisions: {
-      proposalId: (over.proposalId ?? run.id) as Hex, payees: 1,
-      decisions: over.unskip ? [decided, { index: 0, skip: false, by: c.seat.signerId, at: new Date().toISOString() }] : [decided],
-    },
+      proposalId: (over.proposalId ?? run.id) as Hex,
+      payees: 1,
+      decisions: over.unskip
+        ? [decided, { index: 0, skip: false, by: c.seat.signerId, at: new Date().toISOString() }]
+        : [decided]
+    }
   };
-  (payroll as unknown as { putRun(r: PayrollRun, k: Hex): void }).putRun(run, c.viewingKey);
+  await putRun(c, run);
+};
+
+/** A retry written down whose raise did not answer: its round kept and the leg's entry naming none, reached by writing both directly. */
+const anUntoldRetry = async (c: Company, indices: number[], w: { opensAt: number; closesAt: number }) => {
+  const written = await aRetryWrittenDownHere(store, c.here, c.runId, indices, {
+    ...c.by,
+    opensAt: BigInt(w.opensAt),
+    closesAt: BigInt(w.closesAt)
+  });
+  const run = await runOf(c);
+  const leg = run.payout![LEG_OF]!;
+  await putRun(c, {
+    ...run,
+    payout: {
+      ...run.payout,
+      [LEG_OF]: {
+        ...leg,
+        retries: (leg.retries ?? []).map(({ proposalId, ...r }) =>
+          proposalId === written.proposalId ? r : { ...r, proposalId }
+        )
+      }
+    }
+  });
+};
+
+type Written = Awaited<ReturnType<typeof aRetry>>;
+/** The retry `w` sent: its round taken by the chain, as the send relay hands it over. */
+const sent = async (c: Company, w: Written) => {
+  const entry = (await retriesOf(c)).find((r) => r.proposalId === w.proposalId)!;
+  await ledger.proposeRun(
+    c.account,
+    {
+      root: entry.root,
+      payees: entry.payees,
+      opensAt: entry.opensAt,
+      closesAt: entry.closesAt,
+      vault: VAULT
+    },
+    { asset: PRIVATE.code, amount: w.amount, batchDigest: w.batchDigest, salt: w.salt },
+    { signerId: c.seat.signerId, leaf: c.leaf }
+  );
+};
+/** The sent retry `w` withdrawn on the chain by a `cancel` call. */
+const withdrawn = async (c: Company, w: Written) => {
+  await ledger.cancel(c.account, w.chainId, { signerId: c.seat.signerId, leaf: c.leaf });
+  c.cancelled.add(w.chainId.toLowerCase());
 };
 
 const seeded = {
@@ -111,69 +273,64 @@ const seeded = {
   unmarked: await aCompany('Unmarked'),
   otherRegister: await aCompany('Otherregister'),
   untold: await aCompany('Untold'),
-  withdrawn: await aCompany('Withdrawn'),
+  withdrawn: await aCompany('Withdrawn')
 };
 
 describe('4. A RETRY NAMING A PERSON MARKED NOT TO BE PAID IS REFUSED, AND NOTHING IS WRITTEN DOWN', () => {
   it('refuses the whole retry and writes nothing', async () => {
     const c = seeded.marked;
-    markNotToBePaid(c, 1);
-    /* RED WHEN: the service never reads the run's record of who it left out - #2 is then raised for payment. */
+    await markNotToBePaid(c, 1);
+    /* RED WHEN: the device never reads the run's record of who it left out - #2 is then raised for payment. */
     await expect(aRetry(c, [1, 2])).rejects.toThrow(/#2 is marked on run .* as not to be paid/u);
     /* RED WHEN: the refusal comes after the retry is written onto the leg or its round is written down. */
-    expect(retriesOf(c)).toEqual([]);
-    expect(retryRoundsOf(c)).toEqual([]);
+    expect(await retriesOf(c)).toEqual([]);
+    expect(await retryRoundsOf(c)).toEqual([]);
     /* The people nobody marked are still retried: the refusal is about #2 and not about the run. */
     const ok = await aRetry(c, [2]);
-    expect(ok.raisedAt).toBeTruthy();
+    expect((await retriesOf(c)).map((r) => r.proposalId)).toEqual([ok.proposalId]);
   });
 
   it('reads the decision in force, so a person put back in is retried', async () => {
     const c = seeded.unmarked;
-    markNotToBePaid(c, 1, { unskip: true });
+    await markNotToBePaid(c, 1, { unskip: true });
     /* RED WHEN: any decision about a person is read as marking them, not the latest one. */
     const ok = await aRetry(c, [1]);
-    expect(ok.raisedAt).toBeTruthy();
+    expect((await retriesOf(c)).map((r) => r.proposalId)).toEqual([ok.proposalId]);
   });
 
-  it('refuses a record of who was left out that is not this run\'s rather than reading it as nobody', async () => {
+  it("refuses a record of who was left out that is not this run's rather than reading it as nobody", async () => {
     const c = seeded.otherRegister;
-    markNotToBePaid(c, 0, { proposalId: 'run_somebody_else' });
+    await markNotToBePaid(c, 0, { proposalId: 'run_somebody_else' });
     /* RED WHEN: a record from another run is ignored, or applied as though it were this run's. */
     await expect(aRetry(c, [2])).rejects.toThrow(/those skips are for run run_somebody_else/u);
-    expect(retriesOf(c)).toEqual([]);
+    expect(await retriesOf(c)).toEqual([]);
   });
 });
 
 describe('5. A CLOSED WINDOW RELEASES ITS PEOPLE, AND A WITHDRAWN RETRY COVERS NOBODY', () => {
   it('a retry whose raise did not answer covers its people until its window closes, then releases them', async () => {
     const c = seeded.untold;
-    const propose = ledger.proposeRun.bind(ledger);
-    Object.assign(ledger, { proposeRun: async () => { throw new Error('the node refused before it landed'); } });
-    try {
-      await expect(aRetry(c, [1, 2], EARLY)).rejects.toThrow(/refused before it landed/u);
-    } finally {
-      Object.assign(ledger, { proposeRun: propose });
-    }
-    expect(retriesOf(c).map((r) => r.proposalId)).toEqual([undefined]);
+    await anUntoldRetry(c, [1, 2], EARLY);
+    expect((await retriesOf(c)).map((r) => r.proposalId)).toEqual([undefined]);
     /* While its window is open, #2 is refused on another retry: the run may be on chain. */
     await expect(aRetry(c, [1], LATER)).rejects.toThrow(/whose raise did not answer/u);
     at(EARLY.closesAt - now + 1);
     /* RED WHEN: the untold round counts after its window has closed - its people are then unretryable for ever. */
     const released = await aRetry(c, [1], LATER);
-    expect(released.raisedAt).toBeTruthy();
+    expect((await retriesOf(c)).map((r) => r.proposalId)).toEqual([undefined, released.proposalId]);
     at(60);
   });
 
   it('a retry withdrawn before its window opened covers nobody', async () => {
     const c = seeded.withdrawn;
     const first = await aRetry(c, [1, 2], UNOPENED);
-    expect(first.raisedAt).toBeTruthy();
+    await sent(c, first);
+    expect((await retriesOf(c)).map((r) => r.proposalId)).toEqual([first.proposalId]);
     await expect(aRetry(c, [1], LATER)).rejects.toThrow(/already on retry/u);
-    await accounts.cancel(first.id, c.viewingKey);
-    expect(accounts.requireProposal(first.id, c.viewingKey).status).toBe('cancelled');
+    await withdrawn(c, first);
+    expect((await retryFactsOf(c)).standingOf(first.proposalId)?.status).toBe('cancelled');
     /* RED WHEN: a withdrawn retry is still counted - the people it named can then never be retried. */
     const again = await aRetry(c, [1], LATER);
-    expect(again.raisedAt).toBeTruthy();
+    expect((await retriesOf(c)).map((r) => r.proposalId)).toEqual([first.proposalId, again.proposalId]);
   });
 });

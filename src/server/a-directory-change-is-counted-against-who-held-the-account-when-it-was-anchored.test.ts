@@ -1,44 +1,70 @@
-/**
- * **A RETIREMENT IS COUNTED AGAINST WHO HELD THE ACCOUNT WHEN IT WAS
- * ANCHORED.** A device replays the company's directory from every filing,
- * and each change's quorum is counted against the holders the batch that first
- * anchored that version names - the approvals the account required and the
- * seats its signer tree held, which the account's anchor call checked as it
- * ran - never against who holds the account now, and never against the state
- * after the call's block. So a signer of a retirement who leaves the account
- * later changes nothing about it: the retired seat stays retired, and a batch
- * it anchors is stopped. And a signer who leaves between a device's read and
- * its anchor landing makes the account refuse that anchor: the device reads
- * again and anchors again, and every header is checked.
- *
- * Over real HTTP with the company's record tree and directory as the service
- * keeps them. The chain is the test's: one head, moved on only by a call naming
- * the head and the holders it holds, each call kept with the committee as it
- * landed.
- */
-import { throughAView, type AnchorDoorsBare } from '../testing/anchor-doors-through-a-view.js';
-import { beforeAll, describe, expect, it } from 'vitest';
-import { sign, type Hex } from '../core/crypto.js';
-import { directoryEntry, entryIdOf, signManifestEntry, type BatchHolders, type ManifestEntry } from '../midnight/record-manifest.js';
-import { treeBatchOf, type TreeHeader } from '../midnight/record-tree.js';
-import { newestAnchored, type RecordsAsked, type RecordsHeld } from '../midnight/records-held.js';
-import { directoryChangeMessage, type DirectoryChange, type DirectoryFiling } from '../midnight/seat-directory.js';
-import { manifestServiceOf, serviceSource, treeServiceOf } from 'vaults-web-shared/records-source.js';
+/* A retirement is counted against who held the account when its version was first anchored, never who holds it now;
+   a signer leaving between a device's read and its anchor landing makes the account refuse it, and the device anchors again. */
 import { anchorTheRecordsHere, treeHeaderHere } from 'vaults-web-shared/records-anchored-here.js';
 import { recordsHeldHere } from 'vaults-web-shared/records-held-here.js';
-import {
-  aCompanyOfTwoSeats, acmeChain, acmeDirectoryWithItsFold, acmeDirectory, acmeDirectoryDeps, acmeHeldNow, ADA, ADDRESS, apiAs, aRecordFiledBy, BO, chains, CO, LABEL,
-  seatOf, sendAs, store, type Seat,
-} from './a-company-of-two-seats.test-support.js';
-import { anchoredOver, anchorFunctions, headAfter as headAfterAs, holdersOf, tagInATest, anchorSentInATest } from '../testing/record-tree-double.js';
+import { manifestServiceOf, serviceSource, treeServiceOf } from 'vaults-web-shared/records-source.js';
 import { directoryHere } from 'vaults-web-shared/vault-page-doors.js';
+import { beforeAll, describe, expect, it } from 'vitest';
+
+import { type Hex, sign } from '../core/crypto.js';
+import { messageOf } from '../core/what-was-thrown.js';
+import {
+  type BatchHolders,
+  directoryEntry,
+  entryIdOf,
+  type ManifestEntry,
+  signManifestEntry
+} from '../midnight/record-manifest.js';
+import { treeBatchOf, type TreeHeader } from '../midnight/record-tree.js';
+import { newestAnchored, type RecordsAsked, type RecordsHeld } from '../midnight/records-held.js';
+import { directoryChangeMessage, type DirectoryFiling, type QuorumChange } from '../midnight/seat-directory.js';
+import { anchorCallOf } from '../testing/an-anchor-call-as-a-test-chain-reads-it.js';
+import { type AnchorDoorsBare, throughAView } from '../testing/anchor-doors-through-a-view.js';
+import { bodyField } from '../testing/answer-body.js';
+import {
+  anchoredOver,
+  anchorFunctions,
+  anchorSentInATest,
+  headAfter as headAfterAs,
+  holdersOf,
+  tagInATest
+} from '../testing/record-tree-double.js';
 import { foundingRecordsOver } from '../testing/writes-over-a-send.js';
+import {
+  acmeChain,
+  acmeDirectory,
+  acmeDirectoryDeps,
+  acmeDirectoryWithItsFold,
+  acmeHeldNow,
+  aCompanyOfTwoSeats,
+  ADA,
+  ADDRESS,
+  apiAs,
+  aRecordFiledBy,
+  BO,
+  chains,
+  CO,
+  headersHeld,
+  keptNow,
+  LABEL,
+  type Seat,
+  seatOf,
+  sendAs,
+  store
+} from './a-company-of-two-seats.test-support.js';
+import { isManifestEntry } from './filings-checked.js';
 
 aCompanyOfTwoSeats();
 
 /* Seven more seats Ada's seat invited, each entered and held by the account, so each case retires a seat of its own. */
-const [CY, DEE, FAY, GUS, HAL, IVY, JO] = ['cy', 'dee', 'fay', 'gus', 'hal', 'ivy', 'jo']
-  .map((p, i) => seatOf(p, 11 + i, LABEL, ADDRESS, CO, ADA)) as [Seat, Seat, Seat, Seat, Seat, Seat, Seat];
+const invitedByAda = (p: string, n: number): Seat => seatOf(p, n, LABEL, ADDRESS, CO, ADA);
+const CY = invitedByAda('cy', 11);
+const DEE = invitedByAda('dee', 12);
+const FAY = invitedByAda('fay', 13);
+const GUS = invitedByAda('gus', 14);
+const HAL = invitedByAda('hal', 15);
+const IVY = invitedByAda('ivy', 16);
+const JO = invitedByAda('jo', 17);
 const MORE = [CY, DEE, FAY, GUS, HAL, IVY, JO];
 
 /** Run once when a device sends its anchor, before the chain applies it: what lands on the account meanwhile. */
@@ -48,55 +74,79 @@ const refused: string[] = [];
 
 const doorsOf = (s: Seat): AnchorDoorsBare => ({
   accountId: CO,
-  material: { signingSecret: s.signingSecret as Hex, blinding: '22'.repeat(32) as Hex, scope: '33'.repeat(32) as Hex } as never,
+  material: {
+    signingSecret: s.signingSecret as Hex,
+    blinding: '22'.repeat(32) as Hex,
+    scope: '33'.repeat(32) as Hex
+  },
   manifest: manifestServiceOf(serviceSource(apiAs(s.person), CO)),
   tree: treeServiceOf(serviceSource(apiAs(s.person), CO)),
   directory: () => acmeDirectoryWithItsFold(),
-  directoryFilings: async () => store.directoryFilingsOf(CO),
+  directoryFilings: async () => await store().directoryFilingsOf(CO),
   onChain: acmeChain.onChain,
   service: {
-    callState: async () => ({ account: ADDRESS, accountState: acmeChain.head(), parameters: '', blockHash: 'b' }) as never,
+    callState: async () => ({ account: ADDRESS, accountState: acmeChain.head(), parameters: '', blockHash: 'b' }),
     sendProven: async (_company, tx) => {
-      const { previous, batch, held, tag } = JSON.parse(tx) as { previous: Hex; batch: Hex; held: { approvals: number; signerRoot: Hex }; tag: Hex };
+      const { previous, batch, held, tag } = anchorCallOf(tx);
       const before = meanwhile;
       meanwhile = null;
       before?.();
       try {
         acmeChain.move(previous, batch, held, tag);
       } catch (e) {
-        refused.push((e as Error).message);
+        refused.push(messageOf(e));
         throw e;
       }
     },
-    sealedProposals: async (company) => store.listProposals(company),
-    foundingRecords: foundingRecordsOver(apiAs(s.person), CO),
+    sealedProposals: async (company) => await store().listProposals(company),
+    foundingRecords: foundingRecordsOver(apiAs(s.person), CO)
   },
-  builder: { ...anchorFunctions, anchor: anchorSentInATest },
+  builder: { ...anchorFunctions, anchor: anchorSentInATest }
 });
 
 /** The account held, on the test's chain, by these seats and the seven more, at the approvals it requires. */
 const heldBy = (seats: readonly Seat[]) => {
   const all = [...seats, ...MORE];
-  chains.set(CO, { seats: { committee: all.map((s) => s.committeeKey), threshold: 1, seats: all.map((s) => s.seat) }, approvals: 1, seatBar: 1 });
+  chains.set(CO, {
+    seats: { committee: all.map((s) => s.committeeKey), threshold: 1, seats: all.map((s) => s.seat) },
+    approvals: 1,
+    seatBar: 1
+  });
 };
 beforeAll(async () => {
-  const account = store.getAccount(CO)!;
-  store.putAccount({ ...account, memberUserIds: [...account.memberUserIds, ...MORE.map((s) => s.person)] });
+  const account = (await store().getAccount(CO))!;
+  await keptNow.account({ ...account, memberUserIds: [...account.memberUserIds, ...MORE.map((s) => s.person)] });
   heldBy([ADA, BO]);
   for (const s of MORE) {
-    const version = store.directoryFilingsOf(CO).length + 1;
-    const r = await sendAs(s.person)(`/api/accounts/${CO}/directory/${version}`, { method: 'POST', body: JSON.stringify({ company: CO, version, change: { kind: 'claim', entry: s.entry } }) });
+    const version = (await store().directoryFilingsOf(CO)).length + 1;
+    const r = await sendAs(s.person)(`/api/accounts/${CO}/directory/${version}`, {
+      method: 'POST',
+      body: JSON.stringify({ company: CO, version, change: { kind: 'claim', entry: s.entry } })
+    });
     expect(r.status, JSON.stringify(r.body)).toBe(201);
   }
 });
 
 /** The next directory version: `seat` retired, keeping nothing it filed, signed by `by` as a quorum of one, the account's approvals. */
 const retiredBy = async (seat: Seat, by: Seat) => {
-  const version = store.directoryFilingsOf(CO).length + 1;
-  const unsigned = { kind: 'retire', seat: seat.seat, filedUpTo: {}, threshold: 1, signatures: [] } as unknown as DirectoryChange;
+  const version = (await store().directoryFilingsOf(CO)).length + 1;
+  const unsigned: QuorumChange = {
+    kind: 'retire',
+    seat: seat.seat,
+    filedUpTo: {},
+    threshold: 1,
+    signatures: []
+  };
   const signature = sign(directoryChangeMessage(CO, version, unsigned), by.signingSecret);
-  const filing = { company: CO, version, change: { ...unsigned, signatures: [{ publicKey: by.statement.signingKey as Hex, signature }] } } as DirectoryFiling;
-  const r = await sendAs(by.person)(`/api/accounts/${CO}/directory/${version}`, { method: 'POST', body: JSON.stringify(filing) });
+  const filing = {
+    company: CO,
+    version,
+    change: { ...unsigned, signatures: [{ publicKey: by.statement.signingKey as Hex, signature }] }
+  } as DirectoryFiling;
+  const r = await sendAs(by.person)(`/api/accounts/${CO}/directory/${version}`, {
+    method: 'POST',
+    body: JSON.stringify(filing)
+  });
   expect(r.status, JSON.stringify(r.body)).toBe(201);
 };
 const retiredOf = async (s: Seat) => (await acmeDirectory()).dir.seats.find((x) => x.seat === s.seat)?.retired;
@@ -105,21 +155,33 @@ const heldNow = async (s: Seat, asked: RecordsAsked = {}) => (await recordsHeldH
 /** One record a test filed, as a read asks for it. */
 const asking = (kind: string, id: string): RecordsAsked => ({ records: [{ store: 'company', kind, id }] });
 /** The newest version a read holds of a record, with the digest it holds it at. */
-const newestOf = (f: RecordsHeld, key: string) => { const v = f.history.get(key)?.at(-1); return v === undefined ? undefined : { version: v.version, digest: v.digest }; };
+const newestOf = (f: RecordsHeld, key: string) => {
+  const v = f.history.get(key)?.at(-1);
+  return v === undefined ? undefined : { version: v.version, digest: v.digest };
+};
 /** Every entry the service gives as not yet anchored at the root `s`'s device checked last. */
 const waitingFor = async (s: Seat): Promise<ManifestEntry[]> =>
-  (await treeServiceOf(serviceSource(apiAs(s.person), CO)).pending(CO, (await heldNow(s)).reached.root))! as ManifestEntry[];
-/**
- * **A HEADER `s`'S DEVICE MAKES BY HAND** for `entries`, following the head it
- * checked last, naming `held` as who held the account, and kept in the service's
- * store past its own route: nothing of the device's rules, or the route's, on who
- * may anchor is applied, as a service that keeps whatever it is handed would.
- */
+  ((await treeServiceOf(serviceSource(apiAs(s.person), CO)).pending(CO, (await heldNow(s)).reached.root)) ?? []).filter(
+    (e) => isManifestEntry(CO, e)
+  );
+/** A header `s`'s device makes by hand for `entries` after the head it checked last, naming `held` as the holders, kept in
+ * the service's store past its route: no rule on who may anchor applies, as with a service that keeps what it is handed. */
 const handMade = async (s: Seat, entries: readonly ManifestEntry[], held: BatchHolders): Promise<TreeHeader> => {
   const { reached } = await heldNow(s);
   const tree = treeServiceOf(serviceSource(apiAs(s.person), CO));
-  const made = (await treeHeaderHere({ accountId: CO, tree, signingSecret: s.signingSecret as Hex, tag: tagInATest(s.signingSecret as Hex), held, at: new Date() }, reached, entries))!;
-  expect(store.fileTreeHeader(CO, made.header)).toBeNull();
+  const made = (await treeHeaderHere(
+    {
+      accountId: CO,
+      tree,
+      signingSecret: s.signingSecret as Hex,
+      tag: tagInATest(s.signingSecret as Hex),
+      held,
+      at: new Date()
+    },
+    reached,
+    entries
+  ))!;
+  expect(await store().fileTreeHeader(CO, made.header)).toBeNull();
   return made.header;
 };
 
@@ -165,11 +227,25 @@ describe('A CHANGE IS COUNTED AGAINST WHO HELD THE ACCOUNT WHEN IT WAS ANCHORED,
 
   it('NO LATER HEADER NAMES AN ANCHORED VERSION AGAIN: THE CALL THAT FIRST ANCHORED IT IS WHAT IT IS COUNTED AGAINST', async () => {
     /* Bo, still on the account now that Ada has left it, makes a header naming every directory version again. */
-    const named = store.directoryFilingsOf(CO).map((f) => signManifestEntry(CO, directoryEntry(f), BO.signingSecret as Hex));
+    const named = (await store().directoryFilingsOf(CO)).map((f) =>
+      signManifestEntry(CO, directoryEntry(f), BO.signingSecret as Hex)
+    );
     const tree = treeServiceOf(serviceSource(apiAs('bo'), CO));
     /* RED WHEN: a header can name a directory version again - Ada's change could be counted against the last call naming it. */
-    expect(await treeHeaderHere({ accountId: CO, tree, signingSecret: BO.signingSecret as Hex, tag: tagInATest(BO.signingSecret as Hex), held: holdersOf(acmeHeldNow()), at: new Date() },
-      (await heldNow(BO)).reached, named)).toBeNull();
+    expect(
+      await treeHeaderHere(
+        {
+          accountId: CO,
+          tree,
+          signingSecret: BO.signingSecret as Hex,
+          tag: tagInATest(BO.signingSecret as Hex),
+          held: holdersOf(acmeHeldNow()),
+          at: new Date()
+        },
+        (await heldNow(BO)).reached,
+        named
+      )
+    ).toBeNull();
     expect((await heldNow(BO)).stopped).toBeNull();
     /* RED WHEN: a version is counted against who holds the account now - Ada's change, anchored before she left, is forgotten. */
     expect(await retiredOf(FAY)).toEqual({});
@@ -184,10 +260,12 @@ describe('A CHANGE IS COUNTED AGAINST WHO HELD THE ACCOUNT WHEN IT WAS ANCHORED,
     await BO.entered.enter([bos]);
     refused.length = 0;
     /* Bo's device judges its batch with Ada seated; before its anchor lands, Ada's removal lands. */
-    meanwhile = () => { heldBy([BO]); };
+    meanwhile = () => {
+      heldBy([BO]);
+    };
     expect((await anchorTheRecordsHere(throughAView(doorsOf(BO)))).anchored).toBeGreaterThan(0);
     /* RED WHEN: the anchor call does not bind who held the account as the batch was judged - it lands, and nothing is refused. */
-    expect(refused).toEqual(['the account\'s signers changed after this device judged the batch']);
+    expect(refused).toEqual(["the account's signers changed after this device judged the batch"]);
     const f = await heldNow(BO, asking('proposal', 'prp_bo_race'));
     /* RED WHEN: the batch lands judged against Ada's seat and is counted against the account after its block, so every device stops at that batch for good. */
     expect(f.stopped).toBeNull();
@@ -201,11 +279,19 @@ describe('A CHANGE IS COUNTED AGAINST WHO HELD THE ACCOUNT WHEN IT WAS ANCHORED,
     await ADA.entered.enter([await aRecordFiledBy(ADA, 'pol_approvals_race')]);
     refused.length = 0;
     /* Before Ada's anchor lands, the account's threshold changes from 1 to 2: the same seats, other approvals. */
-    meanwhile = () => { chains.set(CO, { ...chains.get(CO)!, approvals: 2, seatBar: 2 }); };
+    meanwhile = () => {
+      chains.set(CO, { ...chains.get(CO)!, approvals: 2, seatBar: 2 });
+    };
     expect((await anchorTheRecordsHere(throughAView(doorsOf(ADA)))).anchored).toBeGreaterThan(0);
     /* RED WHEN: a refusal whose head did not move is not read again - the approvals moved, and the device must anchor again. */
     expect(refused).toEqual(['the approvals the account requires changed after this device judged the batch']);
-    expect(newestAnchored(await heldNow(ADA, asking('policy', 'pol_approvals_race')), { store: 'company', kind: 'policy', id: 'pol_approvals_race' })).toBe(1);
+    expect(
+      newestAnchored(await heldNow(ADA, asking('policy', 'pol_approvals_race')), {
+        store: 'company',
+        kind: 'policy',
+        id: 'pol_approvals_race'
+      })
+    ).toBe(1);
   });
 
   it('A BATCH WHOSE HEADER NAMES SEATS THAT DO NOT MAKE THE ROOT THE CALL CHECKED: ITS DIRECTORY VERSIONS ARE NOT KNOWN, AND NOT BELIEVED', async () => {
@@ -215,7 +301,11 @@ describe('A CHANGE IS COUNTED AGAINST WHO HELD THE ACCOUNT WHEN IT WAS ANCHORED,
     expect(await retiredOf(HAL)).toEqual({});
     await retiredBy(IVY, ADA);
     /* Ada's device witnesses the new directory version, as an anchoring device does. */
-    const v = signManifestEntry(CO, directoryEntry(store.directoryFilingsOf(CO).at(-1)!), ADA.signingSecret as Hex);
+    const v = signManifestEntry(
+      CO,
+      directoryEntry((await store().directoryFilingsOf(CO)).at(-1)!),
+      ADA.signingSecret as Hex
+    );
     await manifestServiceOf(serviceSource(apiAs('ada'), CO)).enter(CO, [v]);
     /* Ada names the root the account holds, but a seat list of her own: one the root does not have. */
     const named = holdersOf(acmeHeldNow());
@@ -232,15 +322,17 @@ describe('A CHANGE IS COUNTED AGAINST WHO HELD THE ACCOUNT WHEN IT WAS ANCHORED,
     /* Ada retires Jo and her device anchors the retirement. */
     await retiredBy(JO, ADA);
     await anchorTheRecordsHere(throughAView(doorsOf(ADA)));
-    const version = store.directoryFilingsOf(CO).length;
-    const header = store.keptTreeOf(CO).headers.at(-1)!;
+    const version = (await store().directoryFilingsOf(CO)).length;
+    const header = (await headersHeld(CO)).at(-1)!;
     const retirement = header.changes.find((c) => c.leaf.store === 'directory' && c.leaf.version === version)?.leaf;
     expect(retirement).toBeDefined();
     /* The service leaves the retirement's entry out of the headers it serves, so the batch that first anchored it cannot be checked. */
-    const withholding = async (path: string, init?: RequestInit): Promise<any> => {
+    const withholding = async (path: string, init?: RequestInit): Promise<unknown> => {
       const r = await apiAs('ada')(path, init);
-      if (!path.includes('/manifest/tree/headers') || r === null || !Array.isArray(r.entries)) return r;
-      return { ...r, entries: r.entries.filter((e: ManifestEntry) => entryIdOf(e) !== retirement!.entryId) };
+      if (!path.includes('/manifest/tree/headers') || typeof r !== 'object' || r === null) return r;
+      const entries = bodyField(r, 'entries');
+      if (!Array.isArray(entries)) return r;
+      return { ...r, entries: entries.filter((e) => !isManifestEntry(CO, e) || entryIdOf(e) !== retirement!.entryId) };
     };
     const read = await recordsHeldHere({ ...doorsOf(ADA), tree: treeServiceOf(serviceSource(withholding, CO)) }, {});
     expect(read.records.stopped).toMatchObject({ stop: 'not-given' });
@@ -248,8 +340,11 @@ describe('A CHANGE IS COUNTED AGAINST WHO HELD THE ACCOUNT WHEN IT WAS ANCHORED,
      * believed or forgotten on the chain's word now, not as anchored. */
     expect(read.records.held!(version)).toBeNull();
     /* RED WHEN: the directory readers act on - who may act, who is wrapped to, the roster - is replayed while the check is stopped. */
-    await expect(directoryHere({ ...acmeDirectoryDeps(), anchored: anchoredOver(withholding, CO, acmeChain.read) }))
-      .rejects.toThrow(/the company's records cannot be read past a batch this device cannot open: the service did not give .* of batch \d+ of the company's records/u);
+    await expect(
+      directoryHere({ ...acmeDirectoryDeps(), anchored: anchoredOver(withholding, CO, acmeChain.read) })
+    ).rejects.toThrow(
+      /the company's records cannot be read past a batch this device cannot open: the service did not give .* of batch \d+ of the company's records/u
+    );
     /* Served whole, the retirement is believed as anchored. */
     expect(await retiredOf(JO)).toEqual({});
   });
@@ -290,4 +385,3 @@ describe('A CHANGE IS COUNTED AGAINST WHO HELD THE ACCOUNT WHEN IT WAS ANCHORED,
     expect((await heldNow(ADA)).stopped).toMatchObject({ stop: 'not-given' });
   });
 });
-

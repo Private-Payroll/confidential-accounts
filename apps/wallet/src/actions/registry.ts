@@ -1,58 +1,57 @@
+import type { Identity } from 'midnight-identity/keys/derivation';
 import type { ActIntentName } from 'midnight-identity/profile/request';
-import type { CreationLedger } from 'midnight-identity/profile/creation-sign';
+
+import { treeKeptHere } from '../../../../packages/web-shared/src/tree-kept-here.js';
+import { liveConstruction } from '../chain/account-as-constructed.js';
+import { type AccountBuilding, accountBuilding } from '../chain/account-builder-client.js';
+import { liveBalanceDoors } from '../chain/balance-doors.js';
+import { liveCreationChain } from '../chain/creation-chain.js';
+import { landedOnTheChain } from '../chain/pending.js';
+import { builtAccountKeys, builtVerifierKeys } from '../chain/this-builds-account-keys.js';
+import { walletVaultBuilder } from '../chain/vault-builder-client.js';
+import { labelInAccountState, liveCompanyChain } from '../chain/view-doors.js';
+import { INDEXER_HTTP_URL, INDEXER_WS_URL, NETWORK } from '../config.js';
+import { addSignerByCodeAction } from './add-signer-by-code.js';
+import { admitPersonAction } from './admit-person.js';
+import { admitSignerAction } from './admit-signer.js';
+import { approveProposalAction } from './approve-proposal.js';
+import { changePersonAction } from './change-person.js';
+import { changeRoleAction, dropRoleChangeAction } from './change-role.js';
+import { changeThresholdAction } from './change-threshold.js';
+import { chooseCompanyServiceAction } from './choose-company-service.js';
+import { claimByAddressAction } from './claim-by-address.js';
+import type { CompanyChain } from './company-reach.js';
+import { createVaultAction } from './create-vault.js';
 import type { ActionDefinition } from './definition.js';
 import { finishCompanyAction } from './finish-company.js';
-import { accountBuilding, type AccountBuilding } from '../chain/account-builder-client.js';
-import { liveCreationChain } from '../chain/creation-chain.js';
-import { liveConstruction } from '../chain/account-as-constructed.js';
-import { builtAccountKeys, builtVerifierKeys } from '../chain/this-builds-account-keys.js';
-import { labelInAccountState, liveCompanyChain } from '../chain/view-doors.js';
-import { NETWORK, INDEXER_HTTP_URL, INDEXER_WS_URL } from '../config.js';
 import { giveVaultKeysAction } from './give-vault-keys.js';
-import { createVaultAction } from './create-vault.js';
-import type { Identity } from 'midnight-identity/keys/derivation';
-import type { CompanyChain } from './company-reach.js';
-import { walletVaultBuilder } from '../chain/vault-builder-client.js';
-import { vaultSecretsKeptFor } from './vault-secret-kept.js';
-import { privateDepositAction } from './private-deposit.js';
-import { oneOffPaymentAction } from './one-off-payment.js';
-import { liveBalanceDoors } from '../chain/balance-doors.js';
-import { claimByAddressAction } from './claim-by-address.js';
-import { joinByCodeAction } from './join-by-code.js';
-import { seatInvitedAction } from './seat-invited.js';
+import { grantReadAction } from './grant-read.js';
 import { inviteAction } from './invite.js';
-import { approveProposalAction } from './approve-proposal.js';
-import { changeThresholdAction } from './change-threshold.js';
-import { retireVaultAction } from './retire-vault.js';
-import { setPolicyAction } from './set-policy.js';
-import { removeSignerAction } from './remove-signer.js';
+import { joinByCodeAction } from './join-by-code.js';
+import { oneOffPaymentAction } from './one-off-payment.js';
+import { payRunAction } from './pay-run.js';
+import { privateDepositAction } from './private-deposit.js';
+import { raiseRunAction } from './raise-run.js';
+import { raiseWaitingSignerAction } from './raise-waiting-signer.js';
+import { readerKeysAction } from './reader-keys.js';
+import { ownWalletFrom, recoveryAction, type RecoveryReach } from './recovery.js';
+import { reissueInvitationAction } from './reissue-invitation.js';
 import type { RemoveSignerReach } from './remove-signer.js';
+import { removeSignerAction } from './remove-signer.js';
+import { repairCompanyKeyAction } from './repair-company-key.js';
+import { retireVaultAction } from './retire-vault.js';
+import { rotateVaultSecretsAction } from './rotate-vault-secrets.js';
+import { seatInvitedAction } from './seat-invited.js';
+import { setPolicyAction } from './set-policy.js';
+import { setRecoveryWindowAction } from './set-recovery-window.js';
+import { takeReissueAction } from './take-reissue.js';
 import { rotationDoorsIn } from './upkeep.js';
 import type { VaultDoorsReach } from './vault-doors-here.js';
+import { vaultSecretsKeptFor } from './vault-secret-kept.js';
 import { toldOf, vaultSecretsChangedHere } from './vault-secrets-changed-here.js';
 import { refuseAStrandedSecretHere } from './vaults-a-removal-reaches.js';
-import { rotateVaultSecretsAction } from './rotate-vault-secrets.js';
-import { admitSignerAction } from './admit-signer.js';
-import { admitPersonAction } from './admit-person.js';
-import { changePersonAction } from './change-person.js';
-import { chooseCompanyServiceAction } from './choose-company-service.js';
-import { grantReadAction } from './grant-read.js';
-import { setRecoveryWindowAction } from './set-recovery-window.js';
-import { readerKeysAction } from './reader-keys.js';
-import { changeRoleAction, dropRoleChangeAction } from './change-role.js';
-import { repairCompanyKeyAction } from './repair-company-key.js';
-import { raiseRunAction } from './raise-run.js';
-import { payRunAction } from './pay-run.js';
 import { withdrawProposalAction } from './withdraw-proposal.js';
 import { withdrawWaitingSignerAction } from './withdraw-waiting-signer.js';
-import { reissueInvitationAction } from './reissue-invitation.js';
-import { takeReissueAction } from './take-reissue.js';
-import { addSignerByCodeAction } from './add-signer-by-code.js';
-import { raiseWaitingSignerAction } from './raise-waiting-signer.js';
-import { ownWalletFrom, recoveryAction, type RecoveryReach } from './recovery.js';
-import { landedOnTheChain } from '../chain/pending.js';
-import { treeKeptHere } from '../../../../packages/web-shared/src/tree-kept-here.js';
-import type { RoundIdentity } from '../../../../packages/web-shared/src/run-rebuilt-here.js';
 
 /** Waits `ms`, or rejects at once when `signal` aborts first. */
 export const pause = (ms: number, signal: AbortSignal): Promise<void> =>
@@ -61,26 +60,24 @@ export const pause = (ms: number, signal: AbortSignal): Promise<void> =>
       reject(new Error('stopped'));
       return;
     }
+    const settled = new AbortController();
     const timer = setTimeout(() => {
-      signal.removeEventListener('abort', stopped);
+      settled.abort();
       resolve();
     }, ms);
-    const stopped = (): void => {
-      clearTimeout(timer);
-      reject(new Error('stopped'));
-    };
-    signal.addEventListener('abort', stopped, { once: true });
+    signal.addEventListener(
+      'abort',
+      () => {
+        clearTimeout(timer);
+        reject(new Error('stopped'));
+      },
+      { once: true, signal: settled.signal }
+    );
   });
 
 /**
- * **WHAT RUNS AROUND CARRYING A REMOVAL OUT**, for the removal action and the one approval alike. Before it
- * (`BeforeRemovalCarried`, remove-signer.ts), a removal that would leave a vault's private money openable by no signer
- * who stays is refused, naming the vault (`refuseAStrandedSecretHere`). Once the chain has carried it out
- * (`AfterRemovalCarried`), every vault's secret, a retired vault's that is still kept among them, is changed
- * from this wallet so the signer who left cannot open what comes next (`vaultSecretsChangedHere`, as a person's press:
- * it raises a new secret's run and carries it when the approvals are met). The wallet of the seat that left makes
- * nothing. It is handed the company as read again after the company key's change, and answers how many vaults ended in
- * each state.
+ * What runs around carrying a removal out: before, a removal leaving a vault's money openable by no staying signer is
+ * refused (`refuseAStrandedSecretHere`); after, every vault's secret is changed from this wallet (`vaultSecretsChangedHere`).
  */
 export const afterARemoval = (reach: VaultDoorsReach): Pick<RemoveSignerReach, 'afterCarried' | 'beforeCarried'> =>
   Object.freeze({
@@ -97,6 +94,10 @@ const ownWallet = (identity: Identity, account: number) => ({
   ...ownWalletFrom(liveBalanceDoors(identity, account)),
   landed: landedOnTheChain()
 });
+
+/* The account builder a person's entry in the private registry is built with: started only when one is written. */
+let entryBuilder: AccountBuilding | null = null;
+const entryBuilding = (): AccountBuilding => (entryBuilder ??= accountBuilding());
 
 /** The indexer this wallet reads the chain through. */
 const WALLET_INDEXER = Object.freeze({ indexerUri: INDEXER_HTTP_URL, indexerWsUri: INDEXER_WS_URL });
@@ -144,8 +145,8 @@ const INVITING = Object.freeze({
   builder: VAULTS.builder,
   now: VAULTS.now,
   pause,
-  network: NETWORK as never,
-  commitments: async () => (await import('../../../../src/midnight/commitments.js')).MidnightCommitments as never
+  network: NETWORK,
+  commitments: async () => (await import('../../../../src/midnight/commitments.js')).MidnightCommitments
 });
 
 /**
@@ -165,9 +166,8 @@ const given = <T>(name: ActIntentName, reach: T): T => {
 export const reachOf = (name: string): unknown => REACHES[name];
 
 /**
- * The doors through which an action can spend from the person's own accounts: the wallet that pays a call's fee, the
- * chain that carries it, the balance doors that move coins, and the chain a company is created over (built once; the
- * one finishing a company is given).
+ * The doors through which an action can spend from the person's own accounts: the fee wallet, the chain, the balance doors,
+ * and the chain a company is created over (built once; the one finishing a company is given).
  */
 export const SPENDING_DOORS = Object.freeze({
   ownWallet,
@@ -177,23 +177,16 @@ export const SPENDING_DOORS = Object.freeze({
 });
 
 /**
- * EVERY ACTION THIS WALLET RUNS, ONE DEFINITION PER ACTION A PAGE MAY NAME.
- *
- * Keyed by the same names the ask's parser accepts, and typed so that this
- * wallet does not build while an action a page may name has no definition
- * here. An ask naming an action with none is refused before anything is shown.
+ * Every action this wallet runs, keyed by the names the ask's parser accepts and typed so the wallet does not build while
+ * one a page may name has no definition; an ask naming an action with none is refused before anything is shown.
  */
-/* The account builder a person's entry in the private registry is built with: started only when one is written. */
-let entryBuilder: AccountBuilding | null = null;
-const entryBuilding = (): AccountBuilding => (entryBuilder ??= accountBuilding());
-
-export const ACTIONS: { readonly [K in ActIntentName]: ActionDefinition } = Object.freeze({
+export const ACTIONS: Readonly<Record<ActIntentName, ActionDefinition>> = Object.freeze({
   'finish-company': finishCompanyAction(
     given('finish-company', {
       build: accountBuilding(),
       chain: SPENDING_DOORS.creation,
       ownWallet,
-      ledger: async () => (await import('@midnightntwrk/ledger-v9')) as unknown as CreationLedger,
+      ledger: async () => await import('@midnightntwrk/ledger-v9'),
       construction: liveConstruction,
       built: builtAccountKeys,
       verifiers: builtVerifierKeys,
@@ -207,7 +200,7 @@ export const ACTIONS: { readonly [K in ActIntentName]: ActionDefinition } = Obje
           import('@midnightntwrk/ledger-v9'),
           import('@scure/base')
         ]);
-        return newestTimeToLive({ ledger: ledger as never }, [base64.decode(tx)]);
+        return newestTimeToLive({ ledger }, [base64.decode(tx)]);
       }
     })
   ),
@@ -223,13 +216,9 @@ export const ACTIONS: { readonly [K in ActIntentName]: ActionDefinition } = Obje
       builder: VAULTS.builder,
       network: NETWORK,
       accountBuilder: entryBuilding,
-      commitments: async () => (await import('../../../../src/midnight/commitments.js')).MidnightCommitments as never,
+      commitments: async () => (await import('../../../../src/midnight/commitments.js')).MidnightCommitments,
       payKeyWrapKeyOf: async () =>
-        (
-          (await import('../../../../contracts/managed/contract/index.js')) as unknown as {
-            pureCircuits: { payKeyWrapKeyOf(account: Uint8Array, sk: Uint8Array, part: bigint): Uint8Array };
-          }
-        ).pureCircuits.payKeyWrapKeyOf
+        (await import('../../../../contracts/managed/contract/index.js')).pureCircuits.payKeyWrapKeyOf
     })
   ),
   invite: inviteAction(given('invite', INVITING)),
@@ -237,7 +226,7 @@ export const ACTIONS: { readonly [K in ActIntentName]: ActionDefinition } = Obje
     given('approve-proposal', {
       ...VAULTS,
       ...afterARemoval(VAULTS),
-      commitments: async () => (await import('../../../../src/midnight/commitments.js')).MidnightCommitments as never,
+      commitments: async () => (await import('../../../../src/midnight/commitments.js')).MidnightCommitments,
       recovery: RECOVERY
     })
   ),
@@ -266,24 +255,19 @@ export const ACTIONS: { readonly [K in ActIntentName]: ActionDefinition } = Obje
       chain: VAULTS.chain,
       builder: VAULTS.builder,
       pause,
-      commitments: async () => (await import('../../../../src/midnight/commitments.js')).MidnightCommitments as never
+      commitments: async () => (await import('../../../../src/midnight/commitments.js')).MidnightCommitments
     })
   ),
   'admit-person': admitPersonAction(
-    given('admit-person', { chain: VAULTS.chain, builder: VAULTS.builder, network: NETWORK as never })
+    given('admit-person', { chain: VAULTS.chain, builder: VAULTS.builder, network: NETWORK })
   ),
   'change-person': changePersonAction(
     given('change-person', {
       chain: VAULTS.chain,
       builder: VAULTS.builder,
       now: VAULTS.now,
-      network: NETWORK as never,
-      roundIdentity: async () =>
-        (
-          (await import('../../../../contracts/managed/contract/index.js')) as unknown as {
-            pureCircuits: RoundIdentity;
-          }
-        ).pureCircuits
+      network: NETWORK,
+      roundIdentity: async () => (await import('../../../../contracts/managed/contract/index.js')).pureCircuits
     })
   ),
   'choose-company-service': chooseCompanyServiceAction(

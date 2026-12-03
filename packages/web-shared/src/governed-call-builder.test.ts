@@ -1,34 +1,48 @@
-import { describe, it, expect } from 'vitest';
-import { SPENDS_NO_COIN } from './contract-call-built.js';
-import { aRunMadeHere, aLedgerHolding, RUN_FRESH, RUN_VOUCHED } from './a-run-made-here.test-support.js';
-import { vouchedFreshOf } from '../../../src/midnight/record-tree.js';
-import type { Hex } from '../../../src/core/crypto.js';
-import { answerVaultAsk } from './vault-worker-entry.js';
-import { vaultDetails } from '../../../src/testing/vault-details.js';
 import { createHash } from 'node:crypto';
+
+import { ContractState } from '@midnight-ntwrk/compact-runtime';
+import * as Ledger from '@midnightntwrk/ledger-v9';
+import { describe, expect, it } from 'vitest';
+
+import { pureCircuits } from '../../../contracts/managed/contract/index.js';
+import type { Hex } from '../../../src/core/crypto.js';
+import { vouchedFreshOf } from '../../../src/midnight/record-tree.js';
+import {
+  aCallBuilder,
+  builtUnchanged,
+  type CallAsked,
+  type CallBuilt,
+  type CallHanded,
+  fieldHandedIn,
+  recordHandedIn
+} from '../../../src/testing/a-call-builder-that-builds-nothing.js';
+import { workerDepsWith } from '../../../src/testing/a-worker-built-with-only-what-a-test-hands-it.js';
+import { anAccountLedger } from '../../../src/testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
+import { vaultDetails } from '../../../src/testing/vault-details.js';
+import { aLedgerHolding, aRunMadeHere, RUN_FRESH, RUN_VOUCHED } from './a-run-made-here.test-support.js';
+import { SPENDS_NO_COIN } from './contract-call-built.js';
 import {
   argumentsFor,
   buildGovernedCall,
   CallNotBuilt,
-  RaiseTooLate,
-  WalletKeyNotForAPage,
-  identityOfAChange,
-  NotReadByAnApproval,
-  recordForOneCall,
-  RecordChangedByTheCall,
-  refuseARaiseThatIsNotTheRecordedOne,
-  runsOutrunIn,
   type GovernedCallDeps,
   type GovernedCallOrder,
+  identityOfAChange,
+  NotReadByAnApproval,
   type OpenedRound,
-  type RoundChangeOnTheWire
+  RaiseTooLate,
+  RecordChangedByTheCall,
+  recordForOneCall,
+  refuseARaiseThatIsNotTheRecordedOne,
+  type RoundChangeOnTheWire,
+  runsOutrunIn,
+  WalletKeyNotForAPage
 } from './governed-call-builder.js';
+import type { RaiseRunOrder } from './governed-call-wire.js';
+import { answerVaultAsk } from './vault-worker-entry.js';
 
-/*
- * The builder with the call builder and the prover as stand-ins, so every
- * decision the builder makes before and after them can be watched. The real
- * contract runs in `contracts/test/a-run-raised-and-approved-from-the-page.test.ts`.
- */
+/* The builder with the call builder and the prover as stand-ins, so every decision it makes around them can be watched;
+ * the real contract runs in `contracts/test/a-run-raised-and-approved-from-the-page.test.ts`. */
 const ACCOUNT = 'c0'.repeat(32);
 const material = { signingSecret: '11'.repeat(32), blinding: '22'.repeat(32), scope: '33'.repeat(32) };
 const half = {
@@ -52,7 +66,7 @@ const RUN_MADE = aRunMadeHere({ opensAt: '100', closesAt: '200' }, (key) =>
 );
 const run = { root: RUN_MADE.root, payees: '3', opensAt: '100', closesAt: '200', vault: '99'.repeat(32) };
 /* The contract's two pure functions, stood in for by hashes over the same parts. */
-const sha = (...parts: Array<Uint8Array | bigint>) =>
+const sha = (...parts: (Uint8Array | bigint)[]) =>
   Uint8Array.from(
     createHash('sha256')
       .update(Buffer.concat(parts.map((p) => (p instanceof Uint8Array ? Buffer.from(p) : Buffer.from(p.toString())))))
@@ -84,18 +98,17 @@ const idOf = (r: typeof run, salt: string) =>
       Buffer.from(salt, 'hex')
     )
   ).toString('hex');
-const raise: GovernedCallOrder = { circuit: 'propose', run, half, proposal: idOf(run, half.proposalSalt) };
+const raise: RaiseRunOrder = { circuit: 'propose', run, half, proposal: idOf(run, half.proposalSalt) };
 const approve: GovernedCallOrder = { circuit: 'approve', proposal: idOf(run, half.proposalSalt) };
 const chain = { accountState: new Uint8Array([1]), parameters: new Uint8Array([2]) };
 const bytes = (h: string) => Uint8Array.from(Buffer.from(h, 'hex'));
 const hex = (b: Uint8Array) => Buffer.from(b).toString('hex');
 
-/*
- * **WHAT THE DEVICE OPENED, WHEN THE SERVICE WAS HONEST**: the record the order
- * itself describes. The tests of what the device opened are in
- * `the-device-proves-what-it-opened.test.ts`; here it is the honest case, so
- * every other decision the builder makes can be watched on its own.
- */
+/* What the device opened when the service was honest: the record the order itself describes (the dishonest cases are in
+ * `the-device-proves-what-it-opened.test.ts`). */
+const noPayloadFor = (kind: string): never => {
+  throw new Error(`these tests make no payload for ${kind}`);
+};
 const payloadOf = (g: RoundChangeOnTheWire) =>
   g.kind === 'add-signer'
     ? accountPure.signerInvitePayload(bytes(g.address), bytes(g.scope), BigInt(g.threshold ?? '0'))
@@ -107,7 +120,9 @@ const payloadOf = (g: RoundChangeOnTheWire) =>
           ? accountPure.payKeyPayload(bytes(g.commitment))
           : g.kind === 'vault-threshold'
             ? accountPure.setVaultThresholdPayload(bytes(g.vault), BigInt(g.threshold))
-            : accountPure.setThresholdPayload(BigInt((g as { threshold: string }).threshold));
+            : g.kind === 'threshold'
+              ? accountPure.setThresholdPayload(BigInt(g.threshold))
+              : noPayloadFor(g.kind);
 const recordOf = (digest: Uint8Array, vault: Uint8Array, salt: string) => ({
   chainId: hex(accountPure.proposalIdOf(digest, vault, bytes(salt))),
   digest: hex(digest),
@@ -122,66 +137,65 @@ const halfOf = (h: typeof half) => ({
 });
 /* What the company's records account for when the run is raised: nothing on the chain beyond them. */
 const RAISING = { period: '2026-9', knownRounds: [], knownLeaves: [], knownNonces: [] };
-/* The deadline a raise's record carries, in seconds: 1 Jan 2100, after every clock these tests run on. */
+/* The deadline a raise's record carries, in seconds: after every clock these tests run on. */
 const RAISE_BY = '4102444800';
 const openedFor = (order: GovernedCallOrder): OpenedRound => {
-  const o = order as any;
-  if (o.circuit === 'propose' && o.run) {
-    const r = o.run;
+  if (order.circuit === 'propose' && 'run' in order) {
+    const r = order.run;
     return {
       raiseBy: RAISE_BY,
       ...recordOf(
         accountPure.runPayload(bytes(r.root), BigInt(r.payees), BigInt(r.opensAt), BigInt(r.closesAt)),
         bytes(r.vault),
-        o.half.proposalSalt
+        order.half.proposalSalt
       ),
       /* What the raising device sealed beside the salt, its head one this device checked. */
       vouched: { ...RUN_VOUCHED, checkedHere: true },
-      half: halfOf(o.half),
+      half: halfOf(order.half),
       made: { ...RUN_MADE.made, raising: RAISING }
     };
   }
-  if (o.circuit === 'propose') {
-    const g = o.governance ?? o.adoption ?? o.payKey;
+  if (order.circuit === 'propose') {
+    const g = 'governance' in order ? order.governance : 'adoption' in order ? order.adoption : order.payKey;
     return {
-      ...recordOf(payloadOf(g), accountPure.noVault(), o.half.proposalSalt),
+      ...recordOf(payloadOf(g), accountPure.noVault(), order.half.proposalSalt),
       governance: g,
-      half: halfOf(o.half),
+      half: halfOf(order.half),
       raiseBy: RAISE_BY
     };
   }
-  if (o.circuit === 'removeSignerAndSetThreshold') {
+  if (order.circuit === 'removeSignerAndSetThreshold') {
     const g =
-      o.threshold === '0'
-        ? ({ kind: 'remove-signer', leaf: o.leaf } as const)
-        : ({ kind: 'remove-signer', leaf: o.leaf, threshold: o.threshold } as const);
-    return { ...recordOf(payloadOf(g), accountPure.noVault(), o.proposalSalt), governance: g };
+      order.threshold === '0'
+        ? ({ kind: 'remove-signer', leaf: order.leaf } as const)
+        : ({ kind: 'remove-signer', leaf: order.leaf, threshold: order.threshold } as const);
+    return { ...recordOf(payloadOf(g), accountPure.noVault(), order.proposalSalt), governance: g };
   }
-  if (o.circuit === 'setThreshold') {
-    const g = { kind: 'threshold', threshold: o.threshold } as const;
-    return { ...recordOf(payloadOf(g), accountPure.noVault(), o.proposalSalt), governance: g };
+  if (order.circuit === 'setThreshold') {
+    const g = { kind: 'threshold', threshold: order.threshold } as const;
+    return { ...recordOf(payloadOf(g), accountPure.noVault(), order.proposalSalt), governance: g };
   }
-  if (o.circuit === 'setVaultThreshold') {
-    const g = { kind: 'vault-threshold', vault: o.vault, threshold: o.threshold } as const;
-    return { ...recordOf(payloadOf(g), accountPure.noVault(), o.proposalSalt), governance: g };
+  if (order.circuit === 'setVaultThreshold') {
+    const g = { kind: 'vault-threshold', vault: order.vault, threshold: order.threshold } as const;
+    return { ...recordOf(payloadOf(g), accountPure.noVault(), order.proposalSalt), governance: g };
   }
   /* A withdrawal names only the proposal: the honest case is the run the raise put on the chain. */
-  if (o.circuit === 'cancel') {
+  if (order.circuit === 'cancel') {
     const { half: _h, raiseBy: _r, ...record } = openedFor(raise);
     return record;
   }
-  if (o.circuit === 'adopt') {
-    const g = { kind: 'adopt-vault', vault: o.vault } as const;
-    return { ...recordOf(payloadOf(g), accountPure.noVault(), o.proposalSalt), governance: g };
+  if (order.circuit === 'adopt') {
+    const g = { kind: 'adopt-vault', vault: order.vault } as const;
+    return { ...recordOf(payloadOf(g), accountPure.noVault(), order.proposalSalt), governance: g };
   }
-  if (o.circuit === 'sealPayKey') {
-    const g = { kind: 'pay-key', commitment: o.commitment } as const;
-    return { ...recordOf(payloadOf(g), accountPure.noVault(), o.proposalSalt), governance: g };
+  if (order.circuit === 'sealPayKey') {
+    const g = { kind: 'pay-key', commitment: order.commitment } as const;
+    return { ...recordOf(payloadOf(g), accountPure.noVault(), order.proposalSalt), governance: g };
   }
-  if (o.of)
+  if (order.circuit === 'approve' && order.of)
     return {
-      ...recordOf(payloadOf(o.of.governance), accountPure.noVault(), o.of.proposalSalt),
-      governance: o.of.governance
+      ...recordOf(payloadOf(order.of.governance), accountPure.noVault(), order.of.proposalSalt),
+      governance: order.of.governance
     };
   /*
    * An approval of a run is built only for what the device made again; here it
@@ -192,51 +206,43 @@ const openedFor = (order: GovernedCallOrder): OpenedRound => {
 };
 type Input = Parameters<typeof buildGovernedCall>[1];
 /* A raise is built while the chain does not hold the proposal yet; an approval while it does. */
-const notYetRaised = () => aLedgerHolding('none');
+const notYetRaised = () => anAccountLedger(aLedgerHolding('none'));
 const build = (deps: GovernedCallDeps, input: Omit<Input, 'opened'> & { opened?: OpenedRound }) =>
   buildGovernedCall(
     input.order.circuit === 'propose' && 'run' in input.order ? { ...deps, accountLedger: notYetRaised } : deps,
     { ...input, opened: input.opened ?? openedFor(input.order) }
   );
 
-type Handed = { options: any; zk: unknown };
 const depsWith = (
   log: string[],
-  handed: Handed[],
+  handed: CallHanded[],
   over: {
-    build?: (options: any) => Promise<any>;
+    build?: (asked: CallAsked) => Promise<CallBuilt>;
     prove?: () => Promise<{ serialize(): Uint8Array }>;
   } = {}
 ): GovernedCallDeps => ({
-  ledger: {
-    ZswapSecretKeys: { fromSeed: () => ({ coinPublicKey: 'cpk', encryptionPublicKey: 'epk', clear: () => {} }) }
-  },
-  runtimeState: { deserialize: (b: Uint8Array) => ({ state: [...b] }) },
-  contracts: new Proxy(
-    {},
-    {
-      get: (_t, name) => {
-        log.push(`reached ${String(name)}`);
-        if (name !== 'buildCall') return undefined;
-        return async (zk: unknown, options: any) => {
-          handed.push({ options, zk });
-          if (over.build) return over.build(options);
-          return { private: { nextPrivateState: options.initialPrivateState, unprovenTx: 'UNPROVEN' } };
-        };
-      }
+  ledger: Ledger,
+  runtimeState: { deserialize: () => new ContractState() },
+  contracts: new Proxy(aCallBuilder(handed, over.build), {
+    get: (builder, name) => {
+      log.push(`reached ${String(name)}`);
+      return name === 'buildCall' ? builder.buildCall : undefined;
     }
-  ) as GovernedCallDeps['contracts'],
+  }),
   accountCompiled: 'COMPILED',
   network: 'undeployed',
   accountZkConfig: 'ZK',
   accountPure,
   /* The chain holds every proposal asked about open. */
-  accountLedger: () => aLedgerHolding(),
+  accountLedger: () => anAccountLedger(aLedgerHolding()),
   vaultDetails,
   prove:
     over.prove ??
-    (async (u: unknown, circuit?: string) => {
-      log.push(`proved ${String(u)} for ${circuit}`);
+    (async (u, circuit) => {
+      /* UNPROVEN: the very transaction the builder answered, not one made anywhere else. */
+      log.push(
+        `proved ${handed.some((h) => h.built?.private.unprovenTx === u) ? 'UNPROVEN' : 'another'} for ${circuit}`
+      );
       return { serialize: () => new Uint8Array([9, 9]) };
     }),
   random: (n) => new Uint8Array(n).fill(7)
@@ -255,17 +261,17 @@ describe('THE RECORD FOR ONE CALL', () => {
         proposalSalt: 'cd'.repeat(32)
       } as GovernedCallOrder
     ]) {
+      const materialCarryingIt = { ...material, invite };
+      const openedCarryingIt = { ...openedFor(order), invite };
       /* RED WHEN: a page's builder composes a record from material that carries the key a wallet takes an invited seat with. */
-      expect(() => recordForOneCall(order, { ...material, invite } as never), order.circuit).toThrow(
-        WalletKeyNotForAPage
-      );
-      expect(() => recordForOneCall(order, material, { ...openedFor(order), invite } as never), order.circuit).toThrow(
-        WalletKeyNotForAPage
-      );
+      expect(() => recordForOneCall(order, materialCarryingIt), order.circuit).toThrow(WalletKeyNotForAPage);
+      expect(() => recordForOneCall(order, material, openedCarryingIt), order.circuit).toThrow(WalletKeyNotForAPage);
       /* RED WHEN: a record this page built answers a witness that asks it for an invitation, rather than refusing. */
       const r = recordForOneCall(order, material);
       expect(() => (r as { invite?: unknown }).invite, order.circuit).toThrow(WalletKeyNotForAPage);
       expect(Object.keys(r)).not.toContain('invite');
+      /* RED WHEN: a copy of the record reads a field the call refuses. */
+      expect(() => ({ ...r }), order.circuit).not.toThrow();
     }
   });
 
@@ -364,25 +370,25 @@ describe("THE CIRCUIT'S ARGUMENTS", () => {
 describe('ONE GOVERNED CALL', () => {
   it("reaches one call builder, hands it the record as a value with this account's state and the served parameters, and proves for the named circuit", async () => {
     const log: string[] = [];
-    const handed: Handed[] = [];
+    const handed: CallHanded[] = [];
     const out = await build(depsWith(log, handed), { account: ACCOUNT.toUpperCase(), order: raise, material, chain });
     expect(out.proven).toEqual(new Uint8Array([9, 9]));
     /* RED WHEN: any other entry point of the package is reached - one that reads or writes a private-state store among them. */
     expect(log).toEqual(['reached buildCall', 'proved UNPROVEN for propose']);
-    const { options, zk } = handed[0]!;
-    expect(zk).toBe('ZK');
-    expect(options.compiledContract).toBe('COMPILED');
-    expect(options.circuitId).toBe('propose');
-    expect(options.contractAddress).toBe(ACCOUNT);
+    const { asked, zkConfig } = handed[0]!;
+    expect(zkConfig).toBe('ZK');
+    expect(asked.compiledContract).toBe('COMPILED');
+    expect(asked.circuitId).toBe('propose');
+    expect(asked.contractAddress).toBe(ACCOUNT);
     /* RED WHEN: the call is built on states other than the account's and the parameters served, or for another network. */
-    expect(options.read).toEqual({
+    expect(asked.read).toEqual({
       contract: new Uint8Array([1]),
       zswap: SPENDS_NO_COIN,
       parameters: new Uint8Array([2])
     });
-    expect(options.network).toBe('undeployed');
+    expect(asked.network).toBe('undeployed');
     /* RED WHEN: the call is given a store and a key rather than the record, or reads any contract but the account. */
-    expect(Object.keys(options).sort()).toEqual([
+    expect(Object.keys(asked).sort()).toEqual([
       'args',
       'circuitId',
       'coinPublicKey',
@@ -392,11 +398,11 @@ describe('ONE GOVERNED CALL', () => {
       'network',
       'read'
     ]);
-    expect(options.args).toEqual(argumentsFor(raise, RAISE_BY));
+    expect(asked.args).toEqual(argumentsFor(raise, RAISE_BY));
   });
 
   it("OVERWRITES THE SIGNER'S THREE WHEN THE CALL IS DONE, AND WHEN THE PROOF FAILS", async () => {
-    const handed: Handed[] = [];
+    const handed: CallHanded[] = [];
     await build(depsWith([], handed), { account: ACCOUNT, order: approve, material, chain });
     await expect(
       build(
@@ -409,30 +415,30 @@ describe('ONE GOVERNED CALL', () => {
       )
     ).rejects.toThrow('prover gave up');
     /* RED WHEN: a record keeps the signer's key after its one call. */
-    for (const { options } of handed) {
-      const r = options.initialPrivateState;
-      expect([...r.secretKey, ...r.blinding, ...r.scope].every((b: number) => b === 0)).toBe(true);
-    }
+    for (const { asked } of handed)
+      for (const field of ['secretKey', 'blinding', 'scope'])
+        expect(fieldHandedIn(asked, field), field).toEqual(new Uint8Array(32));
     /* The account half is not the signer's, and is left as it was. */
-    expect(handed[1]!.options.initialPrivateState.proposalSalt).toEqual(bytes(half.proposalSalt));
+    expect(fieldHandedIn(handed[1]!.asked, 'proposalSalt')).toEqual(bytes(half.proposalSalt));
   });
 
   it('EACH CALL IS COMPOSED FROM ITS OWN ORDER: what one call left in its record is never what the next one starts from', async () => {
-    const handed: Handed[] = [];
+    const handed: CallHanded[] = [];
     const saltsAtTheStart: string[] = [];
     const deps = depsWith([], handed, {
       /*
        * A call builder that scribbles over the salt of the record it was handed, as a
        * write into a shared record would, after noting the salt the call started with.
        */
-      build: async (options) => {
-        const r = options.initialPrivateState;
-        if (options.circuitId === 'propose') {
-          saltsAtTheStart.push(Buffer.from(r.proposalSalt).toString('hex'));
+      build: async (asked) => {
+        if (asked.circuitId === 'propose') {
+          const salt = fieldHandedIn(asked, 'proposalSalt');
+          if (!(salt instanceof Uint8Array)) throw new Error('a raise was handed a record without its salt');
+          saltsAtTheStart.push(hex(salt));
           /* The record is frozen, so the scribble lands in its bytes, which are the record's own. */
-          r.proposalSalt.fill(0xee);
+          salt.fill(0xee);
         }
-        return { private: { nextPrivateState: r, unprovenTx: 'U' } };
+        return builtUnchanged(asked);
       }
     });
     /* A second run, raised with a fresh salt of its own. */
@@ -446,13 +452,16 @@ describe('ONE GOVERNED CALL', () => {
     }
     /* RED WHEN: a record is kept between calls - the second raise then starts from what the first left behind. */
     expect(saltsAtTheStart).toEqual([half.proposalSalt, salt]);
-    expect(new Set(handed.map((h) => h.options.initialPrivateState)).size).toBe(4);
+    expect(new Set(handed.map((h) => h.asked.initialPrivateState)).size).toBe(4);
   });
 
   it('A CALL THAT CHANGED THE RECORD IT WAS HANDED IS REFUSED BEFORE IT IS PROVED, because nothing here would keep the change', async () => {
     const log: string[] = [];
     const deps = depsWith(log, [], {
-      build: async (options) => ({ private: { nextPrivateState: { ...options.initialPrivateState }, unprovenTx: 'U' } })
+      build: async (asked) => {
+        const unchanged = builtUnchanged(asked);
+        return { private: { ...unchanged.private, nextPrivateState: { ...recordHandedIn(asked) } } };
+      }
     });
     /* RED WHEN: a changed record is let through - a circuit's write would then be dropped without a word. */
     await expect(build(deps, { account: ACCOUNT, order: raise, material, chain })).rejects.toThrow(
@@ -526,7 +535,7 @@ describe('ONE GOVERNED CALL', () => {
       facts: RUN_MADE.made.facts.map((f, i) => (i === 0 ? { ...f, amount: f.amount + 1n } : f)),
       raising: RAISING
     };
-    const holdingIt = () => aLedgerHolding();
+    const holdingIt = () => anAccountLedger(aLedgerHolding());
     for (const [deps, made, says] of [
       [depsWith([], []), undefined, /did not rebuild what this proposal pays/u],
       [depsWith([], []), otherAmounts, /not what this device rebuilt/u],
@@ -558,7 +567,7 @@ describe('ONE GOVERNED CALL', () => {
           { ...depsWith([], []), contracts: depsWith(log, []).contracts },
           {
             account: ACCOUNT,
-            order: { ...raise, half: { ...(raise as any).half, changeAmount: '0' } } as GovernedCallOrder,
+            order: { ...raise, half: { ...raise.half, changeAmount: '0' } },
             material,
             chain,
             opened: zero
@@ -579,9 +588,9 @@ describe('ONE GOVERNED CALL', () => {
   it('THE RECORD IS FROZEN FOR THE CALL: a circuit that writes into it fails there', async () => {
     const refused = await build(
       depsWith([], [], {
-        build: async (options) => {
-          options.initialPrivateState.proposalSalt = new Uint8Array(32);
-          return { private: { nextPrivateState: options.initialPrivateState, unprovenTx: 'U' } };
+        build: async (asked) => {
+          Object.assign(recordHandedIn(asked), { proposalSalt: new Uint8Array(32) });
+          return builtUnchanged(asked);
         }
       }),
       { account: ACCOUNT, order: raise, material, chain }
@@ -597,7 +606,8 @@ describe('ONE GOVERNED CALL', () => {
       await expect(
         build(depsWith(log, []), {
           account: ACCOUNT,
-          order: { circuit, proposal: 'aa'.repeat(32) } as unknown as GovernedCallOrder,
+          // @ts-expect-error a circuit no order names, as an order from elsewhere may carry
+          order: { circuit, proposal: 'aa'.repeat(32) },
           material,
           chain
         })
@@ -666,10 +676,10 @@ const setIt: GovernedCallOrder = {
 
 describe('A SEAT AND A THRESHOLD, BUILT ON THE DEVICE', () => {
   it("a governance raise is the merged circuit on its governance branch, with the contract's own payload for the address invited and its own no-vault", async () => {
-    const handed: Handed[] = [];
+    const handed: CallHanded[] = [];
     await build(depsWith([], handed), { account: ACCOUNT, order: seatRaise, material, chain });
     /* RED WHEN: the branch flag, the payload or the vault is not the governance round the invitation makes. */
-    expect(handed[0]!.options.args).toEqual([
+    expect(handed[0]!.asked.args).toEqual([
       accountPure.signerInvitePayload(bytes(ADDRESS), bytes(RIGHTS), 0n),
       new Uint8Array(32),
       0n,
@@ -680,15 +690,15 @@ describe('A SEAT AND A THRESHOLD, BUILT ON THE DEVICE', () => {
       accountPure.noVault(),
       BigInt(RAISE_BY)
     ]);
-    expect(handed[0]!.options.circuitId).toBe('propose');
+    expect(handed[0]!.asked.circuitId).toBe('propose');
   });
 
   it('a removal is removeSignerAndSetThreshold keeping the threshold, for the leaf named and the proposal its removal payload makes', async () => {
-    const handed: Handed[] = [];
+    const handed: CallHanded[] = [];
     await build(depsWith([], handed), { account: ACCOUNT, order: removeIt, material, chain });
     /* RED WHEN: a removal is built for another leaf or round, or names a threshold other than the 0 that keeps the one in force. */
-    expect(handed[0]!.options.args).toEqual([bytes(LEAF), 0n, bytes(removalId)]);
-    expect(handed[0]!.options.circuitId).toBe('removeSignerAndSetThreshold');
+    expect(handed[0]!.asked.args).toEqual([bytes(LEAF), 0n, bytes(removalId)]);
+    expect(handed[0]!.asked.circuitId).toBe('removeSignerAndSetThreshold');
     /* RED WHEN: a removal is built for a proposal that invites somebody. */
     expect(() =>
       refuseARaiseThatIsNotTheRecordedOne({ accountPure }, { ...removeIt, proposal: seatRoundId(ADDRESS, SALT) })
@@ -702,7 +712,7 @@ describe('A SEAT AND A THRESHOLD, BUILT ON THE DEVICE', () => {
   it("a seat raised with a new threshold is raised on that threshold's payload, and one larger than the account stores is never built", () => {
     const at = (threshold?: string) =>
       identityOfAChange(
-        { accountPure } as never,
+        { accountPure },
         { kind: 'add-signer', address: ADDRESS, scope: RIGHTS, ...(threshold === undefined ? {} : { threshold }) },
         SALT
       ).chainId;
@@ -732,19 +742,19 @@ describe('A SEAT AND A THRESHOLD, BUILT ON THE DEVICE', () => {
         bytes(SALT)
       )
     );
-    const raise: GovernedCallOrder = {
+    const raiseIt: GovernedCallOrder = {
       circuit: 'propose',
       governance: { kind: 'remove-signer', leaf: LEAF, threshold: '2' },
       half: { ...half, proposalSalt: SALT, changeAmount: '0' },
       proposal: withTwo
     };
     /* RED WHEN: the raise is proved on a payload that keeps the threshold instead of the one the removal names. */
-    expect(() => refuseARaiseThatIsNotTheRecordedOne({ accountPure }, raise)).not.toThrow();
+    expect(() => refuseARaiseThatIsNotTheRecordedOne({ accountPure }, raiseIt)).not.toThrow();
     const carry: GovernedCallOrder = { ...removeIt, threshold: '2', proposal: withTwo };
-    const handed: Handed[] = [];
-    await build(depsWith([], handed), { account: ACCOUNT, order: carry, material, chain, opened: openedFor(raise) });
+    const handed: CallHanded[] = [];
+    await build(depsWith([], handed), { account: ACCOUNT, order: carry, material, chain, opened: openedFor(raiseIt) });
     /* RED WHEN: a removal raised with a threshold cannot be carried out with that threshold. */
-    expect(handed[0]!.options.args).toEqual([bytes(LEAF), 2n, bytes(withTwo)]);
+    expect(handed[0]!.asked.args).toEqual([bytes(LEAF), 2n, bytes(withTwo)]);
     for (const other of ['0', '3']) {
       /* RED WHEN: a removal raised with one threshold is carried out with another, or with the one in force kept. */
       await expect(
@@ -753,16 +763,16 @@ describe('A SEAT AND A THRESHOLD, BUILT ON THE DEVICE', () => {
           order: { ...carry, threshold: other },
           material,
           chain,
-          opened: openedFor(raise)
+          opened: openedFor(raiseIt)
         })
       ).rejects.toThrow(/does not match the company's own record of this proposal/u);
     }
   });
 
   it('a threshold change is setThreshold with the number and the proposal', async () => {
-    const handed: Handed[] = [];
+    const handed: CallHanded[] = [];
     await build(depsWith([], handed), { account: ACCOUNT, order: setIt, material, chain });
-    expect(handed[0]!.options.args).toEqual([2n, bytes(thresholdRoundId(2n, SALT))]);
+    expect(handed[0]!.asked.args).toEqual([2n, bytes(thresholdRoundId(2n, SALT))]);
     await expect(
       build(depsWith([], []), {
         account: ACCOUNT,
@@ -817,7 +827,8 @@ describe('A SEAT AND A THRESHOLD, BUILT ON THE DEVICE', () => {
     await expect(
       build(depsWith(log, []), {
         account: ACCOUNT,
-        order: { ...seatRaise, governance: { kind: 'rotate-signer', leaf: LEAF } } as unknown as GovernedCallOrder,
+        // @ts-expect-error a round of a kind no order names, as an order from elsewhere may carry
+        order: { ...seatRaise, governance: { kind: 'rotate-signer', leaf: LEAF } },
         material,
         chain,
         opened: openedFor(seatRaise)
@@ -835,9 +846,9 @@ describe('AN APPROVAL OF A SEAT OR A THRESHOLD IS BOUND TO THE CHANGE ASKED FOR'
       proposal: id,
       of: { governance: { kind: 'add-signer', address: ADDRESS, scope: RIGHTS }, proposalSalt: SALT }
     };
-    const handed: Handed[] = [];
+    const handed: CallHanded[] = [];
     await build(depsWith([], handed), { account: ACCOUNT, order: bound, material, chain });
-    expect(handed[0]!.options.args).toEqual([bytes(id)]);
+    expect(handed[0]!.asked.args).toEqual([bytes(id)]);
     for (const order of [
       {
         ...bound,
@@ -876,13 +887,13 @@ describe('ADOPTING A NEW VAULT FROM THE DEVICE THAT CREATED IT', () => {
 
   it('IS BUILT WITH THE VAULT AND THE PROPOSAL, AND THE SALT ITS IDENTITY WAS MADE WITH, AND NOTHING ELSE', async () => {
     const log: string[] = [];
-    const handed: Handed[] = [];
+    const handed: CallHanded[] = [];
     await build(depsWith(log, handed), { account: ACCOUNT, order: adopt, material, chain });
-    expect(handed[0]!.options.circuitId).toBe('adopt');
+    expect(handed[0]!.asked.circuitId).toBe('adopt');
     /* RED WHEN: the adoption is built for another vault or proposal than the one approved. */
-    expect(handed[0]!.options.args).toEqual([bytes(VAULT), bytes(id)]);
-    expect(handed[0]!.options.initialPrivateState.proposalSalt).toEqual(bytes(salt));
-    expect(() => handed[0]!.options.initialPrivateState.assetId).toThrow(NotReadByAnApproval);
+    expect(handed[0]!.asked.args).toEqual([bytes(VAULT), bytes(id)]);
+    expect(fieldHandedIn(handed[0]!.asked, 'proposalSalt')).toEqual(bytes(salt));
+    expect(() => fieldHandedIn(handed[0]!.asked, 'assetId')).toThrow(NotReadByAnApproval);
   });
 
   it('REFUSES AN ADOPTION OF ANOTHER VAULT THAN THE PROPOSAL NAMES, BEFORE ANYTHING IS BUILT', async () => {
@@ -897,7 +908,7 @@ describe('ADOPTING A NEW VAULT FROM THE DEVICE THAT CREATED IT', () => {
   });
 
   it("A RAISE OF THE ADOPTION ROUND COMMITS TO THE CONTRACT'S OWN PAYLOAD FOR THAT VAULT", async () => {
-    const handed: Handed[] = [];
+    const handed: CallHanded[] = [];
     const g = { kind: 'adopt-vault', vault: VAULT } as const;
     const raiseIt: GovernedCallOrder = {
       circuit: 'propose',
@@ -907,8 +918,8 @@ describe('ADOPTING A NEW VAULT FROM THE DEVICE THAT CREATED IT', () => {
     };
     await build(depsWith([], handed), { account: ACCOUNT, order: raiseIt, material, chain });
     /* RED WHEN: the proposal raised is not the adoption of this vault, under no vault. */
-    expect(handed[0]!.options.args[0]).toEqual(accountPure.adoptVaultPayload(bytes(VAULT)));
-    expect(handed[0]!.options.args[7]).toEqual(accountPure.noVault());
+    expect(handed[0]!.asked.args?.[0]).toEqual(accountPure.adoptVaultPayload(bytes(VAULT)));
+    expect(handed[0]!.asked.args?.[7]).toEqual(accountPure.noVault());
   });
 });
 
@@ -928,14 +939,14 @@ describe("THE PAY-RECORD KEY COMMITTED AND SEALED, FROM THE FOUNDING SIGNER'S DE
   };
 
   it('THE SEAL IS BUILT WITH THE FOUR ENTRIES, THE COMMITMENT AND THE PROPOSAL, AND THE SALT ITS IDENTITY WAS MADE WITH', async () => {
-    const handed: Handed[] = [];
+    const handed: CallHanded[] = [];
     await build(depsWith([], handed), { account: ACCOUNT, order: seal, material, chain });
-    expect(handed[0]!.options.circuitId).toBe('sealPayKey');
+    expect(handed[0]!.asked.circuitId).toBe('sealPayKey');
     /* RED WHEN: the seal is built with other entries, another commitment or another proposal than the ones named. */
-    expect(handed[0]!.options.args).toEqual([wrap.map(bytes), bytes(COMMITMENT), bytes(id)]);
+    expect(handed[0]!.asked.args).toEqual([wrap.map(bytes), bytes(COMMITMENT), bytes(id)]);
     /* RED WHEN: the circuit is handed another salt than the proposal's, so it recomputes another identity and refuses. */
-    expect(handed[0]!.options.initialPrivateState.proposalSalt).toEqual(bytes(salt));
-    expect(() => handed[0]!.options.initialPrivateState.assetId).toThrow(NotReadByAnApproval);
+    expect(fieldHandedIn(handed[0]!.asked, 'proposalSalt')).toEqual(bytes(salt));
+    expect(() => fieldHandedIn(handed[0]!.asked, 'assetId')).toThrow(NotReadByAnApproval);
   });
 
   it('REFUSES A SEAL OF ANOTHER KEY THAN THE PROPOSAL COMMITS TO, OR NOT FOUR ENTRIES, BEFORE ANYTHING IS BUILT', async () => {
@@ -959,7 +970,7 @@ describe("THE PAY-RECORD KEY COMMITTED AND SEALED, FROM THE FOUNDING SIGNER'S DE
   });
 
   it("A RAISE OF THE PROPOSAL COMMITS TO THE CONTRACT'S OWN PAYLOAD FOR THAT COMMITMENT, AND AN APPROVAL IS OF THAT PROPOSAL", async () => {
-    const handed: Handed[] = [];
+    const handed: CallHanded[] = [];
     const g = { kind: 'pay-key', commitment: COMMITMENT } as const;
     const raiseIt: GovernedCallOrder = {
       circuit: 'propose',
@@ -969,15 +980,15 @@ describe("THE PAY-RECORD KEY COMMITTED AND SEALED, FROM THE FOUNDING SIGNER'S DE
     };
     await build(depsWith([], handed), { account: ACCOUNT, order: raiseIt, material, chain });
     /* RED WHEN: the proposal raised is not the commitment to this key, under no vault. */
-    expect(handed[0]!.options.args[0]).toEqual(accountPure.payKeyPayload(bytes(COMMITMENT)));
-    expect(handed[0]!.options.args[7]).toEqual(accountPure.noVault());
+    expect(handed[0]!.asked.args?.[0]).toEqual(accountPure.payKeyPayload(bytes(COMMITMENT)));
+    expect(handed[0]!.asked.args?.[7]).toEqual(accountPure.noVault());
     const approveIt: GovernedCallOrder = {
       circuit: 'approve',
       proposal: id,
       of: { governance: g, proposalSalt: salt }
     };
     await build(depsWith([], handed), { account: ACCOUNT, order: approveIt, material, chain });
-    expect(handed[1]!.options.args).toEqual([bytes(id)]);
+    expect(handed[1]!.asked.args).toEqual([bytes(id)]);
     /* RED WHEN: an approval this device's own record says is for one key is built when the service names another. */
     await expect(
       build(depsWith([], []), {
@@ -1022,11 +1033,11 @@ describe("A VAULT'S OWN APPROVALS NEEDED, AND A WITHDRAWAL, BUILT ON THE DEVICE"
   const withdraw: GovernedCallOrder = { circuit: 'cancel', proposal: idOf(run, half.proposalSalt) };
 
   it("a vault's change is setVaultThreshold with the vault, the number and the proposal, and reads only the proposal's salt", async () => {
-    const handed: Handed[] = [];
+    const handed: CallHanded[] = [];
     await build(depsWith([], handed), { account: ACCOUNT, order: setTheVault, material, chain });
     /* RED WHEN: the vault's change is built for another vault, another number or another proposal, or in another order. */
-    expect(handed[0]!.options.args).toEqual([bytes(VAULT), 2n, bytes(vaultRoundId(VAULT, 2n, SALT))]);
-    expect(handed[0]!.options.circuitId).toBe('setVaultThreshold');
+    expect(handed[0]!.asked.args).toEqual([bytes(VAULT), 2n, bytes(vaultRoundId(VAULT, 2n, SALT))]);
+    expect(handed[0]!.asked.circuitId).toBe('setVaultThreshold');
     const r = recordForOneCall(setTheVault, material);
     expect(r.proposalSalt).toEqual(bytes(SALT));
     expect(() => r.assetBlinding).toThrow(NotReadByAnApproval);
@@ -1049,10 +1060,10 @@ describe("A VAULT'S OWN APPROVALS NEEDED, AND A WITHDRAWAL, BUILT ON THE DEVICE"
   });
 
   it("a withdrawal is cancel with the proposal's identity alone, and only for the proposal this device opened", async () => {
-    const handed: Handed[] = [];
+    const handed: CallHanded[] = [];
     await build(depsWith([], handed), { account: ACCOUNT, order: withdraw, material, chain });
-    expect(handed[0]!.options.args).toEqual([bytes(idOf(run, half.proposalSalt))]);
-    expect(handed[0]!.options.circuitId).toBe('cancel');
+    expect(handed[0]!.asked.args).toEqual([bytes(idOf(run, half.proposalSalt))]);
+    expect(handed[0]!.asked.circuitId).toBe('cancel');
     const log: string[] = [];
     /* RED WHEN: a device withdraws whatever proposal it is handed rather than the one it opened. */
     await expect(
@@ -1081,7 +1092,7 @@ describe("A VAULT'S OWN APPROVALS NEEDED, AND A WITHDRAWAL, BUILT ON THE DEVICE"
     );
     /* A device not given the function for a vault's change makes no identity for one. */
     const { setVaultThresholdPayload: _gone, ...without } = accountPure;
-    expect(() => identityOfAChange({ accountPure: without as never }, vaultChange, SALT)).toThrow(
+    expect(() => identityOfAChange({ accountPure: without }, vaultChange, SALT)).toThrow(
       /approvals needed, so nothing was built/u
     );
   });
@@ -1111,7 +1122,7 @@ describe('A SPENDING POLICY AND ITS BAR, CARRIED OUT ONLY AS THE CHANGE THE COMP
     );
   const barRoundId = (bar: bigint, salt: string) =>
     hexOf(policyPure.proposalIdOf(policyPure.setPolicyBarPayload(bar), policyPure.noVault(), bytes(salt)));
-  const setPolicy = {
+  const setPolicy: Extract<GovernedCallOrder, { circuit: 'setPolicy' }> = {
     circuit: 'setPolicy',
     vault: VAULT,
     commitment: COMMITMENT,
@@ -1119,19 +1130,19 @@ describe('A SPENDING POLICY AND ITS BAR, CARRIED OUT ONLY AS THE CHANGE THE COMP
     proposalSalt: SALT,
     asset: ASSET,
     assetBlinding: BLINDING,
-    policy: { terms: {}, blinding: '' }
-  } as unknown as GovernedCallOrder;
-  const setBar = {
+    policy: { terms: { bands: [], periodLimit: '0', periodStart: '0', periodLength: '0' }, blinding: '' }
+  };
+  const setBar: Extract<GovernedCallOrder, { circuit: 'setPolicyBar' }> = {
     circuit: 'setPolicyBar',
     bar: '2',
     proposal: barRoundId(2n, SALT),
     proposalSalt: SALT
-  } as GovernedCallOrder;
+  };
 
   it("IS CARRIED OUT WHEN THE VAULT, THE CURRENCY'S KEY, THE COMMITMENT OR THE BAR, AND THE SALT, MAKE THE PROPOSAL NAMED", () => {
     /* The positive control: the identity made again from the honest order is the proposal's. */
-    expect(() => refuseARaiseThatIsNotTheRecordedOne({ accountPure: policyPure as never }, setPolicy)).not.toThrow();
-    expect(() => refuseARaiseThatIsNotTheRecordedOne({ accountPure: policyPure as never }, setBar)).not.toThrow();
+    expect(() => refuseARaiseThatIsNotTheRecordedOne({ accountPure: policyPure }, setPolicy)).not.toThrow();
+    expect(() => refuseARaiseThatIsNotTheRecordedOne({ accountPure: policyPure }, setBar)).not.toThrow();
   });
 
   it('A POLICY FOR ANOTHER VAULT, CURRENCY, BLINDING OR COMMITMENT, OR A BAR OF ANOTHER NUMBER, IS REFUSED BY ITS IDENTITY ALONE', () => {
@@ -1143,15 +1154,11 @@ describe('A SPENDING POLICY AND ITS BAR, CARRIED OUT ONLY AS THE CHANGE THE COMP
       { ...setPolicy, proposalSalt: 'ee'.repeat(32) },
       { ...setBar, bar: '3' },
       { ...setBar, proposalSalt: 'ee'.repeat(32) }
-    ] as GovernedCallOrder[]) {
-      /*
-       * RED WHEN: the identity of a policy or a bar carried out is not made
-       * again from every part of the order - a carrying out the device opened
-       * nothing for would then be refused only by the check that it opened it,
-       * and this one would never be seen.
-       */
+    ]) {
+      /* RED WHEN: the identity of a policy or a bar carried out is not made again from every part of the order - such a
+       * carrying out would then be refused only by the check that the device opened it, and this one never seen. */
       expect(
-        () => refuseARaiseThatIsNotTheRecordedOne({ accountPure: policyPure as never }, order),
+        () => refuseARaiseThatIsNotTheRecordedOne({ accountPure: policyPure }, order),
         JSON.stringify(order)
       ).toThrow(/not for this change/u);
     }
@@ -1159,28 +1166,32 @@ describe('A SPENDING POLICY AND ITS BAR, CARRIED OUT ONLY AS THE CHANGE THE COMP
 
   it('A BAR THAT IS NOT A WHOLE NUMBER OF AT LEAST ONE IS REFUSED BEFORE ANY IDENTITY IS MADE FOR IT', () => {
     for (const bar of ['0', '1.5', '-1', '', '00']) {
-      const order = { ...setBar, bar, proposal: barRoundId(0n, SALT) } as GovernedCallOrder;
+      const order = { ...setBar, bar, proposal: barRoundId(0n, SALT) };
       /* RED WHEN: the bar's own number is not checked, so a change needing no approvals at all has an identity made for it. */
-      expect(() => refuseARaiseThatIsNotTheRecordedOne({ accountPure: policyPure as never }, order), bar).toThrow(
+      expect(() => refuseARaiseThatIsNotTheRecordedOne({ accountPure: policyPure }, order), bar).toThrow(
         /at least one approval|not a whole number/u
       );
     }
   });
 
   it("THE WORKER SAYS WHERE THE BAR IS KEPT ONLY BY THE CONTRACT'S OWN FUNCTION, AND NAMES IT WHEN IT WAS NOT GIVEN ONE", async () => {
-    const ask = (accountPure: object) =>
-      answerVaultAsk(async () => ({ accountPure }) as never, {
+    const ask = (pure: typeof pureCircuits) =>
+      answerVaultAsk(async () => workerDepsWith({ accountPure: pure }), {
         id: 1,
         network: 'undeployed',
         ask: 'policy-bar-key'
-      } as never);
+      });
     /* RED WHEN: the key is made any other way than by the contract's own function. */
-    await expect(ask({ policyBarKey: () => new Uint8Array(32).fill(0x0b) })).resolves.toMatchObject({
+    await expect(ask({ ...pureCircuits, policyBarKey: () => new Uint8Array(32).fill(0x0b) })).resolves.toMatchObject({
       ok: true,
       value: '0b'.repeat(32)
     });
     /* RED WHEN: a worker without the function fails on an unnamed call rather than saying what it was not given. */
-    await expect(ask({})).rejects.toThrow(/not given the account's function for the key its policy bar is kept under/u);
+    const { policyBarKey: _gone, ...withoutIt } = pureCircuits;
+    // @ts-expect-error a worker given an account without the function, which the compiled account always has
+    await expect(ask(withoutIt)).rejects.toThrow(
+      /not given the account's function for the key its policy bar is kept under/u
+    );
   });
 });
 
@@ -1207,7 +1218,7 @@ describe("A SEAT, A REMOVAL, A THRESHOLD, A VAULT'S THRESHOLD, AN ADOPTION AND T
   const adoptG = { kind: 'adopt-vault', vault: V } as const;
   const payKeyG = { kind: 'pay-key', commitment: C } as const;
   /* Each honest order, then the same order handed another salt. */
-  const kinds: Array<[string, GovernedCallOrder, (salt: string) => GovernedCallOrder]> = [
+  const kinds: [string, GovernedCallOrder, (salt: string) => GovernedCallOrder][] = [
     [
       'an invitation raised',
       { circuit: 'propose', governance: seatG, half: raised, proposal: idFor(seatG) },
@@ -1328,8 +1339,6 @@ describe("A SEAT, A REMOVAL, A THRESHOLD, A VAULT'S THRESHOLD, AN ADOPTION AND T
 });
 
 describe('EVERY RUN OPEN NOW, WITH THE SIGNERS REMOVED SINCE ITS RAISE, IS READ FROM THE CHAIN ITSELF', () => {
-  const hex = (b: Uint8Array) => Buffer.from(b).toString('hex');
-  const bytes = (h: string) => Uint8Array.from(Buffer.from(h, 'hex'));
   const REMOVALS = '0e'.repeat(32);
   /* The newest state: two runs and one governance proposal open, two signers removed since the account began. */
   const holds: Record<string, bigint> = {
@@ -1338,21 +1347,26 @@ describe('EVERY RUN OPEN NOW, WITH THE SIGNERS REMOVED SINCE ITS RAISE, IS READ 
     ['a2'.repeat(32)]: 2n,
     ['a3'.repeat(32)]: 0n
   };
-  const view = {
-    openProposals: [
-      ['a1', 'a2', 'a3'].map((x) => [bytes(x.repeat(32)), bytes('00'.repeat(32))] as [Uint8Array, Uint8Array])
-    ].flat(),
+  const open: [Uint8Array, Uint8Array][] = ['a1', 'a2', 'a3'].map((x) => [bytes(x.repeat(32)), bytes('00'.repeat(32))]);
+  const holdWith = (removals: bigint) => ({
+    needed: 0n,
+    withdrawKey: new Uint8Array(32),
+    removals,
+    runHold: { placedBy: new Uint8Array(32), releaseNeeded: 0n, releaseApprovals: 0n, releaseRemovals: 0n }
+  });
+  const view = anAccountLedger({
+    openProposals: { [Symbol.iterator]: () => open[Symbol.iterator]() },
     runWindow: { member: (id: Uint8Array) => hex(id) !== 'a3'.repeat(32) },
     proposalHolds: {
       member: (id: Uint8Array) => hex(id) in holds,
-      lookup: (id: Uint8Array) => ({ removals: holds[hex(id)]! })
+      lookup: (id: Uint8Array) => holdWith(holds[hex(id)]!)
     }
+  });
+  const deps: Pick<GovernedCallDeps, 'accountPure' | 'accountLedger' | 'runtimeState'> = {
+    accountPure: { ...accountPure, removalCountKey: () => bytes(REMOVALS) },
+    accountLedger: () => view,
+    runtimeState: { deserialize: () => new ContractState() }
   };
-  const deps = {
-    accountPure: { removalCountKey: () => bytes(REMOVALS) },
-    accountLedger: (data: unknown) => data,
-    runtimeState: { deserialize: () => ({ data: view }) }
-  } as unknown as Pick<GovernedCallDeps, 'accountPure' | 'accountLedger' | 'runtimeState'>;
 
   it('gives each run open on the chain with the signers removed since its raise, and no governance proposal, whatever any list says', () => {
     /*

@@ -1,63 +1,75 @@
-import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
+
+import * as ledger from '@midnightntwrk/ledger-v9';
 import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
+import { ACT_INTENTS } from 'midnight-identity/profile/act-intents';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import { seatBarOf } from 'midnight-identity/profile/records-key';
-import { routeOf, type ActIntent } from 'midnight-identity/profile/request';
-import { ACT_INTENTS } from 'midnight-identity/profile/act-intents';
-import { newSigningKeypair, type Hex } from '../../../../src/core/crypto.js';
-import {
-  signManifestEntry,
-  type BatchHolders,
-  type ManifestEntryBody
-} from '../../../../src/midnight/record-manifest.js';
-import {
-  ACCOUNT_IN_A_TEST,
-  aTreeCompany,
-  anchorFunctions,
-  headAfterStep,
-  headsByTheAccount,
-  tagInATest
-} from '../../../../src/testing/record-tree-double.js';
+import { type ActIntent, routeOf } from 'midnight-identity/profile/request';
+import type * as SeatKeys from 'midnight-identity/profile/seat-keys';
+import { describe, expect, it, vi } from 'vitest';
+
 import { pureCircuits } from '../../../../contracts/managed/contract/index.js';
 import {
-  buildGovernedCall,
-  identityOfAChange,
-  lastRecoveryIn,
   type GovernanceOnTheWire,
-  type GovernedCallDeps
+  identityOfAChange,
+  lastRecoveryIn
 } from '../../../../packages/web-shared/src/governed-call-builder.js';
 import { fullCheckHere } from '../../../../packages/web-shared/src/records-anchored-here.js';
 import {
   approveRecoveryHere,
-  recoveryFileOf,
-  type RecoveryDoors
+  type RecoveryDoors,
+  recoveryFileOf
 } from '../../../../packages/web-shared/src/records-recovered-here.js';
-import { treeKeptInMemory, type TreeKept } from '../../../../packages/web-shared/src/tree-kept-here.js';
+import { type TreeKept, treeKeptInMemory } from '../../../../packages/web-shared/src/tree-kept-here.js';
 import type { VaultBuilderClient } from '../../../../packages/web-shared/src/vault-worker-client.js';
+import { type Hex, newSigningKeypair } from '../../../../src/core/crypto.js';
+import {
+  type BatchHolders,
+  type ManifestEntryBody,
+  signManifestEntry
+} from '../../../../src/midnight/record-manifest.js';
+import { aWorkerAnswering } from '../../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
+import { holdersAdopting } from '../../../../src/testing/account-holders-adopting.js';
+import {
+  accountStateReader,
+  accountStateServed,
+  aGovernedCallInItsOwnWords
+} from '../../../../src/testing/an-account-on-a-test-chain.js';
+import { accountAddressFrom } from '../../../../src/testing/branded-ids.js';
+import {
+  ACCOUNT_IN_A_TEST,
+  anchorFunctions,
+  aTreeCompany,
+  headAfterStep,
+  headsByTheAccount,
+  tagInATest
+} from '../../../../src/testing/record-tree-double.js';
+import {
+  aChainServing,
+  anApprovalReach,
+  aStepContext,
+  HELD as HELD_HERE,
+  intent,
+  nothingElse,
+  refusedAs,
+  WORDS
+} from './a-company-reach.test-support.js';
 import { approveProposalAction } from './approve-proposal.js';
-import { StepRefused, type ActionDefinition, type StepContext } from './definition.js';
+import type { ActionDefinition } from './definition.js';
+import { intentOf, type Over, ownWalletOver } from './own-wallet-double.test-support.js';
 import { moreThanTheFeeRefusal, notOneCallRefusal, recoveryAction, type RecoveryReach } from './recovery.js';
-import { intentOf, ownWalletOver, type Over } from './own-wallet-double.test-support.js';
-import * as ledger from '@midnightntwrk/ledger-v9';
-import { stepOverItsCall } from './step-views.test-support.js';
 import { madeByTheWords, pinnedIn } from './seats-the-words-make.test-support.js';
 
 /* Each signer's wallet's words make the seat it holds on the company. */
 vi.mock('midnight-identity/profile/seat-keys', async (real) => {
   const { seatKeysAsSeated } = await import('./seats-the-words-make.test-support.js');
-  const { committeeKeyFor } = await import('midnight-identity/profile/committee-key');
-  return seatKeysAsSeated(await real<typeof import('midnight-identity/profile/seat-keys')>(), committeeKeyFor as never);
+  const { committeeKeyFor: keyFor } = await import('midnight-identity/profile/committee-key');
+  return seatKeysAsSeated(await real<typeof SeatKeys>(), keyFor);
 });
 
-/*
- * **A RECOVERY OF THE COMPANY'S RECORDS IS RAISED, APPROVED AND CARRIED OUT FROM EACH SIGNER'S OWN WALLET.** The
- * recovery's own code is the real one (`raiseRecoveryHere`, `approveRecoveryHere`, `carryOutRecoveryHere`), over a
- * company's records, a chain and a wallet stood in for here, as the shared recovery test stands them in. What is pinned:
- * the window runs on the chain and the heads the device kept alone, asks the page for no call and no relay, sends every
- * call from the person's own wallet, which adds only DUST for the fee, and refuses a call that moves a coin or calls
- * anything else before a fee is paid. Start with "A RECOVERY RAISED IN ONE WALLET".
- */
+/* A recovery of the company's records is raised, approved and carried out from each signer's own wallet, every call from
+ * the person's own wallet paying only DUST for its fee; start with "A RECOVERY RAISED IN ONE WALLET". */
 
 const COMPANY = 'acct_recovered';
 const ACCOUNT = ACCOUNT_IN_A_TEST;
@@ -79,12 +91,7 @@ const HELD: BatchHolders = {
 const INDEXER = { indexerUri: 'https://indexer.invalid/api', indexerWsUri: 'wss://indexer.invalid/ws' };
 const NOW = new Date('2026-10-11T00:00:00Z');
 const LATEST_SECONDS = String(new Date('2026-10-12T00:00:00Z').getTime() / 1000);
-const WORDS = JSON.parse(readFileSync(new URL('../locales/en.json', import.meta.url), 'utf8')) as Record<
-  string,
-  string
->;
 const b64 = (s: string) => Buffer.from(s).toString('base64');
-const hexOfBytes = (b: Uint8Array): string => Buffer.from(b).toString('hex');
 const person = (id: string, version: number, digest: string): ManifestEntryBody => ({
   store: 'company',
   kind: 'person',
@@ -130,75 +137,21 @@ const aChain = (c: ReturnType<typeof aTreeCompany>) => {
     p.held = 'closed';
   };
   const state = (): string =>
-    b64(
-      JSON.stringify({
-        anchor: c.landed.length === 0 ? '00'.repeat(32) : c.landed[c.landed.length - 1]!.head,
-        lastRecovery: latest.recovery
-      })
-    );
+    accountStateServed(c.landed.length === 0 ? '00'.repeat(32) : c.landed[c.landed.length - 1]!.head, latest.recovery);
   return { proposals, sent, takes, state };
 };
 
-const stateReader = {
-  accountPure: pureCircuits as unknown as GovernedCallDeps['accountPure'],
-  runtimeState: { deserialize: (b: Uint8Array) => ({ data: b }) },
-  accountLedger: (data: unknown) => {
-    const o = JSON.parse(Buffer.from(data as Uint8Array).toString()) as { anchor: string; lastRecovery: string | null };
-    const roles = new Map<string, string>([[hexOfBytes(pureCircuits.anchorKey()), o.anchor]]);
-    if (o.lastRecovery !== null) roles.set(hexOfBytes(pureCircuits.lastRecoveryKey()), o.lastRecovery);
-    return {
-      signerRoles: {
-        member: (k: Uint8Array) => roles.has(hexOfBytes(k)),
-        lookup: (k: Uint8Array) => Buffer.from(roles.get(hexOfBytes(k))!, 'hex')
-      }
-    };
-  }
-};
+/* The account's own reader of a test chain's state. */
+const stateReader = accountStateReader();
 
 /** The wallet's builder over the test's chain: each call built by the real builder, its proof stood in for by its own words. */
 const builderOver = (c: ReturnType<typeof aTreeCompany>, chain: ReturnType<typeof aChain>, fails = false) => ({
   ownSeat: async (m: { blinding: string }) => m.blinding,
   anchorsOnChain: async () => c.onChain(),
   proposalIdentity: async (change: GovernanceOnTheWire, salt: string) =>
-    identityOfAChange({ accountPure: pureCircuits as unknown as GovernedCallDeps['accountPure'] }, change, salt),
-  governedCall: async (input: Parameters<VaultBuilderClient['governedCall']>[0]) => {
-    let circuit = '';
-    const deps = {
-      ledger: {
-        ZswapSecretKeys: { fromSeed: () => ({ coinPublicKey: 'cpk', encryptionPublicKey: 'epk', clear: () => {} }) },
-        ZswapChainState: class {},
-        LedgerParameters: { deserialize: (b: Uint8Array) => b }
-      },
-      runtimeState: { deserialize: (b: Uint8Array) => ({ data: b }) },
-      network: 'undeployed',
-      contracts: {
-        buildCall: async (_zk: unknown, o: { circuitId: string; initialPrivateState: unknown }) => {
-          circuit = o.circuitId;
-          return { private: { nextPrivateState: o.initialPrivateState, unprovenTx: 'UNPROVEN' } };
-        }
-      },
-      accountCompiled: 'COMPILED',
-      accountZkConfig: 'ZK',
-      accountPure: pureCircuits,
-      prove: async () => ({ serialize: () => new TextEncoder().encode('proved') }),
-      random: (n: number) => new Uint8Array(n).fill(7),
-      /* This wallet's clock is the test's, which a raise's deadline is judged against. */
-      now: () => NOW.getTime()
-    } as unknown as GovernedCallDeps;
-    await buildGovernedCall(deps, {
-      ...input,
-      chain: { accountState: new Uint8Array(0), parameters: new Uint8Array(0) }
-    });
-    return {
-      tx: b64(
-        JSON.stringify({
-          circuit,
-          proposal: String(input.order.proposal).toLowerCase(),
-          by: input.material.signingSecret
-        })
-      )
-    };
-  },
+    identityOfAChange({ accountPure: pureCircuits }, change, salt),
+  /* This wallet's clock is the test's, which a raise's deadline is judged against. */
+  governedCall: aGovernedCallInItsOwnWords(() => NOW.getTime()),
   roundsOnChain: async ({ chainIds, seat }: { chainIds: readonly string[]; seat?: string }) =>
     Object.fromEntries(
       chainIds.map((id) => {
@@ -256,42 +209,36 @@ const aWallet = async (
     seatOf: (k: Hex) => seats.get(k) ?? null,
     checked: kept.checked
   });
-  const builder = builderOver(c, chain, o.carryFails === true);
+  const builder = aWorkerAnswering(builderOver(c, chain, o.carryFails === true));
   const reach: RecoveryReach = {
     chain: () => ({
-      holders: async () =>
-        ({
-          seats: [A.blinding, B.blinding, C.blinding],
-          committee: [],
-          approvals: o.approvals ?? HELD.approvals,
-          seatBar: o.approvals ?? 2,
-          policyBar: null,
-          vaultThresholds: [],
-          adoptedVaults: [],
-          account: ACCOUNT
-        }) as never,
+      holders: async () => ({
+        ...holdersAdopting([]),
+        seats: [A.blinding, B.blinding, C.blinding],
+        approvals: o.approvals ?? HELD.approvals,
+        seatBar: o.approvals ?? 2,
+        account: accountAddressFrom(ACCOUNT)
+      }),
       callState: async () => null,
       indexer: INDEXER
     }),
-    builder: () => builder as unknown as VaultBuilderClient,
+    builder: () => builder,
     kept: () => kept,
     ownWallet: () => ownWalletOver(chain, log, o),
     now: () => NOW.getTime(),
-    pause: async () => {},
+    pause: async () => undefined,
     watch: { everyMs: 1000, withinMs: 3000 }
   };
-  const ctxOf = (intent: ActIntent) => {
+  const ctxOf = (asked: ActIntent) => {
     const told: Record<string, string | number> = {};
     /* The signer's own wallet, whose words make the seat it signs with. */
-    const identity = identityFromSecret(newSecret());
+    const secret = newSecret();
+    const identity = identityFromSecret(secret);
     madeByTheWords(identity, LABEL, who.secret);
-    const ctx = stepOverItsCall({
-      intent,
-      asker: { origin: 'https://app.example', name: 'Payroll', rdns: 'example.payroll' },
-      person: 'usr_a',
-      held: { identity, account: 0 },
-      at: { step: 1, steps: 3 },
-      signal: new AbortController().signal,
+    const ctx = aStepContext({
+      intent: asked,
+      steps: 3,
+      held: { identity, secret, account: 0 },
       relay: async () => {
         log.push('relay asked');
         throw new Error('a recovery relays nothing through the page');
@@ -303,38 +250,31 @@ const aWallet = async (
       tell: (x: Record<string, string | number>) => {
         Object.assign(told, x);
       },
-      show: () => {},
       sentByTheWallet: () => {
         log.push('act told of a send');
       },
-      keyring: {
-        open: () => ({
-          read: () =>
-            pinnedIn(
-              {
-                accounts: {
-                  [COMPANY]: {
-                    signerId: 's',
-                    signingSecret: who.secret,
-                    blinding: who.blinding,
-                    scope: SCOPE,
-                    wrappingSecret: '02'.repeat(32)
-                  }
-                }
-              },
-              LABEL,
-              ACCOUNT
-            )
-        }),
-        keep: async () => {}
-      }
-    }) as unknown as StepContext;
+      keys: pinnedIn(
+        {
+          accounts: {
+            [COMPANY]: {
+              signerId: 's',
+              signingSecret: who.secret,
+              blinding: who.blinding,
+              scope: SCOPE,
+              wrappingSecret: '02'.repeat(32)
+            }
+          }
+        },
+        LABEL,
+        ACCOUNT
+      )
+    });
     return { ctx, told };
   };
-  const run = async (def: ActionDefinition, intent: ActIntent, told: Record<string, string | number> = {}) => {
-    const { ctx, told: here } = ctxOf(intent);
+  const run = async (def: ActionDefinition, asked: ActIntent, told: Record<string, string | number> = {}) => {
+    const { ctx, told: here } = ctxOf(asked);
     try {
-      for (const step of def.steps(intent)) await step.run(ctx);
+      for (const step of def.steps(asked)) await step.run(ctx);
     } finally {
       Object.assign(told, here);
     }
@@ -345,21 +285,29 @@ const aWallet = async (
     account: ACCOUNT,
     material: { signingSecret: who.secret, blinding: who.blinding, scope: SCOPE },
     indexer: INDEXER,
-    builder: builder as unknown as RecoveryDoors['builder'],
+    builder,
     onChain: c.onChain,
     checked: kept.checked,
     headers: kept.headers,
     window: () => kept.windows.read(COMPANY),
     send: { ownWallet: { send: async (tx: string) => chain.takes(tx), chosen: async () => true } },
-    watch: { everyMs: 1000, withinMs: 3000, sleep: async () => {} },
+    watch: { everyMs: 1000, withinMs: 3000, sleep: async () => undefined },
     now: () => NOW
   });
   return { reach, run, doors };
 };
 
 const BASE = { record: COMPANY, company: LABEL, account: ACCOUNT };
-const raising = (): ActIntent =>
-  ({ name: 'recovery', fields: { ...BASE, step: 'raise', latest: LATEST_SECONDS } }) as unknown as ActIntent;
+/** A recovery's reach a check alone runs with: it reaches none of it. */
+const NEVER_REACHED: RecoveryReach = {
+  chain: () => aChainServing({}),
+  builder: () => aWorkerAnswering({}),
+  kept: nothingElse('the heads kept'),
+  ownWallet: nothingElse("the person's own wallet"),
+  now: () => 0,
+  pause: nothingElse('a pause')
+};
+const raising = (): ActIntent => intent('recovery', { ...BASE, step: 'raise', latest: LATEST_SECONDS });
 const fileFields = (told: Record<string, string | number>) => ({
   proposal: String(told['proposal']),
   salt: String(told['salt']),
@@ -370,9 +318,9 @@ const fileFields = (told: Record<string, string | number>) => ({
   seq: String(told['seq'])
 });
 const approving = (told: Record<string, string | number>): ActIntent =>
-  ({ name: 'approve-proposal', fields: { ...BASE, kind: 'recovery', ...fileFields(told) } }) as unknown as ActIntent;
+  intent('approve-proposal', { ...BASE, kind: 'recovery', ...fileFields(told) });
 const carrying = (told: Record<string, string | number>): ActIntent =>
-  ({ name: 'recovery', fields: { ...BASE, step: 'carry', ...fileFields(told) } }) as unknown as ActIntent;
+  intent('recovery', { ...BASE, step: 'carry', ...fileFields(told) });
 
 /** A company whose records stop at a batch nobody kept, its devices having read the batch before. */
 const stopped = async () => {
@@ -391,14 +339,7 @@ const stopped = async () => {
   return { c, chain, log, a, b };
 };
 
-const refusalOf = async (p: Promise<unknown>): Promise<string> => {
-  const e = await p.then(
-    () => null,
-    (x: unknown) => x
-  );
-  expect(e).toBeInstanceOf(StepRefused);
-  return (e as StepRefused).words.key;
-};
+const refusalOf = async (p: Promise<unknown>): Promise<string> => (await refusedAs(p)).words.key;
 
 describe("A RECOVERY RUN FROM EACH SIGNER'S OWN WALLET, ON THE CHAIN ALONE", () => {
   it("A RECOVERY RAISED IN ONE WALLET IS APPROVED IN ANOTHER AND CARRIED OUT THERE, EVERY CALL FROM THE PERSON'S OWN WALLET", async () => {
@@ -414,7 +355,7 @@ describe("A RECOVERY RUN FROM EACH SIGNER'S OWN WALLET, ON THE CHAIN ALONE", () 
       resumesFrom: c.checkedAt(0).head
     });
     expect(chain.sent).toEqual(['propose']);
-    const approved = await b.run(approveProposalAction({ recovery: b.reach } as never), approving(raised));
+    const approved = await b.run(approveProposalAction(anApprovalReach({ recovery: b.reach })), approving(raised));
     /* RED WHEN: the approval of a recovery is not the one approval action's recovery kind, or a met bar is not carried out in its window. */
     expect(approved).toEqual({ state: 'carried-out', approvals: 2, needed: 2 });
     expect(chain.sent).toEqual(['propose', 'approve', 'recoverAnchor']);
@@ -611,7 +552,7 @@ describe("A RECOVERY RUN FROM EACH SIGNER'S OWN WALLET, ON THE CHAIN ALONE", () 
     for (const keys of [
       await keysOf(recoveryAction(a.reach), raising()),
       await keysOf(recoveryAction(a.reach), carrying(raised)),
-      await keysOf(approveProposalAction({ recovery: b.reach } as never), approving(raised))
+      await keysOf(approveProposalAction(anApprovalReach({ recovery: b.reach })), approving(raised))
     ]) {
       expect(keys).toEqual(
         expect.arrayContaining(['act.recovery.shown.without-the-service', 'act.recovery.shown.own-wallet'])
@@ -634,32 +575,21 @@ describe("A RECOVERY RUN FROM EACH SIGNER'S OWN WALLET, ON THE CHAIN ALONE", () 
   });
 
   it('A RECOVERY IS REFUSED BEFORE THE WINDOW WITH NO WALLET ACCOUNT TO PAY ITS FEE, AND WITH A FILE NOT WHOLE', async () => {
-    const def = recoveryAction({} as RecoveryReach);
+    const def = recoveryAction(NEVER_REACHED);
+    const { account: _none, ...noAccount } = HELD_HERE;
     /* RED WHEN: a recovery opens its window when nothing can pay its fee, or when a part of its file is missing. */
-    expect((await def.check(raising(), {} as never))?.key).toBe('act.recovery.why.no-account');
-    expect(await def.check(raising(), { account: 0 } as never)).toBeNull();
-    const notWhole = {
-      ...carrying({ proposal: 'aa'.repeat(32) }),
-      fields: { ...BASE, step: 'carry', latest: LATEST_SECONDS, proposal: 'aa'.repeat(32) }
-    } as unknown as ActIntent;
-    expect((await def.check(notWhole, { account: 0 } as never))?.key).toBe('act.recovery.why.not-a-recovery');
-    const kind = approveProposalAction({} as never);
-    expect(
-      (
-        await kind.check(
-          {
-            name: 'approve-proposal',
-            fields: { ...BASE, kind: 'recovery', proposal: 'aa'.repeat(32) }
-          } as unknown as ActIntent,
-          {} as never
-        )
-      )?.key
-    ).toBe('act.approve-proposal.why.not-a-proposal');
+    expect((await def.check(raising(), noAccount))?.key).toBe('act.recovery.why.no-account');
+    expect(await def.check(raising(), HELD_HERE)).toBeNull();
+    const notWhole = intent('recovery', { ...BASE, step: 'carry', latest: LATEST_SECONDS, proposal: 'aa'.repeat(32) });
+    expect((await def.check(notWhole, HELD_HERE))?.key).toBe('act.recovery.why.not-a-recovery');
+    const kind = approveProposalAction(anApprovalReach());
+    const noFile = intent('approve-proposal', { ...BASE, kind: 'recovery', proposal: 'aa'.repeat(32) });
+    expect((await kind.check(noFile, noAccount))?.key).toBe('act.approve-proposal.why.not-a-proposal');
   });
   it("A RECOVERY APPROVED THROUGH THE ONE APPROVAL LISTS ITS OWN CHECKS, AND NO OTHER KIND'S CHECKS CHANGE", async () => {
     const { a } = await stopped();
     const raised = await a.run(recoveryAction(a.reach), raising());
-    const def = approveProposalAction({ recovery: a.reach } as never);
+    const def = approveProposalAction(anApprovalReach({ recovery: a.reach }));
     /* RED WHEN: a recovery's window lists the invitation or upkeep checks it never runs, or not the fee-only check it does run. */
     expect(def.checksFor!(approving(raised)).map((w) => w.key)).toEqual([
       'act.recovery.check.seat',
@@ -667,12 +597,7 @@ describe("A RECOVERY RUN FROM EACH SIGNER'S OWN WALLET, ON THE CHAIN ALONE", () 
       'act.recovery.check.fee-only'
     ]);
     /* RED WHEN: another kind's window loses or changes its checks. */
-    expect(
-      def.checksFor!({
-        name: 'approve-proposal',
-        fields: { ...BASE, kind: 'add-signer', proposal: 'p' }
-      } as unknown as ActIntent)
-    ).toBe(def.checks);
+    expect(def.checksFor!(intent('approve-proposal', { ...BASE, kind: 'add-signer', proposal: 'p' }))).toBe(def.checks);
     expect(def.checks.map((w) => w.key)).toEqual([
       'act.approve-proposal.check.seat',
       'act.approve-proposal.check.same',
@@ -688,7 +613,9 @@ describe("A RECOVERY RUN FROM EACH SIGNER'S OWN WALLET, ON THE CHAIN ALONE", () 
     /* RED WHEN: the window does not say how many anchored batches the recovery gives up, as this wallet reads the chain. */
     const given = { key: 'act.recovery.shown.given-up', values: { count: 1, seq: 0 }, from: 'wallet' };
     expect(await recoveryAction(a.reach).shown(raising())).toContainEqual(given);
-    expect(await approveProposalAction({ recovery: b.reach } as never).shown(approving(raised))).toContainEqual(given);
+    expect(await approveProposalAction(anApprovalReach({ recovery: b.reach })).shown(approving(raised))).toContainEqual(
+      given
+    );
     expect(await recoveryAction(a.reach).shown(carrying(raised))).toContainEqual(given);
     /* RED WHEN: a recovery's words claim no signer's device can check what is given up, when only this wallet has not checked it. */
     const words = Object.entries(WORDS)
@@ -704,9 +631,9 @@ describe("A RECOVERY RUN FROM EACH SIGNER'S OWN WALLET, ON THE CHAIN ALONE", () 
     const raised = await a.run(recoveryAction(a.reach), raising());
     chain.proposals.get(String(raised['proposal']))!.outrun = true;
     /* RED WHEN: a signer approves or carries out a recovery raised before a removal, paying a fee for a call the account refuses. */
-    expect(await refusalOf(b.run(approveProposalAction({ recovery: b.reach } as never), approving(raised)))).toBe(
-      'act.recovery.why.outrun'
-    );
+    expect(
+      await refusalOf(b.run(approveProposalAction(anApprovalReach({ recovery: b.reach })), approving(raised)))
+    ).toBe('act.recovery.why.outrun');
     expect(await refusalOf(a.run(recoveryAction(a.reach), carrying(raised)))).toBe('act.recovery.why.outrun');
     expect(chain.sent).toEqual(['propose']);
     expect(log.filter((l) => l === 'own wallet sent')).toHaveLength(1);
@@ -752,9 +679,9 @@ describe("A RECOVERY RUN FROM EACH SIGNER'S OWN WALLET, ON THE CHAIN ALONE", () 
 
   it("THE CHECKS READ THE LEDGER'S OWN TRANSACTIONS: A PUBLIC OFFER, A COIN OR A DUST REGISTRATION IS REFUSED, AND A FIELD NOT THERE IS NEVER READ AS EMPTY", () => {
     const op = new ledger.ContractOperation();
-    const nothing = { value: [], alignment: [] };
+    const nothing: ledger.AlignedValue = { value: [], alignment: [] };
     const ttl = new Date(Date.now() + 60_000);
-    const intent = () =>
+    const oneCall = () =>
       ledger.Intent.new(ttl).addCall(
         new ledger.ContractCallPrototype(
           ACCOUNT,
@@ -763,17 +690,17 @@ describe("A RECOVERY RUN FROM EACH SIGNER'S OWN WALLET, ON THE CHAIN ALONE", () 
           undefined,
           undefined,
           [],
-          nothing as never,
-          nothing as never,
+          nothing,
+          nothing,
           ledger.communicationCommitmentRandomness(),
           'k'
         )
       );
-    const tx = (i: ReturnType<typeof intent>, coin?: unknown) =>
-      ledger.Transaction.fromParts('undeployed', coin as never, undefined, i);
+    const tx = (i: ReturnType<typeof oneCall>, coin?: ledger.UnprovenOffer) =>
+      ledger.Transaction.fromParts('undeployed', coin, undefined, i);
     /* RED WHEN: one call to the account, as the ledger itself makes it, is not paid for. */
-    expect(notOneCallRefusal(tx(intent()), ACCOUNT, 'approve')).toBeNull();
-    const pub = intent();
+    expect(notOneCallRefusal(tx(oneCall()), ACCOUNT, 'approve')).toBeNull();
+    const pub = oneCall();
     pub.guaranteedUnshieldedOffer = ledger.UnshieldedOffer.new(
       [],
       [{ value: 5n, owner: 'cd'.repeat(32), type: ledger.nativeToken().raw }],
@@ -793,8 +720,8 @@ describe("A RECOVERY RUN FROM EACH SIGNER'S OWN WALLET, ON THE CHAIN ALONE", () 
       10n
     );
     /* RED WHEN: a call the ledger reads as making a coin is paid for. */
-    expect(notOneCallRefusal(tx(intent(), coin), ACCOUNT, 'approve')).toMatch(/coin/u);
-    const reg = intent();
+    expect(notOneCallRefusal(tx(oneCall(), coin), ACCOUNT, 'approve')).toMatch(/coin/u);
+    const reg = oneCall();
     reg.dustActions = new ledger.DustActions(
       'signature',
       'pre-proof',
@@ -805,7 +732,7 @@ describe("A RECOVERY RUN FROM EACH SIGNER'S OWN WALLET, ON THE CHAIN ALONE", () 
     const registered = tx(reg);
     /* RED WHEN: a call or a fee the ledger reads as registering DUST is paid for. */
     expect(notOneCallRefusal(registered, ACCOUNT, 'approve')).toMatch(/DUST/u);
-    const call = tx(intent());
+    const call = tx(oneCall());
     expect(moreThanTheFeeRefusal({ baseTransaction: call, balancingTransaction: registered }, call)).toMatch(
       /make a call|register DUST/u
     );

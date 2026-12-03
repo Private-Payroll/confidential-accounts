@@ -1,21 +1,24 @@
-/*
- * The action panels the count files open, and how each is counted: the panels the harness draws ready on their own, the
- * panels the page hands the company's read, opened inside the screen that draws them and pressed, and the branches of a
- * page the stand-ins' usual answers do not reach, each made for the company it is opened on, so one file counts them at
- * the company's people, vendors, vaults and proposals and another as its money grows.
- */
-import { createElement, type ReactElement } from 'react';
+/* The action panels the count files open and how each is counted (drawn on its own, opened inside its screen and pressed,
+ * or a page branch the stand-ins' usual answers miss), each made for the company it is opened on. */
 import { fireEvent } from '@testing-library/react';
+import { createElement, type ReactElement } from 'react';
 import { withPin } from 'vaults-web-shared/keyring-blob.js';
+
+import { Deposit } from '../actions/deposit.js';
+import { InvitePeople } from '../actions/invite.js';
+import { OneOffPayment } from '../actions/one-off.js';
+import { RetireVault } from '../actions/retire-vault.js';
+import { Signers } from '../actions/signers.js';
+import { untilShown } from '../page-shown.test-support.js';
 import {
+  type CompanyHeld,
+  type CompanyOpened,
   openPanel,
   openScreen,
   openScreenAnd,
-  servedAs,
-  type CompanyHeld,
-  type CompanyOpened,
-  type Served,
   type ScreenCount,
+  type Served,
+  servedAs,
   type Step
 } from './company-harness.test-support.js';
 import {
@@ -26,25 +29,19 @@ import {
   rootOf,
   seesTheRoot
 } from './panel-steps.test-support.js';
-import { Deposit } from '../actions/deposit.js';
-import { InvitePeople } from '../actions/invite.js';
-import { OneOffPayment } from '../actions/one-off.js';
-import { RetireVault } from '../actions/retire-vault.js';
-import { Signers } from '../actions/signers.js';
-import { untilShown } from '../page-shown.test-support.js';
-import { readsOf, type PageId, type Reads } from './screen-counts.test-support.js';
 import {
   askedBeyondWhatGrew,
   askedKindsChanged,
-  carriedNotAsHeldIn,
-  type Called
+  type Called,
+  carriedNotAsHeldIn
 } from './screen-carried.test-support.js';
+import { type PageId, type Reads, readsOf } from './screen-counts.test-support.js';
 
 /** The person a panel is drawn for: the company's founding seat. */
 export const founderOf = (company: CompanyOpened): string => company.seats()[0]!.person;
 
 /* What the screen that shows a step hands it: where to lead the person, and what to do when it changed something, here nothing. */
-const STEP_PROPS = { leadTo: () => {}, onChanged: () => {} };
+const STEP_PROPS = { leadTo: () => undefined, onChanged: () => undefined };
 
 /* Each panel the harness draws ready on its own, by its name on the inventory, with the properties it is given. */
 export const panelsOn = (company: CompanyOpened): Readonly<Record<string, () => ReactElement>> => ({
@@ -78,7 +75,7 @@ export interface DrawnBy {
 export interface InItsScreen {
   /** The screen the panel is drawn by, and the page it is opened on. */
   readonly by: DrawnBy;
-  readonly page: string;
+  readonly page: PageId;
   readonly params: () => Record<string, string>;
   /** The step that opens the panel, or null for a panel the page draws with the page: its reads are then the page's own opening. */
   readonly opens: Step | null;
@@ -192,13 +189,8 @@ export const inItsScreenOn = (company: CompanyOpened): Readonly<Record<string, I
   }
 });
 
-/*
- * The branches a page takes that the usual answers of the stand-ins do not reach: a vault that holds public money beside one that
- * holds none, a pay key not committed on the account, and a change of the company's committee owed. Each is a page opened twice on a
- * device that has checked the company before (the second opening counted), as the usual one is, under the answers the branch
- * needs; `differs` is each read the branch moves from the page's pinned reads (0 is a read the branch does not make). The count
- * is then held the same at the company grown. `shows` is the words that only the branch's page draws.
- */
+/* The page branches the stand-ins' usual answers miss: public money beside none, a pay key not committed, a committee change
+ * owed; each a page opened twice, the second counted, under the answers the branch needs. */
 export interface Branch {
   readonly page: PageId;
   readonly served: Partial<Served>;
@@ -251,18 +243,14 @@ export const branchesOn = (company: CompanyOpened): Readonly<Record<string, Bran
 export const heldToTheRule = (where: string, c: { readonly calls: readonly Called[] }): string[] =>
   carriedNotAsHeldIn(where, c.calls);
 
-/**
- * The counts of the panels, the openings inside their screens and presses, and the branches, on `company`: each count
- * opens twice on a device that has checked the company before and counts the second, and notes what the company held
- * when its calls were made, so what its reads asked is held at the company grown by what the company grew by.
- */
+/** Counts the panels, openings and presses, and branches on `company`, each opened twice with the second counted, noting what the company held. */
 export const panelCountsOn = (company: CompanyOpened) => {
   const FOUNDER = founderOf(company);
   const inItsScreen = inItsScreenOn(company);
   /* What the company held when each count's calls were made, by the calls. */
   const HELD = new WeakMap<readonly Called[], CompanyHeld>();
-  const heldWhen = (calls: readonly Called[]): readonly Called[] => {
-    HELD.set(calls, company.held());
+  const heldWhen = async (calls: readonly Called[]): Promise<readonly Called[]> => {
+    HELD.set(calls, await company.held());
     return calls;
   };
   const counted = async (
@@ -270,7 +258,7 @@ export const panelCountsOn = (company: CompanyOpened) => {
   ): Promise<{ reads: Reads; text: string; calls: readonly Called[] }> => {
     await openPanel(company, FOUNDER, element());
     const c = await openPanel(company, FOUNDER, element());
-    return { reads: readsOf(c), text: c.text, calls: heldWhen(c.calls) };
+    return { reads: readsOf(c), text: c.text, calls: await heldWhen(c.calls) };
   };
   /* What a count's reads asked at the grown company beyond the first size's count of the same kind, by call, held as `page` is where it names one. */
   const askedAtTwice = (
@@ -300,12 +288,12 @@ export const panelCountsOn = (company: CompanyOpened) => {
     const c = inItsScreen[name]!;
     servedAs(c.served ?? {});
     const steps: Step[] = [c.opens ?? seesTheRoot(c.root), joined(c.press)];
-    const run = () => openScreenAnd(company, FOUNDER, c.page as never, c.params(), steps);
+    const run = () => openScreenAnd(company, FOUNDER, c.page, c.params(), steps);
     await run();
     const [screen, looked, ...rest] = await run();
     /* A panel the page draws with the page reads what the page's opening read; its words are those the root shows. */
-    heldWhen(looked!.calls);
-    heldWhen(screen!.calls);
+    await heldWhen(looked!.calls);
+    await heldWhen(screen!.calls);
     return { opened: c.opens === null ? { ...screen!, text: looked!.text } : looked!, pressed: rest[rest.length - 1]! };
   };
   const branchCount = async (b: Branch): Promise<{ reads: Reads; text: string; calls: readonly Called[] }> => {
@@ -313,7 +301,7 @@ export const panelCountsOn = (company: CompanyOpened) => {
     const params = b.params?.() ?? {};
     await openScreen(company, FOUNDER, b.page, params);
     const c = await openScreen(company, FOUNDER, b.page, params);
-    return { reads: readsOf(c), text: c.text, calls: heldWhen(c.calls) };
+    return { reads: readsOf(c), text: c.text, calls: await heldWhen(c.calls) };
   };
   return { counted, countsInItsScreen, branchCount, askedAtTwice, pressAskedAtTwice };
 };

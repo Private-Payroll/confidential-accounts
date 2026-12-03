@@ -11,16 +11,18 @@ const LINTED = /\.(ts|tsx|mts|mjs)$/;
 // A process's memory grows with the files it lints, not only with its program, so a large program is linted in parts.
 const PART = 250;
 
+// The tests outside the wallet that the wallet's configuration types, as eslint.config.mjs names them.
+const TYPED_BY_WALLET_CONFIG = new Set([
+  'packages/identity/src/profile/registry-open.test.tsx',
+  'packages/identity/src/profile/unlock.test.ts',
+  'contracts/test/a-run-is-raised-approved-and-paid-on-the-signers-devices.test.ts'
+]);
+
 // The program that types each file, first match wins; it matches the project each block of eslint.config.mjs names.
 export const GROUPS = [
   ['untyped', (f) => f.endsWith('.mjs') || f === 'packages/identity/vitest.config.ts'],
+  ['the wallet', (f) => f.startsWith('apps/wallet/') || TYPED_BY_WALLET_CONFIG.has(f)],
   ['scripts and contracts', (f) => /^(scripts|contracts)\//.test(f) || f === 'vitest.config.ts'],
-  [
-    'the wallet',
-    (f) =>
-      f.startsWith('apps/wallet/') ||
-      /^packages\/identity\/src\/profile\/(registry-open\.test\.tsx|unlock\.test\.ts)$/.test(f)
-  ],
   ['the web app', (f) => f.startsWith('apps/web/')],
   ['the shared web code', (f) => f.startsWith('packages/web-shared/')],
   ['the identity library', (f) => f.startsWith('packages/identity/')],

@@ -1,30 +1,19 @@
-/**
- * **WHAT THIS DEVICE AND THE COMPANY'S SERVICE SAY TO EACH OTHER ABOUT A
- * PROPOSAL, AND WHERE A SENT ONE STANDS.**
- *
- * The service writes a proposal down and hands over what the device needs to
- * build it; the worker proves the call with this signer's own key material, and
- * the service pays the network fee and sends it, so nothing that proves
- * membership leaves this device. A send ends one of three ways: refused before
- * anything was sent, which the service marks; sent and counted by the chain; or
- * sent and not yet seen, which is said as exactly that so the person does not
- * send it again. Where a proposal stands is read from the chain through the
- * company's records, and an answer about another proposal than the one asked
- * is refused.
- */
+/* What this device and the company's service say to each other about a proposal, and where a sent one stands: the
+ * service writes it down and sends it, the device proves it, and an answer about another proposal is refused. */
 import type { KeysHeld } from '../../../src/core/company-key.js';
-import { DEVICE_RAISE_VERSION } from '../../../src/core/device-raise.js';
-import type { SignerMaterial, OpenedRound } from './governed-call-builder.js';
-import { signingPublicKeyOf, type Hex } from '../../../src/core/crypto.js';
-import type { RetirementSignature, SealedAccount, SealedProposal } from '../../../src/core/types.js';
-import type { AccountCallChainOnTheWire, VaultBuilderClient } from './vault-worker-client.js';
-import { standingOnChainHere, type CompanyRecordsHere } from './run-rebuilt-here.js';
-import { NotOpenedOnThisDevice, openTheRoundHere } from './round-opened-here.js';
-import { NotHandedOver, serviceNotReached, type HandOver } from './hand-over.js';
-import type { SignedRunFiling } from '../../../src/core/run-filing.js';
+import { type Hex, signingPublicKeyOf } from '../../../src/core/crypto.js';
+import { type DEVICE_RAISE_VERSION } from '../../../src/core/device-raise.js';
 import type { SignedProposalFiling } from '../../../src/core/proposal-filing.js';
-import type { SeatingReads } from './roster-here.js';
+import type { SignedRunFiling } from '../../../src/core/run-filing.js';
+import type { RetirementSignature, SealedAccount, SealedProposal } from '../../../src/core/types.js';
+import { messageOf } from '../../../src/core/what-was-thrown.js';
+import type { OpenedRound, SignerMaterial } from './governed-call-builder.js';
+import { type HandOver, NotHandedOver, serviceNotReached } from './hand-over.js';
+import { NotOpenedOnThisDevice, openTheRoundHere } from './round-opened-here.js';
+import { type CompanyRecordsHere, standingOnChainHere } from './run-rebuilt-here.js';
+import type { SeatingReads } from './seat-request-here.js';
 import type { LeavingReads } from './seats-leaving-here.js';
+import type { AccountCallChainOnTheWire, VaultBuilderClient } from './vault-worker-client.js';
 
 /* Where a proposal is opened on this device, said once in its own file, and named here for whoever raises or approves. */
 export { NotOpenedOnThisDevice, openTheRoundHere };
@@ -40,19 +29,12 @@ export interface RoundOnThePage {
   readonly approvalCount?: number;
   /** Read from the chain for this device's seat: the chain holds this seat's approval of it (`RoundOnChain.approvedHere`). */
   readonly approvedHere?: boolean;
-  /**
-   * Read from the chain: open, and a signer was removed or replaced since it was raised, so the account will never carry
-   * out a change to the company it asks (`RoundOnChain.outrun`).
-   */
+  /** Read from the chain: open, with a signer removed or replaced since it was raised, so it is never carried out (`RoundOnChain.outrun`). */
   readonly outrun?: true;
   /** What the person is shown for it, when the page shows it. */
   readonly summary?: string;
-  /**
-   * Where a raise from this device left the company's records: `true` when what
-   * it filed was entered and anchored from here, and otherwise why not. What it
-   * filed is NOT YET ANCHORED until a device anchors it, which the next anchor
-   * from any seat does for an entered filing.
-   */
+  /** Where a raise from here left the company's records: `true` when what it filed was entered and anchored from here,
+   * otherwise why not; an entered filing is anchored by the next anchor from any seat. */
   readonly recordsAnchored?: true | string;
 }
 
@@ -85,11 +67,8 @@ export interface GovernedCallService {
       proposal: SignedProposalFiling;
       tx?: string;
       version?: typeof DEVICE_RAISE_VERSION;
-      /**
-       * The proposal's salt, so the service can hold a vault's or a governance proposal's identity on the chain to the
-       * vault it names, or to none. A run's commitment to what it pays is keyed with the company's asset blinding too, so
-       * the salt does not open it.
-       */
+      /** The proposal's salt, so the service holds its identity on the chain to the vault it names, or to none; a run's
+       * commitment to what it pays is keyed with the company's asset blinding too, so the salt does not open it. */
       salt: string;
       /** A new vault's first secret run, whose one leaf pays a zero amount of no asset: the vault its identity on the chain is made for. */
       vault?: string;
@@ -99,16 +78,10 @@ export interface GovernedCallService {
   ): Promise<RoundOnThePage>;
   /** An approved governance proposal carried out by the call this device proved. */
   carry?(proposalId: string, body: { tx: string; circuit: CarryCircuit; filer: string }): Promise<RoundOnThePage>;
-  /**
-   * An approved run charged to its vault's period by the call this device
-   * proved. The run's proposal stays open on the chain, to be paid.
-   */
+  /** An approved run charged to its vault's period by the call this device proved; its proposal stays open, to be paid. */
   charge?(proposalId: string, body: { tx: string; filer: string }): Promise<RoundOnThePage>;
-  /**
-   * A proposal carried out or withdrawn by a call sent another way than through our service, closed in the service's record as the
-   * service's own read of the account's history shows it closed; `how` is what this device believes, which the
-   * service only compares. No call is sent.
-   */
+  /** A proposal closed by a call sent another way, closed in the service's record as its own read of the account's history
+   * shows; `how` is what this device believes, which the service only compares. No call is sent. */
   closed?(proposalId: string, body: { filer: string; how?: 'carried' | 'withdrawn' }): Promise<RoundOnThePage>;
   /** The company's own records, sealed as they are stored, for this device to open itself. */
   sealedProposals?(accountId: string): Promise<SealedProposal[]>;
@@ -130,26 +103,17 @@ export interface GovernedCallDoors {
   readonly accountId: string;
   readonly progress?: (stage: GovernedStage) => void;
   readonly sleep?: (ms: number) => Promise<void>;
-  /**
-   * The company's records a payroll run is read from on this device, so that
-   * an approval of one is built only for the run made again here. Without
-   * them a payroll proposal is not approved from this device.
-   */
+  /** The company's records a payroll run is made again from here, so an approval is built only for that run; without
+   * them no payroll proposal is approved from this device. */
   readonly records?: CompanyRecordsHere;
   /** How long to wait for the chain to show what was sent, and how often to ask. */
   readonly waitMs?: number;
   readonly everyMs?: number;
-  /**
-   * The leaf each opening makes, worked out in this device's vault worker: what
-   * a person waiting for a seat is held to before their leaf is approved here
-   * (`refuseASeatNotForTheInvited`). Without it, no seat is approved here.
-   */
+  /** The leaf each opening makes, worked out in this device's worker, that a waiting person is held to before their
+   * leaf is approved here (`refuseASeatNotForTheInvited`); without it, no seat is approved here. */
   readonly leaves?: SeatingReads['leaves'];
-  /**
-   * Where each finished call goes: through our service (the default), through the company's own service at the
-   * address it chose, or straight to the chain from the person's own wallet; the two ways but ours tell our service
-   * only what it keeps on record.
-   */
+  /** Where each finished call goes: our service (the default), the company's own service, or straight to the chain from
+   * the person's wallet; the two other ways tell our service only what it keeps on record. */
   readonly handOver?: HandOver;
 }
 
@@ -192,48 +156,16 @@ export class SentAndNotYetSeen extends Error {
  */
 export const nothingWasSentBy = (e: unknown): boolean =>
   !serviceNotReached(e) &&
-  ((e as { nothingWasSent?: unknown } | null)?.nothingWasSent === true ||
-    /Nothing was sent/u.test(String((e as { message?: unknown } | null)?.message ?? '')));
+  ((typeof e === 'object' && e !== null && 'nothingWasSent' in e && e.nothingWasSent === true) ||
+    /Nothing was sent/u.test(messageOf(e)));
 
-/**
- * The approvals a proposal counts toward carrying it out: the chain's count while it is open, and none once closed. A
- * closed proposal's `approvalCount` is its count when it closed, kept for showing; withdrawn or carried out, it can no
- * longer be approved or carried out, so that count never decides either.
- */
+/** The approvals a proposal counts toward carrying it out: the chain's count while it is open, none once closed (a closed
+ * proposal's `approvalCount` is kept only for showing). */
 export const counted = (r: RoundOnThePage): number =>
   r.status === 'open' && typeof r.approvalCount === 'number' ? r.approvalCount : 0;
 
-/**
- * **WHERE A PROPOSAL STANDS, AS THE CHAIN SAYS** (`standingOnChainHere`): what the
- * service answers names the proposal, and every field of where it stands - open,
- * withdrawn or carried out, its approvals, when the chain first held it and the
- * call that raised it - is replaced by the chain's, read at the indexer the
- * person's own wallet names.
- */
-export const onChainHere = async (doors: GovernedCallDoors, round: RoundOnThePage): Promise<RoundOnThePage> => {
-  if (doors.records === undefined) {
-    throw new NotOpenedOnThisDevice(
-      "This page cannot read the company's records, so it cannot say where this proposal stands on " +
-        'the chain. Reload the page to get the current version.'
-    );
-  }
-  return (await standingOnChainHere(doors.records, [round]))[0]!;
-};
-
-/** The proposal the service names by `proposalId`, standing where the chain says. */
-export const standingHere = async (
-  doors: GovernedCallDoors,
-  proposalId: string,
-  chainId?: string
-): Promise<RoundOnThePage> =>
-  onChainHere(doors, theRoundAsked(await doors.service.standing(proposalId), proposalId, chainId));
-
-/**
- * **THE SERVICE'S ANSWER IS ABOUT THE PROPOSAL THIS DEVICE ASKED ABOUT**: every answer names a proposal, and where it
- * stands is then read from the chain under the identity the answer gives. An answer under another proposal's name or
- * identity would have this device read, wait on or report someone else's count, so nothing is decided from it. The
- * words never say nothing was sent: the answer may come after a send.
- */
+/** An answer under another proposal's name or identity than the one asked: nothing is decided from it. Its words never
+ * say nothing was sent, since the answer may come after a send. */
 class AnswerNotForThisProposal extends Error {
   constructor() {
     super(
@@ -256,6 +188,26 @@ export const theRoundAsked = (answer: RoundOnThePage, proposalId: string, chainI
   }
   return answer;
 };
+
+/** Where a proposal stands, as the chain says (`standingOnChainHere`): the service's answer names it, and every field of
+ * where it stands is replaced by the chain's, read at the indexer the person's own wallet names. */
+export const onChainHere = async (doors: GovernedCallDoors, round: RoundOnThePage): Promise<RoundOnThePage> => {
+  if (doors.records === undefined) {
+    throw new NotOpenedOnThisDevice(
+      "This page cannot read the company's records, so it cannot say where this proposal stands on " +
+        'the chain. Reload the page to get the current version.'
+    );
+  }
+  return (await standingOnChainHere(doors.records, [round]))[0]!;
+};
+
+/** The proposal the service names by `proposalId`, standing where the chain says. */
+export const standingHere = async (
+  doors: GovernedCallDoors,
+  proposalId: string,
+  chainId?: string
+): Promise<RoundOnThePage> =>
+  onChainHere(doors, theRoundAsked(await doors.service.standing(proposalId), proposalId, chainId));
 
 /** Asks where a proposal stands, on the chain, until `seen` says so, or until the wait is over. */
 export const waitFor = async (
@@ -283,6 +235,13 @@ export const waitFor = async (
   throw new SentAndNotYetSeen(what, now);
 };
 
+/**
+ * The filing key of the seat this device files under, made from the signing secret it holds: sent with every relay so
+ * the service pays for that seat, among every entry the person filed. It is a public key; no secret leaves the device.
+ */
+export const filerHere = (doors: Pick<GovernedCallDoors, 'material'>): string =>
+  signingPublicKeyOf(doors.material.signingSecret as Hex);
+
 /** Refuses, before anything is paid or sent, a call straight to the chain whose service cannot close its record. */
 export const closesOnRecord = (service: GovernedCallService): void => {
   if (service.closed === undefined) {
@@ -302,11 +261,8 @@ export const closedOnRecord = async (
   how: 'carried' | 'withdrawn'
 ): Promise<RoundOnThePage> => theRoundAsked(await service.closed!(proposalId, { filer, how }), proposalId, chainId);
 
-/**
- * After a call that closes a proposal went straight to the chain: asks the service to close its record until its
- * read of the chain no longer holds the proposal open, or until the wait is over. The answer stands where the
- * service's record stands; where the proposal stands is always read from the chain afterwards.
- */
+/** After a closing call went straight to the chain, asks the service to close its record until its read of the chain no
+ * longer holds the proposal open, or the wait is over; where it stands is read from the chain afterwards. */
 export const closedOnTheChainHere = async (
   doors: GovernedCallDoors,
   proposalId: string,
@@ -331,13 +287,6 @@ export const closedOnTheChainHere = async (
 };
 
 /**
- * The filing key of the seat this device files under, made from the signing secret it holds: sent with every relay so
- * the service pays for that seat, among every entry the person filed. It is a public key; no secret leaves the device.
- */
-export const filerHere = (doors: Pick<GovernedCallDoors, 'material'>): string =>
-  signingPublicKeyOf(doors.material.signingSecret as Hex);
-
-/**
  * A refusal from the service keeps the service's own mark of whether anything was sent. A service that gave no answer
  * at all is passed on as it is, so a hand-over can read the chain and go around it.
  */
@@ -346,19 +295,15 @@ const marked = async <T>(call: () => Promise<T>): Promise<T> => {
     return await call();
   } catch (e) {
     if (serviceNotReached(e)) throw e;
-    const message = (e as Error)?.message ?? String(e);
-    throw Object.assign(new Error(message), { nothingWasSent: nothingWasSentBy(e) });
+    throw Object.assign(new Error(messageOf(e)), { nothingWasSent: nothingWasSentBy(e) });
   }
 };
 
 /** A call's refusal marked with whether anything was sent, as `marked` marks it. */
 export { marked as markedNothingSent };
 
-/**
- * A door's fields with the company's keys added under the name the shared code reads them by. The keys are the
- * company's, opened by a seat, never a wallet's own key; the wallet builds every door that carries them through this,
- * so no wallet source names the field.
- */
+/** A door's fields with the company's keys (opened by a seat, never a wallet's own key) added under the name the shared
+ * code reads them by, so no wallet source names the field. */
 export const withCompanyKeys = <T extends object>(door: T, keys: KeysHeld): T & { readonly viewingKey: KeysHeld } => ({
   ...door,
   viewingKey: keys

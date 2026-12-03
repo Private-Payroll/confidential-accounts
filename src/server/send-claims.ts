@@ -1,0 +1,84 @@
+// A send held by a claim in the company's rows, so two requests, on any instance, never make one send at once.
+import type express from 'express';
+
+import { ANOTHER_REQUEST_HOLDS_IT } from '../core/another-request-holds-it.js';
+import { WRITE_OVERDUE_AFTER_MS } from '../core/chain-write-bound.js';
+import { NothingWasSent } from '../core/jobs.js';
+import type { PostgresStore } from '../db/postgres-store.js';
+
+/** What a claim needs of the store. */
+export type ClaimStore = Pick<PostgresStore, 'takeClaim' | 'renewClaim' | 'releaseClaim'>;
+
+/** A claim held: renewed as its send's write starts, so it lapses only its bound after that, and released by its holder. */
+export interface Claim {
+  /** @throws nothing sent when the claim lapsed while its send waited and another request took it. */
+  readonly renewed: () => Promise<void>;
+  /** Releases the claim once, however often it is asked. */
+  readonly release: () => Promise<void>;
+}
+
+/** A request's one answer: a claimed route writes it only once its claim is released, so the next request never finds it held. */
+export type Answer = (status: number, body: Readonly<Record<string, unknown>>) => Promise<void>;
+
+/** The answer to `res` written once `claim` is released. */
+export const answerOnceReleased =
+  (res: express.Response, claim: Pick<Claim, 'release'>): Answer =>
+  async (status, body) => {
+    await claim.release();
+    res.status(status).json(body);
+  };
+
+/** The claim taken at `position`, as `Claim` holds it. */
+export const claimAt = (
+  store: Pick<ClaimStore, 'renewClaim' | 'releaseClaim'>,
+  company: string,
+  key: string,
+  position: number
+): Claim => {
+  let released: Promise<void> | undefined;
+  return {
+    renewed: async () => {
+      if (!(await store.renewClaim(company, key, position))) {
+        throw new NothingWasSent(
+          'another request took this send over while it waited to be sent, so it was not sent. Nothing was sent.'
+        );
+      }
+    },
+    release: () => (released ??= store.releaseClaim(company, key, position))
+  };
+};
+
+/**
+ * Claims `key` for `company` until it is released, or until it lapses (the chain write's overdue bound).
+ * @returns the claim, or null when another request holds it.
+ */
+export const claimed = async (
+  store: ClaimStore,
+  company: string,
+  key: string,
+  lapsesAfterMs: number = WRITE_OVERDUE_AFTER_MS
+): Promise<Claim | null> => {
+  const at = await store.takeClaim(company, key, lapsesAfterMs);
+  return at === null ? null : claimAt(store, company, key, at);
+};
+
+/** Thrown when another request holds the claim a send needs; nothing was sent, and the answer is `answerHeld`'s. */
+export class AnotherRequestHoldsIt extends NothingWasSent {
+  constructor(message: string) {
+    super(message);
+    this.name = 'AnotherRequestHoldsIt';
+  }
+}
+
+/**
+ * The one answer to a claim another request holds: 409, its code and when to ask again, and nothing sent.
+ * @param fields what the route also tells, such as where the company stands.
+ */
+export const answerHeld = (
+  res: express.Response,
+  error: string,
+  fields: Readonly<Record<string, unknown>> = {}
+): void => {
+  res.setHeader('Retry-After', String(ANOTHER_REQUEST_HOLDS_IT.retryAfterSeconds));
+  res.status(409).json({ nothingWasSent: true, ...fields, error, ...ANOTHER_REQUEST_HOLDS_IT });
+};

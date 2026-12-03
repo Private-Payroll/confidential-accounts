@@ -2,14 +2,15 @@
  * **THE COMPANY'S RECORD ANCHOR, READ OFF THE ACCOUNT'S OWN STATE AND HISTORY**: the signers' root, who holds
  * a batch, the heads after a batch, the last recovery, each anchor that landed and how the account was deployed.
  */
-import { HEX64 } from '../../../src/midnight/directory-change-shape.js';
+import { authorityIn } from 'midnight-identity/profile/contract-authority';
+
 import { CREATION_STEPS } from '../../../src/midnight/deferral.js';
+import { HEX64 } from '../../../src/midnight/directory-change-shape.js';
 import type { BatchHolders } from '../../../src/midnight/record-manifest.js';
 import type { CommitteeKey } from '../../../src/midnight/seat-directory.js';
-import { authorityIn } from 'midnight-identity/profile/contract-authority';
+import type { VouchingRun } from './account-calls-read.js';
 import { bytesOf, hexOf } from './governance-payload.js';
 import { type GovernedCallDeps, ZERO_32 } from './governed-call-builder.js';
-import type { VouchingRun } from './account-calls-read.js';
 
 /* ── THE COMPANY'S RECORD ANCHOR, MOVED ON FROM THIS DEVICE ──────────────────── */
 
@@ -76,9 +77,8 @@ export const rootOfHex = (hex: string): { field: bigint } => {
 };
 
 /**
- * The root of a signer tree holding `signers`, slot by slot from slot 0, as a
- * header names a root; the tree the account's own signer tree is, a tree of
- * height ten with each leaf hashed as the chain hashes it.
+ * The root of a signer tree holding `signers` slot by slot from slot 0, as a header names a root: a tree of height
+ * ten with each leaf hashed as the chain hashes it, as the account's own signer tree is.
  */
 export function signerRootOf(deps: Pick<GovernedCallDeps, 'accountTree'>, signers: readonly string[]): string {
   const T = deps.accountTree;
@@ -87,12 +87,12 @@ export function signerRootOf(deps: Pick<GovernedCallDeps, 'accountTree'>, signer
       "this device was not given the account's signer tree. Reload the page to use the current build"
     );
   const bytes = new T.CompactTypeBytes(32);
-  let tree = new T.StateBoundedMerkleTree(10) as { update(index: bigint, leaf: unknown): unknown };
+  let tree = new T.StateBoundedMerkleTree(10);
   signers.forEach((leaf, slot) => {
     const b = bytesOf('leaf', String(leaf).toLowerCase());
-    tree = tree.update(BigInt(slot), { value: bytes.toValue(b), alignment: bytes.alignment() }) as typeof tree;
+    tree = tree.update(BigInt(slot), { value: bytes.toValue(b), alignment: bytes.alignment() });
   });
-  const root = (tree as unknown as { rehash(): { root(): { value: unknown } | undefined } }).rehash().root();
+  const root = tree.rehash().root();
   if (root === undefined) throw new AnchorNotBuilt("the root of the account's signers could not be worked out");
   return rootHexOf(T.CompactTypeMerkleTreeDigest.fromValue(root.value).field);
 }
@@ -108,10 +108,8 @@ export function signersMakeTheirRoot(deps: Pick<GovernedCallDeps, 'accountTree'>
 }
 
 /**
- * **WHO HOLDS THE ACCOUNT IN ONE OF ITS STATES, AS A BATCH'S HEADER NAMES
- * THEM**: the approvals it requires, its signer tree's root, and the leaf in
- * each slot up to the tree's first free one - a seated signer's leaf where its
- * path leads, the account's vacant-slot leaf in every other.
+ * Who holds the account in one of its states as a batch's header names them: the approvals it requires, its signer
+ * tree's root, and each slot's leaf up to the first free one (the vacant-slot leaf where no signer sits).
  */
 export function batchHoldersIn(
   deps: Pick<GovernedCallDeps, 'accountPure' | 'accountLedger' | 'runtimeState'>,
@@ -119,7 +117,7 @@ export function batchHoldersIn(
 ): BatchHolders {
   const P = anchorPure(deps);
   if (deps.accountLedger === undefined) throw new AnchorNotBuilt("this device was not given the account's reader");
-  const view = deps.accountLedger((deps.runtimeState.deserialize(accountState) as { data: unknown }).data) as {
+  const view = deps.accountLedger(deps.runtimeState.deserialize(accountState).data) as {
     threshold: bigint;
     signers: { root(): { field: bigint } | undefined; firstFree(): bigint; findPathForLeaf(leaf: Uint8Array): unknown };
     signerLeaves: Iterable<Uint8Array>;
@@ -140,8 +138,7 @@ export function batchHoldersIn(
 }
 
 /**
- * The head an account's state holds under the anchor's own key - the empty
- * head, thirty-two zero bytes, before its first anchor - and the tag of the
+ * The head a state holds under the anchor's own key (thirty-two zero bytes before the first anchor) and the tag of the
  * seat that moved it there, null before the first.
  */
 const headInState = (
@@ -150,7 +147,7 @@ const headInState = (
 ): { readonly head: string; readonly tag: string | null } => {
   const P = anchorPure(deps);
   if (deps.accountLedger === undefined) throw new AnchorNotBuilt("this device was not given the account's reader");
-  const view = deps.accountLedger((deps.runtimeState.deserialize(accountState) as { data: unknown }).data) as {
+  const view = deps.accountLedger(deps.runtimeState.deserialize(accountState).data) as {
     signerRoles: { member(key: Uint8Array): boolean; lookup(key: Uint8Array): Uint8Array };
   };
   const key = P.anchorKey();
@@ -162,12 +159,8 @@ const headInState = (
 };
 
 /**
- * **THE HEAD THE LATEST RECOVERY CARRIED OUT WROTE, AS ONE STATE OF THE ACCOUNT
- * HOLDS IT** (hex): thirty-two zero bytes before any recovery is carried out.
- * Read with the account's own reader and key, from a state the caller read at
- * the indexer the person's own wallet names. A recovery is raised naming it and
- * carried out only while the account still holds the head it names, since the
- * account refuses any other - and that refusal lands after the fee is paid.
+ * The head the latest recovery carried out wrote, as one state holds it (hex; zero bytes before any): a recovery names
+ * it and is carried out only while the account still holds it, since the account refuses any other after the fee.
  */
 export function lastRecoveryIn(
   deps: Pick<GovernedCallDeps, 'accountPure' | 'accountLedger' | 'runtimeState'>,
@@ -180,7 +173,7 @@ export function lastRecoveryIn(
         'Reload the page to use the current build'
     );
   }
-  const view = deps.accountLedger((deps.runtimeState.deserialize(accountState) as { data: unknown }).data) as {
+  const view = deps.accountLedger(deps.runtimeState.deserialize(accountState).data) as {
     signerRoles: { member(key: Uint8Array): boolean; lookup(key: Uint8Array): Uint8Array };
   };
   const at = key.call(deps.accountPure);
@@ -194,9 +187,8 @@ export function seatsNamedBy(deps: Pick<GovernedCallDeps, 'accountPure'>, signer
 }
 
 /**
- * One step of the account's head as asked: the head before, a header's digest,
- * who held the account as it was judged, the anchoring seat's tag, and - for a
- * recovery - the head it resumes from.
+ * One step of the account's head as asked: the head before, a header's digest, who held the account as it was judged,
+ * the anchoring seat's tag, and for a recovery the head it resumes from.
  */
 export interface HeadStepAsked {
   readonly previous: string;
@@ -207,12 +199,8 @@ export interface HeadStepAsked {
 }
 
 /**
- * **THE HEAD AFTER EACH BATCH ASKED ABOUT**, each made with the account's own
- * `anchorHeadOf` over `anchorHeldOf` (a recovery's, `anchorRecoveredOf`) of the batch, the tag and the holders its header
- * names; and the seats those holders' leaves name - every leaf but the
- * vacant-slot one - when they make the root the header names, null when they
- * do not; and the same seats for each of `holders`, as a directory version's
- * leaf names who held the account. Reads no chain.
+ * The head after each batch asked about, made with the account's own functions, and the seats its holders' leaves name
+ * where they make the root the header names (null where not); the same seats for each of `holders`. Reads no chain.
  */
 export function anchorHeadsAfter(
   deps: Pick<GovernedCallDeps, 'accountPure' | 'accountTree'>,
@@ -252,42 +240,27 @@ export function anchorHeadsAfter(
 }
 
 /**
- * **ONE HEAD THE ACCOUNT'S HISTORY SHOWS**: the head the last anchor call of a
- * block left, and the block - its height and the time its author set, in
- * milliseconds. A head another anchor of the same block moved on from is never
- * shown, and the next head shown is that block's. The approvals and seats a
- * batch was judged against are never read off these states: they are what the
- * batch's header names, which the call checked.
+ * One head the account's history shows: the head the last anchor call of a block left, and that block; who judged a
+ * batch is never read off these states, only from the header the call checked.
  */
 export interface AnchorLanded {
   readonly head: string;
-  /**
-   * The approvals a change of who is seated needed in the state this head's
-   * block left (`seatBarOf`): what a demotion or retirement the batch anchored
-   * is held to. A bar changed in the same block shows here as changed.
-   */
+  /** The approvals a change of who is seated needed in the state this head's block left; a bar changed in it shows changed. */
   readonly seatBar: number;
   /** The tag of the seat that moved the head there, as the account wrote it beside the head; absent where a test's chain names none. */
   readonly tag?: string;
   readonly height: number;
   readonly at: number;
   /**
-   * How many calls to move the anchor - `anchor` or `recoverAnchor` - this
-   * head's block held, whatever their transactions' results, where the history
-   * names its calls. The indexer keeps one state a block, so with more
-   * than one the tag is the block's last anchoring seat's, not surely the one
-   * that moved the head past any one head of that block.
+   * How many calls to move the anchor this head's block held, whatever their results, where the history names its calls;
+   * with more than one, the tag is the block's last anchoring seat's.
    */
   readonly anchorsInBlock?: number;
   /** A recovery the quorum approved moved the anchor in this head's block, where the history names its calls. */
   readonly recovered?: boolean;
 }
 
-/**
- * **WHAT A DEVICE READS OF THE ACCOUNT'S HISTORY**: every head it shows,
- * oldest first, and who holds the account in its latest state as a batch's
- * header names them - what an anchoring device judges its batch against.
- */
+/** What a device reads of the account's history: every head, oldest first, and who holds the account in its latest state. */
 export interface AnchorsOnChain {
   readonly landed: readonly AnchorLanded[];
   readonly now: BatchHolders;
@@ -300,14 +273,8 @@ export interface AnchorsOnChain {
 }
 
 /**
- * **HOW THE ACCOUNT WAS DEPLOYED, AS THE FIRST STEP OF ITS HISTORY SHOWS IT**:
- * the seats, the maintenance committee, its threshold and its update counter
- * that step's state lists, and whether the account already ran a circuit the
- * second creation step inserts - the record anchor among them. An account
- * deployed held by one key alone at a threshold of one, with no second-step
- * circuit, gains `anchor` only through an update that key signs. The state is
- * the one after the whole block the deploy is in: an update in that block
- * shows here as a counter above zero, read as not deployed so.
+ * How the account was deployed, as the first step of its history shows it: seats, committee, threshold, update counter,
+ * and whether it already ran a second-step circuit; an update in the deploy's block shows as a counter above zero.
  */
 export interface AccountDeployed {
   readonly seats: readonly string[];
@@ -319,20 +286,12 @@ export interface AccountDeployed {
 }
 
 /**
- * **HOW THE ACCOUNT WAS DEPLOYED**, from the first step of its history (oldest
- * first): null unless that step is the deploy. Who held it is read with the
- * account's seats reader the caller hands in (`seatsIn`, the one way a wallet
- * reads them); its operations with the contract runtime's own reader; its
- * update counter through the one reader of a contract's authority
- * (`authorityIn`); the second step's circuits from the one list of them
- * (`CREATION_STEPS`). Throws when that reader refuses the deploy's authority:
- * a counter that cannot be read is not one no update touched, and a null here
- * would say the history does not open with a deploy, which is not what was
- * found, so the device refuses the whole reading rather than believe either.
+ * How the account was deployed, from the first step of its history; null unless that step is the deploy. Throws when
+ * the deploy's authority cannot be read, since an unread counter is not one no update touched.
  */
 export function accountDeployedIn(
   deps: Pick<GovernedCallDeps, 'runtimeState'>,
-  steps: ReadonlyArray<{ readonly kind: string; readonly state: Uint8Array }>,
+  steps: readonly { readonly kind: string; readonly state: Uint8Array }[],
   seatsIn: (state: Uint8Array) => {
     readonly seats: readonly string[];
     readonly committee: readonly CommitteeKey[];
@@ -342,7 +301,7 @@ export function accountDeployedIn(
   const first = steps[0];
   if (first === undefined || first.kind !== 'deploy') return null;
   const held = seatsIn(first.state);
-  const state = deps.runtimeState.deserialize(first.state) as { operations(): Array<string | Uint8Array> };
+  const state = deps.runtimeState.deserialize(first.state);
   const authority = authorityIn(state);
   if ('why' in authority) throw new Error(`how the company's account was deployed cannot be read: ${authority.why}`);
   const second = new Set<string>(CREATION_STEPS.second);
@@ -359,22 +318,17 @@ export function accountDeployedIn(
 }
 
 /**
- * **EVERY HEAD THE ACCOUNT'S HISTORY SHOWS, OLDEST FIRST**: each step of the
- * history whose state holds a head other than the step before it, with the
- * head and its block; where the history names each step's call, how many
- * calls moved the anchor in that block and whether a recovery was one of them.
- * The head before the first step is the empty head. Each head's seat bar is
- * read from that step's state with `seatBarIn`, the one reader of the
- * account's approvals a wallet reads them with.
+ * Every head the account's history shows, oldest first, each with its block, its seat bar and, where the history names
+ * each step's call, how many calls moved the anchor in that block and whether one was a recovery.
  */
 export function anchorsLandedIn(
   deps: Pick<GovernedCallDeps, 'accountPure' | 'accountLedger' | 'runtimeState'>,
-  steps: ReadonlyArray<{
+  steps: readonly {
     readonly state: Uint8Array;
     readonly block: { readonly height: number; readonly at: number };
     readonly entryPoint?: string;
     readonly succeeded?: boolean;
-  }>,
+  }[],
   seatBarIn: (state: Uint8Array) => number
 ): AnchorLanded[] {
   const landed: AnchorLanded[] = [];
@@ -384,11 +338,8 @@ export function anchorsLandedIn(
   for (const step of steps) {
     const { head, tag } = headInState(deps, step.state);
     if (head === before) continue;
-    /*
-     * One state a block. Every call to move the anchor in it is counted, whatever its transaction's result - one in a
-     * guaranteed section moves the head even where the transaction succeeded only in part - so the count errs only on
-     * the side of naming no seat; a recovery is read only from a call whose transaction succeeded in full.
-     */
+    /* One state a block: every anchor call in it is counted whatever its result, so the count errs only towards naming no
+       seat; a recovery is read only from a call whose transaction succeeded in full. */
     const block = blocks.get(step.block.height)!;
     const named = block.some((x) => x.entryPoint !== undefined);
     const calls = block.filter((x) => x.entryPoint === 'anchor' || x.entryPoint === 'recoverAnchor');

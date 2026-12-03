@@ -1,84 +1,43 @@
 /**
- * **THE PASTED ADDRESS IS GONE FROM THE DOOR.**
- *
- * The door `POST /api/accounts/:id/self-payee` was built with `address: z.string()` on
- * it — the company owner's own receiving address, typed into a box. It was safe on
- * that one door because the caller and the payee are the same person by
- * construction, **and it was said in as many words that it is a precedent that
- * must not spread to any door where they are not.**
- *
- * **WHAT IS BEING PROVED HERE IS AN ABSENCE**, which is why the body of the
- * attempt matters more than the assertion: a caller sends a complete,
- * well-formed, plausible payee address of its own choosing beside an honest
- * disclosure, and the record comes back pointing at the WALLET'S address. It is
- * a ROUTE, so it is tested over real HTTP for `server.test.ts`'s reason — the
- * two leaks that actually shipped in this project were both in a route, and a
- * mock request object gets middleware order, body parsing and status codes
- * right by definition. The deliberate defect for this route puts the door
- * back in and this is the test that dies.
+ * The self-payee door takes no pasted address: a caller's own address sent beside an honest disclosure comes back as
+ * the wallet's address, over real HTTP.
  */
-import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+
 import { TEST_NETWORK_COLOUR } from '../testing/a-test-network.js';
-vi.mock('midnight-identity/network', async (original) => (await import('../testing/a-test-network.js')).aBuildForTheTestNetwork(original));
-import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
-import { importTheServer, useOnlyTheseSettings } from '../testing/server-under-test.js';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+vi.mock('midnight-identity/network', async (original) =>
+  (await import('../testing/a-test-network.js')).aBuildForTheTestNetwork(original)
+);
 import type { Server } from 'node:http';
-import { signInWithAWallet } from '../testing/wallet-session.js';
+
 import { TEST_MNEMONIC } from '@midnight-ntwrk/testkit-js';
 import { addressFor, identityFromWords } from 'midnight-identity';
+import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
+
 import { newWrappingKeypair } from '../core/crypto.js';
+import { bodyField, bodyString } from '../testing/answer-body.js';
+import { aDatabaseForTheWholeFile } from '../testing/fresh-store.js';
+import { importTheServer, useOnlyTheseSettings } from '../testing/server-under-test.js';
+import { signInWithAWallet } from '../testing/wallet-session.js';
 
-
-/* The same declarations `unlock-company.test.ts` makes, and for the same
- * reasons: a simulated ledger, sessions in memory, no port served, and the
- * live connection string emptied rather than deleted. */
+/* Simulated company addresses allowed, no listen (the test listens itself), and this file's own database. */
 useOnlyTheseSettings({
   ALLOW_SIMULATED_COMPANY_ADDRESS: '1',
-  ALLOW_MEMORY_SESSIONS: '1',
-  DATABASE_URL: '',
+  DATABASE_URL: (await aDatabaseForTheWholeFile()).url,
   SERVE: '0',
-  /* **THE ORIGIN A DISCLOSURE HAS TO NAME.** Configuration, never a header — a
-   * disclosure minted for another payroll names that payroll inside the
-   * signature, and the test below sends one. */
-  APP_ORIGIN: 'https://payroll.example',
-  DATA_PATH: join(mkdtempSync(join(tmpdir(), 'mn-self-payee-')), 'db.json'),
+  /* The origin a disclosure must name: configuration, never a header. */
+  APP_ORIGIN: 'https://payroll.example'
 });
 
 const ORIGIN = 'https://payroll.example';
-/**
- * **THESE ROUTES ARE DRIVEN OVER A TEST DOUBLE, NOT OVER THE DEPLOYMENT, AND
- * THAT IS SAID HERE SO NOBODY READS THESE CASES AS EVIDENCE ABOUT A CHAIN.**
- *
- * This file is about the address a salary is paid to arriving signed from a wallet, and about every shape of it that must be refused. Registering one is a write, and the deployment this product runs on cannot write: it reads a chain and has no wallet.
- *
- * **SO THIS FILE BUILDS ITS OWN BOUNDARY IMPLEMENTATION AND HANDS IT OVER
- * BEFORE THE ENTRY POINT IS IMPORTED.** The services, the routes, the sign-in state
- * handling and the checks below are the real ones - the LEDGER is a double, and
- * it is named here, out loud, which is the difference between a test saying
- * which implementation it exercises and a second decision hidden in the
- * product. Nothing outside a test may do this: the walk beside the selector
- * refuses `handInWiring` in every non-test module.
- *
- * **WHAT THESE CASES PROVE AND WHAT THEY DO NOT.** They prove exactly what they
- * proved before the product selected a chain, and nothing more. **They are not
- * evidence that this server works against a chain.** `server-starts.test.ts` is
- * the file that exercises the real chain wiring, and it is deliberately the one
- * file here that takes no double.
- *
- * The three come from one object because they may never be chosen apart: a leaf
- * computed under one commitment scheme is meaningless to a ledger running under
- * another.
- */
+/** The routes run over a simulated ledger handed in before the entry point is imported: these cases are no evidence about a chain. */
 const { SimulatedLedger, SimulatedProofSystem, SimulatedCommitments } = await import('../core/ledger.js');
 const { handInWiring } = await import('../wiring/handed-in.js');
 handInWiring({
   name: 'simulated',
   commitments: SimulatedCommitments,
   createLedger: () => new SimulatedLedger(SimulatedCommitments),
-  createProofSystem: () => new SimulatedProofSystem(),
+  createProofSystem: () => new SimulatedProofSystem()
 });
 
 const { app } = await importTheServer();
@@ -91,12 +50,11 @@ const identity = identityFromWords(TEST_MNEMONIC);
 const SLOT = 2;
 const shielded = addressFor(identity.moneyAt(SLOT).zswap, NETWORK).bech32;
 
-
 let server: Server;
 let base: string;
 
 beforeAll(async () => {
-  server = await new Promise<Server>(resolve => {
+  server = await new Promise<Server>((resolve) => {
     const s = app.listen(0, '127.0.0.1', () => resolve(s));
   });
   const a = server.address();
@@ -104,72 +62,60 @@ beforeAll(async () => {
   base = `http://127.0.0.1:${a.port}`;
 });
 afterAll(async () => {
-  await new Promise<void>(r => server.close(() => r()));
+  await new Promise<void>((r) => server.close(() => r()));
 });
 
-type Res = { status: number; body: any };
+type Res = { status: number; body: unknown };
 
-const call = async (
-  method: string, path: string, opts: { token?: string; body?: unknown } = {},
-): Promise<Res> => {
+const call = async (method: string, path: string, opts: { token?: string; body?: unknown } = {}): Promise<Res> => {
   const r = await fetch(base + path, {
     method,
     headers: {
       'content-type': 'application/json',
-      ...(opts.token ? { authorization: `Bearer ${opts.token}` } : {}),
+      ...(opts.token ? { authorization: `Bearer ${opts.token}` } : {})
     },
-    body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+    body: opts.body === undefined ? undefined : JSON.stringify(opts.body)
   });
   return { status: r.status, body: await r.json().catch(() => null) };
 };
 
 let n = 20;
-/**
- * **SIGNED IN WITH A WALLET, WHICH IS WHAT THIS WAS ALWAYS ABOUT.**
- *
- * This used to register with a password, which was awkward from the start: the
- * walk had to use an email sign-in, and the one thing the product is built
- * around could not complete the money path. The caller now has no email, which
- * is the case the cap was moved onto, so these tests are exercising the state the product actually produces rather
- * than one only a deleted door could reach.
- */
+/** A person signed in with a wallet and no email. */
 const withACompany = async () => {
-  const { token } = await signInWithAWallet(call,
-    { slot: ++n, origin: ORIGIN, network: NETWORK });
+  const { token } = await signInWithAWallet(call, { slot: ++n, origin: ORIGIN, network: NETWORK });
   const made = await call('POST', '/api/accounts', {
     token,
-    body: { companyLabel: drawCompanyLabel(), name: 'Acme', signers: [{ name: 'Ada', role: 'admin' }], threshold: 1 },
+    body: { companyLabel: drawCompanyLabel(), name: 'Acme', signers: [{ name: 'Ada', role: 'admin' }], threshold: 1 }
   });
   expect(made.status, JSON.stringify(made.body)).toBe(200);
   return {
     token,
-    accountId: made.body.account.id as string,
-    viewingKey: made.body.viewingKey as string,
+    accountId: bodyString(bodyField(made.body, 'account'), 'id'),
+    viewingKey: bodyString(made.body, 'viewingKey')
   };
 };
 
 /** The body this door took before a payee was a signed record: a name, a salary, the company's key, an address. */
 const theOldBody = (viewingKey: string) => ({
-  name: 'The Owner', title: 'Owner', asset: TEST_NETWORK_COLOUR, salary: '5500.00',
-  viewingKey, wrappingPublicKey: newWrappingKeypair().publicKey, address: shielded,
+  name: 'The Owner',
+  title: 'Owner',
+  asset: TEST_NETWORK_COLOUR,
+  salary: '5500.00',
+  viewingKey,
+  wrappingPublicKey: newWrappingKeypair().publicKey,
+  address: shielded
 });
 
 describe('POST /api/accounts/:id/self-payee', () => {
-  it('THE OLD BODY - A SALARY, THE COMPANY\'S KEY AND AN ADDRESS - IS REFUSED, AND NOBODY IS ON THE PAYROLL', async () => {
-    /*
-     * A signer makes themselves payable from their own device, as the first
-     * version of their person record, sealed and signed there
-     * (`people-on-device.ts`). This door files that and nothing else: a body
-     * that carries an address, a key or a salary in the clear has nowhere to
-     * put them.
-     */
+  it("THE OLD BODY - A SALARY, THE COMPANY'S KEY AND AN ADDRESS - IS REFUSED, AND NOBODY IS ON THE PAYROLL", async () => {
+    /* The person record is sealed and signed on the device: a body with an address, a key or a salary in the clear has nowhere to go. */
     const { token, accountId, viewingKey } = await withACompany();
     const r = await call('POST', `/api/accounts/${accountId}/self-payee`, { token, body: theOldBody(viewingKey) });
     /* RED WHEN: a person is made payable from a body the service can read. */
     expect(r.status).toBe(400);
-    expect(r.body.refused).toBe('not-a-person');
+    expect(bodyField(r.body, 'refused')).toBe('not-a-person');
     const people = await call('GET', `/api/accounts/${accountId}/people`, { token });
-    expect(people.body.people).toEqual([]);
+    expect(bodyField(people.body, 'people')).toEqual([]);
     /* RED WHEN: what the old body carried reaches the store. */
     expect(JSON.stringify(people.body)).not.toContain(shielded);
   });

@@ -1,60 +1,58 @@
-import type { ActIntent } from 'midnight-identity/profile/request';
 import { NETWORK } from 'midnight-identity/network';
-import { assets as theAssets, formatAmount, type AssetId, type AssetRegistry } from '../../../../src/core/assets.js';
-import { canonicalPeriod } from '../../../../src/core/calendar-days.js';
-import { EMPLOYEE_CLASSIFICATIONS, type EmployeeClassification } from '../../../../src/core/invitation.js';
-import type { PersonChange } from '../../../../src/core/person-record.js';
-import type { SealedRun } from '../../../../src/core/types.js';
-import type { VendorTerms } from '../../../../src/core/vendor-record.js';
-import type { NetworkName } from '../../../../src/midnight/network.js';
+import type { ActIntent } from 'midnight-identity/profile/request';
+
 import { InvitationRefused } from '../../../../packages/web-shared/src/invitation-on-device.js';
+import { periodsPastDraftHere } from '../../../../packages/web-shared/src/payees-here.js';
+import { type RoundIdentity } from '../../../../packages/web-shared/src/payroll-rounds-here.js';
 import {
   changePersonHere,
+  type PeopleDevice,
   PersonNotChanged,
-  setStatusHere,
-  type PeopleDevice
+  setStatusHere
 } from '../../../../packages/web-shared/src/people-on-device.js';
-import {
-  changeVendorHere,
-  VendorNotChanged,
-  type VendorChange
-} from '../../../../packages/web-shared/src/vendors-on-device.js';
-import { periodsPastDraftHere, type RoundIdentity } from '../../../../packages/web-shared/src/run-rebuilt-here.js';
 import { FiledNotEntered } from '../../../../packages/web-shared/src/record-entered-here.js';
 import type { VaultBuilderClient } from '../../../../packages/web-shared/src/vault-worker-client.js';
 import {
+  changeVendorHere,
+  type VendorChange,
+  VendorNotChanged
+} from '../../../../packages/web-shared/src/vendors-on-device.js';
+import { type AssetId, type AssetRegistry, assets as theAssets, formatAmount } from '../../../../src/core/assets.js';
+import { SERVED, servedOr } from '../../../../src/core/company-records-served.js';
+import { EMPLOYEE_CLASSIFICATIONS } from '../../../../src/core/invitation.js';
+import { firstDayNotRaised, type PersonChange } from '../../../../src/core/person-record.js';
+import type { SealedRun } from '../../../../src/core/types.js';
+import type { VendorTerms } from '../../../../src/core/vendor-record.js';
+import { messageOf } from '../../../../src/core/what-was-thrown.js';
+import type { NetworkName } from '../../../../src/midnight/network.js';
+import {
+  enteredUntilTaken,
+  type HeldUntilEntered,
+  peopleDeviceFor,
+  personNamedHere,
+  upkeepThenEntered
+} from './admit-person.js';
+import {
+  type CompanyChain,
+  type CompanyReach,
   companyReachFor,
   keptReach,
-  proposalsInTheView,
-  type CompanyChain,
-  type CompanyReach
+  proposalsInTheView
 } from './company-reach.js';
+import { enteredFor } from './company-reach.js';
 import {
-  StepRefused,
   type ActionDefinition,
   type ActionStep,
   type ShownLine,
   type StepContext,
+  StepRefused,
   type Words
 } from './definition.js';
 import { ActionStopped } from './run.js';
 import { UPKEEP_CHECK, upkeepShown, upkeepSteps } from './upkeep.js';
-import {
-  enteredUntilTaken,
-  peopleDeviceFor,
-  personNamedHere,
-  upkeepThenEntered,
-  type HeldUntilEntered
-} from './admit-person.js';
-import { enteredFor } from './company-reach.js';
 
-/*
- * CHANGING AN EMPLOYEE'S OR A VENDOR'S RECORD, IN THE WALLET. The wallet finds the person as this device believes them,
- * holds the name, kind and currency the page showed to their record, and files the next version signed by its own
- * seat. Every change is checked against the months a run has already been raised for, read from the company's runs and
- * proposals as this device believes them, so a month already raised is never paid differently. One act changes a
- * person's status or their details, never both, because the service files the two as different changes.
- */
+/* Changes an employee's or a vendor's record in the wallet, filed signed by its own seat. A change that would make a
+   month already raised pay differently is refused, and one act changes status or details, never both. */
 
 /** What the change action reads the company with: the wallet's own chain, builder and clock, and the account's run identity. */
 export interface ChangePersonReach {
@@ -73,7 +71,6 @@ const why = (key: string, values?: Readonly<Record<string, string | number>>): W
   key: `act.change-person.why.${key}`,
   ...(values === undefined ? {} : { values })
 });
-const said = (e: unknown): string => String((e as Error)?.message ?? e);
 const HEX64 = /^[0-9a-f]{64}$/u;
 const PERSON_FIELDS = [
   'payAmount',
@@ -153,9 +150,8 @@ export function changeAskedOf(intent: ActIntent, registry: AssetRegistry = theAs
     change = { ...change, pay: { amount: BigInt(f['payAmount']!), from: f['payFrom']! } };
   }
   if (given('classification') || given('classificationFrom')) {
-    const c = f['classification'] as EmployeeClassification | undefined;
-    if (c === undefined || !EMPLOYEE_CLASSIFICATIONS.includes(c) || !given('classificationFrom'))
-      return why('no-classification');
+    const c = EMPLOYEE_CLASSIFICATIONS.find((x) => x === f['classification']);
+    if (c === undefined || !given('classificationFrom')) return why('no-classification');
     change = { ...change, classification: { classification: c, from: f['classificationFrom']! } };
   }
   for (const k of ['endDate', 'leavingDate'] as const) {
@@ -292,11 +288,11 @@ export function changePersonAction(reach: ChangePersonReach): ActionDefinition {
             }
           } catch (e) {
             if (e instanceof StepRefused || e instanceof ActionStopped) throw e;
-            if (e instanceof FiledNotEntered) throw new StepRefused(why('filed-not-entered', { says: said(e) }));
+            if (e instanceof FiledNotEntered) throw new StepRefused(why('filed-not-entered', { says: messageOf(e) }));
             if (e instanceof PersonNotChanged || e instanceof VendorNotChanged)
-              throw new StepRefused(why('not-changed', { says: said(e) }));
-            if (e instanceof InvitationRefused) throw new StepRefused(why('not-filed', { says: said(e) }));
-            throw new StepRefused(why('not-changed', { says: said(e) }));
+              throw new StepRefused(why('not-changed', { says: messageOf(e) }));
+            if (e instanceof InvitationRefused) throw new StepRefused(why('not-filed', { says: messageOf(e) }));
+            throw new StepRefused(why('not-changed', { says: messageOf(e) }));
           }
           read.renew();
           if (entries.waiting()) {
@@ -316,18 +312,6 @@ export function changePersonAction(reach: ChangePersonReach): ActionDefinition {
       return [upkeep.first, seat, change, last];
     }
   } satisfies ActionDefinition);
-}
-
-/**
- * The first day of the month after the newest month a run has been raised for, or null when none has. Every day before
- * it belongs to a month whose run was drawn from the records as they stood, so a change reaching it would make the
- * raised run differ from the records, and every device would then refuse that run.
- */
-function firstDayNotRaised(raised: readonly string[]): string | null {
-  const latest = raised.map(canonicalPeriod).sort().at(-1);
-  if (latest === undefined) return null;
-  const [y, m] = latest.split('-').map(Number) as [number, number];
-  return m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, '0')}-01`;
 }
 
 /**
@@ -356,6 +340,16 @@ function stopsAsked(
   return out;
 }
 
+/** Why a change was refused when the company's runs as served are not a list of runs. */
+export const RUNS_NOT_READ =
+  "The service's answer for the company's runs is not a list of runs, so which months were already raised is not known.";
+
+/** The company's runs as served, read whole. @throws the list's own refusal, nothing filed, when the answer is not one. */
+const runsServedFor = (list: 'employees' | 'vendors', body: unknown): SealedRun[] =>
+  servedOr(SERVED.runs, body, () =>
+    list === 'employees' ? new PersonNotChanged(RUNS_NOT_READ) : new VendorNotChanged(RUNS_NOT_READ)
+  );
+
 /**
  * The months a run has already been raised for, on the list of runs the person is paid on: the company's runs and its
  * live payroll proposals, each believed only as a seat this device believes filed it, read through the wallet.
@@ -369,7 +363,7 @@ function pastDraftFor(
   return async () =>
     periodsPastDraftHere(
       {
-        runs: async () => (await r.stepView.current().list('runs')) as readonly SealedRun[],
+        runs: async () => runsServedFor(list, await r.stepView.current().list('runs')),
         proposals: proposalsInTheView(r),
         roundsOnChain: (chainIds) =>
           r.builder.roundsOnChain({

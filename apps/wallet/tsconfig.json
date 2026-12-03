@@ -59,15 +59,16 @@
     "jsx": "react-jsx"
   },
   /*
-   * THE TWO CROSS-REACHING TESTS ARE READ HERE, and `packages/identity`'s own
-   * config excludes them for the reason written there: they import this
-   * application, and this is the only config that can resolve both halves.
+   * THE CROSS-REACHING TESTS ARE READ HERE, and the config of the folder each
+   * sits in excludes it: each imports this application, and this is the only
+   * config that can resolve both halves.
    */
   "include": [
     "**/*.ts",
     "**/*.tsx",
     "../../packages/identity/src/profile/registry-open.test.tsx",
-    "../../packages/identity/src/profile/unlock.test.ts"
+    "../../packages/identity/src/profile/unlock.test.ts",
+    "../../contracts/test/a-run-is-raised-approved-and-paid-on-the-signers-devices.test.ts"
   ],
   "exclude": ["dist", "node_modules", "public"]
 }

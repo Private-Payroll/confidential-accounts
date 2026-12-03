@@ -1,26 +1,4 @@
-/**
- * WHAT THE DOOR THAT CREATES A COMPANY REFUSES, AND WHAT IT ACCEPTS AS PROOF
- * THAT ONE WAS CREATED.
- *
- * -- WHY THE RULES ARE IN A FILE OF THEIR OWN -------------------------------
- *
- * The door itself deploys a contract and spends money, so a session may write
- * it and may not run it - which leaves every refusal in it unreachable from any
- * case, and an unreachable refusal is one nobody has ever seen fire. So the
- * rules are here, they take plain values, and each of them can be watched
- * refusing without a wallet, a chain or a fee.
- *
- * **NOTHING HERE READS A FILE, OPENS A SOCKET OR SPENDS ANYTHING.** What is in
- * the door is the sequence; what is here is every decision the sequence makes.
- *
- * -- THE ONE THING A READER SHOULD KNOW BEFORE THE REST ---------------------
- *
- * **THIS DOOR CREATES A COMPANY THROUGH THE PRODUCT'S OWN BOUNDARY AND NOT
- * BESIDE IT.** It assembles the same capability a deployment would hold, starts
- * the same product, and calls the same service a person's browser calls. A
- * script that reimplemented the deploy would prove that the script works, which
- * is the one thing nobody needs to know.
- */
+/** What the door that creates a company refuses, and what it takes as proof of one: plain values, no disk or wallet. */
 
 /** What has to be arranged before anything can be created. */
 export interface CreatePreconditions {
@@ -56,14 +34,8 @@ const WHAT_IS_MISSING: Record<keyof CreatePreconditions, string> = {
   proofServer: 'no proof server is reachable, and every write to the chain is a proof'
 };
 
-/**
- * The order the pieces are named in.
- *
- * **ACQUISITION ORDER, NOT ALPHABETICAL AND NOT THE ORDER THEY ARE CHECKED
- * IN.** Whoever reads a refusal listing three missing things is going to go and
- * arrange them, and the list is more useful in the order the work happens.
- */
-export const PRECONDITIONS: Array<keyof CreatePreconditions> = [
+/** The pieces in the order the work of arranging them happens, which is the order a refusal lists them in. */
+export const PRECONDITIONS: (keyof CreatePreconditions)[] = [
   'maintenanceAuthority',
   'compiledContract',
   'proofServer',
@@ -71,17 +43,7 @@ export const PRECONDITIONS: Array<keyof CreatePreconditions> = [
   'companySeed'
 ];
 
-/**
- * What to say when something is missing, or `null` when nothing is.
- *
- * **IT NAMES EVERY MISSING PIECE AND NOT THE FIRST ONE.** A door that stops at
- * the first is a door somebody runs five times, arranging one thing per run,
- * and each of those runs is minutes of waiting for a wallet to sync before it
- * gets to the refusal.
- *
- * **AND IT NAMES THE STATE THAT RESOLVES IT RATHER THAN A FILE TO CREATE.**
- * The person reading it is not the person who wrote the paths.
- */
+/** Every missing piece, by the state that resolves it, or null when nothing is missing: one run names them all. */
 export function refuseIncompleteSetup(
   present: Partial<CreatePreconditions>,
   /** The pieces this door needs; every door but the company creator needs no company wallet. */
@@ -102,16 +64,8 @@ export function refuseIncompleteSetup(
 }
 
 /**
- * What this path can seat, which is one signer.
- *
- * **IT IS A REFUSAL AND NOT A TRUNCATION, AND THE DIFFERENCE IS A DEPLOYED
- * CONTRACT AND A SPENT FEE.** The contract's constructor creates the founder's
- * seat and nothing else; every seat after it is an amendment that an existing
- * signer has to raise and an approved round has to carry. A door that accepted
- * three names would deploy a company whose record said three signers and whose
- * chain held one, report success, and tell nobody - and a record and a chain
- * that disagree about who may approve is the shape of every way this product
- * can lose money.
+ * A refusal unless there is one signer at threshold one: the contract seats only its first signer, so more names would
+ * deploy a company whose record and chain disagree about its signers.
  */
 export function refuseUnseatableCompany(signerCount: number, threshold: number): string | null {
   if (signerCount < 1) {
@@ -124,9 +78,9 @@ export function refuseUnseatableCompany(signerCount: number, threshold: number):
   if (signerCount > 1) {
     return (
       `this door can seat one signer and was given ${signerCount}. The contract creates ` +
-      "the founder's seat; every seat after it is raised, approved and added by the founder " +
+      "the founding signer's seat; every seat after it is raised, approved and added by that signer " +
       'from their own device, and there is no screen for that yet. Start the company with ' +
-      'its founder alone.'
+      'its founding signer alone.'
     );
   }
   if (!Number.isInteger(threshold) || threshold !== 1) {
@@ -151,14 +105,8 @@ export interface CreatedCompany {
 }
 
 /**
- * Whether a company was really created on a chain, or `null` when it was.
- *
- * **THE PRESENCE OF AN ADDRESS IS NOT THE ANSWER.** Sixty-four hex characters
- * cannot be told from sixty-four hex characters some process invented for
- * itself, which is why the record carries where the address came from and which
- * boundary wrote it, and why both are checked here. A door that reported
- * success on the address alone would report success for a company that exists
- * only in a file.
+ * Null when the record carries a chain-assigned address written by the chain boundary; the refusal otherwise, since
+ * an address alone cannot be told from one a process invented.
  */
 export function refuseUnprovenCompany(c: CreatedCompany): string | null {
   if (!c.recordedAddress) {
@@ -186,22 +134,56 @@ export function refuseUnprovenCompany(c: CreatedCompany): string | null {
   return null;
 }
 
-/**
- * The line the report ends on.
- *
- * One place, so the sentence a person reads and the sentence a check looks for
- * cannot drift apart.
- */
+/** Whom CREATE-MY-COMPANY seats: the one person signed in (0), nobody (4), or several, listed (5). */
+export function theOneSignedIn(ids: readonly string[]): {
+  readonly code: 0 | 4 | 5;
+  readonly stdout: string;
+  readonly stderr: string;
+} {
+  const [only] = ids;
+  if (ids.length === 1 && only !== undefined) return { code: 0, stdout: only, stderr: '' };
+  if (ids.length === 0) return { code: 4, stdout: '', stderr: '' };
+  return { code: 5, stdout: '', stderr: ids.map((id) => `    ${id}\n`).join('') };
+}
+
+/** The line the report ends on, in one place so what a person reads and what a check looks for cannot drift. */
 export const CREATED = 'A COMPANY EXISTS ON THE CHAIN, CREATED THROUGH THE PRODUCT.';
 export const NOT_CREATED = 'NO COMPANY WAS CREATED. Nothing above this line succeeded.';
-/**
- * **THE THIRD ANSWER, AND LEAVING IT OUT COST A SECOND FEE EVERY TIME IT WOULD
- * HAVE BEEN TRUE.**
- *
- * A company is created on the chain before it is read back, and everything from
- * that moment on - the read-back, the checks on the record, closing the wallets
- * down - can fail against a company that exists and was paid for. Reported as
- * *nothing above this line succeeded*, that is a person being told to do the
- * one thing this door says not to do twice.
- */
+/** The ending of a run that asked the chain for the company and failed before it came back: its deploy may have landed. */
+export const FEE_MAY_BE_SPENT = 'A FEE MAY HAVE BEEN SPENT. The company was asked of the chain and did not come back.';
+/** The ending of a run that created the company and paid for it, then failed after: the door must not be run again. */
 export const PARTLY_CREATED = 'A COMPANY WAS CREATED AND SOMETHING AFTER IT FAILED. The fee has been spent.';
+
+/** How far a founding got: nothing asked of the chain yet, the create asked (its deploy may have landed), or created. */
+export type Reached =
+  | { readonly at: 'nothing-asked' }
+  | { readonly at: 'create-asked' }
+  | { readonly at: 'created'; readonly accountId: string };
+
+/** The lines a founding that failed ends on, by how far it got, so a run that may have paid never reads as one that did not. */
+export function endingAfterAFailure(
+  reached: Reached,
+  where: { readonly feeRecord: string; readonly databaseDir: string }
+): readonly string[] {
+  const again = 'another run creates another company and spends another fee.';
+  switch (reached.at) {
+    case 'nothing-asked':
+      return [NOT_CREATED];
+    case 'create-asked':
+      return [
+        FEE_MAY_BE_SPENT,
+        '',
+        `every fee paid is a line in ${where.feeRecord}, with the company it was for.`,
+        'Do not run this again until you have checked that record against the chain:',
+        again
+      ];
+    case 'created':
+      return [
+        PARTLY_CREATED,
+        '',
+        `the company is "${reached.accountId}", and it is in the local database in ${where.databaseDir}.`,
+        'DO NOT RUN THIS AGAIN until somebody has looked at that record:',
+        again
+      ];
+  }
+}

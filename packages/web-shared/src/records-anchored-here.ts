@@ -1,103 +1,63 @@
 /**
- * **THE COMPANY'S RECORDS ANCHORED FROM THIS DEVICE: EVERY FILING NOT YET
- * ANCHORED, ONE HEADER OF THE RECORD TREE MOVING THE HEAD THE CHAIN HOLDS IN
- * ONE CALL.**
- *
- * Any seat that may raise or approve may anchor. This device reads every
- * anchor call that landed on the account from the account's own history, at
- * the indexer the person's own wallet names - never from the company's service
- * - and checks every header of the company's record tree from the last head
- * it checked to the head the last of them left (`recordsHeldHere`, in
- * `records-held-here.ts`, through `checkForward`), proving the leaves a read asks against that head's root. It
- * anchors what is not yet anchored: it makes the next header
- * (`treeHeaderHere`) and files it first, so the batch can never be lost to a
- * device that stops half way, then proves the account's `anchor` call from
- * that head and sends it. The batch's header names who held the account as this device judged
- * the batch - read from the same history - and the call names them too: the
- * account refuses the call unless they still hold it, so a batch lands only
- * while what it was judged against holds. The account's state the call is
- * built on is the service's; a state that holds another head, or other
- * holders, is refused by the account's own circuit before anything is proved
- * or sent.
- *
- *   · **a directory version** is signed by a wallet or a quorum, not by a
- *     filing key, so this device enters every version the manifest does not yet
- *     name before it makes its header, signed by its own seat as their witness.
- *   · **a proposal this seat wrote down** and whose entry was not kept is
- *     entered again here before it makes its header: a proposal is filed once and never
- *     changed, so nothing else would ever enter it.
- *   · **the records a company is founded with** - its first state and its
- *     first roster, signed by its founding signer's seat - are entered by that
- *     seat's device before the company's first anchor, by their version even
- *     below later versions of them, and no first anchor is made without them,
- *     its batch taking each record's versions in order: the founding seat is
- *     read from that first anchor.
- *   · **another device anchoring first**, or the account's approvals or signers
- *     changing, moves what this device proved against, and the chain refuses
- *     the call - the whole transaction, fee and all, since the call is sent only
- *     from the transaction's guaranteed section. This device reads the history
- *     again and anchors again, judged against who holds the account then, a few
- *     times, before it says so.
- *   · **a header it cannot check** stops it: it anchors nothing past a header
- *     the service did not give whole (`not-given`) or whose transition is not
- *     honest (`dishonest`), and says which, and which seat anchored it when its
- *     signature says.
+ * The company's records anchored from this device: every filing not yet anchored, in one header of the record tree that
+ * moves the head the chain holds in one call, checked from the account's own history at the person's own indexer.
  */
-import { signingPublicKeyOf, type Hex } from '../../../src/core/crypto.js';
-import { handedOver, type HandOver } from './hand-over.js';
-import type { SealedProposal } from '../../../src/core/types.js';
-import { proposalFilingRefusal } from '../../../src/core/proposal-filing.js';
+import { type Hex, signingPublicKeyOf } from '../../../src/core/crypto.js';
 import { FOUNDING_KEY_EPOCH, foundingStateRefusal, stateRecordId } from '../../../src/core/founding-state.js';
+import { proposalFilingRefusal } from '../../../src/core/proposal-filing.js';
 import { foundingRosterRefusal, ROSTER_ID } from '../../../src/core/roster-record.js';
-import type { SealedCompanyRecord } from '../../../src/midnight/sealed-record-wire.js';
+import type { SealedProposal } from '../../../src/core/types.js';
+import { messageOf } from '../../../src/core/what-was-thrown.js';
 import {
+  type BatchHolders,
   companyRecordEntry,
   directoryEntry,
   EMPTY_HEAD,
   ENTRIES_AT_ONCE,
   entryIdOf,
+  type ManifestEntry,
   proposalEntry,
   recordKeyOf,
   signManifestEntry,
-  supersededSaid,
-  type BatchHolders,
-  type ManifestEntry
+  supersededSaid
 } from '../../../src/midnight/record-manifest.js';
-import type { DirectoryFiling } from '../../../src/midnight/seat-directory.js';
-import type { DirectoryBelieved, LeavingBoundaries } from './vault-page-doors.js';
-import type { AnchorsOnChain, VouchedRunOnTheWire } from './governed-call-builder.js';
-import { enteredOnThisPage, letGoOfEntered, type ManifestService, type TreeService } from './record-entered-here.js';
-import { inParts } from './company-view-batch.js';
-import type { AccountCallChainOnTheWire, VaultBuilderClient } from './vault-worker-client.js';
-import type { SignerMaterial } from './private-state.js';
 import {
-  keptWith,
-  type CheckedHeadsStore,
-  type DirectoryChangesKeptStore,
-  type HeadersKeptStore
-} from './tree-kept-here.js';
-import type { VouchedRunHere } from './run-rebuilt-here.js';
-import {
+  type CheckedHead,
   checkForward,
   GENESIS,
+  type HeadStep,
   headStepOf,
   leafHashOf,
   nextTreeHeader,
   provenRefusal,
-  transitionStopSaid,
-  treeBatchOf,
-  treeKeyOf,
-  type CheckedHead,
-  type HeadStep,
   type TransitionInput,
   type TransitionStop,
+  transitionStopSaid,
+  treeBatchOf,
   type TreeHeader,
+  treeKeyOf,
   type TreeLeaf
 } from '../../../src/midnight/record-tree.js';
 import { DIRECTORY, newestAnchored } from '../../../src/midnight/records-held.js';
+import type { SealedCompanyRecord } from '../../../src/midnight/sealed-record-wire.js';
+import type { DirectoryFiling } from '../../../src/midnight/seat-directory.js';
 import { chainAfterARace, chainNowOf, freshViewAfter, heldHere, throughTheView } from './anchored-through-the-view.js';
 import type { ViewHeld } from './company-view.js';
+import { inParts } from './company-view-batch.js';
+import type { AnchorsOnChain, VouchedRunOnTheWire } from './governed-call-builder.js';
+import { handedOver, type HandOver } from './hand-over.js';
+import type { VouchedRunHere } from './payroll-rounds-here.js';
+import type { SignerMaterial } from './private-state.js';
+import { enteredOnThisPage, letGoOfEntered, type ManifestService, type TreeService } from './record-entered-here.js';
 import { AnchorNotMade, headOn, keptAfter, type ReadHere } from './records-as-anchored.js';
+import {
+  type CheckedHeadsStore,
+  type DirectoryChangesKeptStore,
+  type HeadersKeptStore,
+  keptWith
+} from './tree-kept-here.js';
+import type { DirectoryBelieved, LeavingBoundaries } from './vault-page-doors.js';
+import type { AccountCallChainOnTheWire, VaultBuilderClient } from './vault-worker-client.js';
 
 /** What anchoring the company's records asks of this device. */
 export interface AnchorDoors {
@@ -113,12 +73,8 @@ export interface AnchorDoors {
   /** Where this device keeps the headers it signed and the last it checked, to file again; absent, none is kept. */
   readonly headers?: HeadersKeptStore;
   /**
-   * **THE RUNS THAT MAY VOUCH FOR A HEAD, FOR A DEVICE NEW TO THE COMPANY**: the
-   * payroll runs among those the account's history shows vouching, opened here
-   * from the proposals the service serves (`vouchedRunsHere`), and the identity
-   * each would have raised over the head it seals, made with the account's own
-   * functions (`vouchedRunIdentityOf`). Absent, a device new to a company held
-   * by more than one key checks from its first header.
+   * The runs that may vouch for a head, for a device new to the company: opened from the served proposals (`vouchedRunsHere`)
+   * with the identity each raised (`vouchedRunIdentityOf`). Absent, a company held by more than one key checks from its first header.
    */
   readonly vouching?: {
     readonly runs: (chainIds: readonly string[]) => Promise<readonly VouchedRunHere[]>;
@@ -127,12 +83,8 @@ export interface AnchorDoors {
   /** The company's directory as this device believes it, read afresh. */
   readonly directory: () => Promise<DirectoryBelieved>;
   /**
-   * **THE SEATS AN APPROVED REMOVAL IS ABOUT AND THE BOUNDARY EACH KEEPS**,
-   * read afresh for each read (`leavingBoundariesHere`, from a read of the
-   * company's records that is not given this door): no entry such a seat filed
-   * past its boundary is anchored from this device or believed by it. Absent,
-   * no removal is known to this read, and only a retirement anchored stops a
-   * seat's filings.
+   * The seats an approved removal is about and the boundary each keeps (`leavingBoundariesHere`): nothing such a seat filed past
+   * its boundary is anchored or believed. Absent, no removal is known and only an anchored retirement stops a seat's filings.
    */
   readonly leaving?: () => Promise<LeavingBoundaries>;
   /** Every filing of the company's directory, as the service serves them. */
@@ -142,21 +94,14 @@ export interface AnchorDoors {
   /** Where this device keeps the quorum's changes it filed again until a version carrying each is anchored; absent, none is kept. */
   readonly changes?: DirectoryChangesKeptStore;
   /**
-   * **EVERY HEAD THE ACCOUNT'S HISTORY SHOWS, OLDEST FIRST, AND WHO HOLDS IT
-   * NOW**, read from the account's history at the indexer the person's own
-   * wallet names (`VaultBuilderClient.anchorsOnChain`), never from the
-   * company's service: the head the last anchor call of each block left, the
-   * committee after that block, and the block - the last is the head the
-   * account holds; none, the empty head - and who holds the account in its
-   * latest state, as a batch's header names them.
+   * Every head the account's history shows, oldest first, with who holds it now, read at the person's own indexer
+   * (`VaultBuilderClient.anchorsOnChain`), never from the service; none is the empty head.
    */
   readonly onChain: () => Promise<AnchorsOnChain>;
   readonly service: {
     /**
-     * The account's state and the ledger's parameters at one block, as the
-     * company's service read them: what an anchor call is built on, and nothing
-     * a device believes. A state holding another head than the one this device
-     * read is refused by the account's own circuit before anything is proved.
+     * The account's state and ledger parameters at one block, as the service read them: what an anchor call is built on, not
+     * believed; a state holding another head than this device read is refused by the account's circuit before any proof.
      */
     callState(accountId: string): Promise<AccountCallChainOnTheWire & { readonly account: string }>;
     /** A call this device proved, sent. */
@@ -172,24 +117,19 @@ export interface AnchorDoors {
   /** Where the proven anchor goes: through the service (the default), or straight to the chain from the person's wallet. */
   readonly handOver?: HandOver;
   /**
-   * **WHICH SEAT EACH TAG IS**, from the openings in the entries of the
-   * directory this device believes (`tagSeatsHere`): a header naming one seat's
-   * key and another seat's tag is false, and a head nobody gave a header for is
-   * said with the seat that moved it. Absent, no tag is mapped.
+   * Which seat each tag is, from the openings in the directory this device believes (`tagSeatsHere`): a header naming one seat's
+   * key and another's tag is false. Absent, no tag is mapped.
    */
   readonly tagSeats?: (here: DirectoryBelieved) => Promise<ReadonlyMap<string, string>>;
   readonly now?: () => Date;
   /**
-   * How often the account's history is read again while a send has not
-   * answered, and how this device waits between reads; absent, every
-   * `ANCHOR_SEND_WATCH_MS` on the page's own clock.
+   * How often the account's history is read again while a send has not answered, and how this device waits between reads;
+   * absent, every `ANCHOR_SEND_WATCH_MS` on the page's own clock.
    */
   readonly watch?: { readonly everyMs: number; readonly sleep: (ms: number) => Promise<void> };
   /**
-   * **THE STEP'S ONE READ OF THE COMPANY.** Every door above that reads or writes the company - the manifest,
-   * the tree, the directory and its filings, the account's anchors, the stores, the proposals and founding records,
-   * the send through the service - is the current view's (`throughTheView`), every write probed first; an attempt after
-   * a race reads from a fresh view.
+   * The step's one read of the company: every door above that reads or writes it is the current view's (`throughTheView`),
+   * every write probed first; an attempt after a race reads from a fresh view.
    */
   readonly view: ViewHeld<unknown>;
 }
@@ -198,16 +138,8 @@ export interface AnchorDoors {
 const ANCHOR_SEND_WATCH_MS = 5_000;
 
 /**
- * **WHERE A SENT ANCHOR WENT, READ FROM THE ACCOUNT'S HISTORY WHILE ITS SEND
- * HAS NOT ANSWERED**: `landed` once the head the account holds is the one this
- * batch makes, `superseded` once it is any other head than the one the call
- * names - a call naming an old head can never land then; that may also be
- * this very call landed and another after it, which reading again shows -
- * and never resolved
- * while the head is the one it names. The service relays a send to the node
- * and answers when the node does; a call the node drops for another anchor of
- * the same head may never be answered, so the head is what this device waits
- * on. `settled` stops the reads.
+ * Where a sent anchor went, read from the account's history while its send has not answered: `landed` at this batch's head,
+ * `superseded` at any head but the one the call names, never resolved while the head is unmoved; `settled` stops the reads.
  */
 export const whereTheSendWent = (
   doors: Pick<AnchorDoors, 'onChain' | 'watch'>,
@@ -225,7 +157,7 @@ export const whereTheSendWent = (
   return (async () => {
     for (;;) {
       await sleep(everyMs);
-      if (settled.done) return new Promise<never>(() => {});
+      if (settled.done) return new Promise<never>(() => undefined);
       const head = headOn((await doors.onChain()).landed);
       if (head === to.toLowerCase()) return 'landed';
       if (head !== from.toLowerCase()) return 'superseded';
@@ -234,9 +166,8 @@ export const whereTheSendWent = (
 };
 
 /**
- * **THE ACCOUNT'S HISTORY, READ IN THE PAGE'S VAULT WORKER AT THE INDEXER THE
- * PERSON'S OWN WALLET NAMED** (`indexer`), and from nowhere else; refused,
- * saying what resolves it, when the wallet named none.
+ * The account's history, read in the page's vault worker at the indexer the person's own wallet named (`indexer`) and
+ * nowhere else; refused, saying what resolves it, when the wallet named none.
  */
 export const anchorsOnChainAt = async (
   builder: Pick<VaultBuilderClient, 'anchorsOnChain'>,
@@ -260,7 +191,7 @@ export interface Anchored {
   readonly superseded?: readonly string[];
 }
 
-export { AnchorNotMade, headOn, keptAfter, seatAsAnchoredHere, type ReadHere } from './records-as-anchored.js';
+export { AnchorNotMade, headOn, keptAfter, type ReadHere, seatAsAnchoredHere } from './records-as-anchored.js';
 
 /** How many times this device reads the head again after another device anchored first, before it says so. */
 const ANCHOR_ATTEMPTS = 3;
@@ -280,9 +211,8 @@ async function directoryWitnessed(doors: AnchorDoors): Promise<void> {
 }
 
 /**
- * Every proposal this seat wrote down that the manifest does not name, entered
- * by this seat, its filer: only one whose filing this seat's own signature
- * covers, so nothing the service made up under this seat's key is entered.
+ * Every proposal this seat wrote down that the manifest does not name, entered by this seat, its filer: only one whose filing
+ * this seat's own signature covers, so nothing the service made up under this seat's key is entered.
  */
 async function ownProposalsEntered(doors: AnchorDoors): Promise<void> {
   const secret = doors.material.signingSecret as Hex;
@@ -307,12 +237,8 @@ async function ownProposalsEntered(doors: AnchorDoors): Promise<void> {
 }
 
 /**
- * **THE RECORDS THIS SEAT FOUNDED THE COMPANY WITH, ENTERED BY THIS SEAT**: its
- * first state and its first roster, each only when this seat's own signature
- * covers it as the founding signer's. Offered each time, by version, whatever
- * later versions are entered: the first anchor must hold them, and one entered
- * already is answered as entered. A seat that did not found the company enters
- * nothing here.
+ * The records this seat founded the company with (first state and roster, each signed by it as founder), offered by version
+ * each time: the first anchor must hold them and an entered one answers as entered. Any other seat enters nothing here.
  */
 async function foundingRecordsEntered(doors: AnchorDoors): Promise<void> {
   const company = doors.accountId;
@@ -329,22 +255,19 @@ async function foundingRecordsEntered(doors: AnchorDoors): Promise<void> {
 }
 
 /**
- * **WHY THIS DEVICE DOES NOT MAKE THE COMPANY'S FIRST ANCHOR FROM THESE
- * RECORDS**: the first anchor is the founding seat's, so it must hold the
- * company's first state and first roster, each entered by the seat anchoring
- * it. Asked of the records waiting, and again of the batch made from them.
- * Null when they hold both, or when something is anchored already.
+ * Why this device does not make the company's first anchor from these records: it must hold the founding state and roster,
+ * each entered by the seat anchoring it. Null when they hold both, or when something is anchored already.
  */
 const firstAnchorRefusal = (
   doors: AnchorDoors,
   head: Hex,
-  records: ReadonlyArray<{
+  records: readonly {
     readonly store: string;
     readonly kind: string;
     readonly id: string;
     readonly version: number;
     readonly filer: string;
-  }>
+  }[]
 ): string | null => {
   if (head !== EMPTY_HEAD) return null;
   const mine = signingPublicKeyOf(doors.material.signingSecret as Hex);
@@ -362,11 +285,8 @@ const firstAnchorRefusal = (
 };
 
 /**
- * The entries a batch is cut from, with the company's directory and its first
- * state and first roster entered by this seat put first while nothing is
- * anchored: the first anchor must hold the founding records, however many
- * entries were entered before them, and its header names the directory version
- * the seat anchoring it is read from.
+ * The entries a batch is cut from, with the directory and the founding state and roster this seat entered put first while
+ * nothing is anchored: the first anchor must hold them, and its header names the directory version it is read from.
  */
 const foundingFirstWhileNothingIsAnchored = (
   doors: AnchorDoors,
@@ -385,9 +305,8 @@ const foundingFirstWhileNothingIsAnchored = (
 };
 
 /**
- * Puts each record's versions in ascending order, in the places that record's entries already hold, so a batch never
- * takes a later version of a record before an earlier one, even when the earlier one (a founding record entered late)
- * was entered after it.
+ * Puts each record's versions in ascending order, in the places its entries already hold, so a batch never takes a later
+ * version of a record before an earlier one entered after it (a founding record entered late).
  */
 const eachRecordInVersionOrder = (entries: readonly ManifestEntry[]): ManifestEntry[] => {
   const byRecord = new Map<string, ManifestEntry[]>();
@@ -403,12 +322,8 @@ const eachRecordInVersionOrder = (entries: readonly ManifestEntry[]): ManifestEn
 };
 
 /**
- * **EVERY ENTRY THIS PAGE SIGNED THAT THE MANIFEST IT IS SERVED DOES NOT NAME,
- * ENTERED AGAIN.** One behind a newer version of the same record was
- * superseded: it is let go of and said, never entered again. Whether the
- * service then gives the rest is asked of the very read the header is made
- * from (`ownFilingsLeftOut`), never of another. The newest versions are asked
- * in parts of `READ_AT_ONCE` records, one request for each. The superseded, said.
+ * Every entry this page signed that the served manifest does not name, entered again; one superseded by a newer version is
+ * let go of and returned. Whether the rest is given is asked of the header's own read (`ownFilingsLeftOut`), by `READ_AT_ONCE`.
  */
 async function ownFilingsEntered(doors: AnchorDoors): Promise<string[]> {
   const company = doors.accountId;
@@ -430,7 +345,7 @@ async function ownFilingsEntered(doors: AnchorDoors): Promise<string[]> {
   } catch (e) {
     throw new AnchorNotMade(
       `${missing.length} filing(s) this device made were not in the company's records and could not be entered ` +
-        `again (${(e as Error)?.message ?? String(e)}). Reload the page and anchor again`,
+        `again (${messageOf(e)}). Reload the page and anchor again`,
       { cause: e }
     );
   }
@@ -438,9 +353,8 @@ async function ownFilingsEntered(doors: AnchorDoors): Promise<string[]> {
 }
 
 /**
- * Why this device does not anchor from a read that leaves out a filing of its
- * own seat's that the anchor does not hold yet: the header made from it would
- * leave that record at its last anchored version. Null when none is.
+ * Why this device does not anchor from a read that leaves out a filing of its own seat's not yet anchored: the header made
+ * from it would leave that record at its last anchored version. Null when none is.
  */
 const ownFilingsLeftOut = (doors: AnchorDoors, read: ReadHere): string | null => {
   const mine = signingPublicKeyOf(doors.material.signingSecret as Hex);
@@ -463,10 +377,8 @@ const ownFilingsLeftOut = (doors: AnchorDoors, read: ReadHere): string | null =>
 type Attempted = Anchored | 'raced';
 
 /**
- * **EVERY FILING NOT YET ANCHORED, ANCHORED FROM THIS DEVICE**, at most a
- * header's worth at a time. Nothing to anchor is an answer, not a refusal.
- * Refused, with nothing sent, when this device cannot check a header up to the
- * head the chain holds, and when other devices kept moving the head on first.
+ * Every filing not yet anchored, anchored from this device a header's worth at a time; nothing to anchor is an answer.
+ * Refused, with nothing sent, when it cannot check up to the chain's head or other devices kept moving the head first.
  */
 export async function anchorTheRecordsHere(doors: AnchorDoors): Promise<Anchored> {
   for (let attempt = 0; attempt < ANCHOR_ATTEMPTS; attempt += 1) {
@@ -622,9 +534,8 @@ async function anchorSent(
     return { anchored: header.changes.length, head: ours, ...told };
   } catch (e) {
     /*
-     * Read again: the head moved on by another device, or the account's approvals or signers changed since this
-     * device judged the batch - either way the account refused the call with no change, and this device reads again
-     * and anchors again. Neither moved: the refusal is something else, and it is said.
+     * Read again: the head moved, or the account's approvals or signers changed since the batch was judged; the account refused
+     * the call unchanged, so read and anchor again. Neither moved: the refusal is something else, and it is said.
      */
     const again = await chainAfterARace(
       doors,
@@ -635,10 +546,9 @@ async function anchorSent(
       again.now.approvals !== judged.approvals ||
       again.now.signerRoot !== judged.signerRoot;
     if (!moved)
-      throw new AnchorNotMade(
-        `the anchor was not sent (${(e as Error)?.message ?? String(e)}). Reload the page and anchor again`,
-        { cause: e }
-      );
+      throw new AnchorNotMade(`the anchor was not sent (${messageOf(e)}). Reload the page and anchor again`, {
+        cause: e
+      });
     return 'raced';
   }
 }
@@ -659,14 +569,12 @@ export interface FullCheckDoors {
   readonly pageSize?: number;
 }
 
+/** Where a full check's progress is kept beside the heads a device that started from a later head keeps. */
+const FULL_CHECK_APART = '#checked-from-the-first';
+
 /**
- * **THE FULL CHECK: EVERY HEADER OF THE COMPANY'S RECORDS FROM THE FIRST,
- * CHECKED ON THIS DEVICE** against the one before it, up to the head the
- * account's history shows at the indexer the person's own wallet names. It
- * carries on from the last head it checked from the first, a page at a time,
- * keeping each head as it goes and nothing else; it stops `not-given` where the
- * service withholds what the chain holds, and `dishonest` at a header given
- * whole that fails, naming the key that signed it.
+ * The full check: every header of the company's records from the first, checked here against the one before it up to the
+ * chain's head, a page at a time from the last head checked; `not-given` where withheld, `dishonest` naming the key.
  */
 export async function fullCheckHere(
   doors: FullCheckDoors
@@ -675,10 +583,8 @@ export async function fullCheckHere(
   const { landed } = await doors.onChain();
   const kept = await doors.checked.read(company);
   /*
-   * A device that started from a later head (`CheckedHeads.from`) keeps what
-   * that start gave it while this check runs, its progress kept apart, and
-   * holds this check's heads in their place only once it reaches the head on
-   * chain whole.
+   * A device that started from a later head (`CheckedHeads.from`) keeps that start while this check runs, its progress apart,
+   * and holds this check's heads in their place only once it reaches the head on chain whole.
    */
   const own = kept === null || kept.from === undefined;
   const where = own ? company : `${company}${FULL_CHECK_APART}`;
@@ -703,17 +609,9 @@ export async function fullCheckHere(
   return r;
 }
 
-/** Where a full check's progress is kept beside the heads a device that started from a later head keeps. */
-const FULL_CHECK_APART = '#checked-from-the-first';
-
 /**
- * **THE NEXT HEADER OF THE COMPANY'S RECORDS, MADE ON THIS DEVICE**, following
- * the head it checked last (`before`), for `entries` in filing order: the
- * service proves each record's leaf against that head's root in one request,
- * and this device checks the proof before it builds on it. A version no newer
- * than its record's leaf, or naming an older version's bytes, is left out.
- * Null when nothing is left to anchor; refused when the service keeps no
- * header making that root, or its leaves do not prove into it.
+ * The next header of the company's records, made here after `before` for `entries` in filing order: each leaf proven against
+ * that head's root and checked; stale versions left out. Null when nothing is left; refused when the proof fails.
  */
 export async function treeHeaderHere(
   doors: {

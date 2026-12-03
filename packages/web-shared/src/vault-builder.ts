@@ -1,40 +1,22 @@
-/**
- * **A COMPANY VAULT'S TRANSACTIONS, BUILT AND PROVED ON THE SIGNER'S OWN
- * DEVICE.**
- *
- *   1. the vault's deploy, pinned to the company's account and held for one
- *      block by a temporary key made here;
- *   2. the handover of that vault to the company's committee, signed by that
- *      temporary key and by nothing else;
- *   3. a deposit of one coin the device has already chosen and recorded, or a
- *      public deposit of one public token and one amount, which makes no coin;
- *   4. a private payment out of the vault, spending one note the device chose
- *      from the pool it opened, against a round the company approved.
- *
- * **RUNS IN THE PROVING WORKER**, where the ledger and the prover are allowed to
- * load; the page asks for these through `vault-worker-client.ts`. Everything it
- * needs is handed in, so the same code runs in a test against the ledger's own
- * objects.
- *
- * **WHAT LEAVES THIS FILE GOES TO THE PAGE ON THIS DEVICE, AND ONLY A PROVEN
- * TRANSACTION IS SENT ON FROM THERE.** No transaction this builds carries a coin
- * of the device's: the deploy and the handover move none, the deposit's one
- * output is the vault's, a public deposit only asks for the public money the
- * depositor's wallet then adds, and a payment out spends the vault's note into
- * the payee's coin and the vault's change. The two public keys the call builder asks
- * for are made from randomness nobody keeps. Besides the transactions, the page
- * is handed the vault's temporary key, which it keeps until the handover has
- * landed and never sends anywhere; the note a payment spends and the pool after
- * it, which it files only sealed; and a payment's confirmed hash.
- */
-import { type Committee, committeeReplacement } from '../../../src/midnight/vault-committee.js';
-import { VAULT_CIRCUITS } from '../../../src/midnight/vault-contract.js';
-import { heldStateFromTheStart } from '../../../src/midnight/held-from-the-start.js';
-import { CREATION_STEPS, overTheCeiling } from '../../../src/midnight/deferral.js';
-import { buildCreationInsert } from 'midnight-identity/profile/contract-keys';
-import { companyLabelBytes, readCompanyLabel } from 'midnight-identity/profile/company-label';
+/** A company vault's transactions, built and proved in the proving worker on the signer's own device; none carries a
+ * coin of the device's, and the keys the call builder asks for come from randomness nobody keeps. */
+import type * as Ledger from '@midnightntwrk/ledger-v9';
+
+import type { Witnesses } from '../../../contracts/managed-vault/contract/index.js';
 import type { Hex } from '../../../src/core/crypto.js';
+import { INTENT_LIFETIME_MS } from '../../../src/midnight/intent-lifetime.js';
+import type { NetworkName } from '../../../src/midnight/network.js';
 import { type EventOnTheWire, indexForSpend } from '../../../src/midnight/note-index.js';
+import { payeeAddress, unshieldedPayeeAddress } from '../../../src/midnight/payee-address.js';
+import { STEP_LIMITS } from '../../../src/midnight/payment-plan.js';
+import {
+  pathFromWire,
+  type PrivatePaymentOnTheWire,
+  type PrivatePaymentOrderOnTheWire
+} from '../../../src/midnight/private-payment-wire.js';
+import { isSignatureKind } from '../../../src/midnight/signature-kind.js';
+import { changeCoinOf } from '../../../src/midnight/vault-coins.js';
+import { type Committee, committeeReplacement } from '../../../src/midnight/vault-committee.js';
 import {
   type Note,
   type PaymentsFitAnswer,
@@ -43,21 +25,11 @@ import {
   withIndexRead,
   witnessesOver
 } from '../../../src/midnight/vault-notes.js';
-import { changeCoinOf } from '../../../src/midnight/vault-coins.js';
-import { payeeAddress, unshieldedPayeeAddress } from '../../../src/midnight/payee-address.js';
-import type { NetworkName } from '../../../src/midnight/network.js';
-import {
-  pathFromWire,
-  type PrivatePaymentOnTheWire,
-  type PrivatePaymentOrderOnTheWire
-} from '../../../src/midnight/private-payment-wire.js';
 import { notePlaces } from '../../../src/midnight/vault-step-notes.js';
-import { STEP_LIMITS } from '../../../src/midnight/payment-plan.js';
-import { INTENT_LIFETIME_MS } from '../../../src/midnight/intent-lifetime.js';
-import { SPENDS_NO_COIN, type ContractCalls } from './contract-call-built.js';
-import type { Provable } from './vault-proof-workers.js';
+import { type ContractCalls, SPENDS_NO_COIN } from './contract-call-built.js';
 import { PUBLIC_DEPOSIT_ENTRY, type PublicDepositCallRefusal, readPublicDepositCall } from './public-deposit-call.js';
 import { DIGITS, noteFromWire, type NoteOnTheWire, servedFromWire } from './vault-notes-wire.js';
+import type { Provable } from './vault-proof-workers.js';
 export { newestTimeToLive, readTransaction, type TransactionRead } from './transaction-read-here.js';
 export {
   confirmPayment,
@@ -74,9 +46,15 @@ export interface SigningKeyLike {
   readonly value: string;
 }
 
+/** A key or signature handed across the worker's wire, read as the ledger takes it.
+ * @throws when its kind is not one the chain signs with. */
+export const ledgerSigningKey = (k: SigningKeyLike): Ledger.SigningKey => {
+  if (!isSignatureKind(k.tag)) throw new Error('this key is not of a kind the chain signs with, so nothing was built.');
+  return { tag: k.tag, value: k.value };
+};
+
 export interface VaultBuilderDeps {
-  /** `@midnightntwrk/ledger-v9`. */
-  readonly ledger: any;
+  readonly ledger: typeof Ledger;
   /** `@midnight-ntwrk/compact-runtime`'s `ContractState`, which the call builder reads. */
   readonly runtimeState: { deserialize(bytes: Uint8Array): unknown };
   /** Midnight.js's `createUnprovenDeployTxFromVerifierKeys` and `createUnprovenCallTxFromInitialStates`. */
@@ -84,12 +62,12 @@ export interface VaultBuilderDeps {
   /** The vault's compiled contract, with its witnesses. */
   readonly compiled: unknown;
   /** The vault's compiled contract with the witnesses a payment out hands it. Absent where nothing pays out. */
-  readonly compiledWith?: (witnesses: ReturnType<typeof witnessesOver>) => unknown;
+  readonly compiledWith?: (witnesses: Witnesses<unknown>) => unknown;
   /** Hands out the vault circuits' verifying keys. */
   readonly zkConfig: unknown;
   /** Proves an unproven transaction. `circuit` names the one it calls, when it calls one. */
   readonly prove: (unproven: Provable, circuit?: string) => Promise<{ serialize(): Uint8Array }>;
-  readonly network: string;
+  readonly network: NetworkName;
   readonly random?: (n: number) => Uint8Array;
   readonly now?: () => number;
 }
@@ -116,10 +94,8 @@ export const throwawayKeys = (deps: Pick<VaultBuilderDeps, 'ledger' | 'random'>)
   return out;
 };
 
-/**
- * THE DEPLOY. The temporary key is a fresh BIP-340 key; its only job is to sign
- * the handover, and the page is given it for exactly that.
- */
+/** The vault's deploy, held until its handover by a fresh BIP-340 key made here, which the page is given only to sign
+ * that handover. */
 export async function buildVaultDeploy(
   deps: VaultBuilderDeps,
   input: { readonly account: string }
@@ -128,7 +104,7 @@ export async function buildVaultDeploy(
   if (!HEX64.test(account)) throw new Error("a vault is pinned to its company's account address, and this is not one.");
   const random = deps.random ?? ((n: number) => crypto.getRandomValues(new Uint8Array(n)));
   const secret = random(32);
-  const temporaryKey = deps.ledger.signingKeyFromBip340(secret) as SigningKeyLike;
+  const temporaryKey = deps.ledger.signingKeyFromBip340(secret);
   secret.fill(0);
   const keys = throwawayKeys(deps);
   const built = await deps.contracts.buildDeploy(
@@ -143,10 +119,8 @@ export async function buildVaultDeploy(
   return { vault, temporaryKey: { tag: temporaryKey.tag, value: temporaryKey.value }, proven: proven.serialize() };
 }
 
-/**
- * THE HANDOVER. `counter` is the vault's counter as the chain reports it; the
- * page reads it immediately before asking.
- */
+/** The vault's handover to the company's committee, signed by the temporary key alone; `counter` is the vault's
+ * counter as the chain reports it, read just before. */
 export async function buildCommitteeHandover(
   deps: VaultBuilderDeps,
   input: {
@@ -157,8 +131,8 @@ export async function buildCommitteeHandover(
   }
 ): Promise<{ proven: Uint8Array }> {
   const L = deps.ledger;
-  let update = committeeReplacement(L, { vault: input.vault, counter: input.counter, to: input.to }) as any;
-  update = update.addSignature(0n, L.signData(input.temporaryKey, update.dataToSign));
+  let update = committeeReplacement(L, { vault: input.vault, counter: input.counter, to: input.to });
+  update = update.addSignature(0n, L.signData(ledgerSigningKey(input.temporaryKey), update.dataToSign));
   const ttl = new Date((deps.now ?? Date.now)() + INTENT_LIFETIME_MS);
   const unproven = L.Transaction.fromParts(
     deps.network,
@@ -170,192 +144,8 @@ export async function buildCommitteeHandover(
   return { proven: proven.serialize() };
 }
 
-/* ----------------------------------------------- contracts held from their first transaction */
-
-/** What a deploy held from its first transaction answers with: its address, its bytes, and what it writes. */
-interface HeldDeploy {
-  readonly address: string;
-  readonly proven: Uint8Array;
-  /** What the ledger's own cost function says it writes, at the ledger's starting parameters. */
-  readonly bytesWritten: number;
-}
-
-/**
- * **A CONTRACT DEPLOYED ALREADY HELD BY THE KEYS GIVEN, FROM ITS FIRST
- * TRANSACTION**: the one state assembly the service reads it back with
- * (`held-from-the-start.ts`), put in a deploy and proved (a deploy has no
- * circuit, so proving asks the prover nothing).
- */
-async function deployHeldFromTheStart(
-  deps: Pick<VaultBuilderDeps, 'ledger' | 'runtimeState' | 'contracts' | 'random' | 'prove' | 'network' | 'now'>,
-  input: Parameters<typeof heldStateFromTheStart>[1]
-): Promise<HeldDeploy> {
-  const L = deps.ledger;
-  const deploy = new L.ContractDeploy(await heldStateFromTheStart(deps, input));
-  const ttl = new Date((deps.now ?? Date.now)() + INTENT_LIFETIME_MS);
-  const tx = L.Transaction.fromParts(deps.network, undefined, undefined, L.Intent.new(ttl).addDeploy(deploy));
-  const bytesWritten = Number(tx.cost(L.LedgerParameters.initialParameters()).bytesWritten);
-  const proven = await deps.prove(tx);
-  return { address: String(deploy.address).toLowerCase(), proven: proven.serialize(), bytesWritten };
-}
-
-/**
- * **A COMPANY'S VAULT, DEPLOYED HELD BY THE COMPANY'S COMMITTEE AT THE
- * COMPANY'S THRESHOLD FROM ITS FIRST TRANSACTION**, pinned to the company's
- * account. No key outside the committee ever holds it, so there is nothing to
- * hand over and nothing to forget. Refused before anything is built for a
- * committee `committeeInstallRefusals` refuses, which `heldStateFromTheStart`
- * asks for every contract born held.
- */
-export async function buildVaultBornHeld(
-  deps: VaultBuilderDeps,
-  input: { readonly account: string; readonly holders: Committee }
-): Promise<HeldDeploy> {
-  const account = input.account.toLowerCase();
-  if (!HEX64.test(account)) throw new Error("a vault is pinned to its company's account address, and this is not one.");
-  const built = await deployHeldFromTheStart(deps, {
-    compiled: deps.compiled,
-    zkConfig: deps.zkConfig,
-    args: [{ bytes: fromHex(account) }],
-    circuits: VAULT_CIRCUITS,
-    holders: {
-      committee: input.holders.committee.map((k) => ({ tag: k.tag, value: k.value.toLowerCase() })),
-      threshold: input.holders.threshold
-    }
-  });
-  const tooBig = overTheCeiling(built.bytesWritten, "the vault's deploy");
-  if (tooBig !== null) throw new Error(tooBig);
-  return built;
-}
-
-/**
- * **A COMPANY'S ACCOUNT, DEPLOYED HELD BY ITS FOUNDING SIGNER'S OWN COMMITTEE
- * KEY FROM ITS FIRST TRANSACTION**, at a threshold of one: the key the
- * founding signer's wallet gave for the label it drew. The deploy carries the
- * first step's circuits; the rest are inserted by the one update that key
- * signs (`finishedCreation`).
- */
-export async function buildAccountDeploy(
-  deps: Parameters<typeof deployHeldFromTheStart>[0] & {
-    readonly accountCompiled: unknown;
-    readonly accountKeys: unknown;
-  },
-  input: { readonly foundingLeaf: string; readonly label: string; readonly foundingKey: SigningKeyLike }
-): Promise<HeldDeploy> {
-  const leaf = input.foundingLeaf.toLowerCase();
-  if (!HEX64.test(leaf)) throw new Error("the founding signer's seat is not one, so no account was built.");
-  const label = readCompanyLabel(input.label);
-  if (label === null) throw new Error("that is not a company's label, so no account was built.");
-  const built = await deployHeldFromTheStart(deps, {
-    compiled: deps.accountCompiled,
-    zkConfig: deps.accountKeys,
-    args: [fromHex(leaf), companyLabelBytes(label)],
-    circuits: CREATION_STEPS.first,
-    holders: { committee: [{ tag: input.foundingKey.tag, value: input.foundingKey.value.toLowerCase() }], threshold: 1 }
-  });
-  const tooBig = overTheCeiling(built.bytesWritten, "the account's deploy");
-  if (tooBig !== null) throw new Error(tooBig);
-  return built;
-}
-
-/**
- * **THE SECOND STEP OF A COMPANY'S CREATION, SIGNED BY ITS FOUNDING SIGNER'S
- * WALLET.** The insert is built by the one builder the wallet built what it
- * signed with, from the same keys, so the signature verifies over exactly this.
- */
-export async function finishedCreation(
-  deps: Pick<VaultBuilderDeps, 'ledger' | 'prove' | 'network' | 'now'>,
-  input: {
-    readonly account: string;
-    readonly keys: ReadonlyMap<string, Uint8Array>;
-    readonly signature: SigningKeyLike;
-  }
-): Promise<{ proven: Uint8Array; bytesWritten: number }> {
-  const L = deps.ledger;
-  const { update } = buildCreationInsert(L, {
-    address: input.account.toLowerCase(),
-    counter: 0n,
-    onChain: CREATION_STEPS.first,
-    keys: input.keys,
-    steps: CREATION_STEPS
-  });
-  const signed = (update as any).addSignature(0n, { tag: input.signature.tag, value: input.signature.value });
-  const ttl = new Date((deps.now ?? Date.now)() + INTENT_LIFETIME_MS);
-  const tx = L.Transaction.fromParts(
-    deps.network,
-    undefined,
-    undefined,
-    L.Intent.new(ttl).addMaintenanceUpdate(signed)
-  );
-  const bytesWritten = Number(tx.cost(L.LedgerParameters.initialParameters()).bytesWritten);
-  const tooBig = overTheCeiling(bytesWritten, "the second step of the account's creation");
-  if (tooBig !== null) throw new Error(tooBig);
-  const proven = await deps.prove(tx);
-  return { proven: proven.serialize(), bytesWritten };
-}
-
-/**
- * **A COMPANY'S CREATION, CARRIED AGAIN IN FRESH TRANSACTIONS.** Each
- * transaction lives thirty minutes; one that ran out before it landed can never
- * land. This carries the same deploy - its state and its nonce, so the same
- * account - and the same signed second step - the founding signer's signature
- * over the same update, which names no time - each in a new transaction that
- * lives another thirty minutes. Nothing is made again and nobody is asked to
- * sign again. Refused unless each is exactly one deploy, or exactly one update,
- * and the update is for the account the deploy creates.
- */
-export async function creationCarriedAgain(
-  deps: Pick<VaultBuilderDeps, 'ledger' | 'prove' | 'network' | 'now'>,
-  input: { readonly deploy: Uint8Array; readonly insert: Uint8Array }
-): Promise<{ account: string; deploy: Uint8Array; insert: Uint8Array }> {
-  const L = deps.ledger;
-  const onlyAction = (bytes: Uint8Array, what: string): any => {
-    let tx: any;
-    try {
-      tx = L.Transaction.deserialize('signature', 'proof', 'pre-binding', bytes);
-    } catch {
-      throw new Error(`${what} is not a transaction this device can read, so nothing was carried again.`);
-    }
-    const intents = tx.intents instanceof Map ? [...tx.intents.values()] : [];
-    const actions = intents.length === 1 ? intents[0].actions : null;
-    if (!Array.isArray(actions) || actions.length !== 1 || tx.guaranteedOffer || tx.fallibleOffer) {
-      throw new Error(`${what} does more than one thing, so nothing was carried again.`);
-    }
-    return actions[0];
-  };
-  const deploy = onlyAction(input.deploy, 'the deploy');
-  if (deploy.initialState === undefined || deploy.address === undefined || deploy.entryPoint !== undefined) {
-    throw new Error('the deploy does something other than deploy a contract, so nothing was carried again.');
-  }
-  const update = onlyAction(input.insert, 'the second step');
-  if (typeof update.dataToSign === 'undefined' || update.signatures === undefined) {
-    throw new Error('the second step is not an update of a contract, so nothing was carried again.');
-  }
-  const account = String(deploy.address).toLowerCase();
-  if (String(update.address).toLowerCase() !== account) {
-    throw new Error('the second step is for another account than the deploy creates, so nothing was carried again.');
-  }
-  const ttl = new Date((deps.now ?? Date.now)() + INTENT_LIFETIME_MS);
-  const deployTx = L.Transaction.fromParts(deps.network, undefined, undefined, L.Intent.new(ttl).addDeploy(deploy));
-  const insertTx = L.Transaction.fromParts(
-    deps.network,
-    undefined,
-    undefined,
-    L.Intent.new(ttl).addMaintenanceUpdate(update)
-  );
-  return {
-    account,
-    deploy: (await deps.prove(deployTx)).serialize(),
-    insert: (await deps.prove(insertTx)).serialize()
-  };
-}
-
-/**
- * THE DEPOSIT. `coin` is the one the device chose and recorded before this was
- * asked; `state` is the vault's state as the chain served it; `parameters` are
- * the ledger parameters the chain holds now, serialized, and the deposit is
- * built with those and with no others.
- */
+/** A deposit of the coin the device chose and recorded, built with the vault's state as served and the ledger
+ * parameters the chain holds now, never the ledger's starting ones. */
 export async function buildDeposit(
   deps: VaultBuilderDeps,
   input: {
@@ -383,10 +173,7 @@ export async function buildDeposit(
       circuitId: 'deposit',
       contractAddress: input.vault.toLowerCase(),
       coinPublicKey: keys.coinPublicKey,
-      /*
-       * A deposit spends nothing of the chain's, so the builder is given no commitment tree to read, and the parameters
-       * the chain holds now, read by the page; never the ledger's starting ones.
-       */
+      /* A deposit spends nothing of the chain's, so the builder is given no commitment tree to read. */
       network: deps.network,
       read: { contract: input.state, zswap: SPENDS_NO_COIN, parameters: input.parameters },
       args: [{ nonce: fromHex(nonce), color: fromHex(token), value }]
@@ -397,18 +184,8 @@ export async function buildDeposit(
   return { proven: proven.serialize() };
 }
 
-/**
- * **THE PUBLIC DEPOSIT.** One public token and one amount into the vault's
- * public balance, through the vault's public deposit. No coin is made and no
- * nonce or note exists: the chain adds the amount to what the vault holds
- * publicly, and anyone can read it. `state` and `parameters` are as for the
- * private deposit.
- *
- * **WHAT IS BUILT IS READ BACK BEFORE IT IS PROVED.** It must be exactly one
- * call, to this vault's public deposit, asking for exactly this token and this
- * amount and for nothing else - no coin, no other token, nothing paid out and
- * no other contract called - or nothing is proved and nothing leaves here.
- */
+/** A public deposit of one public token and amount, which makes no coin; what is built is read back before it is
+ * proved, and anything but exactly this one call is refused. */
 export async function buildPublicDeposit(
   deps: VaultBuilderDeps,
   input: {
@@ -475,37 +252,42 @@ const WHY_NOT_A_PUBLIC_DEPOSIT: Readonly<Record<PublicDepositCallRefusal, string
   'not-one-token': 'this call does not ask for exactly the token and amount of this deposit.'
 };
 
-/**
- * `null` only for a transaction that is one call, to this vault's public
- * deposit, asking for exactly `amount` of `token` in one part of the
- * transaction and for nothing else.
- * Exported so the check can be driven without building anything.
- */
+/** `null` only for a transaction that is one call, to this vault's public deposit, asking for exactly `amount` of
+ * `token` in one part and nothing else; otherwise why not. */
 export function whyNotOnlyThisPublicDeposit(
   tx: unknown,
   expect: { readonly vault: string; readonly token: string; readonly amount: bigint }
 ): string | null {
-  const t = tx as {
-    intents?: unknown;
-    guaranteedOffer?: unknown;
-    fallibleOffer?: unknown;
-  } | null;
-  if (!(t?.intents instanceof Map) || t.intents.size !== 1) return 'this is not one call to the vault.';
-  if (t.guaranteedOffer !== undefined && t.guaranteedOffer !== null) return 'this would move private money as well.';
   if (
-    t.fallibleOffer !== undefined &&
-    t.fallibleOffer !== null &&
-    !(t.fallibleOffer instanceof Map && t.fallibleOffer.size === 0)
+    typeof tx !== 'object' ||
+    tx === null ||
+    !('intents' in tx) ||
+    !(tx.intents instanceof Map) ||
+    tx.intents.size !== 1
+  )
+    return 'this is not one call to the vault.';
+  if ('guaranteedOffer' in tx && tx.guaranteedOffer !== undefined && tx.guaranteedOffer !== null)
+    return 'this would move private money as well.';
+  if (
+    'fallibleOffer' in tx &&
+    tx.fallibleOffer !== undefined &&
+    tx.fallibleOffer !== null &&
+    !(tx.fallibleOffer instanceof Map && tx.fallibleOffer.size === 0)
   )
     return 'this would move private money as well.';
-  const intent = [...t.intents.values()][0] as {
-    actions?: unknown;
-    guaranteedUnshieldedOffer?: unknown;
-    fallibleUnshieldedOffer?: unknown;
-  } | null;
-  if (!intent || !Array.isArray(intent.actions) || intent.actions.length !== 1)
+  const intent: unknown = [...tx.intents.values()][0];
+  if (
+    typeof intent !== 'object' ||
+    intent === null ||
+    !('actions' in intent) ||
+    !Array.isArray(intent.actions) ||
+    intent.actions.length !== 1
+  )
     return 'this is not one call to the vault.';
-  if ((intent.guaranteedUnshieldedOffer ?? null) !== null || (intent.fallibleUnshieldedOffer ?? null) !== null) {
+  if (
+    ('guaranteedUnshieldedOffer' in intent && (intent.guaranteedUnshieldedOffer ?? null) !== null) ||
+    ('fallibleUnshieldedOffer' in intent && (intent.fallibleUnshieldedOffer ?? null) !== null)
+  ) {
     return 'this already moves public money of its own.';
   }
   const deposit = readPublicDepositCall(intent.actions[0], expect.vault);
@@ -521,12 +303,8 @@ export { PUBLIC_DEPOSIT_ENTRY };
 
 /* ------------------------------------------------------------ a payment out */
 
-/**
- * **THE RUN A PAYMENT IS MADE UNDER, AS THE VAULT HANDS IT TO THE ACCOUNT.** The
- * account checks the payee's leaf against the run's root in the token the vault
- * actually sends, so the run's asset is that token here. A round that carries
- * no bar of its own needs none beyond its vault's.
- */
+/** The run a payment is made under, as the vault hands it to the account, its asset the token the vault sends; a round
+ * with no bar of its own needs none beyond its vault's. */
 const runOf = (order: Omit<PrivatePaymentOrderOnTheWire, 'payments'>, payment: PrivatePaymentOnTheWire) => {
   const { required } = order;
   return {
@@ -564,17 +342,11 @@ const atTheBlock = (chain: PayoutChain, account: string) => ({
   account: { address: account, state: chain.accountState, blockHash: chain.blockHash }
 });
 
-/**
- * **WHETHER THESE NOTES CAN MAKE THESE PAYMENTS, ONE AT A TIME**, by the one
- * walk every such question is answered by, through the same choice of note a
- * payment makes. Answers `fits`, or `does-not-fit` naming the first payment
- * that cannot be made; a payment it cannot read is refused, because that is a
- * failure to ask and not an answer about the notes. It reads the notes it is
- * handed and nothing else.
- */
+/** Whether these notes can make these payments, one at a time, by the walk every such question is answered by.
+ * @throws for a payment it cannot read, which is a failure to ask and not an answer about the notes. */
 export function paymentsFitNotes(input: {
   readonly notes: readonly NoteOnTheWire[];
-  readonly payments: ReadonlyArray<{ readonly token: string; readonly amount: string }>;
+  readonly payments: readonly { readonly token: string; readonly amount: string }[];
 }): PaymentsFitAnswer {
   const payments = input.payments.map((p) => {
     if (!HEX64.test(p.token) || !DIGITS.test(p.amount)) {
@@ -585,29 +357,17 @@ export function paymentsFitNotes(input: {
   return paymentsFitAnswer({ notes: input.notes.map(noteFromWire) }, payments);
 }
 
-/**
- * **ONE PUBLIC PAYMENT OUT OF THE VAULT, BUILT AND PROVED HERE.**
- *
- * The vault's public payout: no note is chosen or spent, no change comes back
- * and no key travels with it, because a public payment is sent to the payee's
- * public address where their wallet finds it by looking. The account's
- * approval, the window and the once-only record are asked by the same call the
- * private payout makes, from inside the vault.
- *
- * **ONLY A PUBLIC PAYMENT, IN BOTH HALVES.** The leg must name it public, and
- * its address must decode as a public one; a private address is refused by the
- * decode, so a private payee can never be sent public money here.
- */
-export async function buildPublicPayout(
-  deps: VaultBuilderDeps,
+/** A payment's vault, account, round and leg, each checked as described in full, and the vault in the form a payment is
+ * built with. @throws when any is not, before anything is built. */
+const paymentDescribedInFull = (
+  deps: Pick<VaultBuilderDeps, 'compiledWith'>,
   input: {
     readonly vault: string;
     readonly account: string;
     readonly order: Omit<PrivatePaymentOrderOnTheWire, 'payments'>;
     readonly payment: PrivatePaymentOnTheWire;
-    readonly chain: PayoutChain;
   }
-): Promise<{ proven: Uint8Array }> {
+) => {
   const vault = input.vault.toLowerCase();
   const account = input.account.toLowerCase();
   const { order, payment } = input;
@@ -623,16 +383,32 @@ export async function buildPublicPayout(
   if (deps.compiledWith === undefined) {
     throw new Error('this device was not given the vault in the form a payment is built with, so nothing was built.');
   }
+  return { vault, account, order, payment, compiledWith: deps.compiledWith };
+};
+
+/** One public payment out of the vault, built and proved here: no note is spent and no change comes back, and only a
+ * leg named public whose address decodes as public is built. */
+export async function buildPublicPayout(
+  deps: VaultBuilderDeps,
+  input: {
+    readonly vault: string;
+    readonly account: string;
+    readonly order: Omit<PrivatePaymentOrderOnTheWire, 'payments'>;
+    readonly payment: PrivatePaymentOnTheWire;
+    readonly chain: PayoutChain;
+  }
+): Promise<{ proven: Uint8Array }> {
+  const { vault, account, order, payment, compiledWith } = paymentDescribedInFull(deps, input);
   if (payment.kind !== 'unshielded') {
     throw new Error('this payment is not a public one, so it is not built as one. Nothing was built.');
   }
-  const payee = unshieldedPayeeAddress(payment.payee, deps.network as NetworkName);
+  const payee = unshieldedPayeeAddress(payment.payee, deps.network);
   const amount = BigInt(payment.amount);
   if (amount <= 0n) throw new Error('a payment of nothing is not made, so nothing was built.');
 
   /* No note is handed in: the public payout spends none, and asking for one fails by name. */
   const pending: { spending?: Hex } = {};
-  const compiled = deps.compiledWith(witnessesOver(() => ({ notes: [] }), pending));
+  const compiled = compiledWith(witnessesOver(() => ({ notes: [] }), pending));
   const keys = throwawayKeys(deps);
   const built = await deps.contracts.buildCall(
     deps.zkConfig,
@@ -661,16 +437,11 @@ export async function buildPublicPayout(
   return { proven: proven.serialize() };
 }
 
-/**
- * **EVERY INDEX IS READ FROM THE CHAIN'S EVENTS NOW, BY THE ONE FUNCTION EVERY
- * SPEND READS IT BY.** A note with no recorded transaction, events that are
- * not that transaction's, or events that do not show this note created for
- * this vault, each stop here with a sentence and before a proof. Answers the
- * pool with each index read, and each note at the place the chain filed it.
- */
+/** Each note's index read now from the events of the transaction that created it, by the one function every spend
+ * reads it by: the pool with each index read, and each note at its place. */
 const indexesReadFromTheChain = async (
   vault: Hex,
-  all: ReadonlyArray<{ readonly note: Note; readonly events: readonly EventOnTheWire[] }>
+  all: readonly { readonly note: Note; readonly events: readonly EventOnTheWire[] }[]
 ) => {
   let notes: VaultNotes = { notes: all.map((n) => n.note) };
   const places = [];
@@ -690,21 +461,8 @@ const indexesReadFromTheChain = async (
   return { notes, places };
 };
 
-/**
- * **ONE PRIVATE PAYMENT OUT OF THE VAULT, BUILT AND PROVED HERE.**
- *
- * `order` and `payment` are what the service rebuilt from the run the company
- * approved; `note` is the one this device chose from its own pool, and `events`
- * are the chain's events for the transaction that created it, which is where
- * its place in the commitment tree is read - now, for this payment, and never
- * from a number written down earlier. `chain` is one block's view of the vault,
- * the commitment tree and the account the vault asks; the account's answer is
- * computed here against that same block.
- *
- * The payee's two keys come out of one decode of their address, so the coin
- * key the circuit pays and the key their wallet reads the payment with cannot
- * be paired wrongly, and an address for another network is refused.
- */
+/** One private payment out of the vault, built and proved here from the notes this device chose, each index read now
+ * from the chain; the payee's two keys come from one decode of their address. */
 export async function buildPayout(
   deps: VaultBuilderDeps,
   input: {
@@ -715,36 +473,14 @@ export async function buildPayout(
     /** The note the vault is offered first, and the events of the transaction that created it. */
     readonly note: NoteOnTheWire;
     readonly events: readonly EventOnTheWire[];
-    /**
-     * The further notes the same choice named, in place order, each with the
-     * events of the transaction that created it. Absent or empty when one note
-     * covers the payment.
-     */
-    readonly further?: ReadonlyArray<{ readonly note: NoteOnTheWire; readonly events: readonly EventOnTheWire[] }>;
+    /** The further notes the same choice named, in place order, each with its creating transaction's events. */
+    readonly further?: readonly { readonly note: NoteOnTheWire; readonly events: readonly EventOnTheWire[] }[];
     readonly chain: PayoutChain;
-    /**
-     * The vault's current nonce secret, opened on this device from the
-     * company's record of it: the vault names the payee's coin and the change
-     * with it, and checks it against the commitment it holds.
-     */
+    /** The vault's current nonce secret, opened on this device from the company's record of it. */
     readonly secret: string;
   }
 ): Promise<{ proven: Uint8Array; spent: string; change: NoteOnTheWire | null }> {
-  const vault = input.vault.toLowerCase();
-  const account = input.account.toLowerCase();
-  const { order, payment } = input;
-  if (!HEX64.test(vault) || !HEX64.test(account) || order.vault.toLowerCase() !== vault) {
-    throw new Error("this payment is not for this vault and this company's account, so nothing was built.");
-  }
-  for (const h of [order.proposal, order.salt, order.root, payment.token, payment.blinding, payment.nonce]) {
-    if (!HEX64.test(h)) throw new Error("this payment's round is not described in full, so nothing was built.");
-  }
-  for (const d of [order.payees, order.opensAt, order.closesAt, payment.amount]) {
-    if (!DIGITS.test(d)) throw new Error("this payment's round is not described in full, so nothing was built.");
-  }
-  if (deps.compiledWith === undefined) {
-    throw new Error('this device was not given the vault in the form a payment is built with, so nothing was built.');
-  }
+  const { vault, account, order, payment, compiledWith } = paymentDescribedInFull(deps, input);
   /* A payment the leg names as public is never built through the private payout, whatever its address reads as. */
   if (payment.kind !== 'shielded') {
     throw new Error('this payment is not a private one, so it is not built as one. Nothing was built.');
@@ -755,7 +491,7 @@ export async function buildPayout(
         'so nothing was built.'
     );
   }
-  const payee = payeeAddress(payment.payee, deps.network as NetworkName);
+  const payee = payeeAddress(payment.payee, deps.network);
   const amount = BigInt(payment.amount);
   if (amount <= 0n) throw new Error('a payment of nothing is not made, so nothing was built.');
   const chosen = noteFromWire(input.note);
@@ -771,11 +507,11 @@ export async function buildPayout(
   /* THE NOTES CHOSEN, WITH THE INDEXES JUST READ: the witness hands the circuit the first, and the call's further place the rest. */
   const pending: { spending?: Hex } = {};
   const secret = fromHex(input.secret);
-  const compiled = deps.compiledWith({
+  const compiled = compiledWith({
     ...witnessesOver(() => notes, pending, chosen.nonce),
     /* The vault's secret, for this one call; the vault refuses one that is not the secret it holds. */
     nonceSecret: (ctx: unknown) => [ctx, secret]
-  } as ReturnType<typeof witnessesOver>);
+  });
 
   const keys = throwawayKeys(deps);
   const built = await deps.contracts.buildCall(
@@ -816,26 +552,13 @@ export async function buildPayout(
   };
 }
 
-/**
- * **TWO TO FOUR OF THE VAULT'S OWN NOTES MERGED INTO ONE, BUILT AND PROVED
- * HERE.**
- *
- * `notes` are the notes the run's plan names, in place order, each with the
- * chain's events for the transaction that created it, which is where its place
- * in the commitment tree is read - now, for this merge, by the one function
- * every spend reads it by. `chain` is one block's view of the vault and the
- * commitment tree. The vault refuses notes it does not hold, notes of another
- * token, a merge of fewer than two, and a secret that is not its own; it sends
- * nothing out and asks the account nothing.
- *
- * The coin the vault keeps is read from the call's own outputs and is checked
- * against what the notes held: a merge that kept anything else is not sent.
- */
+/** Two to four of the vault's own notes of one token merged into one, built and proved here; the coin kept is read
+ * from the call's outputs and must be worth every note spent, or nothing is sent. */
 export async function buildMerge(
   deps: VaultBuilderDeps,
   input: {
     readonly vault: string;
-    readonly notes: ReadonlyArray<{ readonly note: NoteOnTheWire; readonly events: readonly EventOnTheWire[] }>;
+    readonly notes: readonly { readonly note: NoteOnTheWire; readonly events: readonly EventOnTheWire[] }[];
     readonly chain: PayoutChain;
     /** The vault's current nonce secret, opened on this device from the company's record of it. */
     readonly secret: string;
@@ -864,29 +587,14 @@ export async function buildMerge(
     throw new Error('a merge combines notes of one token, so nothing was built.');
   }
   const holds = all.reduce((t, n) => t + n.note.value, 0n);
-  /* Every index is read from the chain's events now, by the one function every spend reads it by. */
-  let notes: VaultNotes = { notes: all.map((n) => n.note) };
-  const places = [];
-  for (const { note, events } of all) {
-    const served = servedFromWire(events);
-    const index = await indexForSpend(vault as Hex, note, {
-      eventsOf: async (tx) => {
-        if (!('hash' in tx) || tx.hash !== note.createdIn) {
-          throw new Error("the chain's events handed over are not for the transaction that created this note.");
-        }
-        return served;
-      }
-    });
-    notes = withIndexRead(notes, note.nonce, index);
-    places.push({ nonce: fromHex(note.nonce), color: fromHex(note.token), value: note.value, mt_index: index });
-  }
+  const { notes, places } = await indexesReadFromTheChain(vault as Hex, all);
   const pending: { spending?: Hex } = {};
   const secret = fromHex(input.secret);
   const compiled = deps.compiledWith({
     ...witnessesOver(() => notes, pending, all[0]!.note.nonce),
     /* The vault's secret, for this one call; the vault refuses one that is not the secret it holds. */
     nonceSecret: (ctx: unknown) => [ctx, secret]
-  } as ReturnType<typeof witnessesOver>);
+  });
   const keys = throwawayKeys(deps);
   const built = await deps.contracts.buildCall(
     deps.zkConfig,
@@ -916,12 +624,8 @@ export async function buildMerge(
   };
 }
 
-/**
- * **A CALL INTO THE VAULT THAT ITSELF CALLS THE COMPANY'S ACCOUNT**, built and proved against both contracts as one
- * block saw them. The account's state is served to the call builder only for that account at that block, so the proof
- * never rests on an account state some other read handed in. No coin of the device's moves; the keys the builder asks
- * for are made from randomness nobody keeps.
- */
+/** A call into the vault that itself calls the company's account, built and proved against both contracts as one
+ * block saw them. */
 export async function vaultCallWithTheAccount(
   deps: VaultBuilderDeps,
   call: {
@@ -949,3 +653,9 @@ export async function vaultCallWithTheAccount(
   const proven = await deps.prove(built.private.unprovenTx, call.circuitId);
   return { proven: proven.serialize() };
 }
+export {
+  buildAccountDeploy,
+  buildVaultBornHeld,
+  creationCarriedAgain,
+  finishedCreation
+} from './vault-creation-built.js';

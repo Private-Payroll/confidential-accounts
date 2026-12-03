@@ -2,6 +2,8 @@
  * **WHAT A TRANSACTION SAYS OF ITSELF, READ FROM ITS OWN BYTES**: its identifiers, its time to live, and the
  * public deposits and coins it carries for a contract, with nothing taken from whoever handed it over.
  */
+import type * as Ledger from '@midnightntwrk/ledger-v9';
+
 import type { CallAsBuilt } from '../../../src/midnight/note-index.js';
 import {
   PUBLIC_DEPOSIT_ENTRY,
@@ -9,7 +11,7 @@ import {
   publicTakesOfTranscript,
   readPublicDepositCall
 } from './public-deposit-call.js';
-import { hex, type VaultBuilderDeps } from './vault-builder.js';
+import { hex } from './vault-builder.js';
 
 /** What a transaction says of itself, read from its own bytes, with nothing taken from whoever handed them over. */
 export interface TransactionRead {
@@ -19,12 +21,8 @@ export interface TransactionRead {
   readonly timeToLive: number | null;
   /** Every contract call it makes. A deploy is not a call and is not listed. */
   readonly calls: readonly CallAsBuilt[];
-  /**
-   * Every private coin it creates for a contract, in either part: as an output, which the contract then holds, or
-   * marked `madeAndSpent` when it is made and spent inside the transaction, so the contract never holds it. A coin it
-   * creates for a person (the wallet's own change) is not listed. Null when an offer cannot be read, so an unread offer
-   * is never taken for one that creates nothing.
-   */
+  /** Every private coin it creates for a contract, as an output or, made and spent inside it, `madeAndSpent`; not a
+   * person's coin. Null when an offer cannot be read, so an unread offer is never taken for one that creates nothing. */
   readonly coinsForContracts?: readonly CoinForAContract[] | null;
   /**
    * Every public token each call takes in, as its proven transcripts state it. Null when a call's transcript cannot be
@@ -68,13 +66,16 @@ const coinsForContractsIn = (offer: unknown): CoinForAContract[] | null => {
   ] as const) {
     if (list === undefined || list === null) continue;
     if (!Array.isArray(list)) return null;
-    for (const coin of list as Array<{ contractAddress?: unknown; commitment?: unknown } | null>) {
+    const coins: readonly unknown[] = list;
+    for (const coin of coins) {
       if (coin === null || typeof coin !== 'object') return null;
-      if (coin.contractAddress === undefined || coin.contractAddress === null) continue;
-      if (typeof coin.commitment !== 'string' && !(coin.commitment instanceof Uint8Array)) return null;
+      const contractAddress: unknown = 'contractAddress' in coin ? coin.contractAddress : undefined;
+      const commitment: unknown = 'commitment' in coin ? coin.commitment : undefined;
+      if (contractAddress === undefined || contractAddress === null) continue;
+      if (typeof commitment !== 'string' && !(commitment instanceof Uint8Array)) return null;
       found.push({
-        contract: bareHex(coin.contractAddress),
-        commitment: coin.commitment instanceof Uint8Array ? hex(coin.commitment) : bareHex(coin.commitment),
+        contract: bareHex(contractAddress),
+        commitment: commitment instanceof Uint8Array ? hex(commitment) : bareHex(commitment),
         ...(madeAndSpent ? { madeAndSpent: true as const } : {})
       });
     }
@@ -98,13 +99,22 @@ const publicTakesOf = (
   return takes;
 };
 
-/**
- * **A TRANSACTION, READ FROM ITS BYTES**: as finished and bound, or proved and not yet bound. Null when it is neither,
- * so bytes this cannot read are never taken for a transaction that has run out or that names nothing. Every intent's
- * time to live is checked by the chain, so the earliest is the one that ends when the transaction can land.
- */
-export function readTransaction(deps: Pick<VaultBuilderDeps, 'ledger'>, bytes: Uint8Array): TransactionRead | null {
-  let tx: { intents?: unknown; identifiers?: () => unknown };
+/** Any transaction the chain takes: proved or not, bound or not. */
+type AnyTransaction = Ledger.Transaction<Ledger.Signaturish, Ledger.Proofish, Ledger.Bindingish>;
+
+/** What a transaction's bytes are read with: the ledger's own reader, or a test's reader of one built unproven. */
+export interface TransactionReader {
+  readonly ledger: {
+    readonly Transaction: {
+      deserialize(s: 'signature', p: 'proof', b: 'binding' | 'pre-binding', bytes: Uint8Array): AnyTransaction;
+    };
+  };
+}
+
+/** A transaction read from its bytes, finished and bound or proved and not yet bound; null when it is neither, so
+ * unreadable bytes never pass for one that has run out. Its time to live is its earliest intent's, as the chain checks. */
+export function readTransaction(deps: TransactionReader, bytes: Uint8Array): TransactionRead | null {
+  let tx: AnyTransaction;
   try {
     tx = deps.ledger.Transaction.deserialize('signature', 'proof', 'binding', bytes);
   } catch {
@@ -116,12 +126,12 @@ export function readTransaction(deps: Pick<VaultBuilderDeps, 'ledger'>, bytes: U
   }
   let identifiers: string[];
   try {
-    const listed = typeof tx?.identifiers === 'function' ? tx.identifiers() : [];
+    const listed: unknown = typeof tx?.identifiers === 'function' ? tx.identifiers() : [];
     identifiers = Array.isArray(listed) ? listed.map(String) : [];
   } catch {
     return null;
   }
-  const intents = tx?.intents instanceof Map ? ([...tx.intents.entries()] as Array<[unknown, any]>) : [];
+  const intents = tx?.intents instanceof Map ? [...tx.intents.entries()] : [];
   let timeToLive: number | null = intents.length === 0 ? null : Number.POSITIVE_INFINITY;
   const calls: CallAsBuilt[] = [];
   let publicTakes: PublicTake[] | null = [];
@@ -131,7 +141,8 @@ export function readTransaction(deps: Pick<VaultBuilderDeps, 'ledger'>, bytes: U
     if (!(ttl instanceof Date) || !Number.isFinite(ttl.getTime())) timeToLive = null;
     else if (timeToLive !== null) timeToLive = Math.min(timeToLive, ttl.getTime());
     for (const action of Array.isArray(intent?.actions) ? intent.actions : []) {
-      if (action?.entryPoint === undefined || action?.address === undefined) continue;
+      if (typeof action !== 'object' || action === null || !('entryPoint' in action)) continue;
+      if (action.entryPoint === undefined || action.address === undefined) continue;
       const parts: number[] = [];
       if (action.guaranteedTranscript !== undefined && action.guaranteedTranscript !== null) parts.push(0);
       if (action.fallibleTranscript !== undefined && action.fallibleTranscript !== null) parts.push(Number(segment));
@@ -153,12 +164,11 @@ export function readTransaction(deps: Pick<VaultBuilderDeps, 'ledger'>, bytes: U
       }
     }
   }
-  const offers = tx as { guaranteedOffer?: unknown; fallibleOffer?: unknown };
-  let coinsForContracts: CoinForAContract[] | null = coinsForContractsIn(offers.guaranteedOffer);
-  if (offers.fallibleOffer !== undefined && offers.fallibleOffer !== null) {
-    if (!(offers.fallibleOffer instanceof Map)) coinsForContracts = null;
+  let coinsForContracts: CoinForAContract[] | null = coinsForContractsIn(tx.guaranteedOffer);
+  if (tx.fallibleOffer !== undefined && tx.fallibleOffer !== null) {
+    if (!(tx.fallibleOffer instanceof Map)) coinsForContracts = null;
     else {
-      for (const offer of offers.fallibleOffer.values()) {
+      for (const offer of tx.fallibleOffer.values()) {
         const more = coinsForContractsIn(offer);
         coinsForContracts = coinsForContracts === null || more === null ? null : [...coinsForContracts, ...more];
       }
@@ -167,15 +177,9 @@ export function readTransaction(deps: Pick<VaultBuilderDeps, 'ledger'>, bytes: U
   return { identifiers, timeToLive, calls, coinsForContracts, publicTakes, publicDeposits };
 }
 
-/**
- * **THE NEWEST TIME TO LIVE OF TRANSACTIONS KEPT** (milliseconds since the epoch): the moment after which the last of
- * them can no longer land, each one's own being its earliest intent's (`readTransaction`). Null when there are none or
- * any one cannot be read, so a transaction this cannot read is never taken for one that has run out.
- */
-export function newestTimeToLive(
-  deps: Pick<VaultBuilderDeps, 'ledger'>,
-  transactions: readonly Uint8Array[]
-): number | null {
+/** The moment, in milliseconds since the epoch, after which the last of these transactions can no longer land; null
+ * when there are none or one cannot be read, so an unread one never passes for one that has run out. */
+export function newestTimeToLive(deps: TransactionReader, transactions: readonly Uint8Array[]): number | null {
   let newest: number | null = null;
   for (const bytes of transactions) {
     const ttl = readTransaction(deps, bytes)?.timeToLive ?? null;

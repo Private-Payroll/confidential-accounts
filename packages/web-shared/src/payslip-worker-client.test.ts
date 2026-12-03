@@ -1,15 +1,12 @@
+import { ChargedState, ContractState } from '@midnight-ntwrk/compact-runtime';
 import { describe, expect, it } from 'vitest';
-import { readerOver, type PayslipAsk } from './payslip-worker-client.js';
-import { answerPayslipAsk, startPayslipWorker, type PayslipReaderDeps } from './payslip-worker-entry.js';
 
-/**
- * **THE PAGE AND ITS PAYSLIP READER, TALKING THE WAY THEY DO IN A BROWSER, WITH
- * THE WORKER'S MESSAGE CHANNEL STOOD IN FOR BY TWO LISTS OF LISTENERS.**
- *
- * The read itself is held against the compiled contract in
- * `contracts/test/a-retried-payment-reads-paid.test.ts`; this is about what
- * crosses between the two threads and what the page makes of each answer.
- */
+import { anAccountLedger } from '../../../src/testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
+import { type PayslipAsk, readerOver } from './payslip-worker-client.js';
+import { answerPayslipAsk, type PayslipReaderDeps, startPayslipWorker } from './payslip-worker-entry.js';
+
+/** The page and its payslip reader over a stand-in message channel: what crosses between the two threads and what
+ * the page makes of each answer (the read itself is held against the compiled contract elsewhere). */
 const INDEXER = { indexerUri: 'https://indexer.example/graphql', indexerWsUri: 'wss://indexer.example/graphql/ws' };
 const ACME = 'ab'.repeat(32);
 const PAID = '01'.repeat(32);
@@ -29,13 +26,13 @@ const byNonce = async (p: { nonce: string }) => p.nonce;
 
 /** A page and a worker joined by a channel, with the worker answering through `answer`. */
 const joined = (answer: (ask: PayslipAsk) => unknown) => {
-  const toPage: Array<(e: { data: unknown }) => void> = [];
+  const toPage: ((e: { data: unknown }) => void)[] = [];
   const sent: unknown[] = [];
   const worker = {
-    postMessage: (m: unknown) => {
+    postMessage: (m: PayslipAsk) => {
       sent.push(m);
       queueMicrotask(() => {
-        for (const l of toPage) l({ data: answer(m as PayslipAsk) });
+        for (const l of toPage) l({ data: answer(m) });
       });
     },
     addEventListener: (_t: 'message', l: (e: { data: unknown }) => void) => {
@@ -93,7 +90,7 @@ describe('the worker answers every question, and a failure is never "not recorde
       sourceFor: async () => {
         throw new Error('the indexer did not answer');
       },
-      readLedger: async () => () => ({}),
+      readLedger: async () => () => anAccountLedger(),
       movementOf: byNonce
     };
     startPayslipWorker(scope, failing);
@@ -102,10 +99,14 @@ describe('the worker answers every question, and a failure is never "not recorde
     await new Promise((r) => setTimeout(r, 0));
     /* RED WHEN a read that failed goes unanswered, or is answered as nothing recorded. */
     expect(posted[1]).toEqual({ id: 4, recorded: null });
+    /* RED WHEN an ask that carries an id but is not a whole ask goes unanswered. */
+    listener!({ data: { id: 5, company: ACME } });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(posted[2]).toEqual({ id: 5, recorded: null });
     /* Something that is not a question is not answered. */
     listener!({ data: 'hello' });
     await new Promise((r) => setTimeout(r, 0));
-    expect(posted).toHaveLength(2);
+    expect(posted).toHaveLength(3);
   });
 
   it("THE WORKER HANDS THE INDEXER THE WALLET NAMED TO THE READER, AND ONLY THE COMPANY'S ADDRESS TO THE INDEXER", async () => {
@@ -116,12 +117,15 @@ describe('the worker answers every question, and a failure is never "not recorde
         return {
           queryContractState: async (address: string) => {
             seen.asked.push(address);
-            return { data: 'state' };
+            return new ContractState();
           }
         };
       },
-      readLedger: async () => (data: unknown) =>
-        data === 'state' ? { movements: { member: (v: Uint8Array) => v[0] === 1 } } : null,
+      /* The decoder is handed the served state's data, and only that. */
+      readLedger: async () => (data: ChargedState) => {
+        if (!(data instanceof ChargedState)) throw new Error('the decoder was handed something other than the data');
+        return anAccountLedger({ movements: { member: (v: Uint8Array) => v[0] === 1 } });
+      },
       movementOf: byNonce
     };
     const answer = await answerPayslipAsk(deps, {
@@ -142,10 +146,10 @@ describe('the worker answers every question, and a failure is never "not recorde
       sourceFor: async () => ({
         queryContractState: async (a: string) => {
           asked.push(a);
-          return { data: 'state' };
+          return new ContractState();
         }
       }),
-      readLedger: async () => () => ({ movements: { member: () => false } }),
+      readLedger: async () => () => anAccountLedger({ movements: { member: () => false } }),
       movementOf: async (p) => {
         if (p.nonce === UNPAID) throw new Error('not an address');
         return p.nonce;

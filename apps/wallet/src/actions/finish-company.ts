@@ -1,107 +1,57 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import { base64 } from '@scure/base';
-import { committeeSigningKeyFor } from 'midnight-identity/profile/committee-key';
-import { buildCreationInsert } from 'midnight-identity/profile/contract-keys';
-import { creationShown, type CreationLedger } from 'midnight-identity/profile/creation-sign';
-import { readCompanyLabel, type AccountAddress, type CompanyLabel } from 'midnight-identity/profile/company-label';
-import type { CreationRequest } from 'midnight-identity/profile/request';
 import type { RelayLabel } from 'midnight-identity/profile/channel';
-import { NO_ASSET } from '../../../../src/core/assets.js';
-import {
-  newProposalId,
-  PAY_KEY,
-  PAY_KEY_SUMMARY,
-  PROPOSAL_ID,
-  proposalFilingRefusal,
-  raiseByOf,
-  sealGovernanceProposal,
-  signProposalFiling,
-  type SignedProposalFiling
-} from '../../../../src/core/proposal-filing.js';
-import { signingPublicKeyOf, toHex, unwrapKey, type Hex } from '../../../../src/core/crypto.js';
-import { foundingStateRefusal, openStateRecord } from '../../../../src/core/founding-state.js';
-import { CREATION_STEPS } from '../../../../src/midnight/deferral.js';
-import { A_STEP_IS_BUILT_AGAIN_BELOW_MS } from '../../../../src/midnight/intent-lifetime.js';
-import { withCreation, withoutCreation, type SavedCreation } from '../../../../packages/web-shared/src/keyring-blob.js';
+import { committeeSigningKeyFor } from 'midnight-identity/profile/committee-key';
+import { type CompanyLabel, readAccountAddress, readCompanyLabel } from 'midnight-identity/profile/company-label';
+import { buildCreationInsert, type CreationUpdate } from 'midnight-identity/profile/contract-keys';
+import { type CreationLedger, creationShown } from 'midnight-identity/profile/creation-sign';
+
 import type {
   GovernedCallOrder,
   OpenedRound,
   SignerMaterial
 } from '../../../../packages/web-shared/src/governed-call-builder.js';
+import { withCompanyKey } from '../../../../packages/web-shared/src/governed-call-on-device.js';
+import { type SavedCreation, withCreation, withoutCreation } from '../../../../packages/web-shared/src/keyring-blob.js';
+import { signerMaterialOf } from '../../../../packages/web-shared/src/private-state.js';
+import { NO_ASSET } from '../../../../src/core/assets.js';
+import { type Hex, signingPublicKeyOf, toHex } from '../../../../src/core/crypto.js';
+import {
+  isProposalFilingFor,
+  newProposalId,
+  PAY_KEY,
+  PAY_KEY_SUMMARY,
+  PROPOSAL_ID,
+  raiseByOf,
+  sealGovernanceProposal,
+  type SignedProposalFiling,
+  signProposalFiling
+} from '../../../../src/core/proposal-filing.js';
+import { CREATION_STEPS } from '../../../../src/midnight/deferral.js';
+import { A_STEP_IS_BUILT_AGAIN_BELOW_MS } from '../../../../src/midnight/intent-lifetime.js';
+import type { ConstructionDeps } from '../chain/account-as-constructed.js';
+import { startingStateRefusal } from '../chain/account-as-constructed.js';
 import type { PayKeyStandingAnswered } from '../chain/account-builder.js';
 import type { AccountBuilding } from '../chain/account-builder-client.js';
 import type { CreationChain } from '../chain/creation-chain.js';
-import type { ConstructionDeps } from '../chain/account-as-constructed.js';
-import { startingStateRefusal } from '../chain/account-as-constructed.js';
 import type { BuiltAccountKeys } from '../chain/this-builds-account-keys.js';
-import { FOUNDING_SEAT, foundingSeatOf, type FoundingSeat } from '../keyring/founding-seat.js';
+import { FOUNDING_SEAT } from '../keyring/founding-seat.js';
+import { pinCompany, pinHeldFor } from './company-pin.js';
 import type { CompanyChain } from './company-reach.js';
+import { type ActionDefinition, type ActionStep, type ShownLine, type StepContext, StepRefused } from './definition.js';
+import { type Found, foundingRead, refuse, why } from './finish-company-founding.js';
 import { registryEntryOwed, registryWriteThrough, type SeatToEnter } from './registry-entry.js';
-import { pinCompany, pinHeldFor, pinnedFor } from './company-pin.js';
-import { withCompanyKey } from '../../../../packages/web-shared/src/governed-call-on-device.js';
-import {
-  StepRefused,
-  type ActionDefinition,
-  type ActionStep,
-  type ShownLine,
-  type StepContext,
-  type Words
-} from './definition.js';
-import { signerMaterialOf } from '../../../../packages/web-shared/src/private-state.js';
 
-/**
- * **FINISH CREATING A COMPANY, AS ONE ACTION RUN WHOLE IN THIS WALLET.**
- *
- * The company was founded in this wallet: it drew the label, made the founding
- * seat from its words and kept what the company was founded with in the
- * person's saved keys (`keyring/found-company.ts`). This action takes it to the
- * end, in five steps, each working out from the chain where it stands:
- *
- *   1. the account's deploy and its second step, signed with the company's
- *      committee key, built here, kept in the saved keys, the account pinned
- *      as the company's, and both handed to the page together (`creation`);
- *   2. once the chain shows the account, its second step sent (`creation-finish`),
- *      and the chain read until every circuit is on it;
- *   in either step, a creation about to run out by the chain's clock is carried
- *      again and kept before it is handed over (`creation-again`);
- *   3. 4. 5. the account committed to the company's pay-record key: the proposal,
- *      proved here and handed to the page beside its record, sealed under the
- *      company's key and signed by the founding seat, which the service keeps
- *      before it sends the raise and without which it sends none
- *      (`/creation/pay-key/proposal`), so every signer's page lists it and any
- *      signer's wallet can approve it (`pay-key-kind.ts`); a proposal already
- *      raised is still written down, and one the service does not take is said
- *      in this window while the approval and the seal go on. The chain counts the raise as the founding
- *      seat's own approval. The record is entered in the company's records at
- *      this seat's next anchor, as the company's first state and roster are.
- *      An approval is sent (`pay-key-approve`) only when the
- *      chain shows the proposal short of its approvals and holds no approval
- *      of this seat's, which is how an account built before a raise counted as
- *      an approval shows it; one short with this seat's approval already
- *      counted is refused, nothing sent, for the others to approve. Then the
- *      seat's sealed copy of the key, proved here (`pay-key-seal`), unless
- *      another signer's wallet has committed the account to the key already,
- *      which the service sends nothing more for; then what was kept of the
- *      creation is dropped from the saved keys.
- *
- * What it reads, and from where: the label from the page's ask, checked against
- * this wallet's own record that it drew it (or the account the saved keys pin
- * for it, pinned as one it created); the founding from the saved keys this wallet opened, checked against
- * the seat this wallet makes again from its words; the chain from this wallet's
- * own indexer. What it trusts the page with: handing each transaction and the
- * proposal's sealed record to the service and keeping the saved keys it sealed
- * again. A transaction the page says it did not send, or a record the service
- * did not keep, stops the action at that step; taking the action up again reads
- * the chain and goes on from there.
- */
+/** Finishing a company founded in this wallet, as one action in five steps (the account sent, then finished, then its
+ * pay-record key proposed, approved and sealed), each step reading from the chain where it stands. */
 
 /** What the action builds and reads with. Each part is this wallet's own; a test hands in its own. */
-export interface FinishCompanyReach {
+export interface FinishCompanyReach<K = object, I = object, U extends CreationUpdate = CreationUpdate> {
   readonly build: AccountBuilding;
   readonly chain: CreationChain;
   /** The person's own wallet, which pays a fee from their own DUST on their yes; absent, only our sponsorship can pay. */
   readonly ownWallet?: CompanyChain['ownWallet'];
-  readonly ledger: () => Promise<CreationLedger>;
+  readonly ledger: () => Promise<CreationLedger<K, I, U>>;
   readonly construction: () => Promise<ConstructionDeps>;
   readonly built: () => BuiltAccountKeys;
   readonly verifiers: () => ReadonlyMap<string, Uint8Array> | null;
@@ -127,31 +77,13 @@ interface Clock {
   now(): number;
 }
 
-const HEX64 = /^[0-9a-f]{64}$/u;
 const ZERO = '00'.repeat(32);
-const why = (key: string, values?: Readonly<Record<string, string | number>>): Words => ({
-  key: `act.finish-company.why.${key}`,
-  ...(values === undefined ? {} : { values })
-});
-const refuse = (key: string): never => {
-  throw new StepRefused(why(key));
-};
 const b64 = (bytes: Uint8Array): string => base64.encode(bytes);
 const randomHex32 = (): string => toHex(crypto.getRandomValues(new Uint8Array(32)));
 
-/** What one run of the action has found, checked once, and kept up to date as it keeps the saved keys. */
-interface Found {
-  readonly label: CompanyLabel;
-  readonly seat: FoundingSeat;
-  readonly payRecordKey: Hex;
-  /** The company's key at its founding epoch, opened with the founding seat: what the pay-record key's proposal is sealed under. */
-  readonly companyKey: Hex;
-  /** The founding seat's id in the company's roster: who the proposal says raised it. */
-  readonly signerId: string;
-  creation: SavedCreation;
-}
-
-export function finishCompanyAction(reach: FinishCompanyReach): ActionDefinition {
+export function finishCompanyAction<K, I, U extends CreationUpdate>(
+  reach: FinishCompanyReach<K, I, U>
+): ActionDefinition {
   const definition: ActionDefinition = {
     headline: 'act.finish-company.headline',
     shown: async (intent): Promise<readonly ShownLine[]> => [
@@ -185,68 +117,15 @@ export function finishCompanyAction(reach: FinishCompanyReach): ActionDefinition
   return Object.freeze(definition);
 }
 
-function stepsOf(reach: FinishCompanyReach, asked: string): readonly ActionStep[] {
+function stepsOf<K, I, U extends CreationUpdate>(
+  reach: FinishCompanyReach<K, I, U>,
+  asked: string
+): readonly ActionStep[] {
   let found: Found | null = null;
 
   /* What every step stands on, worked out once per run from the saved keys and this wallet's words. */
   const prepared = async (ctx: StepContext): Promise<Found> => {
-    if (found !== null) return found;
-    const label = readCompanyLabel(asked) ?? refuse('not-a-label');
-    const wallet = ctx.held.wallet ?? refuse('no-record');
-    if (ctx.keyring === null) return refuse('no-saved-keys');
-    const kept = ctx.keyring.open().read();
-    /* A creation set aside (Start again, when its deploy had not landed) is taken up again by finishing it: the page
-     * offers Finish for one only once the service shows its deploy landed, and every step reads the chain itself. */
-    const active = Object.values(kept.creations ?? {}).find((c) => c.label === label && c.setAside !== true);
-    const aside =
-      active === undefined
-        ? Object.values(kept.creations ?? {}).find((c) => c.label === label && c.setAside === true)
-        : undefined;
-    let creation: SavedCreation =
-      active ??
-      (aside === undefined
-        ? refuse('no-creation')
-        : (() => {
-            const { setAside: _taken, ...takenUp } = aside;
-            return takenUp as SavedCreation;
-          })());
-    const pinned = pinnedFor(ctx, label);
-    if (pinned.of === 'pinned' ? pinned.from !== 'created' : !wallet.drewTheLabel(label)) refuse('not-drawn-here');
-    /* A pin with no deploy kept beside it, or a deploy for another account, is the saved keys disagreeing with
-     * themselves: nothing is built over it. */
-    if (
-      pinned.of === 'pinned' &&
-      (creation.deploy === null || creation.deploy.account.toLowerCase() !== pinned.account)
-    )
-      refuse('pinned-without-deploy');
-    const seat = await foundingSeatOf(ctx.held.identity, label);
-    const founding = creation.request.founding;
-    if (String(creation.foundingKey.value).toLowerCase() !== seat.walletKey.value) refuse('not-your-key');
-    if (
-      founding.seat.signingPublicKey.toLowerCase() !== seat.signingPublicKey ||
-      founding.seat.wrappingPublicKey.toLowerCase() !== seat.wrappingPublicKey ||
-      founding.seat.leaf.toLowerCase() !== seat.leaf
-    )
-      refuse('not-your-seat');
-    if (foundingStateRefusal(founding.state, creation.accountId, seat.signingPublicKey) !== null)
-      refuse('state-not-signed');
-    const wrapped =
-      founding.account.wrappedKeys.find((w) => w.signerId === founding.seat.signerId) ?? refuse('state-not-signed');
-    let payRecordKey: string;
-    let companyKey: Hex;
-    try {
-      companyKey = unwrapKey(wrapped, seat.wrappingSecret) as Hex;
-      payRecordKey = String(openStateRecord(founding.state, companyKey).blinding.payRecordKey ?? '');
-    } catch {
-      return refuse('state-not-signed');
-    }
-    if (!HEX64.test(payRecordKey)) refuse('no-pay-record-key');
-    if (aside !== undefined) {
-      const takenUp = creation;
-      await ctx.keyring.keep((k) => withCreation(k, takenUp));
-      creation = takenUp;
-    }
-    found = { label, seat, payRecordKey: payRecordKey as Hex, companyKey, signerId: founding.seat.signerId, creation };
+    found ??= await foundingRead(ctx, asked);
     return found;
   };
 
@@ -255,17 +134,13 @@ function stepsOf(reach: FinishCompanyReach, asked: string): readonly ActionStep[
     f.creation = next;
   };
 
-  const verifiersFor = (circuits: readonly string[]): Array<readonly [string, string]> => {
+  const verifiersFor = (circuits: readonly string[]): (readonly [string, string])[] => {
     const all = reach.verifiers() ?? refuse('not-built-with-keys');
     return circuits.map((c) => [c, b64(all.get(c) ?? refuse('not-built-with-keys'))] as const);
   };
 
-  /*
-   * THE CHAIN'S CLOCK, READ FROM THIS WALLET'S OWN INDEXER: the newest block's
-   * time, carried forward by this device's clock since the read. Every time to
-   * live is built and judged by it, never by this device's clock alone, which may
-   * be wrong; how far the two differ is kept to say so if a step is refused.
-   */
+  /* The chain's clock from this wallet's own indexer, carried forward by this device's clock: every time to live is
+   * judged by it, never by a device clock that may be wrong; the skew is kept to name it if a step is refused. */
   const chainClock = async (account: string): Promise<Clock> => {
     const readAt = reach.now();
     const seen = await reach.chain.presence(account);
@@ -300,13 +175,8 @@ function stepsOf(reach: FinishCompanyReach, asked: string): readonly ActionStep[
     return ttl === null ? Number.NEGATIVE_INFINITY : ttl - clock.now();
   };
 
-  /*
-   * ONE RULE FOR HANDING OVER THE CREATION AGAIN, in either step: the life the
-   * transactions still to land have left is read by the chain's clock first, and
-   * under what the service needs to send them they are carried again (the same
-   * account) and kept before either is handed over. So a relay refused or answered
-   * late never leaves a deploy too old to send. `carried` says it was rebuilt.
-   */
+  /* The transactions still to land, carried again and kept first when the life they have left by the chain's clock is
+   * under what the service needs to send them, so a late relay never leaves a deploy too old to send. */
   const sendable = async (
     ctx: StepContext,
     f: Found,
@@ -324,12 +194,8 @@ function stepsOf(reach: FinishCompanyReach, asked: string): readonly ActionStep[
 
   const waitAWhile = (ctx: StepContext): Promise<void> => reach.pause(LOOK_AGAIN_MS, ctx.signal);
 
-  /*
-   * A relay the page did not take stops the action. When this device's clock and
-   * the chain's are far apart, the window says so and names the clock: the steps
-   * were built by the chain's clock, but a clock that is wrong is the first thing
-   * to set right before pressing again.
-   */
+  /* A relay the page did not take stops the action; when this device's clock is far from the chain's, the window names
+   * the clock, the first thing to set right before pressing again. */
   const relay = async (ctx: StepContext, tx: string, label: RelayLabel, clock?: Clock): Promise<void> => {
     try {
       await ctx.relay(tx, label);
@@ -343,6 +209,79 @@ function stepsOf(reach: FinishCompanyReach, asked: string): readonly ActionStep[
     }
   };
 
+  /* The account's deploy and its second step, signed with the company's committee key, built here and kept. */
+  const creationBuilt = async (
+    ctx: StepContext,
+    f: Found,
+    from: SavedCreation,
+    clock: Clock
+  ): Promise<SavedCreation> => {
+    let c = from;
+    const built = reach.built();
+    if (built.of !== 'built') return refuse('not-built-with-keys');
+    const { keys } = built;
+    const second = verifiersFor(CREATION_STEPS.second);
+    const deploy = await reach.build({
+      ask: 'account-deploy',
+      network: reach.network,
+      foundingLeaf: f.seat.leaf,
+      label: f.label,
+      foundingKey: f.seat.walletKey,
+      verifiers: verifiersFor([...CREATION_STEPS.first, ...CREATION_STEPS.second]),
+      now: clock.now()
+    });
+    const insert = second.map(([circuit, key]) => ({ circuit, key }));
+    const notAsMade = await startingStateRefusal(await reach.construction(), {
+      deploy: deploy.tx,
+      label: f.label,
+      foundingKey: f.seat.walletKey,
+      insert,
+      build: keys,
+      digest: sha256
+    });
+    if (notAsMade !== null) refuse('deploy-not-as-made');
+    const L = await reach.ledger();
+    const shown = creationShown(
+      L,
+      ctx.held.identity,
+      {
+        company: f.label,
+        account: readAccountAddress(deploy.account) ?? refuse('deploy-not-as-made'),
+        deploy: deploy.tx,
+        insert
+      },
+      keys,
+      sha256,
+      reach.labelIn
+    );
+    const update = buildCreationInsert(L, {
+      address: shown.account,
+      counter: 0n,
+      onChain: shown.deployed,
+      keys: new Map(insert.map((k) => [k.circuit, base64.decode(k.key)] as [string, Uint8Array])),
+      steps: { first: shown.deployed, second: shown.inserted }
+    });
+    const signed = L.signData(committeeSigningKeyFor(ctx.held.identity, f.label), update.update.dataToSign);
+    const signature = { tag: String(signed.tag), value: String(signed.value) };
+    const finished = await reach.build({
+      ask: 'finished-creation',
+      network: reach.network,
+      account: shown.account,
+      signature,
+      verifiers: second,
+      now: clock.now()
+    });
+    const at = reach.now();
+    c = {
+      ...c,
+      deploy: { account: shown.account, tx: deploy.tx, insert, builtAt: at },
+      signed: { tx: finished.tx, signature, builtAt: at },
+      recorded: false
+    };
+    await keep(ctx, f, c);
+    return c;
+  };
+
   /* ---------------------------------------------------------------- 1. the account sent */
   const send: ActionStep = {
     title: { key: 'act.finish-company.step.send' },
@@ -352,71 +291,7 @@ function stepsOf(reach: FinishCompanyReach, asked: string): readonly ActionStep[
       const clock = await chainClock(c.deploy?.account ?? ZERO);
       if (c.deploy !== null && c.signed !== null && clock.held) return;
       if (c.deploy === null || c.signed === null) {
-        const built = reach.built();
-        if (built.of !== 'built') refuse('not-built-with-keys');
-        const keys = (built as Extract<BuiltAccountKeys, { of: 'built' }>).keys;
-        const second = verifiersFor(CREATION_STEPS.second);
-        const deploy = await reach.build({
-          ask: 'account-deploy',
-          network: reach.network,
-          foundingLeaf: f.seat.leaf,
-          label: f.label,
-          foundingKey: f.seat.walletKey,
-          verifiers: verifiersFor([...CREATION_STEPS.first, ...CREATION_STEPS.second]),
-          now: clock.now()
-        });
-        const insert = second.map(([circuit, key]) => ({ circuit, key }));
-        const notAsMade = await startingStateRefusal(await reach.construction(), {
-          deploy: deploy.tx,
-          label: f.label,
-          foundingKey: f.seat.walletKey,
-          insert,
-          build: keys,
-          digest: sha256
-        });
-        if (notAsMade !== null) refuse('deploy-not-as-made');
-        const L = await reach.ledger();
-        const shown = creationShown(
-          L,
-          ctx.held.identity,
-          {
-            company: f.label,
-            account: deploy.account,
-            deploy: deploy.tx,
-            insert
-          } as unknown as CreationRequest,
-          keys,
-          sha256,
-          reach.labelIn
-        );
-        const update = buildCreationInsert(L, {
-          address: shown.account,
-          counter: 0n,
-          onChain: shown.deployed,
-          keys: new Map(insert.map((k) => [k.circuit, base64.decode(k.key)] as [string, Uint8Array])),
-          steps: { first: shown.deployed, second: shown.inserted }
-        });
-        const signed = L.signData(
-          committeeSigningKeyFor(ctx.held.identity, f.label) as never,
-          update.update.dataToSign
-        );
-        const signature = { tag: String(signed.tag), value: String(signed.value) };
-        const finished = await reach.build({
-          ask: 'finished-creation',
-          network: reach.network,
-          account: shown.account,
-          signature,
-          verifiers: second,
-          now: clock.now()
-        });
-        const at = reach.now();
-        c = {
-          ...c,
-          deploy: { account: shown.account, tx: deploy.tx, insert, builtAt: at },
-          signed: { tx: finished.tx, signature, builtAt: at },
-          recorded: false
-        };
-        await keep(ctx, f, c);
+        c = await creationBuilt(ctx, f, c, clock);
       }
       if ((await pinCompany(ctx, f.label, c.deploy!.account, 'created')).of !== 'pinned')
         refuse('pinned-without-deploy');
@@ -431,6 +306,44 @@ function stepsOf(reach: FinishCompanyReach, asked: string): readonly ActionStep[
         await keep(ctx, f, { ...ready.c, recorded: true });
       }
     }
+  };
+
+  /*
+   * The founding seat's entry in the private registry, owed once the account is finished and pinned to it: written by
+   * the run after the action's steps, through the one fee path, and never holding up or changing how the action ends.
+   */
+  const entryOwed = (ctx: StepContext, f: Found, account: string): void => {
+    const kept = ctx.keyring?.open().read().accounts[f.creation.accountId];
+    if (kept === undefined) return;
+    const seat: SeatToEnter = {
+      accountId: f.creation.accountId,
+      label: f.label,
+      account,
+      n: kept.seat ?? FOUNDING_SEAT,
+      scope: f.seat.scope,
+      leaf: f.seat.leaf,
+      ...(kept.registry === undefined ? {} : { mark: kept.registry })
+    };
+    const address = readAccountAddress(account);
+    const held = address === null ? null : pinHeldFor(ctx, f.label, address);
+    if (held === null || !registryEntryOwed(seat, { pinned: held.account, page: account }, [f.seat.leaf])) return;
+    ctx.registryEntryOwed?.(async (c) => {
+      await registryWriteThrough(
+        c,
+        {
+          accountId: f.creation.accountId,
+          network: reach.network,
+          build: reach.build,
+          now: reach.now,
+          ...(reach.ownWallet === undefined ? {} : { ownWallet: reach.ownWallet }),
+          read: async (registry) => {
+            const at = await reach.chain.account(registry);
+            return at === null ? null : { registryState: b64(at.state), parameters: b64(at.parameters) };
+          }
+        },
+        seat
+      );
+    });
   };
 
   /* ---------------------------------------------------------------- 2. the account finished */
@@ -464,43 +377,6 @@ function stepsOf(reach: FinishCompanyReach, asked: string): readonly ActionStep[
         await waitAWhile(ctx);
       }
     }
-  };
-
-  /*
-   * The founding seat's entry in the private registry, owed once the account is finished and pinned to it: written by
-   * the run after the action's steps, through the one fee path, and never holding up or changing how the action ends.
-   */
-  const entryOwed = (ctx: StepContext, f: Found, account: string): void => {
-    const kept = ctx.keyring?.open().read().accounts[f.creation.accountId];
-    if (kept === undefined) return;
-    const seat: SeatToEnter = {
-      accountId: f.creation.accountId,
-      label: f.label,
-      account,
-      n: kept.seat ?? FOUNDING_SEAT,
-      scope: f.seat.scope,
-      leaf: f.seat.leaf,
-      ...(kept.registry === undefined ? {} : { mark: kept.registry })
-    };
-    const held = pinHeldFor(ctx, f.label, account.toLowerCase() as AccountAddress);
-    if (held === null || !registryEntryOwed(seat, { pinned: held.account, page: account }, [f.seat.leaf])) return;
-    ctx.registryEntryOwed?.(async (c) => {
-      await registryWriteThrough(
-        c,
-        {
-          accountId: f.creation.accountId,
-          network: reach.network,
-          build: reach.build,
-          now: reach.now,
-          ...(reach.ownWallet === undefined ? {} : { ownWallet: reach.ownWallet }),
-          read: async (registry) => {
-            const at = await reach.chain.account(registry);
-            return at === null ? null : { registryState: b64(at.state), parameters: b64(at.parameters) };
-          }
-        },
-        seat
-      );
-    });
   };
 
   /* ---------------------------------------------------------------- 3-5. the pay-record key */
@@ -557,12 +433,8 @@ function stepsOf(reach: FinishCompanyReach, asked: string): readonly ActionStep[
   };
   const payKeyOf = (r: PayKeyStandingAnswered['round']) => ({ kind: 'pay-key', commitment: r.commitment }) as const;
 
-  /*
-   * The proposal's record, sealed under the company's founding key and signed by the founding seat, its identity the one
-   * the chain holds it under, handed to the service with `tx`, its raise, when there is one. The service keeps the record
-   * before it sends the raise, and sends nothing when it does not keep it; a proposal already raised is still written
-   * down, so every signer's page lists it and any signer's wallet can approve it.
-   */
+  /* The proposal's record, sealed under the company's founding key and signed by the founding seat, handed to the service
+   * with `tx`, its raise, when there is one: the service keeps the record before it sends the raise, or sends nothing. */
   const writtenDown = async (
     ctx: StepContext,
     f: Found,
@@ -604,25 +476,24 @@ function stepsOf(reach: FinishCompanyReach, asked: string): readonly ActionStep[
       proposalSalt: r.salt,
       ...(tx === undefined ? {} : { tx })
     });
-    const id = (answer.body as { proposal?: { id?: unknown } } | null)?.proposal?.id;
+    const told: object = typeof answer.body === 'object' && answer.body !== null ? answer.body : {};
+    const proposal = 'proposal' in told ? told.proposal : undefined;
+    const id = typeof proposal === 'object' && proposal !== null && 'id' in proposal ? proposal.id : undefined;
     if (answer.status >= 200 && answer.status < 300 && typeof id === 'string' && PROPOSAL_ID.test(id)) return undefined;
-    const told = answer.body as { error?: unknown; nothingWasSent?: unknown; code?: unknown; record?: unknown } | null;
-    /*
-     * The service holds a record of this proposal written down earlier, and a raise under it must carry that record's
-     * deadline. It is believed only as this seat's own signed record of this very proposal; the raise is then built again
-     * from it, once.
-     */
+    const nothingWasSent = 'nothingWasSent' in told && told.nothingWasSent === true;
+    /* A record of this proposal written down earlier, whose deadline a raise must carry: believed only as this seat's own
+     * signed record of this very proposal, and the raise then built again from it, once. */
     if (
       tx !== undefined &&
       earlier === undefined &&
       answer.status === 409 &&
-      told?.nothingWasSent === true &&
+      nothingWasSent &&
+      'code' in told &&
       told.code === 'raise-under-its-record'
     ) {
-      const rec = told.record as SignedProposalFiling | undefined;
+      const rec = 'record' in told ? told.record : undefined;
       if (
-        proposalFilingRefusal(f.creation.accountId, rec) === null &&
-        rec !== undefined &&
+        isProposalFilingFor(f.creation.accountId, rec) &&
         rec.filedBy.publicKey.toLowerCase() === signingPublicKeyOf(f.seat.signingSecret).toLowerCase() &&
         rec.chainId.toLowerCase() === r.proposal.toLowerCase() &&
         rec.digest.toLowerCase() === r.payload.toLowerCase()
@@ -630,9 +501,10 @@ function stepsOf(reach: FinishCompanyReach, asked: string): readonly ActionStep[
         return rec;
       }
     }
-    const says = typeof told?.error === 'string' ? told.error : `the service answered ${answer.status}.`;
+    const says =
+      'error' in told && typeof told.error === 'string' ? told.error : `the service answered ${answer.status}.`;
     /* A raise the service may have sent stops the action without words of nothing sent; pressing again reads the chain. */
-    if (tx !== undefined && told?.nothingWasSent !== true) throw new Error(says);
+    if (tx !== undefined && !nothingWasSent) throw new Error(says);
     throw new StepRefused(why('not-written-down', { says }));
   };
 

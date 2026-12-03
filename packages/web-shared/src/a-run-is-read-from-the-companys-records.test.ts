@@ -1,53 +1,59 @@
-/**
- * **A PAYROLL RUN IS READ FOR APPROVAL ON THIS DEVICE FROM THE COMPANY'S OWN
- * RECORDS**: the state its founding seat signed, the run opened with the
- * viewing key, and the people this device believes and would pay.
- */
-import type { RecordsAsked } from '../../../src/midnight/records-held.js';
+/* A payroll run is read for approval on this device from the company's own records: the state its founding seat signed,
+ * the run opened with the viewing key, and the people this device believes and would pay. */
 import { describe, expect, it } from 'vitest';
+
+import { pureCircuits } from '../../../contracts/managed/contract/index.js';
+import { newStateBlinding, sealState } from '../../../src/core/account.js';
 import {
   canonical,
+  type Hex,
   newSigningKeypair,
   newSymmetricKey,
   seal,
-  type Hex,
   type Sealed
 } from '../../../src/core/crypto.js';
+import { CREATED_BEFORE_SIGNED_STATE, openStateRecord, signedFoundingState } from '../../../src/core/founding-state.js';
+import { signProposalFiling } from '../../../src/core/proposal-filing.js';
 import { signRunFiling } from '../../../src/core/run-filing.js';
-import { openRecord, sealRecord } from '../../../src/core/sealed-records.js';
-import { newStateBlinding, sealState } from '../../../src/core/account.js';
-import { signedFoundingState, CREATED_BEFORE_SIGNED_STATE, openStateRecord } from '../../../src/core/founding-state.js';
 import { factsOfThePaid, proposalListOf, runLegOf } from '../../../src/core/run-legs.js';
-import { pureCircuits } from '../../../contracts/managed/contract/index.js';
-import { signCompanyFiling } from '../../../src/midnight/sealed-record-wire.js';
-import type { PayrollRun, RosterEmployee, SealedProposal, SealedRun } from '../../../src/core/types.js';
+import { openRecord, sealRecord } from '../../../src/core/sealed-records.js';
+import type {
+  Employee,
+  PayrollRun,
+  RosterEmployee,
+  RunPayout,
+  SealedProposal,
+  SealedRun
+} from '../../../src/core/types.js';
+import type { RecordsAsked } from '../../../src/midnight/records-held.js';
+import { type SealedCompanyRecord, signCompanyFiling } from '../../../src/midnight/sealed-record-wire.js';
+import { aPerson } from '../../../src/testing/a-person.js';
+import { holdersAdopting } from '../../../src/testing/account-holders-adopting.js';
+import { registryWithTestPrivateForms, TEST_TOKEN } from '../../../src/testing/assets.js';
+import { accountAddressFrom } from '../../../src/testing/branded-ids.js';
+import { noOneOffsHere } from '../../../src/testing/no-one-offs.js';
 import { payeeFor } from '../../../src/testing/payees.js';
-import { TEST_TOKEN, registryWithTestPrivateForms } from '../../../src/testing/assets.js';
 import {
   anchoredOver,
   everyRunAndProposalEntered,
+  type FoundedWith,
   heldEntering,
   heldServing,
-  noRoundHeld,
-  type FoundedWith
+  noRoundHeld
 } from '../../../src/testing/record-tree-double.js';
+import { RecordWithheld } from './http-sealed-pool-store.js';
+import { payrollRoundsHere, roundClosesAtHere, unheldPastItsWindow } from './payroll-rounds-here.js';
+import type { PeopleHere } from './people-on-device.js';
+import { factsHere, RAISE_CHECKS } from './raise-checks-here.js';
 import {
   believedProposalIdsOnChainHere,
-  payrollRoundsHere,
-  roundClosesAtHere,
-  runRebuiltHere,
+  type CompanyRecordsHere,
   RunNotReadHere,
-  standingOnChainHere,
-  unheldPastItsWindow,
-  type CompanyRecordsHere
+  runRebuiltHere,
+  standingOnChainHere
 } from './run-rebuilt-here.js';
-import { foundedOnChainHere } from './vault-page-doors.js';
-import { signProposalFiling } from '../../../src/core/proposal-filing.js';
-import { factsHere, RAISE_CHECKS } from './raise-checks-here.js';
-import { RecordWithheld } from './http-sealed-pool-store.js';
 import type { DirectoryHere } from './vault-page-doors.js';
-import type { PeopleHere } from './people-on-device.js';
-import { noOneOffsHere } from '../../../src/testing/no-one-offs.js';
+import { foundedOnChainHere } from './vault-page-doors.js';
 
 const CO = 'acc_1';
 const KEY = newSymmetricKey();
@@ -55,22 +61,23 @@ const SEAT = '4e'.repeat(32);
 const COMMITTEE = { tag: 'schnorr', value: '7a'.repeat(32) };
 const founder = newSigningKeypair();
 const LEG = runLegOf(TEST_TOKEN, 'shielded');
+/** A sealed body no test here opens: a filing's signature covers it as bytes. */
+const NOT_OPENED: Sealed = { iv: '00', tag: '00', body: '00' };
 const STATE = signedFoundingState(CO, sealState({ entries: [] }, newStateBlinding(), KEY, 0), founder.secret);
 
 const person = (id: string, n: string): RosterEmployee =>
-  ({
+  aPerson({
     id,
     accountId: CO,
     name: `Person ${id}`,
-    status: 'active',
     startDate: '2026-01-01',
     baseAmount: BigInt(99 + Number(id.slice(1))),
     address: payeeFor(n.repeat(32), 'undeployed')
-  }) as unknown as RosterEmployee;
+  });
 const ALI = person('p1', 'a1');
 const BEA = person('p2', 'a2');
 
-const EMPLOYEES = [ALI, BEA].map((p, i) => ({
+const EMPLOYEES = [ALI, BEA].map((p, i): Employee => ({
   id: p.id,
   name: p.name,
   wrappingPublicKey: null,
@@ -79,11 +86,7 @@ const EMPLOYEES = [ALI, BEA].map((p, i) => ({
   form: 'shielded'
 }));
 /* What the leg records it pays, as the device that raised it worked it out from the people it believed. */
-const RECORDED = factsOfThePaid(
-  EMPLOYEES as never,
-  (id) => [ALI, BEA].find((p) => p.id === id),
-  registryWithTestPrivateForms()
-);
+const RECORDED = factsOfThePaid(EMPLOYEES, (id) => [ALI, BEA].find((p) => p.id === id), registryWithTestPrivateForms());
 /**
  * A payroll round raised from the founding seat's device: its window sealed beside the leg's root and payee count, its
  * digest and identity on chain made from them, its vault and its salt; `o` makes one of them disagree.
@@ -154,49 +157,48 @@ const aRoundRaisedWith = (
     accountId: CO,
     status: 'open',
     approvalCount: 0
-  } as unknown as SealedProposal;
+  };
 };
 
+/** The leg the run raised: its root, window and vault, the payments it records, and one retry of its second person. */
+const PAID_LEG: RunPayout = {
+  root: '00'.repeat(32),
+  payees: 2n,
+  opensAt: 1_800_000_000n,
+  closesAt: 1_800_600_000n,
+  vault: '99'.repeat(32),
+  required: 1n,
+  leaves: [],
+  facts: RECORDED,
+  runId: `run_aaaaaaaaaaa1:${LEG}`,
+  epoch: 0,
+  retries: [
+    {
+      originalIndices: [1],
+      root: '00'.repeat(32),
+      payees: 2n,
+      opensAt: 1_900_000_000n,
+      closesAt: 1_900_600_000n,
+      vault: '99'.repeat(32),
+      proposalId: 'prp_2',
+      proposedBy: 's',
+      at: 'now'
+    }
+  ]
+};
 const runOf = (over: Partial<PayrollRun> = {}, filedWith?: { secret: Hex }): SealedRun => {
-  const run = {
+  const run: PayrollRun = {
     id: 'run_aaaaaaaaaaa1',
     accountId: CO,
     period: '2026-09',
     status: 'proposed',
     employees: EMPLOYEES,
+    payslips: [],
     totals: {},
     proposalIds: { [LEG]: 'prp_1' },
-    skips: undefined,
-    repeats: undefined,
-    payout: {
-      [LEG]: {
-        root: '00'.repeat(32),
-        payees: 2n,
-        opensAt: 1_800_000_000n,
-        closesAt: 1_800_600_000n,
-        vault: '99'.repeat(32),
-        required: 1n,
-        leaves: [],
-        facts: RECORDED,
-        runId: `run_aaaaaaaaaaa1:${LEG}`,
-        epoch: 0,
-        retries: [
-          {
-            originalIndices: [1],
-            root: '00'.repeat(32),
-            payees: 2n,
-            opensAt: 1_900_000_000n,
-            closesAt: 1_900_600_000n,
-            vault: '99'.repeat(32),
-            proposalId: 'prp_2',
-            proposedBy: 's',
-            at: 'now'
-          }
-        ]
-      }
-    },
+    payout: { [LEG]: PAID_LEG },
     ...over
-  } as unknown as PayrollRun;
+  };
   const { employees, totals, proposalIds, payout, skips, repeats } = run;
   /* Filed by the founding seat, as a run is filed from a seat's device. */
   return signRunFiling(
@@ -210,9 +212,9 @@ const runOf = (over: Partial<PayrollRun> = {}, filedWith?: { secret: Hex }): Sea
       keyEpoch: 0,
       proposalIds: proposalListOf({ proposalIds, payout }),
       sealed: sealRecord('payroll', CO, { employees, totals, proposalIds, payout, skips, repeats }, KEY)
-    } as never,
+    },
     (filedWith ?? founder).secret
-  ) as unknown as SealedRun;
+  );
 };
 
 /* A seat put in the founding signer's slot after the founding signer was removed: it holds the account now, and signs with its own key. */
@@ -238,8 +240,7 @@ const here = async (o: Founding = {}): Promise<DirectoryHere> => {
           wrappingKey: 'ab'.repeat(32),
           committeeKey: COMMITTEE,
           role: 'admin' as const,
-          retired: null,
-          opening: {} as never
+          retired: null
         },
         {
           seat: LATER,
@@ -248,19 +249,17 @@ const here = async (o: Founding = {}): Promise<DirectoryHere> => {
           wrappingKey: 'ac'.repeat(32),
           committeeKey: { tag: 'schnorr', value: '7b'.repeat(32) },
           role: 'admin' as const,
-          retired: null,
-          opening: {} as never
+          retired: null
         }
       ]
     },
     /* What the person's own wallet read: who holds the account now. */
     holders: {
+      ...holdersAdopting([]),
       committee: [COMMITTEE, { tag: 'schnorr', value: '7b'.repeat(32) }],
       seats: o.founderRemoved === true ? [LATER] : [SEAT, LATER],
-      approvals: 1,
-      adoptedVaults: [],
-      account: 'ac'.repeat(32)
-    } as never,
+      account: accountAddressFrom('ac'.repeat(32))
+    },
     another: new Set<string>(),
     at: () => null,
     leafOf: () => null
@@ -274,7 +273,12 @@ const peopleOf = (o: Partial<PeopleHere> = {}): PeopleHere => ({
   ...o
 });
 const records = (
-  o: Founding & { state?: unknown; people?: PeopleHere; runs?: SealedRun[]; proposals?: SealedProposal[] } = {}
+  o: Founding & {
+    state?: SealedCompanyRecord | null;
+    people?: PeopleHere;
+    runs?: SealedRun[];
+    proposals?: SealedProposal[];
+  } = {}
 ): CompanyRecordsHere => {
   /* Sealed once: every read of the company's runs is served the same bytes, as the store serves what it keeps. */
   const runs = o.runs ?? [runOf()];
@@ -283,7 +287,7 @@ const records = (
       oneOffs: noOneOffsHere(),
       directory: async () => here(o),
       people: async () => o.people ?? peopleOf(),
-      state: async (id) => (id === '0' ? (('state' in o ? o.state : STATE) as never) : null),
+      state: async (id) => (id === '0' ? ('state' in o ? (o.state ?? null) : STATE) : null),
       runs: async () => runs,
       proposals: async () => o.proposals ?? [],
       /* The person's own wallet reads a chain that holds no proposal, as it reads no round open. */
@@ -295,7 +299,7 @@ const records = (
         paidMovementOf: pureCircuits.paidMovementOf,
         read: async () => ({ payKeyCommitment: null, held: [], openRounds: [], entries: 0 })
       },
-      policy: async () => ({ threshold: 1, limitsByRole: {} }) as never,
+      policy: async () => ({ limitsByRole: {} }),
       registry: registryWithTestPrivateForms()
     },
     CO,
@@ -305,7 +309,7 @@ const records = (
 };
 /** The records with the seats the company's first anchor names put as `firstSeats`, whatever its header's leaves. */
 const firstAnchorNaming = (
-  firstSeats: readonly string[],
+  firstSeats: readonly string[] | null,
   o: Parameters<typeof records>[0] = {}
 ): CompanyRecordsHere => {
   const r = records(o);
@@ -418,7 +422,7 @@ describe('A RUN READ HERE FOR APPROVAL', () => {
       /first anchor was not made by the one seat its account held then/
     );
     /* RED WHEN: seats are read off a first header whose leaves do not make the root its call checked. */
-    await expect(runRebuiltHere(firstAnchorNaming(null as never), CO, 'prp_1', KEY)).rejects.toThrow(
+    await expect(runRebuiltHere(firstAnchorNaming(null), CO, 'prp_1', KEY)).rejects.toThrow(
       /do not make the signer root its anchor call checked/
     );
     /* RED WHEN: a founding seat is said for a company nothing of which is anchored - from the wallet's deploy, or from whoever holds slot 0. */
@@ -602,7 +606,7 @@ describe('A RUN READ HERE FOR APPROVAL', () => {
 
   it('A STATE NO SEAT THIS DEVICE BELIEVES SIGNED, OR NOT THE FIRST STATE, IS NOT READ', async () => {
     const { filedBy: _was, ...unsigned } = STATE;
-    const cases: Array<[string, Parameters<typeof records>[0]]> = [
+    const cases: [string, Parameters<typeof records>[0]][] = [
       ['signed by a key with no seat', { state: signCompanyFiling(unsigned, newSigningKeypair().secret) }],
       ['a later version', { state: signCompanyFiling({ ...unsigned, version: 2 }, founder.secret) }],
       [
@@ -621,7 +625,7 @@ describe('A RUN READ HERE FOR APPROVAL', () => {
   it('A RUN PAYING ANYBODY THIS DEVICE DOES NOT BELIEVE OR WOULD NOT PAY IS REFUSED BY THE RAISE CHECKS AN APPROVER RUNS', async () => {
     const payable = RAISE_CHECKS.find((c) => c.name === 'payable')!;
     const { run, leg, made } = await runRebuiltHere(records(), CO, 'prp_1', KEY);
-    const cases: Array<[string, PeopleHere, RegExp]> = [
+    const cases: [string, PeopleHere, RegExp][] = [
       [
         'a record no believed seat filed',
         peopleOf({ notBelieved: ['p2'] }),
@@ -676,7 +680,7 @@ describe('A RUN READ HERE FOR APPROVAL', () => {
     /* RED WHEN: the run a proposal raised is looked for in a list short of one the records name, and said to be none. */
     await expect(runRebuiltHere(short, CO, 'prp_1', KEY)).rejects.toBeInstanceOf(RecordWithheld);
     /* The company's records name a proposal; the service then lists none. */
-    const proposal = {
+    const proposal: SealedProposal = {
       ...signProposalFiling(
         CO,
         {
@@ -685,14 +689,14 @@ describe('A RUN READ HERE FOR APPROVAL', () => {
           chainId: 'e1'.repeat(32) as Hex,
           keyEpoch: 0,
           createdAt: '2026-10-09T00:00:00.000Z',
-          sealed: { iv: '00', tag: '00', body: '00' } as never
+          sealed: NOT_OPENED
         },
         founder.secret
       ),
       accountId: CO,
-      status: 'pending',
+      status: 'open',
       approvalCount: 0
-    } as unknown as SealedProposal;
+    };
     const naming = records({ proposals: [proposal] });
     /* RED WHEN: the rounds still live are worked out from a list short of a proposal the records name - a live round unseen. */
     await expect(factsHere({ ...naming, proposals: async () => [] }, CO, run, KEY)).rejects.toBeInstanceOf(
@@ -722,7 +726,7 @@ describe('A RUN READ HERE FOR APPROVAL', () => {
     /* RED WHEN: a run whose leg names another run's identity gives the secrets it is rebuilt with. */
     const other = runOf();
     const swapped = runOf({
-      payout: { [LEG]: { opensAt: 1n, closesAt: 2n, runId: 'run_9:x', epoch: 0, vault: '99'.repeat(32) } } as never
+      payout: { [LEG]: { ...PAID_LEG, opensAt: 1n, closesAt: 2n, runId: 'run_9:x', retries: [] } }
     });
     await expect(runRebuiltHere(records({ runs: [swapped] }), CO, 'prp_1', KEY)).rejects.toThrow(
       /built for another run or another company/
@@ -736,35 +740,31 @@ describe('A RUN READ HERE FOR APPROVAL', () => {
 
 describe("WHICH PROPOSAL ON CHAIN EACH OF THE COMPANY'S PROPOSALS IS, AS THIS DEVICE BELIEVES IT", () => {
   /* A proposal filed and signed by `secret`, under the company's name `id`, whose identity on chain is `chain`. */
-  const filed = (id: string, chain: string, secret: Hex, account = CO): SealedProposal =>
-    ({
-      ...signProposalFiling(
-        account,
-        {
-          id,
-          digest: 'd1'.repeat(32) as Hex,
-          chainId: chain as Hex,
-          keyEpoch: 0,
-          createdAt: '2026-10-09T00:00:00.000Z',
-          sealed: { iv: '00', tag: '00', body: '00' } as never
-        },
-        secret
-      ),
-      accountId: account,
-      status: 'pending',
-      approvalCount: 0
-    }) as unknown as SealedProposal;
+  const filed = (id: string, chain: string, secret: Hex, account = CO): SealedProposal => ({
+    ...signProposalFiling(
+      account,
+      {
+        id,
+        digest: 'd1'.repeat(32) as Hex,
+        chainId: chain as Hex,
+        keyEpoch: 0,
+        createdAt: '2026-10-09T00:00:00.000Z',
+        sealed: NOT_OPENED
+      },
+      secret
+    ),
+    accountId: account,
+    status: 'open',
+    approvalCount: 0
+  });
   const stranger = newSigningKeypair();
 
   it('NAMES ONLY A PROPOSAL A SEAT FILED, SIGNED OVER EXACTLY IT, AND ENTERED BY THAT SEAT', async () => {
     const ours = filed('prp_believedAAAA', 'e1'.repeat(32), founder.secret);
     const tampered = { ...filed('prp_tamperedAAAA', 'e2'.repeat(32), founder.secret), chainId: 'e3'.repeat(32) as Hex };
     const noSeat = filed('prp_noseatAAAAAA', 'e4'.repeat(32), stranger.secret);
-    const unsigned = { ...filed('prp_unsignedAAAA', 'e5'.repeat(32), founder.secret), filedBy: undefined };
-    const ids = await believedProposalIdsOnChainHere(
-      records({ proposals: [ours, tampered, noSeat, unsigned as never] }),
-      CO
-    );
+    const { filedBy: _unsigned, ...unsigned } = filed('prp_unsignedAAAA', 'e5'.repeat(32), founder.secret);
+    const ids = await believedProposalIdsOnChainHere(records({ proposals: [ours, tampered, noSeat, unsigned] }), CO);
     /* RED WHEN: a proposal the service wrote itself, one changed after it was signed, or one no seat filed names a proposal on chain. */
     expect([...ids]).toEqual([['prp_believedAAAA', 'e1'.repeat(32)]]);
   });
@@ -796,7 +796,7 @@ describe("WHICH PROPOSAL ON CHAIN EACH OF THE COMPANY'S PROPOSALS IS, AS THIS DE
 
 describe("every way of reading a company's records says how it reads its one-off payments", () => {
   it('a records door with no one-off payments door does not typecheck', () => {
-    const without = {} as Omit<CompanyRecordsHere, 'oneOffs'>;
+    const { oneOffs: _oneOffs, ...without } = records();
     /* RED WHEN (typecheck): a door can be built that leaves one-off payments out, so a paid one-off is not counted against the vault. */
     // @ts-expect-error: `oneOffs` is required
     const doors: CompanyRecordsHere = without;

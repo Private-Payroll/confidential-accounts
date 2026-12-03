@@ -611,6 +611,9 @@ describe('the guard is WIRED IN, and is pointed at the artifacts the tests impor
     '.nvmrc',
     'tsconfig.json',
     'vitest.config.ts',
+    'db/migrations/**',
+    'scripts/embedded-server.ts',
+    'scripts/local-database-rules.ts',
     '.github/workflows/ci.yml',
     '.github/checks/keys-paths.mjs',
     '.github/actions/build/**',
@@ -905,7 +908,8 @@ describe('the guard is WIRED IN, and is pointed at the artifacts the tests impor
       'packages/web-shared/src/a-vault-is-read-as-it-was-born.test.ts',
       'contracts/test/a-payment-needs-a-vaults-receipt.test.ts',
       'contracts/test/a-run-is-raised-approved-and-paid-on-the-signers-devices.test.ts',
-      'apps/wallet/src/chain/the-wallet-builds-a-vault-with-its-own-keys.test.ts'
+      'apps/wallet/src/chain/the-wallet-builds-a-vault-with-its-own-keys.test.ts',
+      'src/server/account-creation.test.ts'
     ];
     const vaultGated = gatedOnKeys([VAULT_KEY_DIR]);
     expect(

@@ -1,22 +1,17 @@
-import { describe, it, expect } from 'vitest';
 import { schnorr } from '@noble/curves/secp256k1.js';
+import { describe, expect, it } from 'vitest';
+
 import { policyBarKey } from '../../../src/midnight/spending-policy.js';
 import {
-  superAdminsHere,
-  superAdminsShown,
   type SuperAdminChangeInProgress,
-  type SuperAdminsHere
+  type SuperAdminsHere,
+  superAdminsHere,
+  superAdminsShown
 } from './committee-here.js';
-import { committeeReadsOf } from './committee-reads.js';
+import { type AccountVaultsView, committeeReadsOf } from './committee-reads.js';
 
-/*
- * Who the company's super admins are, read on this device from the account's
- * maintenance authority at the indexer the person's own wallet names, and
- * which of the company's contracts do not yet hold them. The chain here is a
- * map of contract states; the runtime's reader and the account's compiled
- * reader are handed in as they are on the device, so what is read, and from
- * where, is exactly what the device reads.
- */
+/* Who the company's super admins are, read on this device off the account's maintenance authority at the wallet's
+ * indexer, over a map of contract states, with the runtime's and the account's readers handed in as the device has them. */
 /** Wallet key `n`: the x-only public key of a secret made of one repeated byte, a key the chain builds a committee with. */
 const walletKey = (n: number) => ({
   tag: 'schnorr',
@@ -33,12 +28,12 @@ const NOWHERE = 'b4'.repeat(32);
 const STRANGER = 'b5'.repeat(32);
 const bytes = (hex: string) => Uint8Array.from(hex.match(/../gu)!.map((b) => parseInt(b, 16)));
 
-type Keys = ReadonlyArray<{ tag: string; value: string }>;
+type Keys = readonly { tag: string; value: string }[];
 interface Contract {
   committee: Keys;
   threshold: number;
   counter: bigint;
-  view?: Record<string, unknown>;
+  view?: AccountVaultsView & Record<string, unknown>;
 }
 
 /* The chain as the wallet's indexer would serve it: each contract's state, deserialized by the runtime's reader. */
@@ -61,7 +56,7 @@ const chainOf = (contracts: Record<string, Contract>) => {
       runtimeState: {
         deserialize: (b: Uint8Array) => stateOf(Array.from(b, (x) => x.toString(16).padStart(2, '0')).join(''))
       },
-      accountLedger: (data: unknown) => data
+      accountLedger: (data: AccountVaultsView) => data
     },
     chain: {
       contractState: async (address: string) => {
@@ -71,28 +66,25 @@ const chainOf = (contracts: Record<string, Contract>) => {
       /* Every contract whose own state names the account: the claim a vault makes for itself, offered and never to be asked. */
       contractsClaiming: async (account: string) => {
         reads.push(`claims of ${account}`);
-        return Object.keys(contracts).filter(
-          (a) => (contracts[a]!.view as { account?: string } | undefined)?.account === account
-        );
+        return Object.keys(contracts).filter((a) => contracts[a]!.view?.account === account);
       }
     }
   };
 };
 
-const accountView = (over: Record<string, unknown> = {}) => ({
+const accountView = (over: Record<string, unknown> = {}): AccountVaultsView & Record<string, unknown> => ({
   vaults: [bytes(ADOPTED)],
   retiredAt: [[bytes(RETIRED), 1n]],
   ...over
 });
-const company = (over: Partial<Record<string, Contract>> = {}): Record<string, Contract> =>
-  ({
-    [ACCOUNT]: { committee: [K1, K2], threshold: 2, counter: 3n, view: accountView() },
-    [ADOPTED]: { committee: [K1, K2], threshold: 2, counter: 1n },
-    [RETIRED]: { committee: [K1, K2], threshold: 2, counter: 2n },
-    [CREATED]: { committee: [K1], threshold: 1, counter: 0n },
-    [STRANGER]: { committee: [K3], threshold: 1, counter: 0n, view: { account: ACCOUNT } },
-    ...over
-  }) as Record<string, Contract>;
+const company = (over: Record<string, Contract> = {}): Record<string, Contract> => ({
+  [ACCOUNT]: { committee: [K1, K2], threshold: 2, counter: 3n, view: accountView() },
+  [ADOPTED]: { committee: [K1, K2], threshold: 2, counter: 1n },
+  [RETIRED]: { committee: [K1, K2], threshold: 2, counter: 2n },
+  [CREATED]: { committee: [K1], threshold: 1, counter: 0n },
+  [STRANGER]: { committee: [K3], threshold: 1, counter: 0n, view: { account: ACCOUNT } },
+  ...over
+});
 const ask = (inProgress: SuperAdminChangeInProgress | null = null) => ({
   account: ACCOUNT,
   createdByTheCompany: [CREATED, ADOPTED, NOWHERE],

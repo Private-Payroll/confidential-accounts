@@ -1,37 +1,30 @@
 // @vitest-environment jsdom
-/*
- * Every action panel a company is read from reads what it is pinned to read, and the same at every size of the company: each
- * panel the page can draw on its own is drawn twice on a device that has checked the company before, the second drawing
- * counted and held to its pinned reads and to the words only that panel draws, then again after the company grows its people,
- * vendors, vaults and open proposals each by a number of its own. A panel the page hands the company's read is opened inside the screen that
- * draws it, as a person opens it, and a press on it is run (an action through the wallet's own
- * steps over the company, a change of the committee through a wallet that signs it); its opening and its press are each counted and
- * held the same way. A panel this harness does not draw on its own is named with why and with the screen that draws it, so none on the
- * inventory is passed over unsaid. Every answer to a count carries what the service holds and what was asked, and the kinds of record
- * a read of an opening asks grown are the first size's number, or one more for each one more of what the kind grows with; a press asks the first size's kinds. The branches of a page that the stand-ins' usual answers do not reach are counted the same way.
- */
+/* Every action panel reads what it is pinned to read, and the same at every size of the company, whether drawn on its own or
+ * opened inside its screen and pressed; a panel this harness does not draw is named with why and the screen that does. */
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { aCompanyOf, openPanel, SERVED_CHOICES, type ScreenCount } from './company-harness.test-support.js';
+
 import { createElement } from 'react';
-import { beforeAll, describe, expect, it } from 'vitest';
 import { COMPANY_VIEW_INVENTORY } from 'vaults-web-shared/company-view-inventory.js';
-import { differences, readsOf, type Reads } from './screen-counts.test-support.js';
-import { PANEL_PINS, SCREEN_PANEL_PINS, SCREEN_PINS } from './screen-count-pins.test-support.js';
-import { tableHeld, tableSource, type PinnedOpening } from './screen-pins-writer.test-support.js';
-import type { Called } from './screen-carried.test-support.js';
+import { beforeAll, describe, expect, it } from 'vitest';
+
+import { aCompanyOf, openPanel, type ScreenCount, SERVED_CHOICES } from './company-harness.test-support.js';
 import {
+  type Branch,
   branchesOn,
+  type DrawnBy,
   DRAWS,
   founderOf,
   heldToTheRule,
   inItsScreenOn,
   NOT_READ,
   panelCountsOn,
-  panelsOn,
-  type Branch,
-  type DrawnBy
+  panelsOn
 } from './panels-counted.test-support.js';
+import type { Called } from './screen-carried.test-support.js';
+import { PANEL_PINS, SCREEN_PANEL_PINS, SCREEN_PINS } from './screen-count-pins.test-support.js';
+import { differences, type Reads, readsOf } from './screen-counts.test-support.js';
+import { type PinnedOpening, tableHeld, tableSource } from './screen-pins-writer.test-support.js';
 
 const company = aCompanyOf({ people: 3, vendors: 2, vaults: 2, proposals: 1 });
 const OPENINGS = { timeout: 160_000 };
@@ -48,10 +41,8 @@ const IN_ITS_SCREEN = inItsScreenOn(company);
 const BRANCHES = branchesOn(company);
 const { counted, countsInItsScreen, branchCount, askedAtTwice, pressAskedAtTwice } = panelCountsOn(company);
 
-/*
- * What is known of the pressed reads of a panel opened inside its screen: `about` says what its pin is, and `high` names the reads that are
- * known to be high. A pin is a measurement, so these are budgets to bring down, not normal figures.
- */
+/* The known pressed reads of a panel opened inside its screen: `about` says what its pin is, `high` names reads known high.
+ * A pin is a measurement: these are budgets to bring down, not normal figures. */
 const PRESS_NOTES: Readonly<Record<string, { readonly about: string; readonly high: readonly string[] }>> =
   Object.freeze({
     'change-threshold': {

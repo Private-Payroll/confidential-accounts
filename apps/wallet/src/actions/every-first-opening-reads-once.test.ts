@@ -1,16 +1,10 @@
 /*
- * A device's first opening of a company is counted on its own, apart from the openings after it. A seat whose wallet has
- * not checked the company before runs the upkeep every action starts with: it reads what the device has not kept (every
- * header of the anchor, the seats' openings and the proposals' identities from its own builder), and the next run on that
- * device reads what the pinned reads for a device that has checked the company before say. Each seat has a builder of its
- * own, so what one device has kept is never what another's first opening finds. The first opening is pinned at the company's
- * first size and at twice it, with the records the answers to each carried, and they read the same; what each read that
- * names its records asks at twice the records is held by kind to what the company grew by. Its tables are written by the
- * pins writer from this file's run (WRITE_PINS=1), never by hand.
+ * A device's first opening of a company is counted apart from the openings after it, at the company's first size and at
+ * twice it; its pin tables are written by the pins writer (WRITE_PINS=1), never by hand.
  */
 import { describe, expect, it } from 'vitest';
+
 import { BO, CY } from '../../../../src/server/a-company-whose-signers-change-on-the-chain.test-support.js';
-import { aCompanyOf, runUpkeep, type IntentCount } from './company-harness.test-support.js';
 import {
   FIRST_OPENING_CARRIED_PINS,
   FIRST_OPENING_CARRIED_PINS_AT_TWICE,
@@ -24,13 +18,14 @@ import {
   carriedOf,
   differences,
   listedThenNot,
+  type PinTable,
+  type Reads,
   readsOf,
   tableHeld,
-  tableSource,
-  type PinTable,
-  type Reads
+  tableSource
 } from './action-counts.test-support.js';
-import { askedOtherThan, heldBy, type CompanyHeld } from './asked-by-kind.test-support.js';
+import { askedOtherThan, type CompanyHeld, heldBy } from './asked-by-kind.test-support.js';
+import { aCompanyOf, type IntentCount, runUpkeep } from './company-harness.test-support.js';
 
 const company = aCompanyOf({ people: 3, vendors: 2, vaults: 2, proposals: 1 });
 
@@ -40,12 +35,8 @@ const PINNED = {
   firstAt2N: FIRST_OPENING_PINS_AT_TWICE['give-vault-keys']!
 };
 /*
- * The records the service's answers to each step of each opening carried. A first opening's grow with the company, 47 to
- * 64 and 55 to 84, by the records the larger company holds and nothing else: the anchor's list of headers carries an
- * entry for each record the larger company anchored (27 to 43), the list of proposals carries its one more proposal in
- * each step, and the reads of each vault's records, their newest versions and their proofs ask those of the two vaults
- * added (8 to 16, 6 to 10, 30 to 46). Every list is held to every record of its kind and every read to what it asked
- * (`carriedNotAsHeldIn`), and what each read asks is held by kind to what the company grew by (`askedOtherThan`).
+ * The records each answer of a first opening carried grow with the company only by the records the larger company holds,
+ * and every read is held to what it asked (`carriedNotAsHeldIn`, `askedOtherThan`).
  */
 const CARRIED = {
   firstAtN: FIRST_OPENING_CARRIED_PINS['give-vault-keys']!,
@@ -56,9 +47,7 @@ const CARRIED = {
 /* Each opening counted here, as it ran, with what the company held when it ended. */
 const measured: { first?: IntentCount; next?: IntentCount; firstAt2N?: IntentCount; heldAtN?: CompanyHeld } = {};
 /*
- * The tables of the pins this file measures, each of the upkeep a seat's wallet runs at its first opening (counted as
- * giving vault keys, as every upkeep is): the first opening and the next at the company's first size, and the first at
- * twice it, by reads and by records carried.
+ * The tables of the pins this file measures: the first opening and the next at the first size, and the first at twice it.
  */
 const tablesOf = (m: typeof measured): PinTable[] => {
   const of = (c: IntentCount | undefined): Reads[] => (c === undefined ? [] : readsOf(c));

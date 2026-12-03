@@ -1,41 +1,22 @@
 /**
- * **AN APPROVED PAYROLL RUN PAID FROM THE COMPANY'S VAULT, IN THE WALLET, IN ONE WINDOW.**
- *
- * The run's proposal is opened and checked by the payroll kind (`payrollKind`, raise-run.ts): it must pay exactly the
- * list, month, people, total and vault the window showed, from the vault the proposal itself names. Where it stands is
- * read from the chain through this wallet's own indexer, and nothing is sent unless it is open and at its bar (the
- * vault's approvals and the removals since it was raised, as the account counts them) and now is inside its window.
- * Then the leg, or the retry, is paid by the one payment path (`payAnApprovedLeg`, leg-paid-here.ts): charged to the
- * vault's period when the vault has a spending policy, then one payout or merge per planned step in private money, or
- * one public payout per person in public money. Everything it reads is this wallet's: the company's sealed records
- * through the one records door (`companyRecordsFor`), the account's record of payments and where the proposal stands
- * from the chain; the service only relays what is sent.
- *
- * Nobody is paid twice: the account refuses a second payment of anyone it records paid, the leg pays only who the
- * chain does not yet show paid, and a step still on its way is waited for. A stop part way says how many were paid,
- * and paying the run again pays only the people still owed. This action approves nothing: a run is approved through
- * `approve-proposal`, and paid here once it has its approvals.
+ * Pays an approved payroll run's leg or retry from the company's vault in one wallet window, through the one payment path
+ * (`payAnApprovedLeg`); paying again pays only the people the chain does not yet show paid.
  */
 import type { ActIntent } from 'midnight-identity/profile/request';
-import { assets as theAssets } from '../../../../src/core/assets.js';
-import type { Hex } from '../../../../src/core/crypto.js';
-import { legChoiceOf, legOf } from '../../../../src/core/run-legs.js';
+
 import { nothingWasSentBy, withCompanyKeys } from '../../../../packages/web-shared/src/governed-call-on-device.js';
-import { notEnoughApprovalsYet } from '../../../../packages/web-shared/src/proposal-approved-on-device.js';
 import {
-  LegNotPayable,
-  LegStopped,
-  payAnApprovedLeg,
   type LegDoors,
-  type LegPaid
+  LegNotPayable,
+  type LegPaid,
+  LegStopped,
+  payAnApprovedLeg
 } from '../../../../packages/web-shared/src/leg-paid-here.js';
 import { legToPayHere, type PaymentsHereDeps } from '../../../../packages/web-shared/src/payments-made-here.js';
+import { payrollRoundsHere } from '../../../../packages/web-shared/src/payroll-rounds-here.js';
+import { notEnoughApprovalsYet } from '../../../../packages/web-shared/src/proposal-approved-on-device.js';
 import { ChargeNotYetSeen, RunNotChargedHere } from '../../../../packages/web-shared/src/run-charged-here.js';
-import {
-  keptRunHere,
-  payrollRoundsHere,
-  proposalsListedHere
-} from '../../../../packages/web-shared/src/run-rebuilt-here.js';
+import { keptRunHere, proposalsListedHere } from '../../../../packages/web-shared/src/run-rebuilt-here.js';
 import {
   PaymentLandedUnrecorded,
   PaymentNotAsBuilt,
@@ -43,22 +24,27 @@ import {
   PaymentStillInFlight
 } from '../../../../packages/web-shared/src/vault-payment-in-flight.js';
 import { PublicPaymentNotYetSeen } from '../../../../packages/web-shared/src/vault-public-payout.js';
+import { assets as theAssets } from '../../../../src/core/assets.js';
+import type { Hex } from '../../../../src/core/crypto.js';
+import { legChoiceOf, legOf } from '../../../../src/core/run-legs.js';
+import { messageOf } from '../../../../src/core/what-was-thrown.js';
 import { walletHoldsTheMergeKey } from '../chain/key-material.js';
-import { companyReachFor, keptReach, type CompanyReach } from './company-reach.js';
+import { type CompanyReach, companyReachFor, keptReach } from './company-reach.js';
 import { companyRecordsFor, paidAmongFor, pureCircuits } from './company-records-in-the-wallet.js';
-import { type Handed } from './hand-over-in-the-wallet.js';
 import {
-  StepRefused,
   type ActionDefinition,
   type ActionStep,
   type ShownLine,
   type StepContext,
+  StepRefused,
   type Words
 } from './definition.js';
+import { type Handed } from './hand-over-in-the-wallet.js';
 import { payDoorsFor } from './one-off-payment.js';
 import { atTheBar, onTheChain, type ReadCompany } from './proposal-kinds.js';
-import { payrollKind, runShownLines, runShownOf, type RaiseRunReach } from './raise-run.js';
+import { payrollKind, type RaiseRunReach } from './raise-run.js';
 import { ActionStopped } from './run.js';
+import { runShownLines, runShownOf } from './run-shown.js';
 import { UPKEEP_CHECK, upkeepShown, upkeepSteps } from './upkeep.js';
 
 /** What paying a run is done with: what raising one is, and whether this wallet can prove a merge of the vault's notes. */
@@ -71,7 +57,7 @@ const why = (key: string, values?: Readonly<Record<string, string | number>>): W
   key: `act.pay-run.why.${key}`,
   ...(values === undefined ? {} : { values })
 });
-const said = (e: unknown): string => String((e as Error)?.message ?? e).replace(/\.\s*$/u, '');
+const said = (e: unknown): string => messageOf(e).replace(/\.\s*$/u, '');
 
 /** Where paying the run got to, as the page is told it. */
 export const PAY_RUN_STATE = {
@@ -153,6 +139,24 @@ function checkStep(reach: PayRunReach, read: ReadCompany, intent: ActIntent, her
   };
 }
 
+/** Tells the page how far a leg stopped part way got, and the refusal saying so. */
+function stoppedPartWay(ctx: StepContext, e: LegStopped): StepRefused {
+  const landing = mayStillLand(e.cause);
+  const counted = countedOf(e.done, e.done.payees, landing ? 1 : 0);
+  ctx.tell({
+    state: PAY_RUN_STATE.partlyPaid,
+    ...counted,
+    charge: e.done.steps.some((s) => s.kind === 'charge') ? PAY_RUN_CHARGE.charged : PAY_RUN_CHARGE.none
+  });
+  return new StepRefused(
+    why(landing ? 'stopped-unseen' : 'stopped', {
+      paid: counted.paid,
+      payees: e.done.payees,
+      says: said(e.cause)
+    })
+  );
+}
+
 /** Pays the leg, or the retry, the proposal raised, through the one payment path. */
 function payStep(reach: PayRunReach, read: ReadCompany, here: Paying): ActionStep {
   return {
@@ -224,22 +228,7 @@ function payStep(reach: PayRunReach, read: ReadCompany, here: Paying): ActionSte
         });
       } catch (e) {
         if (e instanceof StepRefused || e instanceof ActionStopped) throw e;
-        if (e instanceof LegStopped) {
-          const landing = mayStillLand(e.cause);
-          const counted = countedOf(e.done, e.done.payees, landing ? 1 : 0);
-          ctx.tell({
-            state: PAY_RUN_STATE.partlyPaid,
-            ...counted,
-            charge: e.done.steps.some((s) => s.kind === 'charge') ? PAY_RUN_CHARGE.charged : PAY_RUN_CHARGE.none
-          });
-          throw new StepRefused(
-            why(landing ? 'stopped-unseen' : 'stopped', {
-              paid: counted.paid,
-              payees: e.done.payees,
-              says: said(e.cause)
-            })
-          );
-        }
+        if (e instanceof LegStopped) throw stoppedPartWay(ctx, e);
         if (!handed.over && notEnoughApprovalsYet(e)) {
           ctx.tell({ state: PAY_RUN_STATE.awaitingApprovals });
           return;

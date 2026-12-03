@@ -1,12 +1,10 @@
-/**
- * **A VAULT'S FIRST SECRET IS SET FROM THE DEVICE THAT HOLDS IT, WITH THE PATH
- * THAT SHOWS WHERE ITS COPIES END.** The vault takes the secret itself, not only
- * its commitment, and the edge of the tree of copies; a first secret carries no
- * earlier one. The ledger, the transaction builder and the prover are replaced
- * by stand-ins that answer only what the builder may ask, so the arguments the
- * call is built with are read exactly as the circuit would get them.
- */
-import { describe, it, expect } from 'vitest';
+/** A vault's secret is set from the device that holds it: the secret itself, the edge of its tree of copies, and the
+ * earlier secret or none, read as the circuit gets them from a call builder that records what it was handed. */
+import { LedgerTransaction } from '@midnight-ntwrk/midnight-js-types';
+import * as L from '@midnightntwrk/ledger-v9';
+import { describe, expect, it } from 'vitest';
+
+import { workerDepsWith } from '../../../src/testing/a-worker-built-with-only-what-a-test-hands-it.js';
 import type { VaultBuilderDeps } from './vault-builder.js';
 import { buildSetNonceSecret, type SecretRunOnTheWire } from './vault-secret-built.js';
 
@@ -39,26 +37,23 @@ const RUN: SecretRunOnTheWire = {
 };
 
 const standIns = () => {
-  const asked: Array<{ circuitId: string; args: readonly unknown[]; read: unknown; account: unknown }> = [];
+  const asked: { circuitId: string; args: readonly unknown[]; read: unknown; account: unknown }[] = [];
+  const unprovenTx = LedgerTransaction.seal('v9', 'Unproven', L.Transaction.fromParts('undeployed'));
   const deps: VaultBuilderDeps = {
-    ledger: {
-      ZswapSecretKeys: { fromSeed: () => ({ coinPublicKey: 'cpk', encryptionPublicKey: 'epk' }) }
-    },
-    runtimeState: { deserialize: () => ({ state: true }) },
-    contracts: {
-      buildDeploy: async () => {
-        throw new Error('no deploy here');
+    ...workerDepsWith({
+      contracts: {
+        buildDeploy: async () => {
+          throw new Error('no deploy here');
+        },
+        buildCall: async (_zk, call) => {
+          asked.push({ circuitId: call.circuitId, args: call.args ?? [], read: call.read, account: call.account });
+          return { private: { unprovenTx, transaction: null, nextZswapLocalState: null } };
+        }
       },
-      buildCall: async (_zk, call) => {
-        asked.push({ circuitId: call.circuitId, args: call.args ?? [], read: call.read, account: call.account });
-        return { private: { unprovenTx: 'unproven' as never, transaction: null, nextZswapLocalState: null } };
-      }
-    },
-    compiled: {},
-    zkConfig: {},
-    prove: async () => ({ serialize: () => new Uint8Array([1]) }),
-    network: 'undeployed',
-    random: (n) => new Uint8Array(n).fill(4)
+      prove: async () => ({ serialize: () => new Uint8Array([1]) }),
+      random: (n) => new Uint8Array(n).fill(4)
+    }),
+    network: 'undeployed'
   };
   return { deps, asked };
 };
@@ -69,7 +64,10 @@ const CHAIN = {
   parameters: new Uint8Array([3]),
   accountState: new Uint8Array([4])
 };
-const hex = (b: unknown) => Buffer.from(b as Uint8Array).toString('hex');
+const hex = (b: unknown): string => {
+  if (!(b instanceof Uint8Array)) throw new Error('an argument the call was built with is not bytes');
+  return Buffer.from(b).toString('hex');
+};
 
 describe("setting a vault's secret from the device, its first or a replacement", () => {
   it('BUILDS THE CALL WITH THE EDGE, THE SECRET ITSELF AND NO EARLIER SECRET, in the places the circuit reads them', async () => {

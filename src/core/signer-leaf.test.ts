@@ -1,62 +1,15 @@
 /**
- * **THE TEST IS THE DELIVERABLE HERE, NOT THE FIX.**
- *
- * The property: a stored `Signer.leafCommitment` that disagrees with the leaf
- * the owning device computes is REFUSED, in its own sentence, distinguishable
- * from the two neighbouring states it is not.
- *
- * **THE EXPECTED VALUES DELIBERATELY DO NOT COME THROUGH THE CODE UNDER TEST.**
- * A test whose two sides both come from the same function passes for every
- * value of that function, and it cost two money rules their only guard. So:
- *
- *   · the public key is derived with `ed25519.getPublicKey` DIRECTLY, never
- *     through `signingPublicKeyOf`, which is the function `ownLeafReading`
- *     calls;
- *   · the expected leaf is built by a SECOND, INDEPENDENT implementation of the
- *     construction `SimulatedCommitments.signerLeaf` documents — noble
- *     primitives and string literals, no import from `ledger.ts`;
- *   · the disagreement cases use HAND-BUILT stored values that no function in
- *     this repository produced.
- *
- * **AND THE INDEPENDENT IMPLEMENTATION IS ALSO A GUARD, DELIBERATELY.** If a
- * later change moves `SimulatedCommitments.signerLeaf`, `agrees on a seat this
- * device really owns` goes red — which is precisely the alarm this file exists
- * to raise. The CONTRACT's `signerLeaf` was moved once with nothing anywhere
- * going red, and that silence is the reason.
- *
- * ---
- *
- * **WHAT CHANGED HERE, AND THE SOURCE PIN THAT IS GONE.**
- *
- *
- *   · The public half is no longer an ed25519 key. The contract reads
- *     `persistentHash([tag, sk])` and both product writers passed
- *     `ed25519.getPublicKey(sk)`, which is different, uncorrelated 32 bytes.
- *     The derivation now goes through `CommitmentScheme.signerPublicKey`, and
- *     `publicKeyOf` below survives as a NEGATIVE control: there is a test that
- *     the derived leaf is not the one the old writers made.
- *   · The device's material carries a `scope`, and a seat stored under a
- *     non-default one is reproduced rather than reported as a mismatch.
- *
- *   · **THE SOURCE PIN OVER THE EARLIER APPLICATION IS DELETED, NOT DOUBLED.**
- *     It asserted that `openAccount` called the check exactly once, and then
- *     the fourth defeat its own comment predicted turned up: `loadDemo`
- *     built a session without entering `openAccount` at all, so a second door
- *     into the product skipped the refusal with the pin green. What replaces it
- *     is `seatOnThisDevice`, whose result `Session` requires and whose brand is
- *     not exported — so the check is not something a screen is pinned into
- *     calling, it is the only way to obtain a value the screen cannot render
- *     without. Two guards where one is weaker teaches a reader to trust the
- *     weaker one, so there is one.
+ * A stored signer leaf that disagrees with the leaf the owning device computes is refused, in its own sentence.
+ * The expected values never come through the code under test: the curve directly, an independent leaf construction, hand-built stored values.
  */
-import { describe, expect, it } from 'vitest';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { hmac } from '@noble/hashes/hmac.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
+import { describe, expect, it } from 'vitest';
 
-import { redactSecrets } from './redact-secrets.js';
 import { SimulatedCommitments } from './ledger.js';
+import { redactSecrets } from './redact-secrets.js';
 import { ownLeafReading, requireOwnLeaf, seatOnThisDevice } from './signer-leaf.js';
 
 /* Fixed device material. Deterministic on purpose: a random keypair would make
@@ -66,52 +19,25 @@ const BLINDING = '22'.repeat(32);
 const STRANGER_SECRET = '33'.repeat(32);
 const OTHER_BLINDING = '44'.repeat(32);
 
-/* A stored value no derivation produced, and NOT a repeating one: `de`.repeat(32)
- * has the same sixteen characters in every window, so an assertion that the
- * refusal printed "its first sixteen" could not tell which sixteen it printed. */
+/* A stored value no derivation produced, and not a repeating one, so the sixteen characters a refusal prints identify it. */
 const HAND_BUILT = '0123456789abcdef' + 'fedcba9876543210' + '00112233445566778899aabbccddeeff';
 
-/**
- * **ed25519, STRAIGHT FROM THE CURVE — AND IT IS HERE AS A NEGATIVE CONTROL
- * NOW.**
- *
- * This used to be what the derivation was checked against, because it was what
- * the writers passed. It is what the writers must never pass again: the leaf
- * built over it is not the leaf `requireSigner()` looks for.
- */
-const publicKeyOf = (secretHex: string): string =>
-  bytesToHex(ed25519.getPublicKey(hexToBytes(secretHex)));
+/** ed25519 straight from the curve, a negative control: the leaf over it is not the one `requireSigner()` looks for. */
+const publicKeyOf = (secretHex: string): string => bytesToHex(ed25519.getPublicKey(hexToBytes(secretHex)));
 
 /** The default scope, written out rather than read off the scheme. */
 const ALL_VAULTS = bytesToHex(sha256(new TextEncoder().encode('midnight-accounts:scope:all')));
 
-/**
- * A SECOND IMPLEMENTATION of what `SimulatedCommitments.signerPublicKey`
- * documents, from the description and not from the code:
- *
- *   signerPublicKey(sk) = hmac(sha256, sk, "simulated-signer-pk")
- *
- * Deliberately unlike the contract's `persistentHash([tag, sk])` — the
- * simulated scheme must never agree with the chain's.
- */
+/** A second implementation of `SimulatedCommitments.signerPublicKey` from its description: hmac(sha256, sk, "simulated-signer-pk"). */
 const independentPk = (secretHex: string): string =>
   bytesToHex(hmac(sha256, hexToBytes(secretHex), new TextEncoder().encode('simulated-signer-pk')));
 
 /**
- * A SECOND IMPLEMENTATION of what `SimulatedCommitments` documents, written
- * from the description rather than imported from it:
- *
- *   signerLeaf(pk, blinding, scope) = hmac(sha256, blinding, "signer-leaf:<pk>:<scope>")
- *   scope (defaulted)               = sha256("midnight-accounts:scope:all")
- *
- * If this and the scheme ever stop agreeing, one of them moved.
+ * A second implementation of `SimulatedCommitments.signerLeaf` from its description: hmac(sha256, blinding, "signer-leaf:<pk>:<scope>"),
+ * the default scope sha256("midnight-accounts:scope:all"). If this and the scheme stop agreeing, one of them moved.
  */
 const independentLeaf = (publicKey: string, blinding: string, scope = ALL_VAULTS): string =>
-  bytesToHex(hmac(
-    sha256,
-    hexToBytes(blinding),
-    new TextEncoder().encode('signer-leaf:' + publicKey + ':' + scope),
-  ));
+  bytesToHex(hmac(sha256, hexToBytes(blinding), new TextEncoder().encode('signer-leaf:' + publicKey + ':' + scope)));
 
 /** The whole derivation, independently, from a secret. */
 const independentFrom = (secretHex: string, blinding: string, scope = ALL_VAULTS): string =>
@@ -121,9 +47,7 @@ const device = { signingSecret: SIGNING_SECRET, blinding: BLINDING };
 const seatWith = (leaf: string | null) => ({ id: 'sgn_abcdefghij', leafCommitment: leaf });
 
 describe('the stored signer leaf, against the device that has to reproduce it', () => {
-  /* ------------------------------------------------------------------ *
-   * THE ONE THAT MUST FAIL WHEN THE TWO DISAGREE
-   * ------------------------------------------------------------------ */
+  // The one that must fail when the two disagree.
 
   it('REFUSES a stored leaf this device does not compute', () => {
     /* Hand-built. Sixty-four hex characters that no derivation in this
@@ -135,9 +59,7 @@ describe('the stored signer leaf, against the device that has to reproduce it', 
 
     expect(reading.verdict).toBe('disagrees');
     expect(reading.stored).toBe(stored);
-    /* The derived side is asserted against the independent construction rather
-     * than merely "not the stored one", which excludes one value out of all of
-     * them. */
+    /* Asserted against the independent construction, not merely "not the stored one", which excludes one value of all of them. */
     expect(reading.derived).toBe(independentFrom(SIGNING_SECRET, BLINDING));
     expect(() => requireOwnLeaf(reading)).toThrow(/COMPUTES A DIFFERENT LEAF/);
   });
@@ -150,17 +72,11 @@ describe('the stored signer leaf, against the device that has to reproduce it', 
     expect(nearly).not.toBe(real);
     expect(nearly.slice(0, 62)).toBe(real.slice(0, 62));
 
-    expect(ownLeafReading(seatWith(nearly), device, SimulatedCommitments).verdict)
-      .toBe('disagrees');
+    expect(ownLeafReading(seatWith(nearly), device, SimulatedCommitments).verdict).toBe('disagrees');
   });
 
   it('REFUSES when the blinding on this device is not the one the leaf was built from', () => {
-    /* **THE REALISTIC CASE, AND EVERY OTHER TEST HERE VARIES THE STORED SIDE.**
-     * Mutating the derivation to ignore `device.blinding` entirely once left
-     * thirteen tests green, because one device was used throughout. A blinding
-     * restored from the wrong backup, or lost and replaced, is what this check
-     * is actually about: the record is right, the device is not, and the seat
-     * is dead either way. */
+    /* The realistic case: the record is right and the device's blinding is not (a wrong backup), and the seat is dead either way. */
     const stored = independentFrom(SIGNING_SECRET, BLINDING);
     const restoredWrong = { signingSecret: SIGNING_SECRET, blinding: OTHER_BLINDING };
 
@@ -185,19 +101,13 @@ describe('the stored signer leaf, against the device that has to reproduce it', 
   });
 
   it('refuses a roster substituted whole, because the key is DERIVED and not read', () => {
-    /* A check that compares two stored claims agrees with a record that was
-     * replaced in its entirety. The stored leaf here is a real leaf — a
-     * STRANGER'S — computed over this device's own blinding, so only a check
-     * that derives the public key from THIS device's secret can tell. */
+    /* The stored leaf is a stranger's real leaf over this device's blinding: only a check deriving the public key from this device's secret tells. */
     const strangers = independentFrom(STRANGER_SECRET, BLINDING);
 
-    expect(ownLeafReading(seatWith(strangers), device, SimulatedCommitments).verdict)
-      .toBe('disagrees');
+    expect(ownLeafReading(seatWith(strangers), device, SimulatedCommitments).verdict).toBe('disagrees');
   });
 
-  /* ------------------------------------------------------------------ *
-   * AND THE THREE STATES THAT ARE NOT THAT ONE
-   * ------------------------------------------------------------------ */
+  // And the three states that are not that one.
 
   it('agrees on a seat this device really owns', () => {
     const stored = independentFrom(SIGNING_SECRET, BLINDING);
@@ -210,10 +120,7 @@ describe('the stored signer leaf, against the device that has to reproduce it', 
   });
 
   it('agrees on a stored leaf recorded in UPPER case', () => {
-    /* Dropping `.toLowerCase()` once survived every mutation elsewhere because
-     * every fixture was already lower case, and what it costs on a real record
-     * is a present, correct leaf reported as a mismatch — a lockout invented by
-     * the check that exists to prevent one. */
+    /* A stored leaf in capitals is the same leaf; reporting it as a mismatch would be a lockout invented by this check. */
     const stored = independentFrom(SIGNING_SECRET, BLINDING).toUpperCase();
     expect(stored).not.toBe(independentFrom(SIGNING_SECRET, BLINDING));
 
@@ -228,17 +135,12 @@ describe('the stored signer leaf, against the device that has to reproduce it', 
 
     expect(reading.verdict).toBe('no-stored-leaf');
     expect(reading.stored).toBeNull();
-    /* Reading their own company is not what a null leaf costs them. `refFor`
-     * refuses at the moment they try to ACT, and that refusal already exists. */
+    /* A null leaf still reads its own company: the chain's signer check refuses when they try to act. */
     expect(() => requireOwnLeaf(reading)).not.toThrow();
   });
 
   it('says no-seat when the roster holds no signer with this id, and does not refuse', () => {
-    /* `App.tsx` finds the seat by id and can miss — a removed signer, a stale
-     * keyring entry. Calling that "no stored leaf" would tell somebody their
-     * seat predates recorded leaves when the truth is they have no seat, and
-     * the two have different remedies. `refFor` says "not a signer on this
-     * account". */
+    /* A seat not found by id is no-seat, not no-stored-leaf: the remedies differ, and the chain's signer check says "not a signer on this account". */
     const reading = ownLeafReading(undefined, device, SimulatedCommitments);
 
     expect(reading.verdict).toBe('no-seat');
@@ -258,22 +160,16 @@ describe('the stored signer leaf, against the device that has to reproduce it', 
   });
 
   it('REFUSES key material that is here and is not usable, which is not the same state', () => {
-    /* An entry exists for this seat and it cannot produce a leaf. That is a
-     * device holding a seat it can never prove — `disagrees` arriving by the
-     * other door — and passing it would show an active signer whose every
-     * approval fails inside a proof: the defect, not the safe state. */
+    /* A device entry that cannot produce a leaf holds a seat it can never prove: `disagrees` by the other door, refused. */
     for (const held of [
       { signingSecret: '', blinding: BLINDING },
       { signingSecret: SIGNING_SECRET, blinding: 'not-hex' },
       { signingSecret: SIGNING_SECRET.slice(0, 62), blinding: BLINDING },
-      /* ANCHORED, and unanchored survives without these two: a keyring entry
-       * that CONTAINS 64 hex characters is not one that IS 64 hex characters,
-       * and the difference is a named refusal against a raw throw out of
-       * `hexToBytes`. */
+      /* Anchored: an entry that contains 64 hex characters is not one that is 64 hex characters. */
       { signingSecret: '0x' + SIGNING_SECRET, blinding: BLINDING },
-      { signingSecret: SIGNING_SECRET + SIGNING_SECRET, blinding: BLINDING },
+      { signingSecret: SIGNING_SECRET + SIGNING_SECRET, blinding: BLINDING }
     ]) {
-      const reading = ownLeafReading(seatWith(HAND_BUILT), held as never, SimulatedCommitments);
+      const reading = ownLeafReading(seatWith(HAND_BUILT), held, SimulatedCommitments);
       expect(reading.verdict).toBe('device-key-unusable');
       expect(reading.derived).toBeNull();
       expect(() => requireOwnLeaf(reading)).toThrow(/NOT A SIGNING SECRET AND A BLINDING/);
@@ -282,33 +178,37 @@ describe('the stored signer leaf, against the device that has to reproduce it', 
 
   it('keeps the unusable-material refusal distinguishable from its two neighbours', () => {
     const reading = ownLeafReading(
-      seatWith(HAND_BUILT), { signingSecret: '', blinding: BLINDING } as never,
-      SimulatedCommitments);
+      seatWith(HAND_BUILT),
+      { signingSecret: '', blinding: BLINDING },
+      SimulatedCommitments
+    );
     let message = '';
-    try { requireOwnLeaf(reading); } catch (e: any) { message = String(e.message); }
+    try {
+      requireOwnLeaf(reading);
+    } catch (e) {
+      message = e instanceof Error ? e.message : String(e);
+    }
 
     expect(message).toContain('NOT the case of no keys being saved for this company');
     expect(message).toContain('nothing can be derived from what is here to mismatch with');
     expect(message).not.toContain('COMPUTES A DIFFERENT LEAF');
   });
 
-  /* ------------------------------------------------------------------ *
-   * THE REFUSAL TELLS A PERSON WHICH CASE THEY ARE IN
-   * ------------------------------------------------------------------ */
+  // The refusal tells a person which case they are in.
 
   it('names the seat and both values, and denies the two cases it is not', () => {
     const stored = HAND_BUILT;
     const reading = ownLeafReading(seatWith(stored), device, SimulatedCommitments);
 
     let message = '';
-    try { requireOwnLeaf(reading); } catch (e: any) { message = String(e.message); }
+    try {
+      requireOwnLeaf(reading);
+    } catch (e) {
+      message = e instanceof Error ? e.message : String(e);
+    }
 
     expect(message).toContain('sgn_abcdefghij');
-    /* **EACH VALUE UNDER ITS OWN LABEL**, not merely present somewhere. The two
-     * remedies invert with the labels — restore this device's bundle, or
-     * replace the seat — so a message that swaps them is one refusal mistaken
-     * for its neighbour with extra steps, and `toContain` on both halves cannot
-     * see it. */
+    /* Each value under its own label: the two remedies invert with the labels, so a message that swaps them is the defect. */
     expect(message).toMatch(new RegExp('roster records\\s+' + stored.slice(0, 16)));
     expect(message).toMatch(new RegExp('device computes\\s+' + reading.derived!.slice(0, 16)));
     /* It denies them rather than being silent about them, because a refusal
@@ -325,19 +225,15 @@ describe('the stored signer leaf, against the device that has to reproduce it', 
   });
 
   it('survives the redaction every shown error goes through', () => {
-    /*
-     * **THE SIXTEEN CHARACTERS ARE LOAD-BEARING AND NOTHING SAID SO.**
-     * Every sentence this application shows goes through `shownError`, which
-     * redacts any run of 32-or-more hex characters before a person or a report
-     * sees it. A refusal printing 32 — never mind the whole 64 — reaches the
-     * screen as `<redacted:hex>` and tells the person nothing, which is the
-     * exact opposite of a refusal that says which case they are in. Measured,
-     * and pinned here.
-     */
+    /* Sixteen characters, because `shownError` redacts any run of 32 or more hex characters before a person sees it. */
     const stored = HAND_BUILT;
     const reading = ownLeafReading(seatWith(stored), device, SimulatedCommitments);
     let message = '';
-    try { requireOwnLeaf(reading); } catch (e: any) { message = String(e.message); }
+    try {
+      requireOwnLeaf(reading);
+    } catch (e) {
+      message = e instanceof Error ? e.message : String(e);
+    }
 
     const shown = redactSecrets(message);
     expect(shown).not.toContain('<redacted:hex>');
@@ -345,71 +241,32 @@ describe('the stored signer leaf, against the device that has to reproduce it', 
     expect(shown).toContain(reading.derived!.slice(0, 16));
   });
 
-  /* ------------------------------------------------------------------ *
-   * THE CALL SITE — A TYPE, NOT A PIN.
-   * ------------------------------------------------------------------ */
+  // The call site: a type, not a pin.
 
-  it('seatOnThisDevice REFUSES a mismatch and returns nothing a session can be built from', () => {
-    /*
-     * **THIS REPLACES THE SOURCE PIN OVER THE EARLIER APPLICATION, AND THE PIN IS
-     * DELETED RATHER THAN LEFT BESIDE IT.**
-     *
-     * The pin asserted that `openAccount` called the check exactly once, with
-     * the text stripped of comments. It could not see semantics: the first
-     * version was defeated three ways with the text intact, and a fourth turned
-     * up without anyone looking — `loadDemo` built a `Session` without entering
-     * `openAccount`, so the pin counted calls in one function while a second
-     * door skipped the refusal entirely.
-     *
-     * What is asserted here instead is the thing the screen cannot get around:
-     * `Session.seat` is a `SeatOnThisDevice`, its brand is a symbol
-     * `signer-leaf.ts` does not export, and this function is the only source of
-     * one — so a door that skips the check does not compile. **The property is
-     * enforced by the type, and this test is what proves the constructor
-     * refuses** rather than handing back a token for a seat that disagrees.
-     */
-    expect(() => seatOnThisDevice(seatWith(HAND_BUILT), device, SimulatedCommitments))
-      .toThrow(/COMPUTES A DIFFERENT LEAF/);
-    expect(() => seatOnThisDevice(
-      seatWith(HAND_BUILT), { signingSecret: '', blinding: BLINDING } as never,
-      SimulatedCommitments)).toThrow(/NOT A SIGNING SECRET AND A BLINDING/);
+  it('seatOnThisDevice REFUSES a mismatch and returns no token to build on', () => {
+    /* `Session.seat` is a `SeatOnThisDevice` whose brand `signer-leaf.ts` does not export, so this function is its only source; this proves it refuses. */
+    expect(() => seatOnThisDevice(seatWith(HAND_BUILT), device, SimulatedCommitments)).toThrow(
+      /COMPUTES A DIFFERENT LEAF/
+    );
+    expect(() =>
+      seatOnThisDevice(seatWith(HAND_BUILT), { signingSecret: '', blinding: BLINDING }, SimulatedCommitments)
+    ).toThrow(/NOT A SIGNING SECRET AND A BLINDING/);
   });
 
   it('seatOnThisDevice carries the verdict for the four states that are allowed to pass', () => {
-    /* It is not a claim that the seat can act — `refFor` is what refuses at the
-     * moment of acting, and locking somebody out of READING their own company
-     * would be the very lockout this check exists to avoid. So the token says
-     * which of the four a person is in rather than asserting one. */
+    /* Not a claim the seat can act: the chain's signer check refuses at the moment of acting. The token says which of the four a person is in. */
     const owned = independentFrom(SIGNING_SECRET, BLINDING);
     expect(seatOnThisDevice(seatWith(owned), device, SimulatedCommitments).verdict).toBe('agrees');
-    expect(seatOnThisDevice(seatWith(null), device, SimulatedCommitments).verdict)
-      .toBe('no-stored-leaf');
+    expect(seatOnThisDevice(seatWith(null), device, SimulatedCommitments).verdict).toBe('no-stored-leaf');
     expect(seatOnThisDevice(undefined, device, SimulatedCommitments).verdict).toBe('no-seat');
-    expect(seatOnThisDevice(seatWith(owned), null, SimulatedCommitments).verdict)
-      .toBe('no-device-key');
-    expect(seatOnThisDevice(seatWith(owned), device, SimulatedCommitments).signerId)
-      .toBe('sgn_abcdefghij');
+    expect(seatOnThisDevice(seatWith(owned), null, SimulatedCommitments).verdict).toBe('no-device-key');
+    expect(seatOnThisDevice(seatWith(owned), device, SimulatedCommitments).signerId).toBe('sgn_abcdefghij');
   });
 
-  /* ------------------------------------------------------------------ *
-   * THE PUBLIC HALF IS THE SCHEME'S AND NOT THE CURVE'S.
-   * ------------------------------------------------------------------ */
+  // The public half is the scheme's, not the curve's.
 
   it('does NOT compute the leaf the old writers wrote', () => {
-    /*
-     * **THE REGRESSION GUARD FOR THE DEFECT THIS FILE EXISTS TO CATCH.**
-     *
-     * Both product writers used to pass `ed25519.getPublicKey(sk)` as the
-     * public half, while the contract's `requireSigner()` looks for a leaf over
-     * `signerPublicKey(sk)` — a domain-separated hash of the SECRET. Different,
-     * uncorrelated 32 bytes, so every seat this product had written was one no
-     * device could ever prove.
-     *
-     * A test that only asserted the new value would pass if somebody put the
-     * old one back beside it. This asserts the old value is REFUSED, which is
-     * the property that actually matters: a seat written the old way is a
-     * mismatch on the device that owns it, and it says so.
-     */
+    /* A seat written over `ed25519.getPublicKey(sk)` is not one `requireSigner()` can prove, so it must read as a mismatch on its own device. */
     const theOldWay = independentLeaf(publicKeyOf(SIGNING_SECRET), BLINDING);
     const theNewWay = independentFrom(SIGNING_SECRET, BLINDING);
     expect(theOldWay).not.toBe(theNewWay);
@@ -420,42 +277,23 @@ describe('the stored signer leaf, against the device that has to reproduce it', 
   });
 
   it('derives the public half from the SECRET, so a stranger holding the ed25519 key is out', () => {
-    /* The public key is on the roster (`Signer.signingPublicKey`) and is what
-     * an approval SIGNATURE is checked against, so it is a value anybody on the
-     * account can read. If the leaf were still built over it, holding the
-     * roster would be holding the public half of every seat. It is now built
-     * over material that never leaves the device. */
-    expect(SimulatedCommitments.signerPublicKey(SIGNING_SECRET))
-      .toBe(independentPk(SIGNING_SECRET));
-    expect(SimulatedCommitments.signerPublicKey(SIGNING_SECRET))
-      .not.toBe(publicKeyOf(SIGNING_SECRET));
-    expect(SimulatedCommitments.signerPublicKey(SIGNING_SECRET))
-      .not.toBe(SimulatedCommitments.signerPublicKey(STRANGER_SECRET));
+    /* The roster's public key is readable by anyone on the account; the leaf is built over material that never leaves the device. */
+    expect(SimulatedCommitments.signerPublicKey(SIGNING_SECRET)).toBe(independentPk(SIGNING_SECRET));
+    expect(SimulatedCommitments.signerPublicKey(SIGNING_SECRET)).not.toBe(publicKeyOf(SIGNING_SECRET));
+    expect(SimulatedCommitments.signerPublicKey(SIGNING_SECRET)).not.toBe(
+      SimulatedCommitments.signerPublicKey(STRANGER_SECRET)
+    );
   });
 
-  /* ------------------------------------------------------------------ *
-   * THE SCOPE TRAVELS WITH THE SEAT.
-   * ------------------------------------------------------------------ */
+  // The scope travels with the seat.
 
   it('a leaf stored under a NON-DEFAULT scope is not reported as a mismatch', () => {
-    /*
-     * **THE DAY THIS WAS WRITTEN FOR.** The check used to derive under the
-     * scheme's `allVaults()` default because both writers passed two arguments,
-     * and **nothing would have gone red the day a writer passed one
-     * explicitly** — the first seat written under a per-vault scope would be a
-     * seat its own device could not reproduce, and the check would invent the
-     * lockout it exists to prevent.
-     *
-     * The scope now travels with the device's material, from the same place the
-     * writer took it. This is the assertion that it does.
-     */
+    /* A seat stored under a per-vault scope is reproduced from the device's own material, not reported as a mismatch. */
     const PER_VAULT = 'a1'.repeat(32);
     expect(PER_VAULT).not.toBe(ALL_VAULTS);
 
     const stored = independentFrom(SIGNING_SECRET, BLINDING, PER_VAULT);
-    /* It really is a different leaf — otherwise this test would pass for a
-     * derivation that dropped the scope entirely, which is the same defect
-     * already found for the blinding, one argument along. */
+    /* A different leaf, or this would pass for a derivation that dropped the scope. */
     expect(stored).not.toBe(independentFrom(SIGNING_SECRET, BLINDING));
 
     const scoped = { signingSecret: SIGNING_SECRET, blinding: BLINDING, scope: PER_VAULT };
@@ -476,37 +314,25 @@ describe('the stored signer leaf, against the device that has to reproduce it', 
   });
 
   it('an absent scope means allVaults(), which is what every seat before the scope existed was made under', () => {
-    /* A bundle sealed before the scope existed has no scope field. Reading a
-     * missing value as anything but the scheme's default would report every one
-     * of those seats as a mismatch — the same invented lockout, arriving on an
-     * upgrade instead of on a feature. */
+    /* A bundle sealed before the scope existed has none, and is read under the scheme's default rather than reported as a mismatch. */
     const stored = independentFrom(SIGNING_SECRET, BLINDING, ALL_VAULTS);
     expect(ownLeafReading(seatWith(stored), device, SimulatedCommitments).verdict).toBe('agrees');
-    expect(ownLeafReading(
-      seatWith(stored), { ...device, scope: SimulatedCommitments.allVaults() },
-      SimulatedCommitments).verdict).toBe('agrees');
+    expect(
+      ownLeafReading(seatWith(stored), { ...device, scope: SimulatedCommitments.allVaults() }, SimulatedCommitments)
+        .verdict
+    ).toBe('agrees');
   });
 
-  /* ------------------------------------------------------------------ *
-   * THE SCHEME ITSELF
-   * ------------------------------------------------------------------ */
+  // The scheme itself.
 
   it('derives what SimulatedCommitments derives, by a route that does not call it', () => {
-    /* The two sides of this one are the scheme and a reimplementation of its
-     * documented construction. It is the guard that was missing the last time
-     * a derivation moved: a change that moves the client derivation turns this
-     * red, and every leaf already stored under the old one is unreproducible
-     * from that moment.
-     *
-     * The CONTRACT's `signerLeaf` has no pinned vector and is not pinned here
-     * either — reading it needs the live circuit, which is out of reach from
-     * here (`contracts/test/commitments.test.ts:583`, and it is owed there). */
+    /* The scheme against a reimplementation of its documented construction: a derivation that moves turns this red.
+     * The contract's `signerLeaf` needs the live circuit (`contracts/test/commitments.test.ts`) and is not pinned here. */
     const pk = SimulatedCommitments.signerPublicKey(SIGNING_SECRET);
     expect(SimulatedCommitments.signerLeaf(pk, BLINDING)).toBe(independentLeaf(pk, BLINDING));
-    /* And with the third argument passed, which is what both writers now do.
-     * The defaulted and the explicit call must be the same value or every seat
-     * written before the third argument existed is unreproducible. */
-    expect(SimulatedCommitments.signerLeaf(pk, BLINDING, SimulatedCommitments.allVaults()))
-      .toBe(independentLeaf(pk, BLINDING));
+    /* With the third argument passed, as the writers do: defaulted and explicit must be the same value. */
+    expect(SimulatedCommitments.signerLeaf(pk, BLINDING, SimulatedCommitments.allVaults())).toBe(
+      independentLeaf(pk, BLINDING)
+    );
   });
 });

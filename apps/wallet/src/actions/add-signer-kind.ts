@@ -1,33 +1,29 @@
-/**
- * **THE ADD-SIGNER KIND OF THE ONE APPROVAL, IN THE WALLET**: a proposal to seat a person, invited by address or joined
- * by a link or a code, approved from this seat through the one approve step (`approveStep`). The proposal is read from
- * the company's records with the company's keys and the person waiting from its inbox, never as the page or the service
- * describe them; a proposal that invites or seats anybody other than the window shows, or that names an address the
- * person's own wallet did not sign for their seat, is refused before anything is sent.
- */
+/** The add-signer kind of the one approval in the wallet: the proposal read from the company's records with its keys and the person
+ * waiting from its inbox, never as the page or service describe them; one seating anybody other than the window shows is refused. */
 import type { ActIntent } from 'midnight-identity/profile/request';
-import type { Hex } from '../../../../src/core/crypto.js';
-import type { SealedProposal } from '../../../../src/core/types.js';
-import { isSignerRole, type SignerRole } from '../../../../src/core/roles.js';
-import { invitationThresholdRefusal } from '../../../../src/core/invitation.js';
-import { addSignerByAddressIn } from '../../../../src/core/proposal-filing.js';
-import { SeatKeyNotFromTheInvitee } from '../../../../src/core/seat-invite-proof.js';
+
+import { InvitationNotBound, InvitationOutrun } from '../../../../packages/web-shared/src/company-change-on-device.js';
 import { withCompanyKeys } from '../../../../packages/web-shared/src/governed-call-on-device.js';
 import { governedCallServiceThrough } from '../../../../packages/web-shared/src/governed-call-through-the-view.js';
-import { InvitationNotBound, InvitationOutrun } from '../../../../packages/web-shared/src/company-change-on-device.js';
 import { NothingToApprove } from '../../../../packages/web-shared/src/proposal-approved-on-device.js';
-import { approveSeatInvitationOnDevice } from '../../../../packages/web-shared/src/seat-invited-on-device.js';
 import { NotOpenedOnThisDevice } from '../../../../packages/web-shared/src/round-opened-here.js';
-import { WaitingIdTaken } from '../../../../packages/web-shared/src/roster-here.js';
+import { approveSeatInvitationOnDevice } from '../../../../packages/web-shared/src/seat-invited-on-device.js';
+import { WaitingIdTaken } from '../../../../packages/web-shared/src/seat-request-here.js';
 import {
   approveSeatByLeafOnDevice,
   seatByLeafToConfirmHere
 } from '../../../../packages/web-shared/src/signer-by-link.js';
+import type { Hex } from '../../../../src/core/crypto.js';
+import { invitationThresholdRefusal } from '../../../../src/core/invitation.js';
+import { addSignerByAddressIn } from '../../../../src/core/proposal-filing.js';
+import { isSignerRole, type SignerRole } from '../../../../src/core/roles.js';
+import { SeatKeyNotFromTheInvitee } from '../../../../src/core/seat-invite-proof.js';
+import type { SealedProposal } from '../../../../src/core/types.js';
 import { chainTimeOf } from './chain-time.js';
-import { governanceDoorsFor, type CompanyReach } from './company-reach.js';
+import { type CompanyReach, governanceDoorsFor } from './company-reach.js';
+import { codeOfError, type ShownLine, type StepContext, StepRefused, type Words } from './definition.js';
 import { type Handed } from './hand-over-in-the-wallet.js';
-import { codeOfError, StepRefused, type ShownLine, type StepContext, type Words } from './definition.js';
-import { said, type ApprovalStop, type OpenedRound, type ProposalKind } from './proposal-kinds.js';
+import { type ApprovalStop, type OpenedRound, type ProposalKind, said } from './proposal-kinds.js';
 import { anchorDirectoryDoorIn } from './upkeep.js';
 
 /** What the add-signer kind reads beside the company. */
@@ -117,17 +113,36 @@ const shownByLeaf = (intent: ActIntent): readonly ShownLine[] => [
   { key: 'act.approve-proposal.shown.approve', from: 'action' }
 ];
 
+/** The rights the seat would carry, as the proposal's own invitation names them and never as the page does: every vault, or the
+ * rights it names. Without the account's own functions the rights are shown as named. */
+const rightsFiled = async (reach: AddSignerReach, scope: string): Promise<Words> => {
+  const all = await reach.commitments().then(
+    (c) => c.allVaults().toLowerCase(),
+    () => {
+      /* Without the account's own functions the rights cannot be read as every vault: they are shown as the proposal names them. */
+      return null;
+    }
+  );
+  return all !== null && scope.toLowerCase() === all
+    ? { key: 'act.approve-proposal.shown.every-vault' }
+    : { key: 'act.approve-proposal.shown.scope', values: { scope: scope.toLowerCase() } };
+};
+
+/** Why a proposal to seat a leaf is refused when it seats another person, role or leaf than the page showed, and what clears it. */
+const SEATS_ANOTHER_THAN_SHOWN =
+  'The proposal the company holds under that name seats another person, role or leaf than the ones ' +
+  'shown, so nothing was approved. Nothing was sent. Do not approve it: reload the page and check it again.';
+
 /** What a seat named by its leaf is approved with: the fingerprint the person confirmed, which the person waiting read out. */
 interface ReadOutHere {
   readonly readOut: string;
 }
+/** Whether an approval's opened read is the fingerprint read out, as `openedByLeaf` opens it. */
+const isReadOutHere = (read: unknown): read is ReadOutHere =>
+  typeof read === 'object' && read !== null && 'readOut' in read && typeof read.readOut === 'string';
 
-/**
- * Opens a proposal to seat a leaf, held to the person waiting for it (`seatByLeafToConfirmHere`) and to the person,
- * role and leaf the page showed, and gives the lines the person confirms: the rights the seat would carry, as the
- * proposal's invitation names them, and the fingerprint of the keys in the request of the person waiting, whose
- * own wallet signed the address the proposal seats.
- */
+/** Opens a proposal to seat a leaf, held to the person waiting (`seatByLeafToConfirmHere`) and the person, role and leaf shown, with
+ * the lines to confirm: the rights its invitation names and the fingerprint of the waiting request's keys. */
 const openedByLeaf = async (
   reach: AddSignerReach,
   ctx: StepContext,
@@ -179,40 +194,8 @@ const openedByLeaf = async (
   };
 };
 
-/**
- * The rights the seat would carry, as the proposal's own invitation names them and never as the page does: every
- * vault, or the rights it names. Without the account's own functions the rights are shown as named.
- */
-const rightsFiled = async (reach: AddSignerReach, scope: string): Promise<Words> => {
-  const all = await reach.commitments().then(
-    (c) => c.allVaults().toLowerCase(),
-    () => {
-      /* Without the account's own functions the rights cannot be read as every vault: they are shown as the proposal names them. */
-      return null;
-    }
-  );
-  return all !== null && scope.toLowerCase() === all
-    ? { key: 'act.approve-proposal.shown.every-vault' }
-    : { key: 'act.approve-proposal.shown.scope', values: { scope: scope.toLowerCase() } };
-};
-
-/** Why a proposal to seat a leaf is refused when it seats another person, role or leaf than the page showed, and what clears it. */
-const SEATS_ANOTHER_THAN_SHOWN =
-  'The proposal the company holds under that name seats another person, role or leaf than the ones ' +
-  'shown, so nothing was approved. Nothing was sent. Do not approve it: reload the page and check it again.';
-
-/**
- * **ADDING A SIGNER INVITED BY ADDRESS, OR ONE WHO JOINED BY A LINK OR A CODE.** A seat invited by address is opened
- * and checked exactly as `approveSeatInvitationOnDevice` does before anything is signed (the person, role, address,
- * rights, threshold once seated and coin key shown, the coin key making that address, the address not already seated
- * or invited, no second believed record under the same identity on the chain, and then the change's own checks, a new
- * threshold among them, counted with the seat on the vaults its rights reach). A seat the page names by its leaf is
- * opened first, before anything is sent, as `seatByLeafToConfirmHere` does, and the fingerprint of the keys it would
- * seat is shown for the person to confirm against the one the person waiting reads out to them; it is then approved as
- * `approveSeatByLeafOnDevice` does, held to that fingerprint. The account needs the higher of the hold's approvals, the
- * threshold and the seat bar, and no signer removed since the raise. The invitee carries it out by taking the seat, and
- * the account sets the new threshold then.
- */
+/** Adding a signer invited by address (checked as `approveSeatInvitationOnDevice` does), or one who joined by a link or code (opened
+ * as `seatByLeafToConfirmHere` does, its fingerprint confirmed against the one read out), before anything is signed. */
 export function addSignerKind(reach: AddSignerReach): ProposalKind {
   return {
     fields: ['personName', 'role'],
@@ -253,12 +236,15 @@ export function addSignerKind(reach: AddSignerReach): ProposalKind {
       try {
         const commitments = await reach.commitments();
         if (byLeaf(intent)) {
+          const opened = round.read;
+          if (!isReadOutHere(opened))
+            throw new Error('a seat named by its leaf is approved only with the fingerprint read out');
           await approveSeatByLeafOnDevice(
             doors,
             withCompanyKeys(
               {
                 proposal: f['proposal']!,
-                readOut: (round.read as ReadOutHere).readOut,
+                readOut: opened.readOut,
                 inviteAddressOf: (c: Hex, salt: Hex) => commitments.inviteAddressOf(c, salt)
               },
               r.companyKeys

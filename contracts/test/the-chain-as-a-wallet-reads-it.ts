@@ -1,47 +1,42 @@
 /**
- * **WHAT A SIGNER'S OWN WALLET READS OFF A TEST CHAIN FOR A VAULT'S COMPANY,
- * AND THE COMPANY'S SEAT DIRECTORY OVER IT**: who holds the company's account
- * and which vaults it has adopted. The directory is read and judged over the
- * same chain: by the server when a seat files, and by a device for every read.
+ * What a signer's own wallet reads off a test chain for a vault's company (who holds its account, which vaults it
+ * adopted), and the company's seat directory judged over the same chain.
  */
 import type { Identity } from 'midnight-identity';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
-import type { CompanyLabel } from 'midnight-identity/profile/company-label';
+import { type AccountAddress, type CompanyLabel, readAccountAddress } from 'midnight-identity/profile/company-label';
 import { signDirectoryEntry } from 'midnight-identity/profile/records-key';
-import { foundingInDeployState, holdersInAccountState } from '../../apps/wallet/src/chain/company-label-on-chain.js';
-import type { Account } from '../../src/core/types.js';
-import type { Hex } from '../../src/core/crypto.js';
-import {
-  directoryOf,
-  filerSeatNow,
-  type DirectoryChainRead,
-  type DirectoryStore
-} from '../../src/server/seat-directory-route.js';
-import type { MayFileUnder } from '../../src/server/vault-records-authority.js';
+import { fileTheOwedDirectoryEntry } from 'vaults-web-shared/directory-filed-here.js';
 import type { FreshJudge } from 'vaults-web-shared/http-sealed-pool-store.js';
+import { type OwedDirectoryEntry } from 'vaults-web-shared/keyring-blob.js';
 import {
   attestedIn,
   directoryHere,
-  directoryJudge,
-  readersIn,
   type DirectoryHereDeps,
-  type DirectoryRead
+  directoryJudge,
+  type DirectoryRead,
+  readersIn
 } from 'vaults-web-shared/vault-page-doors.js';
-import { fileTheOwedDirectoryEntry } from 'vaults-web-shared/directory-filed-here.js';
-import { type OwedDirectoryEntry } from 'vaults-web-shared/keyring-blob.js';
-import { anchoredOver } from '../../src/testing/record-tree-double.js';
-import { leavesOfTheContract } from '../../src/testing/directory-seats.js';
+
+import { foundingInDeployState, holdersInAccountState } from '../../apps/wallet/src/chain/company-label-on-chain.js';
+import type { Hex } from '../../src/core/crypto.js';
 import { seatBlinding, type SeatOpening } from '../../src/core/seat-opening.js';
-import { pureCircuits } from '../managed/contract/index.js';
+import type { Account } from '../../src/core/types.js';
+import {
+  type DirectoryChainRead,
+  directoryOf,
+  type DirectoryStore,
+  filerSeatNow
+} from '../../src/server/seat-directory-route.js';
+import type { MayFileUnder } from '../../src/server/vault-records-authority.js';
+import { leavesOfTheContract } from '../../src/testing/directory-seats.js';
+import { anchoredOver } from '../../src/testing/record-tree-double.js';
 import { viewOver } from '../../src/testing/writes-over-a-send.js';
+import { pureCircuits } from '../managed/contract/index.js';
 
 const hexOf = (b: Uint8Array): string => Buffer.from(b).toString('hex');
 
-/**
- * **A SEAT'S DEVICE AS A SEATING DEVICE MAKES ONE**: `device` with its blinding
- * the hash of the person's wallet key for the company under `salt`, so its leaf
- * commits to that key, and the opening its directory entry carries.
- */
+/** A seat's device as a seating device makes one: its blinding commits its leaf to the wallet key, with the entry's opening. */
 export const madeForTheWallet = <D extends { secretKey: Uint8Array; blinding: Uint8Array; scope: Uint8Array }>(
   device: D,
   identity: Identity,
@@ -62,11 +57,18 @@ export const madeForTheWallet = <D extends { secretKey: Uint8Array; blinding: Ui
   };
 };
 
+/** The company's account address as the wallet reads it. */
+const theAccount = (account: string): AccountAddress => {
+  const read = readAccountAddress(account);
+  if (read === null) throw new Error(`${account} is not an account address`);
+  return read;
+};
+
 type StateOf = () => { serialize(): Uint8Array } | null;
 
 /** The key the account keeps the approvals a policy change needs under, as its own compiled `policyBarKey` makes it. */
 const BAR_KEY = Array.from(pureCircuits.policyBarKey(), (b) => b.toString(16).padStart(2, '0')).join('');
-type Api = (path: string, init?: RequestInit) => Promise<any>;
+type Api = (path: string, init?: RequestInit) => Promise<unknown>;
 
 /** The account's deploy as the wallet reads it: the state its deploy left, and the company's label it is read for. */
 export interface DeployRead {
@@ -130,7 +132,7 @@ const directoryDepsOver = (deps: DeviceReads): DirectoryHereDeps => ({
   filings: () => viewOver(deps.api, deps.accountId).current().filings(),
   holders: async () => ({
     ...holdersAsTheWalletReads(deps.accountState, { state: deps.deployed, label: () => deps.label }),
-    account: deps.account.toLowerCase() as never
+    account: theAccount(deps.account)
   }),
   attested: async () => attestedIn(await deps.roster()),
   /* The company's records over the service's own manifest route; the account here has anchored nothing. */
@@ -182,7 +184,7 @@ export const fileOwnEntry = async (deps: {
       entry: signDirectoryEntry(
         deps.identity,
         deps.label,
-        deps.account.toLowerCase() as never,
+        theAccount(deps.account),
         deps.companyKey,
         deps.signingKey.toLowerCase(),
         deps.seat.toLowerCase()

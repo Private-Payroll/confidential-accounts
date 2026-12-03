@@ -6,7 +6,6 @@ import { PROMISE_ENTRIES_ALLOWED, rises } from './suppressions-fall.mjs';
 const ANY = '@typescript-eslint/no-explicit-any';
 const AWAIT = '@typescript-eslint/await-thenable';
 const one = (count) => ({ count });
-const allowed = [...PROMISE_ENTRIES_ALLOWED][0];
 
 test('a record that fell or stayed the same may land', () => {
   assert.deepEqual(rises({ 'a.ts': { [ANY]: one(3) } }, { 'a.ts': { [ANY]: one(2) } }), []);
@@ -62,5 +61,6 @@ test('a file that stays may not take a rule it never recorded', () => {
 test('a promise violation is recorded only where it is listed', () => {
   // RED WHEN a promise rule may be recorded anywhere: an unawaited payment step could be recorded instead of fixed.
   assert.equal(rises({ 'x.ts': { [AWAIT]: one(1) } }, { 'x.ts': { [AWAIT]: one(1) } }).length, 1);
-  assert.deepEqual(rises({ [allowed]: { [AWAIT]: one(2) } }, { [allowed]: { [AWAIT]: one(1) } }), []);
+  // RED WHEN an exception is listed again: every file the list named has been fixed.
+  assert.equal(PROMISE_ENTRIES_ALLOWED.size, 0);
 });

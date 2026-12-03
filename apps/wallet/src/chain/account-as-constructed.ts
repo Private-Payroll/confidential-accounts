@@ -1,38 +1,20 @@
 import { base64 } from '@scure/base';
-import { companyLabelBytes, type CompanyLabel } from 'midnight-identity/profile/company-label';
-import { readAccountDeploy } from '../../../../src/midnight/account-deploy.js';
-import { heldStateFromTheStart, type HeldStateDeps } from '../../../../src/midnight/held-from-the-start.js';
-import { CREATION_STEPS } from '../../../../src/midnight/deferral.js';
-import { zkConfigOver, runtimeVersionOf } from '../../../../packages/web-shared/src/zk-config.js';
-import { contractPieces } from './contract-pieces.js';
-import ACCOUNT_MANIFEST from '../../../../contracts/managed/compiler/contract-manifest.json' with { type: 'json' };
-import { NETWORK } from '../config.js';
-import { seatsInAccountState } from './view-doors.js';
+import { type CompanyLabel, companyLabelBytes } from 'midnight-identity/profile/company-label';
 import { operationsFromContractState } from 'midnight-identity/profile/contract-keys';
 import type { ThisBuildsAccountKeys } from 'midnight-identity/profile/creation-sign';
 
-/**
- * **THE ACCOUNT A DEPLOY CREATES, COMPARED WHOLE WITH THE ONE ITS CONSTRUCTOR
- * MAKES, BEFORE THIS WALLET KEEPS IT AS THE COMPANY'S.**
- *
- * The account is kept for good the moment the founding signer presses, so this
- * wallet does not take the service's word that it starts as it should. It runs
- * the account's own constructor itself, over the one seat the deploy seats and
- * the label this wallet drew, assembles the state held by this person's key
- * alone with this build's first circuits, and reads the deploy against it with
- * the very reading the service makes before it pays (`readAccountDeploy`):
- * one deploy, nothing else, held by this person's key at a threshold of one,
- * starting with nothing, and starting from exactly that state, byte for byte.
- * A second seat, a proposal already open or any field set is refused here,
- * before anything is signed or kept. The one seat is read from the deploy: this
- * wallet cannot tell whose seat it is, only that there is exactly one and that
- * the account is held by this person's key alone.
- *
- * **THE KEYS IT IS RUN WITH ARE THIS BUILD'S, CHECKED HERE**: the first step's
- * as the deploy carries them and the second step's as the page sent them, each
- * compared with this build's digests before anything is run. A key not among
- * them is refused, never fetched.
- */
+import ACCOUNT_MANIFEST from '../../../../contracts/managed/compiler/contract-manifest.json' with { type: 'json' };
+import type { ArtefactKind } from '../../../../packages/web-shared/src/key-material.js';
+import { runtimeVersionOf, zkConfigOver } from '../../../../packages/web-shared/src/zk-config.js';
+import { readAccountDeploy } from '../../../../src/midnight/account-deploy.js';
+import { CREATION_STEPS } from '../../../../src/midnight/deferral.js';
+import { type HeldStateDeps, heldStateFromTheStart } from '../../../../src/midnight/held-from-the-start.js';
+import { NETWORK } from '../config.js';
+import { contractPieces } from './contract-pieces.js';
+import { seatsInAccountState } from './view-doors.js';
+
+/** The account a deploy creates, compared whole with the one its own constructor makes here over the one seat and this label, with
+ * this build's checked keys, read as the service reads it (`readAccountDeploy`) before this wallet keeps it as the company's. */
 export interface ConstructionDeps extends HeldStateDeps {
   /** The company account's compiled contract, with its witnesses. */
   readonly compiled: unknown;
@@ -46,16 +28,14 @@ export async function startingStateRefusal(
     readonly label: CompanyLabel;
     readonly foundingKey: { readonly tag: string; readonly value: string };
     /** The second step's keys, as the page sent them. */
-    readonly insert: ReadonlyArray<{ readonly circuit: string; readonly key: string }>;
+    readonly insert: readonly { readonly circuit: string; readonly key: string }[];
     /** This build's digests of every key, and how a key's digest is taken. */
     readonly build: ThisBuildsAccountKeys;
     readonly digest: (b: Uint8Array) => Uint8Array;
   }
 ): Promise<string | null> {
   const L = deps.ledger;
-  let tx: {
-    intents?: Map<unknown, { actions?: Array<{ address?: unknown; initialState?: { serialize(): Uint8Array } }> }>;
-  };
+  let tx: { intents?: Map<unknown, { actions?: { address?: unknown; initialState?: { serialize(): Uint8Array } }[] }> };
   try {
     tx = L.Transaction.deserialize('signature', 'proof', 'pre-binding', base64.decode(input.deploy));
   } catch {
@@ -93,13 +73,13 @@ export async function startingStateRefusal(
   }
   const zkConfig = zkConfigOver(
     {
-      artefact: async (kind: string, circuit: string) => {
+      artefact: async (kind: ArtefactKind, circuit: string) => {
         const key = keys.get(circuit);
         if (kind !== 'verifier' || key === undefined)
           throw new Error(`this wallet holds no checked ${kind} for "${circuit}".`);
         return key;
       }
-    } as never,
+    },
     (circuit) => circuit,
     runtimeVersionOf(ACCOUNT_MANIFEST, 'the company account')
   );
@@ -133,14 +113,14 @@ export async function startingStateRefusal(
 /** What the constructor is run with in this wallet, loaded when the creation screen first needs it, built for this wallet's own network. */
 export const liveConstruction = async (): Promise<ConstructionDeps> => {
   const { ledger: L, runtime, compactJs, account, accountWitnesses, contracts } = await contractPieces();
-  const CompiledContract = (compactJs as { CompiledContract: any }).CompiledContract;
+  const { CompiledContract } = compactJs;
   return {
     ledger: L,
     runtimeState: runtime.ContractState,
     contracts,
     network: NETWORK,
-    compiled: CompiledContract.make('ConfidentialAccount', (account as { Contract: unknown }).Contract).pipe(
-      CompiledContract.withWitnesses((accountWitnesses as { witnesses: unknown }).witnesses)
+    compiled: CompiledContract.make('ConfidentialAccount', account.Contract).pipe(
+      CompiledContract.withWitnesses(accountWitnesses.witnesses)
     )
   };
 };

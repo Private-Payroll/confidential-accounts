@@ -1,97 +1,121 @@
 import { readFileSync } from 'node:fs';
-import { asContractAddress } from '@midnight-ntwrk/midnight-js-types';
 import { join } from 'node:path';
-import type { Hex } from '../core/crypto.js';
-import { VAULT_CIRCUITS } from '../midnight/vault-contract.js';
-import { vaultOutputHistoryFrom } from '../midnight/deposit-nonce.js';
-import { eventOnTheWire, indexerNoteEvents, indexerVaultTransactions, transactionThatCreatedOutput } from '../midnight/note-index.js';
-import type { VaultChain } from './company-vaults.js';
-import { startingLedgerFrom } from '../wiring/vault-submission.js';
-import { CREATION_STEPS, DEPLOYED_CIRCUITS } from '../midnight/deferral.js';
-import { heldStateFromTheStart } from '../midnight/held-from-the-start.js';
-import { PAIR_NETWORK } from '../midnight/network.js';
-import { publicDataProviderAt } from '../midnight/providers.js';
-import { asThisRuntimeReadsIt, contractStateAt } from '../midnight/contract-state-at.js';
+
+import type { ContractState } from '@midnight-ntwrk/compact-runtime';
+import { asContractAddress } from '@midnight-ntwrk/midnight-js-types';
+import { vaultsInAccountState } from 'midnight-identity/profile/account-state';
+import { buildCreationInsert } from 'midnight-identity/profile/contract-keys';
+
 import { contractCallsOf } from '../../packages/web-shared/src/contract-call-built.js';
 import {
-  accountAtOneBlockOver, accountCallChainOf, atOneBlockOver, payoutChainOf,
+  accountAtOneBlockOver,
+  accountCallChainOf,
+  atOneBlockOver,
+  payoutChainOf
 } from '../../packages/web-shared/src/one-block-read.js';
-import { payKeyCommitmentIn } from '../midnight/pay-key-round.js';
-import { buildCreationInsert } from 'midnight-identity/profile/contract-keys';
-import { vaultsInAccountState } from 'midnight-identity/profile/account-state';
+import type { Hex } from '../core/crypto.js';
 import type { AccountOpeningRecord } from '../core/types.js';
+import { buildCommitteeChange, type PlaceSignature } from '../midnight/company-authority.js';
+import { asThisRuntimeReadsIt, contractStateAt } from '../midnight/contract-state-at.js';
+import { CREATION_STEPS, DEPLOYED_CIRCUITS } from '../midnight/deferral.js';
+import { vaultOutputHistoryFrom } from '../midnight/deposit-nonce.js';
+import { heldStateFromTheStart } from '../midnight/held-from-the-start.js';
 import type { AuthorityRead } from '../midnight/ledger.js';
-import type { MaintenanceAuthorityChoice } from '../midnight/partial-contract.js';
-import type { Committee } from '../midnight/vault-committee.js';
+import { PAIR_NETWORK } from '../midnight/network.js';
 import {
-  buildCommitteeChange, type CommitteeChangeLedger, type PlaceSignature,
-} from '../midnight/company-authority.js';
+  eventOnTheWire,
+  indexerNoteEvents,
+  indexerVaultTransactions,
+  transactionThatCreatedOutput
+} from '../midnight/note-index.js';
+import type { MaintenanceAuthorityChoice } from '../midnight/partial-contract.js';
+import { payKeyCommitmentIn } from '../midnight/pay-key-round.js';
+import { publicDataProviderAt } from '../midnight/providers.js';
+import { isSignatureKind } from '../midnight/signature-kind.js';
+import type { Committee } from '../midnight/vault-committee.js';
+import { VAULT_CIRCUITS } from '../midnight/vault-contract.js';
 import { assertVaultLedgerIsThisBuilds } from '../midnight/vault-ledger-shape.js';
+import { startingLedgerFrom } from '../wiring/vault-submission.js';
+import type { VaultChain } from './company-vaults.js';
 
-/**
- * **WHAT THE COMPANY-VAULT ROUTES READ, FROM THE INDEXER THIS DEPLOYMENT NAMES.**
- *
- * A vault's state is read as the vault's own compiled ledger reads it, whether
- * it came from the indexer or from a deploy a device sent: both are put through
- * the contract runtime's own reader first, so one function answers for both.
- */
-const hex = (bytes: Uint8Array): Hex => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('') as Hex;
+/** A state the chain served, as bytes: it is outside input, so it is checked before anything reads it. */
+export const servedStateBytes = (state: unknown): Uint8Array => {
+  if (typeof state !== 'object' || state === null || !('serialize' in state) || typeof state.serialize !== 'function')
+    throw new Error('this state cannot be serialized');
+  const bytes: unknown = state.serialize();
+  if (!(bytes instanceof Uint8Array)) throw new Error('this state serializes to something other than bytes');
+  return bytes;
+};
 
+/** A served state read as this build's contract runtime reads it, whichever reader served it. */
+const asRuntime = (state: unknown): ContractState => {
+  const bytes = servedStateBytes(state);
+  return asThisRuntimeReadsIt({ serialize: () => bytes });
+};
+
+/** The verifier key compiled for `circuit`, or a refusal naming the circuit that has none. */
+const keyOf = (all: ReadonlyMap<string, Uint8Array>, circuit: string): Uint8Array => {
+  const key = all.get(circuit);
+  if (key === undefined) throw new Error(`no verifier key was compiled for the circuit ${circuit}`);
+  return key;
+};
+
+const hex = (bytes: Uint8Array): Hex => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+
+/** What the company-vault routes read from the indexer this deployment names, each vault state read through its compiled ledger. */
 export async function vaultChainFromTheIndexer(indexer: { url: string; wsUrl: string }): Promise<VaultChain> {
   const [provider, vault] = await Promise.all([
     publicDataProviderAt({ indexerUrl: indexer.url, indexerWsUrl: indexer.wsUrl }),
-    import('../../contracts/managed-vault/contract/index.js'),
+    import('../../contracts/managed-vault/contract/index.js')
   ]);
-  type Serialisable = { serialize(): Uint8Array };
   const events = indexerNoteEvents(indexer.url);
-  const asRuntime = (state: unknown): { data: unknown } => asThisRuntimeReadsIt(state as Serialisable);
-  const readLedger = (vault as unknown as {
-    ledger(data: unknown): Parameters<typeof startingLedgerFrom>[0] & { notes: Iterable<Uint8Array> };
-  }).ledger;
+  const readLedger = (state: unknown) => vault.ledger(asRuntime(state).data);
   const vaultTransactions = indexerVaultTransactions(indexer.url, indexer.wsUrl);
   const history = vaultOutputHistoryFrom({ transactions: vaultTransactions, events: indexerNoteEvents(indexer.url) });
   return {
     /* Decoded with this build's runtime: the provider serves bytes with the era that wrote them, and the authority is read off the decoded state. */
     contractState: async (address) => contractStateAt(provider, address),
-    serialize: (state) => (state as { serialize(): Uint8Array }).serialize(),
+    serialize: servedStateBytes,
     accountVaults: async (account) => {
-      let state: Serialisable | null | undefined;
+      let state: { serialize(): Uint8Array } | null | undefined;
       try {
         state = (await provider.queryContractState(asContractAddress(account)))?.contractState;
       } catch (e) {
-        throw new Error(`the chain could not be asked which vaults the company's account lists: ${(e as Error)?.message ?? String(e)}`);
+        throw new Error(
+          `the chain could not be asked which vaults the company's account lists: ${e instanceof Error ? e.message : String(e)}`,
+          { cause: e }
+        );
       }
-      if (state === null || state === undefined) throw new Error('the chain does not hold the company\'s account, so it lists no vaults.');
+      if (state === null || state === undefined)
+        throw new Error("the chain does not hold the company's account, so it lists no vaults.");
       return vaultsInAccountState(state.serialize());
     },
-    notesOf: (state) => [...readLedger(asRuntime(state).data).notes].map(hex),
+    notesOf: (state) => [...readLedger(state).notes].map(hex),
     /* The gate the vault client reads the same notes behind, over the state as the reader above takes it. */
     ledgerIsThisBuilds: (state) => assertVaultLedgerIsThisBuilds(asRuntime(state)),
     startingLedgerOf: (state) => {
-      const ledger = readLedger(asRuntime(state).data);
-      if (!(ledger.account.bytes instanceof Uint8Array) || ledger.account.bytes.length !== 32) throw new Error('not a vault\'s state');
-      return startingLedgerFrom(ledger, (vault as unknown as { pureCircuits: { copiesWrittenKey(): Uint8Array } }).pureCircuits.copiesWrittenKey());
+      const ledger = readLedger(state);
+      if (!(ledger.account.bytes instanceof Uint8Array) || ledger.account.bytes.length !== 32)
+        throw new Error("not a vault's state");
+      return startingLedgerFrom(ledger, vault.pureCircuits.copiesWrittenKey());
     },
     everCreated: (address) => history.everCreated(address),
-    /*
-     * **ONE BLOCK, NAMED FIRST, AND BOTH CONTRACTS READ AS OF IT.** The vault's
-     * call reads the account's state inside the same circuit, so the two must
-     * be the same moment; the commitment tree comes from that block too, because
-     * the chain keeps only a window of past roots a spend may prove against.
-     */
-    payoutState: async (vault, account) => payoutChainOf(await atOneBlockOver(provider, vault, account)),
-    /*
-     * **THE ACCOUNT ALONE, AT ONE NAMED BLOCK**, with the parameters that block
-     * holds. A raise and an approval move no coin, so the commitment tree is
-     * not handed over.
-     */
+    /* One block for both contracts: the vault's call reads the account in the same circuit, and the chain keeps only a window of
+     * past roots a spend may prove against. */
+    payoutState: async (address, account) => payoutChainOf(await atOneBlockOver(provider, address, account)),
+    /* The account alone at one block: a raise or an approval moves no coin, so no commitment tree is handed over. */
     accountCallState: async (account) => accountCallChainOf(await accountAtOneBlockOver(provider, account)),
     eventsOf: async (transactionHash) => (await events.eventsOf({ hash: transactionHash })).map(eventOnTheWire),
     /* The vault's own transactions, newest first, the same list its history of outputs is read from. */
-    createdBy: async (vault, commitment) => {
-      const found = await transactionThatCreatedOutput(vault, commitment, { transactions: vaultTransactions, events });
-      return found === null ? null : { transactionHash: found.transactionHash, events: found.events.map(eventOnTheWire) };
-    },
+    createdBy: async (address, commitment) => {
+      const found = await transactionThatCreatedOutput(address, commitment, {
+        transactions: vaultTransactions,
+        events
+      });
+      return found === null
+        ? null
+        : { transactionHash: found.transactionHash, events: found.events.map(eventOnTheWire) };
+    }
   };
 }
 
@@ -99,9 +123,12 @@ export async function vaultChainFromTheIndexer(indexer: { url: string; wsUrl: st
 export function vaultVerifierKeysIn(root: string): () => Promise<ReadonlyMap<string, Uint8Array>> {
   let read: Map<string, Uint8Array> | null = null;
   return async () => {
-    read ??= new Map(VAULT_CIRCUITS.map((c) => [
-      c, new Uint8Array(readFileSync(join(root, 'contracts', 'managed-vault', 'keys', `${c}.verifier`))),
-    ]));
+    read ??= new Map(
+      VAULT_CIRCUITS.map((c) => [
+        c,
+        new Uint8Array(readFileSync(join(root, 'contracts', 'managed-vault', 'keys', `${c}.verifier`)))
+      ])
+    );
     return read;
   };
 }
@@ -110,49 +137,60 @@ export function vaultVerifierKeysIn(root: string): () => Promise<ReadonlyMap<str
 export function accountVerifierKeysIn(root: string): () => Promise<ReadonlyMap<string, Uint8Array>> {
   let read: Map<string, Uint8Array> | null = null;
   return async () => {
-    read ??= new Map(DEPLOYED_CIRCUITS.map((c) => [
-      c, new Uint8Array(readFileSync(join(root, 'contracts', 'managed', 'keys', `${c}.verifier`))),
-    ]));
+    read ??= new Map(
+      DEPLOYED_CIRCUITS.map((c) => [
+        c,
+        new Uint8Array(readFileSync(join(root, 'contracts', 'managed', 'keys', `${c}.verifier`)))
+      ])
+    );
     return read;
   };
 }
 
 /**
- * **WHAT THIS SERVICE READS A COMPANY'S CREATION AGAINST, BUILT HERE FROM THIS
- * BUILD'S OWN ARTEFACTS UNDER `root`**: the account's state at deploy, by the
- * same assembly the founding signer's device builds it with, from what was
- * recorded when the company was made; the first step's verifying keys; and the
- * second step, by the one builder the founding signer's wallet signs.
+ * What this service reads a company's creation against, from this build's artefacts under `root`: the account's state at
+ * deploy as the founding device assembles it, the first step's verifying keys, and the second step its wallet signs.
  */
 export function accountCreationExpectationsIn(root: string) {
   const keysOf = accountVerifierKeysIn(root);
   const loaded = (async () => {
-    const [L, runtime, contracts, compactJs, account, witnessesModule, zk, labels, types, providers, modules] = await Promise.all([
-      import('@midnightntwrk/ledger-v9'),
-      import('@midnight-ntwrk/compact-runtime'),
-      import('@midnight-ntwrk/midnight-js-contracts'),
-      import('@midnight-ntwrk/compact-js'),
-      import('../../contracts/managed/contract/index.js'),
-      import('../../contracts/src/witnesses.js'),
-      import('@midnight-ntwrk/midnight-js-node-zk-config-provider'),
-      import('midnight-identity/profile/company-label'),
-      import('@midnight-ntwrk/midnight-js-types'),
-      import('../midnight/providers.js'),
-      import('../midnight/contract-modules.js'),
-    ]);
-    const CompiledContract = (compactJs as any).CompiledContract;
+    const [L, runtime, contracts, compactJs, account, witnessesModule, zk, labels, types, providers, modules] =
+      await Promise.all([
+        import('@midnightntwrk/ledger-v9'),
+        import('@midnight-ntwrk/compact-runtime'),
+        import('@midnight-ntwrk/midnight-js-contracts'),
+        import('@midnight-ntwrk/compact-js'),
+        import('../../contracts/managed/contract/index.js'),
+        import('../../contracts/src/witnesses.js'),
+        import('@midnight-ntwrk/midnight-js-node-zk-config-provider'),
+        import('midnight-identity/profile/company-label'),
+        import('@midnight-ntwrk/midnight-js-types'),
+        import('../midnight/providers.js'),
+        import('../midnight/contract-modules.js')
+      ]);
+    const { CompiledContract } = compactJs;
     return {
-      L: L as any, runtime: runtime as any, labels, account: account as any,
+      L,
+      runtime,
+      labels,
+      account,
       contracts: contractCallsOf({
-        contracts, types, ledger: L, ContractState: runtime.ContractState, settingsFor: providers.transactionSettingsFor,
-        accountModuleFor: modules.accountModuleFor,
+        contracts,
+        types,
+        ledger: L,
+        ContractState: runtime.ContractState,
+        settingsFor: providers.transactionSettingsFor,
+        accountModuleFor: modules.accountModuleFor
       }),
-      compiled: CompiledContract.make('ConfidentialAccount', (account as any).Contract).pipe(
-        CompiledContract.withWitnesses((witnessesModule as any).witnesses)),
-      zkConfig: new zk.NodeZkConfigProvider(join(root, 'contracts', 'managed')),
+      compiled: CompiledContract.make('ConfidentialAccount', account.Contract).pipe(
+        CompiledContract.withWitnesses(witnessesModule.witnesses)
+      ),
+      zkConfig: new zk.NodeZkConfigProvider(join(root, 'contracts', 'managed'))
     };
   })();
-  loaded.catch(() => { /* asked again by each caller, which then says why */ });
+  loaded.catch(() => {
+    /* asked again by each caller, which then says why */
+  });
   return {
     async stateOf(opening: AccountOpeningRecord): Promise<Uint8Array> {
       const d = await loaded;
@@ -162,61 +200,81 @@ export function accountCreationExpectationsIn(root: string) {
       const state = await heldStateFromTheStart(
         { ledger: d.L, runtimeState: d.runtime.ContractState, contracts: d.contracts, network: PAIR_NETWORK },
         {
-          compiled: d.compiled, zkConfig: d.zkConfig, args: [leaf, d.labels.companyLabelBytes(label)], circuits: CREATION_STEPS.first,
-          holders: { committee: [{ tag: opening.foundingKey.tag, value: opening.foundingKey.value.toLowerCase() }], threshold: 1 },
-        });
+          compiled: d.compiled,
+          zkConfig: d.zkConfig,
+          args: [leaf, d.labels.companyLabelBytes(label)],
+          circuits: CREATION_STEPS.first,
+          holders: {
+            committee: [{ tag: opening.foundingKey.tag, value: opening.foundingKey.value.toLowerCase() }],
+            threshold: 1
+          }
+        }
+      );
       return state.serialize();
     },
     async firstKeys(): Promise<ReadonlyMap<string, Uint8Array>> {
       const all = await keysOf();
-      return new Map(CREATION_STEPS.first.map((c) => [c, all.get(c)!] as [string, Uint8Array]));
+      return new Map(CREATION_STEPS.first.map((c): [string, Uint8Array] => [c, keyOf(all, c)]));
     },
     async allKeys(): Promise<ReadonlyMap<string, Uint8Array>> {
       return keysOf();
     },
     async payKeyCommitment(state: unknown): Promise<string | null> {
       const { account } = await loaded;
-      /* Read as the contract runtime reads a state, whichever reader served it. */
-      const asRead = asThisRuntimeReadsIt(state as { serialize(): Uint8Array });
-      const roles = (account.ledger(asRead.data) as { signerRoles?: unknown })?.signerRoles;
-      if (roles == null || typeof (roles as { member?: unknown }).member !== 'function') {
-        throw new Error('the account\'s state does not carry its roles map as this build reads it.');
-      }
-      return payKeyCommitmentIn(account.pureCircuits, roles as never);
+      return payKeyCommitmentIn(account.pureCircuits, account.ledger(asRuntime(state).data).signerRoles);
     },
     async insertDataToSign(account: string): Promise<Uint8Array> {
       const d = await loaded;
       const all = await keysOf();
       const { update } = buildCreationInsert(d.L, {
-        address: account, counter: 0n, onChain: CREATION_STEPS.first,
-        keys: new Map(CREATION_STEPS.second.map((c) => [c, all.get(c)!] as [string, Uint8Array])), steps: CREATION_STEPS,
+        address: account,
+        counter: 0n,
+        onChain: CREATION_STEPS.first,
+        keys: new Map(CREATION_STEPS.second.map((c): [string, Uint8Array] => [c, keyOf(all, c)])),
+        steps: CREATION_STEPS
       });
-      return (update as { dataToSign: Uint8Array }).dataToSign;
+      return update.dataToSign;
     },
-    async verifier(): Promise<(key: { tag: string; value: string }, data: Uint8Array, signature: { tag: string; value: string }) => boolean> {
+    async verifier(): Promise<
+      (key: { tag: string; value: string }, data: Uint8Array, signature: { tag: string; value: string }) => boolean
+    > {
       const { L } = await loaded;
       return (key, data, signature) => {
-        try { return L.verifySignature(key as never, data, signature as never); } catch { return false; }
+        if (!isSignatureKind(key.tag) || !isSignatureKind(signature.tag)) return false;
+        try {
+          return L.verifySignature({ tag: key.tag, value: key.value }, data, {
+            tag: signature.tag,
+            value: signature.value
+          });
+        } catch {
+          return false; /* a key or signature the ledger cannot read verifies nothing */
+        }
       };
-    },
+    }
   };
 }
 
 /** The public half of this deployment's temporary account key, or `undefined` when it keeps none. */
 export async function accountTemporaryVerifyingKey(
-  choice: MaintenanceAuthorityChoice | undefined,
+  choice: MaintenanceAuthorityChoice | undefined
 ): Promise<{ tag: string; value: string } | undefined> {
   if (choice === undefined || choice.kind !== 'single-key') return undefined;
   const L = await import('@midnightntwrk/ledger-v9');
-  const vk = L.signatureVerifyingKey({ tag: choice.signingKey.tag, value: choice.signingKey.value } as never);
+  const { tag, value } = choice.signingKey;
+  if (!isSignatureKind(tag)) throw new Error(`the temporary account key is of no kind the ledger signs with: ${tag}`);
+  const vk = L.signatureVerifyingKey({ tag, value });
   return { tag: vk.tag, value: vk.value };
 }
 
 /** A proving provider for a transaction that calls no circuit: it is never asked, and says so if it is. */
 const neverAsked = {
-  check: async () => { throw new Error('a change to a contract\'s rules calls no circuit, and a circuit was asked to be checked'); },
-  prove: async () => { throw new Error('a change to a contract\'s rules calls no circuit, and a circuit was asked to be proved'); },
-  lookupKey: async () => undefined,
+  check: async () => {
+    throw new Error("a change to a contract's rules calls no circuit, and a circuit was asked to be checked");
+  },
+  prove: async () => {
+    throw new Error("a change to a contract's rules calls no circuit, and a circuit was asked to be proved");
+  },
+  lookupKey: async () => undefined
 };
 
 /** What assembling one committee change leaves: how far the signing is, and the transaction once it is complete. */
@@ -232,29 +290,46 @@ export interface CommitteeChangeAssembled {
 }
 
 /**
- * **A CONTRACT'S COMMITTEE CHANGE, PUT TOGETHER FROM SIGNATURES ITS
- * COMMITTEE'S WALLETS MADE.** Only a signature that verifies under the key at
- * the place it names on the committee holding the contract now counts, and a
- * transaction comes back only once those reach that committee's threshold on
- * the chain (`buildCommitteeChange`). It is signed by nobody here: this service
- * holds no committee key, and the builder takes none.
+ * A contract's committee change from the signatures its committee's wallets made, proven once they reach the threshold on the
+ * chain (`buildCommitteeChange`). This service holds no committee key and signs nothing.
  */
 export function committeeChangeWith(
   network: string,
-  now: () => number = Date.now,
+  now: () => number = Date.now
 ): (input: {
-  read: AuthorityRead; to: Committee; signatures: readonly PlaceSignature[]; label: string;
+  read: AuthorityRead;
+  to: Committee;
+  signatures: readonly PlaceSignature[];
+  label: string;
 }) => Promise<CommitteeChangeAssembled> {
   return async ({ read, to, signatures, label }) => {
     const L = await import('@midnightntwrk/ledger-v9');
-    const built = buildCommitteeChange(L as unknown as CommitteeChangeLedger, {
-      read, to, signatures, network, label, ttl: new Date(now() + 30 * 60_000),
+    const built = buildCommitteeChange(L, {
+      read,
+      to,
+      signatures,
+      network,
+      label,
+      ttl: new Date(now() + 30 * 60_000)
     });
     if (built.unproven === null) {
-      return { have: built.have, required: built.required, indexesSigned: built.indexesSigned, counted: built.counted, proven: null };
+      return {
+        have: built.have,
+        required: built.required,
+        indexesSigned: built.indexesSigned,
+        counted: built.counted,
+        proven: null
+      };
     }
-    const proven = await (built.unproven as { prove(p: unknown, c: unknown): Promise<{ serialize(): Uint8Array }> })
-      .prove(neverAsked, (L as unknown as { CostModel: { initialCostModel(): unknown } }).CostModel.initialCostModel());
-    return { have: built.have, required: built.required, indexesSigned: built.indexesSigned, counted: built.counted, proven: proven.serialize() };
+    if (!(built.unproven instanceof L.Transaction))
+      throw new Error('the committee change was not built as a transaction');
+    const proven = await built.unproven.prove(neverAsked, L.CostModel.initialCostModel());
+    return {
+      have: built.have,
+      required: built.required,
+      indexesSigned: built.indexesSigned,
+      counted: built.counted,
+      proven: proven.serialize()
+    };
   };
 }

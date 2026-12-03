@@ -1,37 +1,63 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
+/* An approved payroll run is paid in the wallet, in one window, from its own reads, through the one payment path: the path
+ * and what it reads are stood in for, and what is pinned is what the wallet decides before anything is sent. */
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
-import { intentShapeOf, routeOf, type ActIntent } from 'midnight-identity/profile/request';
+import { type ActIntent, intentShapeOf, routeOf } from 'midnight-identity/profile/request';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type { RoundOnChain } from '../../../../packages/web-shared/src/account-calls-read.js';
+import type * as LegPaid from '../../../../packages/web-shared/src/leg-paid-here.js';
+import type * as PaymentsMade from '../../../../packages/web-shared/src/payments-made-here.js';
+import type * as Rounds from '../../../../packages/web-shared/src/payroll-rounds-here.js';
+import type * as RoundOpened from '../../../../packages/web-shared/src/round-opened-here.js';
+import type { ChargeInFlight } from '../../../../packages/web-shared/src/run-charged-here.js';
+import type * as RunRebuilt from '../../../../packages/web-shared/src/run-rebuilt-here.js';
+import { inFlightInMemory } from '../../../../packages/web-shared/src/vault-operation.test-support.js';
+import type { PaymentInFlight } from '../../../../packages/web-shared/src/vault-payment-in-flight.js';
+import type { PayrollRound } from '../../../../src/core/account.js';
+import type { LedgerForm } from '../../../../src/core/assets.js';
 import { PUBLIC_PAYMENT_SAYS } from '../../../../src/core/movement.js';
+import type { Employee, PayrollRun, RunLeg } from '../../../../src/core/types.js';
+import type { PrivatePaymentOrderOnTheWire } from '../../../../src/midnight/private-payment-wire.js';
+import { aOneSeatDirectory } from '../../../../src/testing/a-companys-records-read-here.js';
+import { aWorkerAnswering } from '../../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
+import { holdersAdopting } from '../../../../src/testing/account-holders-adopting.js';
+import { acmeAccountOf } from '../../../../src/testing/acme-account-of-signers.js';
 import { registryWithTestPrivateForms, TEST_TOKEN } from '../../../../src/testing/assets.js';
-import { StepRefused, type StepContext } from './definition.js';
-import { viewOverItsApi, stepOverItsCall } from './step-views.test-support.js';
+import {
+  ACCOUNT,
+  aChainServing,
+  aCompanyKeyHere,
+  aCompanyReachServing,
+  aStepContext,
+  HELD,
+  intent as anIntent,
+  judgesServing,
+  nothingElse,
+  refusedAs,
+  setFirst,
+  WORDS
+} from './a-company-reach.test-support.js';
+import type { StepContext } from './definition.js';
+import type { PayRunReach } from './pay-run.js';
 import { pinnedIn } from './seats-the-words-make.test-support.js';
+import { viewOverItsApi } from './step-views.test-support.js';
+import type * as Upkeep from './upkeep.js';
 
-/*
- * **AN APPROVED PAYROLL RUN IS PAID IN THE WALLET, IN ONE WINDOW, FROM ITS OWN READS, THROUGH THE ONE PAYMENT PATH.**
- * The payment path itself (`payAnApprovedLeg`, whose own work is leg-paid-here.test.ts's), what the device makes for
- * the leg (`legToPayHere`), the run and rounds it opens and the proposal's own record are stood in for here; what is
- * pinned is what the wallet decides before anything is sent: the run is the one shown, from the vault its proposal
- * names; the chain holds the proposal open at its bar; the window is open now; and what it tells the page, also when
- * the leg stops part way.
- */
-
+type PaidWith = Parameters<typeof LegPaid.payAnApprovedLeg>;
 const t = vi.hoisted(() => ({
   calls: [] as string[],
-  paid: [] as Array<{ doors: any; leg: any }>,
-  payAnswer: null as null | (() => Promise<unknown>),
-  order: null as any,
-  run: null as unknown,
-  rounds: [] as unknown[],
-  opened: null as unknown,
-  standing: { held: 'open', approvals: 2, needed: 2, raisedAt: 1, approvedHere: true } as Record<string, unknown>,
+  paid: [] as { doors: PaidWith[0]; leg: PaidWith[1] }[],
+  payAnswer: null as null | (() => Promise<LegPaid.LegPaid>),
+  order: null as PrivatePaymentOrderOnTheWire | null,
+  run: null as PayrollRun | null,
+  rounds: [] as PayrollRound[],
+  opened: null as Awaited<ReturnType<typeof RoundOpened.openTheRoundHere>> | null,
+  standing: { held: 'open', approvals: 2, needed: 2, raisedAt: 1, approvedHere: true } as RoundOnChain,
   held: [] as string[]
 }));
 vi.mock('../../../../packages/web-shared/src/leg-paid-here.js', async (real) => ({
-  ...(await real<typeof import('../../../../packages/web-shared/src/leg-paid-here.js')>()),
-  payAnApprovedLeg: async (doors: any, leg: any) => {
+  ...(await real<typeof LegPaid>()),
+  payAnApprovedLeg: async (...[doors, leg]: PaidWith): Promise<LegPaid.LegPaid> => {
     t.calls.push('pay');
     t.paid.push({ doors, leg });
     if (t.payAnswer !== null) return t.payAnswer();
@@ -39,56 +65,61 @@ vi.mock('../../../../packages/web-shared/src/leg-paid-here.js', async (real) => 
       paid: [0, 1],
       sentNotNamed: [],
       alreadyPaid: [],
-      steps: [{ kind: 'charge', spentBefore: 0n }, { kind: 'payment' }, { kind: 'payment' }]
+      steps: [
+        { kind: 'charge', spentBefore: 0n },
+        { kind: 'payment', index: 0, transactionHash: 'a1', seenAs: 'its-own-transaction' },
+        { kind: 'payment', index: 1, transactionHash: 'a2', seenAs: 'its-own-transaction' }
+      ]
     };
   }
 }));
 vi.mock('../../../../packages/web-shared/src/payments-made-here.js', async (real) => ({
-  ...(await real<typeof import('../../../../packages/web-shared/src/payments-made-here.js')>()),
-  legToPayHere: async (
-    _records: unknown,
-    _account: string,
-    runId: string,
-    _k: unknown,
-    _d: unknown,
-    which: unknown,
-    retry?: string
-  ) => {
+  ...(await real<typeof PaymentsMade>()),
+  legToPayHere: async (...a: Parameters<typeof PaymentsMade.legToPayHere>) => {
+    const [, , runId, , , which, retry] = a;
     t.calls.push(`made ${runId} ${JSON.stringify(which)} ${retry ?? 'leg'}`);
-    return { order: t.order, proposalId: retry ?? 'prp_leg' };
+    return { order: setFirst(t.order, 'the order'), proposalId: retry ?? 'prp_leg' };
   }
 }));
 vi.mock('../../../../packages/web-shared/src/run-rebuilt-here.js', async (real) => ({
-  ...(await real<typeof import('../../../../packages/web-shared/src/run-rebuilt-here.js')>()),
-  keptRunHere: async (_records: unknown, _account: string, runId: string) => {
+  ...(await real<typeof RunRebuilt>()),
+  keptRunHere: async (...a: Parameters<typeof RunRebuilt.keptRunHere>) => {
+    const [, accountId, runId] = a;
     t.calls.push(`open ${runId}`);
     if (t.run === null) throw new Error("This company's records hold no payroll run by that name");
-    return { sealed: {}, run: t.run };
-  },
+    const { id, period, status, payslips } = t.run;
+    return {
+      sealed: { id, accountId, period, status, payslips, keyEpoch: 0, sealed: { iv: '00', tag: '00', body: '00' } },
+      run: t.run
+    };
+  }
+}));
+vi.mock('../../../../packages/web-shared/src/payroll-rounds-here.js', async (real) => ({
+  ...(await real<typeof Rounds>()),
   payrollRoundsHere: () => t.rounds
 }));
 vi.mock('../../../../packages/web-shared/src/round-opened-here.js', async (real) => ({
-  ...(await real<typeof import('../../../../packages/web-shared/src/round-opened-here.js')>()),
+  ...(await real<typeof RoundOpened>()),
   openTheRoundHere: async () => {
     t.calls.push('opened');
-    return t.opened;
+    return setFirst(t.opened, 'the opened round');
   }
 }));
 vi.mock('./upkeep.js', async (real) => {
-  const actual = await real<typeof import('./upkeep.js')>();
+  const actual = await real<typeof Upkeep>();
   return {
     ...actual,
-    upkeepSteps: (company: { reach: (c: unknown) => Promise<unknown> }) => ({
+    upkeepSteps: (...[company]: Parameters<typeof Upkeep.upkeepSteps>) => ({
       first: {
         title: { key: 'act.upkeep.step.first' },
-        run: async (c: unknown) => {
+        run: async (c: StepContext) => {
           t.calls.push('upkeep-first');
           await company.reach(c);
         }
       },
       last: {
         title: { key: 'act.upkeep.step.last' },
-        run: async (c: unknown) => {
+        run: async (c: StepContext) => {
           t.calls.push('upkeep-last');
           await company.reach(c);
         }
@@ -105,15 +136,7 @@ const { PaymentLandedUnrecorded, PaymentNotYetSeen, PaymentStillInFlight } =
 const { PublicPaymentNotYetSeen } = await import('../../../../packages/web-shared/src/vault-public-payout.js');
 const { pureCircuits: P } = await import('../../../../contracts/managed/contract/index.js');
 
-const secret = newSecret();
-const identity = identityFromSecret(secret);
 const LABEL = drawCompanyLabel();
-const ACCOUNT = 'c0'.repeat(32);
-/* The saved keys hold only the company's pin: the steps here are handed their reach of the company. */
-const PINNED_ONLY = {
-  open: () => ({ read: () => pinnedIn({ accounts: {} }, LABEL, ACCOUNT) }),
-  keep: async () => {}
-} as never;
 const VAULT = 'de'.repeat(32);
 const NOW_MS = 1_800_000_000_000;
 const NOW = NOW_MS / 1000;
@@ -124,53 +147,36 @@ const SEAT = {
   blinding: '03'.repeat(32),
   scope: '04'.repeat(32)
 };
-const KEYS = {
-  epoch: 0,
-  key: '11'.repeat(32),
-  newest: 0,
-  keyAt: () => '11'.repeat(32),
-  sealing: () => ({ key: '11'.repeat(32), epoch: 0 })
-};
-const WORDS = JSON.parse(readFileSync(new URL('../locales/en.json', import.meta.url), 'utf8')) as Record<
-  string,
-  string
->;
-const LEG = `${TEST_TOKEN}:shielded`;
-const PUBLIC_LEG = `${TEST_TOKEN}:unshielded`;
+const LEG: RunLeg = `${TEST_TOKEN}:shielded`;
+const PUBLIC_LEG: RunLeg = `${TEST_TOKEN}:unshielded`;
 const hexOf = (b: Uint8Array): string => Buffer.from(b).toString('hex');
 const DIGEST = '5d'.repeat(32);
 const SALT = '5a'.repeat(32);
-const OPENED = (vault: string) => ({
+const OPENED = (vault: string): Awaited<ReturnType<typeof RoundOpened.openTheRoundHere>> => ({
+  summary: 'Payroll 2027-01, 2 recipients',
   digest: DIGEST,
   vault,
   salt: SALT,
-  chainId: hexOf(
-    (P as any).proposalIdOf(Buffer.from(DIGEST, 'hex'), Buffer.from(vault, 'hex'), Buffer.from(SALT, 'hex'))
-  )
+  chainId: hexOf(P.proposalIdOf(Buffer.from(DIGEST, 'hex'), Buffer.from(vault, 'hex'), Buffer.from(SALT, 'hex')))
 });
 
-const intent = (fields: Record<string, string | undefined> = {}): ActIntent =>
-  ({
-    name: 'pay-run',
-    fields: Object.fromEntries(
-      Object.entries({
-        record: 'acc_1',
-        company: LABEL,
-        account: ACCOUNT,
-        proposal: 'prp_leg',
-        run: 'run_1',
-        period: '2027-01',
-        vault: VAULT,
-        token: TEST_TOKEN,
-        form: 'private',
-        payees: '2',
-        total: '300',
-        ...fields
-      }).filter(([, v]) => v !== undefined)
-    ) as Record<string, string>
-  }) as ActIntent;
+const intent = (fields: Readonly<Record<string, string | undefined>> = {}): ActIntent =>
+  anIntent('pay-run', {
+    record: 'acc_1',
+    company: LABEL,
+    account: ACCOUNT,
+    proposal: 'prp_leg',
+    run: 'run_1',
+    period: '2027-01',
+    vault: VAULT,
+    token: TEST_TOKEN,
+    form: 'private',
+    payees: '2',
+    total: '300',
+    ...fields
+  });
 
-const employee = (id: string, amount: bigint, form?: string) => ({
+const employee = (id: string, amount: bigint, form?: LedgerForm): Employee => ({
   id,
   name: `Person ${id}`,
   wrappingPublicKey: null,
@@ -178,7 +184,7 @@ const employee = (id: string, amount: bigint, form?: string) => ({
   amount,
   ...(form === undefined ? {} : { form })
 });
-const RAISED = (leg = LEG, form?: string) => ({
+const RAISED = (leg = LEG, form?: LedgerForm): PayrollRun => ({
   id: 'run_1',
   accountId: 'acc_1',
   period: '2027-01',
@@ -189,22 +195,35 @@ const RAISED = (leg = LEG, form?: string) => ({
   proposalIds: { [leg]: 'prp_leg' },
   payout: {
     [leg]: {
+      root: '9a'.repeat(32),
+      payees: 2n,
+      leaves: [],
+      facts: [],
+      runId: `run_1:${leg}`,
+      epoch: 0,
       vault: VAULT,
       opensAt: BigInt(NOW - 60),
       closesAt: BigInt(NOW + 86_400),
       retries: [
         {
           originalIndices: [1],
+          root: '9b'.repeat(32),
+          payees: 1n,
           vault: VAULT,
           opensAt: BigInt(NOW - 60),
           closesAt: BigInt(NOW + 86_400),
-          proposalId: 'prp_retry'
+          proposalId: 'prp_retry',
+          proposedBy: 's1',
+          at: 'now'
         }
       ]
     }
   }
 });
-const ORDER = (over: Record<string, unknown> = {}, paid: boolean[] = [false, false]) => ({
+const ORDER = (
+  over: Partial<PrivatePaymentOrderOnTheWire> = {},
+  paid: boolean[] = [false, false]
+): PrivatePaymentOrderOnTheWire => ({
   asset: TEST_TOKEN,
   form: 'shielded',
   symbol: 'T',
@@ -215,10 +234,21 @@ const ORDER = (over: Record<string, unknown> = {}, paid: boolean[] = [false, fal
   payees: String(paid.length),
   opensAt: String(NOW - 60),
   closesAt: String(NOW + 86_400),
-  payments: paid.map((p, i) => ({ index: i, kind: 'shielded', leaf: `${i}d`.padEnd(64, '0'), amount: '100', paid: p })),
+  payments: paid.map((p, i) => ({
+    index: i,
+    kind: 'shielded',
+    payee: 'ab'.repeat(32),
+    token: TEST_TOKEN,
+    leaf: `${i}d`.padEnd(64, '0'),
+    amount: '100',
+    blinding: '00'.repeat(32),
+    nonce: '00'.repeat(32),
+    path: [],
+    paid: p
+  })),
   ...over
 });
-const roundOf = (id = 'prp_leg', form = 'shielded') => ({
+const roundOf = (id = 'prp_leg', form: LedgerForm = 'shielded'): PayrollRound => ({
   id,
   runId: 'run_1',
   asset: TEST_TOKEN,
@@ -228,110 +258,106 @@ const roundOf = (id = 'prp_leg', form = 'shielded') => ({
 });
 
 const ctxWith = (i: ActIntent) => {
-  const told: Record<string, unknown> = {};
-  const ctx = stepOverItsCall({
+  const told: Record<string, string | number> = {};
+  const ctx = aStepContext({
     intent: i,
-    asker: { origin: 'https://app.example', name: 'Payroll', rdns: 'example.payroll' },
-    person: 'usr_a',
-    held: { identity, secret, account: 0 },
-    at: { step: 3, steps: 5 },
-    signal: new AbortController().signal,
-    relay: async () => {
-      throw new Error('a run is paid through its calls, never a bare relay');
-    },
-    call: async () => ({ status: 200, body: {} }),
-    tell: (o: Record<string, unknown>) => {
+    steps: 5,
+    keys: pinnedIn({ accounts: {} }, LABEL, ACCOUNT),
+    tell: (o) => {
       Object.assign(told, o);
-    },
-    keyring: PINNED_ONLY
-  }) as unknown as StepContext;
+    }
+  });
   return { ctx, told };
 };
 const reachOf = () =>
-  viewOverItsApi({
-    accountId: 'acc_1',
-    label: LABEL,
-    account: ACCOUNT,
-    seat: SEAT,
-    leaf: 'aa'.repeat(32),
-    companyKey: '11'.repeat(32),
-    api: async (path: string) =>
-      path.endsWith('/standing') ? { id: 'prp_leg', chainId: OPENED(VAULT).chainId, status: 'open' } : [],
-    send: async () => ({ status: 200, body: {} }),
-    holders: async () => ({
-      seats: ['aa'.repeat(32)],
-      committee: [],
-      threshold: 1,
-      approvals: 1,
-      vaultThresholds: [{ vault: VAULT, threshold: 2 }],
-      adoptedVaults: [VAULT],
-      account: ACCOUNT
-    }),
-    judges: {
-      directoryHereFor: () => async () => ({
-        dir: { seats: [] },
-        leafOf: () => null,
-        records: { asked: { kinds: { has: () => true } }, history: new Map(), notYetAnchored: [] }
+  viewOverItsApi(
+    aCompanyReachServing({
+      accountId: 'acc_1',
+      label: LABEL,
+      account: ACCOUNT,
+      seat: SEAT,
+      leaf: 'aa'.repeat(32),
+      companyKey: '11'.repeat(32),
+      api: async (path: string) =>
+        path.endsWith('/standing') ? { id: 'prp_leg', chainId: OPENED(VAULT).chainId, status: 'open' } : [],
+      send: async () => ({ status: 200, body: {} }),
+      holders: async () => ({
+        ...holdersAdopting([VAULT]),
+        seats: ['aa'.repeat(32)],
+        vaultThresholds: [{ vault: VAULT, threshold: 2 }],
+        account: ACCOUNT
       }),
-      filingJudgeFor: () => async () => null,
-      leavesFor: () => async () => [],
-      keysFoundFor: async () => ({})
-    },
-    sealed: {},
-    companyKeys: KEYS,
-    roster: async () => ({ id: 'acc_1', signers: [], policy: { threshold: 1, limitsByRole: {} } }),
-    builder: {
-      roundsOnChain: async ({ chainIds }: { chainIds: string[] }) =>
-        Object.fromEntries(chainIds.map((id) => [id, t.standing]))
-    },
-    chain: {
-      indexer: { indexerUri: 'https://indexer.wallet.example', indexerWsUri: 'wss://indexer.wallet.example' },
-      callState: async () => ({ blockHash: 'b'.repeat(64), accountState: 'AS', parameters: 'PP' }),
-      /* The account's record of payments, as the wallet's own indexer reads it: the entries it holds. */
-      payments: async (_a: string, _l: string, entries: string[]) => ({
-        payKeyCommitment: null,
-        held: entries.filter((e) => t.held.includes(e)),
-        openRounds: [],
-        entries: entries.length
+      judges: judgesServing({
+        directoryHereFor: () => async () => {
+          const one = await aOneSeatDirectory('acc_1', 's1', '00'.repeat(32));
+          return { ...one, dir: { ...one.dir, seats: [] } };
+        },
+        /* Every filing believed, and no seat's leaf read: what the wallet decides here does not rest on them. */
+        filingJudgeFor: () => async () => () => null,
+        leavesFor: () => async () => []
       }),
-      roles: async () => []
-    }
-  });
-const reach = {
-  chain: () => ({}) as never,
-  builder: () => ({}) as never,
+      companyKeys: aCompanyKeyHere(),
+      roster: async () => ({ ...acmeAccountOf('acc_1', [], ACCOUNT, LABEL), notBelieved: [], refused: [] }),
+      builder: aWorkerAnswering({
+        roundsOnChain: async ({ chainIds }) => Object.fromEntries(chainIds.map((id) => [id, t.standing]))
+      }),
+      chain: aChainServing({
+        indexer: { indexerUri: 'https://indexer.wallet.example', indexerWsUri: 'wss://indexer.wallet.example' },
+        callState: async () => ({ blockHash: 'b'.repeat(64), accountState: 'AS', parameters: 'PP' }),
+        /* The account's record of payments, as the wallet's own indexer reads it: the entries it holds. */
+        payments: async (_a: string, _l: string, entries: string[]) => ({
+          payKeyCommitment: null,
+          held: entries.filter((e) => t.held.includes(e)),
+          openRounds: [],
+          entries: entries.length
+        }),
+        roles: async () => []
+      })
+    })
+  );
+const reach: PayRunReach = {
+  chain: () => aChainServing({}),
+  builder: () => aWorkerAnswering({}),
   now: () => NOW_MS,
-  pause: async () => {},
-  secrets: () => ({}) as never,
-  reachFor: async () => reachOf() as never,
+  pause: async () => undefined,
+  secrets: () => ({
+    keep: nothingElse('keeping a vault secret'),
+    held: nothingElse('reading a vault secret'),
+    drop: nothingElse('dropping a vault secret')
+  }),
+  reachFor: async () => reachOf(),
   assets: registryWithTestPrivateForms(),
-  network: 'undeployed' as const,
+  network: 'undeployed',
   waitMs: 3,
   everyMs: 1,
-  kept: () => ({ payments: {} as never, charges: {} as never }),
+  kept: () => ({ payments: inFlightInMemory<PaymentInFlight>(), charges: inFlightInMemory<ChargeInFlight>() }),
   mergesProvedHere: async () => true
 };
-const action = (over: Record<string, unknown> = {}) => payRunAction({ ...reach, ...over } as never);
-const run = async (i: ActIntent, over: Record<string, unknown> = {}) => {
+const action = (r: PayRunReach = reach) => payRunAction(r);
+const run = async (i: ActIntent, r: PayRunReach = reach) => {
   const { ctx, told } = ctxWith(i);
-  for (const s of action(over).steps(i)) {
-    if (s.notNeeded?.(told as never)) continue;
+  for (const s of action(r).steps(i)) {
+    if (s.notNeeded?.(told)) continue;
     await s.run(ctx);
   }
   return told;
 };
 const stopped = async (
   i: ActIntent
-): Promise<{ key: string; values: Record<string, unknown> | undefined; told: Record<string, unknown> }> => {
+): Promise<{
+  key: string;
+  values: Readonly<Record<string, string | number>> | undefined;
+  told: Record<string, string | number>;
+}> => {
   const { ctx, told } = ctxWith(i);
-  try {
-    for (const s of action().steps(i)) await s.run(ctx);
-  } catch (e) {
-    expect(e).toBeInstanceOf(StepRefused);
-    return { key: (e as StepRefused).words.key, values: (e as StepRefused).words.values as never, told };
-  }
-  throw new Error('the action did not stop');
+  const refused = await refusedAs(
+    (async () => {
+      for (const s of action().steps(i)) await s.run(ctx);
+    })()
+  );
+  return { key: refused.words.key, values: refused.words.values, told };
 };
+const firstPaid = () => setFirst(t.paid[0] ?? null, 'a leg paid');
 
 beforeEach(() => {
   t.calls = [];
@@ -347,14 +373,16 @@ beforeEach(() => {
 
 describe('THE WINDOW SHOWS THE RUN AS THE PAGE GAVE IT, AND WHAT ITS FORM MAKES PUBLIC, BEFORE THE PASSKEY', () => {
   it("names the page's words as the page's, says a public run puts every address and amount on the record, and holds every word it uses", async () => {
-    const keys = (await action().shown(intent())).map((l) => [l.key, l.from]);
+    const keys = (await action().shown(intent())).map((l): [string, string] => [l.key, l.from]);
     /* RED WHEN: the proposal, month, people, total or vault is shown as something the wallet read itself. */
     for (const k of ['proposal', 'run', 'list-employees', 'period', 'payees', 'total', 'vault'])
       expect(keys, k).toContainEqual([`act.pay-run.shown.${k}`, 'page']);
     for (const k of ['private', 'matched', 'pay', 'merge', 'again', 'nothing-else'])
       expect(keys, k).toContainEqual([`act.pay-run.shown.${k}`, 'action']);
     /* RED WHEN: a wallet that cannot prove a merge promises one before the passkey. */
-    const unmerged = (await action({ mergesProvedHere: async () => false }).shown(intent())).map((l) => l.key);
+    const unmerged = (await action({ ...reach, mergesProvedHere: async () => false }).shown(intent())).map(
+      (l) => l.key
+    );
     expect(unmerged).toContain('act.pay-run.shown.no-merge');
     expect(unmerged).not.toContain('act.pay-run.shown.merge');
     expect(WORDS['act.pay-run.shown.pay']).not.toMatch(/merg/u);
@@ -394,7 +422,7 @@ describe('THE WINDOW SHOWS THE RUN AS THE PAGE GAVE IT, AND WHAT ITS FORM MAKES 
       'stopped-unseen'
     ];
     for (const k of [
-      ...keys.map(([k]) => k!),
+      ...keys.map(([key]) => key),
       'act.pay-run.shown.list-vendors',
       'act.pay-run.shown.total-raw',
       'act.pay-run.shown.no-merge',
@@ -409,16 +437,16 @@ describe('THE WINDOW SHOWS THE RUN AS THE PAGE GAVE IT, AND WHAT ITS FORM MAKES 
   });
 
   it('refuses at the check a request that names no company, no proposal, or no run it can read', async () => {
-    expect(await action().check(intent({ record: undefined }), {} as never)).toMatchObject({
+    expect(await action().check(intent({ record: undefined }), HELD)).toMatchObject({
       key: 'act.pay-run.why.not-a-company'
     });
-    expect(await action().check(intent({ proposal: undefined }), {} as never)).toMatchObject({
+    expect(await action().check(intent({ proposal: undefined }), HELD)).toMatchObject({
       key: 'act.pay-run.why.not-a-run'
     });
-    expect(await action().check(intent({ form: 'neither' }), {} as never)).toMatchObject({
+    expect(await action().check(intent({ form: 'neither' }), HELD)).toMatchObject({
       key: 'act.pay-run.why.not-a-run'
     });
-    expect(await action().check(intent(), {} as never)).toBeNull();
+    expect(await action().check(intent(), HELD)).toBeNull();
   });
 });
 
@@ -433,13 +461,13 @@ describe('AN APPROVED RUN IS PAID THROUGH THE ONE PAYMENT PATH', () => {
       `made run_1 {"asset":"${TEST_TOKEN}","form":"shielded"} leg`,
       'pay'
     ]);
-    const { doors, leg } = t.paid[0]!;
+    const { doors, leg } = firstPaid();
     expect(leg).toMatchObject({ runId: 'run_1', accountId: 'acc_1', which: { asset: TEST_TOKEN, form: 'shielded' } });
     expect(leg.retry).toBeUndefined();
     /* RED WHEN: the leg is paid from records read anywhere but the one door, or without the merge check and the paid read. */
     expect(typeof leg.records.payments.read).toBe('function');
     expect(typeof doors.paidYet).toBe('function');
-    expect(await doors.mergesProvedHere()).toBe(true);
+    expect(await doors.mergesProvedHere?.()).toBe(true);
     expect(typeof doors.service.merge).toBe('function');
     expect(told).toMatchObject({ state: 'paid', paid: 2, owed: 0, charge: 'charged', approvals: 2, needed: 2 });
   });
@@ -449,12 +477,13 @@ describe('AN APPROVED RUN IS PAID THROUGH THE ONE PAYMENT PATH', () => {
     t.rounds = [roundOf('prp_leg', 'unshielded')];
     t.order = ORDER({ form: 'unshielded' });
     const told = await run(intent({ form: 'public' }));
-    const { doors, leg } = t.paid[0]!;
+    const { doors, leg } = firstPaid();
     expect(leg.which).toEqual({ asset: TEST_TOKEN, form: 'unshielded' });
     /* RED WHEN: a public payment is asked about by anything but the account's own record of payments, read here. */
-    expect(await doors.paidYet(t.order.payments[0])).toBe(false);
-    t.held = [hexOf((P as any).paidMovementOf(Buffer.from(t.order.payments[0].leaf, 'hex')))];
-    expect(await doors.paidYet(t.order.payments[0])).toBe(true);
+    const payment = setFirst(t.order, 'the order').payments[0]!;
+    expect(await doors.paidYet(payment)).toBe(false);
+    t.held = [hexOf(P.paidMovementOf(Buffer.from(payment.leaf, 'hex')))];
+    expect(await doors.paidYet(payment)).toBe(true);
     expect(told).toMatchObject({ state: 'paid' });
   });
 
@@ -463,7 +492,7 @@ describe('AN APPROVED RUN IS PAID THROUGH THE ONE PAYMENT PATH', () => {
     t.order = ORDER({}, [false]);
     await run(intent({ proposal: 'prp_retry', payees: '1', total: '200' }));
     /* RED WHEN: a retry is paid as its leg, so the people already paid on the leg are planned again. */
-    expect(t.paid[0]!.leg.retry).toBe('prp_retry');
+    expect(firstPaid().leg.retry).toBe('prp_retry');
   });
 });
 
@@ -518,7 +547,13 @@ describe('A RUN THAT STOPS PART WAY SAYS WHO WAS PAID, AND PAYING AGAIN PAYS ONL
   it('tells the page how many were paid and how many are owed, and refuses in words that say to pay again', async () => {
     t.payAnswer = async () => {
       throw new LegStopped(
-        { paid: [0], sentNotNamed: [], alreadyPaid: [], steps: [{ kind: 'payment' } as never], payees: 2 },
+        {
+          paid: [0],
+          sentNotNamed: [],
+          alreadyPaid: [],
+          steps: [{ kind: 'payment', index: 0, transactionHash: 'a1', seenAs: 'its-own-transaction' }],
+          payees: 2
+        },
         new Error('the vault holds too little for the next person. Nothing was sent.')
       );
     };
@@ -533,10 +568,10 @@ describe('A RUN THAT STOPS PART WAY SAYS WHO WAS PAID, AND PAYING AGAIN PAYS ONL
 
   it('a stop while a payment may still be landing says to wait and look again before paying, and counts that payment as not yet seen, not owed', async () => {
     const causes = [
-      () => new PaymentNotYetSeen('de'.repeat(32) as never, 'o', 'the wallet stopped waiting'),
-      () => new PublicPaymentNotYetSeen('de'.repeat(32) as never, 'u1'),
-      () => new PaymentStillInFlight('de'.repeat(32) as never, 'o', NOW_MS + 60_000),
-      () => new PaymentLandedUnrecorded('de'.repeat(32) as never, 'cc'.repeat(32), 'the record was not filed')
+      () => new PaymentNotYetSeen(VAULT, 'o', 'the wallet stopped waiting'),
+      () => new PublicPaymentNotYetSeen(VAULT, 'u1'),
+      () => new PaymentStillInFlight(VAULT, 'o', NOW_MS + 60_000),
+      () => new PaymentLandedUnrecorded(VAULT, 'cc'.repeat(32), 'the record was not filed')
     ];
     for (const cause of causes) {
       t.payAnswer = async () => {
@@ -545,7 +580,7 @@ describe('A RUN THAT STOPS PART WAY SAYS WHO WAS PAID, AND PAYING AGAIN PAYS ONL
             paid: [],
             sentNotNamed: [],
             alreadyPaid: [],
-            steps: [{ kind: 'charge', spentBefore: 0n } as never],
+            steps: [{ kind: 'charge', spentBefore: 0n }],
             payees: 2
           },
           cause()
@@ -567,7 +602,7 @@ describe('A RUN THAT STOPS PART WAY SAYS WHO WAS PAID, AND PAYING AGAIN PAYS ONL
 
   it("a stop before anything was sent is told in its step's own words", async () => {
     t.payAnswer = async () => {
-      throw new PaymentNotYetSeen('de'.repeat(32) as never, 'o', 'gone');
+      throw new PaymentNotYetSeen(VAULT, 'o', 'gone');
     };
     expect((await stopped(intent())).key).toBe('act.pay-run.why.payment-not-seen');
     t.payAnswer = async () => {
@@ -579,18 +614,19 @@ describe('A RUN THAT STOPS PART WAY SAYS WHO WAS PAID, AND PAYING AGAIN PAYS ONL
 
 describe('A MERGE IS PROVED HERE ONLY WITH THE KEY THIS WALLET PINS', () => {
   it("answers yes only when the wallet's own manifest pins the merge's prover and circuit", async () => {
-    const serving = (artefacts: Record<string, unknown>) =>
-      (async () => new Response(JSON.stringify({ artefacts }))) as unknown as typeof fetch;
+    const serving =
+      (artefacts: Record<string, unknown>): typeof fetch =>
+      async () =>
+        new Response(JSON.stringify({ artefacts }));
+    const offline: typeof fetch = async () => {
+      throw new Error('offline');
+    };
     expect(await walletHoldsTheMergeKey(serving({ 'vault/mergeNotes.prover': {}, 'vault/mergeNotes.bzkir': {} }))).toBe(
       true
     );
     /* RED WHEN: a wallet that holds only the merge's verifier is believed able to prove one, so a run is charged and then stops. */
     expect(await walletHoldsTheMergeKey(serving({ 'vault/mergeNotes.verifier': {} }))).toBe(false);
-    expect(
-      await walletHoldsTheMergeKey((async () => {
-        throw new Error('offline');
-      }) as unknown as typeof fetch)
-    ).toBe(false);
+    expect(await walletHoldsTheMergeKey(offline)).toBe(false);
   });
 
   it('is the default the payment doors are given when the wallet is not told', async () => {
@@ -600,8 +636,9 @@ describe('A MERGE IS PROVED HERE ONLY WITH THE KEY THIS WALLET PINS', () => {
       return new Response(JSON.stringify({ artefacts: {} }));
     });
     try {
-      await run(intent(), { mergesProvedHere: undefined });
-      expect(await t.paid[0]!.doors.mergesProvedHere()).toBe(false);
+      const { mergesProvedHere: _toldNothing, ...notTold } = reach;
+      await run(intent(), notTold);
+      expect(await firstPaid().doors.mergesProvedHere?.()).toBe(false);
       expect(fetched).toEqual(['/keys/manifest.json']);
     } finally {
       vi.unstubAllGlobals();

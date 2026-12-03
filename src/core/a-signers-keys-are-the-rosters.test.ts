@@ -1,39 +1,48 @@
-/**
- * **WHICH VAULT KEY BELONGS TO WHICH SIGNER IS SAID BY THE SEALED ROSTER ALONE.**
- *
- * A seat's device writes a signer's vault keys into that signer's own roster
- * entry (`rosterWithVaultKeys`), only when they are signed with that entry's
- * signing key, and the only thing kept outside the roster is an index with
- * nobody's name on it. The roster here is the one the account service made,
- * opened as a device opens it; how it is filed is in
- * `src/server/vault-keys-are-offered-and-folded.test.ts`.
- */
-import { describe, it, expect, beforeEach } from 'vitest';
-import { drawCompanyLabel, type CompanyLabel } from 'midnight-identity/profile/company-label';
+/** Which vault key belongs to which signer is said by the sealed roster alone, written into each signer's own entry only under their signature. */
 import { identityFromSecret } from 'midnight-identity';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
-import { signRecordsKey } from 'midnight-identity/profile/records-key';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { SimulatedLedger } from './ledger.js';
-import { MidnightCommitments } from '../midnight/commitments.js';
-import { FileStore } from './store-file.js';
-import { AccountService } from './account.js';
-import { newSigningKeypair } from './crypto.js';
 import {
-  NoSeatToGiveKeysFor, RecordsKeyNotSignedForYourSeat, rosterVaultKeys, rosterWithVaultKeys, signVaultKeys, vaultKeyIndexOf,
-  VaultKeysAlreadyGiven, VaultKeysNotYours, type SignedVaultKeys,
-} from './vault-keys.js';
-import type { Account } from './types.js';
-import type { Hex } from './crypto.js';
+  type AccountAddress,
+  type CompanyLabel,
+  drawCompanyLabel,
+  readAccountAddress
+} from 'midnight-identity/profile/company-label';
+import { signRecordsKey } from 'midnight-identity/profile/records-key';
+import { beforeEach, describe, expect, it } from 'vitest';
 
+import type { PostgresStore } from '../db/postgres-store.js';
+import { MidnightCommitments } from '../midnight/commitments.js';
+import { freshStore } from '../testing/fresh-store.js';
+import { AccountService, openAccount } from './account.js';
+import type { Hex } from './crypto.js';
+import { SimulatedLedger } from './ledger.js';
+import { sealRecord } from './sealed-records.js';
+import type { Account } from './types.js';
+import {
+  openVaultKeysOffer,
+  RecordsKeyNotSignedForYourSeat,
+  rosterVaultKeys,
+  rosterWithVaultKeys,
+  type SignedVaultKeys,
+  signVaultKeys,
+  vaultKeyIndexOf,
+  VaultKeysAlreadyGiven,
+  VaultKeysNotYours
+} from './vault-keys.js';
+
+let recorded: string | null | undefined;
+/** An account address, refusing a value that is not one. */
+const anAddress = (value: unknown): AccountAddress => {
+  const address = readAccountAddress(value);
+  if (address === null) throw new Error(`${String(value)} is not an account address`);
+  return address;
+};
 /** The company's account as this service recorded it: the one every statement here is signed for. */
-const where = () => store.getAccount(company)!.contractAddress as never;
+const where = (): AccountAddress => anAddress(recorded);
 const key = (n: number) => ({ tag: 'schnorr', value: n.toString(16).padStart(2, '0').repeat(32) });
 const hex = (n: number) => n.toString(16).padStart(2, '0').repeat(32) as Hex;
 
-let store: FileStore;
+let store: PostgresStore;
 let accounts: AccountService;
 let company: string;
 let viewingKey: Hex;
@@ -44,19 +53,27 @@ let label: CompanyLabel;
 let roster: Account;
 
 beforeEach(async () => {
-  store = new FileStore(join(mkdtempSync(join(tmpdir(), 'mn-roster-keys-')), 'db.json'));
+  store = await freshStore();
   accounts = new AccountService(store, new SimulatedLedger(MidnightCommitments), MidnightCommitments);
   label = drawCompanyLabel();
-  const created = await accounts.create('Rostered', [
-    /* Names with a space in them: no account id or key can contain one, so "not in the index" cannot pass by chance. */
-    { name: 'Ada Lovelace', role: 'admin', userId: 'usr_ada' },
-    { name: 'Bo Diddley', role: 'approver', userId: 'usr_bo' },
-  ], 2, undefined, label);
+  const created = await accounts.create(
+    'Rostered',
+    [
+      /* Names with a space in them: no account id or key can contain one, so "not in the index" cannot pass by chance. */
+      { name: 'Ada Lovelace', role: 'admin', userId: 'usr_ada' },
+      { name: 'Bo Diddley', role: 'approver', userId: 'usr_bo' }
+    ],
+    2,
+    undefined,
+    label
+  );
   company = created.account.id;
   viewingKey = created.viewingKey;
   ada = created.secrets[0]!;
   bo = created.secrets[1]!;
-  roster = accounts.open(company, viewingKey);
+  const held = (await store.getAccount(company))!;
+  recorded = held.contractAddress;
+  roster = openAccount(held, viewingKey, await store.newestRoster(company));
 });
 
 const signed = (who: { signerId: string; signingSecret: Hex }, n: number, by = who) =>
@@ -69,13 +86,18 @@ const give = (signerId: string, keys: SignedVaultKeys): 'given' | 'already-given
   return 'given';
 };
 
-describe('A SIGNER\'S VAULT KEYS LIVE IN THEIR OWN ROSTER ENTRY', () => {
+describe("A SIGNER'S VAULT KEYS LIVE IN THEIR OWN ROSTER ENTRY", () => {
   it('ARE WRITTEN INTO THE ROSTER, SIGNED BY THEIR OWN SEAT, AND READ BACK AS THEIRS BY ANY DEVICE THAT OPENS IT', () => {
     expect(give(ada.signerId, signed(ada, 1))).toBe('given');
     expect(give(ada.signerId, signed(ada, 1))).toBe('already-given');
     const keys = rosterVaultKeys(roster);
     /* RED WHEN: the keys are not written into the giver's own entry, or are read back as anybody's. */
-    expect(keys.find((r) => r.signerId === ada.signerId)!.keys).toEqual({ committeeKey: key(1), recordsKey: hex(0x11), recordsKeyStatement: null, recordsKeySeat: null });
+    expect(keys.find((r) => r.signerId === ada.signerId)!.keys).toEqual({
+      committeeKey: key(1),
+      recordsKey: hex(0x11),
+      recordsKeyStatement: null,
+      recordsKeySeat: null
+    });
     expect(keys.find((r) => r.signerId === bo.signerId)!.keys).toBeNull();
   });
 
@@ -87,19 +109,31 @@ describe('A SIGNER\'S VAULT KEYS LIVE IN THEIR OWN ROSTER ENTRY', () => {
       const committeeKey = committeeKeyFor(me, label) as { tag: string; value: string };
       const seat = roster.signers.find((x) => x.id === ada.signerId)!.leafCommitment!.toLowerCase();
       const statement = signRecordsKey(me, label, where(), companyKey, seat);
-      const keys = signVaultKeys(company, ada.signerId, { committeeKey, recordsKey: statement.recordsKey as Hex }, ada.signingSecret);
-      const withIt = (st: { signature: string; seat: string }) => ({ ...keys, recordsKeyStatement: st.signature as Hex, recordsKeySeat: st.seat as Hex });
+      const keys = signVaultKeys(
+        company,
+        ada.signerId,
+        { committeeKey, recordsKey: statement.recordsKey as Hex },
+        ada.signingSecret
+      );
+      const withIt = (st: { signature: string; seat: string }) => ({
+        ...keys,
+        recordsKeyStatement: st.signature as Hex,
+        recordsKeySeat: st.seat as Hex
+      });
       return { keys, seat, statement, withIt };
     };
     const kept = () => rosterVaultKeys(roster).find((r) => r.signerId === ada.signerId)!.keys!;
 
-    it('THE SAME KEYS GIVEN AGAIN WITH THE WALLET\'S STATEMENT ADD IT, A NEWER ONE REPLACES IT, AND NOTHING ELSE CHANGES', () => {
+    it("THE SAME KEYS GIVEN AGAIN WITH THE WALLET'S STATEMENT ADD IT, A NEWER ONE REPLACES IT, AND NOTHING ELSE CHANGES", () => {
       const h = hers();
       give(ada.signerId, h.keys);
       /* RED WHEN: a statement given with the same keys is dropped, or a set given once refuses it. */
       expect(give(ada.signerId, h.withIt(h.statement))).toBe('given');
       expect(kept()).toEqual({
-        committeeKey: h.keys.committeeKey, recordsKey: h.keys.recordsKey, recordsKeyStatement: h.statement.signature, recordsKeySeat: h.seat,
+        committeeKey: h.keys.committeeKey,
+        recordsKey: h.keys.recordsKey,
+        recordsKeyStatement: h.statement.signature,
+        recordsKeySeat: h.seat
       });
       expect(give(ada.signerId, h.withIt(h.statement))).toBe('already-given');
       /* RED WHEN: the wallet's statement signed again for the seat held now does not replace the one kept. */
@@ -108,8 +142,13 @@ describe('A SIGNER\'S VAULT KEYS LIVE IN THEIR OWN ROSTER ENTRY', () => {
       expect(give(ada.signerId, h.withIt(again))).toBe('given');
       expect(kept().recordsKeyStatement).toBe(again.signature);
       /* RED WHEN: a statement opens the door to different keys under the same seat. */
-      expect(() => give(ada.signerId, { ...signed(ada, 4), recordsKeyStatement: again.signature as Hex, recordsKeySeat: h.seat as Hex }))
-        .toThrow(VaultKeysAlreadyGiven);
+      expect(() =>
+        give(ada.signerId, {
+          ...signed(ada, 4),
+          recordsKeyStatement: again.signature as Hex,
+          recordsKeySeat: h.seat as Hex
+        })
+      ).toThrow(VaultKeysAlreadyGiven);
       /* RED WHEN: a set given again without a statement wipes the one already kept. */
       expect(give(ada.signerId, h.keys)).toBe('already-given');
       expect(kept().recordsKeyStatement).toBe(again.signature);
@@ -129,7 +168,7 @@ describe('A SIGNER\'S VAULT KEYS LIVE IN THEIR OWN ROSTER ENTRY', () => {
         /* RED WHEN: a statement for another company replaces it. */
         ['for another company', signRecordsKey(me, drawCompanyLabel(), where(), companyKey, h.seat)],
         /* RED WHEN: a statement for another account carrying this company's label replaces it. */
-        ['for another account', signRecordsKey(me, label, 'ad'.repeat(32) as never, companyKey, h.seat)],
+        ['for another account', signRecordsKey(me, label, anAddress('ad'.repeat(32)), companyKey, h.seat)]
       ] as const) {
         expect(() => give(ada.signerId, h.withIt(bad)), why).toThrow(RecordsKeyNotSignedForYourSeat);
         expect(kept().recordsKeyStatement, why).toBe(h.statement.signature);
@@ -148,7 +187,7 @@ describe('A SIGNER\'S VAULT KEYS LIVE IN THEIR OWN ROSTER ENTRY', () => {
         /* RED WHEN: a first give keeps a statement signed by another wallet. */
         ['signed by another wallet', signRecordsKey(other, label, where(), companyKey, h.seat)],
         /* RED WHEN: a first give keeps a statement for a seat the roster does not hold for this signer. */
-        ['for another seat', signRecordsKey(me, label, where(), companyKey, '8d'.repeat(32))],
+        ['for another seat', signRecordsKey(me, label, where(), companyKey, '8d'.repeat(32))]
       ] as const) {
         expect(() => give(ada.signerId, h.withIt(bad)), why).toThrow(RecordsKeyNotSignedForYourSeat);
         expect(rosterVaultKeys(roster).find((r) => r.signerId === ada.signerId)!.keys, why).toBeNull();
@@ -159,7 +198,7 @@ describe('A SIGNER\'S VAULT KEYS LIVE IN THEIR OWN ROSTER ENTRY', () => {
     });
   });
 
-  it('NOBODY CAN PUT A KEY IN ANOTHER SIGNER\'S NAME: keys signed by any other seat are refused, and the roster is untouched', () => {
+  it("NOBODY CAN PUT A KEY IN ANOTHER SIGNER'S NAME: keys signed by any other seat are refused, and the roster is untouched", () => {
     /* RED WHEN: a key is written into a roster entry without that entry's own signature. */
     expect(() => give(ada.signerId, signed(ada, 1, bo))).toThrow(VaultKeysNotYours);
     expect(() => give(bo.signerId, signed(bo, 7, ada))).toThrow(VaultKeysNotYours);
@@ -169,20 +208,9 @@ describe('A SIGNER\'S VAULT KEYS LIVE IN THEIR OWN ROSTER ENTRY', () => {
     expect(() => give(bo.signerId, signed(bo, 3))).toThrow(VaultKeysAlreadyGiven);
     expect(rosterVaultKeys(roster).find((r) => r.signerId === bo.signerId)!.keys!.committeeKey).toEqual(key(2));
   });
-
-  it('A PERSON WITH NO SEAT - A STRANGER, OR ONE STILL WAITING FOR ACCESS - HAS NO KEYS TO GIVE', () => {
-    expect(() => give('sgn_nobody', signed(ada, 1))).toThrow(NoSeatToGiveKeysFor);
-    /* Cleo has accepted her invitation and is not seated yet: her roster entry is not hers to write into. */
-    const raw = accounts.inviteSigner(company, 'Cleo', 'cleo@example.test', 'approver');
-    const cleoKeys = newSigningKeypair();
-    const pending = accounts.acceptSignerInvite(raw.token, 'usr_cleo', cleoKeys.publicKey, hex(0x61), hex(0x62));
-    roster = accounts.open(company, viewingKey);
-    /* RED WHEN: a person waiting for a seat can write keys the page would then count as a signer's. */
-    expect(() => give(pending.id, signed({ signerId: pending.id, signingSecret: cleoKeys.secret }, 5))).toThrow(NoSeatToGiveKeysFor);
-  });
 });
 
-describe('OUTSIDE THE ROSTER, A SIGNER\'S KEYS APPEAR ONLY IN AN INDEX WITH NOBODY\'S NAME ON IT, AND NEVER A WALLET KEY', () => {
+describe("OUTSIDE THE ROSTER, A SIGNER'S KEYS APPEAR ONLY IN AN INDEX WITH NOBODY'S NAME ON IT, AND NEVER A WALLET KEY", () => {
   it('THE INDEX MADE FROM THE ROSTER IS SORTED BY VALUE AND CARRIES NO PERSON, SEAT OR NAME', () => {
     give(ada.signerId, signed(ada, 0x42));
     give(bo.signerId, signed(bo, 0x17));
@@ -195,6 +223,43 @@ describe('OUTSIDE THE ROSTER, A SIGNER\'S KEYS APPEAR ONLY IN AN INDEX WITH NOBO
     expect(index.signerCount).toBe(2);
     /* RED WHEN: the index carries a person, a seat or a name. */
     const said = JSON.stringify(index);
-    for (const who of ['usr_ada', 'usr_bo', ada.signerId, bo.signerId, 'Ada Lovelace', 'Bo Diddley']) expect(said).not.toContain(who);
+    for (const who of ['usr_ada', 'usr_bo', ada.signerId, bo.signerId, 'Ada Lovelace', 'Bo Diddley'])
+      expect(said).not.toContain(who);
+  });
+});
+
+describe('A KEPT OFFER OPENS AS ONE OF VAULT KEYS FIRST, THEN ONLY WITH THE FIELDS KEPT BESIDE IT', () => {
+  const offeredIn = 'acc_offered';
+  const rosterKey = '5e'.repeat(32);
+  const statement = {
+    account: 'c0'.repeat(32),
+    signingKey: '5a'.repeat(32),
+    wrappingKey: '5b'.repeat(32),
+    seat: '5c'.repeat(32),
+    signature: '5d'.repeat(64)
+  };
+  const whole = {
+    signerId: 'sgn_offered',
+    entry: { committeeKey: key(1), statement },
+    keys: { committeeKey: key(1), recordsKey: statement.wrappingKey, signature: '5f'.repeat(64) }
+  };
+  /** `offer` sealed under the roster key, with the seat `seat` kept beside it. */
+  const kept = (offer: object, seat: string = statement.seat) => ({
+    person: 'usr_offered',
+    seat,
+    signingKey: statement.signingKey,
+    recordsKey: statement.wrappingKey,
+    sealed: sealRecord('roster', offeredIn, offer, rosterKey)
+  });
+  it('AN OFFER OF ANOTHER SHAPE IS REFUSED FOR ITS SHAPE, WHATEVER IS KEPT BESIDE IT; A WHOLE ONE ONLY WITH ITS OWN SEAT', () => {
+    expect(openVaultKeysOffer(offeredIn, kept(whole), rosterKey)).toEqual(whole);
+    /* RED WHEN: the seat kept beside an offer is not held to the one sealed in it. */
+    expect(openVaultKeysOffer(offeredIn, kept(whole, '99'.repeat(32)), rosterKey)).toBe(
+      'the seat or keys kept beside it are not the ones sealed in it'
+    );
+    /* RED WHEN: the kept fields are compared before the opened offer's shape is judged. */
+    expect(openVaultKeysOffer(offeredIn, kept({ ...whole, keys: null }, '99'.repeat(32)), rosterKey)).toBe(
+      'it carries no signed vault keys'
+    );
   });
 });

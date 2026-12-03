@@ -1,6 +1,3 @@
-import { canOpenCompanies, currentUser, type CompanyCreationState } from 'vaults-web-shared/keyring.js';
-import { AuthError } from 'vaults-web-shared/service-transport.js';
-import { sourceOnPage } from 'vaults-web-shared/company-view-on-page.js';
 import {
   companyAwaitingItsSecondPress,
   companyBeingCreated,
@@ -9,16 +6,16 @@ import {
   keptCreationShowsItsKeyCommitted,
   walletShowsPayKeyCommitted
 } from 'vaults-web-shared/company-creation.js';
-import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
+import { sourceOnPage, whereOnTheChainIn } from 'vaults-web-shared/company-view-on-page.js';
+import { canOpenCompanies, type CompanyCreationState, currentUser } from 'vaults-web-shared/keyring.js';
 import { SERVICE_READ_BOUND_MS, SERVICE_READ_BOUND_SECONDS } from 'vaults-web-shared/read-bound.js';
+import { AuthError } from 'vaults-web-shared/service-transport.js';
+
 import { ACCOUNT_ORIGIN } from './session.js';
 
 /*
- * A COMPANY'S CREATION STATE, FOR EVERY SCREEN. The service's read of the chain says where the company stands and
- * only leads; it is FINISHED only when the person's wallet, reading the account itself, shows its pay-record key
- * committed. For a company this browser keeps, the wallet is asked about the label and account this browser kept; for
- * another, about the pair the service names, which is the service's word. With the saved keys shut nothing is
- * confirmed, because a kept creation cannot be seen. A screen asks here and nowhere else, and is handed codes.
+ * Where a company's creation stands, for every screen: the service's read only leads, and a company is finished only
+ * when the person's wallet, reading the account itself, shows its pay-record key committed.
  */
 
 /** The mark a company carries in a list. Only this one exists: a company without it is shown as every other. */
@@ -30,9 +27,8 @@ export const STAGE = { deploy: 'deploy', finish: 'finish', key: 'key', shown: 's
 export type Stage = (typeof STAGE)[keyof typeof STAGE];
 
 /**
- * What each standing the service can name means here, the one list: whether the company still owes the chain a step
- * (it carries the mark), whether the next step is built from what this browser keeps so shut saved keys must be opened
- * first, and the stage it waits on while the chain works.
+ * What each standing the service can name means here: whether the company still owes the chain a step (it carries the
+ * mark), whether its next step needs the saved keys open, and the stage it waits on while the chain works.
  */
 export const CREATION_STANDINGS: Readonly<
   Record<CompanyCreationState, { owesTheChain: boolean; needsTheKeys: boolean; stage: Stage }>
@@ -54,7 +50,6 @@ type ReadFailure = (typeof READ_FAILURE)[keyof typeof READ_FAILURE];
 
 /** The longest the service is waited for on a company's creation before the read counts as failed. */
 export { SERVICE_READ_BOUND_MS, SERVICE_READ_BOUND_SECONDS };
-/** The same bound in whole seconds, as the screen says it (a test holds the two together). */
 
 export interface CompanyCreation {
   /** The company this answer is about, or null when there is none to ask about. */
@@ -78,13 +73,14 @@ interface Read {
   confirmed: boolean;
   /** Every read it rests on was answered, so it is kept for the rest of the sign-in. */
   settled: boolean;
+  failure?: never;
 }
 
 interface Unread {
   failure: ReadFailure;
 }
 
-const wasUnread = (r: Read | Unread): r is Unread => (r as Unread).failure !== undefined;
+const wasUnread = (r: Read | Unread): r is Unread => r.failure !== undefined;
 
 let reads: { signIn: object | null; byCompany: Map<string, Promise<Read | Unread>> } = {
   signIn: null,
@@ -108,46 +104,18 @@ async function walletShowsTheKeyCommitted(companyId: string): Promise<boolean | 
   try {
     if (companyBeingCreated(companyId)) return await keptCreationShowsItsKeyCommitted(companyId, ACCOUNT_ORIGIN);
     /* A company with no view yet: its account read alone, through the page's one transport. */
-    const sealed = (await sourceOnPage(companyId).account()) as {
-      companyLabel?: unknown;
-      contractAddress?: unknown;
-    } | null;
-    if (typeof sealed?.companyLabel !== 'string' || typeof sealed.contractAddress !== 'string') return null;
-    return await walletShowsPayKeyCommitted(
-      ACCOUNT_ORIGIN,
-      sealed.companyLabel as CompanyLabel,
-      sealed.contractAddress as AccountAddress
-    );
+    const where = whereOnTheChainIn(await sourceOnPage(companyId).account());
+    if (where === null) return null;
+    return await walletShowsPayKeyCommitted(ACCOUNT_ORIGIN, where.company, where.account);
   } catch {
     return null;
   }
 }
 
-class ServiceRanOutOfTime extends Error {}
-
-/** The service's answer, or a refusal once SERVICE_READ_BOUND_MS has passed without one. */
-function withinTheBound<T>(work: Promise<T>): Promise<T> {
-  return new Promise<T>((answer, refuse) => {
-    const timer = setTimeout(() => {
-      refuse(new ServiceRanOutOfTime());
-    }, SERVICE_READ_BOUND_MS);
-    work.then(
-      (v) => {
-        clearTimeout(timer);
-        answer(v);
-      },
-      (e: unknown) => {
-        clearTimeout(timer);
-        refuse(e);
-      }
-    );
-  });
-}
-
 async function readOnce(companyId: string): Promise<Read | Unread> {
   let standing: CompanyCreationState;
   try {
-    ({ state: standing } = await withinTheBound(companyCreationStanding(companyId)));
+    ({ state: standing } = await companyCreationStanding(companyId));
   } catch (e) {
     return { failure: e instanceof AuthError ? READ_FAILURE.signedOut : READ_FAILURE.failed };
   }
@@ -178,11 +146,8 @@ export const keptCreationLabel = (companyId: string | null): string | null =>
   companyId === null ? null : companyBeingCreatedLabel(companyId);
 
 /**
- * What this tab keeps of a company's creation, known at once and without the
- * service: whether it is kept and whether it waits for its second press. The
- * standing, a finished company and a mark are not known here and are left
- * empty. A screen shows a creation that was just started from this, and
- * `creationOf` fills in the rest.
+ * What this tab keeps of a company's creation, known at once without the service: whether it is kept and waits for its
+ * second press. The standing, a finished company and a mark are left empty for `creationOf` to fill in.
  */
 export function creationHere(companyId: string | null): CompanyCreation {
   const id = companyId;
@@ -198,12 +163,8 @@ export function creationHere(companyId: string | null): CompanyCreation {
 }
 
 /**
- * Where a company's creation stands, by its company id; with no id, there is no creation to read.
- * The service and the wallet are each read once for a company while the person
- * stays signed in (a new sign-in starts again), until `creationChanged` puts that reading away; what this
- * tab keeps is read fresh every time. A read that failed gives no mark and
- * confirms nothing, and says why in `failure`: signed out, or failed (an error,
- * or no answer within SERVICE_READ_BOUND_MS). Never moves money and never sends anything.
+ * Where a company's creation stands, read once per sign-in until `creationChanged` puts it away; null id, no creation.
+ * A failed read (signed out, an error, or no answer within SERVICE_READ_BOUND_MS) marks and confirms nothing.
  */
 export async function creationOf(companyId: string | null): Promise<CompanyCreation> {
   const id = companyId;

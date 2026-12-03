@@ -1,86 +1,89 @@
-import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+
 import { TEST_NETWORK_COLOUR } from '../testing/a-test-network.js';
-vi.mock('midnight-identity/network', async (original) => (await import('../testing/a-test-network.js')).aBuildForTheTestNetwork(original));
-import { importTheServer, useOnlyTheseSettings } from '../testing/server-under-test.js';
-import { mkdtempSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+vi.mock('midnight-identity/network', async (original) =>
+  (await import('../testing/a-test-network.js')).aBuildForTheTestNetwork(original)
+);
 import type { Server } from 'node:http';
+
 import { newWords } from 'midnight-identity';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
-import type { User } from '../core/types.js';
 
+import type { Hex } from '../core/crypto.js';
+import { aDatabaseForTheWholeFile } from '../testing/fresh-store.js';
+import { importTheServer, useOnlyTheseSettings } from '../testing/server-under-test.js';
 
 /**
- * **A COMPANY'S PAYSLIPS FOR A MONTH OVER THE WIRE: EVERY SLIP, AS CIPHERTEXT,
- * TO ANYBODY SIGNED IN, AND NO ROUTE TAKES OR NAMES A PAYSLIP KEY.** The payee's
- * device tries each slip with its own key; the service never learns which one
- * opened, or whose key any slip is sealed to.
- *
- * The store is written first by the product's own services, the way a company
- * would have filled it, and then the server is started on it and asked only
- * through its routes.
+ * A company's payslips for a month go to anybody signed in, every slip as ciphertext; no route takes or names a payslip key,
+ * so the service never learns which slip a payee's key opened. The store is filled first, then asked through its routes.
  */
 
-const DATA_PATH = join(mkdtempSync(join(tmpdir(), 'mn-payslips-')), 'db.json');
+const database = await aDatabaseForTheWholeFile();
 useOnlyTheseSettings({
-  ALLOW_MEMORY_SESSIONS: '1',
-  DATABASE_URL: '',
+  DATABASE_URL: database.url,
   SERVE: '0',
-  APP_ORIGIN: 'https://payroll.example',
-  DATA_PATH: DATA_PATH,
+  APP_ORIGIN: 'https://payroll.example'
 });
 const ORIGIN = 'https://payroll.example';
 
-const { FileStore } = await import('../core/store-file.js');
+const { partVersionsOf } = await import('../db/postgres-store.js');
 const { SimulatedLedger, SimulatedProofSystem, SimulatedCommitments } = await import('../core/ledger.js');
 const { AccountService } = await import('../core/account.js');
-const { PayrollService, RecordingInviteDelivery } = await import('../core/payroll.js');
 const { payslipKeypairForWallet } = await import('../core/payslip-key.js');
-const { sealHandover } = await import('../core/invite-handover.js');
+const { assets } = await import('../core/assets.js');
+const { aRunDrawnHere, payeeHere, payingStateOf } = await import('../testing/payslips-of-a-run-drawn-here.js');
 const { openPayslip, NOT_YOUR_PAYSLIP } = await import('../core/payslip-open.js');
 const { payeeFor } = await import('../testing/payees.js');
-const { aVaultHolding } = await import('../testing/assets.js');
 const { signInWithAWallet } = await import('../testing/wallet-session.js');
 const { theNetwork } = await import('../midnight/network.js');
 const { PAGE_OUT_OF_DATE, PAYSLIP_PAGE_HEADER, PAYSLIP_PAGE_VERSION } = await import('../core/payslip-page.js');
 
 /* ── the company, written before the server starts ──────────────────── */
+const { store } = database;
 const seeded = await (async () => {
-  const store = new FileStore(DATA_PATH);
-  const accounts = new AccountService(
-    store, new SimulatedLedger(SimulatedCommitments), SimulatedCommitments, undefined, aVaultHolding());
-  const invites = new RecordingInviteDelivery();
-  const payroll = new PayrollService(
-    store, accounts, undefined, 'undeployed', invites);
+  const ledger = new SimulatedLedger(SimulatedCommitments);
+  const accounts = new AccountService(store, ledger, SimulatedCommitments);
   const { account, viewingKey } = await accounts.create(
-    'Acme', [{ name: 'Ada', role: 'admin' as const }], 1, undefined, drawCompanyLabel());
-  const rec = accounts.require(account.id);
-  store.putAccount({ ...rec, addressSource: 'chain' } as typeof rec);
-  const address = (rec.contractAddress as string).toLowerCase();
+    'Acme',
+    [{ name: 'Ada', role: 'admin' as const }],
+    1,
+    undefined,
+    drawCompanyLabel()
+  );
+  const rec = await accounts.require(account.id);
+  await store.writeDeploy(
+    account.id,
+    { contractAddress: rec.contractAddress, addressSource: 'chain' },
+    partVersionsOf(rec).deploy
+  );
+  if (typeof rec.contractAddress !== 'string') throw new Error('the simulated ledger gave the company no address');
+  const address = rec.contractAddress.toLowerCase();
   const label = rec.companyLabel!;
+  const company = {
+    accountId: account.id,
+    viewingKey: viewingKey as Hex,
+    label,
+    registry: assets,
+    ...payingStateOf((await ledger.fetch(account.id, 0))!.sealedState, viewingKey as Hex)
+  };
+  /* Admitted on a signer's device, from a code naming their own wallet's payslip key for the company's label. */
   const hire = (who: string, byte: string) => {
-    const email = `${who.toLowerCase()}@acme.example`;
-    const { sentTo, employee } = payroll.invite(account.id, {
-      name: who, email, title: 'Engineer', asset: TEST_NETWORK_COLOUR, baseAmount: 5_000_000_000n,
-    }, viewingKey, 'usr_ada');
     const keys = payslipKeypairForWallet(newWords(), label, ORIGIN);
-    const userId = 'usr_' + who.toLowerCase();
-    store.putUser({
-      id: userId, email, name: who, keyBundle: null, keyBundleVersion: 0, walletKey: null,
-      createdAt: '2026-09-24T00:00:00.000Z',
-    } as User);
-    payroll.acceptInvite(invites.tokenFor(sentTo!), sealHandover({
-      wrappingPublicKey: keys.publicKey, address: payeeFor(byte.repeat(32), 'undeployed').bech32,
-      confirmation: null, keyFrom: label,
-    }, rec.inboxPublicKey), userId);
-    payroll.admit(employee.id, viewingKey, 'usr_ada');
-    return { ...keys, employeeId: employee.id };
+    const person = payeeHere(company, {
+      name: who,
+      email: `${who.toLowerCase()}@acme.example`,
+      asset: TEST_NETWORK_COLOUR,
+      baseAmount: 5_000_000_000n,
+      address: payeeFor(byte.repeat(32), 'undeployed'),
+      payslipKey: keys.publicKey,
+      keyFrom: label
+    });
+    return { ...keys, employeeId: person.id, person };
   };
   const dana = hire('Dana', 'a1');
   const eli = hire('Eli', 'b2');
-  const { run } = await payroll.createRunFromRoster(account.id, '2026-08', viewingKey);
-  return { dana, eli, address, label, runId: run.id, accountId: account.id };
+  const runId = await aRunDrawnHere(store, company, '2026-08', [dana.person, eli.person], address);
+  return { dana, eli, address, label, runId, accountId: account.id };
 })();
 
 const { handInWiring } = await import('../wiring/handed-in.js');
@@ -88,7 +91,7 @@ handInWiring({
   name: 'simulated',
   commitments: SimulatedCommitments,
   createLedger: () => new SimulatedLedger(SimulatedCommitments),
-  createProofSystem: () => new SimulatedProofSystem(),
+  createProofSystem: () => new SimulatedProofSystem()
 });
 const { app } = await importTheServer();
 
@@ -97,19 +100,23 @@ let base: string;
 /* A signed-in person. The payslip routes answer nobody else. */
 let token = '';
 beforeAll(async () => {
-  server = await new Promise<Server>(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+  server = await new Promise<Server>((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
   const a = server.address();
   if (!a || typeof a === 'string') throw new Error('no port');
   base = `http://127.0.0.1:${a.port}`;
   token = (await signInWithAWallet(call, { slot: 7, origin: ORIGIN, network: theNetwork() })).token;
 });
-afterAll(async () => { await new Promise<void>(r => server.close(() => r())); });
+afterAll(async () => {
+  await new Promise<void>((r) => server.close(() => r()));
+});
 
 /* How the current page asks: with its sign-in, naming itself. Either can be left off. */
 const asked = (opts: { signedIn?: boolean; page?: string | null } = {}): Record<string, string> => ({
   'content-type': 'application/json',
   ...((opts.signedIn ?? true) ? { authorization: `Bearer ${token}` } : {}),
-  ...(opts.page === null ? {} : { [PAYSLIP_PAGE_HEADER]: opts.page ?? PAYSLIP_PAGE_VERSION }),
+  ...(opts.page === null ? {} : { [PAYSLIP_PAGE_HEADER]: opts.page ?? PAYSLIP_PAGE_VERSION })
 });
 
 async function call(method: string, path: string, opts: { token?: string; body?: unknown } = {}) {
@@ -117,9 +124,9 @@ async function call(method: string, path: string, opts: { token?: string; body?:
     method,
     headers: {
       'content-type': 'application/json',
-      ...(opts.token ? { authorization: `Bearer ${opts.token}` } : {}),
+      ...(opts.token ? { authorization: `Bearer ${opts.token}` } : {})
     },
-    body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+    body: opts.body === undefined ? undefined : JSON.stringify(opts.body)
   });
   return { status: r.status, body: await r.json().catch(() => null) };
 }
@@ -134,7 +141,7 @@ const MONTH = '2026-08';
 const listed = (company: string, period: string, how: Parameters<typeof asked>[0] = {}) =>
   get(`/api/payslips?company=${encodeURIComponent(company)}&period=${encodeURIComponent(period)}`, how);
 
-describe('a company\'s payslips for a month, over the wire', () => {
+describe("a company's payslips for a month, over the wire", () => {
   it('EVERY SLIP OF THE MONTH IS SENT SEALED, AND EACH PAYEE OPENS ONLY THEIR OWN', async () => {
     const r = await listed(seeded.label, MONTH);
     expect(r.status).toBe(200);
@@ -143,15 +150,39 @@ describe('a company\'s payslips for a month, over the wire', () => {
     expect(got).toHaveLength(2);
     /* RED WHEN a slip comes back naming a person, the key it is sealed to or the label it names, beside the seal. */
     for (const slip of got) {
-      expect(Object.keys(slip).sort()).toEqual(['period', 'receipt', 'runId', 'settledAt', 'slip', 'status', 'wiring', 'wrapped']);
+      expect(Object.keys(slip).sort()).toEqual([
+        'period',
+        'receipt',
+        'runId',
+        'settledAt',
+        'slip',
+        'status',
+        'wiring',
+        'wrapped'
+      ]);
     }
     const wire = JSON.stringify(got).toLowerCase();
-    for (const value of ['Dana', 'Eli', '5000000000', seeded.dana.employeeId, seeded.eli.employeeId, seeded.dana.publicKey, seeded.eli.publicKey, seeded.label]) {
+    for (const value of [
+      'Dana',
+      'Eli',
+      '5000000000',
+      seeded.dana.employeeId,
+      seeded.eli.employeeId,
+      seeded.dana.publicKey,
+      seeded.eli.publicKey,
+      seeded.label
+    ]) {
       expect(wire).not.toContain(value.toLowerCase());
     }
-    const tried = (secret: string) => got.flatMap((g: Parameters<typeof openPayslip>[0]) => {
-      try { return [openPayslip(g, secret)]; } catch (e) { if ((e as Error).message !== NOT_YOUR_PAYSLIP) throw e; return []; }
-    });
+    const tried = (secret: string) =>
+      got.flatMap((g: Parameters<typeof openPayslip>[0]) => {
+        try {
+          return [openPayslip(g, secret)];
+        } catch (e) {
+          if (!(e instanceof Error) || e.message !== NOT_YOUR_PAYSLIP) throw e;
+          return [];
+        }
+      });
     const [dana] = tried(seeded.dana.secret);
     expect(tried(seeded.dana.secret)).toHaveLength(1);
     expect(tried(seeded.eli.secret).map((s: { payslip: { name: string } }) => s.payslip.name)).toEqual(['Eli']);
@@ -162,11 +193,8 @@ describe('a company\'s payslips for a month, over the wire', () => {
     expect(dana.runId).toBe(seeded.runId);
     /* RED WHEN the label a slip names is taken from anywhere but inside its seal. */
     expect(dana.issuedBy).toBe(seeded.label);
-    /*
-     * The run's own facts come back as the store holds them. RED WHEN the
-     * route reports a run as settled, or as written by a chain, that is not.
-     */
-    const stored = JSON.parse(readFileSync(DATA_PATH, 'utf8')).runs[seeded.runId];
+    /* RED WHEN: the route reports a run as settled, or as written by a chain, that is not. */
+    const stored = (await store.getRun(seeded.runId))!;
     expect(dana.status).toBe(stored.status);
     expect(dana.status).toBe('draft');
     expect(dana.settledAt).toBe(stored.settledAt ?? null);
@@ -195,7 +223,10 @@ describe('a company\'s payslips for a month, over the wire', () => {
   });
 
   it('THE ROUTE THAT TOOK A SECRET IN ITS ADDRESS IS GONE: IT SAYS NOTHING ABOUT A RUN OR A PERSON, TO ANYBODY', async () => {
-    for (const [runId, employeeId] of [[seeded.runId, seeded.dana.employeeId], ['run_nobody', 'emp_nobody']]) {
+    for (const [runId, employeeId] of [
+      [seeded.runId, seeded.dana.employeeId],
+      ['run_nobody', 'emp_nobody']
+    ]) {
       const r = await fetch(`${base}/api/runs/${runId}/employee/${employeeId}?secret=${seeded.dana.secret}`);
       /* RED WHEN the route is back, answering for a run and person that exist differently from ones that do not. */
       expect(r.status).toBe(404);
@@ -206,7 +237,7 @@ describe('a company\'s payslips for a month, over the wire', () => {
     }
   });
 
-  it('A COMPANY\'S LABEL, ASKED BY ITS LABEL, WITH THE ACCOUNT THAT CARRIES IT', async () => {
+  it("A COMPANY'S LABEL, ASKED BY ITS LABEL, WITH THE ACCOUNT THAT CARRIES IT", async () => {
     const r = await get(`/api/payslips/addresses?company=${seeded.label}`);
     expect(r.status).toBe(200);
     expect((await r.json()).companies).toEqual([{ label: seeded.label, account: seeded.address }]);
@@ -229,7 +260,12 @@ describe('a company\'s payslips for a month, over the wire', () => {
 
   it('A PAGE OLDER THAN THESE ROUTES IS TOLD, WORD FOR WORD, TO RELOAD', async () => {
     /* The pages from before sent no sign-in, no page header, or the version that asked by a payslip key. */
-    for (const how of [{ signedIn: false, page: null }, { signedIn: true, page: null }, { page: '0' }, { page: '1' }] as const) {
+    for (const how of [
+      { signedIn: false, page: null },
+      { signedIn: true, page: null },
+      { page: '0' },
+      { page: '1' }
+    ] as const) {
       const list = await listed(seeded.label, MONTH, how);
       /* RED WHEN the check is dropped (401 or 200 instead) or the sentence changes. */
       expect(list.status).toBe(409);
@@ -240,7 +276,7 @@ describe('a company\'s payslips for a month, over the wire', () => {
     expect((await addresses.json()).error).toBe(PAGE_OUT_OF_DATE);
   });
 
-  it('THE ROUTE THAT RELAYED A COMPANY\'S COMPLETED PAYMENTS ANSWERS NOTHING', async () => {
+  it("THE ROUTE THAT RELAYED A COMPANY'S COMPLETED PAYMENTS ANSWERS NOTHING", async () => {
     /* RED WHEN it is put back: it answered 200 with `{ known, movements }`. */
     const r = await get(`/api/payslips/paid?company=${seeded.label}`);
     expect(r.status).toBe(404);

@@ -1,15 +1,12 @@
-/**
- * **WHAT THIS BROWSER LAST SENT, CHECKED AGAINST THE CHAIN**: the deposits and
- * payments it keeps on their way, settled where they can be, and what the check
- * found, said in words (`checkWhatThisBrowserSent`,
- * `checkWhatThisBrowserDeposited`, `sayWhatTheCheckFound`).
- */
+/** What this browser last sent to a vault, checked against the chain: the deposits and payments it keeps on their way,
+ * settled where they can be, and what the check found, said in words. */
 import type { Hex } from '../../../src/core/crypto.js';
-import { SealedNotePool, isALostPoolRace, openPool } from '../../../src/midnight/vault-pool.js';
 import type { Note } from '../../../src/midnight/vault-notes.js';
+import { isALostPoolRace, openPool, sealedCoin, SealedNotePool } from '../../../src/midnight/vault-pool.js';
 import { letGo } from './deposit-line-ended.js';
 import { type VaultChainView } from './vault-doors.js';
-import { creatingTransactionOfOutput, notesAsThisDeviceReadsThem, timeShown } from './vault-step-reads.js';
+import { type PaymentSettled, type PaymentsInFlight, PaymentStillInFlight } from './vault-payment-in-flight.js';
+import { settlePaymentInFlight } from './vault-payment-settled.js';
 import {
   depositAsTheChainShows,
   type DepositDoors,
@@ -18,8 +15,7 @@ import {
   journalledDepositLandsBy,
   settleDepositInFlight
 } from './vault-private-deposit.js';
-import { type PaymentSettled, type PaymentsInFlight, PaymentStillInFlight } from './vault-payment-in-flight.js';
-import { settlePaymentInFlight } from './vault-payment-settled.js';
+import { creatingTransactionOfOutput, notesAsThisDeviceReadsThem, timeShown } from './vault-step-reads.js';
 
 /* --------------------------------------------- what this browser last sent */
 
@@ -29,10 +25,8 @@ export interface WhatThisBrowserDeposited {
     | Awaited<ReturnType<typeof settleDepositInFlight>>
     | { readonly state: 'still-on-its-way'; readonly until: number }
     | { readonly state: 'landed-not-recorded' }
-    /*
-     * For a check that files nothing and keeps no deposit of its own, the newest deposit filed for the vault: not reached
-     * it and can still until `until`; past that and never reached it; or in the vault and named by no record yet.
-     */
+    /* For a check that files nothing and keeps no deposit of its own, the newest deposit filed for the vault: not yet
+     * reached it and can until `until`, past that and never will, or in the vault and named by no record yet. */
     | { readonly state: 'journalled-not-seen'; readonly until: number }
     | { readonly state: 'journalled-never-landed' }
     | { readonly state: 'journalled-not-recorded' };
@@ -59,11 +53,8 @@ export interface JournalledDeposit {
   readonly checked?: DepositChecked;
 }
 
-/**
- * **WHICH DEPOSIT A CHECK JUDGED, AND WHAT IT WAS**, read by the check itself: one this browser kept on its way, or the
- * newest one the vault's deposit journal names, which any signer's wallet may have filed. Its private token and how much
- * of it, in the token's smallest units.
- */
+/** Which deposit a check judged (one this browser kept, or the newest the vault's deposit journal names, which any
+ * signer's wallet may have filed), with its private token and value in the token's smallest units. */
 interface DepositChecked {
   readonly from: 'this-browser' | 'the-vaults-journal';
   readonly token: string;
@@ -104,16 +95,8 @@ async function theVaultForACheck(doors: DepositDoors, vault: Hex): Promise<Vault
   return view;
 }
 
-/**
- * A deposit this browser kept on its way, settled as the next deposit would
- * settle it: recorded once the vault holds it, under the transaction that made
- * it, found by its own output when the send named none. One still on its way,
- * or in the vault and not yet readable, is said as such rather than refused.
- * Says too which deposit it judged and what it was (`checked`). A check that
- * files nothing also reads the vault's deposit journal (`journalledForARead`):
- * its newest deposit when this browser keeps none, and every other one that can
- * still land.
- */
+/** A deposit this browser kept on its way, settled as the next deposit would settle it, one still on its way said as
+ * such rather than refused; a check that files nothing also judges what the vault's deposit journal names. */
 async function depositSettledForACheck(
   doors: DepositDoors,
   vault: Hex,
@@ -145,22 +128,20 @@ async function depositSettledForACheck(
   }
 }
 
-/**
- * **THE DEPOSITS THE VAULT'S DEPOSIT JOURNAL NAMES, AS A READ JUDGES THEM**, for a check that files nothing (the
- * wallet keeps the deposits it makes, and files each coin in the journal before its deposit is sent). Each coin is
- * judged by `depositAsTheChainShows`, against the chain and the vault's record:
- *
- *   · `newest`: the last line not marked ended (a deposit never handed over to be sent), whatever its age, so a deposit that landed and is owed its record is never missed. In
- *     the record: recorded. Held and not in the record: owed its record. Gone after a record named it: landed and since
- *     left. Made and never named: in the vault and not yet recorded. Not made: on its way until
- *     `journalledDepositLandsBy` of its line, and past that, never landed;
- *   · `also`: every other line that can still land, oldest first, that is not on its way from this browser
- *     (`keptHere`) and not yet in the vault's record;
- *   · `newestAsAlso`: the newest line said the same way, for a check that judged a deposit of this browser's first. A line past its window is dropped before anything is read for
- *     it: it can no longer land, and judging it would cost a read for every deposit the vault ever took.
- *
- * A journal this signer cannot open, or none, is nothing to say.
- */
+/** A deposit journal line as a check reads it: the coin it names by the sealed coin reader, when it was filed, and
+ * whether its own device ended it. */
+const journalLineOf = (line: unknown) => {
+  const coin = sealedCoin.safeParse(line);
+  const fields = typeof line === 'object' && line !== null ? line : {};
+  return {
+    coin: coin.success ? { nonce: coin.data.nonce, token: coin.data.token, value: String(coin.data.value) } : null,
+    attemptedAt: 'attemptedAt' in fields ? fields.attemptedAt : undefined,
+    ended: 'ended' in fields && fields.ended === true
+  };
+};
+
+/** The deposits the vault's deposit journal names, each judged against the chain and the vault's record: the newest line
+ * not ended, and every other that can still land and is not this browser's; a journal this signer cannot open says none. */
 async function journalledForARead(
   doors: DepositDoors,
   vault: Hex,
@@ -174,30 +155,21 @@ async function journalledForARead(
   const none = { newest: { deposit: { state: 'none' as const } }, also: [], newestAsAlso: [] };
   const rec = await doors.records('deposit-journal').get(vault);
   if (rec === null) return none;
-  let lines: Array<{ nonce?: unknown; token?: unknown; value?: unknown; attemptedAt?: unknown; ended?: unknown }>;
+  let filed: readonly unknown[];
   try {
-    lines =
-      (
-        openPool(rec, doors.me.signerId, doors.me.wrappingSecret, { record: 'deposit-journal' }) as {
-          notes?: typeof lines;
-        }
-      ).notes ?? [];
+    filed = openPool(rec, doors.me.signerId, doors.me.wrappingSecret, { record: 'deposit-journal' }).notes;
   } catch {
     return none;
   }
   /* A line its own device marked ended was never handed over to be sent: it cannot land, and is not read as on its way. */
-  lines = lines.filter((l) => l?.ended !== true);
+  const lines = filed.map(journalLineOf).filter((l) => !l.ended);
   const now = (doors.clock ?? Date.now)();
-  const coinOf = (l: (typeof lines)[number]) =>
-    typeof l.nonce === 'string' && typeof l.token === 'string'
-      ? { nonce: l.nonce, token: l.token, value: String(l.value) }
-      : null;
   const last = lines[lines.length - 1];
-  const newestCoin = last === undefined ? null : coinOf(last);
+  const newestCoin = last?.coin ?? null;
   let newest: Pick<WhatThisBrowserDeposited, 'deposit' | 'checked'> = none.newest;
   let newestAsAlso: JournalledDeposit[] = [];
   if (newestCoin !== null && (keptHere === null || keptHere.toLowerCase() !== newestCoin.nonce.toLowerCase())) {
-    const until = journalledDepositLandsBy(last!.attemptedAt);
+    const until = journalledDepositLandsBy(last?.attemptedAt);
     const { is } = await depositAsTheChainShows(doors, vault, newestCoin, view);
     const deposit: WhatThisBrowserDeposited['deposit'] =
       is === 'recorded'
@@ -225,7 +197,7 @@ async function journalledForARead(
   const judged = new Set<string>(newestCoin === null ? [] : [newestCoin.nonce.toLowerCase()]);
   if (keptHere !== null) judged.add(keptHere.toLowerCase());
   for (const line of lines.slice(0, -1)) {
-    const coin = coinOf(line);
+    const { coin } = line;
     const until = journalledDepositLandsBy(line.attemptedAt);
     if (coin === null || !(now < until) || judged.has(coin.nonce.toLowerCase())) continue;
     judged.add(coin.nonce.toLowerCase());
@@ -243,14 +215,8 @@ async function journalledForARead(
   return { newest, also, newestAsAlso };
 }
 
-/**
- * Every note in the vault's record that does not name the transaction that
- * made it, looked for in the vault's history by its own output, and named once
- * the vault worker has judged that transaction's events to show exactly this
- * note, made for this vault. A note that cannot be named stays as it is, the
- * vault's, and unspendable until it can be. With `files` false nothing is
- * named: the notes the chain can name are counted in `toName`.
- */
+/** Names each note in the vault's record that does not name the transaction that made it, where the vault's history
+ * shows it by its own output; with `files` false nothing is named and those the chain can name are counted. */
 async function notesNamedForACheck(
   doors: DepositDoors,
   vault: Hex,
@@ -303,17 +269,8 @@ async function notesNamedForACheck(
   return files ? { named, unnamed } : { named, unnamed, toName };
 }
 
-/**
- * **EVERYTHING THIS BROWSER SENT TO ONE VAULT AND DID NOT SEE FINISH, LOOKED
- * FOR ON THE CHAIN AND RECORDED, WITHOUT SENDING ANYTHING NEW.** In order: a
- * deposit kept on its way is settled (`depositSettledForACheck`); a payment
- * kept on its way is settled, as the next payment would; every note in the
- * vault's record that does not name the transaction that made it is named
- * where the chain can say (`notesNamedForACheck`).
- *
- * Nothing is built, proved or sent, and nothing leaves this device but the
- * commitments the chain already published.
- */
+/** Everything this browser sent to one vault and did not see finish, looked for on the chain and recorded, without
+ * building, proving or sending anything: the deposit, then the payment, then each note's making transaction. */
 export async function checkWhatThisBrowserSent(
   doors: DepositDoors & { readonly payments: PaymentsInFlight },
   vault: Hex
@@ -341,21 +298,8 @@ export async function checkWhatThisBrowserSent(
   return { ...deposit, payment, ...(await notesNamedForACheck(doors, vault)) };
 }
 
-/**
- * **WHAT THIS BROWSER DEPOSITED INTO ONE VAULT AND DID NOT SEE FINISH, LOOKED
- * FOR ON THE CHAIN AND RECORDED, WITHOUT SENDING ANYTHING NEW: DEPOSITS ONLY.**
- * The same deposit settled and the same notes named as
- * `checkWhatThisBrowserSent`, for a page that makes deposits and no payments:
- * it takes only a deposit's doors, and no payment this browser kept is read or
- * settled. Nothing is built, proved or sent. With `files: false` (the page's
- * check, which signs nothing) nothing is recorded or named either: what is owed
- * is said. A deposit kept in this store that is owed its record is said once
- * and let go; with none kept, the newest deposit the vault's journal names is
- * judged instead (`journalledForARead`), and every other journalled deposit
- * that can still land and is not in the vault's record is said too
- * (`alsoJournalled`). Which deposit was judged, and its token and value as the
- * check read them, is `checked`.
- */
+/** What this browser deposited into one vault and did not see finish, settled as `checkWhatThisBrowserSent` settles it,
+ * reading no payment; with `files: false` nothing is recorded, and the deposits the vault's journal names are judged. */
 export async function checkWhatThisBrowserDeposited(
   doors: DepositDoors,
   vault: Hex,
@@ -367,11 +311,7 @@ export async function checkWhatThisBrowserDeposited(
   return { ...deposit, ...(await notesNamedForACheck(doors, vault, files)) };
 }
 
-/**
- * What a check found, in the words the vault screen shows. Only what is true of
- * this check is said; a check of deposits alone carries no payment, and says
- * nothing of one.
- */
+/** What a check found, in the words the vault screen shows; a check of deposits alone says nothing of a payment. */
 export function sayWhatTheCheckFound(
   found: WhatThisBrowserDeposited & { readonly payment?: WhatThisBrowserSent['payment'] }
 ): string {

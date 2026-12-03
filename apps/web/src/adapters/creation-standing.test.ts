@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
+import type * as CompanyCreation from 'vaults-web-shared/company-creation.js';
+import type * as Keyring from 'vaults-web-shared/keyring.js';
+import type * as ServiceTransport from 'vaults-web-shared/service-transport.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /*
- * A COMPANY'S CREATION STATE, READ IN ONE PLACE, with the shared keyring stood
- * in for at its functions: what the service says, what this tab keeps, and what
- * the person's wallet reads from the network are each set by the test.
+ * A company's creation state, read in one place: what the service says, what this tab keeps and what the person's
+ * wallet reads from the network are each set by the test, with the shared keyring stood in for at its functions.
  */
 const kr = vi.hoisted(() => ({
   who: { id: 'u1' } as { id: string } | null,
@@ -29,45 +31,51 @@ const kr = vi.hoisted(() => ({
   label: null as string | null
 }));
 vi.mock('vaults-web-shared/keyring.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/keyring.js')>()),
+  ...(await real<typeof Keyring>()),
   currentUser: () => kr.who,
   canOpenCompanies: () => kr.open
 }));
-vi.mock('vaults-web-shared/service-transport.js', async (real) =>
-  (await import('./service-in-memory.test-support.js')).withTheView({
-    ...(await real<typeof import('vaults-web-shared/service-transport.js')>()),
-    api: async (path: string) => {
+vi.mock('vaults-web-shared/service-transport.js', async (real) => {
+  const transport = await real<typeof ServiceTransport>();
+  return (await import('./service-in-memory.test-support.js')).withTheView({
+    ...transport,
+    api: async (path: string, init?: RequestInit) => {
       kr.asked.push(path);
+      /* The page's own transport, so its own bound on a read is the one a never-answering service meets. */
+      if (kr.standingNever) return transport.api(path, init);
       return kr.sealed;
     }
-  })
-);
-vi.mock('vaults-web-shared/company-creation.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/company-creation.js')>()),
-  companyCreationStanding: async (id: string) => {
-    kr.standings.push(id);
-    if (kr.standingNever) return new Promise<never>(() => {});
-    if (kr.standingFails) throw kr.standingError ?? new Error('the service did not answer');
-    return { account: null, state: kr.standing };
-  },
-  walletShowsPayKeyCommitted: async (origin: string, company: string, account: string) => {
-    kr.holders.push({ origin, ask: { company, account } });
-    if (kr.holdersFail) throw new Error('the wallet did not answer');
-    return kr.payments && kr.committed !== null;
-  },
-  companyBeingCreatedLabel: (id: string) => {
-    kr.labelAsked.push(id);
-    return kr.label;
-  },
-  keptCreationShowsItsKeyCommitted: async (id: string, origin: string) => {
-    kr.keptAsked.push({ id, origin });
-    if (kr.holdersFail) throw new Error('the wallet did not answer');
-    return kr.keptCommitted;
-  },
-  companyBeingCreated: (id: string) => kr.being === id,
-  companyAwaitingItsSecondPress: (id: string) =>
-    kr.being === id && kr.second ? { accountId: id, account: 'ab'.repeat(32) } : null
-}));
+  });
+});
+vi.mock('vaults-web-shared/company-creation.js', async (real) => {
+  const creation = await real<typeof CompanyCreation>();
+  return {
+    ...creation,
+    companyCreationStanding: async (id: string) => {
+      kr.standings.push(id);
+      if (kr.standingNever) return creation.companyCreationStanding(id);
+      if (kr.standingFails) throw kr.standingError ?? new Error('the service did not answer');
+      return { account: null, state: kr.standing };
+    },
+    walletShowsPayKeyCommitted: async (origin: string, company: string, account: string) => {
+      kr.holders.push({ origin, ask: { company, account } });
+      if (kr.holdersFail) throw new Error('the wallet did not answer');
+      return kr.payments && kr.committed !== null;
+    },
+    companyBeingCreatedLabel: (id: string) => {
+      kr.labelAsked.push(id);
+      return kr.label;
+    },
+    keptCreationShowsItsKeyCommitted: async (id: string, origin: string) => {
+      kr.keptAsked.push({ id, origin });
+      if (kr.holdersFail) throw new Error('the wallet did not answer');
+      return kr.keptCommitted;
+    },
+    companyBeingCreated: (id: string) => kr.being === id,
+    companyAwaitingItsSecondPress: (id: string) =>
+      kr.being === id && kr.second ? { accountId: id, account: 'ab'.repeat(32) } : null
+  };
+});
 
 async function load() {
   vi.resetModules();
@@ -103,12 +111,8 @@ afterEach(() => {
 });
 
 describe('a company is confirmed finished only by the wallet', () => {
-  /*
-   * RED WHEN: a company the service calls finished is taken as finished without
-   * the wallet's own read of the account showing the pay-record key committed,
-   * or the wallet is asked about another company, another account, or without
-   * asking for the pay-record key's entry.
-   */
+  /* RED WHEN: a company the service calls finished is taken as finished without the wallet's read showing the pay-record
+   * key committed, or the wallet is asked about another company or account, or without asking for that key's entry. */
   it("confirms a finished company when the wallet shows its pay-record key committed, asking about that company's own account", async () => {
     const { creationOf } = await load();
     const c = await creationOf('c-1');
@@ -153,11 +157,8 @@ describe('a company is confirmed finished only by the wallet', () => {
     expect(kr.holders).toEqual([]);
   });
 
-  /*
-   * RED WHEN: a wallet that could not be asked is taken as the key being
-   * committed, or leaves the company marked, or is remembered so the company
-   * is never asked about again.
-   */
+  /* RED WHEN: a wallet that could not be asked is taken as the key being committed, or leaves the company marked, or is
+   * remembered so the company is never asked about again. */
   it('leaves a company unconfirmed and unmarked when the wallet cannot be asked, and asks again next time', async () => {
     const { creationOf } = await load();
     kr.holdersFail = true;
@@ -256,11 +257,8 @@ describe('with the saved keys shut nothing is confirmed', () => {
 });
 
 describe('what each standing means', () => {
-  /*
-   * RED WHEN: a standing the service can name has no entry (the table is total over the keyring's own list), or the stage a
-   * finished-but-unconfirmed company waits on says the key is still being sealed, or the saved keys are not needed where
-   * the next step is built from what this browser keeps.
-   */
+  /* RED WHEN: a standing the service can name has no entry, an unconfirmed finished company is said to wait on sealing the
+   * key, or the saved keys are not needed where the next step is built from what this browser keeps. */
   it('has an entry for every standing, names what a finished company waits on, and needs the keys where a kept creation is read', async () => {
     const { CREATION_STANDINGS, STAGE } = await load();
     const { COMPANY_CREATION_STATES } = await import('../../../../src/core/company-founding.js');
@@ -352,6 +350,7 @@ describe("why a company's creation could not be read", () => {
   /* RED WHEN: a service that never answers is waited for for ever, or a read that was answered is marked failed. */
   it('says failed once the bound has passed with no answer, and gives no failure when the service answers', async () => {
     vi.useFakeTimers();
+    vi.stubGlobal('fetch', () => new Promise<never>(() => undefined));
     try {
       const { creationOf, SERVICE_READ_BOUND_MS } = await load();
       kr.standingNever = true;
@@ -361,6 +360,7 @@ describe("why a company's creation could not be read", () => {
       kr.standingNever = false;
       expect((await creationOf('c-1')).failure).toBeUndefined();
     } finally {
+      vi.unstubAllGlobals();
       vi.useRealTimers();
     }
   });
@@ -477,12 +477,8 @@ describe('one read for each company', () => {
 });
 
 describe('what this tab keeps, known at once', () => {
-  /*
-   * RED WHEN: what this tab keeps of a creation waits for the service, so the
-   * wizard cannot move to finishing the company the moment it is started; or
-   * it claims a standing or a finished company the service was never asked
-   * about; or it says kept for a company this tab does not keep.
-   */
+  /* RED WHEN: what this tab keeps waits for the service, so the wizard cannot move on the moment a creation starts; or it
+   * claims a standing or a finished company the service was never asked about; or says kept for one it does not keep. */
   it('says at once, without asking the service, whether a company is kept and waits for its second press', async () => {
     const { creationHere } = await load();
     expect(creationHere('c-1')).toEqual({

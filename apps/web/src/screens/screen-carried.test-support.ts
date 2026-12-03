@@ -1,11 +1,5 @@
-/*
- * The records the service's answers to a screen's calls carried, and the records its reads asked. Each call is logged as it was
- * answered with the records its answer carried, each named, held to the rule the wallet's counts hold an answer to: a list
- * carries every record of its kind the service holds, each once; a read carries only the records it asked, each once, and a read
- * of every version of a company record carries exactly the versions the service has filed of it. What each read asked is counted
- * by route, call and kind, and held as the company grows to the same number, or to one more for each one more of what its kind
- * grows with, so a page that asks more records of one kind at a larger company is named; a press is held to the kinds it asks.
- */
+/* The records the service's answers to a screen's calls carried, and what its reads asked, held to the wallet's rule: a list
+ * carries every record of its kind once, a read only what it asked; asked counts are held as the company grows. */
 
 import {
   askedByKind,
@@ -14,10 +8,7 @@ import {
 } from '../../../wallet/src/actions/records-carried.test-support.js';
 import type { CompanyHeld } from './company-harness.test-support.js';
 
-/**
- * One call to the service as it was answered: the route it matched, its path and body, the records its answer carried, each
- * named, and how the answer broke the rule what it carries is held to, or null.
- */
+/** One call as answered: its route, path and body, the records its answer carried, how it broke the rule, or null, and its place in the order sent. */
 export interface Called {
   readonly route: string;
   readonly method: string;
@@ -25,18 +16,20 @@ export interface Called {
   readonly body: string | undefined;
   readonly records: readonly string[];
   readonly notAsHeld: string | null;
+  readonly sent: number;
 }
 
-/** A call and the service's answer to it, logged with the records the answer carried. */
+/** A call and the service's answer to it, logged with the records the answer carried and its place in the order sent. */
 export const calledAs = async (
   route: string,
   method: string,
   path: string,
   body: string | undefined,
-  answer: { readonly status: number; readonly body: unknown }
+  answer: { readonly status: number; readonly body: unknown },
+  sent: number
 ): Promise<Called> => {
   const records = answer.status < 300 ? recordsCarried(method, path, body, answer.body) : [];
-  return { route, method, path, body, records, notAsHeld: await carriedNotAsHeld(method, path, body, records) };
+  return { route, method, path, body, records, notAsHeld: await carriedNotAsHeld(method, path, body, records), sent };
 };
 
 /** Each call whose answer broke the rule what it carries is held to, named by where it was made, its route and how. */
@@ -62,11 +55,8 @@ const askedByRoute = (calls: readonly Called[]): Map<string, number> => {
 /* What a key of `askedEachCall` or `askedByRoute` names as the kind asked. */
 const kindIn = (at: string): string => at.slice(at.indexOf(' asks ') + ' asks '.length);
 
-/*
- * The kinds of record a page's reads are meant to ask more of as the company grows, each with what it asks one more record
- * for each one more of (one or more ways, each a sum of what the company holds), and why. Every other kind is asked the same
- * at every size. The wallet's actions hold theirs by the action (`ASKED_GROWS_WITH`); a page is held by the kind it asks.
- */
+/* The record kinds a page's reads ask more of as the company grows, each with what it asks one more for, and why; every
+ * other kind is asked the same at every size. */
 type Grown = keyof CompanyHeld;
 const EACH_VAULT = {
   with: [['vaults']],
@@ -101,10 +91,8 @@ export const PAGE_ASKED_GROWS_WITH: Readonly<
 });
 
 /**
- * Each record kind a read of a call log asked differently at the company grown than at its first size (`was`, `now`), by
- * route, call and kind: the same number at both, or, for a kind `PAGE_ASKED_GROWS_WITH` names, one more for each one more the company holds
- * of what it names (`held`, as each opening ended), on the pages it names when it names them (`page`); a kind asked at
- * only one of the sizes is named too.
+ * Each record kind a read asked differently at the company grown than at its first size, by route, call and kind: allowed
+ * only for a kind `PAGE_ASKED_GROWS_WITH` names, one more per one more held, on the pages it names.
  */
 export const askedBeyondWhatGrew = (
   where: string,
@@ -127,9 +115,8 @@ export const askedBeyondWhatGrew = (
 };
 
 /**
- * Each kind of record a press asked at the first size and not at the grown one, or at the grown one and not at the first, named
- * by where it was counted, the route, the kind and both counts. A press files records of its own (a vault, its proposals), so
- * the company it reads is not the first size's company grown evenly, and the number asked of a kind is held to the kinds only.
+ * Each kind a press asked at only one of the two sizes, by where it was counted, route, kind and both counts. A press files
+ * records of its own, so it is held to the kinds it asks only.
  */
 export const askedKindsChanged = (
   where: string,

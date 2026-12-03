@@ -1,13 +1,19 @@
-import { describe, it, expect } from 'vitest';
-import {
-  ShieldedCoinPublicKey, MidnightBech32m, DustAddress,
-} from '@midnightntwrk/wallet-sdk-address-format';
-import {
-  payeeAddress, payeeAddressFromKeys, samePayee, shortPayee, payeeOf, recipientOf,
-  unshieldedPayeeAddress, unshieldedPayeeAddressFromKeys,
-  type PayeeAddress,
-} from './payee-address.js';
+/** What a payee address is: one parsed value of one kind, for one network, refused when malformed. */
+import { DustAddress, MidnightBech32m, ShieldedCoinPublicKey } from '@midnightntwrk/wallet-sdk-address-format';
 import { NETWORK } from 'midnight-identity/network';
+import { describe, expect, it } from 'vitest';
+
+import { payeeAddressFromKeys } from '../testing/payees.js';
+import {
+  type PayeeAddress,
+  payeeAddress,
+  payeeOf,
+  recipientOf,
+  samePayee,
+  shortPayee,
+  unshieldedPayeeAddress,
+  unshieldedPayeeAddressFromKeys
+} from './payee-address.js';
 
 const COIN = 'aa'.repeat(32);
 const ENC = 'bb'.repeat(32);
@@ -35,14 +41,8 @@ describe('a payee is one value', () => {
     expect(samePayee(a, again)).toBe(true);
   });
 
-  /*
-   * THE INVARIANT THIS TYPE EXISTS FOR.
-   *
-   * Not "the halves happen to agree", but "there is no way to make them
-   * disagree". A different encryption key is a different ADDRESS, so it is a
-   * different payee, not the same payee read wrongly.
-   */
-  it('cannot be given one payee\'s coin key and another\'s reading key', () => {
+  /* RED WHEN two different encryption keys give one address: a different key must be a different payee. */
+  it("cannot be given one payee's coin key and another's reading key", () => {
     const a = payeeAddressFromKeys({ coinPublicKey: COIN, encryptionPublicKey: ENC }, 'preview');
     const b = payeeAddressFromKeys({ coinPublicKey: COIN, encryptionPublicKey: OTHER_ENC }, 'preview');
     expect(samePayee(a, b)).toBe(false);
@@ -56,14 +56,15 @@ describe('a payee is one value', () => {
     const a = alice();
     expect(Object.isFrozen(a)).toBe(true);
     expect(() => {
-      (a as unknown as { encryptionPublicKey: string }).encryptionPublicKey = OTHER_ENC;
+      // @ts-expect-error a frozen payee's halves are read-only; this write is the attempt the test expects refused
+      a.encryptionPublicKey = OTHER_ENC;
     }).toThrow();
     expect(a.encryptionPublicKey).toBe(ENC);
   });
 });
 
 describe('what it refuses', () => {
-  it('a typo, because the checksum is the platform\'s and not ours', () => {
+  it("a typo, because the checksum is the platform's and not ours", () => {
     const a = alice();
     const last = a.bech32.slice(-1);
     const typo = a.bech32.slice(0, -1) + (last === 'q' ? 'p' : 'q');
@@ -71,22 +72,17 @@ describe('what it refuses', () => {
   });
 
   it('a coin public key on its own — the half that cannot say who may read', () => {
-    /*
-     * Encoded through the CODEC rather than `MidnightBech32m.encode`, which
-     * reads `[Bech32mSymbol]` off the INSTANCE — a property `ShieldedAddress`
-     * sets on itself and `ShieldedCoinPublicKey` does not. Measured here, not
-     * assumed: the generic helper throws "Cannot read properties of undefined".
-     */
-    const cpkOnly = ShieldedCoinPublicKey.codec
-      .encode('preview', ShieldedCoinPublicKey.fromHexString(COIN)).asString();
+    /* Encoded through the codec: `MidnightBech32m.encode` reads a symbol `ShieldedCoinPublicKey` does not set, and throws. */
+    const cpkOnly = ShieldedCoinPublicKey.codec.encode('preview', ShieldedCoinPublicKey.fromHexString(COIN)).asString();
     expect(cpkOnly).toMatch(/^mn_shield-cpk_preview1/);
     expect(() => payeeAddress(cpkOnly, 'preview')).toThrow(/shield-addr/);
   });
 
   it('an address for a different network, and it names both', () => {
     const a = alice();
-    expect(() => payeeAddress(a.bech32, NETWORK))
-      .toThrow(new RegExp(`${NETWORK}[\\s\\S]*preview|preview[\\s\\S]*${NETWORK}`));
+    expect(() => payeeAddress(a.bech32, NETWORK)).toThrow(
+      new RegExp(`${NETWORK}[\\s\\S]*preview|preview[\\s\\S]*${NETWORK}`)
+    );
   });
 
   it('nothing at all', () => {
@@ -95,25 +91,19 @@ describe('what it refuses', () => {
   });
 
   it('refuses an address whose encryption half is wider than 32 bytes, at the parse, before any run is raised', () => {
-    /*
-     * A key nobody holds must never become a payee: the run would be raised, approved and
-     * opened before the ledger refused to build the payment. The address is built here from
-     * raw bytes, because the address library will not build a key of the wrong width.
-     */
+    /* Built from raw bytes, because the address library will not build a key of the wrong width. */
     const bech32 = rawShieldAddress('bb'.repeat(33));
 
     expect(() => payeeAddress(bech32, 'preview')).toThrow(/is not a payee address for preview/);
   });
 
   it('and one narrower than 32 bytes, because a check against one bound is half a check', () => {
-    expect(() => payeeAddress(rawShieldAddress('bb'.repeat(31)), 'preview'))
-      .toThrow(/is not a payee address for preview/);
+    expect(() => payeeAddress(rawShieldAddress('bb'.repeat(31)), 'preview')).toThrow(
+      /is not a payee address for preview/
+    );
   });
 
-  /*
-   * **THE POSITIVE CONTROL — WITHOUT IT THE TWO ABOVE PASS ON A PARSER THAT
-   * REFUSES EVERY ADDRESS.** A correct 32-byte pair still parses.
-   */
+  /* RED WHEN the parser refuses every address: a correct 32-byte pair still parses. */
   it('and a correct pair is still accepted, unchanged', () => {
     const a = alice();
     const again = payeeAddress(a.bech32, 'preview');
@@ -130,14 +120,7 @@ describe('what it refuses', () => {
 });
 
 describe('networks', () => {
-  /*
-   * MAINNET IS THE SHAPE THAT BREAKS. Its segment is OMITTED from the string
-   * rather than written out, so "mainnet" is the one network name that is not
-   * in the address it belongs to. If our code ever passed a network id the
-   * library did not recognise as mainnet, we would produce
-   * `mn_shield-addr_mainnet1...` — a well-formed address for a network that
-   * does not exist, which nothing downstream would question.
-   */
+  /* RED WHEN a mainnet address carries its network's name: mainnet's segment is left out of the string. */
   it('mainnet omits the segment and still round-trips', () => {
     const a = payeeAddressFromKeys({ coinPublicKey: COIN, encryptionPublicKey: ENC }, 'mainnet');
     expect(a.bech32).toMatch(/^mn_shield-addr1/);
@@ -185,13 +168,9 @@ describe('the pair, over many payees', () => {
       expect(reparsed.coinPublicKey).toBe(p.coinPublicKey);
       expect(reparsed.encryptionPublicKey).toBe(p.encryptionPublicKey);
     }
-    expect(new Set(people.map(p => p.bech32)).size).toBe(64);
+    expect(new Set(people.map((p) => p.bech32)).size).toBe(64);
   });
 });
-
-/* ------------------------------------------------------------------------
- * THE OTHER KEY SPACE.
- * ------------------------------------------------------------------------ */
 
 const USER = 'dd'.repeat(32);
 const bob = () => unshieldedPayeeAddressFromKeys({ userAddress: USER }, 'preview');
@@ -214,44 +193,32 @@ describe('a payee paid in public money', () => {
   it('is frozen, like the shielded one', () => {
     const b = bob();
     expect(Object.isFrozen(b)).toBe(true);
-    expect(() => { (b as unknown as { userAddress: string }).userAddress = COIN; }).toThrow();
+    expect(() => {
+      // @ts-expect-error a frozen payee's address is read-only; this write is the attempt the test expects refused
+      b.userAddress = COIN;
+    }).toThrow();
   });
 });
 
 /**
- * **A COIN KEY AND A PUBLIC ADDRESS ARE TOLD APART HERE, WHERE MIXING THEM IS
- * UNREPRESENTABLE RATHER THAN DISCOURAGED.**
- *
- * A `ZswapCoinPublicKey` and a `UserAddress` are both `{ bytes: Bytes<32> }`
- * and belong to different key spaces. Nothing downstream of raw bytes can tell
- * them apart, and an unshielded send to an address in the wrong space removes
- * the money permanently — there is no unshielded burn address to distinguish a
- * mistake from an intention.
- *
- * **So the two are told apart HERE, by the platform's own codec, before any
- * bytes exist as a value this system will act on.** Every test below builds
- * both from the SAME 32 bytes, deliberately: a fixture that made them differ
- * would let these pass because the bytes did not match, which proves nothing.
+ * Every test below builds a private and a public payee from the same 32 bytes, so the two key spaces are
+ * told apart by the codec, never by bytes that differ.
  */
 describe('the two key spaces cannot be read as each other', () => {
   const SAME = '7e'.repeat(32);
 
   it('THE ONE THAT LOSES THE MONEY: a shielded address is not a public one', () => {
-    const shielded = payeeAddressFromKeys(
-      { coinPublicKey: SAME, encryptionPublicKey: ENC }, 'preview');
-    expect(() => unshieldedPayeeAddress(shielded.bech32, 'preview'))
-      .toThrow(/different key space|Expected type addr/i);
+    const shielded = payeeAddressFromKeys({ coinPublicKey: SAME, encryptionPublicKey: ENC }, 'preview');
+    expect(() => unshieldedPayeeAddress(shielded.bech32, 'preview')).toThrow(/different key space|Expected type addr/i);
   });
 
   it('and the reverse: a public address is not a shielded one', () => {
     const publicPayee = unshieldedPayeeAddressFromKeys({ userAddress: SAME }, 'preview');
-    expect(() => payeeAddress(publicPayee.bech32, 'preview'))
-      .toThrow(/not a payee address|shield-addr/i);
+    expect(() => payeeAddress(publicPayee.bech32, 'preview')).toThrow(/not a payee address|shield-addr/i);
   });
 
   it('the same 32 bytes make two DIFFERENT payees, and neither is the other', () => {
-    const shielded = payeeAddressFromKeys(
-      { coinPublicKey: SAME, encryptionPublicKey: ENC }, 'preview');
+    const shielded = payeeAddressFromKeys({ coinPublicKey: SAME, encryptionPublicKey: ENC }, 'preview');
     const publicPayee = unshieldedPayeeAddressFromKeys({ userAddress: SAME }, 'preview');
 
     /* The bytes a circuit would receive ARE identical. That is the hazard. */
@@ -264,7 +231,10 @@ describe('the two key spaces cannot be read as each other', () => {
 
   it('the kind comes out of the DECODE and cannot be set', () => {
     const b = bob();
-    expect(() => { (b as unknown as { kind: string }).kind = 'shielded'; }).toThrow();
+    expect(() => {
+      // @ts-expect-error the kind is read-only and fixed by the decode; this write is the attempt the test expects refused
+      b.kind = 'shielded';
+    }).toThrow();
     expect(unshieldedPayeeAddress(b.bech32, 'preview').kind).toBe('unshielded');
     expect(payeeAddress(alice().bech32, 'preview').kind).toBe('shielded');
   });
@@ -286,18 +256,9 @@ describe('one pasted string, the right kind out', () => {
     expect(p.userAddress).toBe(USER);
   });
 
-  /*
-   * A third Midnight address type is not a payee at all, and the refusal has to
-   * say so rather than falling through to whichever parse was tried last — a
-   * dust address decoded as a user address would be 32 bytes nobody can spend.
-   */
+  /* RED WHEN a third address type falls through to a parse: a dust address read as a user address is unspendable. */
   it('refuses a Midnight address that is not a payee, naming both that are', () => {
-    /*
-     * A REAL third type with a VALID CHECKSUM, built by the platform's own
-     * encoder — not a string with the prefix swapped, which fails the checksum
-     * and never reaches the dispatch this test is about. `mn_dust_...` is a
-     * dust address: 32 bytes that decode cleanly and that nobody can be paid at.
-     */
+    /* A real dust address with a valid checksum, from the platform's own encoder, so it reaches the dispatch. */
     const dust = MidnightBech32m.encode('preview', new DustAddress(0x1234n)).asString();
     expect(dust).toMatch(/^mn_dust_preview1/);
     expect(() => payeeOf(dust, 'preview')).toThrow(/is not a payee/i);

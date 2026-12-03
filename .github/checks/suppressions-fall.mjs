@@ -11,14 +11,7 @@ export const PROMISE_RULES = new Set([
 
 // Awaits of store calls that become correct when those calls become asynchronous, and two deliberate waits of one turn
 // in a test of ordering. Each entry goes when its count reaches zero; none may be added.
-export const PROMISE_ENTRIES_ALLOWED = new Set([
-  'src/core/one-writer-for-a-proposal.test.ts',
-  'src/server/a-seat-taken-by-address-is-admitted-only-on-the-invitation-its-proposal-carries.test.ts',
-  'src/server/a-signer-invited-by-address-is-approved-and-admitted-from-another-seat.test.ts',
-  'src/server/a-signer-invited-by-address-is-seated-by-their-own-wallet.test.ts',
-  'src/server/a-signer-invited-by-address-sets-a-new-threshold.test.ts',
-  'src/server/a-signer-invited-by-address.test-support.ts'
-]);
+export const PROMISE_ENTRIES_ALLOWED = new Set([]);
 
 const totals = (record) => {
   const out = new Map();

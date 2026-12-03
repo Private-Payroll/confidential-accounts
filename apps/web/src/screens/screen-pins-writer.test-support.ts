@@ -1,8 +1,6 @@
 /*
- * Writes the pinned reads of the screens and panels from what the count files measured. The pins file is this writer's
- * output: each count file renders every table it measures, from its own run, through `tableSource`, and holds the file's
- * table to the render, so a pin that is not what a run measured fails, and a pin is changed only by running the count file
- * that measures it with WRITE_PINS=1, which rewrites that table, or the rows of the pages and panels it counted, from the run.
+ * Writes the pinned reads of the screens and panels from what the count files measured: each count file holds its
+ * tables to their render from its own run, and a run with WRITE_PINS=1 rewrites them, so a pin changes only by a run.
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -33,11 +31,8 @@ export type PinTable =
 const PINS_FILE = resolve(dirname(fileURLToPath(import.meta.url)), 'screen-count-pins.test-support.ts');
 
 const HEADER = `/*
- * What each page of each screen, each action panel and each first opening reads, on the company the count harness makes at
- * its first size: three people, two vendors, two vaults and one open proposal, in one anchored batch. Every route by name,
- * every ask of the person's wallet and every read through a door by door and ask. A file that counts them on another size of
- * the company holds them to these. Each table is written by the pins writer from a run of the count file that measures
- * it, with WRITE_PINS=1; not changed by hand.
+ * What each page, action panel and first opening reads on the count harness's company at its first size (three people,
+ * two vendors, two vaults, one open proposal); each table written by the pins writer with WRITE_PINS=1, never by hand.
  */
 `;
 const READS = 'Readonly<Record<string, Readonly<Record<string, number>>>>';
@@ -74,11 +69,8 @@ const withRows = (table: string, rows: Iterable<string>): string =>
   `${table.slice(0, table.indexOf('= {\n') + 4)}${[...rows].join('')}};\n`;
 
 /**
- * The table named `measured.name` as the pins file holds it, or, when the run counted only some of the table's rows, the
- * rows it counted, in the order it counted them (`not pinned` for one the file has none of). With WRITE_PINS=1 the file's
- * table is first written from `measured`: rewritten whole where it stands, or added at the end, when every row was counted;
- * and when only some were, each of their rows rewritten where it stands, or added after the others. The caller holds what
- * this returns to a second render of its run.
+ * The table `measured.name` as the pins file holds it, or just the rows the run counted (`not pinned` if it has none).
+ * With WRITE_PINS=1 it is first written from `measured`: the whole table or each row counted, in place or at the end.
  */
 export const tableHeld = (measured: PinTable, everyRowCounted: boolean): string | null => {
   const file = readFileSync(PINS_FILE, 'utf8');

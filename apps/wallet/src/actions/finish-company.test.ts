@@ -1,69 +1,75 @@
 // @vitest-environment jsdom
-import { beforeAll, describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import * as L from '@midnightntwrk/ledger-v9';
-import * as runtime from '@midnight-ntwrk/compact-runtime';
+
 import { CompiledContract } from '@midnight-ntwrk/compact-js';
+import * as runtime from '@midnight-ntwrk/compact-runtime';
+import * as L from '@midnightntwrk/ledger-v9';
+import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
 import { NETWORK } from 'midnight-identity/network';
-import type { CreationLedger } from 'midnight-identity/profile/creation-sign';
+import { toBase64Url } from 'midnight-identity/passkey/bytes';
+import type { RelayLabel } from 'midnight-identity/profile/channel';
+import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
+import { type CompanyLabel, drawCompanyLabel } from 'midnight-identity/profile/company-label';
+import type { ActIntent } from 'midnight-identity/profile/request';
+import { seatKeysFor } from 'midnight-identity/profile/seat-keys';
+import { beforeAll, describe, expect, it } from 'vitest';
+
 import * as accountModule from '../../../../contracts/managed/contract/index.js';
 import { witnesses } from '../../../../contracts/src/witnesses.js';
-import { keysOnDisk, ACCOUNT_KEYS } from '../../../../contracts/test/keys-on-disk.js';
-import { CREATION_STEPS } from '../../../../src/midnight/deferral.js';
-import { liveConstruction } from '../chain/account-as-constructed.js';
-import { labelInAccountState } from '../chain/company-label-on-chain.js';
-import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
-import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
-import { seatKeysFor } from 'midnight-identity/profile/seat-keys';
-import { drawCompanyLabel, type CompanyLabel } from 'midnight-identity/profile/company-label';
-import type { ActIntent } from 'midnight-identity/profile/request';
-import type { RelayLabel } from 'midnight-identity/profile/channel';
-import { toBase64Url } from 'midnight-identity/passkey/bytes';
+import { ACCOUNT_KEYS, keysOnDisk } from '../../../../contracts/test/keys-on-disk.js';
+import type { ContractCalls } from '../../../../packages/web-shared/src/contract-call-built.js';
+import {
+  type Keyring,
+  metadataOf,
+  type PinFrom,
+  type SavedCreation,
+  withCreation,
+  withNewSeat
+} from '../../../../packages/web-shared/src/keyring-blob.js';
+import {
+  type AnsweredCall,
+  creationSource,
+  invitationSource
+} from '../../../../packages/web-shared/src/records-source.js';
+import type * as VaultBuilder from '../../../../packages/web-shared/src/vault-builder.js';
+import type { Provable } from '../../../../packages/web-shared/src/vault-proof-workers.js';
+import { foundTheCompanyHere } from '../../../../src/core/company-founding.js';
+import { sealedShape } from '../../../../src/core/company-records-served.js';
 import {
   canonical,
   newSigningKeypair,
   seal,
+  type Sealed,
   signingPublicKeyOf,
   toHex,
   unwrapKey
 } from '../../../../src/core/crypto.js';
+import { openStateRecord } from '../../../../src/core/founding-state.js';
 import {
   payKeyProposalIn,
   proposalFilingRefusal,
   raiseByOf,
   signProposalFiling
 } from '../../../../src/core/proposal-filing.js';
-import { openStateRecord } from '../../../../src/core/founding-state.js';
-import { foundTheCompanyHere } from '../../../../src/core/company-founding.js';
-import {
-  withCreation,
-  withNewSeat,
-  type Keyring,
-  type PinFrom,
-  type SavedCreation
-} from '../../../../packages/web-shared/src/keyring-blob.js';
-import { pinnedIn } from './seats-the-words-make.test-support.js';
-import { accountBuilding, type AccountBuilding, type BuilderWorkerLike } from '../chain/account-builder-client.js';
-import { accountBuilderDeps, startAccountBuilder } from '../chain/account-builder.js';
+import { CREATION_STEPS } from '../../../../src/midnight/deferral.js';
+import { bodyField, bodyList, bodyString } from '../../../../src/testing/answer-body.js';
+import { accountAddressFrom } from '../../../../src/testing/branded-ids.js';
+import { liveConstruction } from '../chain/account-as-constructed.js';
 import type { PayKeyStandingAnswered } from '../chain/account-builder.js';
+import { accountBuilderDeps, startAccountBuilder } from '../chain/account-builder.js';
+import { accountBuilding, type BuilderWorkerLike } from '../chain/account-builder-client.js';
+import { labelInAccountState } from '../chain/company-label-on-chain.js';
 import { foundingSeatOf } from '../keyring/founding-seat.js';
-import {
-  creationSource,
-  invitationSource,
-  type AnsweredCall
-} from '../../../../packages/web-shared/src/records-source.js';
-import { finishCompanyAction, type FinishCompanyReach } from './finish-company.js';
+import { liveCreationLedger } from '../screens/approve-creation.js';
 import type { ActionStep, StepContext, WalletRecord } from './definition.js';
 import { StepRefused } from './definition.js';
+import { finishCompanyAction, type FinishCompanyReach } from './finish-company.js';
+import { pinnedIn } from './seats-the-words-make.test-support.js';
 
 /*
- * FINISHING A COMPANY, AS ONE ACTION IN THE WALLET, step by step, with the chain and the account builder stood in for:
- * what each step reads, which seat it proves with, what it hands the page and in what order, and what it refuses.
- * Building the account's deploy runs against the compiled contract in the tests that need the built keys (they are
- * skipped when contracts/managed/keys is absent): account-builder.test.ts and creation-screen-in-a-browser.test.ts in
- * apps/wallet/src/chain; here each step is taken up
- * from what the saved keys and the chain already show, as an action taken up again after a stop is.
+ * Finishing a company as one wallet action, with the chain and the account builder stood in for: what each step reads, proves
+ * with, hands the page and refuses, each taken up from what the saved keys and the chain already show.
  */
 const secret = newSecret();
 const identity = identityFromSecret(secret);
@@ -91,7 +97,7 @@ const keptFor = async (
   });
   const walletKey = {
     tag: 'schnorr' as const,
-    value: String(committeeKeyFor(identity, label).value).toLowerCase() as never
+    value: String(committeeKeyFor(identity, label).value).toLowerCase()
   };
   const creation: SavedCreation = {
     accountId: founded.account.id,
@@ -108,7 +114,7 @@ const keptFor = async (
     },
     made: true,
     recorded: true,
-    deploy: { account: ACCOUNT as never, tx: DEPLOY, insert: [], builtAt: Date.now() },
+    deploy: { account: accountAddressFrom(ACCOUNT), tx: DEPLOY, insert: [], builtAt: Date.now() },
     signed: { tx: INSERT, signature: { tag: 'schnorr', value: '5a'.repeat(64) }, builtAt: Date.now() },
     ...over
   } as SavedCreation;
@@ -125,6 +131,8 @@ const keptFor = async (
   return { keys, creation };
 };
 
+/** The sealed record a handed-over proposal carries, read field by field; throws when it carries none. */
+const sealedIn = (proposal: object): Sealed => sealedShape.parse(bodyField(proposal, 'sealed'));
 /* By default the company has this one seat, so an approval the chain counts is this seat's own (`approvedHere`). */
 const standingOf = (
   over: {
@@ -155,6 +163,36 @@ const standingOf = (
   wrap: ['d1', 'd2', 'd3', 'd4'].map((b) => b.repeat(32))
 });
 
+/** The wallet's account builder stood in for as its worker: it says it listens, then answers each ask under the ask's own id. */
+const aBuilderAnswering = (answer: (ask: Record<string, unknown>) => Promise<unknown>): BuilderWorkerLike => {
+  const hears: ((event: { data: unknown }) => void)[] = [];
+  const say = (data: unknown) => {
+    for (const listener of hears) listener({ data });
+  };
+  return {
+    postMessage: (message) => {
+      if (typeof message !== 'object' || message === null) throw new Error('the builder was sent no ask');
+      const { id, ...ask } = Object.fromEntries(Object.entries(message));
+      answer(ask).then(
+        (reply) =>
+          say(
+            typeof reply === 'object' && reply !== null
+              ? { ...reply, id }
+              : { id, ok: false, error: `this test builds nothing for ${String(ask['ask'])}` }
+          ),
+        (e: unknown) => say({ id, ok: false, error: e instanceof Error ? e.message : String(e) })
+      );
+    },
+    addEventListener: (type: string, listener: (event: { data: unknown; message?: string }) => void) => {
+      if (type !== 'message') return;
+      hears.push(listener);
+      queueMicrotask(() => listener({ data: { kind: 'account-builder-ready' } }));
+    }
+  };
+};
+
+const intentFor = (label: string): ActIntent => ({ name: 'finish-company', fields: { company: label } }) as ActIntent;
+
 /** What the steps were handed and did: their relays, what they kept, and what they asked the builder and the chain. */
 const world = (opts: {
   keys: Keyring;
@@ -175,14 +213,14 @@ const world = (opts: {
   /** How the service answers the pay-record key's proposal written down; by default it takes it. */
   filed?: { status: number; body: unknown };
   /** How the service answers each filing in turn, the first first; the last answers every later one. */
-  filings?: Array<{ status: number; body: unknown }>;
+  filings?: { status: number; body: unknown }[];
 }) => {
-  const relays: Array<{ tx: string; label: RelayLabel | undefined }> = [];
-  const calls: Array<{ method: string; path: string; body: unknown }> = [];
+  const relays: { tx: string; label: RelayLabel | undefined }[] = [];
+  const calls: { method: string; path: string; body: unknown }[] = [];
   const events: string[] = [];
   const shown: unknown[] = [];
   let h = 0;
-  const asks: Array<Record<string, unknown>> = [];
+  const asks: Record<string, unknown>[] = [];
   const pin = opts.pin === undefined ? { account: ACCOUNT, from: 'created' as const } : opts.pin;
   const labelKept = Object.values(opts.keys.creations ?? {})[0]?.label;
   let keys =
@@ -191,7 +229,7 @@ const world = (opts: {
   let f = 0;
   const standings = opts.standings ?? [standingOf()];
   const finished = opts.finished ?? [true];
-  const build = (async (ask: Record<string, unknown>) => {
+  const answerTo = async (ask: Record<string, unknown>): Promise<unknown> => {
     asks.push(ask);
     if (ask['ask'] === 'pay-key-standing')
       return { id: 0, ok: true, ask: 'pay-key-standing', standing: standings[Math.min(s++, standings.length - 1)] };
@@ -200,16 +238,16 @@ const world = (opts: {
         id: 0,
         ok: true,
         ask: 'governed-call',
-        tx: `VFgt${String((ask['order'] as { circuit: string }).circuit).slice(0, 4)}`
+        tx: `VFgt${String(bodyField(ask['order'], 'circuit')).slice(0, 4)}`
       };
     const theirs = opts.builds?.(ask);
     if (theirs !== undefined) return theirs;
     if (ask['ask'] === 'creation-again')
       return { id: 0, ok: true, ask: 'creation-again', account: ACCOUNT, deploy: AGAIN, insert: AGAIN_INSERT };
     throw new Error(`this test builds no ${String(ask['ask'])}`);
-  }) as unknown as AccountBuilding;
+  };
   const reach: FinishCompanyReach = {
-    build,
+    build: accountBuilding(() => aBuilderAnswering(answerTo)),
     chain: {
       presence: async () => {
         const held = Array.isArray(opts.held) ? opts.held[Math.min(h++, opts.held.length - 1)]! : (opts.held ?? true);
@@ -221,7 +259,9 @@ const world = (opts: {
         finished: finished[Math.min(f++, finished.length - 1)]!
       })
     },
-    ledger: async () => ({}) as never,
+    ledger: async () => {
+      throw new Error('this test reads no ledger');
+    },
     construction: async () => {
       throw new Error('nothing is built here');
     },
@@ -229,7 +269,7 @@ const world = (opts: {
     verifiers: () => null,
     network: 'undeployed',
     labelIn: () => null,
-    pause: async () => {},
+    pause: async () => undefined,
     now: () => Date.now(),
     timeToLive: async (tx) => opts.ttl?.[tx] ?? Date.now() + (opts.skew ?? 0) + 30 * 60_000
   };
@@ -246,7 +286,7 @@ const world = (opts: {
     );
   };
   const ctx = (step: number): StepContext => ({
-    intent: undefined as never,
+    intent: intentFor(labelKept ?? 'co_x'),
     asker: { origin: 'https://app.example', name: 'Payroll', rdns: 'example.payroll' },
     person: null,
     held: { identity, secret, wallet: record },
@@ -259,14 +299,14 @@ const world = (opts: {
     },
     creation: creationSource(call),
     invitations: invitationSource(call),
-    tell: () => {},
+    tell: () => undefined,
     show: (words) => {
       shown.push(words);
     },
     viewFor: () => {
       throw new Error('finishing a company opens no view of it');
     },
-    sendStraight: (send) => send({ ready: async () => {}, handedOver: () => {} }),
+    sendStraight: (send) => send({ ready: async () => undefined, handedOver: () => undefined }),
     movesWhoHolds: () => {
       throw new Error('finishing a company moves nobody who holds it');
     },
@@ -277,16 +317,16 @@ const world = (opts: {
       throw new Error('finishing a company hands a page no read keys');
     },
     /* What the wallet sends itself, and finds on the chain, is counted by the run for the window's end; these steps end in the test. */
-    sentByTheWallet: () => {},
-    seenOnTheChain: () => {},
+    sentByTheWallet: () => undefined,
+    seenOnTheChain: () => undefined,
     keyring: {
       open: () => ({
         read: () => structuredClone(keys),
-        metadata: () => ({}) as never,
+        metadata: () => metadataOf(keys),
         seal: () => {
           throw new Error('not here');
         },
-        letGo: () => {}
+        letGo: () => undefined
       }),
       keep: async (change) => {
         if (opts.keepRefuses === true) throw new Error('keep-refused');
@@ -298,7 +338,6 @@ const world = (opts: {
   return { reach, ctx, relays, calls, asks, keysNow: () => keys, record, events, shown };
 };
 
-const intentFor = (label: string): ActIntent => ({ name: 'finish-company', fields: { company: label } }) as ActIntent;
 const runAll = async (steps: readonly ActionStep[], ctx: (step: number) => StepContext, from = 0): Promise<void> => {
   for (let i = from; i < steps.length; i += 1) await steps[i]!.run(ctx(i + 1));
 };
@@ -328,15 +367,14 @@ describe('FINISHING A COMPANY IN THE WALLET', () => {
     expect(w.relays.map((r) => r.label?.what)).toEqual(['creation-finish', 'pay-key-seal']);
     expect(w.relays[0]!.tx).toBe(INSERT);
     /* RED WHEN: the raise is handed over on its own, not beside its record, so the service would send one no page lists. */
-    expect(w.calls.map((c) => (c.body as { tx?: string }).tx)).toEqual(['VFgtprop']);
+    expect(w.calls.map((c) => bodyField(c.body, 'tx'))).toEqual(['VFgtprop']);
     /* RED WHEN: the account's deploy is sent again for an account the chain already holds. */
     expect(w.relays.some((r) => r.label?.what === 'creation')).toBe(false);
     const words = seatKeysFor(identity, label, 0);
     const calls = w.asks.filter((a) => a['ask'] === 'governed-call');
-    expect(calls.map((a) => (a['order'] as { circuit: string }).circuit)).toEqual(['propose', 'sealPayKey']);
+    expect(calls.map((a) => bodyField(a['order'], 'circuit'))).toEqual(['propose', 'sealPayKey']);
     /* RED WHEN: a proof is made with a seat's secret from anywhere but this wallet's words. */
-    for (const c of calls)
-      expect((c['material'] as { signingSecret: string }).signingSecret).toBe(toHex(words.signingSecret));
+    for (const c of calls) expect(bodyField(c['material'], 'signingSecret')).toBe(toHex(words.signingSecret));
     for (const a of w.asks.filter((x) => x['ask'] === 'pay-key-standing'))
       expect(a['signingSecret']).toBe(toHex(words.signingSecret));
     /* RED WHEN: the call state is taken from anything but the wallet's own read of the chain. */
@@ -375,27 +413,29 @@ describe('FINISHING A COMPANY IN THE WALLET', () => {
       `call POST /api/accounts/${creation.accountId}/creation/pay-key/proposal`,
       'relay pay-key-seal VFgtseal'
     ]);
-    const { proposal, proposalSalt, tx } = w.calls[0]!.body as {
-      proposal: Record<string, unknown>;
-      proposalSalt: string;
-      tx: string;
-    };
-    expect(tx).toBe('VFgtprop');
+    const sent = w.calls[0]!.body;
+    const proposal = bodyField(sent, 'proposal');
+    if (typeof proposal !== 'object' || proposal === null) throw new Error('the page handed over no proposal record');
+    expect(bodyField(sent, 'tx')).toBe('VFgtprop');
     const seat = await foundingSeatOf(identity, label);
     /* RED WHEN: the record is not signed as this company's by the founding seat, or is not the proposal the chain holds the key's round under. */
     expect(proposalFilingRefusal(creation.accountId, proposal)).toBeNull();
-    expect((proposal['filedBy'] as { publicKey: string }).publicKey).toBe(signingPublicKeyOf(seat.signingSecret));
-    expect([proposal['chainId'], proposal['digest'], proposal['keyEpoch'], proposalSalt]).toEqual([
-      'c4'.repeat(32),
-      'c2'.repeat(32),
-      0,
-      'c3'.repeat(32)
-    ]);
+    expect(bodyField(bodyField(proposal, 'filedBy'), 'publicKey')).toBe(signingPublicKeyOf(seat.signingSecret));
+    expect([
+      bodyField(proposal, 'chainId'),
+      bodyField(proposal, 'digest'),
+      bodyField(proposal, 'keyEpoch'),
+      bodyField(sent, 'proposalSalt')
+    ]).toEqual(['c4'.repeat(32), 'c2'.repeat(32), 0, 'c3'.repeat(32)]);
     /* RED WHEN: the record does not open, under the company's key, as the pay-record key's proposal for the commitment the chain names. */
     const founding = creation.request.founding;
     const companyKey = unwrapKey(founding.account.wrappedKeys[0]!, seat.wrappingSecret);
     expect(
-      payKeyProposalIn({ ...proposal, accountId: creation.accountId } as never, creation.accountId, companyKey)
+      payKeyProposalIn(
+        { ...proposal, accountId: creation.accountId, sealed: sealedIn(proposal) },
+        creation.accountId,
+        companyKey
+      )
     ).toEqual({
       chainId: 'c4'.repeat(32),
       digest: 'c2'.repeat(32),
@@ -405,9 +445,9 @@ describe('FINISHING A COMPANY IN THE WALLET', () => {
     });
     /* RED WHEN: what the page is handed for the service carries the pay-record key, the company's key or the seat's secret in the clear. */
     const handed = JSON.stringify(w.calls);
-    const payRecordKey = String(openStateRecord(founding.state, companyKey as never).blinding.payRecordKey);
+    const payRecordKey = String(openStateRecord(founding.state, companyKey).blinding.payRecordKey);
     expect(payRecordKey).toMatch(/^[0-9a-f]{64}$/u);
-    for (const secret of [companyKey, payRecordKey, seat.signingSecret]) expect(handed).not.toContain(secret);
+    for (const kept of [companyKey, payRecordKey, seat.signingSecret]) expect(handed).not.toContain(kept);
   });
 
   it("a raise pressed again under a record written down earlier is built again with that record's deadline, and a record not this seat's is refused", async () => {
@@ -415,18 +455,18 @@ describe('FINISHING A COMPANY IN THE WALLET', () => {
     const { keys, creation } = await keptFor(label);
     const seat = await foundingSeatOf(identity, label);
     const earlierAt = new Date(Date.now() - 3_600_000).toISOString();
-    const recordBy = (secret: string) =>
+    const recordBy = (signingSecret: string) =>
       signProposalFiling(
         creation.accountId,
         {
           id: 'prp_EarlierRec01',
-          digest: 'c2'.repeat(32) as never,
-          chainId: 'c4'.repeat(32) as never,
+          digest: 'c2'.repeat(32),
+          chainId: 'c4'.repeat(32),
           keyEpoch: 0,
           createdAt: earlierAt,
-          sealed: seal(canonical({ kind: 'pay-key' }), '11'.repeat(32) as never)
+          sealed: seal(canonical({ kind: 'pay-key' }), '11'.repeat(32))
         },
-        secret as never
+        signingSecret
       );
     const conflict = (record: unknown) => ({
       status: 409,
@@ -439,15 +479,13 @@ describe('FINISHING A COMPANY IN THE WALLET', () => {
       filings: [conflict(ours), { status: 200, body: { proposal: { id: 'prp_EarlierRec01' }, txRef: 'r' } }]
     });
     await finishCompanyAction(w.reach).steps(intentFor(label))[2]!.run(w.ctx(3));
-    const raises = w.asks
-      .filter((a) => a['ask'] === 'governed-call')
-      .map((a) => (a['opened'] as { raiseBy?: string }).raiseBy);
+    const raises = w.asks.filter((a) => a['ask'] === 'governed-call').map((a) => bodyField(a['opened'], 'raiseBy'));
     /* RED WHEN: a raise sent under a record written down earlier carries a later deadline than that record's own. */
     expect(raises).toHaveLength(2);
     expect(raises[1]).toBe(raiseByOf(earlierAt));
     expect(Number(raises[0])).toBeGreaterThan(Number(raises[1]));
     /* RED WHEN: the second raise is sent beside another record than the one the service holds. */
-    expect(w.calls[1]!.body as { proposal: unknown; tx?: string }).toMatchObject({ proposal: ours, tx: 'VFgtprop' });
+    expect(w.calls[1]!.body).toMatchObject({ proposal: ours, tx: 'VFgtprop' });
     /* RED WHEN: a record the service hands back that this seat did not sign sets a raise's deadline. */
     const forged = world({
       keys,
@@ -481,7 +519,7 @@ describe('FINISHING A COMPANY IN THE WALLET', () => {
     );
     /* RED WHEN: a refused record goes unnoticed, so the action waits on a raise no page would ever list. */
     expect(stopped).toBeInstanceOf(StepRefused);
-    expect((stopped as StepRefused).words).toEqual({
+    expect(stopped instanceof StepRefused ? stopped.words : stopped).toEqual({
       key: 'act.finish-company.why.not-written-down',
       values: { says: 'not now.' }
     });
@@ -508,7 +546,7 @@ describe('FINISHING A COMPANY IN THE WALLET', () => {
     /* RED WHEN: a raise that may be on its way is reported as nothing sent. */
     expect(stopped).toBeInstanceOf(Error);
     expect(stopped).not.toBeInstanceOf(StepRefused);
-    expect(String((stopped as Error).message)).toBe('the node did not answer.');
+    expect(stopped instanceof Error ? stopped.message : String(stopped)).toBe('the node did not answer.');
   });
 
   it('a proposal already raised whose record the service will not take is still approved and sealed, and the window says so', async () => {
@@ -541,9 +579,9 @@ describe('FINISHING A COMPANY IN THE WALLET', () => {
         values: { says: "this company holds another record under this proposal's identity on the chain." }
       }
     ]);
-    expect(
-      w.asks.filter((a) => a['ask'] === 'governed-call').map((a) => (a['order'] as { circuit: string }).circuit)
-    ).toEqual(['sealPayKey']);
+    expect(w.asks.filter((a) => a['ask'] === 'governed-call').map((a) => bodyField(a['order'], 'circuit'))).toEqual([
+      'sealPayKey'
+    ]);
   });
 
   it('a proposal already raised with no record is written down, and not raised again', async () => {
@@ -554,7 +592,7 @@ describe('FINISHING A COMPANY IN THE WALLET', () => {
     /* RED WHEN: a pay-record key raised before its record was written down stays with no record, so no other signer can approve it. */
     expect(w.calls).toHaveLength(1);
     /* RED WHEN: a round the chain already holds is raised again. */
-    expect((w.calls[0]!.body as { tx?: string }).tx).toBeUndefined();
+    expect(bodyField(w.calls[0]!.body, 'tx')).toBeUndefined();
     expect(w.asks.filter((a) => a['ask'] === 'governed-call')).toEqual([]);
     expect(w.relays).toEqual([]);
   });
@@ -594,9 +632,10 @@ describe('FINISHING A COMPANY IN THE WALLET', () => {
     });
     await runAll(finishCompanyAction(w.reach).steps(intentFor(label)), w.ctx);
     expect(w.relays.map((r) => r.label?.what)).toEqual(['pay-key-approve', 'pay-key-seal']);
-    expect(
-      w.asks.filter((a) => a['ask'] === 'governed-call').map((a) => (a['order'] as { circuit: string }).circuit)
-    ).toEqual(['approve', 'sealPayKey']);
+    expect(w.asks.filter((a) => a['ask'] === 'governed-call').map((a) => bodyField(a['order'], 'circuit'))).toEqual([
+      'approve',
+      'sealPayKey'
+    ]);
   });
 
   /* RED WHEN: the raiser's approval, already counted by its raise, is built and sent again where the proposal needs another signer's too. */
@@ -609,7 +648,7 @@ describe('FINISHING A COMPANY IN THE WALLET', () => {
       standings: [counted, counted, standingOf({ committed: 'c1'.repeat(32), sealedMine: true })]
     });
     const done = await runAll(finishCompanyAction(w.reach).steps(intentFor(label)), w.ctx).catch((e: unknown) => e);
-    expect(String((done as { words?: { key?: string } })?.words?.key ?? done)).toMatch(/counted-waiting/u);
+    expect(String(bodyField(bodyField(done, 'words'), 'key') ?? done)).toMatch(/counted-waiting/u);
     expect(w.relays).toEqual([]);
     expect(w.asks.filter((a) => a['ask'] === 'governed-call')).toEqual([]);
   });
@@ -630,10 +669,10 @@ describe('FINISHING A COMPANY IN THE WALLET', () => {
       ]
     });
     await runAll(finishCompanyAction(w.reach).steps(intentFor(label)), w.ctx);
-    const seal = w.asks.findIndex(
-      (a) => a['ask'] === 'governed-call' && (a['order'] as { circuit: string }).circuit === 'sealPayKey'
+    const sealedAt = w.asks.findIndex(
+      (a) => a['ask'] === 'governed-call' && bodyField(a['order'], 'circuit') === 'sealPayKey'
     );
-    expect(w.asks.slice(0, seal).filter((a) => a['ask'] === 'pay-key-standing')).toHaveLength(5);
+    expect(w.asks.slice(0, sealedAt).filter((a) => a['ask'] === 'pay-key-standing')).toHaveLength(5);
     expect(w.relays.map((r) => r.label?.what)).toEqual(['pay-key-approve', 'pay-key-seal']);
   });
 
@@ -890,10 +929,8 @@ describe('FINISHING A COMPANY IN THE WALLET', () => {
 });
 
 /*
- * THE HALF THAT BUILDS AND SIGNS THE ACCOUNT, against the compiled account and its keys on disk: the deploy is
- * built by the device's own builder from what the action asks, checked here against the account as this wallet
- * makes it, its second step signed with the company's committee key, both kept before either is handed over, and
- * the two applied in order to an empty ledger with every signature checked.
+ * The half that builds and signs the account against the compiled account and its keys on disk: both steps kept before
+ * either is handed over, then applied in order to an empty ledger with every signature checked.
  */
 const ON_DISK = keysOnDisk([ACCOUNT_KEYS]).ok;
 const KEYS = join(import.meta.dirname, '../../../../contracts/managed/keys');
@@ -905,41 +942,37 @@ const asB64 = (b: Uint8Array) => Buffer.from(b).toString('base64');
 describe.skipIf(!ON_DISK)(
   'THE ACCOUNT BUILT AND SIGNED IN THE WALLET [needs contracts/managed/keys; `npm run compact` builds them]',
   () => {
-    type Builder = {
-      buildAccountDeploy: (d: unknown, i: unknown) => Promise<{ proven: Uint8Array; address: string }>;
-      finishedCreation: (d: unknown, i: unknown) => Promise<{ proven: Uint8Array }>;
-    };
-    let builder: Builder;
-    let calls: unknown;
+    let builder: typeof VaultBuilder;
+    let calls: ContractCalls;
     let runtimeVersion: () => unknown;
     beforeAll(async () => {
-      /* The device's own builder and the call builders the product hands it, loaded by paths this app's typecheck does
-       * not follow, as approve-creation.test.tsx does. */
-      const at = '../../../../packages/web-shared/src/vault-builder.js';
-      builder = (await import(/* @vite-ignore */ at)) as Builder;
-      const product = '../../../../contracts/test/the-calls-the-product-builds.js';
-      calls = (
-        (await import(/* @vite-ignore */ product)) as { callsTheProductBuilds: () => unknown }
-      ).callsTheProductBuilds();
+      /* The device's own builder and the call builders the product hands it, loaded only where the keys are on disk. */
+      builder = await import('../../../../packages/web-shared/src/vault-builder.js');
+      calls = (await import('../../../../contracts/test/the-calls-the-product-builds.js')).callsTheProductBuilds();
       /* Which compiler built the keys, read from the build itself, so the deploy is built for this ledger. */
       const { NodeZkConfigProvider } = await import('@midnight-ntwrk/midnight-js-node-zk-config-provider');
       const built = new NodeZkConfigProvider(join(KEYS, '..'));
       runtimeVersion = () => built.getArtifactRuntimeVersion();
     }, 120_000);
 
-    const prove = async (tx: any) =>
-      tx.prove(
-        {
-          check: async () => {
-            throw new Error('asked to check');
-          },
-          prove: async () => {
-            throw new Error('asked to prove');
-          },
-          lookupKey: async () => undefined
-        } as never,
-        L.CostModel.initialCostModel()
-      );
+    /* Creation runs no circuit, so its transactions are proved by a prover that refuses to check or prove anything. */
+    const refusesToProve: L.ProvingProvider = {
+      check: async () => {
+        throw new Error('asked to check');
+      },
+      prove: async () => {
+        throw new Error('asked to prove');
+      },
+      lookupKey: async () => undefined
+    };
+    const prove = async (tx: Provable) => {
+      if (!(tx instanceof L.Transaction)) throw new Error('this test proves only the ledger transactions it is handed');
+      return tx.prove(refusesToProve, L.CostModel.initialCostModel());
+    };
+    const keyAt = (ask: Record<string, unknown>, field: string) => ({
+      tag: bodyString(ask[field], 'tag'),
+      value: bodyString(ask[field], 'value')
+    });
 
     /* What the device's builder answers, built for real; `foundingKey` builds the deploy for another key than asked. */
     const realBuilds =
@@ -950,13 +983,13 @@ describe.skipIf(!ON_DISK)(
           const b = await builder.buildAccountDeploy(
             {
               ledger: L,
-              runtimeState: (runtime as any).ContractState,
+              runtimeState: runtime.ContractState,
               contracts: calls,
               network: NETWORK,
               prove,
               now,
-              accountCompiled: CompiledContract.make('ConfidentialAccount', (accountModule as any).Contract).pipe(
-                CompiledContract.withWitnesses(witnesses as never)
+              accountCompiled: CompiledContract.make('ConfidentialAccount', accountModule.Contract).pipe(
+                CompiledContract.withWitnesses(witnesses)
               ),
               accountKeys: {
                 getVerifierKey: async (c: string) => keyFile(c),
@@ -966,20 +999,20 @@ describe.skipIf(!ON_DISK)(
               }
             },
             {
-              foundingLeaf: ask['foundingLeaf'],
-              label: ask['label'],
-              foundingKey: over.foundingKey ?? ask['foundingKey']
+              foundingLeaf: bodyString(ask, 'foundingLeaf'),
+              label: bodyString(ask, 'label'),
+              foundingKey: over.foundingKey ?? keyAt(ask, 'foundingKey')
             }
           );
           return { id: 0, ok: true, ask: 'account-deploy', account: b.address, tx: asB64(b.proven) };
         }
         if (ask['ask'] === 'finished-creation') {
           const keys = new Map(
-            (ask['verifiers'] as Array<[string, string]>).map(([c, k]) => [c, fromB64(k)] as [string, Uint8Array])
+            bodyList(ask, 'verifiers').map((pair) => [bodyString(pair, '0'), fromB64(bodyString(pair, '1'))] as const)
           );
           const b = await builder.finishedCreation(
             { ledger: L, prove, network: NETWORK, now },
-            { account: ask['account'], keys, signature: ask['signature'] }
+            { account: bodyString(ask, 'account'), keys, signature: keyAt(ask, 'signature') }
           );
           return { id: 0, ok: true, ask: 'finished-creation', tx: asB64(b.proven) };
         }
@@ -999,9 +1032,9 @@ describe.skipIf(!ON_DISK)(
         pin: null,
         record: { drewTheLabel: (l) => l === label }
       });
-      const expected = (accountModule as unknown as { expectedVk: Record<string, string> }).expectedVk;
+      const expected = accountModule.expectedVk;
       Object.assign(w.reach, {
-        ledger: async () => L as unknown as CreationLedger,
+        ledger: liveCreationLedger,
         construction: liveConstruction,
         built: () => ({
           of: 'built',
@@ -1020,8 +1053,15 @@ describe.skipIf(!ON_DISK)(
       return { w, creation };
     };
 
+    /** The one transaction handed over, and what it was handed over as. */
+    const theOneRelayed = (relays: readonly { tx: string; label: RelayLabel | undefined }[]) => {
+      const [only, ...more] = relays;
+      if (only?.label === undefined || more.length > 0) throw new Error('not one labelled transaction was handed over');
+      return { tx: only.tx, what: only.label };
+    };
+
     const applied = (txs: readonly string[]) => {
-      let state: any = L.LedgerState.blank(NETWORK);
+      let state = L.LedgerState.blank(NETWORK);
       for (const b of txs) {
         const now = new Date();
         const t = BigInt(Math.floor(now.getTime() / 1000));
@@ -1031,7 +1071,7 @@ describe.skipIf(!ON_DISK)(
         strict.verifyContractProofs = false;
         strict.enforceLimits = true;
         strict.verifySignatures = true;
-        const tx = (L.Transaction.deserialize('signature', 'proof', 'pre-binding', fromB64(b)) as any).bind();
+        const tx = L.Transaction.deserialize('signature', 'proof', 'pre-binding', fromB64(b)).bind();
         const [next, r] = state.apply(
           tx.wellFormed(state, strict, now),
           new L.TransactionContext(state, {
@@ -1052,7 +1092,7 @@ describe.skipIf(!ON_DISK)(
       const { w, creation } = await realWorld(label);
       await finishCompanyAction(w.reach).steps(intentFor(label))[0]!.run(w.ctx(1));
       expect(w.relays).toHaveLength(1);
-      const [{ tx, label: what }] = w.relays as [{ tx: string; label: RelayLabel }];
+      const { tx, what } = theOneRelayed(w.relays);
       expect(what.what).toBe('creation');
       /* RED WHEN: either is handed over before it is kept, or before the account is pinned, so a stop in between leaves a creation the wallet cannot carry on. */
       expect(w.events).toEqual(['keep', 'keep', `relay creation ${tx}`, 'keep']);
@@ -1066,14 +1106,13 @@ describe.skipIf(!ON_DISK)(
     }, 120_000);
 
     /*
-     * The wallet's own account builder, run in this thread as its worker runs it: its code loads first (the contract's
-     * code and the ledger, which takes the worker a moment), and only then does it listen. A message that reaches it
-     * before it listens is lost, as a worker's is while its code is still loading.
+     * The wallet's own account builder, run in this thread as its worker runs it: it listens only once its code has loaded,
+     * and a message that reaches it before then is lost, as a worker's is.
      */
     const theWalletsBuilder = (): BuilderWorkerLike => {
-      const builderHears: Array<(e: { data: unknown }) => void> = [];
-      const walletHears: Array<(e: { data: unknown }) => void> = [];
-      const deliver = (to: Array<(e: { data: unknown }) => void>, data: unknown) => {
+      const builderHears: ((e: { data: unknown }) => void)[] = [];
+      const walletHears: ((e: { data: unknown }) => void)[] = [];
+      const deliver = (to: ((e: { data: unknown }) => void)[], data: unknown) => {
         setTimeout(() => {
           for (const l of [...to]) l({ data: structuredClone(data) });
         }, 0);
@@ -1094,10 +1133,10 @@ describe.skipIf(!ON_DISK)(
       })();
       return {
         postMessage: (m) => deliver(builderHears, m),
-        addEventListener: (type: string, l: (e: never) => void) => {
-          if (type === 'message') walletHears.push(l as never);
+        addEventListener: (type: string, l: (e: { data: unknown; message?: string }) => void) => {
+          if (type === 'message') walletHears.push(l);
         },
-        terminate: () => {}
+        terminate: () => undefined
       };
     };
 
@@ -1110,7 +1149,7 @@ describe.skipIf(!ON_DISK)(
         .run(w.ctx(1))
         .then(
           () => 'handed over',
-          (e: unknown) => `refused: ${String((e as Error).message ?? e)}`
+          (e: unknown) => `refused: ${e instanceof Error ? e.message : String(e)}`
         );
       const said = await Promise.race([
         ran,
@@ -1121,7 +1160,7 @@ describe.skipIf(!ON_DISK)(
       /* RED WHEN: the first ask reaches the builder before it listens and is lost, so the step waits for ever with nothing sent;
        * or the deploy is asked for with fewer verifier keys than the account is built from, so the builder refuses it. */
       expect(said).toBe('handed over');
-      const [{ tx, label: what }] = w.relays as [{ tx: string; label: RelayLabel }];
+      const { tx, what } = theOneRelayed(w.relays);
       expect(what.what).toBe('creation');
       expect(
         applied([tx, what.also!]).index(

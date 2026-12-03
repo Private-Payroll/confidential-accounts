@@ -2,15 +2,10 @@
  * **A CALL TO THE COMPANY ACCOUNT, BUILT AND PROVED IN THE VAULT WORKER**: a governed call, a run cleared, a seat
  * an invitation took, and an anchor of the company's records, each built on the account's state at one block.
  */
-import {
-  buildAnchorCall,
-  buildGovernedCall,
-  buildRecoverAnchorCall,
-  buildSeatInvitedCall,
-  type InvitedSeatInput
-} from './governed-call-builder.js';
-import { buildClearRun } from './run-charge-builder.js';
+import { buildAnchorCall, buildRecoverAnchorCall } from './anchor-call-builder.js';
 import { fromBase64, toBase64 } from './base64-bytes.js';
+import { buildGovernedCall, buildSeatInvitedCall, type InvitedSeatInput } from './governed-call-builder.js';
+import { buildClearRun } from './run-charge-builder.js';
 import type { VaultBuilderDeps } from './vault-builder.js';
 import type { VaultAnswer, VaultAsk } from './vault-worker-client.js';
 import type { WorkerDeps } from './vault-worker-deps.js';

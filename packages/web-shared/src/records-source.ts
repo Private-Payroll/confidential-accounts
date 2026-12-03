@@ -1,36 +1,32 @@
 /**
- * **THE ONE PLACE A DEVICE KNOWS WHERE THE COMPANY'S RECORDS ARE KEPT.** A `RecordSource` answers named asks about one
- * company (its account, its directory, its records, its record tree and its lists) and takes its writes, and nothing
- * else on the device names a company's service path. `serviceSource` answers them from the company's service, through the one
- * transport the device has (`ServiceCall`). Another source, one that reads the chain and the device alone, answers the
- * same asks. The asks made before a device holds a view of a company (an invitation taken by someone not yet one of
- * its members, a company being created) are named here too (`invitationSource`, `creationSource`).
- *
- * A source reads at most `READ_AT_ONCE` records in one ask, the most the service proves or reads in one request; the
- * company's view (`company-view.ts`) splits a longer ask into parts, so the source never splits one itself.
+ * The one place a device names where a company's records are kept: the asks a `RecordSource` answers and the writes
+ * it takes, from the company's service (`serviceSource`) or from the chain and the device alone.
  */
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
 import type { WalletIndexer } from 'midnight-identity/profile/unlock';
+
+import { ANOTHER_REQUEST_HOLDS_IT } from '../../../src/core/another-request-holds-it.js';
+import { WRITE_OVERDUE_AFTER_MS } from '../../../src/core/chain-write-bound.js';
 import type { Hex } from '../../../src/core/crypto.js';
-import { manifestPaths, type ManifestEntry } from '../../../src/midnight/record-manifest.js';
+import { type ManifestEntry, manifestPaths } from '../../../src/midnight/record-manifest.js';
 import {
-  PROVEN_AT_ONCE,
   type HeadersPage,
   type ProofsAsk,
   type ProofsGiven,
+  PROVEN_AT_ONCE,
   type RecordName,
   type TreeHeader
 } from '../../../src/midnight/record-tree.js';
-import type { DirectoryFiling } from '../../../src/midnight/seat-directory.js';
 import {
+  type CompanyRecordKind,
   companyWirePaths,
   wirePaths,
-  type CompanyRecordKind,
   type WireRecord
 } from '../../../src/midnight/sealed-record-wire.js';
+import type { DirectoryFiling } from '../../../src/midnight/seat-directory.js';
 import type { HoldersMove } from './company-view-probe.js';
+import { type PathAsk, posted } from './person-asks.js';
 import type { ManifestService, TreeService } from './record-entered-here.js';
-import { posted, type PathAsk } from './person-asks.js';
 
 /** The device's one way to the service: a path, and how to ask it. `read` marks a POST that reads and changes nothing. */
 export type ServiceCall = (path: string, init?: RequestInit & { read?: boolean }) => Promise<unknown>;
@@ -53,8 +49,14 @@ export interface VaultRecordAsked {
 }
 
 /** The company's lists, each read whole in one ask. */
-const LIST_KINDS = ['proposals', 'people', 'runs', 'invites', 'vaults', 'vault-key-offers'] as const;
+export const LIST_KINDS = ['proposals', 'people', 'runs', 'invites', 'vaults', 'vault-key-offers'] as const;
 export type ListKind = (typeof LIST_KINDS)[number];
+
+/** An answer read as an object of named fields, or null when it is not one. */
+type Fields = Readonly<Record<string, unknown>> | null;
+const isFields = (answer: unknown): answer is Readonly<Record<string, unknown>> =>
+  answer !== null && typeof answer === 'object';
+const fieldsOf = (answer: unknown): Fields => (isFields(answer) ? answer : null);
 
 /** The company record each row of a list names, by the list's kind; a list not named here names none. */
 const LISTED_KIND: Partial<Record<ListKind, CompanyRecordKind>> = { people: 'person' };
@@ -68,31 +70,19 @@ export const listedRecords = (
   answer: unknown
 ): readonly { readonly name: RecordName; readonly version: number }[] => {
   const listed = LISTED_KIND[kind];
-  const rows = (answer as { readonly people?: unknown } | null)?.people;
+  const rows = fieldsOf(answer)?.['people'];
   if (listed === undefined || !Array.isArray(rows)) return [];
   return rows.flatMap((row: { readonly filed?: { readonly id?: unknown; readonly version?: unknown } } | null) => {
     const f = row?.filed;
-    return typeof f?.id === 'string' && Number.isInteger(f.version)
-      ? [{ name: { store: 'company' as const, kind: listed, id: f.id }, version: f.version as number }]
+    return typeof f?.id === 'string' && typeof f.version === 'number' && Number.isInteger(f.version)
+      ? [{ name: { store: 'company' as const, kind: listed, id: f.id }, version: f.version }]
       : [];
   });
 };
 
 /**
- * **WHAT A WRITE RESTS ON, OF AN ANSWER THAT CARRIES NO VERSION.** The view keeps these facts of each such answer it
- * serves, and reads them again from the service before it writes: a step that built its write on them stops if
- * another seat changed them meanwhile. Each is only what a write is built from and the service does not itself refuse
- * on:
- * - `handover` and `vendor-handover`: the inbox a person or vendor handed over, which an admission is built from;
- * - `invites`: each invitation's kind, who it is for, its role, who made it and whether it was withdrawn, never when
- *   it was accepted or who asked for a late seat, which move with no seat's act;
- * - `account`: its roster (the newest filed, and the sealed one it carries), the signers waiting to be admitted, the
- *   keys wrapped to its members, its key epoch, its count of signers and its members, which a roster, a vault's keys,
- *   an admission and a deposit are built from and sealed to.
- * Not compared, each for its reason: the people list (its rows are records, compared by their versions); proposals
- * and runs (the contracts check every approval and payout on the chain); the vaults list (worked out from the chain on
- * every read, so it moves with nothing changed; which vaults the account adopts is read from the chain with who holds
- * it); the vault-key offers (each is signed by its seat and folded against the account's signers, which are compared).
+ * The facts of an answer with no version that a write is built from: read again before the write, so a step stops when
+ * another seat changed them meanwhile. Lists whose rows carry versions, or that the chain checks, are not compared.
  */
 export type ServedFact = 'account' | 'invites' | 'handover' | 'vendor-handover';
 
@@ -103,18 +93,15 @@ export const LIST_FACT: Partial<Record<ListKind, ServedFact>> = { invites: 'invi
 const steady = (x: unknown): string =>
   JSON.stringify(x, (_k, v: unknown) =>
     v !== null && typeof v === 'object' && !Array.isArray(v)
-      ? Object.fromEntries(
-          Object.entries(v as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-        )
+      ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
       : v
   ) ?? 'null';
 
-type Row = { readonly [field: string]: unknown } | null;
-const rowsOf = (answer: unknown): readonly Row[] => (Array.isArray(answer) ? (answer as Row[]) : []);
+const rowsOf = (answer: unknown): readonly unknown[] => (Array.isArray(answer) ? answer : []);
 
 /** The facts of `answer`, as `fact` names them, written so two reads of the same facts are equal. */
 export const servedFactsOf = (fact: ServedFact, answer: unknown): string => {
-  const a = (answer ?? null) as Row;
+  const a = fieldsOf(answer);
   switch (fact) {
     case 'handover':
     case 'vendor-handover':
@@ -123,15 +110,15 @@ export const servedFactsOf = (fact: ServedFact, answer: unknown): string => {
       return steady(
         rowsOf(answer)
           .map((r) => [
-            r?.['kind'],
-            r?.['subjectId'] ?? null,
-            r?.['name'] ?? null,
-            r?.['email'] ?? null,
-            r?.['role'] ?? null,
-            r?.['createdBy'] ?? null,
-            r?.['createdByKey'] ?? null,
-            r?.['keyEpoch'] ?? null,
-            r?.['revokedAt'] ?? null
+            fieldsOf(r)?.['kind'],
+            fieldsOf(r)?.['subjectId'] ?? null,
+            fieldsOf(r)?.['name'] ?? null,
+            fieldsOf(r)?.['email'] ?? null,
+            fieldsOf(r)?.['role'] ?? null,
+            fieldsOf(r)?.['createdBy'] ?? null,
+            fieldsOf(r)?.['createdByKey'] ?? null,
+            fieldsOf(r)?.['keyEpoch'] ?? null,
+            fieldsOf(r)?.['revokedAt'] ?? null
           ])
           .map((r) => steady(r))
           .sort()
@@ -148,7 +135,7 @@ export const servedFactsOf = (fact: ServedFact, answer: unknown): string => {
         wrappedKeys: rowsOf(a?.['wrappedKeys'])
           .map((k) => steady(k))
           .sort(),
-        memberUserIds: [...((a?.['memberUserIds'] as unknown[] | undefined) ?? [])].map((m) => String(m)).sort()
+        memberUserIds: [...rowsOf(a?.['memberUserIds'])].map((m) => String(m)).sort()
       });
   }
 };
@@ -307,17 +294,19 @@ const LIST_PATHS: Readonly<Record<ListKind, string>> = Object.freeze({
 
 const accountPath = (company: string, rest = ''): string => `/api/accounts/${encodeURIComponent(company)}${rest}`;
 
-/** An answer read as an object of named fields, or null when it is not one. */
-type Fields = { readonly [field: string]: unknown } | null;
-const fieldsOf = (answer: unknown): Fields =>
-  answer !== null && typeof answer === 'object' ? (answer as Fields) : null;
+/* A filing as served: an object naming its version; what it changes is the directory's own check to make. */
+const isAFiling = (filing: unknown): filing is DirectoryFiling =>
+  isFields(filing) && typeof filing['version'] === 'number';
 
 /** The directory's filings in the service's answer; throws when it holds none, so no filing is believed. */
 const filingsIn = (answer: unknown): DirectoryFiling[] => {
   const filings = fieldsOf(answer)?.['filings'];
-  if (!Array.isArray(filings)) throw new Error("the company's directory could not be read, so no filing is believed.");
-  return filings as DirectoryFiling[];
+  if (!Array.isArray(filings) || !filings.every(isAFiling))
+    throw new Error("the company's directory could not be read, so no filing is believed.");
+  return filings;
 };
+
+const isAVersion = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
 
 const readPost = (body: unknown): RequestInit & { read: true } => ({
   method: 'POST',
@@ -325,22 +314,68 @@ const readPost = (body: unknown): RequestInit & { read: true } => ({
   read: true
 });
 
+/** Whether an answer, or one result of it, says another request holds the contract and nothing was done. */
+const heldByAnother = (answer: unknown): boolean => fieldsOf(answer)?.['code'] === ANOTHER_REQUEST_HOLDS_IT.code;
+
+/** Waits as long as a held answer says to before asking again. */
+const heldPause = (answer: unknown): Promise<void> => {
+  const said = fieldsOf(answer)?.['retryAfterSeconds'];
+  const seconds = typeof said === 'number' && said > 0 ? said : ANOTHER_REQUEST_HOLDS_IT.retryAfterSeconds;
+  return new Promise((resolve) => setTimeout(resolve, seconds * 1000));
+};
+
+/** The signatures of `body` given for one of `addresses`, the rest of it as it was. */
+const signaturesFor = (body: unknown, addresses: ReadonlySet<string>): unknown => {
+  const signatures = fieldsOf(body)?.['signatures'];
+  if (!Array.isArray(signatures)) return body;
+  return { ...fieldsOf(body), signatures: signatures.filter((s) => addresses.has(String(fieldsOf(s)?.['address']))) };
+};
+
 /**
  * The committee change's signatures given, or its update sent, at the change's own route: the one way both are sent,
  * through a view's write and as a super admin's ask, the latter with the headers its signed request carries.
  */
-const committeeChangeSent = (
+const committeeChangeSent = async (
   call: ServiceCall,
   company: string,
   act: 'signatures' | 'send',
   body: unknown,
   headers?: Record<string, string>
-): Promise<unknown> =>
-  call(accountPath(company, `/committee-change/${act}`), {
-    method: 'POST',
-    body: JSON.stringify(body),
-    ...(headers === undefined ? {} : { headers })
-  });
+): Promise<unknown> => {
+  const ask = (given: unknown) =>
+    call(accountPath(company, `/committee-change/${act}`), {
+      method: 'POST',
+      body: JSON.stringify(given),
+      ...(headers === undefined ? {} : { headers })
+    });
+  let given = body;
+  let kept: unknown[] = [];
+  /* Asked again until the holding request's claim would have lapsed: past that, the hold is not a send in flight. */
+  const until = Date.now() + WRITE_OVERDUE_AFTER_MS;
+  const spent = () => Date.now() >= until;
+  for (;;) {
+    let answer: unknown;
+    try {
+      answer = await ask(given);
+    } catch (e) {
+      if (spent() || !heldByAnother(fieldsOf(e)?.['body'])) throw e;
+      await heldPause(fieldsOf(e)?.['body']);
+      continue;
+    }
+    const results = fieldsOf(answer)?.['results'];
+    if (!Array.isArray(results)) {
+      if (spent() || !heldByAnother(answer)) return answer;
+      await heldPause(answer);
+      continue;
+    }
+    /* Only the contracts another request held are asked again: a signature kept already would not count twice. */
+    const held = results.filter(heldByAnother);
+    kept = [...kept, ...results.filter((r) => !heldByAnother(r))];
+    if (spent() || held.length === 0) return { ...fieldsOf(answer), results: [...kept, ...held] };
+    given = signaturesFor(given, new Set(held.map((r) => String(fieldsOf(r)?.['address']))));
+    await heldPause(held[0]);
+  }
+};
 
 /** Sends one write to the route that takes it. */
 const written = (call: ServiceCall, company: string, w: RecordWrite): Promise<unknown> => {
@@ -434,10 +469,10 @@ export const serviceSource = (call: ServiceCall, company: string): RecordSource 
       if (atMost('records', names).length === 0) return [];
       const m = await call(manifestPaths.newest(company), readPost({ records: names }));
       const versions = listOf(m, 'versions', 'the newest version entered of each record', names.length);
-      if (versions.some((v) => !Number.isSafeInteger(v) || (v as number) < 0)) {
+      if (!versions.every(isAVersion)) {
         throw new Error('the service did not answer with the newest version entered of each record asked');
       }
-      return versions as number[];
+      return versions;
     },
     pending: async (root) => {
       const p = fieldsOf(await call(`${manifestPaths.treePending(company)}?root=${root}`));
@@ -509,10 +544,8 @@ export const serviceSource = (call: ServiceCall, company: string): RecordSource 
   });
 
 /**
- * A change of the super admins, as a super admin's device asks the service for it, with the headers each ask carries
- * (a super admin by a link holds no view of the company): raised, joined, its kept signatures read, given more, and a
- * contract's update with enough signatures sent to the chain; and the indexer the super admin's own wallet reads the
- * company's chain through, the one read of the chain the change is raised and approved over.
+ * A change of the super admins as a super admin's device asks the service for it, each ask with its signed headers
+ * (such a device holds no view of the company), and the indexer its own wallet reads the company's chain through.
  */
 export interface SuperAdminAsks {
   raise(body: unknown, headers: Record<string, string>): Promise<unknown>;
@@ -570,6 +603,10 @@ export const takenOrThrown = (answered: { readonly status: number; readonly body
   });
 };
 
+/** Whether `method` is one of the three a device ever sends the service. */
+export const isAMethod = (method: string): method is 'GET' | 'PUT' | 'POST' =>
+  method === 'GET' || method === 'PUT' || method === 'POST';
+
 /** A call made as a fetch over a send that answers with status and body: the body of a 2xx answer, any other thrown (`takenOrThrown`). */
 export const serviceCallOf =
   (
@@ -579,7 +616,8 @@ export const serviceCallOf =
     ) => Promise<{ readonly status: number; readonly body: unknown }>
   ): ServiceCall =>
   async (path, init) => {
-    const method = (init?.method ?? 'GET').toUpperCase() as 'GET' | 'PUT' | 'POST';
+    const method = (init?.method ?? 'GET').toUpperCase();
+    if (!isAMethod(method)) throw new Error(`a ${method} is not a call this service takes`);
     return takenOrThrown(await send(path, { method, ...(typeof init?.body === 'string' ? { body: init.body } : {}) }));
   };
 
@@ -594,10 +632,8 @@ export type AnsweredCall = (
 export type Answered = Awaited<ReturnType<AnsweredCall>>;
 
 /**
- * An invitation, asked by whoever holds its link before they are one of the company's members, so with no view of the
- * company and no check of it first: its offer, a payee's or a signer's acceptance, the seat taken with it, the seats
- * it names, the company it was filed to, and that company's directory. Each answers with the status and body the
- * service gave, for the step to read.
+ * An invitation, asked by whoever holds its link before they are a member, so with no view of the company to check
+ * first. Each ask answers with the status and body the service gave, for the step to read.
  */
 export interface InvitationSource {
   offer(invitation: string): Promise<Answered>;
@@ -638,11 +674,7 @@ export const invitationSource = (call: AnsweredCall): InvitationSource => {
   });
 };
 
-/**
- * A company being created, as the page that starts it asks: whether the service holds its creation and how far it
- * stands, the creation handed to the service, the deploy and its insert handed on (again, when the first may be
- * replaced), the finish, and the pay key's calls. Each answers as `call` does.
- */
+/** A company being created, as the page that starts it asks: each ask answers as `call` does. */
 export interface CreationAsks<R> {
   standing(company: string): Promise<R>;
   created(request: unknown): Promise<R>;

@@ -1,55 +1,38 @@
-/**
- * **THE COMPANY'S RECORD ANCHOR MOVED ON FROM A SIGNER'S DEVICE, AND APPLIED BY
- * THE CHAIN.**
- *
- * What is real here:
- *   · the chain is the ledger's own state machine, applying each transaction as
- *     its own block;
- *   · the company account is the compiled account, deployed with this build's
- *     circuits and verifier keys;
- *   · the anchor call is built by the device's own builder, reached through the
- *     page's own worker client and the worker's own handler, from key material
- *     shaped as the keyring holds it, and read by the service's own check.
- *
- * **WHAT THIS DOES NOT SHOW, SAID HERE SO NOTHING RELIES ON IT:** no proof is
- * made (the ledger is told not to check proofs), no fee is balanced, and nothing
- * reaches a network. Whether a refused call is charged a fee is read from where
- * the call lands in its transaction and from the ledger's own result type, not
- * from a fee paid.
- *
- * The one to read first is "A CALL BUILT AGAINST A HEAD ANOTHER DEVICE HAS SINCE MOVED".
- */
-import { beforeEach, describe, expect, it } from 'vitest';
+/* The company's record anchor moved on from a signer's device and applied by the ledger's own state machine. No proof is
+ * made or checked and no fee balanced: whether a refused call is charged is read from where it lands and the result type. */
 import { readFileSync } from 'node:fs';
-import * as L from '@midnightntwrk/ledger-v9';
-import * as runtime from '@midnight-ntwrk/compact-runtime';
+
 import { CompiledContract } from '@midnight-ntwrk/compact-js';
-import { callsTheProductBuilds } from './the-calls-the-product-builds.js';
+import * as runtime from '@midnight-ntwrk/compact-runtime';
 import { NodeZkConfigProvider } from '@midnight-ntwrk/midnight-js-node-zk-config-provider';
-import * as accountModule from '../managed/contract/index.js';
-import { witnesses, type AccountPrivateState } from '../src/witnesses.js';
-import { privateStateFor, leafOfDevice, COMPANY_LABEL } from './simulator.js';
+import * as L from '@midnightntwrk/ledger-v9';
+import { anchorPlacementOf } from 'vaults-web-shared/anchor-call-builder.js';
+import { type SignerMaterial } from 'vaults-web-shared/governed-call-builder.js';
+import type { Provable } from 'vaults-web-shared/vault-proof-workers.js';
+import type { AccountCallChainOnTheWire } from 'vaults-web-shared/vault-worker-client.js';
+import { beforeEach, describe, expect, it } from 'vitest';
+
 import { DEPLOYED_CIRCUITS } from '../../src/midnight/deferral.js';
-import { answerVaultAsk } from 'vaults-web-shared/vault-worker-entry.js';
-import {
-  vaultBuilderOver,
-  type AccountCallChainOnTheWire,
-  type VaultAnswer
-} from 'vaults-web-shared/vault-worker-client.js';
-import { anchorPlacementOf, type SignerMaterial } from 'vaults-web-shared/governed-call-builder.js';
-import { refusalForProven } from '../../src/wiring/proven-submission.js';
-import { ACCOUNT_KEYS, keysOnDisk } from './keys-on-disk.js';
 import { EMPTY_HEAD } from '../../src/midnight/record-manifest.js';
+import { workerDepsWith } from '../../src/testing/a-worker-built-with-only-what-a-test-hands-it.js';
+import { refusalForProven } from '../../src/wiring/proven-submission.js';
+import * as accountModule from '../managed/contract/index.js';
+import { type AccountPrivateState, witnesses } from '../src/witnesses.js';
+import { aWorkerInThisProcess } from './a-vault-worker-in-this-process.js';
+import { ACCOUNT_KEYS, keysOnDisk } from './keys-on-disk.js';
+import { COMPANY_LABEL, leafOfDevice, privateStateFor } from './simulator.js';
+import { callsTheProductBuilds } from './the-calls-the-product-builds.js';
 
 const NET = 'undeployed';
 const hex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
 const b64 = (b: Uint8Array): string => Buffer.from(b).toString('base64');
-const circuits = (accountModule as any).pureCircuits;
+const circuits = accountModule.pureCircuits;
+type ChainTransaction = L.Transaction<L.Signaturish, L.Proofish, L.Bindingish>;
 
 /** The ledger's own state machine, one transaction per block, saying what kind of result each was. */
 class Chain {
-  state: any = L.LedgerState.blank(NET);
-  apply(tx: any): { type: string; error: string } {
+  state: L.LedgerState = L.LedgerState.blank(NET);
+  apply(tx: ChainTransaction): { type: string; error: string } {
     const s = new L.WellFormedStrictness();
     s.enforceBalancing = false;
     s.verifyNativeProofs = false;
@@ -70,8 +53,10 @@ class Chain {
     if (result.type === 'success' || result.type === 'partialSuccess') this.state = next.postBlockUpdate(now);
     return { type: String(result.type), error: String(result.error ?? '') };
   }
-  contract(address: string): any {
-    return this.state.index(address);
+  contract(address: string): L.ContractState {
+    const held = this.state.index(address);
+    if (held === undefined) throw new Error(`the chain holds no contract at ${address}`);
+    return held;
   }
 }
 
@@ -88,27 +73,22 @@ describe.skipIf(!KEYS.ok)(
     let company: string;
     let founder: AccountPrivateState;
     const accountZk = new NodeZkConfigProvider(new URL('../managed', import.meta.url).pathname);
-    const accountCompiled = CompiledContract.make('ConfidentialAccount', (accountModule as any).Contract).pipe(
-      CompiledContract.withWitnesses(witnesses as never)
+    const accountCompiled = CompiledContract.make('ConfidentialAccount', accountModule.Contract).pipe(
+      CompiledContract.withWitnesses(witnesses)
     );
     /* What the worker proves is handed back unproven: the chain here checks no proof. */
-    const client = vaultBuilderOver(
-      (() => {
-        const listeners: Array<(e: { data: unknown }) => void> = [];
-        const deps = async () => ({
-          ledger: L,
-          runtimeState: (runtime as any).ContractState,
+    const client = aWorkerInThisProcess(
+      async () =>
+        workerDepsWith({
           contracts: callsTheProductBuilds(),
           accountCompiled,
           accountZkConfig: accountZk,
-          accountPure: circuits,
-          accountLedger: (accountModule as any).ledger,
           accountTree: {
             StateBoundedMerkleTree: runtime.StateBoundedMerkleTree,
             CompactTypeBytes: runtime.CompactTypeBytes,
             CompactTypeMerkleTreeDigest: runtime.CompactTypeMerkleTreeDigest
           },
-          prove: async (unproven: any) => unproven,
+          prove: async (unproven: Provable) => unproven,
           /* The indexer the wallet names, serving the account as the chain holds it now as its one step of history. */
           historyAt: () => {
             const read = ++historyReads;
@@ -119,27 +99,13 @@ describe.skipIf(!KEYS.ok)(
                   kind: 'call' as const,
                   transaction: `${read}`.padStart(64, '0'),
                   state: chain.contract(company).serialize(),
-                  block: { height: read, at: read }
+                  block: { height: read, at: read },
+                  succeeded: true
                 }
               ]
             };
           }
-        });
-        return {
-          addEventListener: (_t: 'message', l: (e: { data: unknown }) => void) => {
-            listeners.push(l);
-          },
-          postMessage: (message: unknown) => {
-            void answerVaultAsk(deps as never, message as never).then(
-              (a: VaultAnswer) => listeners.forEach((l) => l({ data: a })),
-              (e: Error) =>
-                listeners.forEach((l) =>
-                  l({ data: { id: (message as { id: number }).id, ok: false, error: e.message } })
-                )
-            );
-          }
-        };
-      })(),
+        }),
       NET
     );
     const material = (s: AccountPrivateState): SignerMaterial => ({
@@ -182,7 +148,7 @@ describe.skipIf(!KEYS.ok)(
     beforeEach(async () => {
       chain = new Chain();
       founder = privateStateFor(1);
-      const init = await new (accountModule as any).Contract(witnesses).initialState(
+      const init = await new accountModule.Contract(witnesses).initialState(
         runtime.createConstructorContext(founder, '0'.repeat(64)),
         leafOfDevice(founder),
         COMPANY_LABEL

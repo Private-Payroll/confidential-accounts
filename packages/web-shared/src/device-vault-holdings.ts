@@ -1,46 +1,13 @@
-/**
- * **WHAT A VAULT HOLDS PRIVATELY, READ ON A SIGNER'S DEVICE FROM THE POOL THAT
- * DEVICE OPENS, AGAINST WHAT THE CHAIN SAYS THE VAULT HOLDS.**
- *
- * A vault's private money is its notes. The chain holds only a commitment to
- * each one, which says nothing about its value, and the record of the notes
- * themselves is sealed so that only a signer's own key opens it. So the one
- * place a private balance can be read is a signer's device, and this is that
- * reader. It answers the same three ways the service's reader does:
- *
- *   - **held**, only when every note the pool records is one the chain holds.
- *     A note the chain holds that the pool does not is counted when a record
- *     on this device names it as the vault's (a payment's change, a deposit
- *     on its way, or a note the rebuild before the read found in the vault's
- *     records), and otherwise ignored: anyone may deposit into a vault, and
- *     a note nothing here names is not money the vault can spend;
- *   - **unreadable**, when the chain did not answer or shows no vault here,
- *     or the vault has notes on the chain and this device has no record of
- *     them;
- *   - **contradicted**, when the pool and the chain disagree. A pool that
- *     disagrees with the chain has no balance: it is never summed.
- *
- * `privateNotes` is the same read for a screen, and adds a fourth answer:
- * **nothing yet**, for a vault whose pool was never opened and which holds no
- * note on the chain. A pool that is missing while the chain holds notes is
- * not nothing: it is a record this device cannot find, and is unreadable.
- *
- * **IT READS PUBLIC MONEY TOO.** Public money is a contract balance read off
- * the vault's state, and a read of the vault carries it as a list of tokens and
- * amounts. A payment's check reads that list here, from the same read of the
- * vault, so no payment's amount goes to the company's service to be checked
- * there. `readPublicHoldings` reads the same list for the vault's screen, and
- * says so when there is none to read.
- *
- * **NOTHING IT READS LEAVES THIS DEVICE.** The vault's address goes out to ask
- * the chain what it holds; the notes, their values and the sum stay here.
- */
+/* What a vault holds, read on a signer's device from the pool it opens against what the chain holds; public money from
+ * the same read of the vault. Only the vault's address leaves this device: the notes, values and sums stay here. */
 import type { LedgerForm } from '../../../src/core/assets.js';
 import type { Hex } from '../../../src/core/crypto.js';
 import type { FitAnswer, HoldingAnswer, PaymentAsked, VaultHoldings } from '../../../src/core/vault-holdings.js';
+import { messageOf } from '../../../src/core/what-was-thrown.js';
 import { poolAgainstChain } from '../../../src/midnight/pool-against-chain.js';
 import type { PaymentsFitAnswer } from '../../../src/midnight/vault-notes.js';
 import type { PoolTheChainHolds } from './deposit-on-device.js';
+import type { VaultOnChainOnTheWire } from './vault-worker-wire.js';
 
 /** One note as this device's pool records it. */
 export interface PoolNote {
@@ -51,73 +18,40 @@ export interface PoolNote {
 }
 
 export interface DeviceHoldingsDoors {
-  /**
-   * What the chain holds for the vault now, as this device's vault worker read
-   * it at the indexer the person's own wallet names: the vault's note
-   * commitments, and whether they were read off a ledger of the shape this
-   * build's vault has. A ledger of another shape answers the
-   * question about notes out of whichever field sits in that place.
-   */
+  /** What the chain holds for the vault now, as this device's vault worker read it at the indexer the person's wallet names. */
   readonly chain: (vault: Hex) => Promise<ChainNotesView>;
   /** The vault's pool, opened on this device with this signer's own key, or `null` when the company's records hold no pool for it at all (never opened). A pool that is there and cannot be opened throws. */
   readonly pool: (vault: Hex) => Promise<readonly PoolNote[] | null>;
   /** The commitment the vault holds on the chain for one note, computed on this device. */
   readonly heldCommitmentOf: (vault: Hex, note: PoolNote) => Promise<string>;
-  /**
-   * Whether the notes can make the payments one at a time, through the choice
-   * of note a payment makes: `fits`, or `does-not-fit` naming the first they
-   * cannot. Refuses only when it could not ask.
-   */
+  /** Whether the notes make the payments one at a time: `fits`, or `does-not-fit` naming the first they cannot. */
   readonly paymentsFit: (
     notes: readonly PoolNote[],
-    payments: ReadonlyArray<{ token: Hex; amount: bigint }>
+    payments: readonly { token: Hex; amount: bigint }[]
   ) => Promise<PaymentsFitAnswer>;
-  /**
-   * The notes this device's records name as the vault's that its pool may not
-   * hold yet: the change of a payment on its way, the coin of a deposit on its
-   * way. Absent, nothing is recovered, and every note the pool does not hold is
-   * ignored.
-   */
+  /** Notes this device's records name as the vault's that its pool may not hold yet; absent, every unpooled note is ignored. */
   readonly accountedFor?: (vault: Hex) => Promise<readonly PoolNote[]>;
-  /**
-   * **THE POOL AND JOURNALS THE CHAIN VOUCHES FOR, FILED AGAIN UNDER THIS
-   * DEVICE'S OWN SEAT** (`fileThePoolTheChainHolds`), asked on every read: a
-   * seat that left may have carried out a payment after its removal was raised
-   * and filed past the boundary its leaving keeps, and no pool or journal write
-   * is built on top of such a version until this has run. `held` says whether
-   * the chain holds a note. When it filed the pool, the pool is read again;
-   * anything it could not take is said as the read's answer. Absent, such a
-   * pool stays contradicted. A door that also rebuilds the vault's notes
-   * (`vaultNotesHere`) returns them as `notes`: each is a note the chain holds
-   * that the vault's records name, and is counted as `accountedFor`'s are.
-   */
+  /** Files again under this seat the pool and journals the chain vouches for, before any read; what it could not take is
+   * said as the read's answer, and the notes it rebuilt are counted as `accountedFor`'s are. */
   readonly fileAgain?: (
     vault: Hex,
     held: (note: PoolNote) => Promise<boolean>
   ) => Promise<Pick<PoolTheChainHolds, 'answer' | 'said'> & { readonly notes?: readonly PoolNote[] }>;
 }
 
+/** A vault's read as its vault worker answers it when the chain holds the vault. */
+type OnChainOnTheWire = Extract<VaultOnChainOnTheWire, { readonly onChain: true }>;
+
 /** The parts of a read of a vault this reader reads: this device's own, in its vault worker. */
-export interface ChainNotesView {
-  readonly onChain: boolean;
-  readonly notes?: readonly string[];
-  /** `true` only when the notes were read off a ledger of the shape this build's vault has. */
-  readonly notesFromThisBuild?: boolean;
-  /** Why they were not, when the read could say. */
-  readonly notesWhy?: string;
-}
+export type ChainNotesView = { readonly onChain: boolean } & Partial<
+  Pick<OnChainOnTheWire, 'notes' | 'notesFromThisBuild' | 'notesWhy' | 'publicBalances' | 'publicBalancesWhy'>
+>;
 
 /** Where an unreadable answer broke: the chain could not be asked or shows no vault, the chain's ledger is not the shape this build reads, or this device has no record of notes the chain holds. */
 type UnreadableBecause = 'chain' | 'layout' | 'record';
 
-/**
- * What a vault's notes come to once the chain and this device's record are set
- * side by side. `unfiled` is a screen's answer only: this device's pool record is
- * absent while the chain holds notes. It is given only when the caller asks
- * for it (`privateNotes`); `held` and `fits` never ask, read that case as
- * `unreadable` for `record`, and so never count a note this device has not
- * filed as money that can be spent.
- */
+/* The chain and this device's record set side by side. `unfiled` (no pool record while the chain holds notes) is given
+ * only when `privateNotes` asks; `held` and `fits` read it as unreadable, so an unfiled note is never spendable money. */
 type Reconciled =
   | { readonly of: 'notes'; readonly notes: readonly PoolNote[] }
   | { readonly of: 'nothing-yet' }
@@ -125,14 +59,7 @@ type Reconciled =
   | { readonly of: 'unfiled'; readonly onChain: number }
   | { readonly of: 'contradicted'; readonly why: string };
 
-const why = (e: unknown): string => (e as Error)?.message ?? String(e);
-
-/**
- * **THE POOL, ONLY IF THE CHAIN AGREES WITH IT, BOTH WAYS.** Which answer it
- * is, is `poolAgainstChain`'s, the same comparison the company's service makes
- * over its own read; what is here is how this device reads the chain and says
- * each answer.
- */
+/** The pool, only if the chain agrees with it both ways, by `poolAgainstChain`: the comparison the service makes. */
 async function reconciled(doors: DeviceHoldingsDoors, vault: Hex, unfiledIsAnAnswer = false): Promise<Reconciled> {
   let view: ChainNotesView;
   try {
@@ -142,7 +69,7 @@ async function reconciled(doors: DeviceHoldingsDoors, vault: Hex, unfiledIsAnAns
       of: 'unreadable',
       because: 'chain',
       cause: e,
-      why: `the chain could not be asked what this vault holds: ${why(e)}`
+      why: `the chain could not be asked what this vault holds: ${messageOf(e)}`
     };
   }
   if (view?.onChain !== true) {
@@ -193,9 +120,9 @@ async function againstTheChain(
     };
   }
   const notes = filed;
-  const held: Array<{ note: PoolNote; commitment: string }> = [];
+  const held: { note: PoolNote; commitment: string }[] = [];
   for (const note of notes) held.push({ note, commitment: (await doors.heldCommitmentOf(vault, note)).toLowerCase() });
-  const named: Array<{ note: PoolNote; commitment: string }> = [];
+  const named: { note: PoolNote; commitment: string }[] = [];
   for (const note of [...((await doors.accountedFor?.(vault)) ?? []), ...rebuilt]) {
     named.push({ note, commitment: (await doors.heldCommitmentOf(vault, note)).toLowerCase() });
   }
@@ -274,7 +201,7 @@ export const deviceVaultHoldings = (doors: DeviceHoldingsDoors): DeviceVaultHold
     };
   },
 
-  fits: async (vault: string, payments: ReadonlyArray<PaymentAsked>): Promise<FitAnswer> => {
+  fits: async (vault: string, payments: readonly PaymentAsked[]): Promise<FitAnswer> => {
     if (payments.length > 0 && payments.every((p) => p.payee.kind === 'unshielded'))
       return publicPaymentsFit(doors, vault, payments);
     if (payments.some((p) => p.payee.kind !== 'shielded')) {
@@ -289,11 +216,8 @@ export const deviceVaultHoldings = (doors: DeviceHoldingsDoors): DeviceVaultHold
       return r.of === 'contradicted'
         ? { of: 'contradicted', why: r.why }
         : { of: 'unreadable', why: r.of === 'unreadable' ? r.why : NOT_FILED_HERE };
-    /*
-     * Only the walk's own answer is an answer about the notes. Anything else -
-     * the background thread not starting, a payment it could not read - is a
-     * failure to ask, and is passed on as that rather than as money short.
-     */
+    /* Only the walk's own answer is about the notes: anything else (the thread not starting, a payment it could not
+     * read) is a failure to ask, passed on as that, never as money short. */
     const answer = await doors.paymentsFit(
       r.notes,
       payments.map((p) => ({ token: p.token as Hex, amount: p.amount }))
@@ -316,20 +240,15 @@ async function publicHoldingsOfTheVault(doors: DeviceHoldingsDoors, vault: strin
   try {
     return publicHoldingsFromView(await doors.chain(vault as Hex));
   } catch (e) {
-    return { of: 'unreadable', why: `the chain could not be asked what this vault holds publicly: ${why(e)}` };
+    return { of: 'unreadable', why: `the chain could not be asked what this vault holds publicly: ${messageOf(e)}` };
   }
 }
 
-/**
- * **WHETHER THE VAULT'S PUBLIC MONEY COVERS EVERY PUBLIC PAYMENT ASKED.** A public
- * payment is paid out of the contract's balance in the token it names, with no
- * notes to fit, so it fits when the balance of each token covers what the
- * payments in that token add up to.
- */
+/** Whether the vault's public balance of each token covers what the public payments in that token add up to. */
 async function publicPaymentsFit(
   doors: DeviceHoldingsDoors,
   vault: string,
-  payments: ReadonlyArray<PaymentAsked>
+  payments: readonly PaymentAsked[]
 ): Promise<FitAnswer> {
   const read = await publicHoldingsOfTheVault(doors, vault);
   if (read.of !== 'held') return read;
@@ -348,34 +267,37 @@ async function publicPaymentsFit(
 
 /** What the vault's screen shows about its public money: every token and amount, or why it could not be read. */
 export type PublicHoldingsAnswer =
-  | { readonly of: 'held'; readonly holdings: ReadonlyArray<{ readonly token: string; readonly amount: bigint }> }
+  | { readonly of: 'held'; readonly holdings: readonly { readonly token: string; readonly amount: bigint }[] }
   | { readonly of: 'unreadable'; readonly why: string };
 
 const COLOUR = /^[0-9a-f]{64}$/u;
 const WHOLE = /^[0-9]+$/u;
 
-/**
- * **THE VAULT'S PUBLIC MONEY, AS A READ OF THE VAULT'S STATE GAVE IT.** An empty list is the vault holding no public money; anything that is
- * not a list of tokens and whole amounts is not a reading, and is said to be
- * unreadable rather than shown as nothing.
- */
+/* The vault's public money as a read of its state gave it: an empty list is none held; anything not a list of tokens
+ * and whole amounts is unreadable, never shown as nothing. */
 function publicHoldingsFromView(view: unknown): PublicHoldingsAnswer {
-  const v = view as { onChain?: unknown; publicBalances?: unknown; publicBalancesWhy?: unknown } | null | undefined;
-  if (v?.onChain !== true) return { of: 'unreadable', why: 'the vault is not on the chain yet' };
-  if (!Array.isArray(v.publicBalances)) {
+  if (typeof view !== 'object' || view === null || !('onChain' in view) || view.onChain !== true)
+    return { of: 'unreadable', why: 'the vault is not on the chain yet' };
+  if (!('publicBalances' in view) || !Array.isArray(view.publicBalances)) {
+    const said = 'publicBalancesWhy' in view ? view.publicBalancesWhy : undefined;
     return {
       of: 'unreadable',
       why:
-        typeof v.publicBalancesWhy === 'string' && v.publicBalancesWhy !== ''
-          ? v.publicBalancesWhy
+        typeof said === 'string' && said !== ''
+          ? said
           : 'the read of the chain did not say what this vault holds in public money'
     };
   }
-  const holdings: Array<{ token: string; amount: bigint }> = [];
-  for (const row of v.publicBalances as Array<{ token?: unknown; amount?: unknown } | null>) {
+  const rows: readonly unknown[] = view.publicBalances;
+  const holdings: { token: string; amount: bigint }[] = [];
+  for (const row of rows) {
     if (
-      typeof row?.token !== 'string' ||
+      typeof row !== 'object' ||
+      row === null ||
+      !('token' in row) ||
+      typeof row.token !== 'string' ||
       !COLOUR.test(row.token) ||
+      !('amount' in row) ||
       typeof row.amount !== 'string' ||
       !WHOLE.test(row.amount)
     ) {
@@ -394,6 +316,6 @@ export async function readPublicHoldings(chain: () => Promise<unknown>): Promise
   try {
     return publicHoldingsFromView(await chain());
   } catch (e) {
-    return { of: 'unreadable', why: `this vault could not be read from the chain: ${why(e)}` };
+    return { of: 'unreadable', why: `this vault could not be read from the chain: ${messageOf(e)}` };
   }
 }

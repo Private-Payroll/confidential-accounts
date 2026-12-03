@@ -1,41 +1,24 @@
 /**
- * **AN APPROVED RUN CHARGED TO ITS VAULT'S PERIOD, BUILT AND PROVED ON A
- * SIGNER'S DEVICE, AGAINST THE PERIOD'S RUNNING TOTAL WORKED OUT AGAIN HERE.**
- *
- * A vault under a spending policy pays a run only once the run is charged to
- * the period its window lies in (`clearRun`). The chain keeps, per period, a
- * commitment to what the vault has been charged in it, and a mark under every
- * run's root it charged. It never keeps the total itself, and no device keeps
- * it either: the total is worked out again every time it is needed, from what
- * the chain marks charged and what the company's records say each run paid,
- * and it is taken only when it opens the commitment the chain holds.
- *
- * **WHAT IS READ, AND FROM WHERE.** The account's state is the one this device
- * read at one block, at the indexer the person's own wallet names - the same
- * state the charge is built on, so the total and the charge can never disagree
- * about the chain. The runs are the company's own records, opened on the
- * device; each run's total is made again here from its leaves and amounts and
- * kept only where it makes the root the record names. Every key is the
- * contract's own function, called here and never written a second way.
- *
- * Nothing here can make the chain believe a wrong total: the total is checked
- * against the chain's commitment here, and again by the chain itself.
+ * An approved run charged to its vault's period, built and proved on a signer's device against the period's running
+ * total worked out again here from the chain's marks and the company's records, taken only where it opens the chain's.
  */
+import type { Ledger } from '../../../contracts/managed/contract/index.js';
 import type { AccountPrivateState, PolicyOpening } from '../../../contracts/src/witnesses.js';
-import { SPENDS_NO_COIN } from './contract-call-built.js';
 import { fromHex } from '../../../src/core/crypto.js';
+import { messageOf } from '../../../src/core/what-was-thrown.js';
+import { HEX64 } from '../../../src/midnight/directory-change-shape.js';
 import { sumTreeOfLeaves } from '../../../src/midnight/payout-tree.js';
 import {
   NO_LEG,
   periodOf,
   policyOpeningFromWire,
-  retryArgsOf,
-  type PolicyOpeningOnTheWire
+  type PolicyOpeningOnTheWire,
+  retryArgsOf
 } from '../../../src/midnight/spending-policy-record.js';
-import type { AccountCallChain, GovernedCallDeps } from './governed-call-builder.js';
+import { SPENDS_NO_COIN } from './contract-call-built.js';
+import { type AccountCallChain, type GovernedCallDeps, recordAnswering } from './governed-call-builder.js';
 import { throwawayKeys } from './vault-builder.js';
 
-const HEX64 = /^[0-9a-f]{64}$/u;
 const DIGITS = /^[0-9]+$/u;
 
 /** A run of the company's, as its record names it: its root, and the leaves and amounts of its tree, in the tree's order. */
@@ -64,18 +47,11 @@ export interface RunToChargeOnTheWire extends RunTreeOnTheWire {
   readonly policy: PolicyOpeningOnTheWire;
   /** The fresh half of its salt, from its record: every run's salt is `retrySaltOf(leg or none, fresh)`. */
   readonly fresh: string;
-  /**
-   * For a retry: the leg it pays again, as its record holds it, and the leg's
-   * other retries, from which what the leg's retries have taken is worked out.
-   */
+  /** For a retry: the leg it pays again, and the leg's other retries, from which what they have taken is worked out. */
   readonly retry?: { readonly leg: RunTreeOnTheWire; readonly others: readonly OtherRetryOnTheWire[] };
 }
 
-/**
- * Another retry of the same leg: its tree, and the identity the chain holds
- * its proposal under, or null when no proposal record this device believes
- * names it.
- */
+/** Another retry of the same leg: its tree, and its proposal's identity on chain, or null where no believed record names it. */
 type OtherRetryOnTheWire = RunTreeOnTheWire & { readonly proposal: string | null };
 
 /** What the period's running total is worked out for: a vault's policy for one token, one period, and the company's runs. */
@@ -128,26 +104,24 @@ const CHARGE_FUNCTIONS = [
 ] as const;
 
 /**
- * The most other retries of one leg what its retries have taken is worked out
- * over. A bound chosen here, not measured: every total some of them make is
- * tried, so the work doubles with each retry, and twenty keeps it to about a
- * million totals. A leg retried more often than that is refused, not charged.
+ * The most other retries of one leg whose totals are tried: a bound chosen, not measured, since the work doubles with each
+ * retry; a leg retried more often is refused, not charged.
  */
 const MOST_RETRIES_OF_A_LEG = 20;
 
+const chargesWith = (P: Partial<ChargePure>): P is ChargePure =>
+  CHARGE_FUNCTIONS.every((f) => typeof P[f] === 'function');
+
 const pureOf = (deps: Pick<GovernedCallDeps, 'accountPure'>): ChargePure => {
-  const P = deps.accountPure as Partial<ChargePure>;
-  if (CHARGE_FUNCTIONS.some((f) => typeof P[f] !== 'function')) {
+  const P: Partial<ChargePure> = deps.accountPure;
+  if (!chargesWith(P)) {
     throw new ChargeNotBuilt("this device was not given the account's functions for charging a run to its period");
   }
-  return P as ChargePure;
+  return P;
 };
 
 /** The account's state, as its own ledger reads it: the two maps a charge reads. */
-interface ChargeLedgerView {
-  readonly openProposals: { member(id: Uint8Array): boolean; lookup(id: Uint8Array): Uint8Array };
-  readonly signerRoles: { member(key: Uint8Array): boolean; lookup(key: Uint8Array): Uint8Array };
-}
+type ChargeLedgerView = Pick<Ledger, 'openProposals' | 'signerRoles'>;
 
 const viewOf = (
   deps: Pick<GovernedCallDeps, 'runtimeState' | 'accountLedger'>,
@@ -156,9 +130,7 @@ const viewOf = (
   if (deps.accountLedger === undefined) {
     throw new ChargeNotBuilt("this device was not given the account's reader, so it cannot read what the chain holds");
   }
-  return deps.accountLedger(
-    (deps.runtimeState.deserialize(accountState) as { data: unknown }).data
-  ) as ChargeLedgerView;
+  return deps.accountLedger(deps.runtimeState.deserialize(accountState).data);
 };
 
 const bytesOf = (name: string, value: string): Uint8Array => {
@@ -173,10 +145,7 @@ const digitsOf = (name: string, value: string): bigint => {
 };
 const same = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && a.every((x, i) => x === b[i]);
 
-/**
- * A run's tree made again here from its leaves and amounts in `asset`: its
- * total and top node, or null when they do not make the root its record names.
- */
+/** A run's tree made again from its leaves and amounts in `asset`: its total and top node, or null where they miss its root. */
 const treeOf = (run: RunTreeOnTheWire, asset: string): { root: string; total: bigint; top: bigint } | null => {
   if (
     !Array.isArray(run.leaves) ||
@@ -190,12 +159,12 @@ const treeOf = (run: RunTreeOnTheWire, asset: string): { root: string; total: bi
     return null;
   try {
     const tree = sumTreeOfLeaves(
-      run.leaves.map((l) => l as `${string}`) as never,
+      [...run.leaves],
       run.amounts.map((a) => BigInt(a)),
-      asset as never
+      asset
     );
     if (tree.root.toLowerCase() !== run.root.toLowerCase()) return null;
-    return { root: tree.root.toLowerCase(), total: tree.total, top: tree.top as unknown as bigint };
+    return { root: tree.root.toLowerCase(), total: tree.total, top: tree.top };
   } catch {
     return null;
   }
@@ -209,14 +178,8 @@ interface PeriodKeys {
 }
 
 /**
- * **THE PERIOD'S RUNNING TOTAL, WORKED OUT AGAIN FROM THE CHAIN AND THE
- * COMPANY'S RECORDS.** The sum of the totals of the distinct runs whose roots
- * the chain marks charged in this period - whatever their proposals' status
- * now, as the chain counts them - taken only when it opens the
- * commitment the chain holds for the period, or is nothing when the chain
- * holds none. Refused when the chain holds no policy for this vault and token,
- * holds another policy than the one opened here, or holds a total the
- * company's records do not account for.
+ * The period's running total worked out again: the sum of the distinct runs the chain marks charged in it, whatever their
+ * proposals' status now, taken only when it opens the commitment the chain holds.
  */
 function periodTotalIn(
   deps: Pick<GovernedCallDeps, 'accountPure'>,
@@ -270,21 +233,17 @@ function periodTotalIn(
   return { spent, keys, policy, period };
 }
 
+/** Where the chain holds a run's proposal: open and charged to its period, open and not charged yet, or not open. */
+export type RunChargeStanding = 'charged' | 'open' | 'not-open';
+
+const standingIn = (P: ChargePure, view: ChargeLedgerView, id: Uint8Array): RunChargeStanding => {
+  if (!view.openProposals.member(id)) return 'not-open';
+  return same(view.openProposals.lookup(id), P.clearedMark()) ? 'charged' : 'open';
+};
+
 /**
- * **WHAT A LEG'S RETRIES HAVE TAKEN, WORKED OUT AGAIN ON THIS DEVICE.** A retry
- * is charged nothing while its leg was charged in the retry's own period under
- * the vault's policy today; then the chain keeps, under the record that the leg
- * was charged, a commitment to what the leg's retries have taken together. The
- * chain names no retry in it, so this device finds the total among the leg's
- * other retries in the company's records - in the same vault, currency and
- * period - that opens the commitment: none taken while the chain holds only the
- * mark that the leg was charged. A retry of a leg not charged in its period is
- * charged as a run of its own, and takes nothing from its leg.
- *
- * **WHEN NO TOTAL OF THE RECORDS OPENS IT, NOTHING IS CHARGED IN ANY OTHER WAY.**
- * A retry of this leg that the chain counted is missing from the records this
- * device believes; the device says so and what charging these people as a run
- * of their own would cost, and builds nothing.
+ * What a leg's retries have taken, found among the leg's other retries in the records as the total that opens the
+ * chain's commitment; where none does, a retry the chain counted is missing and nothing is charged.
  */
 function legTakenHere(
   P: ChargePure,
@@ -304,14 +263,8 @@ function legTakenHere(
   const stored = view.signerRoles.lookup(chargedLeg);
   if (same(stored, P.chargedMark())) return 0n;
   const blinding = P.periodBlindingOf(input.policy.blinding, input.period);
-  /*
-   * **A RETRY THE CHAIN HOLDS OPEN AND NEVER CLEARED HAS TAKEN NOTHING**, so it
-   * is left out of the totals tried: a seat's spare retries raised and never
-   * approved do not crowd out the ones that were. A retry the chain no longer
-   * holds open stays among the totals tried: this device does not read from the
-   * chain whether it was cleared before it closed, and a total tried that it did
-   * not take only widens the search, never the charge.
-   */
+  /* A retry the chain holds open has taken nothing, so it is left out; one no longer open stays, since a total it did not
+     take only widens the search, never the charge. */
   const others = input.others
     .filter(
       (o) =>
@@ -342,21 +295,7 @@ function legTakenHere(
   return missing("any total of the leg's other retries in the company's records");
 }
 
-/**
- * Where the chain holds a run's proposal: open and charged to its period,
- * open and not charged yet, or not open at all.
- */
-export type RunChargeStanding = 'charged' | 'open' | 'not-open';
-
-const standingIn = (P: ChargePure, view: ChargeLedgerView, id: Uint8Array): RunChargeStanding => {
-  if (!view.openProposals.member(id)) return 'not-open';
-  return same(view.openProposals.lookup(id), P.clearedMark()) ? 'charged' : 'open';
-};
-
-/**
- * **WHETHER THE CHAIN HOLDS A RUN AS CHARGED**, read from one block's state:
- * what a device that relayed a charge waits on before it pays the run.
- */
+/** Whether the chain holds a run as charged, read from one block's state: what a relaying device waits on before paying. */
 export function runChargeStandingOf(
   deps: Pick<GovernedCallDeps, 'accountPure' | 'runtimeState' | 'accountLedger'>,
   input: { readonly accountState: Uint8Array; readonly proposal: string }
@@ -376,55 +315,26 @@ export function periodTotalOf(
   return periodTotalIn(deps, viewOf(deps, input.accountState), input.ask).spent;
 }
 
-/**
- * The record for one charge, composed now and used once: the token, the
- * account's blinding, the policy's opening and the period's running total.
- * The charge reads nothing else, and any other field it read would be a
- * refusal rather than a value.
- */
+/** The record for one charge, composed now and used once; reading any field a charge never needs is a refusal. */
 const recordForACharge = (
-  fields: Pick<AccountPrivateState, 'assetId' | 'assetBlinding' | 'policy' | 'periodSpent' | 'legTaken'>
-): AccountPrivateState => {
-  const record = {} as AccountPrivateState;
-  for (const [field, value] of Object.entries(fields))
-    Object.defineProperty(record, field, { enumerable: true, value });
-  for (const field of [
-    'secretKey',
-    'blinding',
-    'scope',
-    'rights',
-    'runOpenings',
-    'proposalSalt',
-    'changeAmount',
-    'changeBatchDigest',
-    'pinnedPath',
-    'pinAnyLeaf'
-  ]) {
-    Object.defineProperty(record, field, {
-      enumerable: false,
-      get: () => {
-        throw new ChargeNotBuilt(`charging a run read "${field}" from this device, and a charge has never needed it`);
-      }
-    });
-  }
-  return Object.freeze(record);
-};
+  fields: Required<Pick<AccountPrivateState, 'assetId' | 'assetBlinding' | 'policy' | 'periodSpent' | 'legTaken'>>
+): AccountPrivateState =>
+  Object.freeze(
+    recordAnswering(
+      fields,
+      (field) => new ChargeNotBuilt(`charging a run read "${field}" from this device, and a charge has never needed it`)
+    )
+  );
 
-/**
- * What the contract said when it refused the charge: the words of the
- * assertion that failed, found anywhere along the error's causes, or else the
- * error's own message.
- */
-const whatTheContractSaid = (e: unknown): string => {
-  for (
-    let x = e as { message?: unknown; cause?: unknown } | null | undefined, depth = 0;
-    x != null && depth < 8;
-    x = x.cause as typeof x, depth += 1
-  ) {
-    const m = typeof x.message === 'string' ? /^failed assert: (.+)$/su.exec(x.message) : null;
-    if (m !== null) return m[1]!;
+/** What the contract said refusing the charge: the first of the causes compact-runtime threw, in its words, else the message. */
+const whatTheContractSaid = async (e: unknown): Promise<string> => {
+  const { CompactError } = await import('@midnight-ntwrk/compact-runtime');
+  let x: unknown = e;
+  for (let depth = 0; typeof x === 'object' && x !== null && depth < 8; depth += 1) {
+    if (CompactError.is(x)) return x.message.replace(/^failed assert: /u, '');
+    x = 'cause' in x ? x.cause : undefined;
   }
-  return String((e as { message?: unknown } | null)?.message ?? e);
+  return messageOf(e);
 };
 
 /** What charging a run did: the proven charge, or null when the chain already holds the run as charged; and the period's total before it. */
@@ -434,10 +344,8 @@ interface ChargeBuilt {
 }
 
 /**
- * **THE RUN IS CHARGED AS WHAT IT WAS RAISED AS.** Its salt is made again
- * from the fresh half its record holds and the leg it pays again, or none;
- * a salt that is not that is a run this device cannot charge. Answers the
- * fresh half and the leg's tree, or null for a run of its own.
+ * The run is charged as what it was raised as: its salt made again from its record's fresh half and the leg it pays
+ * again, or none. Answers the fresh half and the leg's tree, or null for a run of its own.
  */
 const raisedAs = (P: ChargePure, r: RunToChargeOnTheWire, asset: string) => {
   const fresh = bytesOf("run's fresh salt", String(r.fresh ?? '').toLowerCase());
@@ -465,28 +373,10 @@ const raisedAs = (P: ChargePure, r: RunToChargeOnTheWire, asset: string) => {
   return { fresh, leg };
 };
 
-/**
- * **ONE APPROVED RUN CHARGED TO ITS PERIOD, BUILT AND PROVED HERE.** Refused
- * before anything is built when the run is not the proposal its identity
- * names, its window lies in no single period, or the period's total cannot be
- * worked out; built against the period's total worked out from the same
- * block's state. A run the chain already holds as charged is not charged
- * again, and nothing is built. The chain's own refusals - approvals short of
- * the bar, a total past the period's limit or above the run's band - stop the
- * build here, before anything is sent.
- */
-export async function buildClearRun(
-  deps: GovernedCallDeps,
-  input: {
-    readonly account: string;
-    readonly run: RunToChargeOnTheWire;
-    readonly runs: readonly RunTreeOnTheWire[];
-    readonly chain: AccountCallChain;
-  }
-): Promise<ChargeBuilt> {
-  const account = String(input.account).toLowerCase();
+/** The run to charge, checked to be the proposal its identity names, with a window inside one period of its policy. */
+const runAsRaised = (deps: Pick<GovernedCallDeps, 'accountPure'>, named: string, r: RunToChargeOnTheWire) => {
+  const account = String(named).toLowerCase();
   if (!HEX64.test(account)) throw new ChargeNotBuilt('this charge is not for a company account this device can name');
-  const r = input.run;
   const asset = String(r.asset).toLowerCase();
   const vault = String(r.vault).toLowerCase();
   const window = {
@@ -517,6 +407,60 @@ export async function buildClearRun(
         'charged; raise it again inside one period'
     );
   }
+  return { account, r, asset, vault, window, required, tree, id, payees, opening, period };
+};
+
+/** The charge built with the record handed in; the contract's refusal is told in its own words. */
+const chargeBuilt = async (
+  deps: GovernedCallDeps,
+  account: string,
+  chain: AccountCallChain,
+  record: AccountPrivateState,
+  args: unknown[]
+): Promise<Awaited<ReturnType<GovernedCallDeps['contracts']['buildCall']>>> => {
+  const { coinPublicKey, encryptionPublicKey } = throwawayKeys(deps);
+  try {
+    return await deps.contracts.buildCall(
+      deps.accountZkConfig,
+      {
+        compiledContract: deps.accountCompiled,
+        circuitId: 'clearRun',
+        contractAddress: account,
+        coinPublicKey,
+        /* A charge moves no coin, so the builder is given no commitment tree to read. */
+        network: deps.network,
+        read: { contract: chain.accountState, zswap: SPENDS_NO_COIN, parameters: chain.parameters },
+        initialPrivateState: record,
+        args
+      },
+      encryptionPublicKey
+    );
+  } catch (e) {
+    if (e instanceof ChargeNotBuilt) throw e;
+    throw new ChargeNotBuilt(`this run could not be charged to its period: ${await whatTheContractSaid(e)}`, {
+      cause: e
+    });
+  }
+};
+
+/**
+ * One approved run charged to its period, built and proved here; refused before anything is built where the run, its
+ * period or its total cannot be read, and not built at all where the chain already holds it as charged.
+ */
+export async function buildClearRun(
+  deps: GovernedCallDeps,
+  input: {
+    readonly account: string;
+    readonly run: RunToChargeOnTheWire;
+    readonly runs: readonly RunTreeOnTheWire[];
+    readonly chain: AccountCallChain;
+  }
+): Promise<ChargeBuilt> {
+  const { account, r, asset, vault, window, required, tree, id, payees, opening, period } = runAsRaised(
+    deps,
+    input.account,
+    input.run
+  );
   const P = pureOf(deps);
   const view = viewOf(deps, input.chain.accountState);
   const standing = standingIn(P, view, id);
@@ -552,44 +496,20 @@ export async function buildClearRun(
     periodSpent: spent,
     legTaken: taken
   });
-  const { coinPublicKey, encryptionPublicKey } = throwawayKeys(deps);
-  let built: Awaited<ReturnType<GovernedCallDeps['contracts']['buildCall']>>;
-  try {
-    built = await deps.contracts.buildCall(
-      deps.accountZkConfig,
-      {
-        compiledContract: deps.accountCompiled,
-        circuitId: 'clearRun',
-        contractAddress: account,
-        coinPublicKey,
-        /* A charge moves no coin, so the builder is given no commitment tree to read. */
-        network: deps.network,
-        read: { contract: input.chain.accountState, zswap: SPENDS_NO_COIN, parameters: input.chain.parameters },
-        initialPrivateState: record,
-        args: [
-          id,
-          fromHex(vault),
-          fromHex(tree.root),
-          payees,
-          window.opensAt,
-          window.closesAt,
-          required,
-          fromHex(String(r.salt).toLowerCase()),
-          tree.top,
-          tree.total,
-          period,
-          ...retryArgsOf(
-            fresh,
-            leg === null ? undefined : { leg: fromHex(leg.root), legTop: leg.top, legTotal: leg.total }
-          )
-        ]
-      },
-      encryptionPublicKey
-    );
-  } catch (e) {
-    if (e instanceof ChargeNotBuilt) throw e;
-    throw new ChargeNotBuilt(`this run could not be charged to its period: ${whatTheContractSaid(e)}`, { cause: e });
-  }
+  const built = await chargeBuilt(deps, account, input.chain, record, [
+    id,
+    fromHex(vault),
+    fromHex(tree.root),
+    payees,
+    window.opensAt,
+    window.closesAt,
+    required,
+    fromHex(String(r.salt).toLowerCase()),
+    tree.top,
+    tree.total,
+    period,
+    ...retryArgsOf(fresh, leg === null ? undefined : { leg: fromHex(leg.root), legTop: leg.top, legTotal: leg.total })
+  ]);
   if (built.private.nextPrivateState !== record) {
     throw new ChargeNotBuilt(
       "the charge changed this device's record for the company, and nothing here keeps a record between calls"

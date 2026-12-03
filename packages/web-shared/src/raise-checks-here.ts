@@ -1,31 +1,18 @@
 /**
- * **THE CHECKS EVERY ROUND OF A PAYROLL RUN MUST PASS, ON THE DEVICE THAT
- * RAISES IT AND ON EVERY DEVICE THAT APPROVES IT.**
- *
- * One list, run by both, on facts each device read itself: the people of the
- * run's own list (its employees or its vendors) from the company's records it
- * believes, its directory, the company's own
- * ceilings, the company's other runs, and what the person's own wallet read
- * off the chain. None of it is an answer the company's service made. A
- * device that approves a round therefore refuses exactly what the device that
- * raised it would have refused, judged on what the approving device reads
- * now, and a check added to the list is run by both without either changing.
- *
- * A round is a leg of a run, or a retry of some of a leg's people. What the
- * chain itself refuses - a second payment for a person, month and kind of pay
- * - is still refused there; these refuse first, so no approval is collected
- * and no fee is spent on a round the chain or the company would refuse.
+ * The checks every payroll round must pass, run alike by the device that raises it and every device that approves it, on
+ * facts each read itself, so nothing the chain or the company would refuse collects an approval or a fee.
  */
-import type { KeysHeld } from '../../../src/core/company-key.js';
-import { keysByPurpose } from './keys-by-purpose.js';
 import type { PayrollRound } from '../../../src/core/account.js';
-import type { AssetRegistry } from '../../../src/core/assets.js';
-import { assets as theAssets, type AssetId } from '../../../src/core/assets.js';
-import { evaluatePolicy } from '../../../src/core/company-policy.js';
 import { confirmationCovers, unaccountedOnChain } from '../../../src/core/already-paid.js';
+import type { AssetRegistry } from '../../../src/core/assets.js';
+import { type AssetId, assets as theAssets } from '../../../src/core/assets.js';
+import type { KeysHeld } from '../../../src/core/company-key.js';
+import { evaluatePolicy } from '../../../src/core/company-policy.js';
 import { isLiveRound } from '../../../src/core/retry-cover.js';
+import { assetOfLeg, legEmployees, legName, listOfRun, openSealedRun } from '../../../src/core/run-legs.js';
 import {
   earlierRoundOfLeg,
+  type ProposalStandingRead,
   refuseALegThatIsProposed,
   refuseARetryOfALegNeverOnChain,
   refuseARetryOverAnotherRetry,
@@ -33,54 +20,38 @@ import {
   refusePayingOnePayeeTwice,
   refusePeopleDecidedNotToPay,
   refuseRaisingOverAnotherRun,
-  unaccountedRefusalHere,
-  type ProposalStandingRead
+  unaccountedRefusalHere
 } from '../../../src/core/run-raising.js';
-import { registerFor, skippedIndices } from '../../../src/midnight/run-skips.js';
-import { assetOfLeg, legEmployees, legName, listOfRun, openSealedRun } from '../../../src/core/run-legs.js';
-import type { PaymentFacts } from '../../../src/midnight/payout-tree.js';
 import type { Account, PayrollRun, Role, RunLeg, SealedProposal } from '../../../src/core/types.js';
+import { messageOf } from '../../../src/core/what-was-thrown.js';
+import type { PaymentFacts } from '../../../src/midnight/payout-tree.js';
+import { registerFor, skippedIndices } from '../../../src/midnight/run-skips.js';
+import { keysByPurpose } from './keys-by-purpose.js';
+import { payableFactsOf, type PayeesHere, payeesHere } from './payees-here.js';
+import { knownEntriesOf } from './payment-entries.js';
+import { payrollRoundsHere } from './payroll-rounds-here.js';
+import { type CompanyRecordsHere, proposalsListedHere, runsListedHere } from './run-rebuilt-here.js';
+import { type PolicyForARun, policyForARunHere } from './spending-policy-read-here.js';
 import type { DirectoryHere } from './vault-page-doors.js';
 import type { RunMadeHere } from './what-this-device-made.js';
-import { knownEntriesOf } from './payment-entries.js';
-import {
-  payableFactsOf,
-  payeesHere,
-  payrollRoundsHere,
-  proposalsListedHere,
-  runsListedHere,
-  type CompanyRecordsHere,
-  type PayeesHere
-} from './run-rebuilt-here.js';
-import { policyForARunHere, type PolicyForARun } from './spending-policy-read-here.js';
 
 /** A round of a run, as this device made it: the run, the leg, and the payments it makes, with what they are checked against. */
 export interface RoundToCheck {
   readonly run: PayrollRun;
   readonly leg: RunLeg;
-  /**
-   * The proposal as made here: every payment on the leg in the leg's order, the
-   * positions a retry pays (every position, for a leg), what the company's
-   * records account for on the chain, and what the person's own wallet read.
-   */
+  /** The proposal as made here: the leg's payments, the positions a retry pays, and what the records and the wallet read. */
   readonly made: RunMadeHere;
   /** The signing key the proposal's filing is signed with: this device's seat's for a raise, the filer's for an approval. */
   readonly filedBy: string;
   /** The vault the proposal is paid from: the one it is raised on, which its identity on the chain is made with. */
   readonly vault: string;
-  /**
-   * The proposal the proposal is written down as, when it is: the one being
-   * approved or sent again. Absent while it is raised. A round is never
-   * refused for being itself.
-   */
+  /** The proposal as written down, when it is: the one approved or sent again, so a round is never refused for being itself. */
   readonly proposal?: string;
 }
 
 /**
- * What a raise has already read for the proposal it is checking, so the checks
- * decide on that one read rather than reading it again: the company's
- * proposals, and the proposal's vault's spending policy read for exactly this
- * round's vault, currency, total and window.
+ * What a raise already read for the proposal it checks, so the checks decide on that one read: the company's proposals,
+ * and the spending policy read for exactly the vault, currency, total and window of the payroll round checked.
  */
 export interface ReadForTheRound {
   readonly proposals?: readonly SealedProposal[];
@@ -141,12 +112,8 @@ const addressOfIn =
     people.people.find((p) => p.person.id === e.id)?.person.address?.bech32 ?? null;
 
 /**
- * **A LEG IS PAID BY ONE ROUND.** A leg's round is refused while the run points
- * at another round for the leg that is not withdrawn, while a retry on the leg
- * can still pay some of its people, and while another round of the leg may
- * still be on the chain. A retry is judged by the two checks after these. Each
- * check reads and refuses on its own inputs, so none of them relies on another
- * having run before it.
+ * A leg is paid by one round: refused while another round for the leg is not withdrawn, a retry on it can still pay, or
+ * an earlier round may still be on chain. Each check reads its own inputs and relies on no other.
  */
 const legRaisedOnce: RaiseCheck = {
   name: 'leg-raised-once',
@@ -170,10 +137,7 @@ const noOtherRoundOfTheLeg: RaiseCheck = {
   }
 };
 
-/**
- * **A RETRY IS OF A LEG WHOSE OWN ROUND HAS REACHED THE CHAIN AND CAN NO LONGER
- * PAY EVERYBODY ON IT**: seen on the chain, and stopped or past its window.
- */
+/** A retry is of a leg whose own round reached the chain and can no longer pay everybody: stopped or past its window. */
 const legNoLongerPays: RaiseCheck = {
   name: 'leg-no-longer-pays',
   check: ({ run, leg, made }, facts) => {
@@ -205,12 +169,8 @@ const notOnAnotherRetry: RaiseCheck = {
 };
 
 /**
- * **EVERYBODY THE PROPOSAL PAYS IS SOMEBODY THIS DEVICE BELIEVES AND WOULD PAY
- * FOR THE RUN'S MONTH, AT EXACTLY WHAT THE PROPOSAL PAYS THEM.** Only the people
- * it pays: a retry is judged on the people it names, so somebody who left after
- * the leg was raised does not stop a retry of the others. Somebody whose dates
- * leave out every day of the month is refused by name, and so is a vendor paid
- * other than their monthly terms, in their terms' token.
+ * Everybody the proposal pays is somebody this device believes and would pay for the month at exactly that; a retry is
+ * judged only on the people it names, so somebody who left since does not stop it.
  */
 const payable: RaiseCheck = {
   name: 'payable',
@@ -243,10 +203,7 @@ const payable: RaiseCheck = {
   }
 };
 
-/**
- * **NOBODY THE PROPOSAL PAYS IS SOMEBODY THE RUN RECORDS A DECISION NOT TO PAY**,
- * read from the run's own record of decisions.
- */
+/** Nobody the proposal pays is somebody the run's own record of decisions says not to pay. */
 const decidedNotToPay: RaiseCheck = {
   name: 'decided-not-to-pay',
   check: ({ run, leg, made }) => {
@@ -266,7 +223,7 @@ const ceiling: RaiseCheck = {
       Role | null | undefined;
     const total = positionsOf(made).reduce((a, i) => a + made.facts[i]!.amount, 0n);
     const verdict = evaluatePolicy(
-      { policy: facts.policy } as Account,
+      { policy: facts.policy },
       assetOfLeg(leg) as AssetId,
       total,
       role ?? 'admin',
@@ -278,14 +235,8 @@ const ceiling: RaiseCheck = {
 };
 
 /**
- * **A RUN FROM A VAULT UNDER A SPENDING POLICY IS ONE THE CHAIN WILL CHARGE.**
- * Read on this device for the proposal's own vault and currency: the vault has a
- * policy for the currency, the run's whole window lies in one of its periods,
- * its total fits a band and is no more than the vault may pay in a period, and
- * it is raised needing at least the approvals its band needs - more is the
- * raiser's own choice. A vault with no policy is paid as it always was. The one
- * statement of it, for a payroll round (`spendingPolicy`) and a one-off payment,
- * which is a run with one payee, alike.
+ * A run from a vault under a spending policy is one the chain will charge: in one period, within a band and the period's
+ * limit, needing at least its band's approvals. The one statement of it, for payroll and one-off payments alike.
  */
 /** The refusals of a payroll run, and of a one-off payment in its own words: it is one payment, in a time the wallet sets. */
 const POLICY_REFUSALS = {
@@ -360,10 +311,7 @@ const spendingPolicy: RaiseCheck = {
     )
 };
 
-/**
- * **NO OTHER RUN FOR THE MONTH ON THE SAME LIST IS RAISED TO PAY THE SAME PEOPLE.** A vendor run and the payroll for
- * one month pay different lists, each person under their own id, so neither stops the other.
- */
+/** No other run for the month on the same list is raised to pay the same people; a vendor run and the payroll never stop each other. */
 const overAnotherRun: RaiseCheck = {
   name: 'over-another-run',
   check: ({ run }, facts) => refuseRaisingOverAnotherRun(run, facts.others, facts.live, addressOfIn(facts.people))
@@ -376,11 +324,8 @@ const onePayeeTwice: RaiseCheck = {
 };
 
 /**
- * **THE CHAIN HOLDS NOTHING THE COMPANY'S RECORDS CANNOT ACCOUNT FOR**, as the
- * person's own wallet read it: every round it holds open is one the records
- * hold, and every entry its record of payments holds (each payment leaves two)
- * is one of a leaf or a person-month the records hold, unless the run was drawn
- * as a repeat confirming exactly those.
+ * The chain, as the person's own wallet read it, holds no open round or payment entry the company's records cannot
+ * account for, unless the run was drawn as a repeat confirming exactly those.
  */
 const unaccounted: RaiseCheck = {
   name: 'unaccounted',
@@ -414,10 +359,7 @@ const unaccounted: RaiseCheck = {
   }
 };
 
-/**
- * **THE ONE LIST.** Every raise and every approval of a payroll round runs all
- * of it, in this order. A check added here is run on both.
- */
+/** The one list: every raise and every approval of a payroll round runs all of it, in this order. */
 export const RAISE_CHECKS: readonly RaiseCheck[] = [
   legRaisedOnce,
   noOtherRoundOfTheLeg,
@@ -458,9 +400,8 @@ const policyOfTheRound = (
 };
 
 /**
- * What the checks read for `run`, each read on this device from the company's
- * records and the person's own wallet, judged at `now` by this device's clock,
- * with the spending policy of `round`'s vault when a round is named.
+ * What the checks read for `run`, each on this device from the company's records and the person's own wallet, judged at
+ * `now`, with the spending policy of `round`'s vault when a round is named.
  */
 export async function factsHere(
   records: CompanyRecordsHere,
@@ -478,7 +419,7 @@ export async function factsHere(
         'the current version'
     );
   }
-  const [people, directory, policy, proposals, runs, spendingPolicy] = await Promise.all([
+  const [people, directory, policy, proposals, runs, policyOfTheVault] = await Promise.all([
     payeesHere(records, listOfRun(run)),
     records.directory(),
     records.policy(),
@@ -504,15 +445,11 @@ export async function factsHere(
     rounds,
     standingOf: (id) => proposals.find((p) => p.id === id && p.accountId === accountId),
     nowInSeconds,
-    spendingPolicy
+    spendingPolicy: policyOfTheVault
   };
 }
 
-/**
- * **REFUSES A ROUND ANY CHECK ON THE LIST REFUSES**, with that check's own
- * words, on facts read here. The raising device runs it before anything is
- * written down; every approving device runs it before an approval is built.
- */
+/** Refuses a round any check on the list refuses, in that check's own words: before anything is written down, or approved. */
 export async function refuseWhatNoRoundMay(
   records: CompanyRecordsHere,
   accountId: string,
@@ -527,7 +464,7 @@ export async function refuseWhatNoRoundMay(
       c.check(round, facts);
     } catch (e) {
       /* Said once, by whoever refused the proposal, what was not done. */
-      const why = String((e as Error)?.message ?? e)
+      const why = messageOf(e)
         .replace(/\s*Nothing was built or sent\.\s*$/u, '')
         .replace(/\.?\s*$/u, '');
       throw new RoundRefusedHere(c.name, why, { cause: e });

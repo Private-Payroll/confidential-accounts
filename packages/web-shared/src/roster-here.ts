@@ -1,97 +1,51 @@
 /**
- * **THE COMPANY'S ROSTER, READ FROM THIS SEAT'S OWN DEVICE.**
- *
- * The roster says who holds a seat on the company, the keys their device made,
- * the leaf the chain holds for them and the vault keys they gave. It is one of
- * the company's own records: sealed here under the company's roster key, signed
- * by this seat, and filed only for a seat the company's directory believes. A
- * version this device reads is believed only as filed by a seat it believes,
- * and then each entry in it only on its own signer's witnesses
- * (`rosterEntryRefusal`): any seat that files the roster files it whole, so who
- * filed it says nothing about whose an entry is. An entry that fails is not
- * shown; a filing from here carries it on as it was filed, never changed,
- * unless it is refused for good (`carriedHere`). A version every device
- * refuses for who filed it, or for a signer it leaves out, is followed by the
- * next version filed from here (`rosterHere`), and so is a believed version that
- * still seats a signer whose removal is anchored and carried out on the chain
- * (`fileTheRosterFollowedHere`).
- *
- * Changing the roster (admitting a person who waits for a seat, a new signer's
- * offer of vault keys, and folding the open offers in) is the job of the file
- * that files it, which reads the roster through `rosterHere`.
+ * The company's roster (who holds a seat, their keys, leaf and vault keys) read and filed from this seat's own device.
+ * Any seat files the roster whole, so each entry is believed only on its own signer's witnesses, never on who filed it.
  */
 
-import type { KeysHeld } from '../../../src/core/company-key.js';
-import { keysByPurpose } from './keys-by-purpose.js';
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
-import { canonical, signingPublicKeyOf, type Hex } from '../../../src/core/crypto.js';
+
 import { openAccount } from '../../../src/core/account.js';
+import { answerOpenedWith } from '../../../src/core/answer-opened.js';
+import type { KeysHeld } from '../../../src/core/company-key.js';
+import { SERVED, servedOr, servedProposalsOf } from '../../../src/core/company-records-served.js';
+import { type Hex, signingPublicKeyOf } from '../../../src/core/crypto.js';
+import { FOUNDING_KEY_EPOCH, foundingStateRefusal, stateRecordId } from '../../../src/core/founding-state.js';
+import { invitationsByAddressIn, seatInvitationIn } from '../../../src/core/proposal-filing.js';
 import {
   believedSigners,
   foundingRosterRefusal,
   oneEntryPerSeat,
   openRoster,
-  ROSTER_ID,
-  rosterEntryRefusal,
-  seatsNotBelieved,
-  seatsStaying as stayingIn,
-  type DirectoryWitness,
   type RefusedEntry,
-  type RosterEntryRefusal,
-  type RosterWitnesses
+  ROSTER_ID,
+  type RosterWitnesses,
+  seatsNotBelieved,
+  seatsStaying as stayingIn
 } from '../../../src/core/roster-record.js';
-import { refuseASeatKeyNotFromTheInvitee, SeatKeyNotFromTheInvitee } from '../../../src/core/seat-invite-proof.js';
-import {
-  approvedInvitationRefusal,
-  proposalItsSaltMakes,
-  seatInvitationRefusal,
-  type ProposalIdentityOf,
-  type SignedSeatInvitation
-} from '../../../src/core/invitation.js';
-import { answerOpenedWith } from '../../../src/core/answer-opened.js';
-import {
-  addSignerByAddressIn,
-  invitationsByAddressIn,
-  proposalFilingRefusal,
-  seatInvitationIn,
-  type AddSignerByAddress
-} from '../../../src/core/proposal-filing.js';
-import { seatOpeningRefusal, walletKeyProvedBy } from '../../../src/core/seat-opening.js';
-import type {
-  Account,
-  PendingSigner,
-  PendingSignerPayload,
-  SealedAccount,
-  SealedProposal,
-  Signer
-} from '../../../src/core/types.js';
+import { refuseASeatKeyNotFromTheInvitee } from '../../../src/core/seat-invite-proof.js';
+import type { Account, PendingSignerPayload, SealedAccount, SealedProposal, Signer } from '../../../src/core/types.js';
+import { messageOf } from '../../../src/core/what-was-thrown.js';
+import { companyRecordEntry, type ManifestEntryBody } from '../../../src/midnight/record-manifest.js';
+import { heldStandingOf, type RecordsHeld } from '../../../src/midnight/records-held.js';
 import {
   fromCompanyWire,
-  verifiedCompanyFiler,
-  type SealedCompanyRecord
+  type SealedCompanyRecord,
+  verifiedCompanyFiler
 } from '../../../src/midnight/sealed-record-wire.js';
-import { heldStandingOf, type RecordsHeld } from '../../../src/midnight/records-held.js';
-import { companyRecordEntry, proposalEntry, type ManifestEntryBody } from '../../../src/midnight/record-manifest.js';
-import { FOUNDING_KEY_EPOCH, foundingStateRefusal, stateRecordId } from '../../../src/core/founding-state.js';
-import type { RecordsEntered } from './record-entered-here.js';
+import { companyRecordKey, type DirectorySeat, filingRefusalOf } from '../../../src/midnight/seat-directory.js';
 import { carriedEntriesEntered } from './carried-entries-entered.js';
-import { aReadNotMade, PROPOSALS_NOT_READ, SEAT_READ_STOP, seatsTakenAsked } from './seat-not-read-on-the-chain.js';
-import { inviterRefusalOf, signedByASeatHeld } from './invitation-signed-by-a-seat.js';
-import { seatingRefusedHolding } from './roster-seating-refused.js';
-import { companyRecordKey, filingRefusalOf, type DirectorySeat } from '../../../src/midnight/seat-directory.js';
-import { refuseASeatWhoseFingerprintIsNotTheJoiners } from './seat-request-fingerprint.js';
-import { rosterServiceOf, type RosterViewHeld } from './roster-through-the-view.js';
+import { signedByASeatHeld } from './invitation-signed-by-a-seat.js';
+import { keysByPurpose } from './keys-by-purpose.js';
 import { notePreparing } from './read-bound.js';
-import {
-  directoryHere,
-  filingRefusalCodeOf,
-  judgeIn,
-  listedHere,
-  passedOverSaid,
-  type DirectoryHere,
-  type DirectoryHereDeps
-} from './vault-page-doors.js';
+import type { RecordsEntered } from './record-entered-here.js';
+import { boundFrom, carriedOn } from './roster-entries-carried.js';
 import { provedSeatsOf, rosterFilerJudged } from './roster-filer-here.js';
+import { seatingRefusedHolding } from './roster-seating-refused.js';
+import { rosterServiceOf, type RosterViewHeld } from './roster-through-the-view.js';
+import { aReadNotMade, PROPOSALS_NOT_READ, SEAT_READ_STOP, seatsTakenAsked } from './seat-not-read-on-the-chain.js';
+import { invitationRefusalHere, type SeatingReads } from './seat-request-here.js';
+import { directoryHere, type DirectoryHereDeps, filingRefusalCodeOf, passedOverSaid } from './vault-page-doors.js';
 
 export { provedSeatsOf };
 
@@ -118,36 +72,29 @@ export interface RosterDoors {
 }
 
 /**
- * The company's directory filings, the chain as the person's own wallet reads
- * it, the company's records as the head on chain holds them, and the leaf this
- * device's vault worker makes of each entry's opening: what a roster is
- * believed against. Nothing a device believed before is kept or read: an
- * older version, or other bytes under a version, is refused by the anchor.
+ * What a roster is believed against: directory filings, the chain as the person's wallet reads it, the anchored records
+ * and the leaf this device makes of each opening. Nothing believed before is kept: the anchor refuses older bytes.
  */
 export type RosterReads = Pick<DirectoryHereDeps, 'filings' | 'holders' | 'anchored' | 'leaves'> &
   Partial<Pick<DirectoryHereDeps, 'invitedSeats' | 'proposalIdentity'>>;
 
-/**
- * The company as this device believes it, with every seat the chain holds that
- * no believed entry names (`notBelieved`): a committee, a reader list or a count
- * of approvers is built only when that is empty.
- */
+/** The company as this device believes it; no committee, reader list or approver count is built while `notBelieved` is not empty. */
 export type BelievedAccount = Account & {
   readonly notBelieved: readonly string[];
   readonly attesting?: readonly Signer[];
 };
+
+/** The fixed sentence for an account the service served that is not one: no signer is read from it. */
+export const ACCOUNT_NOT_READ =
+  "The service's answer for this company's account is not an account, so this device read none of its signers. " +
+  "Reload the page; if it happens again, the service is not serving the company's records.";
 
 /** The fixed sentence for a company that has never filed its signers as a roster record: its signers are not read. */
 export const NO_ROSTER_RECORD =
   "This company's signers have never been filed as a record a seat signed, so this device does " +
   'not read them. A signer of the company opens it on their own device to file them.';
 
-/**
- * One read of a roster version, with everything it was held to: the directory
- * and the company's records as this read believed them, the version opened,
- * what each entry was held to, and the seats waited for. What the next version
- * filed from here is built from, on this read alone.
- */
+/** One read of a roster version with everything it was held to: what the next version filed from here is built from. */
 export interface RosterReadHeld {
   readonly here: Awaited<ReturnType<typeof directoryHere>>;
   readonly roster: SealedCompanyRecord;
@@ -177,11 +124,8 @@ type RosterCheck = (typeof ROSTER_CHECK)[keyof typeof ROSTER_CHECK];
 /** Why the company's roster was not read on this device. Nothing was shown from it. */
 export class RosterNotBelieved extends Error {
   /**
-   * Set only where the version is refused for who filed it, or for a seat the
-   * chain holds that it leaves out and nobody invited to it waits for: the
-   * refusals a version filed from here follows (`rosterHere`). Null for every
-   * other refusal: one the company's records show withheld or changed, one a
-   * read could not make, or a first version.
+   * The read a version filed from here follows: set only where the version is refused for who filed it, or for a seat the
+   * chain holds that it leaves out and nobody invited waits for; null for every other refusal.
    */
   readonly followable: RosterReadHeld | null;
   /**
@@ -231,21 +175,26 @@ export class RosterNotBelieved extends Error {
 /** The class of a thing thrown, for a log: its name, never its message. */
 const classOf = (e: unknown): string => (e instanceof Error ? e.name : typeof e);
 
+/** The service served something for the company's account that is not one: no signer is read, and the step stops. */
+export class AccountNotServed extends Error {
+  constructor(options: { cause: unknown }) {
+    super(ACCOUNT_NOT_READ, options);
+    this.name = 'AccountNotServed';
+  }
+}
+
 /** The companies this page has already said have no account on the network yet, so each is said once. */
 const saidNoAccount = new Set<string>();
 
 /**
- * The read of a company's signers, with a refusal written to the console report before it is thrown on: the check that
- * refused, the error's class, the class of each thing that stopped it, and for a roster refused for its filer the code of
- * the reason. Never the message, which can carry what the service served. A refusal is told by its name, so one made by
- * another copy of this module is still told. A company with no account on the network yet has no signers to check, which
- * is no refusal of a roster: that is said once for each company `about` names, and the read still refuses as before.
+ * Reads a company's signers, writing a refusal's check, class, stop classes and reason code to the console report first.
+ * Never the message, which can carry what the service served; a company with no account yet is said once per `about`.
  */
 export const signersCheckNoted = async <T>(read: () => Promise<T>, about?: string): Promise<T> => {
   try {
     return await read();
   } catch (e) {
-    const said = e instanceof Error && e.name === 'RosterNotBelieved' ? (e as RosterNotBelieved) : null;
+    const said = e instanceof RosterNotBelieved ? e : null;
     if (said?.check === ROSTER_CHECK.noAccount) {
       if (about === undefined || !saidNoAccount.has(about)) {
         if (about !== undefined) saidNoAccount.add(about);
@@ -304,26 +253,8 @@ interface RosterRead {
 }
 
 /**
- * **THE SEATS THE CHAIN HOLDS THAT SOMEONE INVITED TO THE COMPANY IS WAITING FOR**: a seat the chain holds
- * before the roster names its signer, between the seat being carried out and
- * its signer being admitted. Each request is read from the company's inbox and
- * held to what every approving device holds it to before it approves the leaf
- * (`invitationRefusalHere`): the invitation of a seat this device believes and
- * has not seen retired, for the person and sign-in it names, and an opening
- * that makes this leaf. A proof the viewing key alone makes is not enough: any
- * holder of that key makes one. A request sealed to an inbox from before the
- * company's key changed counts only when that change named it
- * (`answerOpenedWith`). A seat the chain holds is also waited for when the
- * proposal that seated it carries the invitation a seat that may invite signed
- * for that leaf: the chain seated it on the company's approvals, so an answer
- * the service withheld or a change of key left out delays only that person's
- * admission and never refuses the roster. A seat whose own entry the directory
- * already holds was admitted, so nobody waits for it, whatever the inbox holds.
- * A request taken by address is waited for only when the chain shows its
- * invitation's proposal took the seat it names (`seatsTakenAsked`). What kept
- * each request from being waited for is added to `stopped`, by class only, and
- * so is what stopped a read of the company's proposals or of the chain: a read
- * not made (`aReadNotMade`), or a seating refused for good. A read that failed adds a stop word and no seat.
+ * The seats the chain holds that someone invited is waiting for, each held to what an approving device holds it to.
+ * Warning: a read that failed adds a stop word to `stopped` and no seat; a read not made is never nobody waiting.
  */
 const seatsWaitedFor = async (
   sealed: SealedAccount,
@@ -344,7 +275,7 @@ const seatsWaitedFor = async (
       if ((await invitationRefusalHere(sealed, box, payload, seating)) === null) seats.add(leaf);
       else stopped.push(INVITATION_REFUSED);
     } catch (e) {
-      /* A request that does not open, is not believed, whose keys are not the invitee's, or whose seat the chain could not be read for, waits for no seat on this read. */
+      /* Such a request waits for no seat on this read. */
       stopped.push(classOf(e));
     }
   }
@@ -391,14 +322,8 @@ const seatsWaitedFor = async (
 };
 
 /**
- * **THE SEATS THE COMPANY'S ROSTER ADMITTED, FOR A CHANGE OF THE COMPANY'S KEY.**
- * Every seat an active entry of the roster names, read from the version this
- * device believes was filed by a seat that may file it and is the newest the
- * anchor names (`rosterBelievedHere`), whether or not the seat has filed its
- * own directory entry yet: a seat admitted holds the company's key, so a change
- * of the key waits until it can be given a copy. Throws whenever that read is
- * refused or fails, and the change of the key then waits. Read for a change of
- * the key only: every other reader takes the entries `believedSigners` believes.
+ * Every seat an active entry of the believed roster names, whether or not it has filed its own directory entry: a change
+ * of the company's key waits until each can be given a copy. For a change of the key only.
  */
 const seatsAdmittedIn = (read: Pick<RosterRead, 'opened'>): ReadonlySet<string> =>
   new Set(
@@ -416,32 +341,126 @@ export async function seatsAdmittedHere(
   return seatsAdmittedIn(await rosterBelievedHere(sealed, viewingKey, d));
 }
 
+/** The seats the chain holds that no seated entry of `signers` names and nobody invited to them waits for. */
+const unnamedIn = (
+  signers: readonly Signer[],
+  seatsOnTheChain: readonly string[],
+  waited: ReadonlySet<string>
+): string[] =>
+  [...new Set(seatsOnTheChain.map((x) => x.toLowerCase()))].filter(
+    (seat) =>
+      !waited.has(seat) &&
+      !signers.some((x) => x.status === 'active' && (x.leafCommitment ?? '').toLowerCase() === seat)
+  );
+
+/** Refuses a roster that leaves out a seat the chain holds that nobody invited waits for, or whose waiting was not read. */
+const refuseASeatLeftOut = (
+  opened: Account,
+  witnesses: RosterWitnesses,
+  waited: ReadonlySet<string>,
+  stopped: readonly string[],
+  held: RosterReadHeld,
+  read: Awaited<ReturnType<typeof directoryHere>>
+): void => {
+  const missing = unnamedIn(opened.signers, stayingIn(witnesses), waited);
+  if (missing.length > 0 && stopped.includes(SEAT_READ_STOP.refused))
+    throw seatingRefusedHolding(
+      new RosterNotBelieved(SEATING_REFUSED, null, null, { check: ROSTER_CHECK.seatingRefused, stoppedBy: stopped }),
+      held,
+      missing
+    );
+  if (missing.length > 0 && aReadNotMade(stopped)) {
+    throw new RosterNotBelieved(
+      stopped.includes(SEAT_READ_STOP.noIndexer) ? NO_INDEXER_TO_READ : CHAIN_UNREAD,
+      null,
+      null,
+      { check: ROSTER_CHECK.chainUnread, stoppedBy: stopped }
+    );
+  }
+  if (missing.length > 0) {
+    const over = passedOverSaid(read);
+    throw new RosterNotBelieved(
+      `This device does not believe the company's roster it was given (it has no entry for ` +
+        `${missing.length} seat(s) the company's account holds on the chain, so it leaves a signer out). Nothing is ` +
+        `built from it. ${over === null ? 'Ask a signer of the company to open it on their own device.' : `The way past it: ${over}.`}`,
+      held,
+      null,
+      { check: ROSTER_CHECK.seatUnnamed, stoppedBy: stopped }
+    );
+  }
+};
+
 /**
- * **THE COMPANY'S ROSTER AS THIS DEVICE BELIEVES IT, FROM ITS FILED RECORD
- * ONLY.** Refused, with `NO_ROSTER_RECORD`, for a company whose signers were
- * never filed as a roster record: the unsigned list on its account record is
- * never read. Refused when the version is not filed by a seat this device
- * believes, whose role may file it (`filingRefusalOf`), or, for the first version, as the company was founded
- * with it (`firstRosterRefusal`). Then each entry is held to its own signer's witnesses
- * (`believedSigners`): the directory this device believes, read afresh with
- * the chain as the person's own wallet reads it, and this device's own key.
- * The records-key statements the directory is read with are taken only from
- * the entries believed.
- *
- * Refused whole, so nothing is built from it, when it has no entry for a seat
- * the chain holds that nobody invited to it is waiting for (`seatsWaitedFor`:
- * a request this device believes, the invitation the proposal that seated it
- * carries, or an invitation by address whose proposal the chain's history
- * shows took it). An older version, or another record under a version, is
- * refused by the anchor on chain like any record read as the newest; nothing
- * a device believed before is kept. A seat the chain holds that no believed
- * entry names is returned in `notBelieved`, and no committee is built while
- * there is one. Where a seat is left out and the chain or the company's
- * proposals could not be read for who waits for it, the read stops and is
- * made again (`chain-unread`): a read not made is never taken as nobody
- * waiting. Where the chain shows a seating this device must not tell as any
- * seat, it stops with words that reading again will not change it
- * (`seating-refused`), keeping the signers it believed for the removal that clears it.
+ * Whether the seat whose filing key is `filer` may not file version `version` of the roster, as this read believes the
+ * directory; the one rule a roster's filer is judged by here.
+ */
+export const filerRefusedHere = (
+  here: Awaited<ReturnType<typeof directoryHere>>,
+  filer: string,
+  version: number
+): boolean => {
+  const key = filer.toLowerCase() as Hex;
+  const seat = here.dir.seats.find((x) => x.signingKey.toLowerCase() === key);
+  return (
+    (seat !== undefined && here.another.has(seat.seat)) ||
+    filingRefusalOf(here.dir, here.holders, key, 'roster', companyRecordKey('roster', ROSTER_ID), version) !== null
+  );
+};
+
+/**
+ * Whether a version is refused only for who filed it, read from the records and the directory, never a refusal's words.
+ * A version they show withheld, changed or passed over is the service's doing, and is never followed.
+ */
+const refusedForItsFilerOnly = (
+  here: Awaited<ReturnType<typeof directoryHere>>,
+  roster: SealedCompanyRecord
+): boolean => {
+  const filer = verifiedCompanyFiler(roster);
+  if (filer === null || !filerRefusedHere(here, filer, roster.version)) return false;
+  const s = heldStandingOf(here.records, companyRecordEntry(roster), filer);
+  return (
+    ((s.standing === 'not-yet-anchored' && s.version === roster.version) || s.standing === 'not-entered') &&
+    s.newest <= roster.version
+  );
+};
+
+/**
+ * This seat's own roster filing the company's records never named (its entry lost on the way), or null; every device
+ * refuses it and none can follow an older one, so this seat enters it again. Read from the records, never a refusal.
+ */
+const ownFilingNeverEntered = (
+  here: Awaited<ReturnType<typeof directoryHere>>,
+  roster: SealedCompanyRecord,
+  own: { readonly signingPublicKey: string } | null
+): OwnUnentered | null => {
+  const filer = verifiedCompanyFiler(roster);
+  if (
+    roster.version === 1 ||
+    own === null ||
+    filer === null ||
+    filer.toLowerCase() !== own.signingPublicKey.toLowerCase()
+  )
+    return null;
+  const s = heldStandingOf(here.records, companyRecordEntry(roster), filer);
+  if (s.standing !== 'not-entered' || s.newest >= roster.version) return null;
+  return { roster, nothingAnchored: here.records.reached.seq < 0 && here.records.stopped === null };
+};
+
+/** Whether the company's records hold `rec` as that version, entered under the key that signed it: anchored or not yet. */
+const heldAsFiled = (here: Awaited<ReturnType<typeof directoryHere>>, rec: SealedCompanyRecord): boolean => {
+  const filer = verifiedCompanyFiler(rec);
+  if (filer === null) return false;
+  const s = heldStandingOf(here.records, companyRecordEntry(rec), filer);
+  return (
+    (s.standing === 'anchored' || s.standing === 'older-than-anchored' || s.standing === 'not-yet-anchored') &&
+    s.version === rec.version
+  );
+};
+
+/**
+ * The company's roster as this device believes it, from its filed record only; refused whole, so nothing is built from it,
+ * when it leaves out a seat the chain holds that nobody invited waits for.
+ * @throws {RosterNotBelieved} with `NO_ROSTER_RECORD` for a company never filed as a roster, or the check that refused.
  */
 export async function rosterBelievedHere(
   sealed: SealedAccount & { readonly roster?: SealedCompanyRecord | null },
@@ -485,7 +504,7 @@ export async function rosterBelievedHere(
     );
   } catch (e) {
     throw new RosterNotBelieved(
-      `This device could not check who filed the company's roster (${(e as Error)?.message ?? String(e)}). Reload the page and try again.`,
+      `This device could not check who filed the company's roster (${messageOf(e)}). Reload the page and try again.`,
       null,
       null,
       { check: ROSTER_CHECK.filerNotChecked, stoppedBy: [classOf(e)] }
@@ -516,32 +535,7 @@ export async function rosterBelievedHere(
       { check: ROSTER_CHECK.filerNotBelieved, because: filingRefusalCodeOf(why), records: here.records }
     );
   }
-  const missing = unnamedIn(opened.signers, stayingIn(witnesses), waited);
-  if (missing.length > 0 && stopped.includes(SEAT_READ_STOP.refused))
-    throw seatingRefusedHolding(
-      new RosterNotBelieved(SEATING_REFUSED, null, null, { check: ROSTER_CHECK.seatingRefused, stoppedBy: stopped }),
-      held,
-      missing
-    );
-  if (missing.length > 0 && aReadNotMade(stopped)) {
-    throw new RosterNotBelieved(
-      stopped.includes(SEAT_READ_STOP.noIndexer) ? NO_INDEXER_TO_READ : CHAIN_UNREAD,
-      null,
-      null,
-      { check: ROSTER_CHECK.chainUnread, stoppedBy: stopped }
-    );
-  }
-  if (missing.length > 0) {
-    const over = passedOverSaid(read);
-    throw new RosterNotBelieved(
-      `This device does not believe the company's roster it was given (it has no entry for ` +
-        `${missing.length} seat(s) the company's account holds on the chain, so it leaves a signer out). Nothing is ` +
-        `built from it. ${over === null ? 'Ask a signer of the company to open it on their own device.' : `The way past it: ${over}.`}`,
-      held,
-      null,
-      { check: ROSTER_CHECK.seatUnnamed, stoppedBy: stopped }
-    );
-  }
+  refuseASeatLeftOut(opened, witnesses, waited, stopped, held, read);
   return {
     account: { ...opened, signers: believed, attesting, notBelieved: seatsNotBelieved(believed, stayingIn(witnesses)) },
     opened,
@@ -551,95 +545,6 @@ export async function rosterBelievedHere(
     held
   };
 }
-
-/** The seats the chain holds that no seated entry of `signers` names and nobody invited to them waits for. */
-const unnamedIn = (
-  signers: readonly Signer[],
-  seatsOnTheChain: readonly string[],
-  waited: ReadonlySet<string>
-): string[] =>
-  [...new Set(seatsOnTheChain.map((x) => x.toLowerCase()))].filter(
-    (seat) =>
-      !waited.has(seat) &&
-      !signers.some((x) => x.status === 'active' && (x.leafCommitment ?? '').toLowerCase() === seat)
-  );
-
-/**
- * Whether the seat whose filing key is `filer` may not file version `version`
- * of the roster, as this read believes the directory: no entry, a role that
- * files no roster, past its boundary, off the chain, or its own wallet has not
- * attested its records key. The one rule a roster's filer is judged by here.
- */
-export const filerRefusedHere = (
-  here: Awaited<ReturnType<typeof directoryHere>>,
-  filer: string,
-  version: number
-): boolean => {
-  const key = filer.toLowerCase() as Hex;
-  const seat = here.dir.seats.find((x) => x.signingKey.toLowerCase() === key);
-  return (
-    (seat !== undefined && here.another.has(seat.seat)) ||
-    filingRefusalOf(here.dir, here.holders, key, 'roster', companyRecordKey('roster', ROSTER_ID), version) !== null
-  );
-};
-
-/**
- * Whether a version is refused only for who filed it: signed by a seat that may
- * not file it (`filerRefusedHere`), and the company's records either hold it as
- * filed and not yet anchored, or hold no entry for it, which they keep for no
- * seat that may not file one, and name no newer version. Read from the records
- * and the directory, never from a refusal's words: a version they show
- * withheld, changed, passed over or past a header this device cannot check is
- * the service's doing, and is never followed.
- */
-const refusedForItsFilerOnly = (
-  here: Awaited<ReturnType<typeof directoryHere>>,
-  roster: SealedCompanyRecord
-): boolean => {
-  const filer = verifiedCompanyFiler(roster);
-  if (filer === null || !filerRefusedHere(here, filer, roster.version)) return false;
-  const s = heldStandingOf(here.records, companyRecordEntry(roster), filer);
-  return (
-    ((s.standing === 'not-yet-anchored' && s.version === roster.version) || s.standing === 'not-entered') &&
-    s.newest <= roster.version
-  );
-};
-
-/**
- * **THIS SEAT'S OWN ROSTER FILING THAT THE COMPANY'S RECORDS NEVER NAMED**, or null: a version after the first, signed
- * by this device's own seat, with no entry in the records and newer than every version they name. The service took it
- * and its entry was lost on the way, so every device refuses it and none can follow an older one. This seat enters it
- * with its own key, its founding records first while nothing is anchored; another seat's device can enter it only with
- * the entry the version carries, once something is anchored. Read from the records, never from a refusal's words.
- */
-const ownFilingNeverEntered = (
-  here: Awaited<ReturnType<typeof directoryHere>>,
-  roster: SealedCompanyRecord,
-  own: { readonly signingPublicKey: string } | null
-): OwnUnentered | null => {
-  const filer = verifiedCompanyFiler(roster);
-  if (
-    roster.version === 1 ||
-    own === null ||
-    filer === null ||
-    filer.toLowerCase() !== own.signingPublicKey.toLowerCase()
-  )
-    return null;
-  const s = heldStandingOf(here.records, companyRecordEntry(roster), filer);
-  if (s.standing !== 'not-entered' || s.newest >= roster.version) return null;
-  return { roster, nothingAnchored: here.records.reached.seq < 0 && here.records.stopped === null };
-};
-
-/** Whether the company's records hold `rec` as that version, entered under the key that signed it: anchored or not yet. */
-const heldAsFiled = (here: Awaited<ReturnType<typeof directoryHere>>, rec: SealedCompanyRecord): boolean => {
-  const filer = verifiedCompanyFiler(rec);
-  if (filer === null) return false;
-  const s = heldStandingOf(here.records, companyRecordEntry(rec), filer);
-  return (
-    (s.standing === 'anchored' || s.standing === 'older-than-anchored' || s.standing === 'not-yet-anchored') &&
-    s.version === rec.version
-  );
-};
 
 /** Why the roster was not read or not filed from this device. Nothing was filed. */
 export class RosterNotFiled extends Error {
@@ -659,34 +564,112 @@ interface RosterHere extends RosterRead {
 }
 
 /**
- * **THE COMPANY AND ITS SIGNERS AS THIS DEVICE BELIEVES THEM NOW, TO CHANGE
- * FROM HERE** (`rosterBelievedHere`), with the company's record as served, and
- * the entries the next version filed from here carries (`carriedHere`).
- *
- * A newest version every device refuses for who filed it, or for a seat the
- * chain holds that it leaves out, is followed: the company is then as this
- * device believes the version filed next would make it, and `followed` says
- * which version and why. A newest version this seat filed itself whose
- * entry in the company's records was lost (`ownFilingNeverEntered`) is
- * entered again from here, once, and the roster read again. A newest version
- * another seat filed whose entry was lost is entered from here with the entry
- * its filer signed and the version carries (`carriedEntriesEntered`), once, and
- * the roster read again. Nothing is kept from an earlier read. Any other
- * refusal is thrown, and nothing is filed.
+ * The seated entries the next version filed from here carries, and the version it goes above: every entry read but one
+ * refused for good, so every device carries the same ones. A version refused for its filer binds only via `boundFrom`.
  */
-export async function rosterHere(d: RosterDoors): Promise<RosterHere> {
-  return rosterReadHere(d, true);
-}
+const carriedHere = async (
+  d: RosterDoors,
+  held: RosterReadHeld,
+  followed: boolean
+): Promise<{ readonly signers: Signer[]; readonly above: number }> => {
+  const seated = held.opened.signers.filter((s) => s.status === 'active');
+  let signers = seated.filter((s) => carriedOn(s, held.witnesses));
+  let unnamed = unnamedIn(signers, stayingIn(held.witnesses), held.waited);
+  let above = held.roster.version;
+  const activeIn = (rec: SealedCompanyRecord) =>
+    openRoster(rec, keysByPurpose(d.viewingKey).at(rec.keyEpoch)).signers.filter(
+      (s) => s.status === 'active' && carriedOn(s, held.witnesses)
+    );
+  if (followed || unnamed.length > 0) {
+    const answer = await rosterServiceOf(d).rosterVersions();
+    const versions: unknown =
+      typeof answer === 'object' && answer !== null && 'versions' in answer ? answer.versions : null;
+    if (!Array.isArray(versions)) throw new RosterNotFiled("The company's earlier rosters could not be read.");
+    const served = versions.map(
+      (m) => fromCompanyWire(m, { company: d.accountId, kind: 'roster', id: ROSTER_ID }).sealed
+    );
+    above = Math.max(above, ...served.map((r) => r.version));
+    const older = served
+      .filter(
+        (r) =>
+          r.version < held.roster.version &&
+          heldAsFiled(held.here, r) &&
+          (!held.refusedForItsFiler || !filerRefusedHere(held.here, verifiedCompanyFiler(r)!, r.version))
+      )
+      .sort((a, b) => b.version - a.version);
+    if (held.refusedForItsFiler) {
+      const base = older[0];
+      if (base === undefined) {
+        throw new RosterNotFiled(
+          "No version of the company's roster filed by a seat that may file one can be read, so the version " +
+            'every device refuses is not followed from here.'
+        );
+      }
+      signers = activeIn(base).map((b) => boundFrom(b, seated, held.witnesses));
+      unnamed = unnamedIn(signers, stayingIn(held.witnesses), held.waited);
+    }
+    for (const rec of older) {
+      if (unnamed.length === 0) break;
+      const theirs = activeIn(rec);
+      for (const seat of unnamed) {
+        const found = theirs.find((s) => (s.leafCommitment ?? '').toLowerCase() === seat);
+        if (found !== undefined) signers.push(found);
+      }
+      unnamed = unnamedIn(signers, stayingIn(held.witnesses), held.waited);
+    }
+  }
+  for (const seat of unnamed) {
+    const own = seated.find((s) => (s.leafCommitment ?? '').toLowerCase() === seat);
+    if (own !== undefined) signers.push(own);
+  }
+  unnamed = unnamedIn(signers, stayingIn(held.witnesses), held.waited);
+  if (unnamed.length > 0) {
+    throw new RosterNotFiled(
+      `No version of the company's roster this device can read names an entry for ${unnamed.length} ` +
+        "seat(s) the company's account holds on the chain, so a version filed from here would leave a signer out."
+    );
+  }
+  return { signers: oneEntryPerSeat(signers, held.witnesses), above };
+};
 
+/**
+ * The entries a roster filed from here goes in with: while nothing is anchored, the founding state and roster first, as
+ * the first anchor must hold them. Read before the roster is filed, so a version filed is always entered.
+ */
+export const withTheFoundingFirst = async (
+  d: Pick<RosterDoors, 'accountId' | 'signingSecret' | 'view'>,
+  nothingAnchored: boolean,
+  entry: ManifestEntryBody
+): Promise<ManifestEntryBody[]> => {
+  if (!nothingAnchored) return [entry];
+  const mine = signingPublicKeyOf(d.signingSecret);
+  const service = rosterServiceOf(d);
+  const first = (kind: 'state' | 'roster', id: string): Promise<SealedCompanyRecord | null> => service.first(kind, id);
+  let state: SealedCompanyRecord | null;
+  let roster: SealedCompanyRecord | null;
+  try {
+    [state, roster] = await Promise.all([
+      first('state', stateRecordId(FOUNDING_KEY_EPOCH)),
+      first('roster', ROSTER_ID)
+    ]);
+  } catch {
+    return [entry];
+  }
+  const founding = [
+    state !== null && foundingStateRefusal(state, d.accountId, mine) === null ? state : null,
+    roster !== null && foundingRosterRefusal(roster, d.accountId, mine) === null ? roster : null
+  ].filter((r): r is SealedCompanyRecord => r !== null);
+  return [...founding.map(companyRecordEntry), entry];
+};
 const rosterReadHere = async (d: RosterDoors, mayEnter: boolean): Promise<RosterHere> => {
   const service = rosterServiceOf(d);
-  const sealed = (await service.account()) as SealedAccount & { roster?: SealedCompanyRecord | null };
+  const sealed = servedOr(SERVED.account, await service.account(), (cause) => new AccountNotServed({ cause }));
   let read: RosterRead;
   try {
     read = await rosterBelievedHere(sealed, d.viewingKey, {
       ...d,
       own: { signingPublicKey: signingPublicKeyOf(d.signingSecret) },
-      proposals: async () => service.proposals() as Promise<readonly ProposalOpened[]>
+      proposals: async () => servedProposalsOf(await service.proposals())
     });
   } catch (e) {
     if (!(e instanceof RosterNotBelieved)) throw e;
@@ -741,453 +724,11 @@ const rosterReadHere = async (d: RosterDoors, mayEnter: boolean): Promise<Roster
   };
 };
 
-/** The refusals no later read can lift: an entry refused for one of them is dropped from every version filed from here. */
-const REFUSED_FOR_GOOD: ReadonlySet<RosterEntryRefusal> = new Set<RosterEntryRefusal>([
-  'not-their-signing-key',
-  'not-their-person',
-  'vault-keys-not-theirs',
-  'seat-retired'
-]);
-
-/** Whether a version filed from here carries `s`: believed here, or refused only for what a later read can lift. */
-const carriedOn = (s: Signer, w: RosterWitnesses): boolean => {
-  const why = rosterEntryRefusal(s, w);
-  return why === null || !REFUSED_FOR_GOOD.has(why);
-};
-
 /**
- * **THE SEATED ENTRIES THE NEXT VERSION FILED FROM HERE CARRIES, AND THE
- * VERSION IT IS FILED ABOVE.** Every entry of the version read, except one
- * refused for good: an entry that waits for its signer's own directory entry,
- * or for a seat the chain does not show yet, is carried as filed, since
- * another device may believe it, or will. Belief in an entry reads only the
- * chain and the directory, so every device carries the same entries.
- *
- * A seat the chain holds that those entries leave out, and nobody invited to it
- * waits for, takes the newest entry an older version names for it that this
- * device carries on its own, where the company's records hold that version as
- * it was filed; where none does, the version read's own entry for it, refused
- * or not, since a version leaving a seat out is refused by every device.
- * Following a version every device refuses (`followed`), the versions are read
- * whatever is left out, and the version filed is above every version served;
- * a seat no version names stops the filing.
- *
- * A version refused for who filed it is held to nothing its entries do not
- * bind: each signer is taken from the newest older version filed by a seat
- * that may file it, as the records hold it, with only what the refused
- * version's own entry for that signer binds (`boundFrom`); the older versions
- * it fills a seat from are those too. A seat no such version names takes the
- * refused version's entry, which this device believes on its own.
- *
- * At most one entry stands for a seat (`oneEntryPerSeat`).
+ * The company and its signers as this device believes them now, to change from here, following a newest version every
+ * device refuses and entering again, once, a filing whose entry was lost; nothing is kept from an earlier read.
+ * @throws {RosterNotBelieved} for any other refusal; nothing is filed.
  */
-const carriedHere = async (
-  d: RosterDoors,
-  held: RosterReadHeld,
-  followed: boolean
-): Promise<{ readonly signers: Signer[]; readonly above: number }> => {
-  const seated = held.opened.signers.filter((s) => s.status === 'active');
-  let signers = seated.filter((s) => carriedOn(s, held.witnesses));
-  let unnamed = unnamedIn(signers, stayingIn(held.witnesses), held.waited);
-  let above = held.roster.version;
-  const activeIn = (rec: SealedCompanyRecord) =>
-    openRoster(rec, keysByPurpose(d.viewingKey).at(rec.keyEpoch)).signers.filter(
-      (s) => s.status === 'active' && carriedOn(s, held.witnesses)
-    );
-  if (followed || unnamed.length > 0) {
-    const answer = (await rosterServiceOf(d).rosterVersions()) as { versions?: unknown } | null;
-    if (!Array.isArray(answer?.versions)) throw new RosterNotFiled("The company's earlier rosters could not be read.");
-    const served = (answer!.versions as unknown[]).map(
-      (m) => fromCompanyWire(m, { company: d.accountId, kind: 'roster', id: ROSTER_ID }).sealed
-    );
-    above = Math.max(above, ...served.map((r) => r.version));
-    const older = served
-      .filter(
-        (r) =>
-          r.version < held.roster.version &&
-          heldAsFiled(held.here, r) &&
-          (!held.refusedForItsFiler || !filerRefusedHere(held.here, verifiedCompanyFiler(r)!, r.version))
-      )
-      .sort((a, b) => b.version - a.version);
-    if (held.refusedForItsFiler) {
-      const base = older[0];
-      if (base === undefined) {
-        throw new RosterNotFiled(
-          "No version of the company's roster filed by a seat that may file one can be read, so the version " +
-            'every device refuses is not followed from here.'
-        );
-      }
-      signers = activeIn(base).map((b) => boundFrom(b, seated, held.witnesses));
-      unnamed = unnamedIn(signers, stayingIn(held.witnesses), held.waited);
-    }
-    for (const rec of older) {
-      if (unnamed.length === 0) break;
-      const theirs = activeIn(rec);
-      for (const seat of unnamed) {
-        const found = theirs.find((s) => (s.leafCommitment ?? '').toLowerCase() === seat);
-        if (found !== undefined) signers.push(found);
-      }
-      unnamed = unnamedIn(signers, stayingIn(held.witnesses), held.waited);
-    }
-  }
-  for (const seat of unnamed) {
-    const own = seated.find((s) => (s.leafCommitment ?? '').toLowerCase() === seat);
-    if (own !== undefined) signers.push(own);
-  }
-  unnamed = unnamedIn(signers, stayingIn(held.witnesses), held.waited);
-  if (unnamed.length > 0) {
-    throw new RosterNotFiled(
-      `No version of the company's roster this device can read names an entry for ${unnamed.length} ` +
-        "seat(s) the company's account holds on the chain, so a version filed from here would leave a signer out."
-    );
-  }
-  return { signers: oneEntryPerSeat(signers, held.witnesses), above };
-};
-
-/**
- * `b`, an entry of a version filed by a seat that may file one, with what a
- * refused version's entry for the same signer, seat and filing key binds -
- * their vault keys and the entry their wallet signed - where that entry is one
- * this device believes. Its name, sign-in and wrapping key are `b`'s.
- */
-const boundFrom = (b: Signer, refused: readonly Signer[], w: RosterWitnesses): Signer => {
-  const r = refused.find(
-    (x) =>
-      x.id === b.id &&
-      (x.leafCommitment ?? '').toLowerCase() === (b.leafCommitment ?? '').toLowerCase() &&
-      x.signingPublicKey.toLowerCase() === b.signingPublicKey.toLowerCase()
-  );
-  if (r === undefined || rosterEntryRefusal(r, w) !== null) return b;
-  const bound: Signer = {
-    ...b,
-    vaultKeys: r.vaultKeys ?? b.vaultKeys,
-    directoryEntry: r.directoryEntry ?? b.directoryEntry
-  };
-  return rosterEntryRefusal(bound, w) === null ? bound : b;
-};
-
-/**
- * **THE ENTRIES A ROSTER FILED FROM HERE GOES IN WITH.** While nothing of the
- * company is anchored, the company's first state and first roster go in first,
- * when this seat's own signature covers them as the founding seat's: the first
- * anchor must hold them, and a later roster entered alone would leave them below
- * it. One entered already is answered as entered. Read from the service, and
- * kept only as this seat signed them; when they cannot be read, the roster
- * goes in alone, and the founding seat's device enters them at its first anchor.
- * Read before the roster is filed, so a version filed is always entered.
- */
-export const withTheFoundingFirst = async (
-  d: Pick<RosterDoors, 'accountId' | 'signingSecret' | 'view'>,
-  nothingAnchored: boolean,
-  entry: ManifestEntryBody
-): Promise<ManifestEntryBody[]> => {
-  if (!nothingAnchored) return [entry];
-  const mine = signingPublicKeyOf(d.signingSecret);
-  const service = rosterServiceOf(d);
-  const first = (kind: 'state' | 'roster', id: string): Promise<SealedCompanyRecord | null> => service.first(kind, id);
-  let state: SealedCompanyRecord | null;
-  let roster: SealedCompanyRecord | null;
-  try {
-    [state, roster] = await Promise.all([
-      first('state', stateRecordId(FOUNDING_KEY_EPOCH)),
-      first('roster', ROSTER_ID)
-    ]);
-  } catch {
-    return [entry];
-  }
-  const founding = [
-    state !== null && foundingStateRefusal(state, d.accountId, mine) === null ? state : null,
-    roster !== null && foundingRosterRefusal(roster, d.accountId, mine) === null ? roster : null
-  ].filter((r): r is SealedCompanyRecord => r !== null);
-  return [...founding.map(companyRecordEntry), entry];
-};
-
-/** What an approving device reads to hold a seat request to the invitation behind it. */
-export interface SeatingReads {
-  /** The seats this device's own read of the company's directory believes (`provedSeatsOf`). */
-  readonly seats: readonly DirectoryWitness[];
-  /** Every seat the company's account holds now, as the person's own wallet read it for the same read. */
-  readonly onTheChain: readonly string[];
-  /** The leaf each opening makes, worked out in this device's vault worker. Never the service's word. */
-  readonly leaves: RosterReads['leaves'];
-  /** The seat each invitation by address took, from the account's own history (`seatsInvitedIn`). Absent, it is a read not made (`seatsTakenAsked`). */
-  readonly invitedSeats?: RosterReads['invitedSeats'];
+export async function rosterHere(d: RosterDoors): Promise<RosterHere> {
+  return rosterReadHere(d, true);
 }
-
-/** Whether an invitation was made by address: it names the proposal raised for the address, and no leaf. */
-export const madeByAddress = (invited: SignedSeatInvitation | undefined): boolean =>
-  invited !== undefined &&
-  invited.terms.leaf === undefined &&
-  invited.terms.invite !== undefined &&
-  invited.terms.proposal !== undefined;
-
-/** Whether `leaf` is one of the seats the company's account holds now, as this device's own wallet read it. */
-const onTheChain = (leaf: string, reads: Pick<SeatingReads, 'onTheChain'>): boolean =>
-  reads.onTheChain.some((x) => x.toLowerCase() === leaf.toLowerCase());
-
-/** Thrown with the sentence an approving device shows; nothing was raised, approved, carried out or filed. */
-export const notTheInvited = (why: string): SeatKeyNotFromTheInvitee =>
-  new SeatKeyNotFromTheInvitee(
-    `${why} Nothing was sent. Do not give this person access: ask a seated signer to invite them again.`
-  );
-
-/**
- * Thrown when the id the service gave a person waiting for a seat is also carried by another entry of the roster: a
- * seated signer's, or a second request's. Filing under that id would put the other signer's keys at the joiner's seat,
- * an entry every device refuses for good, so nothing is signed or filed.
- */
-export class WaitingIdTaken extends Error {
-  constructor() {
-    super(
-      'The service named the person waiting with the id of another signer on this company, so nobody was admitted. Nothing ' +
-        "was signed or sent. Do not give this person access: tell the company's other signers."
-    );
-    this.name = 'WaitingIdTaken';
-  }
-}
-
-/** Whether an entry of `signers` other than the request waiting for `leaf` carries `signerId`. The service chooses the id, so it is never trusted to be free. */
-export const waitingIdTakenIn = (
-  signers: readonly Pick<Signer, 'id' | 'leafCommitment'>[],
-  signerId: string,
-  leaf: string
-): boolean => signers.some((s) => s.id === signerId && (s.leafCommitment ?? '').toLowerCase() !== leaf.toLowerCase());
-
-/**
- * **A SEAT GOES TO THE PERSON INVITED, AND ITS LEAF TO THEIR WALLET**: refuses,
- * before any device approves the leaf, a seat request that is not held fast to
- * the invitation behind it. It must carry who the seat is for
- * (`seatInvitationRefusal`), signed by a seat this device believes whose role
- * may invite and which it has not seen retired (until the chain holds the
- * leaf), for this company and for the name and role it asks for; the
- * person it was sealed for and the sign-in the service holds it under must be
- * that invitation's person; where the invitation names a leaf, it must be this
- * leaf; its opening must make this leaf for the wallet key it names
- * (`walletKeyProvedBy`, with the leaf this device's vault worker works out); and
- * no other request waiting in the company's inbox, under an invitation a seat
- * this device believes signed and that itself passes these checks, may answer the
- * same invitation or wait for the same person; and the person may hold no other seat this device believes and
- * has not seen retired. Trusts the viewing key, this device's own read of the directory
- * and its own vault worker; trusts nothing the service says about who is
- * waiting.
- */
-export async function refuseASeatNotForTheInvited(
-  sealed: SealedAccount,
-  viewingKey: KeysHeld,
-  box: Pick<PendingSigner, 'id' | 'userId'>,
-  payload: PendingSignerPayload,
-  reads: SeatingReads
-): Promise<void> {
-  const why = await invitationRefusalHere(sealed, box, payload, reads);
-  if (why !== null) throw notTheInvited(why);
-  const t = payload.invited!.terms;
-  for (const other of sealed.pendingSigners ?? []) {
-    if (other.id === box.id) continue;
-    let theirs: PendingSignerPayload;
-    try {
-      /* Only a request this device believes counts: one sealed to an old inbox and not named waiting blocks nobody. */
-      theirs = answerOpenedWith<PendingSignerPayload>(viewingKey, other.sealed, sealed.id).value;
-    } catch {
-      continue;
-    }
-    /* Only an invitation a seat this device believes signed counts: anybody can seal a request to the inbox, a seat's signature nobody can make. */
-    if (seatInvitationRefusal(theirs.invited) !== null || !signedByASeatHeld(theirs.invited!, reads.seats)) continue;
-    /* A request that fails its own checks is seated by no device, so it stops no other. */
-    if ((await invitationRefusalHere(sealed, other, theirs, reads)) !== null) continue;
-    if (theirs.invited!.terms.invitation === t.invitation) {
-      throw notTheInvited('Another seat request answers the same invitation, so this device seats neither.');
-    }
-    /* One person waits for one seat: two requests for them, under two invitations, are one person's two votes. */
-    if (theirs.invited!.terms.person === t.person) {
-      throw notTheInvited(
-        'Another seat request is waiting for the same person, so this device seats neither. Withdraw the one ' +
-          'that should not be seated first.'
-      );
-    }
-  }
-  /* A person holds one seat not retired: one this device believes already holds a seat is not seated again. */
-  const leaf = payload.leafCommitment.toLowerCase();
-  if (reads.seats.some((x) => !x.retired && x.person === t.person && x.seat.toLowerCase() !== leaf)) {
-    throw notTheInvited(
-      'The person this seat request is for already holds a seat on this company, so nobody is seated from it.'
-    );
-  }
-}
-
-/**
- * Why one seat request is not held fast to the invitation behind it, in the
- * sentence an approving device shows, or null: everything
- * `refuseASeatNotForTheInvited` holds a request to but the other requests in
- * the inbox. The one rule for approving a leaf and for a seat being waited for.
- * Its inviter is held to the one role check (`inviterRefusalOf`), and a seat
- * taken by address to the one rule for an approved invitation
- * (`approvedInvitationRefusal`); a request answered by link or code, whose
- * invitation names no proposal yet, is held to the person and leaf it names.
- * Throws what `seatsTakenAsked` throws when a seat taken by address cannot be
- * checked: an unread chain is never told as another seat, and a seating
- * refused for good keeps its own words.
- */
-const invitationRefusalHere = async (
-  sealed: SealedAccount,
-  box: Pick<PendingSigner, 'userId'>,
-  payload: PendingSignerPayload,
-  reads: SeatingReads
-): Promise<string | null> => {
-  const invited = payload.invited;
-  if (seatInvitationRefusal(invited) !== null || invited === undefined) {
-    return 'This seat request does not carry who the seat is for, signed by the seat that invited them, so nobody is seated from it.';
-  }
-  const t = invited.terms;
-  if (t.company !== sealed.id || t.name !== payload.name || t.role !== payload.role) {
-    return 'This seat request asks for another company, name or role than its invitation gave, so nobody is seated from it.';
-  }
-  const notInviting = inviterRefusalOf(invited, reads.seats, onTheChain(payload.leafCommitment, reads));
-  if (notInviting !== null) {
-    return notInviting === 'may-not-invite'
-      ? 'The seat that signed this invitation has a role that may not file a proposal, so it invites nobody, and nobody is seated from it.'
-      : 'The seat that signed this invitation is not one this device believes is seated, so nobody is seated from it.';
-  }
-  if (madeByAddress(invited)) {
-    /* Made by address: nobody's sign-in was known, and the seat is the one the chain shows the invitation's own proposal took. */
-    const proposal = t.proposal!.toLowerCase();
-    const took = (await seatsTakenAsked(reads.invitedSeats, [proposal]))[proposal] ?? null;
-    if (approvedInvitationRefusal(invited, null, { leaf: payload.leafCommitment, took }) !== null) {
-      return "The seat in this request is not the one the network shows this invitation's proposal took, so nobody is seated from it.";
-    }
-  } else {
-    if (payload.person !== t.person || box.userId !== t.person) {
-      return 'This seat request is not for the person the invitation names, so nobody is seated from it.';
-    }
-    if (t.leaf !== undefined && t.leaf.toLowerCase() !== payload.leafCommitment.toLowerCase()) {
-      return 'The keys in this seat request are not the ones the code its invitation was made for carried, so nobody is seated from it.';
-    }
-  }
-  if (seatOpeningRefusal(payload.opening) !== null) {
-    return 'This seat request does not show which wallet its keys were made for, so nobody is seated from it.';
-  }
-  const [made] = await reads.leaves([payload.opening!]);
-  if (walletKeyProvedBy(payload.opening, payload.leafCommitment.toLowerCase(), () => made ?? null) === null) {
-    return 'The keys in this seat request are not made for the wallet it names, so nobody is seated from it.';
-  }
-  return null;
-};
-
-/**
- * **WHO WAITS FOR A SEAT UNDER `signerId`, AS THIS DEVICE READS AND CHECKS IT.**
- * Their keys are read from what they left in the company's inbox, believed
- * only as `answerOpenedWith` allows across a change of the company's key, and
- * held to: the proof their invitation gave them, under the key whose inbox
- * opened the request; no other entry already carrying the id the service gave
- * it (`WaitingIdTaken`); no other signer already holding the same
- * keys; the fingerprint they read out to whoever seats them; the sign-in
- * their request was sealed for, which must be the one the company would make a
- * member; and the invitation behind it (`refuseASeatNotForTheInvited`).
- */
-export async function waitingHere(
-  sealed: SealedAccount,
-  account: Account,
-  viewingKey: KeysHeld,
-  signerId: string,
-  readOut: string,
-  seating: SeatingReads
-): Promise<{ readonly payload: PendingSignerPayload; readonly userId: string | null }> {
-  const box = sealed.pendingSigners.find((p) => p.id === signerId);
-  if (box === undefined) {
-    throw new SeatKeyNotFromTheInvitee(
-      'That person is no longer waiting for a seat. Reload the page. Nothing was sent.'
-    );
-  }
-  let opened: { readonly value: PendingSignerPayload; readonly key: Hex };
-  try {
-    opened = answerOpenedWith<PendingSignerPayload>(viewingKey, box.sealed, sealed.id);
-  } catch (e) {
-    throw new SeatKeyNotFromTheInvitee((e as Error)?.message ?? String(e));
-  }
-  const payload = opened.value;
-  refuseASeatKeyNotFromTheInvitee(opened.key, sealed.id, payload);
-  if (waitingIdTakenIn(account.signers, signerId, payload.leafCommitment)) throw new WaitingIdTaken();
-  if (
-    account.signers.some(
-      (x) =>
-        x.id !== signerId &&
-        (x.signingPublicKey === payload.signingPublicKey ||
-          (x.leafCommitment ?? '').toLowerCase() === payload.leafCommitment.toLowerCase())
-    )
-  ) {
-    throw new SeatKeyNotFromTheInvitee(
-      'These keys already belong to another signer on this company, so they cannot be ' +
-        'seated under this name. Nothing was sent. Do not give this person access: they need a new invitation.'
-    );
-  }
-  /* A seat taken by address was proved on the chain by the address's own key: nothing is read out for it. */
-  if (!madeByAddress(payload.invited)) refuseASeatWhoseFingerprintIsNotTheJoiners(payload, readOut);
-  if (typeof payload.person !== 'string' || payload.person !== box.userId) {
-    throw new SeatKeyNotFromTheInvitee(
-      'This seat request was not sealed for the sign-in it would make a member of the ' +
-        'company, so nobody is seated from it. Nothing was sent. Ask the person to accept their invitation again.'
-    );
-  }
-  await refuseASeatNotForTheInvited(sealed, viewingKey, box, payload, seating);
-  return { payload, userId: box.userId };
-}
-
-/** What `waitingHere` holds a request to, from one read of the roster: the directory that read believed, and this device's vault worker. */
-export const seatingOf = (
-  read: { readonly witnesses: RosterWitnesses },
-  reads: Pick<RosterReads, 'leaves' | 'invitedSeats'>
-): SeatingReads => ({
-  seats: read.witnesses.directory,
-  onTheChain: read.witnesses.seatsOnTheChain,
-  leaves: reads.leaves,
-  ...(reads.invitedSeats === undefined ? {} : { invitedSeats: reads.invitedSeats })
-});
-
-/**
- * Whether two signed seat invitations are one: the same terms, signed by the same seat. The signature is not compared:
- * each is verified on its own, and the same terms signed again by the same seat invite the same person to the same seat.
- */
-export const sameInvitation = (a: SignedSeatInvitation, b: SignedSeatInvitation): boolean =>
-  canonical(a.terms) === canonical(b.terms) && a.signedBy.toLowerCase() === b.signedBy.toLowerCase();
-
-/**
- * **THE PROPOSALS TO SEAT AN ADDRESS UNDER ONE ID ON THE NETWORK THAT THIS DEVICE BELIEVES**: of the records the service
- * serves, the ones the company's records hold as they were served (`listedHere`), filed by a seat the directory this
- * device reads holds as able to file them (`judgeIn`, as `believedProposalIdsOnChainHere` asks it), that open with the
- * viewing key as a proposal to seat an address under `chainId` (`addSignerByAddressIn`), whose invitation a seat
- * that may invite signed (`signedByASeatHeld`), and whose invitation makes that id (`approvedInvitationRefusal`). A record
- * filed or an invitation signed by any other key is not one, and nor is a second invitation filed under an id the
- * approved one made: the id commits to the whole invitation, so two different invitations never stand under one id.
- */
-export const believedSeatingsUnder = async (
-  here: DirectoryHere,
-  served: readonly SealedProposal[],
-  accountId: string,
-  viewingKey: KeysHeld,
-  chainId: string,
-  seats: readonly DirectoryWitness[],
-  identity: ProposalIdentityOf,
-  leafOnTheChain = false
-): Promise<AddSignerByAddress[]> => {
-  const judge = judgeIn(here);
-  const id = chainId.toLowerCase();
-  const out: AddSignerByAddress[] = [];
-  for (const p of listedHere(here, 'proposal', served, 'proposal')) {
-    if (p.filedBy === undefined || p.accountId !== accountId || proposalFilingRefusal(accountId, p) !== null) continue;
-    if (
-      judge(
-        p.filedBy.publicKey,
-        'proposal',
-        companyRecordKey('proposal', p.id),
-        proposalEntry(accountId, p),
-        true,
-        p.keyEpoch
-      ) !== null
-    )
-      continue;
-    const x = addSignerByAddressIn(p, accountId, viewingKey);
-    if (x === null || x.chainId !== id || !signedByASeatHeld(x.invited, seats, leafOnTheChain)) continue;
-    out.push(x);
-  }
-  const made = await Promise.all(out.map((x) => proposalItsSaltMakes(x.invited, identity)));
-  return out.filter((x, i) => approvedInvitationRefusal(x.invited, { chainId: made[i] ?? null }) === null);
-};

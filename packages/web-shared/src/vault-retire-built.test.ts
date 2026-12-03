@@ -1,10 +1,10 @@
-/**
- * **A VAULT'S RETIRE IS BUILT FROM THE DEVICE AGAINST THE PROPOSAL ITS SIGNERS APPROVED.** The vault marks itself
- * retired and asks the company's account to retire it under the proposal and its salt, so the call carries exactly
- * those two, and the account's state it is proved against is served for that account at that block only. The
- * ledger, the transaction builder and the prover are stand-ins that record what the builder asks.
- */
-import { describe, it, expect } from 'vitest';
+/** A vault's retire is built from the device against the proposal its signers approved and its salt, proved against
+ * the account's state at the block read, with a call builder and prover that record what they were handed. */
+import { LedgerTransaction } from '@midnight-ntwrk/midnight-js-types';
+import * as L from '@midnightntwrk/ledger-v9';
+import { describe, expect, it } from 'vitest';
+
+import { workerDepsWith } from '../../../src/testing/a-worker-built-with-only-what-a-test-hands-it.js';
 import type { VaultBuilderDeps } from './vault-builder.js';
 import { buildRetire, retireAnswered } from './vault-retire-built.js';
 
@@ -19,38 +19,38 @@ const CHAIN = {
   parameters: new Uint8Array([3]),
   accountState: new Uint8Array([4])
 };
-const hex = (b: unknown) => Buffer.from(b as Uint8Array).toString('hex');
+const hex = (b: unknown): string => {
+  if (!(b instanceof Uint8Array)) throw new Error('an argument the call was built with is not bytes');
+  return Buffer.from(b).toString('hex');
+};
 
 const standIns = () => {
-  const asked: Array<{ circuitId: string; contractAddress: string; args: readonly unknown[]; account: unknown }> = [];
-  const proved: Array<string | undefined> = [];
+  const asked: { circuitId: string; contractAddress: string; args: readonly unknown[]; account: unknown }[] = [];
+  const proved: (string | undefined)[] = [];
+  const unprovenTx = LedgerTransaction.seal('v9', 'Unproven', L.Transaction.fromParts('undeployed'));
   const deps: VaultBuilderDeps = {
-    ledger: {
-      ZswapSecretKeys: { fromSeed: () => ({ coinPublicKey: 'cpk', encryptionPublicKey: 'epk' }) }
-    },
-    runtimeState: { deserialize: (b: Uint8Array) => ({ state: b[0] }) },
-    contracts: {
-      buildDeploy: async () => {
-        throw new Error('no deploy here');
+    ...workerDepsWith({
+      contracts: {
+        buildDeploy: async () => {
+          throw new Error('no deploy here');
+        },
+        buildCall: async (_zk, call) => {
+          asked.push({
+            circuitId: call.circuitId,
+            contractAddress: call.contractAddress,
+            args: call.args ?? [],
+            account: call.account
+          });
+          return { private: { unprovenTx, transaction: null, nextZswapLocalState: null } };
+        }
       },
-      buildCall: async (_zk, call) => {
-        asked.push({
-          circuitId: call.circuitId,
-          contractAddress: call.contractAddress,
-          args: call.args ?? [],
-          account: call.account
-        });
-        return { private: { unprovenTx: 'unproven' as never, transaction: null, nextZswapLocalState: null } };
-      }
-    },
-    compiled: {},
-    zkConfig: {},
-    prove: async (_u: unknown, circuit?: string) => {
-      proved.push(circuit);
-      return { serialize: () => new Uint8Array([7]) };
-    },
-    network: 'undeployed',
-    random: (n) => new Uint8Array(n).fill(4)
+      prove: async (_u, circuit) => {
+        proved.push(circuit);
+        return { serialize: () => new Uint8Array([7]) };
+      },
+      random: (n) => new Uint8Array(n).fill(4)
+    }),
+    network: 'undeployed'
   };
   return { deps, asked, proved };
 };

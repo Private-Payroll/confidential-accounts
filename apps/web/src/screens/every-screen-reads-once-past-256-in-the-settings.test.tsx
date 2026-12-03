@@ -1,8 +1,6 @@
 // @vitest-environment jsdom
-/*
- * The pages of the settings read one request more of the newest versions for each 256 records they name past the first 256,
- * and nothing else more: the company of 520 people the other pages are counted on, taken apart so that each file runs in time.
- */
+/* The settings pages read one request more of the newest versions per 256 records named past the first 256, nothing else more,
+ * on the 520-person company the other pages are counted on; apart so that each file runs in time. */
 import { aCompanyOf } from './company-harness.test-support.js';
 import { SCREEN_PINS } from './screen-count-pins.test-support.js';
 import { inTheSettings, screensCountedOn } from './screen-counts.test-support.js';

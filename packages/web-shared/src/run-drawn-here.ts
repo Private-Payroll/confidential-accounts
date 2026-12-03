@@ -1,38 +1,12 @@
-/**
- * **A PAYROLL RUN DRAWN ON THIS SIGNER'S DEVICE, OVER ONE OF THE COMPANY'S
- * LISTS, FROM ITS OWN RECORDS, AND FILED SEALED AND SIGNED.**
- *
- * A run pays one list: the employees (`readPeopleHere`), or the vendors paid by
- * monthly terms (`readVendorsHere`), and names it inside its seal. The payees are
- * the ones this device believes: one whose record was filed by a seat it does
- * not believe is not drawn over, and an active one who is not payable at what
- * their own wallet signed, or a vendor at the address they were added by,
- * refuses the draw by name (`whyNotPayable`, `whyVendorNotPayable`). One whose
- * dates leave out every day of the month is set aside with that reason
- * (`outsideTheirDates`) and nobody is asked to confirm it; an employee is paid
- * the salary line in force at the month's end (`amountOnTheRun`), a vendor their
- * monthly terms (`vendorAmountOnTheRun`). Who the run pays and leaves out, what
- * it repeats and every payslip are made by the rules the service's own draw uses
- * (`run-drawing.ts`), each payslip sealed to the payslip key the payee's signed
- * code names; a vendor added by address who has not claimed their place is paid
- * with no payslip. Nothing is minted for anybody: a run drawn here pays only
- * people on its list.
- *
- * The run is sealed under the company's key in force and signed with this
- * seat's filing key; the service keeps it only for a seat its directory
- * believes may file a run, and opens none of it. A run a person confirms before
- * it is filed is drawn by `runDrawnHere`, which only reads, and filed by
- * `fileRunDrawnHere`, which reads the month's runs and rounds again first.
- */
-import { sealingWith, type KeysHeld } from '../../../src/core/company-key.js';
-import { keysByPurpose } from './keys-by-purpose.js';
-import { randomBytes, type Hex } from '../../../src/core/crypto.js';
-import { assets as theAssets, type AssetRegistry } from '../../../src/core/assets.js';
-import { isLiveRound } from '../../../src/core/retry-cover.js';
+/** A payroll run drawn on this signer's device over one of the company's lists from its own records, then filed sealed and signed. */
+import type { CompanyLabel } from 'midnight-identity/profile/company-label';
+
 import type { PayrollRound } from '../../../src/core/account.js';
-import type { PayrollRun, RunList, RunRepeatRecord, RunSkip, SealedProposal } from '../../../src/core/types.js';
+import { type AssetRegistry, assets as theAssets } from '../../../src/core/assets.js';
+import { type KeysHeld, sealingWith } from '../../../src/core/company-key.js';
+import { type Hex, randomBytes } from '../../../src/core/crypto.js';
 import { datesOfTheRecordRefusal, earliestStopOf, outsideTheirDates } from '../../../src/core/payable-days.js';
-import { canonicalPeriod, listOfRun, openSealedRun, runsOfList, sealedRunOf } from '../../../src/core/run-legs.js';
+import { isLiveRound } from '../../../src/core/retry-cover.js';
 import {
   amountOnTheRun,
   assembledRun,
@@ -44,21 +18,17 @@ import {
   samePeriod,
   withNumberedExtras
 } from '../../../src/core/run-drawing.js';
-import { vendorAmountOnTheRun, type VendorRecord } from '../../../src/core/vendor-record.js';
 import { signRunFiling } from '../../../src/core/run-filing.js';
-import type { RecordsEntered } from './record-entered-here.js';
+import { canonicalPeriod, listOfRun, openSealedRun, runsOfList, sealedRunOf } from '../../../src/core/run-legs.js';
+import type { PayrollRun, RunList, RunRepeatRecord, RunSkip, SealedProposal } from '../../../src/core/types.js';
+import { vendorAmountOnTheRun } from '../../../src/core/vendor-record.js';
+import { messageOf } from '../../../src/core/what-was-thrown.js';
 import type { CompanyView, RecordReadAt } from './company-view.js';
-import type { CompanyLabel } from 'midnight-identity/profile/company-label';
-import {
-  payeesHere,
-  payrollRoundsHere,
-  proposalsListedHere,
-  runsListedHere,
-  twoEntriesAtOneAddress,
-  type CompanyRecordsHere,
-  type ListPayee,
-  type PayeesHere
-} from './run-rebuilt-here.js';
+import { keysByPurpose } from './keys-by-purpose.js';
+import { type ListPayee, type PayeesHere, payeesHere, twoEntriesAtOneAddress } from './payees-here.js';
+import { payrollRoundsHere } from './payroll-rounds-here.js';
+import type { RecordsEntered } from './record-entered-here.js';
+import { type CompanyRecordsHere, proposalsListedHere, runsListedHere } from './run-rebuilt-here.js';
 
 /** What drawing a run on this device needs. */
 export interface RunDrawDoors {
@@ -116,12 +86,8 @@ const newRunId = (random: (n: number) => Uint8Array = randomBytes): string =>
   `run_${Array.from(random(12), (b) => RUN_ALPHABET[b & 63]).join('')}`;
 
 /**
- * **A REPEAT, CONFIRMED BY NAMING EVERY RUN FOR THE MONTH THAT HAS BEEN RAISED**
- * - one not drafted only, or one whose round may be live - and nothing else,
- * with who confirmed it and why. The rounds and payments the chain holds that
- * the records cannot account for are not named here: a device names only the
- * runs the records hold. A leg is raised from a device only while the chain
- * holds nothing beyond them, and the raise says so when it does.
+ * A repeat, confirmed by naming every run for the month that has been raised or whose round may be live, with who
+ * confirmed it and why. Only runs the records hold are named.
  */
 const confirmedRepeatHere = (
   period: string,
@@ -170,19 +136,13 @@ const drawn = <T>(make: () => T): T => {
     return make();
   } catch (e) {
     if (e instanceof RunNotDrawnHere) throw e;
-    throw new RunNotDrawnHere(`${(e as Error)?.message ?? String(e)}.`.replace(/\.\.$/u, '.'));
+    throw new RunNotDrawnHere(`${messageOf(e)}.`.replace(/\.\.$/u, '.'));
   }
 };
 
 /**
- * **WHO THE LIST'S PEOPLE ARE FOR `period`, AS THIS DEVICE BELIEVES THEM**, or a refusal
- * naming who would be paid at what their own wallet did not sign, or whose
- * record this device does not believe at all, or whose dates are not calendar
- * dates in order. Anybody whose dates leave out every day of the period is set
- * aside in `datedOut`, with why, before either refusal or any choice of who the
- * run pays is read. A leaver is paid for the days their dates give, as anybody
- * active is; one with no leaving or end date is set aside with why, and one who
- * never had an address was never paid and is not named.
+ * The list's people for `period` as this device believes them, anyone outside their dates set aside in `datedOut` with
+ * why; refused by name for anyone not payable at what their own wallet signed, not believed, or with dates out of order.
  */
 const peopleToDrawOver = (
   here: PayeesHere & { readonly refused?: readonly { readonly id: string; readonly why: string }[] },
@@ -258,10 +218,7 @@ const peopleToDrawOver = (
   };
 };
 
-/**
- * **A VENDOR LIST AS A MONTHLY RUN DRAWS OVER IT**: the vendors paid by monthly terms. A vendor paid by one-off payments
- * is never on a monthly run, so they are neither drawn nor recorded as left out.
- */
+/** A vendor list as a monthly run draws over it: only vendors paid by monthly terms, so one-off vendors are never left out. */
 const paidMonthly = (here: PayeesHere): PayeesHere => {
   const monthly = (p: { readonly person: ListPayee }) => !('terms' in p.person) || p.person.terms.kind === 'monthly';
   return { ...here, people: here.people.filter(monthly), notPayable: here.notPayable.filter((n) => monthly(n.here)) };
@@ -297,14 +254,8 @@ const runsAndRoundsHere = async (
 };
 
 /**
- * **DRAWS A RUN FOR `asked.period` OVER ONE LIST ON THIS DEVICE, AND FILES NOTHING.** Every
- * call it makes is a read. Refused when anybody it would leave out is not named
- * in the confirmation, when an active person is not payable at what their own
- * wallet signed, when a run for the month on the same list has already been
- * raised and this is not a confirmed repeat, and when nobody is left to pay. Only
- * runs on the same list count: the payroll and a vendor run for one month never
- * refuse each other. Somebody outside their dates is left out and recorded so,
- * signed by `doors.by`. Returns the run as it would be filed.
+ * Draws a run for `asked.period` over one list, reading only and filing nothing; refused when someone left out is not
+ * confirmed, someone is not payable, nobody is left, or the month on that list was raised and this is no repeat.
  */
 export async function runDrawnHere(doors: RunDrawDoors, asked: RunAsked): Promise<PayrollRun> {
   const period = drawn(() => canonicalPeriod(asked.period));
@@ -313,7 +264,7 @@ export async function runDrawnHere(doors: RunDrawDoors, asked: RunAsked): Promis
   const list: RunList = asked.list ?? 'employees';
   const [read, { runs, rounds }] = await Promise.all([
     payeesHere(doors.records, list).catch((e: unknown) => {
-      throw new RunNotDrawnHere(String((e as Error)?.message ?? e).replace(/\s*Nothing was built or sent\.\s*$/u, ''));
+      throw new RunNotDrawnHere(messageOf(e).replace(/\s*Nothing was built or sent\.\s*$/u, ''));
     }),
     runsAndRoundsHere(doors, list, at)
   ]);
@@ -325,7 +276,7 @@ export async function runDrawnHere(doors: RunDrawDoors, asked: RunAsked): Promis
       : { employeeIds: [...asked.skipPending.employeeIds], reason: asked.skipPending.reason, by: doors.by };
   const { roster, leftOut } = drawn(() => peopleDrawn(all, asked.employeeIds, skip, (e) => handedOver.has(e.id)));
   if (list === 'vendors') {
-    const twice = twoEntriesAtOneAddress(roster as VendorRecord[]);
+    const twice = twoEntriesAtOneAddress(roster);
     if (twice !== null) throw new RunNotDrawnHere(`${twice}. Mark one of them a leaver, and draw the run again.`);
   }
   const repeated =
@@ -373,13 +324,8 @@ export async function runDrawnHere(doors: RunDrawDoors, asked: RunAsked): Promis
 }
 
 /**
- * **FILES A RUN `runDrawnHere` DREW EARLIER, ONCE ITS MONTH IS STILL OPEN.** Between the draw and the
- * filing time passes (a person reads the run and confirms it), so the runs and rounds are read
- * again and the filing is refused, with nothing filed, when a run for the month on the same list
- * has been raised or a round for it may be on the chain since. A repeat is not filed this way:
- * its confirmation names the runs read at the draw. `drawnFrom` names the people's or vendors' records the draw read,
- * at the versions it read them (`drawnFromIn`): the check before the filing stops it when any has changed since.
- * Returns the run as filed; filed by `drawRunHere`.
+ * Files a run `runDrawnHere` drew earlier, once its month is still open and the records it read unchanged (`drawnFrom`):
+ * time passes while a person confirms it, so the runs and rounds are read again first. Returns the run as filed.
  */
 export async function fileRunDrawnHere(
   doors: RunDrawDoors,
@@ -410,12 +356,8 @@ const stillOpenFor = async (doors: RunDrawDoors, run: PayrollRun): Promise<Payro
 };
 
 /**
- * **DRAWS A RUN FOR `asked.period` OVER ONE LIST ON THIS DEVICE, AND FILES IT**, refused as
- * `runDrawnHere` refuses, with nothing filed. With `confirmed`, a run `runDrawnHere` drew earlier,
- * it draws nothing and files that run, once `stillOpenFor` reads its month still open, and the check before
- * the filing also asks again for the records it was drawn from (`drawnFrom`). The run is sealed under the
- * company's key in force, signed with this seat's filing key, filed through the step's view and entered.
- * Returns the run as filed.
+ * Draws a run for `asked.period` over one list and files it sealed and signed, or with `confirmed` files that earlier
+ * draw once its month is still open and its records unchanged (`drawnFrom`). Refused as `runDrawnHere` refuses.
  */
 export async function drawRunHere(
   doors: RunDrawDoors,
@@ -453,13 +395,12 @@ const setAsideOf = (run: PayrollRun): string =>
   JSON.stringify((run.skips?.people ?? []).map((p) => [p.employeeId, p.name, p.waiting]));
 
 /**
- * Whether `kept`, a run read back from the company's records, pays the same people as `drawn`, the run a person
- * confirmed: the same people, in the same order, each at the same amount and currency and paid the same way, and the
- * same people set aside.
+ * Whether `kept`, a run read back from the company's records, pays the same people as `made`, the run a person
+ * confirmed: the same people in the same order at the same pay, and the same people set aside.
  */
-export const samePeopleAsDrawn = (kept: PayrollRun, drawn: PayrollRun): boolean =>
-  kept.id === drawn.id &&
-  kept.period === drawn.period &&
-  listOfRun(kept) === listOfRun(drawn) &&
-  peopleOf(kept) === peopleOf(drawn) &&
-  setAsideOf(kept) === setAsideOf(drawn);
+export const samePeopleAsDrawn = (kept: PayrollRun, made: PayrollRun): boolean =>
+  kept.id === made.id &&
+  kept.period === made.period &&
+  listOfRun(kept) === listOfRun(made) &&
+  peopleOf(kept) === peopleOf(made) &&
+  setAsideOf(kept) === setAsideOf(made);
