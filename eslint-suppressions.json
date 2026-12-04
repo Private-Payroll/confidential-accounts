@@ -5,6 +5,9 @@
     }
   },
   ".github/checks/commit.test.mjs": {
+    "code/no-version-literal": {
+      "count": 2
+    },
     "comments/at-most-two-lines": {
       "count": 9
     },
@@ -31,6 +34,12 @@
     }
   },
   ".github/checks/toolchain.test.mjs": {
+    "code/no-foreign-error-text": {
+      "count": 1
+    },
+    "code/no-version-literal": {
+      "count": 1
+    },
     "comments/at-most-two-lines": {
       "count": 1
     },
@@ -2944,6 +2953,9 @@
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 20
     },
+    "code/no-version-literal": {
+      "count": 1
+    },
     "comments/at-most-two-lines": {
       "count": 11
     },
@@ -3541,6 +3553,9 @@
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 3
     },
+    "code/no-foreign-error-text": {
+      "count": 2
+    },
     "comments/at-most-two-lines": {
       "count": 6
     }
@@ -3928,6 +3943,11 @@
       "count": 1
     },
     "simple-import-sort/imports": {
+      "count": 1
+    }
+  },
+  "apps/wallet/src/screens/approve-creation.test.tsx": {
+    "code/no-foreign-error-text": {
       "count": 1
     }
   },
@@ -6671,29 +6691,6 @@
       "count": 1
     }
   },
-  "apps/web/src/adapters/vault-private-money.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 2
-    },
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 7
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 13
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "apps/web/src/adapters/vault-private-money.ts": {
     "@typescript-eslint/no-empty-function": {
       "count": 1
@@ -6989,11 +6986,6 @@
       "count": 6
     },
     "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/web/src/page-shown.test-support.ts": {
-    "comments/at-most-two-lines": {
       "count": 1
     }
   },
@@ -7392,14 +7384,6 @@
     },
     "comments/at-most-two-lines": {
       "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/web/src/screens/policies.tsx": {
-    "react-hooks/set-state-in-effect": {
-      "count": 2
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -8803,6 +8787,9 @@
     }
   },
   "packages/identity/scripts/check-library-build.mjs": {
+    "code/no-version-literal": {
+      "count": 1
+    },
     "comments/at-most-two-lines": {
       "count": 1
     },
@@ -9951,6 +9938,9 @@
   "packages/identity/src/wallet/address.ts": {
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 3
+    },
+    "code/no-foreign-error-text": {
+      "count": 1
     },
     "comments/at-most-two-lines": {
       "count": 8
@@ -11951,6 +11941,9 @@
     "@typescript-eslint/no-use-before-define": {
       "count": 4
     },
+    "code/no-foreign-error-text": {
+      "count": 1
+    },
     "comments/at-most-two-lines": {
       "count": 5
     }
@@ -11958,6 +11951,9 @@
   "packages/web-shared/src/governed-call-refusals.ts": {
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 4
+    },
+    "code/no-foreign-error-text": {
+      "count": 1
     },
     "comments/at-most-two-lines": {
       "count": 8
@@ -12385,6 +12381,9 @@
     "@typescript-eslint/no-use-before-define": {
       "count": 2
     },
+    "code/no-foreign-error-text": {
+      "count": 1
+    },
     "comments/at-most-two-lines": {
       "count": 9
     },
@@ -12565,6 +12564,9 @@
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 6
     },
+    "code/no-foreign-error-text": {
+      "count": 1
+    },
     "comments/at-most-two-lines": {
       "count": 20
     },
@@ -12594,6 +12596,9 @@
     },
     "@typescript-eslint/no-use-before-define": {
       "count": 5
+    },
+    "code/no-foreign-error-text": {
+      "count": 1
     },
     "comments/at-most-two-lines": {
       "count": 4
@@ -12642,6 +12647,9 @@
   },
   "packages/web-shared/src/proposal-withdrawn-on-device.ts": {
     "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 1
+    },
+    "code/no-foreign-error-text": {
       "count": 1
     },
     "comments/at-most-two-lines": {
@@ -13393,6 +13401,9 @@
     "@typescript-eslint/no-use-before-define": {
       "count": 1
     },
+    "code/no-version-literal": {
+      "count": 2
+    },
     "comments/at-most-two-lines": {
       "count": 2
     },
@@ -13759,6 +13770,9 @@
     },
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 81
+    },
+    "code/no-foreign-error-text": {
+      "count": 2
     },
     "comments/at-most-two-lines": {
       "count": 11
@@ -14507,6 +14521,9 @@
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 2
     },
+    "code/no-foreign-error-text": {
+      "count": 1
+    },
     "comments/at-most-two-lines": {
       "count": 1
     }
@@ -14516,6 +14533,9 @@
       "count": 2
     },
     "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 5
+    },
+    "code/no-version-literal": {
       "count": 5
     },
     "comments/at-most-two-lines": {
@@ -14583,6 +14603,9 @@
   "scripts/browser-graph.test.ts": {
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 2
+    },
+    "code/no-version-literal": {
+      "count": 1
     },
     "comments/at-most-two-lines": {
       "count": 12
@@ -14723,6 +14746,9 @@
       "count": 1
     },
     "@typescript-eslint/no-explicit-any": {
+      "count": 1
+    },
+    "code/no-foreign-error-text": {
       "count": 1
     },
     "comments/at-most-two-lines": {
@@ -15286,6 +15312,11 @@
       "count": 1
     }
   },
+  "src/core/a-payslip-says-whether-it-was-paid.test.ts": {
+    "code/no-foreign-error-text": {
+      "count": 1
+    }
+  },
   "src/core/a-removal-keeps-an-admin.test.ts": {
     "@typescript-eslint/no-shadow": {
       "count": 1
@@ -15396,6 +15427,11 @@
     },
     "comments/at-most-two-lines": {
       "count": 4
+    }
+  },
+  "src/core/an-employee-sees-they-were-paid.test.ts": {
+    "code/no-foreign-error-text": {
+      "count": 1
     }
   },
   "src/core/an-invitation-sets-the-threshold-when-its-seat-is-taken.test.ts": {
@@ -16445,6 +16481,9 @@
   },
   "src/midnight/contract-authority-read.ts": {
     "@typescript-eslint/consistent-type-imports": {
+      "count": 1
+    },
+    "code/no-version-literal": {
       "count": 1
     },
     "comments/at-most-two-lines": {
@@ -17548,6 +17587,9 @@
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 9
     },
+    "code/no-foreign-error-text": {
+      "count": 1
+    },
     "comments/at-most-two-lines": {
       "count": 34
     },
@@ -17639,6 +17681,9 @@
     }
   },
   "src/midnight/the-indexer-is-read-in-the-form-5-takes.test.ts": {
+    "code/no-version-literal": {
+      "count": 1
+    },
     "comments/at-most-two-lines": {
       "count": 1
     },
@@ -17846,6 +17891,9 @@
     },
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 40
+    },
+    "code/no-version-literal": {
+      "count": 1
     },
     "comments/at-most-two-lines": {
       "count": 66
@@ -18160,6 +18208,11 @@
       "count": 7
     }
   },
+  "src/server/a-roster-believes-a-wallet-only-as-its-seat-proves-it.test.ts": {
+    "code/no-foreign-error-text": {
+      "count": 2
+    }
+  },
   "src/server/a-started-server.test-support.ts": {
     "@typescript-eslint/array-type": {
       "count": 2
@@ -18201,6 +18254,11 @@
       "count": 1
     }
   },
+  "src/server/payslips-open-in-your-browser.test.ts": {
+    "code/no-foreign-error-text": {
+      "count": 1
+    }
+  },
   "src/server/proving-parameters.test.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 4
@@ -18231,6 +18289,11 @@
       "count": 1
     },
     "simple-import-sort/imports": {
+      "count": 1
+    }
+  },
+  "src/server/refusal-both-artefacts.test.ts": {
+    "code/no-foreign-error-text": {
       "count": 1
     }
   },

@@ -1,77 +1,35 @@
 name: check
 
-# WHAT THIS IS FOR, IN ONE SENTENCE: a stranger with a clone and no knowledge of
-# this project can tell, from this page, whether their change builds, typechecks,
-# passes the tests, and is named in a way this history can carry.
-#
-# Nothing here needs a setting to be turned on somewhere before it can go green.
-# A check that cannot pass until somebody clicks something is a check that
-# blocks merges and teaches people to ignore a red mark, which costs more than
-# the thing it was watching for.
-
 on:
   push:
     branches: [main]
-  # RUN THE CHECKS BY HAND, FROM THE ACTIONS PAGE.
-  #
-  # Everything else here is a reaction to something that happened. When a run is
-  # never created at all - the Actions allowance was spent on 15 Sep 2026 and a
-  # merge landed with no checks against it - there is nothing to re-run and no
-  # way to ask for one, because a workflow with no manual trigger can only be
-  # started by a push, and `main` moves by squash merge alone. That left a
-  # commit on `main` whose marks could not be filled in by any means.
-  #
-  # It takes no input: the run is about the commit it is started from, and a
-  # trigger that accepted arguments would be a second way to decide what gets
-  # checked.
   workflow_dispatch:
-  # `edited` is not one of the default activity types, and without it a title or
-  # a body changed on the page after the checks went green is merged on the
-  # strength of a run that never read it.
+  # `edited` is not a default type; without it a retitled pull request is merged on a run that never read it.
   pull_request:
     types: [opened, synchronize, reopened, edited, ready_for_review]
-  # EVERY NIGHT, ON MAIN, THE TESTS THAT READ A PROVING KEY, AND NOTHING ELSE.
-  # A key test can go red with no change here at all, when something it fetches
-  # moves; every other job skips on this run.
+  # Every night on main: only the tests that read a proving key.
+  # They can go red with no change here, when something they fetch moves.
   schedule:
     - cron: '41 21 * * *'
 
 permissions:
   contents: read
 
+# A download that stalls fails within a minute and is tried again; the shared build has its own limit where it is used.
+env:
+  npm_config_fetch_timeout: '60000'
+  npm_config_fetch_retries: '3'
+
 concurrency:
-  # THE NIGHTLY RUN HAS A GROUP OF ITS OWN. Its key tests take up to forty-five
-  # minutes, and sharing a group with the runs on main would hold a merge's run
-  # waiting behind them, or let a second merge replace it before it started.
+  # The nightly run has its own group, so a merge's run is not held behind its long key tests.
   group: check-${{ github.event_name }}-${{ github.ref }}
-  # CANCELLED ON A PULL REQUEST AND NEVER ON THE DEFAULT BRANCH. Pushing twice
-  # to a branch under review should stop the first run: nobody is reading it any
-  # more. Pushing twice to the default branch and cancelling the first leaves a
-  # commit that is permanently there with no completed check against it, and
-  # this history is the point.
+  # Cancelled on a pull request, never on the default branch, so each commit there keeps a completed check.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # ONE JOB PER THING SOMEBODY WOULD LOOK FOR, AND THAT IS THE WHOLE LAYOUT.
-  #
-  # A typecheck run as a step inside a build job is a typecheck nobody can see
-  # ran: the page shows one mark, and reading which half of it failed means
-  # opening a log. Separate jobs cost a repeated setup and buy a page that
-  # answers the question by itself.
-  #
-  # THE PAGE ENDS IN ONE MARK, `done`, which is green only when every other job
-  # passed or was skipped for a reason it names. It is the one check a pull
-  # request may be made to wait for: the key tests skip on a change that cannot
-  # break them, and a skipped matrix job shows no mark under its group's name,
-  # so a required key check would wait for ever.
-
   changes:
-    # WHETHER THIS CHANGE CAN BREAK A TEST THAT READS A PROVING KEY. Those take
-    # up to forty-five minutes a group, so a pull request runs them only when it
-    # changes a file they load, and a merge to main not at all: its pull request
-    # and the nightly run already have. The nightly run and a run by hand always
-    # run them. The list and the rule are in .github/checks/keys-paths.mjs, which
-    # answers true when it cannot tell.
+    # Whether this change can break a key test. The list and the rule are in .github/checks/keys-paths.mjs,
+    # which answers true when it cannot tell.
     name: changes
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -117,18 +75,15 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-        # A CHANGE FROM OUTSIDE BRINGS ITS OWN FILES, AND SOME OF THEM RUN HERE.
-        # Nothing in this workflow pushes anything, so the token this action
-        # would otherwise leave in the working copy has no use except to
-        # something that should not have it.
+        # Credentials are not kept: nothing here pushes, and a change from outside brings files that run here.
         with:
           persist-credentials: false
       - uses: ./.github/actions/build
+        timeout-minutes: 15
 
   typecheck:
-    # ONE MARK PER typecheck SCRIPT IN package.json. They cover different trees with different
-    # settings, and running them as one step means the first refusal hides the
-    # others.
+    # One mark per typecheck script in package.json: they cover different trees,
+    # and one step would let the first refusal hide the others.
     name: typecheck (${{ matrix.what }})
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
@@ -151,24 +106,16 @@ jobs:
             run: npm run typecheck:ui
     steps:
       - uses: actions/checkout@v4
-        # A CHANGE FROM OUTSIDE BRINGS ITS OWN FILES, AND SOME OF THEM RUN HERE.
-        # Nothing in this workflow pushes anything, so the token this action
-        # would otherwise leave in the working copy has no use except to
-        # something that should not have it.
+        # Credentials are not kept: nothing here pushes, and a change from outside brings files that run here.
         with:
           persist-credentials: false
       - uses: ./.github/actions/build
+        timeout-minutes: 15
       - run: ${{ matrix.run }}
 
   keys:
-    # THE ASSERTIONS THAT READ A PROVING OR VERIFIER KEY, WHICH THE TEST JOB
-    # SKIPS. Those keys come from the proving backend rather than an ordinary
-    # compile: minutes, and a hundred megabytes nothing else reads. So they are
-    # built here, only when `changes` says a change can break one of these
-    # tests, every night on main, and by hand.
-    #
-    # SIX NAMED GROUPS, ONE MACHINE EACH, AT ONCE. Each builds the keys for
-    # itself and runs its own files; every file is in exactly one group.
+    # Tests that read a proving or verifier key, which the test job skips.
+    # Built only when `changes` says so, every night on main, and by hand.
     name: keys (${{ matrix.group }})
     needs: changes
     if: needs.changes.outputs.keys == 'true'
@@ -202,28 +149,25 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/build
+        timeout-minutes: 15
       # Chromium, for the test that draws the wallet's creation screen over a deploy the
       # web application's worker built (apps/wallet/src/chain/creation-screen-in-a-browser.test.ts).
       - run: npx playwright install chromium
       - name: build the proving and verifier keys
         run: npm run compact
-      # The vault is a second contract with keys of its own, which the account's
-      # full build does not produce. Built after the account, because the
-      # vault's generated caller reaches the account's generated module.
+      # The vault has keys of its own, built after the account:
+      # its generated caller reaches the account's generated module.
       - name: build the vault's proving and verifier keys
         run: npm run compact:vault -- --full
-      # The real prover checks a proof against Midnight's public parameters,
-      # which are not in the checkout. They are fetched and checked against the
-      # digests Midnight publishes, so the deposit test proves here rather than
-      # standing down.
+      # The real prover checks a proof against Midnight's public parameters, fetched and checked
+      # against the published digests, so the deposit test proves here rather than standing down.
       - name: fetch Midnight's public proving parameters
         timeout-minutes: 10
         run: npx tsx scripts/fetch-proving-parameters.ts
       - name: fetch the network's shielded circuits for this build's wallet
         run: npm run vendor-keys
-      # The wallet proves the company account's calls itself, and a new vault's
-      # first secret and its copies, with the account's and the vault's keys
-      # copied from the builds above into its own folder and pinned there.
+      # The wallet proves the account's calls itself, with the keys built above
+      # copied into its own folder and pinned there.
       - name: copy the company account's and the vault's keys into the wallet
         run: npm run vendor-keys:account
       - run: npx vitest run ${{ matrix.files }}
@@ -231,10 +175,7 @@ jobs:
           KEYS_MUST_BE_BUILT: '1'
 
   test:
-    # THE SUITE AS vitest.config.ts's NAMED PROJECTS, ONE MACHINE EACH, AT ONCE.
-    # Each project's one-line description is beside it in PROJECTS there, and
-    # projectOf puts every test file in exactly one project. The mark is green
-    # only when every project is.
+    # The suite as the named projects in vitest.config.ts, one machine each.
     name: test
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
@@ -265,80 +206,54 @@ jobs:
           - contracts-logic
     steps:
       - uses: actions/checkout@v4
-        # A CHANGE FROM OUTSIDE BRINGS ITS OWN FILES, AND SOME OF THEM RUN HERE.
-        # Nothing in this workflow pushes anything, so the token this action
-        # would otherwise leave in the working copy has no use except to
-        # something that should not have it.
+        # Credentials are not kept: nothing here pushes, and a change from outside brings files that run here.
         with:
           persist-credentials: false
       - uses: ./.github/actions/build
-      # The runner rather than the manifest's `test` script, which compiles and
-      # typechecks first. Both have already happened above, as marks of their
-      # own, and doing them again here would hide them behind this one.
-      # Chromium, for the test that starts the web application's workers in a
-      # browser (apps/web/src/dev-server.test.ts); without it that test stands
-      # down, and the suite would pass without ever having started them.
+        timeout-minutes: 15
+      # The runner, not the `test` script, which compiles and typechecks again. Chromium is installed
+      # because without it the browser worker test stands down and the suite passes unstarted.
       - run: npx playwright install chromium
       - run: npx vitest run --project=${{matrix.project}}
 
   rules:
-    # THE RULES THE JOB BELOW APPLIES, CHECKED BEFORE IT APPLIES THEM.
-    #
-    # The comment rules are tested through ESLint's own rule tester, so the
-    # linter's pinned install comes first. It runs on a push as well as on a
-    # pull request, because a rule that stopped refusing passes every case
-    # that was ever written to show it working.
+    # Checks the rules the lint job applies, through ESLint's rule tester, on a push as well,
+    # because a rule that stopped refusing passes every case written for it.
     name: rules
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-        # A CHANGE FROM OUTSIDE BRINGS ITS OWN FILES, AND SOME OF THEM RUN HERE.
-        # Nothing in this workflow pushes anything, so the token this action
-        # would otherwise leave in the working copy has no use except to
-        # something that should not have it.
+        # Credentials are not kept: nothing here pushes, and a change from outside brings files that run here.
         with:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: lint/package-lock.json
       - name: install the linter as its lockfile pins it
         run: npm ci --prefix lint
       - run: npm run test:checks
 
   message:
-    # A SQUASHED MERGE MAKES THE TITLE THE SUBJECT AND THE BODY THE BODY, so
-    # both are read here as the message they are about to become. The branch
-    # name is read too: it stays on this page after the branch is gone, and no
-    # later change reaches it.
-    #
-    # What this cannot do, said plainly because it is the gap: some of what must
-    # never reach a public history can only be recognised from a list, and a
-    # check that carried that list would publish it. That half runs where the
-    # list is, before a commit is made. What runs here is the half that names
-    # nothing: shapes, lengths and characters.
+    # A squashed merge makes the title the subject, so title, body and branch name are read as the message.
+    # Only shapes, lengths and characters are checked here; list-based checks run before a commit.
     name: message
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-        # A CHANGE FROM OUTSIDE BRINGS ITS OWN FILES, AND SOME OF THEM RUN HERE.
-        # Nothing in this workflow pushes anything, so the token this action
-        # would otherwise leave in the working copy has no use except to
-        # something that should not have it.
+        # Credentials are not kept: nothing here pushes, and a change from outside brings files that run here.
         with:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
-      # Written through the environment rather than into the command line, so
-      # nothing a title says can become part of the command that reads it.
-      #
-      # The number is appended because that is what a squashed merge writes: the
-      # subject that reaches the history is the title plus " (#N)", and a title
-      # read without it passes at a length the commit will not have.
+      # Passed through the environment so nothing a title says becomes part of the command.
+      # The number is appended because a squashed merge writes the subject as title plus ` (#N)`.
       - name: read the title and the body as the message they will become
         env:
           TITLE: ${{ github.event.pull_request.title }}
@@ -351,12 +266,7 @@ jobs:
         run: node .github/checks/message-check.mjs "$RUNNER_TEMP/message" --branch "$BRANCH"
 
   lint:
-    # THE CODE FOLLOWS ONE STYLE AND ONE LAYOUT, AND NO CHANGE ADDS A VIOLATION.
-    # The linter reads types, so an unawaited promise - a payment step that can
-    # finish after the code that depends on it - is refused before it lands.
-    # The violations the code held when the linter was added are recorded in
-    # eslint-suppressions.json so they can be fixed in passes; that record may
-    # only fall, and the last step holds it to the copy it replaces.
+    # No change adds a lint violation; the recorded ones in eslint-suppressions.json may only fall.
     name: lint
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
@@ -371,16 +281,19 @@ jobs:
       # The root install: the linter reads the web app's types through the
       # declarations its build writes, which `npm run lint` builds first.
       - uses: ./.github/actions/build
-      # The linter and the formatter have an install of their own, pinned by
-      # their own lockfile, so they read types with the TypeScript they support
-      # while the build keeps its own.
+        timeout-minutes: 15
+      # The linter and the formatter have an install of their own, pinned by their own lockfile,
+      # so they read types with the TypeScript they support.
       - name: install the linter and the formatter as their lockfile pins them
         run: npm ci --prefix lint
       - run: npm run lint
       - run: npm run format:check
-      # Against the base branch on a pull request, and against the commit
-      # before on any other run. A base that cannot be read fails this step; a
-      # base with no record yet is allowed, and the check says so.
+      - name: the comments in configuration and shell scripts follow the rules for code
+        run: git ls-files | node .github/checks/config-comments.mjs --list -
+      - name: no file is a copy of one an install provides
+        run: git ls-files | node .github/checks/vendored-copies.mjs --list -
+      # Against the base branch on a pull request, else the commit before; a base with no record is allowed.
+      # A rule the base's configuration did not turn on may record what the code already held.
       - name: the recorded violations only fall
         env:
           EVENT: ${{ github.event_name }}
@@ -388,16 +301,20 @@ jobs:
         run: |
           if [ "$EVENT" = pull_request ]; then against="$BASE"; else against="$(git rev-parse HEAD^)"; fi
           git cat-file -e "$against^{commit}"
-          if git cat-file -e "$against:eslint-suppressions.json" 2>/dev/null; then
-            git show "$against:eslint-suppressions.json" > "$RUNNER_TEMP/base-suppressions.json"
+          if ! git cat-file -e "$against:eslint-suppressions.json" 2>/dev/null; then
+            node .github/checks/suppressions-fall.mjs "$RUNNER_TEMP/none.json" eslint-suppressions.json
+            exit
           fi
-          node .github/checks/suppressions-fall.mjs "$RUNNER_TEMP/base-suppressions.json" eslint-suppressions.json
+          git show "$against:eslint-suppressions.json" > "$RUNNER_TEMP/base-suppressions.json"
+          mkdir "$RUNNER_TEMP/base"
+          git archive "$against" eslint.config.mjs lint | tar -x -C "$RUNNER_TEMP/base"
+          ln -s "$PWD/lint/node_modules" "$RUNNER_TEMP/base/lint/node_modules"
+          node .github/checks/suppressions-fall.mjs "$RUNNER_TEMP/base-suppressions.json" eslint-suppressions.json \
+            --config-before "$RUNNER_TEMP/base/eslint.config.mjs"
 
   done:
-    # THE ONE MARK A PULL REQUEST MAY BE MADE TO WAIT FOR. A job whose need
-    # failed is skipped, and a skipped job reports green, so this always runs
-    # and reads every job's result by name: each must have passed, or have
-    # skipped for a reason allowed here, never for one it was not told.
+    # The one mark a pull request may wait for. A skipped job reports green, so this reads
+    # every job's result by name and allows a skip only where listed below.
     name: done
     if: always()
     # EVERY OTHER JOB ON THIS PAGE, AND A NEW JOB IS ADDED HERE WITH IT.
@@ -405,9 +322,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      # Allowed to skip: the key tests when `changes` answered false; the
-      # message off a pull request; and on the nightly run every job but
-      # `changes` and the key tests.
+      # Allowed to skip: the key tests when `changes` answered false; the message off a pull request;
+      # and on the nightly run every job but `changes` and the key tests.
       - name: every job passed, or skipped where skipping is allowed
         env:
           NEEDS: ${{ toJSON(needs) }}

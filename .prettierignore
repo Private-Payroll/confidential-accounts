@@ -33,7 +33,6 @@ apps/wallet/src/actions/every-action-reads-once-past-256.test.ts
 apps/wallet/src/actions/own-wallet-double.test-support.ts
 apps/wallet/src/actions/seats-the-words-make.test-support.ts
 apps/wallet/src/actions/step-views.test-support.ts
-apps/wallet/src/screens/add-device.tsx
 contracts/test/payroll-is-approved-by-two-of-five-seats.test.ts
 contracts/test/vault-client.test.ts
 contracts/test/vault-threshold-recovery.test.ts

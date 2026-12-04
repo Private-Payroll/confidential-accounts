@@ -1,15 +1,7 @@
 import { act } from '@testing-library/react';
 
-/*
- * WAITING FOR A PAGE, THE ONE WAY EVERY TEST OF THIS APPLICATION DOES IT.
- *
- * A page's screen loads when the page is first opened, and its records are
- * read after that, so how many turns a page takes to appear is not a number a
- * test can know. A test that opens a page waits here, a turn at a time, until
- * what it is about to read is on screen, and fails, saying what it waited
- * for, when that does not come in time. It never reads after a fixed number
- * of turns.
- */
+// Waits a turn at a time until what a test is about to read is on screen, and fails naming what it waited for;
+// never after a fixed number of turns, since how many a page takes to appear is not a number a test can know.
 
 /** How long a test waits for something to be on screen before it fails. */
 export const WAIT_MS = 5_000;
@@ -27,6 +19,9 @@ export async function untilShown<T extends Element>(find: () => T | null, what: 
   }
 }
 
+/** What a page or part of one carries while it is still loading or reading. */
+export const STILL_READING = '[data-loading], [data-reading]';
+
 /**
  * Wait until the page drawn in `container` is on screen: its screen drawn,
  * and nothing in it still loading or being read. Hands back the screen.
@@ -34,9 +29,7 @@ export async function untilShown<T extends Element>(find: () => T | null, what: 
 export function untilPageShown(container: ParentNode, ms = WAIT_MS): Promise<HTMLElement> {
   return untilShown(
     () =>
-      container.querySelector('[data-loading], [data-reading]') === null
-        ? container.querySelector<HTMLElement>('[data-screen]')
-        : null,
+      container.querySelector(STILL_READING) === null ? container.querySelector<HTMLElement>('[data-screen]') : null,
     'a page with its screen drawn and nothing still loading or being read',
     ms
   );

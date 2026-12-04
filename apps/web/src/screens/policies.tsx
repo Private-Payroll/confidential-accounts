@@ -1,3 +1,4 @@
+import { PolicyIcon } from '@hugeicons/core-free-icons';
 import { useEffect, useId, useMemo, useState } from 'react';
 import {
   Alert,
@@ -15,37 +16,37 @@ import {
   Section,
   useText
 } from 'vaults-ui';
-import { PolicyIcon } from '@hugeicons/core-free-icons';
+
+import { ActRefused } from '../act-refused.js';
+import { CHANGE_ASKED } from '../adapters/change-asked.js';
+import type { VaultRow } from '../adapters/company-rows.js';
 import {
-  policyCurrencies,
+  type ChangeHolders,
   POLICIES_READ,
+  type PoliciesRead,
   POLICY_ACTED,
   POLICY_HELD,
   POLICY_PERIODS,
   POLICY_WHY,
+  type PolicyActed,
+  policyCurrencies,
+  type PolicyHeld,
+  type PolicyTermsHeld,
+  type PolicyWhy,
   raisePolicy,
   raisePolicyBar,
   readHolders,
   readPolicies,
-  whatAChangeCosts,
-  type ChangeHolders,
-  type PoliciesRead,
-  type PolicyActed,
-  type PolicyHeld,
-  type PolicyTermsHeld,
-  type PolicyWhy
+  whatAChangeCosts
 } from '../adapters/policy-acts.js';
-import type { VaultRow } from '../adapters/company-rows.js';
 import { READ, type Read } from '../adapters/reads.js';
 import { ACT_REFUSAL } from '../adapters/refusals.js';
-import { ActRefused } from '../act-refused.js';
 import { AmountInput } from '../fields/form-fields.js';
 import { useCompanyRecords, useCompanyView } from '../records/company-records.js';
-import { ActDone, ActOutcome, ActStopped, type ActPhase } from '../records/proposal-act.js';
 import { ReadOf, WithRecords } from '../records/parts.js';
-import { useSession } from '../session.js';
 import { ChangeReview, REVIEW_OF, usePeriodSaid } from '../records/policy-review.js';
-import { CHANGE_ASKED } from '../adapters/change-asked.js';
+import { ActDone, ActOutcome, type ActPhase, ActStopped } from '../records/proposal-act.js';
+import { useSession } from '../session.js';
 
 type Words = ReturnType<typeof useText>;
 
@@ -90,51 +91,45 @@ export function Policies() {
   );
 }
 
+/** What `ask` read, or null while it is being read and when nothing is asked. */
+function useAnswerTo<T>(ask: { readonly read: () => Promise<T> } | null): T | null {
+  const [answer, setAnswer] = useState<{ readonly ask: object; readonly value: T } | null>(null);
+  useEffect(() => {
+    if (ask === null) return undefined;
+    let alive = true;
+    void ask.read().then((value) => {
+      if (alive) setAnswer({ ask, value });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [ask]);
+  return answer?.ask === ask ? answer.value : null;
+}
+
 function PoliciesOf({ vaults }: { vaults: Read<readonly VaultRow[]> }) {
   const view = useCompanyView();
   const t = useText();
   const { person } = useSession();
   const { openKeys } = useCompanyRecords();
   const [reads, setReads] = useState(0);
-  const [policies, setPolicies] = useState<PoliciesRead | null>(null);
-  const [holders, setHolders] = useState<Read<ChangeHolders> | null>(null);
   const [opening, setOpening] = useState(false);
   const adopted = useMemo(
     () => (vaults.of === READ.read ? vaults.value.filter((v) => v.adopted === true) : null),
     [vaults]
   );
   const all = vaults.of === READ.read ? vaults.value : [];
-
-  useEffect(() => {
-    if (view === null || adopted === null || adopted.length === 0) {
-      setPolicies(null);
-      return undefined;
-    }
-    let alive = true;
-    setPolicies(null);
-    void readPolicies(
-      person.id,
-      view,
-      adopted.map((v) => v.vault)
-    ).then((read) => {
-      if (alive) setPolicies(read);
-    });
-    return () => {
-      alive = false;
-    };
+  const holdersAsk = useMemo(
+    () => (view === null ? null : { reads, read: () => readHolders(person.id, view) }),
+    [person.id, view, reads]
+  );
+  const policiesAsk = useMemo(() => {
+    if (view === null || adopted === null || adopted.length === 0) return null;
+    const asked = adopted.map((v) => v.vault);
+    return { reads, read: () => readPolicies(person.id, view, asked) };
   }, [person.id, view, adopted, reads]);
-
-  useEffect(() => {
-    setHolders(null);
-    if (view === null) return undefined;
-    let alive = true;
-    void readHolders(person.id, view).then((read) => {
-      if (alive) setHolders(read);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [person.id, view, reads]);
+  const policies = useAnswerTo(policiesAsk);
+  const holders = useAnswerTo(holdersAsk);
 
   const done = (): void => setReads((n) => n + 1);
   const open = async (): Promise<void> => {
@@ -225,7 +220,7 @@ function VaultPolicies({
   return (
     <Section title={t('vaults.tile.name', { number })} list={false} data-vault={vault.vault}>
       {read === null ? (
-        <p className="text-sm text-muted-foreground" role="status" data-policies-reading>
+        <p className="text-sm text-muted-foreground" role="status" data-reading="">
           {t('policies.reading')}
         </p>
       ) : shown === null ? null : shown.length === 0 ? (
@@ -610,6 +605,7 @@ function PolicyBar({
   const now = holders?.policyBar ?? null;
   const from = chosen ?? now ?? holders?.approvals ?? 1;
   const seated = holders?.seated ?? 0;
+  const reading = view !== null && holders === null && !unread ? '' : undefined;
   const change = (to: number | null): void => {
     setChosen(to);
     setResult(null);
@@ -619,26 +615,17 @@ function PolicyBar({
     if (view === null || busy || chosen === null || holders === null) return;
     setResult(null);
     setPhase({ step: 0, steps: 0 });
-    const ended = await raisePolicyBar(
-      person.id,
-      view,
-      chosen,
-      { policyBar: holders.policyBar, seated: holders.seated },
-      (step, steps) => setPhase({ step, steps })
-    );
+    const ended = await raisePolicyBar(person.id, view, chosen, holders, (step, steps) => setPhase({ step, steps }));
     setPhase(null);
     setResult(ended);
     if (worked(ended)) onDone();
   };
 
   return (
-    <Section title={t('policies.bar.heading')} list={false} data-policy-bar>
+    <Section title={t('policies.bar.heading')} list={false} data-policy-bar data-reading={reading}>
       <p className="text-sm text-muted-foreground">{t('policies.bar.intro')}</p>
-      {holders === null ? (
-        unread ? (
-          <FieldError data-bar-unread>{t('policies.bar.unread')}</FieldError>
-        ) : null
-      ) : (
+      {holders === null && unread ? <FieldError data-bar-unread>{t('policies.bar.unread')}</FieldError> : null}
+      {holders === null ? null : (
         <>
           <p className="text-sm" data-bar-now>
             {now === null

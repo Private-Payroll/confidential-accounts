@@ -47,6 +47,24 @@ const Reading = ({ script }: { readonly script: readonly (() => Promise<unknown>
   }, [script]);
   return createElement('p', null, said);
 };
+/* A panel drawn and quiet that later marks itself reading, holds the event loop past the quiet time, and reads again. */
+const MarkedThenBusy = () => {
+  const [reading, setReading] = useState(false);
+  useEffect(() => {
+    void (async () => {
+      await readRuns(company)();
+      await after(300);
+      setReading(true);
+      await after(0);
+      const until = Date.now() + 1_200;
+      while (Date.now() < until);
+      await after(0);
+      await readRuns(company)();
+      setReading(false);
+    })();
+  }, []);
+  return createElement('p', reading ? { 'data-reading': '' } : null, reading ? 'reading' : 'read it all');
+};
 /* A panel that reads the service every 300 ms for as long as it is drawn. */
 const Polling = () => {
   useEffect(() => {
@@ -101,6 +119,12 @@ describe('THE COUNT HARNESS COUNTS EVERY READ OF AN OPENING, OR FAILS THE OPENIN
     };
     const opened = await openPanel(slow, FOUNDER, panelReading(readRuns(slow), readRuns(slow)));
     /* RED WHEN: an opening is held open only by the time since a read started, so a read answered after that time closes it and the next read is lost. */
+    expect(opened.routes).toEqual(plus(frame.routes, { [NAMED]: 2 }));
+  });
+
+  it('a page that says it is still reading holds the opening open through work that holds the event loop', async () => {
+    const opened = await openPanel(company, FOUNDER, createElement(MarkedThenBusy));
+    /* RED WHEN: an opening ends on time since its last read alone, so a read after work that held the loop past it is lost. */
     expect(opened.routes).toEqual(plus(frame.routes, { [NAMED]: 2 }));
   });
 

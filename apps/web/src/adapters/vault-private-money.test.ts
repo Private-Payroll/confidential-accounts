@@ -1,33 +1,32 @@
 // @vitest-environment jsdom
-import { seatOpenedFor } from '../../../../src/testing/directory-seats.js';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { newSigningKeypair, newWrappingKeypair, type Hex } from '../../../../src/core/crypto.js';
-import type { Asset, AssetRegistry } from '../../../../src/core/assets.js';
-import { SealedNotePool } from '../../../../src/midnight/vault-pool.js';
-import { directoryEntryMade } from '../../../../src/midnight/seat-directory.js';
-import { recordsKeypairFrom } from '../../../../src/midnight/company-nonce-secret.js';
-import { HttpSealedPoolStore } from 'vaults-web-shared/http-sealed-pool-store.js';
-import { serviceAnswered } from 'vaults-web-shared/service-transport.js';
 import { identityFromSecret } from 'midnight-identity';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
+import { companyLabelOf, readAccountAddress } from 'midnight-identity/profile/company-label';
 import { signDirectoryEntry, signRecordsKey } from 'midnight-identity/profile/records-key';
-import type { CompanyLabel } from 'midnight-identity/profile/company-label';
-import { openViewOf } from './filing-judge.js';
-import { manifestKept, storeReachOver } from '../../../../src/testing/writes-over-a-send.js';
-import { readRoutesOverSend } from '../../../../src/testing/service-routes-in-memory.js';
+import type * as CompanyJudges from 'vaults-web-shared/company-judges.js';
+import { HttpSealedPoolStore } from 'vaults-web-shared/http-sealed-pool-store.js';
+import type * as Keyring from 'vaults-web-shared/keyring.js';
+import type * as ServiceTransport from 'vaults-web-shared/service-transport.js';
+import { serviceAnswered } from 'vaults-web-shared/service-transport.js';
+import type * as WalletAsks from 'vaults-web-shared/wallet-asks.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 
-/*
- * A VAULT'S PRIVATE MONEY THROUGH THE ADAPTER, WITH THE SHARED READER AND THE
- * POOL AS THEY ARE. The keyring, the service and the page's vault worker are
- * stood in for. The pool is the product's own: sealed and wrapped to the
- * signer with `SealedNotePool`, filed signed through `HttpSealedPoolStore` to
- * a stand-in of the service's records route, and read back the same way, so
- * what is opened is opened with this signer's own secrets and believed only
- * when a seat the company's directory names filed it, checked against who
- * holds the company as the person's own wallet reads it (stood in), with an
- * entry signed by a real wallet's committee key. `deviceVaultHoldings` compares it with
- * the chain's notes as it does for the legacy page's payments.
- */
+import type { Asset, AssetRegistry } from '../../../../src/core/assets.js';
+import { type Hex, newSigningKeypair, newWrappingKeypair } from '../../../../src/core/crypto.js';
+import { recordsKeypairFrom } from '../../../../src/midnight/company-nonce-secret.js';
+import { fromWire, type WireVersion } from '../../../../src/midnight/sealed-record-wire.js';
+import { directoryEntryMade } from '../../../../src/midnight/seat-directory.js';
+import { SealedNotePool } from '../../../../src/midnight/vault-pool.js';
+import { seatOpenedFor } from '../../../../src/testing/directory-seats.js';
+import { readRoutesOverSend } from '../../../../src/testing/service-routes-in-memory.js';
+import { manifestKept, storeReachOver } from '../../../../src/testing/writes-over-a-send.js';
+import type * as FilingJudge from './filing-judge.js';
+import { openViewOf } from './filing-judge.js';
+import type { readVaultPrivateMoney as ReadVaultPrivateMoney } from './vault-private-money.js';
+
+/* A vault's private money read through the adapter, with the product's own pool, store and reader; only the
+ * keyring, the service and the page's vault worker are stood in for. */
 /* A view of the company opened afresh for each read, as each opening of a page opens one. */
 const aViewOf = (company: string) => openViewOf(company);
 const VAULT = 'ab'.repeat(32);
@@ -35,20 +34,26 @@ const TOKEN = 'c1'.repeat(32);
 const OTHER_TOKEN = 'c2'.repeat(32);
 const SIGNING = newSigningKeypair();
 const WRAPPING = newWrappingKeypair();
+/* Priya's seat, made for her own wallet's committee key, and the opening her directory entry carries. */
+const LABEL = companyLabelOf(new Uint8Array(32).fill(0xc1));
+const ACCOUNT = readAccountAddress('c0'.repeat(32))!;
+const PRIYA = identityFromSecret(new Uint8Array(32).fill(1));
+const COMMITTEE_KEY = committeeKeyFor(PRIYA, LABEL);
+const { seat: SEAT, opening: OPENING } = seatOpenedFor(COMMITTEE_KEY, 1);
 const kr = vi.hoisted(() => ({
   /* The company's seat directory as the service serves it, and the seats the person's own wallet reads seated now. */
   filings: [] as unknown[],
   seated: [] as string[],
   committee: [] as unknown[],
   signedIn: 'u1' as string | null,
-  keys: null as Record<string, string> | null,
+  keys: null as { readonly signingSecret: Hex } | null,
   roster: null as unknown,
   view: null as unknown,
   /* What the wallet's ask of who holds the company does instead of answering, when a test says so. */
   holdersFail: null as Error | null,
-  filed: null as unknown,
+  filed: null as WireVersion | null,
   /* The signing secret of the seat that filed the pool, which entered it in the company's records. */
-  filedBy: null as string | null,
+  filedBy: null as Hex | null,
   asked: [] as string[],
   /* The company key this tab's wallet released, and the seat this signer's own key material makes. */
   companyKey: null as string | null,
@@ -60,7 +65,7 @@ const kr = vi.hoisted(() => ({
   /* Whether the account adopted the vault, as the wallet reads it, and the notes the vault worker's rebuild names. */
   adopted: false,
   refusePut: false,
-  rebuilt: null as Array<{ nonce: string; token: string; value: string; held: string; output: string }> | null,
+  rebuilt: null as { nonce: string; token: string; value: string; held: string; output: string }[] | null,
   /* How often the seat's public half, and the seat's own leaf from its secrets, were asked for. */
   shown: 0,
   ownSeatAsked: 0,
@@ -73,7 +78,7 @@ const kr = vi.hoisted(() => ({
   failJoined: false
 }));
 vi.mock('./filing-judge.js', async (real) => ({
-  ...(await real<typeof import('./filing-judge.js')>()),
+  ...(await real<typeof FilingJudge>()),
   /* The company's keys as its directory gives them (`companyKeysFor`), stood in for by the one key of a company never changed. */
   companyKeysFor: async () => ({
     epoch: 0,
@@ -84,21 +89,17 @@ vi.mock('./filing-judge.js', async (real) => ({
   })
 }));
 vi.mock('vaults-web-shared/keyring.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/keyring.js')>()),
+  ...(await real<typeof Keyring>()),
   currentUser: () => (kr.signedIn === null ? null : { id: kr.signedIn }),
-  forgetLocally: () => {},
+  forgetLocally: () => undefined,
   resumeSession: async () => null,
   canOpenCompanies: () => true,
-  reopenSavedKeys: async () => {},
   pendingSeatsFor: () => [],
-  keysFor: () => kr.keys,
   /* The public half of the seat this tab holds keys for: all a read is given of the seat. */
   seatShownHere: async () => {
     kr.shown += 1;
     const { signingPublicKeyOf } = await import('../../../../src/core/crypto.js');
-    return kr.keys === null
-      ? null
-      : { signingPublicKey: signingPublicKeyOf(kr.keys['signingSecret'] as never).toLowerCase() };
+    return kr.keys === null ? null : { signingPublicKey: signingPublicKeyOf(kr.keys.signingSecret).toLowerCase() };
   },
   companyKeyReleasedFor: () => kr.companyKey,
   /* The wallet window that releases the company key: counted, and it releases the key when opened. */
@@ -112,11 +113,11 @@ vi.mock('vaults-web-shared/keyring.js', async (real) => ({
 }));
 /* The company's roster as this device opens it, stood in for where the page's judges open it. */
 vi.mock('vaults-web-shared/company-judges.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/company-judges.js')>()),
+  ...(await real<typeof CompanyJudges>()),
   openAccountWith: async () => kr.roster
 }));
 vi.mock('vaults-web-shared/wallet-asks.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/wallet-asks.js')>()),
+  ...(await real<typeof WalletAsks>()),
   holdersFromTheWallet: async () => {
     if (kr.holdersFail !== null) throw kr.holdersFail;
     return {
@@ -130,7 +131,7 @@ vi.mock('vaults-web-shared/wallet-asks.js', async (real) => ({
         policyBar: null,
         founding: SEAT,
         foundingCommittee: [{ tag: 'schnorr', value: '11'.repeat(32) }],
-        account: 'c0'.repeat(32)
+        account: ACCOUNT
       },
       vault: null,
       /* The indexer the wallet reads through: the vault is read there on this device, and nowhere else. */
@@ -143,15 +144,19 @@ vi.mock('vaults-web-shared/service-transport.js', async (real) => {
     kr.asked.push(path);
     /* The newest version entered of each record named: the pool's once it is filed, and none of any other. */
     if (path === '/api/accounts/c1/manifest/newest') {
-      const b = JSON.parse(String(init?.body)) as { records: { store: string; kind: string; id: string }[] };
-      const filed = (kr.filed as { version?: number } | null)?.version ?? 0;
+      const b = z
+        .object({ records: z.array(z.object({ store: z.string(), kind: z.string(), id: z.string() })) })
+        .parse(JSON.parse(String(init?.body)));
+      const filed = kr.filed?.version ?? 0;
       return {
         versions: b.records.map((r) => (r.store === 'vault' && r.kind === 'pool' && r.id === VAULT ? filed : 0))
       };
     }
     /* The vault records read by name, each as its own read answers it. */
     if (path === '/api/accounts/c1/vault-records/read') {
-      const b = JSON.parse(String(init?.body)) as { records: { vault: string; record: string }[] };
+      const b = z
+        .object({ records: z.array(z.object({ vault: z.string(), record: z.string() })) })
+        .parse(JSON.parse(String(init?.body)));
       const vaults = [...new Set(b.records.map((r) => r.vault))];
       kr.recordsAsked.push(vaults);
       if (kr.failJoined && vaults.length > 1) throw new Error('a read of many vaults failed');
@@ -163,7 +168,9 @@ vi.mock('vaults-web-shared/service-transport.js', async (real) => {
       };
     }
     if (path === '/api/accounts/c1/records/read') {
-      const b = JSON.parse(String(init?.body)) as { records: { kind: string; id: string; every?: boolean }[] };
+      const b = z
+        .object({ records: z.array(z.object({ kind: z.string(), id: z.string(), every: z.boolean().optional() })) })
+        .parse(JSON.parse(String(init?.body)));
       return {
         records: b.records.map((r) =>
           r.every === true ? { kind: r.kind, id: r.id, versions: [] } : { kind: r.kind, id: r.id, filed: null }
@@ -171,19 +178,20 @@ vi.mock('vaults-web-shared/service-transport.js', async (real) => {
       };
     }
     if (path === '/api/accounts/c1')
-      return { id: 'c1', companyLabel: `co_${'c1'.repeat(32)}`, contractAddress: 'c0'.repeat(32) };
+      return { id: 'c1', companyLabel: `co_${'c1'.repeat(32)}`, contractAddress: ACCOUNT };
     if (path === '/api/accounts/c1/directory') return { filings: kr.filings };
     /* The company's records: the pool filed, entered by the seat that filed it, and the chain holding no anchor yet. */
     if (path.startsWith('/api/accounts/c1/manifest/tree/pending?root=')) {
       if (kr.filed === null || kr.filedBy === null) return { entries: [] };
-      const { fromWire } = await import('../../../../src/midnight/sealed-record-wire.js');
       const { signManifestEntry, vaultRecordEntry } = await import('../../../../src/midnight/record-manifest.js');
-      const pool = fromWire(kr.filed, { vault: 'ab'.repeat(32), record: 'pool' }).sealed;
-      return { entries: [signManifestEntry('c1', vaultRecordEntry('pool', pool), kr.filedBy as never)] };
+      const pool = fromWire(kr.filed, { vault: VAULT, record: 'pool' }).sealed;
+      return { entries: [signManifestEntry('c1', vaultRecordEntry('pool', pool), kr.filedBy)] };
     }
     /* Nothing anchored: every record proven absent from the empty tree. */
     if (path === '/api/accounts/c1/manifest/tree/proofs') {
-      const b = JSON.parse(String(init?.body)) as { records: unknown[]; kinds: unknown[] };
+      const b = z
+        .object({ records: z.array(z.unknown()), kinds: z.array(z.unknown()) })
+        .parse(JSON.parse(String(init?.body)));
       return { records: b.records.map(() => null), kinds: b.kinds.map(() => []), older: [], proof: { siblings: [] } };
     }
     if (path === '/api/accounts/c1/call-state')
@@ -191,7 +199,7 @@ vi.mock('vaults-web-shared/service-transport.js', async (real) => {
     throw new Error(`no answer for ${path}`);
   };
   /* The page's one transport and its older name are the same function, as in the product. */
-  return { ...(await real<typeof import('vaults-web-shared/service-transport.js')>()), api, serviceCall: api };
+  return { ...(await real<typeof ServiceTransport>()), api, serviceCall: api };
 });
 vi.mock('./vault-builder.js', () => ({
   theVaultBuilder: async () => ({
@@ -208,7 +216,7 @@ vi.mock('./vault-builder.js', () => ({
     /* The leaf each directory entry's opening makes, as the worker works it out with the account's own compiled `signerLeaf`. */
     seatOpenings: async (input: { openings: readonly { publicKey: string; scope: string; blinding: string }[] }) => {
       const { leafOfTheContract } = await import('../../../../src/testing/directory-seats.js');
-      return { openings: input.openings.map((o) => ({ leaf: leafOfTheContract(o as never), tag: null })) };
+      return { openings: input.openings.map((o) => ({ leaf: leafOfTheContract(o), tag: null })) };
     },
     /* The account's own heads, and its history at the wallet's indexer: the stand-in chain holds no anchor. */
     anchorHeads: async (i: { after: unknown[] }) => ({
@@ -221,7 +229,6 @@ vi.mock('./vault-builder.js', () => ({
       now: { approvals: 1, signerRoot: '00'.repeat(32), signers: ['00'.repeat(32)] },
       seatsNow: ['00'.repeat(32)]
     }),
-    /* The vault as this device's worker reads it, at the indexer it is handed: the stand-in chain. */
     /* The vault worker's rebuild of the vault's notes, naming what a test says the records name. */
     vaultRebuilt: async () => {
       if (kr.rebuilt === null) throw new Error('no rebuild stood in here');
@@ -271,7 +278,7 @@ const stubRecords = () =>
     const body = (b: unknown, status = 200) => ({ status, json: async () => b });
     if (init.method === 'PUT') {
       if (kr.refusePut) return body({ error: 'a viewer files no vault record' }, 403);
-      const wire = JSON.parse(init.body!);
+      const { wire } = fromWire(JSON.parse(init.body!), { vault: VAULT, record: 'pool' });
       kr.filed = wire;
       return body({ filed: true, record: 'pool', version: wire.version, digest: wire.digest }, 201);
     }
@@ -279,12 +286,6 @@ const stubRecords = () =>
     return body({ error: 'no such route' }, 404);
   });
 
-/* Priya's seat, and her entry in the directory, signed by her own wallet's committee key. */
-const LABEL = `co_${'c1'.repeat(32)}` as CompanyLabel;
-const PRIYA = identityFromSecret(new Uint8Array(32).fill(1));
-const COMMITTEE_KEY = committeeKeyFor(PRIYA, LABEL) as { tag: string; value: string };
-/* Her seat, made for her wallet's key, and the opening her entry carries. */
-const { seat: SEAT, opening: OPENING } = seatOpenedFor(COMMITTEE_KEY, 1);
 /* Its proof sealed under the company's viewing key, which this device unwraps. */
 const ENTRY = directoryEntryMade({
   company: 'c1',
@@ -293,17 +294,10 @@ const ENTRY = directoryEntryMade({
   opening: OPENING,
   signingSecret: SIGNING.secret,
   viewingKey: '5e'.repeat(32) as Hex,
-  signed: signDirectoryEntry(
-    PRIYA,
-    LABEL,
-    'c0'.repeat(32) as never,
-    new Uint8Array(32).fill(0x11),
-    SIGNING.publicKey,
-    SEAT
-  )
+  signed: signDirectoryEntry(PRIYA, LABEL, ACCOUNT, new Uint8Array(32).fill(0x11), SIGNING.publicKey, SEAT)
 });
 /* Her records key for her seat, as her wallet signed it in the same press: the roster carries it. */
-const ATTESTED = signRecordsKey(PRIYA, LABEL, 'c0'.repeat(32) as never, new Uint8Array(32).fill(0x11), SEAT);
+const ATTESTED = signRecordsKey(PRIYA, LABEL, ACCOUNT, new Uint8Array(32).fill(0x11), SEAT);
 const VAULT_KEYS = {
   committeeKey: COMMITTEE_KEY,
   recordsKey: ATTESTED.recordsKey,
@@ -317,7 +311,7 @@ const RECORDS = recordsKeypairFrom(new Uint8Array(32).fill(0x11));
 
 /** The pool filed by `filer`, wrapped under `seat` to `to`, holding `notes`. */
 async function filePool(
-  notes: Array<{ nonce: Hex; token: Hex; value: bigint }>,
+  notes: { nonce: Hex; token: Hex; value: bigint }[],
   filer = SIGNING,
   to = RECORDS.publicKey,
   seat = SEAT
@@ -354,7 +348,7 @@ const chainHolding = (notes: typeof NOTES) => ({
 });
 
 /** What a read found, when it found amounts. */
-function heldOf(answer: Awaited<ReturnType<typeof import('./vault-private-money.js').readVaultPrivateMoney>>) {
+function heldOf(answer: Awaited<ReturnType<typeof ReadVaultPrivateMoney>>) {
   if (answer.of !== 'held') throw new Error(`the read found ${answer.of}, not amounts`);
   return answer;
 }
@@ -390,12 +384,7 @@ beforeEach(() => {
   kr.filings = [{ company: 'c1', version: 1, change: { kind: 'claim', entry: ENTRY } }];
   kr.seated = [SEAT];
   kr.committee = [COMMITTEE_KEY];
-  kr.keys = {
-    signerId: 's1',
-    signingSecret: SIGNING.secret,
-    wrappingSecret: WRAPPING.secret,
-    blinding: 'cc'.repeat(32)
-  };
+  kr.keys = { signingSecret: SIGNING.secret };
   kr.roster = {
     id: 'c1',
     signers: [
@@ -551,7 +540,7 @@ describe("a vault's private money, read on this device", () => {
       ['OTHER', '123.45']
     ]);
     /* RED WHEN: a read of a vault's private money files the rebuilt pool, signed on the page with the seat's secret. */
-    expect((kr.filed as { version: number }).version).toBe(1);
+    expect(kr.filed?.version).toBe(1);
   });
 
   /* RED WHEN: a vault whose pool was never opened and whose chain holds no note is shown as a failed read, or as holding an amount of zero in each token. */
@@ -607,21 +596,11 @@ describe("a vault's private money, read on this device", () => {
     expect(kr.released, 'a read opened a wallet window').toBe(0);
     kr.companyKey = COMPANY_KEY;
     /* RED WHEN: a seat whose signing key no believed directory entry names reads the pool under some other seat. */
-    kr.keys = {
-      signerId: 's1',
-      signingSecret: newSigningKeypair().secret,
-      wrappingSecret: WRAPPING.secret,
-      blinding: 'cc'.repeat(32)
-    };
+    kr.keys = { signingSecret: newSigningKeypair().secret };
     expect(await readVaultPrivateMoney('u1', aViewOf('c1'), VAULT, { registry: REGISTRY }), 'another seat').toEqual(
       COULD_NOT('other')
     );
-    kr.keys = {
-      signerId: 's1',
-      signingSecret: SIGNING.secret,
-      wrappingSecret: WRAPPING.secret,
-      blinding: 'cc'.repeat(32)
-    };
+    kr.keys = { signingSecret: SIGNING.secret };
     expect(
       await readVaultPrivateMoney('u1', aViewOf('c1'), VAULT, { registry: REGISTRY }),
       "the same pool, with this signer's own records key"
@@ -647,7 +626,7 @@ describe("a vault's private money, read on this device", () => {
     });
     expect(asked).toBe(1);
     expect(typeof here === 'string' ? here : [here.mine.signerId, here.company, here.account, here.companyKey]).toEqual(
-      [SEAT.toLowerCase(), LABEL, 'c0'.repeat(32), COMPANY_KEY]
+      [SEAT.toLowerCase(), LABEL, ACCOUNT, COMPANY_KEY]
     );
     expect(
       await seatAndRecordsHere('u1', aViewOf('c1'), async () => {
@@ -685,7 +664,7 @@ describe("a vault's private money, read on this device", () => {
     /* RED WHEN: the seat's signing secret or blinding reaches what a read is given, or its leaf is worked out from them. */
     const given = JSON.stringify(here, (_k, v) => (v instanceof Uint8Array ? Buffer.from(v).toString('hex') : v));
     expect(given).not.toContain(SIGNING.secret);
-    expect(given).not.toContain('cc'.repeat(32));
+    expect(given).not.toContain(OPENING.blinding);
     expect(Object.keys(here)).not.toContain('signingSecret');
     expect(kr.ownSeatAsked).toBe(0);
     expect(kr.shown).toBe(1);
@@ -696,7 +675,7 @@ describe("a vault's private money, read on this device", () => {
     await expect(here.records('pool').put(VAULT, { ...pool!, version: pool!.version + 1 })).rejects.toThrow(
       /a read files nothing/
     );
-    expect((kr.filed as { version: number }).version).toBe(1);
+    expect(kr.filed?.version).toBe(1);
   });
 
   /* RED WHEN: somebody else signed in, or no keys for the company on this device, reads anything, or no keys is shown as a record not believed; or two assets naming one private token are read as either. */
@@ -712,12 +691,7 @@ describe("a vault's private money, read on this device", () => {
     expect(await readVaultPrivateMoney('u1', aViewOf('c1'), VAULT, { registry: REGISTRY }), 'no keys').toEqual(
       COULD_NOT('no-keys')
     );
-    kr.keys = {
-      signerId: 's1',
-      signingSecret: SIGNING.secret,
-      wrappingSecret: WRAPPING.secret,
-      blinding: 'cc'.repeat(32)
-    };
+    kr.keys = { signingSecret: SIGNING.secret };
     expect(
       await readVaultPrivateMoney('u1', aViewOf('c1'), VAULT, {
         registry: registryOf([asset('A', 6, TOKEN), asset('B', 6, TOKEN.toUpperCase())])
@@ -729,8 +703,7 @@ describe("a vault's private money, read on this device", () => {
 
 /* A second vault the account adopted: no pool of it is filed, and the chain holds no note of it. */
 const SECOND = 'cd'.repeat(32);
-const amountsOf = (a: Awaited<ReturnType<typeof import('./vault-private-money.js').readVaultPrivateMoney>>) =>
-  heldOf(a).amounts.map((x) => x.symbol);
+const amountsOf = (a: Awaited<ReturnType<typeof ReadVaultPrivateMoney>>) => heldOf(a).amounts.map((x) => x.symbol);
 
 describe("every adopted vault's private money, read through one view of the company", () => {
   beforeEach(() => {

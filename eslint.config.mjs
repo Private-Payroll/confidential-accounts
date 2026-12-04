@@ -3,6 +3,7 @@
 
 import { createRequire } from 'node:module';
 
+import code from './lint/code-rules.mjs';
 import comments from './lint/comment-rules.mjs';
 
 const lintPackages = createRequire(new URL('./lint/package.json', import.meta.url));
@@ -76,8 +77,10 @@ export default defineConfig(
     languageOptions: { ...tseslint.configs.disableTypeChecked.languageOptions, globals: globals.node }
   },
   {
-    plugins: { 'simple-import-sort': simpleImportSort, 'unused-imports': unusedImports, comments },
+    plugins: { 'simple-import-sort': simpleImportSort, 'unused-imports': unusedImports, comments, code },
     rules: {
+      'code/no-version-literal': 'error',
+      'code/no-foreign-error-text': 'error',
       'comments/at-most-two-lines': 'error',
       'comments/no-dates-or-ids': 'error',
       'comments/disable-needs-reason': 'error',
@@ -104,6 +107,11 @@ export default defineConfig(
       '@typescript-eslint/consistent-type-imports': ['error', { fixStyle: 'inline-type-imports' }],
       '@typescript-eslint/no-namespace': ['error', { allowDeclarations: true }]
     }
+  },
+  {
+    // The toolchain's versions are pinned in this one file, and read from it everywhere else.
+    files: ['.github/checks/toolchain.mjs'],
+    rules: { 'code/no-version-literal': 'off' }
   },
   {
     files: ['apps/**/*.ts', 'apps/**/*.tsx', 'packages/ui/**/*.ts', 'packages/ui/**/*.tsx'],

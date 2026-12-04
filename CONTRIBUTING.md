@@ -128,6 +128,19 @@ title to read without one.
 
 **Nothing runs on a push to your own branch.** `.github/workflows/ci.yml` decides all of this.
 
+**`done` is the one check a pull request may be required to pass.** It is green only when every
+other job passed or was skipped where skipping is allowed. A skipped job in a matrix shows no mark
+of its own, so requiring a key check would wait for ever.
+
+**The key tests run only when `changes` says a change can break one**, because they take up to
+forty-five minutes a group. They also run every night on `main` and by hand, in a run with its own
+concurrency group so a merge's run is not queued behind them. Runs are cancelled on a pull request
+and never on `main`, so every commit there keeps a completed check.
+
+**Credentials are not kept after checkout**, since nothing here pushes and a change from outside
+brings files that run on the runner. **Every job has a time limit**, so a hung step cannot run for
+six hours.
+
 ## The shape a change is expected to have
 
 - **An assertion names the change that turns it red.** A test that cannot fail is worse than no test,

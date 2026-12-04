@@ -1,29 +1,6 @@
 {
-  /*
-   * THE SHARED BROWSER CODE, BUILT INTO DECLARATIONS FOR THIS APPLICATION.
-   *
-   * This application reads the shared package (`vaults-web-shared`) through
-   * the declarations built here, not through its source, so that code is
-   * checked under the package's own settings, which this config extends, and
-   * never a second time under this application's stricter ones. The
-   * application's config names this one in its `references`, and building the
-   * application (`tsc -b --force`) builds this first.
-   *
-   * It includes the package, all of the product's own code under `src/`, the
-   * contract's code under `contracts/src/`, and the listings the vault worker
-   * checks its proving material against: the compiler's listing of each
-   * contract's files and the pins of the network's shielded circuits, and the
-   * one wallet file the test helper under `src/testing/` seals saved keys with
-   * as the wallet does (`apps/wallet/src/keyring/seal-key.ts`). That is more than the package
-   * reaches: a config that another references must name every file its program
-   * reads, and the files the package reaches reach others across those folders.
-   * So each of those files must also be one a declaration can be written for.
-   * A new import of a file outside these folders is refused by name rather
-   * than read quietly. Tests, and the test tooling that starts a database
-   * server, are left out: nothing outside them imports them.
-   *
-   * Only declarations are written, under `dist/`, which is never committed.
-   */
+  // Builds the shared browser code into declarations under `dist/` for the web application.
+  // A config another references must name every file its program reads, hence the wide include list.
   "extends": "../../packages/web-shared/tsconfig.json",
   "compilerOptions": {
     "noEmit": false,
