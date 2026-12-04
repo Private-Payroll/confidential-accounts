@@ -1,21 +1,6 @@
 #!/usr/bin/env bash
-#
-# Prints a working path to compactc, or exits 1.
-#
-# Why this is not just `command -v compactc`:
-#
-# The Compact devtools put a symlink at ~/.compact/bin/compactc pointing at the
-# real launcher under ~/.compact/versions/<version>/<platform>/. That launcher
-# resolves its own directory with `dirname $0`, which does not follow symlinks,
-# so invoked through the symlink it looks for compactc.bin next to the symlink
-# and fails with:
-#
-#     ~/.compact/bin/compactc: line 4: ~/.compact/bin/compactc.bin: No such file
-#
-# The compiler is installed and fine. Only that one entry point is broken. So
-# candidates are ordered real-paths-first, and every candidate is verified by
-# running it rather than by existing.
-#
+# Prints a working path to compactc, or exits 1. The ~/.compact/bin symlink breaks the launcher,
+# so real paths come first and each candidate is run to verify it.
 set -uo pipefail
 
 # Works, and reports a version. A launcher that runs but prints nothing is the

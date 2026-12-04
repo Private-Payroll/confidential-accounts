@@ -28,7 +28,7 @@ import { companyLabelFrom } from '../../../../src/testing/branded-ids.js';
 import { loggedInSendOrder } from '../../../wallet/src/actions/records-carried.test-support.js';
 import type * as VaultBuilder from '../adapters/vault-builder.js';
 import { ENGLISH } from '../english.test-support.js';
-import { untilPageShown } from '../page-shown.test-support.js';
+import { STILL_READING, untilPageShown } from '../page-shown.test-support.js';
 import type { Session } from '../session.js';
 import { type Called, calledAs } from './screen-carried.test-support.js';
 
@@ -696,24 +696,26 @@ const drawn = async (
   return untilPageShown(view.container, limitMs);
 };
 
-/* An opening is counted until its reads go quiet (none in flight, none started for QUIET_MS); one not quiet by OPENING_MS fails. */
+/* An opening is counted until it is done: no read in flight, nothing drawn marked as still being read, none started for QUIET_MS. */
 const QUIET_MS = 800;
 const readsStarted = (routes: readonly string[], asked: readonly string[]): number =>
   routes.length + asked.length + harness().doorsAsked();
 const readsInFlight = (): number => page.inFlight + harness().doorsInFlight();
+/* A page marks what it is still loading or reading, so a read it starts after work that holds the event loop is not taken for quiet. */
+const pageReading = (): boolean => document.querySelector(STILL_READING) !== null;
 const quietened = async (routes: readonly string[], asked: readonly string[], limitMs: number): Promise<void> => {
   const end = Date.now() + limitMs;
   let seen = readsStarted(routes, asked);
   let since = Date.now();
-  while (readsInFlight() > 0 || Date.now() - since < QUIET_MS) {
+  while (readsInFlight() > 0 || pageReading() || Date.now() - since < QUIET_MS) {
     if (Date.now() >= end)
       throw new Error(
-        `the opening's reads were not quiet after ${limitMs} ms (${readsInFlight()} in flight), so its count is not whole`
+        `the opening's reads were not quiet after ${limitMs} ms (${readsInFlight()} in flight${pageReading() ? ', the page still reading' : ''}), so its count is not whole`
       );
     await act(async () => {
       await new Promise((r) => setTimeout(r, 10));
     });
-    if (readsStarted(routes, asked) !== seen) {
+    if (readsStarted(routes, asked) !== seen || pageReading()) {
       seen = readsStarted(routes, asked);
       since = Date.now();
     }

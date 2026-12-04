@@ -1,13 +1,4 @@
-# WHAT IS WATCHED FOR UPDATES, AND THE ONE THING THAT IS DELIBERATELY NOT.
-#
-# THE COMPACT COMPILER IS PINNED AND NOTHING HERE MAY MOVE IT. Its version is
-# declared in .github/checks/toolchain.mjs and in no other place, it is fetched
-# by version on every push, and the version it reports is checked against the
-# version that was asked for. It is not an npm dependency and nothing in this
-# file reaches it - which is worth writing down, because a repository that
-# updates everything automatically invites the assumption that the compiler
-# moves with it. It does not. Moving it is a change somebody makes on purpose,
-# to one constant, and the suite is what says whether it held.
+# The Compact compiler is pinned in .github/checks/toolchain.mjs; nothing here moves it.
 
 version: 2
 
@@ -26,10 +17,7 @@ updates:
           - minor
           - patch
     commit-message:
-      # The subject kinds and the 72-character limit are decided by
-      # .github/checks/commit.mjs, and the message job on every push holds a
-      # pull request to them whoever opened it. `chore(deps): ...` is what
-      # that checker accepts.
+      # Subjects follow .github/checks/commit.mjs; `chore(deps): ...` is what it accepts.
       prefix: chore
       prefix-development: chore
       include: scope

@@ -3,17 +3,6 @@ description: >
   Everything that has to happen to a fresh clone of this repository before any
   check can read it, in the order it has to happen in.
 
-# WHY THIS IS ONE FILE AND NOT REPEATED IN EVERY JOB.
-#
-# The checks below it are meant to be separate ticks on a pull request page, so
-# somebody can see WHICH one failed without opening a log. Separate jobs get
-# separate machines, and every one of them starts from nothing, so every one of
-# them has to do all of this first.
-#
-# Written once, they cannot drift apart. Written five times, the day somebody
-# adds a step to four of them is the day the fifth quietly checks something
-# else.
-
 runs:
   using: composite
   steps:
@@ -21,6 +10,10 @@ runs:
       with:
         node-version-file: .nvmrc
         cache: npm
+        # Both installs read the one download cache: the root's and the linter's.
+        cache-dependency-path: |
+          package-lock.json
+          lint/package-lock.json
 
     # THE NPM THAT INSTALLS IS THE ONE package.json NAMES in packageManager,
     # so a runner's own npm cannot resolve the lockfile differently.
@@ -28,12 +21,7 @@ runs:
       shell: bash
       run: corepack enable npm
 
-    # THE COMPILER IS FETCHED ONCE PER MACHINE AND THEN KEPT.
-    #
-    # It is a release asset rather than a dependency, so nothing else here knows
-    # how to get it. The key carries the version, so moving the pin forward
-    # fetches the new one instead of reusing the old under a name that no longer
-    # describes it.
+    # The compiler is fetched once per machine and kept; the key carries the version, so a new pin fetches anew.
     - uses: actions/cache@v4
       with:
         path: ~/.compact
@@ -45,26 +33,13 @@ runs:
 
     - name: install what the manifest pins
       shell: bash
-      # ONE PACKAGE FETCHES A SET OF BROWSERS WHEN IT IS INSTALLED, AND NOTHING
-      # HERE RUNS A BROWSER. That download is tens of megabytes, from somewhere
-      # this does not cache, on every machine in the matrix, and the day it is
-      # unreachable every mark here goes red for a reason that has nothing to do
-      # with the change being checked. Told not to, it installs the package and
-      # skips the browsers, which is all any of this needs.
+      # Nothing here runs a browser, so skip its download: an unreachable host would fail every check.
       env:
         PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
       run: npm ci
 
-    # THE CONTRACTS ARE COMPILED BEFORE ANYTHING READS THE SOURCE.
-    #
-    # The compiled output is not in this repository, and the TypeScript imports
-    # it by path, so a clone that has not compiled cannot be typechecked and
-    # cannot be tested. Two contracts, two outputs, and the account first: the
-    # vault's generated caller reaches the account's generated module by path
-    # and the account has to be there for it to reach.
-    #
-    # Without proving keys, which take minutes and which nothing here reads. A
-    # proof is made where a transaction is made, not where a check runs.
+    # The account compiles first: the vault's generated caller imports the account's generated module.
+    # Proving keys are skipped; nothing here reads them.
     - name: compile the account
       shell: bash
       run: npm run compact:fast
@@ -73,9 +48,7 @@ runs:
       shell: bash
       run: npm run compact:vault
 
-    # The library the wallet and the payroll share is consumed the way anything
-    # outside it consumes it: through its published entry points, at the built
-    # output. That output is not in this repository either.
+    # The shared library is consumed through its built output, which is not in the repository.
     - name: build the shared library
       shell: bash
       run: npm run identity:build

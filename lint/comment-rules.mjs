@@ -3,7 +3,7 @@
 const MONTH =
   '(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)';
 // What a comment may not carry: when it was written, which piece of work or finding it came from, or who decided it.
-const NOT_IN_A_COMMENT = [
+export const NOT_IN_A_COMMENT = [
   [
     'a date',
     new RegExp(`\\b\\d{1,2}\\s+${MONTH}\\b|\\b${MONTH}\\.?\\s+\\d{1,2}\\b|\\b20[0-3]\\d\\b|\\b\\d{4}-\\d{2}-\\d{2}\\b`)

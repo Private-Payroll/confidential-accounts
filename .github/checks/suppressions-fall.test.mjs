@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { PROMISE_ENTRIES_ALLOWED, rises } from './suppressions-fall.mjs';
+import { enabledRules, PROMISE_ENTRIES_ALLOWED, rises } from './suppressions-fall.mjs';
 
 const ANY = '@typescript-eslint/no-explicit-any';
 const AWAIT = '@typescript-eslint/await-thenable';
@@ -63,4 +63,28 @@ test('a promise violation is recorded only where it is listed', () => {
   assert.equal(rises({ 'x.ts': { [AWAIT]: one(1) } }, { 'x.ts': { [AWAIT]: one(1) } }).length, 1);
   // RED WHEN an exception is listed again: every file the list named has been fixed.
   assert.equal(PROMISE_ENTRIES_ALLOWED.size, 0);
+});
+
+test('a rule turned on by this change may record what the code already held, and no other may', () => {
+  // RED WHEN a new rule's first record is refused, or the allowance reaches a rule the base already had on.
+  const NEW = 'code/no-version-literal';
+  const head = { 'a.ts': { [ANY]: one(1), [NEW]: one(5) }, 'new.ts': { [NEW]: one(2) } };
+  assert.deepEqual(rises({ 'a.ts': { [ANY]: one(1) } }, head, new Set([NEW])), []);
+  assert.ok(rises({ 'a.ts': { [ANY]: one(1) } }, head).length > 0);
+  assert.ok(rises({ 'a.ts': { [ANY]: one(0) } }, { 'a.ts': { [ANY]: one(1) } }, new Set([NEW])).length > 0);
+});
+
+test('a promise rule is held to its list even when it is turned on here', () => {
+  // RED WHEN turning a promise rule on lets its violations be recorded anywhere.
+  assert.equal(rises({}, { 'x.ts': { [AWAIT]: one(1) } }, new Set([AWAIT])).length > 0, true);
+});
+
+test('the rules a configuration turns on are read from every block, and a rule turned off is not one', () => {
+  // RED WHEN a rule set as off, as 0 or as ['off'] counts as on, or a block's rules after the first are missed.
+  const on = enabledRules([
+    { rules: { a: 'error', b: 'off' } },
+    { files: ['x'] },
+    { rules: { c: ['warn', {}], d: 0, e: ['off'] } }
+  ]);
+  assert.deepEqual([...on].sort(), ['a', 'c']);
 });

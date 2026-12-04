@@ -1,11 +1,5 @@
 {
-  /*
-   * THE COMPONENT KIT'S TYPECHECK.
-   *
-   * A kit file reaches its neighbours by the package's own name, the way an
-   * application that uses the kit reaches them, so one spelling works on both
-   * sides of the package boundary.
-   */
+  // Kit files reach each other by the package's own name, as an application using the kit does.
   "compilerOptions": {
     "target": "ES2022",
     "module": "ESNext",
