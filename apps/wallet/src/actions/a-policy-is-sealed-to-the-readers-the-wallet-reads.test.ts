@@ -12,7 +12,7 @@ import { sealPoliciesToNewSignersHere } from '../../../../packages/web-shared/sr
 import type { Hex } from '../../../../src/core/crypto.js';
 import { grantEntryOf, readerIdOf } from '../../../../src/midnight/grants-record.js';
 import { openSpendingPolicy, SPENDING_POLICY_KIND } from '../../../../src/midnight/spending-policy-record.js';
-import { peopleRecords } from '../../../../src/server/a-company-of-two-seats.test-support.js';
+import { recordsUnder } from '../../../../src/server/a-company-of-two-seats.test-support.js';
 import {
   aCompanyWhoseSignersChange,
   ADA,
@@ -73,7 +73,7 @@ describe("A SPENDING POLICY SEALED THROUGH THE WALLET'S OWN DOOR", () => {
       )
     );
     expect(resealed).toMatchObject({ sealed: [expect.any(String)], refused: [] });
-    const versions = await peopleRecords().versions(CO, SPENDING_POLICY_KIND, resealed.sealed[0]!);
+    const versions = await (await recordsUnder()).versions(SPENDING_POLICY_KIND, resealed.sealed[0]!);
     const rheaOpens = { signerId: readerIdOf(RHEA.recipient), wrappingSecret: RHEA.wrappingSecret };
     expect(() => openSpendingPolicy(versions[version - 1]!, rheaOpens)).toThrow(/not sealed to you/u);
     /* RED WHEN: a policy sealed through the wallet's door does not open for a reader granted the policy purpose. */

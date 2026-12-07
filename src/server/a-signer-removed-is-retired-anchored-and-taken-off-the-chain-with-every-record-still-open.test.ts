@@ -8,7 +8,7 @@ import { attestedIn } from 'vaults-web-shared/vault-page-doors.js';
 import { describe, expect, it } from 'vitest';
 
 import { throughAView } from '../testing/anchor-doors-through-a-view.js';
-import { aRecordFiledBy } from './a-company-of-two-seats.test-support.js';
+import { aRecordFiledBy, keptNow } from './a-company-of-two-seats.test-support.js';
 import {
   aCompanyWhoseSignersChange,
   ADA,
@@ -29,7 +29,6 @@ import {
   seatOf,
   seatsOnTheChain,
   sendAs,
-  store,
   walletOf
 } from './a-company-whose-signers-change-on-the-chain.test-support.js';
 
@@ -43,7 +42,7 @@ const EVERY_POLICY = { kinds: [{ store: 'company' as const, kind: 'spending-poli
  * the service keeps beside her first and every device passes over. Returns its version.
  */
 const aSecondEntryForAdasSeat = async (): Promise<number> => {
-  const version = (await store().directoryFilingsOf(CO)).length + 1;
+  const version = (await keptNow.at(CO).read((r) => r.directoryFilingsOf())).length + 1;
   const filing = { company: CO, version, change: { kind: 'claim', entry: seatOf('ada', 1).entry } };
   const r = await sendAs('ada')(`/api/accounts/${CO}/directory/${version}`, {
     method: 'POST',
@@ -88,7 +87,7 @@ describe("A SIGNER REMOVED FROM THE SIGNERS' OWN DEVICES, TRACED TO THE CHAIN", 
      * beside the proposal, or the retirement is filed and not anchored at once.
      */
     expect(carried).toMatchObject({ state: 'done' });
-    const proposal = (await store().listProposals(CO)).at(-1)!;
+    const proposal = (await keptNow.at(CO).read((r) => r.listProposals())).at(-1)!;
     expect(proposal.status).toBe('executed');
     expect(new Set(proposal.retirementSignatures?.map((x) => `${x.signedFor} ${x.publicKey}`))).toEqual(
       new Set([`5 ${ADA.statement.signingKey}`, `5 ${BO.statement.signingKey}`])
@@ -107,7 +106,7 @@ describe("A SIGNER REMOVED FROM THE SIGNERS' OWN DEVICES, TRACED TO THE CHAIN", 
     expect(seatsOnTheChain()).toEqual([ADA.seat, BO.seat]);
 
     /* The directory, as each staying device believes it: Cy retired at the seat bar, keeping the policy version Cy filed, with Cy's own statement. */
-    const filed = (await store().directoryFilingsOf(CO)).at(-1)!;
+    const filed = (await keptNow.at(CO).read((r) => r.directoryFilingsOf())).at(-1)!;
     expect(filed.change).toMatchObject({
       kind: 'retire',
       seat: CY.seat,

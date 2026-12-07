@@ -24,9 +24,9 @@ import {
   headersHeld,
   keptNow,
   KEY,
-  peopleRecords,
-  sendAs,
-  store
+  readCompany,
+  recordsUnder,
+  sendAs
 } from './a-company-of-two-seats.test-support.js';
 
 /** Acme's roster at `version`, as Ada's device seals and signs each: one seat, hers. */
@@ -73,10 +73,10 @@ aCompanyOfTwoSeats(undefined, {
   beforeTheAnchor: async () => {
     for (const v of [2, 3]) {
       const rec = rosterAt(v);
-      await peopleRecords().put(rec);
+      await (await recordsUnder()).put(rec);
       await enteredByAda([companyRecordEntry(rec)]);
     }
-    await enteredByAda([directoryEntry((await store().directoryFilingsOf(CO))[0]!)]);
+    await enteredByAda([directoryEntry((await readCompany((r) => r.directoryFilingsOf()))[0]!)]);
     await enteredByAda([companyRecordEntry(ACME_STATE)]);
     const filing = signProposalFiling(
       CO,
@@ -125,7 +125,7 @@ describe('THE FOUNDING DEVICE ANCHORS A COMPANY WHOSE ROSTER WAS FILED AGAIN BEF
     expect(first.changes.filter((c) => c.leaf.kind === 'roster').map((c) => c.leaf.version)).toEqual([1, 2, 3]);
     expect(first.changes.some((c) => c.leaf.kind === 'state' && c.leaf.version === 1)).toBe(true);
     /* RED WHEN: entering the first roster late makes the service serve it as the newest. */
-    expect(await store().newestEnteredOf(CO, ['company:roster:signers'])).toEqual([3]);
+    expect(await readCompany((r) => r.newestEnteredOf(['company:roster:signers']))).toEqual([3]);
   });
 
   it('is believed founded by its founding seat on every device', async () => {

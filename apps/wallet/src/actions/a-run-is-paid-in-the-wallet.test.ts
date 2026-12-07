@@ -651,7 +651,7 @@ describe('EVERY CALL THE PAYMENT MAKES IS ONE ITS ENTRY LISTS', () => {
     const shape = intentShapeOf('pay-run')!;
     /* RED WHEN: a payment, a merge or the charge is not counted as a send, or a read is. */
     for (const p of [
-      '/api/proposals/prp_1/charge',
+      '/api/accounts/acc_1/proposals/prp_1/charge',
       `/api/accounts/acc_1/vaults/${VAULT}/payout`,
       `/api/accounts/acc_1/vaults/${VAULT}/merge`,
       `/api/accounts/acc_1/vaults/${VAULT}/public-payout`
@@ -660,8 +660,8 @@ describe('EVERY CALL THE PAYMENT MAKES IS ONE ITS ENTRY LISTS', () => {
     }
     for (const [m, p] of [
       ['GET', '/api/accounts/acc_1/runs'],
-      ['GET', `/api/vaults/${VAULT}/records/pool`],
-      ['POST', '/api/proposals/prp_1/standing']
+      ['GET', `/api/accounts/acc_1/vaults/${VAULT}/records/pool`],
+      ['POST', '/api/accounts/acc_1/proposals/prp_1/standing']
     ] as const) {
       expect(routeOf(shape, m, p), `${m} ${p}`).not.toBeNull();
       expect(routeOf(shape, m, p)!.sends, `${m} ${p}`).toBeUndefined();

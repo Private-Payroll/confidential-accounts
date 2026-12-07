@@ -11,10 +11,13 @@ import { movementOfPayslip, type PayslipCircuits } from 'vaults-web-shared/paysl
 import type { ChainReader } from 'vaults-web-shared/payslip-worker-client.js';
 import { describe, expect, it } from 'vitest';
 
-import { partVersionsOf, PostgresStore } from '../db/postgres-store.js';
+import { CompanyStore } from '../db/company-store.js';
+import { PostgresStore } from '../db/postgres-store.js';
+import type { CompanyWriteScopeOf } from '../db/scopes.js';
 import { MidnightCommitments } from '../midnight/commitments.js';
 import type { PayoutTree } from '../midnight/payout-tree.js';
 import { paidMovementOfLeaf, payoutLeafOf } from '../midnight/payout-tree.js';
+import { deployedAt } from '../testing/an-account-harness.js';
 import { registryWithTestPrivateForms } from '../testing/assets.js';
 import { freshDatabase } from '../testing/fresh-store.js';
 import { payeeFor } from '../testing/payees.js';
@@ -27,13 +30,13 @@ import {
 } from '../testing/payslips-of-a-run-drawn-here.js';
 import { vaultDetails } from '../testing/vault-details.js';
 import { AccountService } from './account.js';
-import { companyForOffer } from './company-address.js';
+import { companyUnderLabel } from './company-address.js';
 import { type Hex, randomBytes, toHex, unseal, unwrapKey } from './crypto.js';
 import { SimulatedLedger } from './ledger.js';
 import { PayrollService } from './payroll.js';
 import { payslipKeypairForWallet } from './payslip-key.js';
-import { NOT_YOUR_PAYSLIP, openPayslip, type SealedPayslip } from './payslip-open.js';
-import type { RosterEmployee, SealedAccount, SealedRun } from './types.js';
+import { NotYourPayslip, openPayslip, type SealedPayslip } from './payslip-open.js';
+import type { RosterEmployee, SealedRun } from './types.js';
 
 /** The compiled contracts' own circuits, as the device's reader calls them. */
 const CIRCUITS: PayslipCircuits = { details: vaultDetails, leafOf: payoutLeafOf, movementOf: paidMovementOfLeaf };
@@ -62,23 +65,15 @@ const harness = async () => {
   const payroll = new PayrollService(store);
   /* The people every company's devices admitted, as their records read. */
   const people: RosterEmployee[] = [];
-  return { store, sql, url, ledger, accounts, payroll, people };
+  /* The scope of every company made here, from the check that made it. */
+  const scopes: CompanyWriteScopeOf[] = [];
+  return { store, sql, url, ledger, accounts, payroll, people, scopes };
 };
 type H = Awaited<ReturnType<typeof harness>>;
 
-/** Writes where the company's account is, as its deploy writes it. */
-const deployedAt = async (h: H, id: string, at: Partial<Pick<SealedAccount, 'contractAddress' | 'addressSource'>>) => {
-  const kept = await h.accounts.require(id);
-  await h.store.writeDeploy(
-    id,
-    { contractAddress: kept.contractAddress, addressSource: kept.addressSource, ...at },
-    partVersionsOf(kept).deploy
-  );
-};
-
 /** Every run the store keeps, of every company. */
 const everyRunKept = async (h: H): Promise<SealedRun[]> =>
-  (await Promise.all((await h.store.listAccounts()).map((a) => h.store.listRuns(a.id)))).flat();
+  (await Promise.all(h.scopes.map((scope) => h.store.at(scope).read((r) => r.listRuns())))).flat();
 
 const company = async (h: H, name = 'Acme') => {
   const created = await h.accounts.create(
@@ -88,10 +83,12 @@ const company = async (h: H, name = 'Acme') => {
     undefined,
     drawCompanyLabel()
   );
-  const rec = await h.accounts.require(created.account.id);
-  await deployedAt(h, created.account.id, { addressSource: 'chain' });
+  h.scopes.push(created.scope);
+  const rec = await h.accounts.require(created.scope);
+  await deployedAt(h, created.scope, { addressSource: 'chain' });
   return {
     accountId: created.account.id,
+    scope: created.scope,
     viewingKey: created.viewingKey,
     by: created.secrets[0]!.signerId,
     address: String(rec.contractAddress).toLowerCase(),
@@ -130,11 +127,11 @@ const hireHere = (h: H, c: C, who: string, asset = TEST_TOKEN) => {
 };
 /** The company's account now, which a run drawn or a leg raised names. */
 const accountNow = async (h: H, c: C): Promise<string | null> =>
-  (await companyForOffer(h.store, c.accountId))?.account ?? null;
+  (await companyUnderLabel(h.store, c.label))?.account ?? null;
 /** The period's run, drawn on a signer's device over the people it admitted; its id. */
 const drawHere = async (h: H, c: C, period: string): Promise<string> =>
   aRunDrawnHere(
-    h.store,
+    h.store.at(c.scope),
     c.here,
     period,
     h.people.filter((p) => p.accountId === c.accountId),
@@ -142,7 +139,7 @@ const drawHere = async (h: H, c: C, period: string): Promise<string> =>
   );
 /** One leg of a run already drawn, raised as a signer's device raises it, with real material. */
 const raiseLegHere = async (h: H, c: C, runId: string, asset?: string): Promise<PayoutTree> =>
-  aLegRaisedHere(h.store, c.here, runId, h.people, {
+  aLegRaisedHere(h.store.at(c.scope), c.here, runId, h.people, {
     ...(asset === undefined ? {} : { asset }),
     opensAt: BigInt(NOW),
     closesAt: BigInt(CLOSES),
@@ -170,7 +167,7 @@ const slipsOf = async (
       openPayslip(s, secret);
       return true;
     } catch (e) {
-      if (!(e instanceof Error) || e.message !== NOT_YOUR_PAYSLIP) throw e;
+      if (!(e instanceof NotYourPayslip)) throw e;
       return false;
     }
   });
@@ -205,8 +202,8 @@ const wire = (h: H, paid: Record, opts: { everyCompany?: boolean; serviceSays?: 
       const labels = opts.everyCompany
         ? [
             ...new Set(
-              (await h.store.listAccounts())
-                .map((a) => a.companyLabel)
+              (await Promise.all(h.scopes.map((scope) => h.store.at(scope).read((r) => r.getAccount()))))
+                .map((a) => a?.companyLabel)
                 .filter((l) => typeof l === 'string')
                 .map(String)
             )
@@ -242,7 +239,7 @@ const shown = async (
   const opened = [];
   for (const period of PERIODS) opened.push(...(await fetchMyPayslips(keys, from.label, period, fetcher)).opened);
   const chain = await paymentsOnTheChain(opened, fetcher.reader, INDEXER, CONFIRMED, now, REGISTRY, openedFor);
-  return Object.fromEntries(opened.map((s) => [s.period, chain.get(s.runId)]));
+  return Object.fromEntries(opened.map((s) => [s.period, chain.get(s)]));
 };
 
 describe('each payslip says whether it was paid, from the chain', () => {
@@ -288,19 +285,17 @@ describe('each payslip says whether it was paid, from the chain', () => {
     const mine = await fetchMyPayslips(dana.keys, c.label, '2026-08', fetcher);
     expect(
       (await paymentsOnTheChain(mine.opened, short, INDEXER, CONFIRMED, NOW, REGISTRY, [c.address])).get(
-        mine.opened[0]!.runId
+        mine.opened[0]!
       )
     ).toBe('cannot-tell');
     // RED WHEN a wallet that named no indexer, or a page with no reader, reads as not paid: nothing was read at all.
     expect(
       (await paymentsOnTheChain(mine.opened, fetcher.reader, null, CONFIRMED, NOW, REGISTRY, [c.address])).get(
-        mine.opened[0]!.runId
+        mine.opened[0]!
       )
     ).toBe('cannot-tell');
     expect(
-      (await paymentsOnTheChain(mine.opened, null, INDEXER, CONFIRMED, NOW, REGISTRY, [c.address])).get(
-        mine.opened[0]!.runId
-      )
+      (await paymentsOnTheChain(mine.opened, null, INDEXER, CONFIRMED, NOW, REGISTRY, [c.address])).get(mine.opened[0]!)
     ).toBe('cannot-tell');
     expect(fetcher.reads).toEqual([]);
   });
@@ -317,11 +312,36 @@ describe('each payslip says whether it was paid, from the chain', () => {
     /* RED WHEN a receipt with nowhere to ask reads as not paid. */
     expect(
       (await paymentsOnTheChain([noAddress], fetcher.reader, INDEXER, CONFIRMED, NOW, REGISTRY, [c.address])).get(
-        slip!.runId
+        noAddress
       )
     ).toBe('cannot-tell');
     expect(fetcher.reads).toEqual([]);
     expect(seen.some((r) => r.url.startsWith('/api/payslips/paid'))).toBe(false);
+  });
+
+  it("TWO COMPANIES' SLIPS OF ONE RUN ID EACH READ THEIR OWN COMPANY'S ANSWER", async () => {
+    const h = await harness();
+    const c = await company(h);
+    const other = await company(h, 'Globex');
+    const dana = hireHere(h, c, 'Dana');
+    const { material } = await raiseHere(h, c, '2026-08');
+    /* The payment is recorded at the first company's account only; the payee's wallet opened both. */
+    const paidAt = paidMovementOfLeaf(material.leaves[0]!);
+    const { fetcher } = wire(h, (at) => (at === c.address ? [paidAt] : []));
+    const [slip] = (await fetchMyPayslips(dana.keys, c.label, '2026-08', fetcher)).opened;
+    /* Another company copies the run id onto a slip of its own, naming its own account. */
+    const copied = {
+      ...slip!,
+      issuedBy: other.label,
+      receipt: { ...slip!.receipt!, label: other.label, company: other.address }
+    };
+    const read = await paymentsOnTheChain([slip!, copied], fetcher.reader, INDEXER, CONFIRMED, NOW, REGISTRY, [
+      c.address,
+      other.address
+    ]);
+    /* RED WHEN the answers are keyed by run id alone: one company's answer is read for the other's slip. */
+    expect([read.size, read.get(slip!), read.get(copied)]).toEqual([2, 'paid', 'not-yet']);
+    expect(fetcher.reads.map((r) => r.company).sort()).toEqual([c.address, other.address].sort());
   });
 
   it('A RECEIPT ANSWERS ONLY FOR THE SLIP IT WAS SEALED WITH', async () => {
@@ -459,7 +479,7 @@ describe("a company's month is every slip of its own runs for that month, and no
     await drawHere(h, c, '2026-08');
     expect(await h.payroll.payslipAddressesOf(c.label)).toEqual([{ label: c.label, account: c.address }]);
     const moved = 'cd'.repeat(32);
-    await deployedAt(h, c.accountId, { contractAddress: moved });
+    await deployedAt(h, c.scope, { contractAddress: moved });
     /* RED WHEN the lookup answers with the account the company had before. */
     expect(await h.payroll.payslipAddressesOf(c.label)).toEqual([{ label: c.label, account: moved }]);
     /* RED WHEN an account's address finds a company: the lookup is by label alone. */
@@ -471,8 +491,9 @@ describe("a company's month is every slip of its own runs for that month, and no
     const pool = postgres(h.url, { max: 1, onnotice: () => undefined });
     try {
       const again = await PostgresStore.open(pool);
-      expect(await again.runsOfLabelFor(c.label, '2026-08')).toHaveLength(1);
-      expect(await again.accountsCarrying(c.label)).toEqual([c.accountId]);
+      expect(await again.runsUnderLabel(c.label, '2026-08')).toHaveLength(1);
+      expect(await again.accountUnderLabel(c.label)).toEqual(await again.at(c.scope).read((r) => r.deployOf()));
+      expect(await (await CompanyStore.open(pool)).companyOfLabel(c.label)).toBe(c.accountId);
     } finally {
       await pool.end();
     }
@@ -496,7 +517,7 @@ describe('a payment that can no longer be made does not say "not yet"', () => {
     const noWindow = { ...slip!, receipt: { ...slip!.receipt!, until: null } };
     expect(
       (await paymentsOnTheChain([noWindow], fetcher.reader, INDEXER, CONFIRMED, NOW, REGISTRY, [c.address])).get(
-        slip!.runId
+        noWindow
       )
     ).toBe('cannot-tell');
   });
@@ -533,10 +554,10 @@ describe('what a payslip names cannot be changed by whoever holds the store', ()
     const dana = hireHere(h, c, 'Dana');
     const a = await drawHere(h, c, '2026-08');
     /* The same company, for a while with no address to read a record at. */
-    await deployedAt(h, c.accountId, { contractAddress: 'none yet' });
+    await deployedAt(h, c.scope, { contractAddress: 'none yet' });
     const b = await drawHere(h, c, '2026-09');
     const lengthOf = async (runId: string) =>
-      (await h.store.getRun(runId))!.payslips.map((p) => JSON.stringify(p.receipt).length);
+      (await h.store.at(c.scope).read((r) => r.getRun(runId)))!.payslips.map((p) => JSON.stringify(p.receipt).length);
     // RED WHEN a receipt naming no company is written shorter: the store could tell which receipts point at no record.
     expect(await lengthOf(b)).toEqual(await lengthOf(a));
     // Raised there, the receipt opens to one naming no company and says it cannot tell. RED WHEN the stand-in is read as an address.
@@ -548,7 +569,7 @@ describe('what a payslip names cannot be changed by whoever holds the store', ()
     expect(opened.receipt).not.toBeNull();
     expect(opened.receipt!.company).toBeNull();
     expect(
-      (await paymentsOnTheChain([opened], fetcher.reader, INDEXER, CONFIRMED, NOW, REGISTRY, [c.address])).get(b)
+      (await paymentsOnTheChain([opened], fetcher.reader, INDEXER, CONFIRMED, NOW, REGISTRY, [c.address])).get(opened)
     ).toBe('cannot-tell');
     expect(fetcher.reads).toEqual([]);
   });
@@ -574,9 +595,7 @@ describe('the device builds the value it looks for from what the payee holds, an
     const [elis] = (await fetchMyPayslips(eli.keys, c.label, '2026-08', fetcher)).opened;
     /* The control: Eli's own slip, with his own receipt, reads paid. */
     expect(
-      (await paymentsOnTheChain([elis!], fetcher.reader, INDEXER, CONFIRMED, NOW, REGISTRY, [c.address])).get(
-        elis!.runId
-      )
+      (await paymentsOnTheChain([elis!], fetcher.reader, INDEXER, CONFIRMED, NOW, REGISTRY, [c.address])).get(elis!)
     ).toBe('paid');
     // The service seals Eli's secrets onto Dana's slip. RED WHEN what the page looks for does not bind the payee's own address.
     const forged = {
@@ -584,9 +603,7 @@ describe('the device builds the value it looks for from what the payee holds, an
       receipt: { ...danas!.receipt!, nonce: elis!.receipt!.nonce, blinding: elis!.receipt!.blinding }
     };
     expect(
-      (await paymentsOnTheChain([forged], fetcher.reader, INDEXER, CONFIRMED, NOW, REGISTRY, [c.address])).get(
-        danas!.runId
-      )
+      (await paymentsOnTheChain([forged], fetcher.reader, INDEXER, CONFIRMED, NOW, REGISTRY, [c.address])).get(forged)
     ).toBe('not-yet');
   });
 
@@ -598,7 +615,7 @@ describe('the device builds the value it looks for from what the payee holds, an
     const { fetcher } = wire(h, listOf([paidMovementOfLeaf(material.leaves[0]!)]));
     const [slip] = (await fetchMyPayslips(dana.keys, c.label, '2026-08', fetcher)).opened;
     const read = async (s: typeof slip) =>
-      (await paymentsOnTheChain([s!], fetcher.reader, INDEXER, CONFIRMED, NOW, REGISTRY, [c.address])).get(slip!.runId);
+      (await paymentsOnTheChain([s!], fetcher.reader, INDEXER, CONFIRMED, NOW, REGISTRY, [c.address])).get(s!);
     expect(await read(slip)).toBe('paid');
     /* RED WHEN the amount is left out of what the device builds: a slip saying more reads paid. */
     expect(await read({ ...slip!, payslip: { ...slip!.payslip, amount: slip!.payslip.amount + 1n } })).toBe('not-yet');
@@ -616,9 +633,7 @@ describe('the device builds the value it looks for from what the payee holds, an
       const [slip] = (await fetchMyPayslips(dana.keys, c.label, '2026-08', fetcher)).opened;
       /* RED WHEN an unconfirmed address is asked about: it reads paid, or "not yet". */
       expect(
-        (await paymentsOnTheChain([slip!], fetcher.reader, INDEXER, () => false, NOW, REGISTRY, [c.address])).get(
-          slip!.runId
-        )
+        (await paymentsOnTheChain([slip!], fetcher.reader, INDEXER, () => false, NOW, REGISTRY, [c.address])).get(slip!)
       ).toBe('cannot-tell');
       /* A confirmation that throws is no confirmation. */
       expect(
@@ -634,7 +649,7 @@ describe('the device builds the value it looks for from what the payee holds, an
             REGISTRY,
             [c.address]
           )
-        ).get(slip!.runId)
+        ).get(slip!)
       ).toBe('cannot-tell');
       expect(fetcher.reads).toEqual([]);
     }

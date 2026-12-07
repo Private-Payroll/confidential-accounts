@@ -86,4 +86,22 @@ describe('a write of saved keys names the version it replaces', () => {
     expect(stale.status).toBe(409);
     expect(bodyField(stale.body, 'currentVersion')).toBe(2);
   });
+
+  it("each person's saved keys are read and written as that person's alone", async () => {
+    /* RED WHEN: saved keys are read or written for anyone but the person the sign-in admitted. */
+    const ada = await signInWithAWallet(call, { slot: ++slot, origin: ORIGIN, network: NETWORK });
+    const raj = await signInWithAWallet(call, { slot: ++slot, origin: ORIGIN, network: NETWORK });
+    expect((await call('PUT', '/api/me/keys', { token: ada.token, body: { keyBundle: SEALED('a1') } })).status).toBe(
+      200
+    );
+    expect((await call('PUT', '/api/me/keys', { token: raj.token, body: { keyBundle: SEALED('b2') } })).status).toBe(
+      200
+    );
+    expect(bodyField((await call('GET', '/api/me/keys', { token: ada.token })).body, 'keyBundle')).toEqual(
+      SEALED('a1')
+    );
+    expect(bodyField((await call('GET', '/api/me/keys', { token: raj.token })).body, 'keyBundle')).toEqual(
+      SEALED('b2')
+    );
+  });
 });

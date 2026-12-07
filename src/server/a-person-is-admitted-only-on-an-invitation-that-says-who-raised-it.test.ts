@@ -24,14 +24,13 @@ import {
   acmeDirectory,
   aCompanyOfTwoSeats,
   ADA,
-  CO,
   fromAda,
   keptNow,
   LABEL,
   ORIGIN,
+  readCompany,
   type Seat,
-  sendAs,
-  store
+  sendAs
 } from './a-company-of-two-seats.test-support.js';
 
 aCompanyOfTwoSeats();
@@ -72,7 +71,7 @@ const accepted = async (n: number) => {
 };
 
 const waiting = async (id: string) => (await readPeopleHere(peopleOn(ADA))).people.find((p) => p.person.id === id)!;
-const inviteOf = async (id: string) => (await store().listInvites(CO)).find((i) => i.subjectId === id)!;
+const inviteOf = async (id: string) => (await readCompany((r) => r.listInvites())).find((i) => i.subjectId === id)!;
 
 describe("A PERSON IS ADMITTED ON A SIGNER'S DEVICE", () => {
   it('only on an invitation that names the signer who raised it', async () => {

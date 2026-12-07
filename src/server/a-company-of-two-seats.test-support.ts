@@ -31,14 +31,16 @@ import { sealRoster } from '../core/roster-record.js';
 import { inboxPublicKey } from '../core/sealed-records.js';
 import { invitedSeatRightsOf, scopeOfRole } from '../core/seat-rights.js';
 import type { SealedAccount, SealedProposal } from '../core/types.js';
+import { type CompanyReads, CompanyReadsAt, type ReaderReads, ReaderReadsAt } from '../db/company-at.js';
+import type { CompanyOps } from '../db/company-store/operations.js';
 import { type PostgresStore } from '../db/postgres-store.js';
+import type { CompanyWriteScopeOf } from '../db/scopes.js';
 import type { PostgresCompanyRecords } from '../db/vault-records.js';
 import { companyRecordEntry, type ManifestEntry, type ManifestEntryBody } from '../midnight/record-manifest.js';
 import type { TreeHeader } from '../midnight/record-tree.js';
 import type { RecordsAsked } from '../midnight/records-held.js';
 import {
   type CompanyRecordKind,
-  type CompanyRecordStore,
   type PersonStanding,
   type SealedCompanyRecord,
   signCompanyFiling,
@@ -66,16 +68,20 @@ import {
   anchorSentInATest,
   heldBy
 } from '../testing/record-tree-double.js';
+import { theMembersScope } from '../testing/scopes-through-their-checks.js';
 import { wrappedForTheDatabase } from '../testing/sealed-records.js';
+import { signedInByTheTestHeader } from '../testing/signed-in-here.js';
 import { foundingRecordsOver } from '../testing/writes-over-a-send.js';
 import { companyRecordsRoutes } from './company-records-route.js';
 import { isManifestEntry, isTreeHeader } from './filings-checked.js';
 import { invitationRoutes } from './invitations-route.js';
-import { ownsPersonBy, peopleRoutes, personHeldIn } from './people-route.js';
+import { peopleRoutes } from './people-route.js';
+import { companyCheck } from './readers-route.js';
 import { filedAsIn, recordManifestRoutes } from './record-manifest-route.js';
-import { type DirectoryChainRead, directoryOf, seatDirectoryRoutes } from './seat-directory-route.js';
-import { readEachOf } from './vault-records-kept-in-memory.test-support.js';
-import type { VaultRecordsKept } from './vault-records-route.js';
+import { type DirectoryChainRead, type DirectoryOf, directoryOf, seatDirectoryRoutes } from './seat-directory-route.js';
+import { companyVaultAt, mayFileUnderTheirSeat, mountVaultRecords } from './vault-records-authority.js';
+import { keptInMemory } from './vault-records-kept-in-memory.test-support.js';
+import { type VaultRecordsKept } from './vault-records-route.js';
 
 export const CO = 'acc_invites';
 export const OTHER = 'acc_invites_other';
@@ -239,31 +245,82 @@ interface Served {
   reads: number;
 }
 const serving: Served[] = [];
+let rosterServing: (() => SealedCompanyRecord | null) | null = null;
+const readOfCompany = CompanyReadsAt.prototype.read;
+const readOfReader = ReaderReadsAt.prototype.read;
+/** The reads of a company with the proposals a test serves put in place of, or beside, the ones it keeps. */
+const withServed = <
+  R extends {
+    getAccount(): Promise<SealedAccount | null>;
+    listProposals(): Promise<SealedProposal[]>;
+    getProposal?(id: string): Promise<SealedProposal | null>;
+    newestRoster(): Promise<SealedCompanyRecord | null>;
+  }
+>(
+  reads: R
+): R => {
+  const read = (x: Served): SealedProposal => {
+    x.reads += 1;
+    return x.p;
+  };
+  const companyOf = async (): Promise<string | undefined> => (await reads.getAccount())?.id;
+  const getProposal = reads.getProposal;
+  return {
+    ...reads,
+    ...(rosterServing === null ? {} : { newestRoster: async () => rosterServing!() }),
+    ...(getProposal === undefined
+      ? {}
+      : {
+          getProposal: async (id: string) => {
+            const c = await companyOf();
+            const x = serving.filter((y) => y.p.accountId === c && y.p.id === id).at(-1);
+            return x === undefined ? getProposal(id) : read(x);
+          }
+        }),
+    listProposals: async () => {
+      const c = await companyOf();
+      return [
+        ...(await reads.listProposals()).map((k) => {
+          const x = serving.filter((y) => !y.beside && y.p.id === k.id).at(-1);
+          return x === undefined ? k : read(x);
+        }),
+        ...serving.filter((y) => y.beside && y.p.accountId === c).map(read)
+      ];
+    }
+  };
+};
+/* Spied again whenever a test restored every mock, so what is served is never silently dropped. */
+const servingReads = (): void => {
+  if (vi.isMockFunction(CompanyReadsAt.prototype.read)) return;
+  vi.spyOn(CompanyReadsAt.prototype, 'read').mockImplementation(function <T>(
+    this: CompanyReadsAt,
+    fn: (reads: CompanyReads) => Promise<T>
+  ) {
+    return readOfCompany.call(this, (reads) => fn(withServed(reads)));
+  });
+  vi.spyOn(ReaderReadsAt.prototype, 'read').mockImplementation(function <T>(
+    this: ReaderReadsAt,
+    fn: (reads: ReaderReads) => Promise<T>
+  ) {
+    return readOfReader.call(this, (reads) => fn(withServed(reads)));
+  });
+};
+/** The service answering every read of the newest roster with what `read` returns or throws, until `stop` is called. */
+export const rosterServedAs = (read: () => SealedCompanyRecord | null): { readonly stop: () => void } => {
+  servingReads();
+  rosterServing = read;
+  return {
+    stop: () => {
+      rosterServing = null;
+    }
+  };
+};
 /**
  * The service serving `p` in place of the filing it keeps under that id until the test ends, or beside the proposals it
  * keeps until the file ends, so a case served beside is a test file of its own; the store itself keeps neither.
  */
 export const served = (p: SealedProposal, how: { readonly beside?: boolean } = {}): Serving => {
-  const s = store();
-  /* Spied again whenever a test restored every mock, so what is served beside is never silently dropped. */
-  if (!vi.isMockFunction(s.getProposal) || !vi.isMockFunction(s.listProposals)) {
-    const [get, list] = [s.getProposal.bind(s), s.listProposals.bind(s)];
-    const read = (x: Served): SealedProposal => {
-      x.reads += 1;
-      return x.p;
-    };
-    vi.spyOn(s, 'getProposal').mockImplementation(async (id) => {
-      const x = serving.filter((y) => y.p.id === id).at(-1);
-      return x === undefined ? get(id) : read(x);
-    });
-    vi.spyOn(s, 'listProposals').mockImplementation(async (c) => [
-      ...(await list(c)).map((k) => {
-        const x = serving.filter((y) => !y.beside && y.p.id === k.id).at(-1);
-        return x === undefined ? k : read(x);
-      }),
-      ...serving.filter((y) => y.beside && y.p.accountId === c).map(read)
-    ]);
-  }
+  servingReads();
   const x: Served = { p, beside: how.beside === true, reads: 0 };
   serving.push(x);
   const stop = (): void => {
@@ -274,10 +331,12 @@ export const served = (p: SealedProposal, how: { readonly beside?: boolean } = {
 };
 /** This file's database, for a case that takes out what a lost write or a restore from an older copy loses. */
 export const fileDatabase = (): Sql => held().sql;
+/** This file's database as its tables' owner, for a case that reads or removes rows outside any scope. */
+export const fileDatabaseOwner = (): Sql => held().owner;
 /** The headers of a company's record tree this file's store keeps, in the order kept. */
 export const headersHeld = async (company: string): Promise<TreeHeader[]> =>
   (
-    await held().sql<{ body: unknown }[]>`SELECT body FROM tree_headers WHERE company = ${company} ORDER BY ordinal`
+    await held().owner<{ body: unknown }[]>`SELECT body FROM tree_headers WHERE company = ${company} ORDER BY ordinal`
   ).map((r) => {
     if (!isTreeHeader(company, r.body)) throw new Error('a header the store keeps is not a header of the company');
     return r.body;
@@ -285,27 +344,47 @@ export const headersHeld = async (company: string): Promise<TreeHeader[]> =>
 /** The entries of a company's records this file's store keeps, in the order entered. */
 export const entriesHeld = async (company: string): Promise<ManifestEntry[]> =>
   (
-    await held().sql<{ body: unknown }[]>`SELECT body FROM manifest_entries WHERE company = ${company} ORDER BY ordinal`
+    await held().owner<
+      { body: unknown }[]
+    >`SELECT body FROM manifest_entries WHERE company = ${company} ORDER BY ordinal`
   ).map((r) => {
     if (!isManifestEntry(company, r.body)) throw new Error('an entry the store keeps is not an entry of the company');
     return r.body;
   });
 /** Every row this file's database holds, as text: what a test asserts the service never keeps. */
-export const everyRowHeld = (): Promise<string> => everyRowOf(held().sql);
+export const everyRowHeld = (): Promise<string> => everyRowOf(held().owner);
 /** The company's records - its roster and its people among them - as the server keeps them, on the same database. */
 export const peopleRecords = (): PostgresCompanyRecords => held().records;
 /** A test's own writes of what this file's store holds, each over the version kept now (or as a new row). */
 export const keptNow = keptNowIn(store);
-/** The person `id` as the company's records hold them now: their newest version, or null. */
-export const newestPerson = async (id: string): Promise<SealedCompanyRecord | null> => {
-  const company = await peopleRecords().companyOfPerson(id);
-  return company === null ? null : peopleRecords().get(company, 'person', id);
+const MEMBER_OF: Readonly<Record<string, string>> = { [CO]: 'ada', [OTHER]: 'eve' };
+const scopes = new Map<string, Promise<CompanyWriteScopeOf>>();
+/** The scope the company check makes for a member of `company`, one per company kept in this file. */
+export const scopeOf = (company = CO): Promise<CompanyWriteScopeOf> => {
+  const member = MEMBER_OF[company];
+  if (member === undefined) throw new Error(`no member of ${company} is known here.`);
+  const kept = scopes.get(company) ?? theMembersScope(held().sql, member, company);
+  scopes.set(company, kept);
+  return kept;
 };
-/** Every version of the person `id` the company's records hold, oldest first. */
-export const personVersions = async (id: string): Promise<readonly SealedCompanyRecord[]> => {
-  const company = await peopleRecords().companyOfPerson(id);
-  return company === null ? [] : peopleRecords().versions(company, 'person', id);
-};
+/** Reads and writes `company` through the scope its member's check makes. */
+export const writeCompany = async <T>(fn: (ops: CompanyOps) => Promise<T>, company = CO): Promise<T> =>
+  store()
+    .at(await scopeOf(company))
+    .write(fn);
+/** Reads `company` through the scope its member's check makes. */
+export const readCompany = async <T>(fn: (reads: CompanyReads) => Promise<T>, company = CO): Promise<T> =>
+  store()
+    .at(await scopeOf(company))
+    .read(fn);
+/** The records of `company`, read and filed under the scope its member's check makes. */
+export const recordsUnder = async (company = CO) => peopleRecords().under(await scopeOf(company));
+/** The person `id` as `company`'s records hold them now: their newest version, or null. */
+export const newestPerson = async (id: string, company = CO): Promise<SealedCompanyRecord | null> =>
+  (await recordsUnder(company)).get('person', id);
+/** Every version of the person `id` that `company`'s records hold, oldest first. */
+export const personVersions = async (id: string, company = CO): Promise<readonly SealedCompanyRecord[]> =>
+  (await recordsUnder(company)).versions('person', id);
 /**
  * A company record `seat` files as its device does: the next version of `id`, signed and kept where the service keeps the
  * company's records, and the entry naming it. A policy by default, which an admin files; an approver files a proposal. */
@@ -315,7 +394,7 @@ export const aRecordFiledBy = async (
   kind: CompanyRecordKind = 'policy',
   company = CO
 ): Promise<ManifestEntryBody> => {
-  const version = (await peopleRecords().versions(company, kind, id)).length + 1;
+  const version = (await (await recordsUnder(company)).versions(kind, id)).length + 1;
   const rec = signCompanyFiling(
     {
       company,
@@ -330,7 +409,7 @@ export const aRecordFiledBy = async (
     },
     seat.signingSecret as Hex
   );
-  await peopleRecords().put(rec);
+  await (await recordsUnder(company)).put(rec);
   return companyRecordEntry(rec);
 };
 /** A version of a person a seat's device files at `path`, entered once the service keeps it: the service's answer. */
@@ -343,13 +422,13 @@ export const personFiledBy = async (seat: Seat, path: string, rec: SealedCompany
 export const aVersionNoSeatSigned = async (id: string, status: PersonStanding): Promise<void> => {
   const newest = (await newestPerson(id))!;
   const { filedBy: _signature, ...unsigned } = newest;
-  await peopleRecords().put({ ...unsigned, version: newest.version + 1, facts: { ...newest.facts!, status } });
+  await (await recordsUnder()).put({ ...unsigned, version: newest.version + 1, facts: { ...newest.facts!, status } });
 };
 /** Each vault's records as the server keeps them, one store per kind of vault record. */
 const vaultStores = new Map<WireRecord, SealedPoolStore>();
-const vaultStoreOf = (record: WireRecord): SealedPoolStore =>
+export const vaultStoreOf = (record: WireRecord): SealedPoolStore =>
   vaultStores.get(record) ?? vaultStores.set(record, new MemorySealedPoolStore()).get(record)!;
-export const vaultRecords: VaultRecordsKept = { of: vaultStoreOf, readEach: readEachOf(vaultStoreOf) };
+export const vaultRecords: VaultRecordsKept = keptInMemory(vaultStoreOf);
 export const metered: string[] = [];
 export const refusals: string[] = [];
 /** Every request any device sent: its method, its path and its body. */
@@ -378,6 +457,18 @@ export const chainRead: DirectoryChainRead = async (id, asked) => {
     ? null
     : { ...c, seats: { ...c.seats, seats: c.seats.seats.filter((x) => of.has(x.toLowerCase())) } };
 };
+
+/** Mounts the vault record routes over these stores as the server mounts them, its authority's checks and all. */
+export const mountTheVaultRecords = (app: express.Express): void =>
+  mountVaultRecords(app, {
+    signedIn: signedInByTheTestHeader(fileDatabase),
+    member: companyCheck,
+    records: vaultRecords,
+    /* Every vault this company's chain holds is pinned to its own account, as the indexer of these tests answers. */
+    accountOf: async () => ADDRESS,
+    vaultOf: (scope, vault) => companyVaultAt(store())(scope, vault),
+    mayFileUnder: mayFileUnderTheirSeat((scope) => directoryOf(store(), chainRead, scope))
+  });
 
 /** A device signed in as `person`; the directory route takes PUT, so a POST to it is sent as one. */
 export function sendAs(person: string | null): InvitationSend {
@@ -456,7 +547,7 @@ export const acmeReads = {
   },
   /* Acme's viewing key, which every member's device here holds and opens each entry's proof with. */
   viewingKey: KEY,
-  filings: async () => store().directoryFilingsOf(CO),
+  filings: () => readCompany((r) => r.directoryFilingsOf()),
   /* What a device's vault worker makes of each entry's opening, with the account's own compiled `signerLeaf`. */
   leaves: leavesOfTheContract,
   holders: async () => {
@@ -541,8 +632,8 @@ export const DANA = {
 export interface MountedBeside {
   readonly signedIn: express.RequestHandler;
   readonly member: express.RequestHandler;
-  readonly records: CompanyRecordStore;
-  readonly directoryOf: (accountId: string) => ReturnType<typeof directoryOf>;
+  readonly records: PostgresCompanyRecords;
+  readonly directoryOf: DirectoryOf;
 }
 
 /** What Acme is founded with: its first roster and first state, each signed by Ada's seat; a file may give its own of either. */
@@ -606,8 +697,9 @@ const foundAcme = async (founding: AcmeFounding): Promise<void> => {
       ),
       ADA.signingSecret as Hex
     );
-  await peopleRecords().put(roster);
-  await peopleRecords().put(founding.state?.() ?? ACME_STATE);
+  const records = await recordsUnder();
+  await records.put(roster);
+  await records.put(founding.state?.() ?? ACME_STATE);
   await founding.beforeTheAnchor?.();
   const anchoring = anchorTheRecordsHere(
     throughAView({
@@ -620,11 +712,11 @@ const foundAcme = async (founding: AcmeFounding): Promise<void> => {
       manifest: manifestServiceOf(serviceSource(apiAs('ada'), CO)),
       tree: treeServiceOf(serviceSource(apiAs('ada'), CO)),
       directory: () => acmeDirectoryWithItsFold({}, [ADA]),
-      directoryFilings: async () => store().directoryFilingsOf(CO),
+      directoryFilings: () => readCompany((r) => r.directoryFilingsOf()),
       onChain: acmeChain.onChain,
       service: {
         foundingRecords: foundingRecordsOver(apiAs('ada'), CO),
-        sealedProposals: async (company) => store().listProposals(company),
+        sealedProposals: (company) => readCompany((r) => r.listProposals(), company),
         /* Only the account is read on the way to the first anchor. */
         callState: async () => onlyTheAccountAtABlock(ADDRESS, "Acme's founding anchor"),
         sendProven: async (_company, tx) => {
@@ -654,26 +746,11 @@ export function aCompanyOfTwoSeats(
 ): void {
   let server: ReturnType<express.Express['listen']>;
   beforeAll(async () => {
-    await store().createAccount(accountOf(CO, ['ada', 'bo'], LABEL, ADDRESS));
-    await store().createAccount(accountOf(OTHER, ['eve'], OTHER_LABEL, OTHER_ADDRESS));
+    await keptNow.account(accountOf(CO, ['ada', 'bo'], LABEL, ADDRESS));
+    await keptNow.account(accountOf(OTHER, ['eve'], OTHER_LABEL, OTHER_ADDRESS));
     const app = express();
-    app.use((req, _res, next) => {
-      const p = req.headers['x-test-person'];
-      if (typeof p === 'string') req.userId = p;
-      next();
-    });
-    const signedIn: express.RequestHandler = (req, res, next) =>
-      req.userId ? next() : res.status(401).json({ error: 'sign in' });
-    const member: express.RequestHandler = async (req, res, next) =>
-      (await store().getAccount(String(req.params.id)))?.memberUserIds.includes(req.userId!)
-        ? next()
-        : res.status(404).json({ error: 'account not found' });
-    /* The service's own person gate, over the company's records as this test keeps them. */
-    const heldFor = personHeldIn(
-      peopleRecords,
-      async (company, person) => (await store().getAccount(company))?.memberUserIds.includes(person) ?? false
-    );
-    const ownsPerson = ownsPersonBy(heldFor);
+    const signedIn = signedInByTheTestHeader(() => held().sql);
+    const member = companyCheck;
     const kept = peopleRecords();
     app.use(seatDirectoryRoutes({ signedIn, member, store: store(), chain: chainRead }));
     app.use(
@@ -681,8 +758,8 @@ export function aCompanyOfTwoSeats(
         signedIn,
         member,
         records: kept,
-        accountOf: (id) => store().getAccount(id),
-        directoryOf: (id) => directoryOf(store(), chainRead, id)
+        store: store(),
+        directoryOf: (scope) => directoryOf(store(), chainRead, scope)
       })
     );
     app.use(
@@ -691,7 +768,8 @@ export function aCompanyOfTwoSeats(
         member,
         store: store(),
         records: () => kept,
-        directoryOf: (id, also) => directoryOf(store(), chainRead, id, also),
+        directoryOf: (scope, also) => directoryOf(store(), chainRead, scope, also),
+        directoryChain: chainRead,
         meterOffer: async (req) => {
           metered.push(String(req.params.id));
           return true;
@@ -705,18 +783,15 @@ export function aCompanyOfTwoSeats(
       peopleRoutes({
         signedIn,
         member,
-        ownsPerson,
-        heldFor,
         store: store(),
         records: () => kept,
-        people: peopleRecords,
-        directoryOf: (id) => directoryOf(store(), chainRead, id)
+        directoryOf: (scope) => directoryOf(store(), chainRead, scope)
       })
     );
     /* The invitation list, as the whole server serves it, for an admitting device. */
     app.get('/api/accounts/:id/invites', signedIn, member, async (req, res) => {
       res.json(
-        (await store().listInvites(String(req.params.id))).map(
+        (await readCompany((r) => r.listInvites(), String(req.params.id))).map(
           ({ token: _t, acceptanceHash: _a, offer: _o, handover: _h, ...rest }) => rest
         )
       );
@@ -726,16 +801,22 @@ export function aCompanyOfTwoSeats(
         signedIn,
         member,
         store: store(),
-        directoryOf: (id) => directoryOf(store(), chainRead, id),
+        directoryOf: (scope) => directoryOf(store(), chainRead, scope),
         filedAs: filedAsIn({
           company: kept,
           vault: vaultRecords,
-          runs: (c) => store().listRuns(c),
-          proposals: (c) => store().listProposals(c)
+          runs: (scope) =>
+            store()
+              .at(scope)
+              .read((r) => r.listRuns()),
+          proposals: (scope) =>
+            store()
+              .at(scope)
+              .read((r) => r.listProposals())
         })
       })
     );
-    beside?.(app, { signedIn, member, records: kept, directoryOf: (id) => directoryOf(store(), chainRead, id) });
+    beside?.(app, { signedIn, member, records: kept, directoryOf: (scope) => directoryOf(store(), chainRead, scope) });
     await new Promise<void>((resolve) => {
       server = app.listen(0, '127.0.0.1', () => resolve());
     });

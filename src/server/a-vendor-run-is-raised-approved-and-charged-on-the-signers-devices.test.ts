@@ -34,6 +34,7 @@ import { admitVendorHere, changeVendorHere, readVendorsHere } from 'vaults-web-s
 import { canonical, type Hex, randomBytes, toHex } from '../core/crypto.js';
 import { newProposalId } from '../core/proposal-filing.js';
 import { openSealedRun } from '../core/run-legs.js';
+import type { SealedProposal } from '../core/types.js';
 import { theNetwork } from '../midnight/network.js';
 import { buildRetryRun, buildRun, rootOfPayments } from '../midnight/payout-tree.js';
 import type { RecordsAsked } from '../midnight/records-held.js';
@@ -48,6 +49,7 @@ import {
   acmeDirectoryDeps,
   fromAda,
   ORIGIN,
+  readCompany,
   wire
 } from './a-company-of-two-seats.test-support.js';
 import {
@@ -69,7 +71,6 @@ import {
   oneOffRecordsOf,
   type Seat,
   sendAs,
-  store,
   VAULT
 } from './a-company-whose-signers-change-on-the-chain.test-support.js';
 import { chargingOn } from './a-run-charged-on-a-signers-device.test-support.js';
@@ -133,9 +134,7 @@ const aVendor = async (n: number, how: 'address' | 'link'): Promise<string> => {
 };
 const checkedBy = new Map<string, ReturnType<typeof checkedHeadsInMemory>>();
 /** `s`'s device's whole company records: its directory, its people, its vendors and runs, and the one-offs and payments it reads. */
-const recordsOf = (
-  s: Seat
-): CompanyRecordsHere & { readonly proposals: () => ReturnType<ReturnType<typeof store>['listProposals']> } => {
+const recordsOf = (s: Seat): CompanyRecordsHere & { readonly proposals: () => Promise<SealedProposal[]> } => {
   const checked = checkedBy.get(s.seat) ?? checkedBy.set(s.seat, checkedHeadsInMemory()).get(s.seat)!;
   const directory = (asked?: RecordsAsked) =>
     directoryHere(
@@ -151,8 +150,8 @@ const recordsOf = (
     directory,
     people: () => readPeopleHere(peopleOn(s)),
     vendors: () => readVendorsHere(peopleOn(s)),
-    runs: async () => await store().listRuns(CO),
-    proposals: async () => await store().listProposals(CO),
+    runs: async () => await readCompany((reads) => reads.listRuns()),
+    proposals: async () => await readCompany((reads) => reads.listProposals()),
     checked: async () => {
       await directory();
       return checked.read(CO);
@@ -256,7 +255,10 @@ describe("A VENDOR RUN IS RAISED, APPROVED AND CHARGED THROUGH THE SIGNERS' OWN 
       .slice(from)
       .filter((w) => / \/api\/(accounts\/[^/ ]+\/runs|proposals\/|accounts\/[^/ ]+\/proposals)/u.test(w))
       .join('\n');
-    const kept = canonical({ run: await store().getRun(run.id), proposals: await store().listProposals(CO) });
+    const kept = canonical({
+      run: await readCompany((reads) => reads.getRun(run.id)),
+      proposals: await readCompany((reads) => reads.listProposals())
+    });
     for (const said of [
       byAddress,
       byLink,
@@ -271,7 +273,7 @@ describe("A VENDOR RUN IS RAISED, APPROVED AND CHARGED THROUGH THE SIGNERS' OWN 
       expect(sent, said).not.toContain(said);
       expect(kept, said).not.toContain(said);
     }
-    expect(openSealedRun((await store().getRun(run.id))!, KEY).list).toBe('vendors');
+    expect(openSealedRun((await readCompany((reads) => reads.getRun(run.id)))!, KEY).list).toBe('vendors');
   }, 170_000);
 
   it("RED WHEN: a raised vendor run is approved after the vendor's terms changed; withdrawn and drawn again as its repeat, it is raised and approved at the new terms", async () => {

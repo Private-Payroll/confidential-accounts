@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 import postgres, { type Sql } from 'postgres';
 
 import { messageOf } from '../src/core/what-was-thrown.js';
+import { type Logins, provisionLogins } from '../src/db/database-roles.js';
 import { DATABASE_WAKE, migrate, MIGRATIONS_DIR, refuseWhileMigrationsPending } from '../src/db/migrate.js';
 import { refuseAStoreOfAnotherNetwork, stampedFor, storeSeen } from '../src/db/store-network.js';
 import type { NetworkName } from '../src/midnight/network.js';
@@ -20,19 +21,21 @@ import {
   launcherStep,
   launcherText,
   LOCAL_DATABASE_PORT_SETTING,
+  LOCAL_LOGINS,
   localDatabasePortFrom,
   passwordFileFor,
   passwordStep,
   refuseAPasswordOthersCanRead,
   refuseATakenDatabasePort,
+  SERVER_USER,
   stepsForTheFolder,
-  takenThisMoment
+  takenThisMoment,
+  urlOf
 } from './local-database-rules.js';
 
 type StartedServer = Awaited<ReturnType<typeof startedServer>>;
 
 const LOOPBACK = '127.0.0.1';
-const USER = 'postgres';
 
 const answersOn = (port: number): Promise<boolean> =>
   new Promise((resolve) => {
@@ -51,6 +54,15 @@ const keptPassword = (file: string): string => {
   const open = refuseAPasswordOthersCanRead(file, statSync(file).mode);
   if (open !== null) throw new Error(open);
   return readFileSync(file, 'utf8').trim();
+};
+
+/** A new password written to `file` for its owner alone, or with `make` false the one kept there. */
+const passwordIn = (file: string, make: boolean): string => {
+  if (!make) return keptPassword(file);
+  const secret = randomBytes(32).toString('hex');
+  writeFileSync(file, secret, { mode: 0o600 });
+  chmodSync(file, 0o600);
+  return secret;
 };
 
 /** The launcher file made with `text`, or false when one is already there: written beside it first, then linked in whole, so no reader ever sees it half written. */
@@ -108,6 +120,7 @@ export const theFolderIsMade = (dir: string): boolean => existsSync(join(dir, 'P
 
 /** The local database's URL, and the stop of the server this call started, which lets the folder go. */
 export interface LocalDatabase {
+  /** The service login's url; the tables' owner's for a holder that empties them. */
   readonly url: string;
   readonly stop: () => Promise<void>;
 }
@@ -140,9 +153,9 @@ export async function startTheLocalDatabase(
     const started = await startedIn(dir, chosen.port, say);
     server = started.server;
     if (opensTo === 'write') await migrated(started.url, say);
-    if (opensTo === 'read') await refusedWhilePending(started.url);
+    if (opensTo === 'read' || opensTo === 'clear') await refusedWhilePending(started.url);
     return {
-      url: started.url,
+      url: opensTo === 'clear' ? started.url : await provisioned(dir, started.url, chosen.port),
       stop: async () => {
         await started.server.stop();
         letTheFolderGo(dir);
@@ -228,16 +241,12 @@ async function startedIn(
     say('making the local database, the first time only');
     mkdirSync(dir, { recursive: true, mode: 0o700 });
   }
-  const secret = password === 'make' ? randomBytes(32).toString('hex') : keptPassword(passwordFile);
-  if (password === 'make') {
-    writeFileSync(passwordFile, secret, { mode: 0o600 });
-    chmodSync(passwordFile, 0o600);
-  }
+  const secret = passwordIn(passwordFile, password === 'make');
   const server = await startedServer(
     {
       dir,
       port,
-      user: USER,
+      user: SERVER_USER,
       password: secret,
       keepsItsFolder: true,
       listensOn: LOOPBACK,
@@ -245,10 +254,26 @@ async function startedIn(
     },
     steps.initialise
   );
-  return { server, url: `postgres://${USER}:${secret}@${LOOPBACK}:${port}/postgres` };
+  return { server, url: urlOf({ host: LOOPBACK, port, user: SERVER_USER, password: secret }, 'postgres') };
 }
 
 /** What applies a pending migration to the local database: a start of a holder that writes, RUN-WEB's first. */
+/** Makes or updates the service and backup logins as the server's superuser, and answers the service login's url. */
+async function provisioned(dir: string, ownerUrl: string, port: number): Promise<string> {
+  const login = (name: keyof typeof LOCAL_LOGINS) => {
+    const file = passwordFileFor(dir, name);
+    return { user: LOCAL_LOGINS[name], password: passwordIn(file, !existsSync(file)) };
+  };
+  const logins: Logins = { service: login('service'), backup: login('backup') };
+  const owner = postgres(ownerUrl, { max: 1, onnotice: () => undefined });
+  try {
+    await provisionLogins(owner, logins);
+  } finally {
+    await owner.end();
+  }
+  return urlOf({ host: LOOPBACK, port, ...logins.service }, 'postgres');
+}
+
 const RUN_WEB_APPLIES_THEM = 'Start RUN-WEB once on this network, which applies them, then start again.';
 
 /** The service's own refusal while a migration is pending on the database at `url`, thrown; it applies nothing. */

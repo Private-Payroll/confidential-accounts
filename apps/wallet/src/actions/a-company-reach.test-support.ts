@@ -1,11 +1,21 @@
 /* A company as a wallet test stands it in: what the test serves answers, and every other door refuses by name. */
 import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
-import type { ActIntent } from 'midnight-identity/profile/request';
+import { ACT_ENDED_SCHEMA, type ActEnded, type ActingChannel } from 'midnight-identity/profile/channel';
+import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
+import type { ActIntent, ActRequest } from 'midnight-identity/profile/request';
+import type { DirectoryHere } from 'vaults-web-shared/vault-page-doors.js';
 import { expect } from 'vitest';
 
 import type { CompanyKeyHere } from '../../../../packages/web-shared/src/company-key-here.js';
 import type { Keyring } from '../../../../packages/web-shared/src/keyring-blob.js';
 import type { AnsweredCall } from '../../../../packages/web-shared/src/records-source.js';
+import type { ChargeInFlight } from '../../../../packages/web-shared/src/run-charged-here.js';
+import { type SuperAdminWorker, superAdminWorkerOver } from '../../../../packages/web-shared/src/super-admin-asks.js';
+import type { SecretKeptHere } from '../../../../packages/web-shared/src/vault-doors.js';
+import { inFlightInMemory } from '../../../../packages/web-shared/src/vault-operation.test-support.js';
+import type { PaymentInFlight } from '../../../../packages/web-shared/src/vault-payment-in-flight.js';
+import type { Signer } from '../../../../src/core/types.js';
+import { aOneSeatDirectory, ONE_SEATS_COMMITTEE } from '../../../../src/testing/a-companys-records-read-here.js';
 import { aSealedAccount } from '../../../../src/testing/a-sealed-account-of-members.js';
 import { aWorkerAnswering } from '../../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
 import { accountAddressFrom } from '../../../../src/testing/branded-ids.js';
@@ -13,6 +23,8 @@ import EN from '../locales/en.json' with { type: 'json' };
 import type { ApproveProposalReach } from './approve-proposal.js';
 import type { CompanyChain, CompanyReach } from './company-reach.js';
 import { type StepContext, StepRefused } from './definition.js';
+import type { InviteReach } from './invite.js';
+import type { OneOffPaymentReach } from './one-off-payment.js';
 import { NO_VIEW_OPENED, stepOverItsCall } from './step-views.test-support.js';
 
 const secret = newSecret();
@@ -163,6 +175,10 @@ export interface StepStandIns {
   readonly held?: StepContext['held'];
   readonly relay?: StepContext['relay'];
   readonly sentByTheWallet?: StepContext['sentByTheWallet'];
+  readonly movesWhoHolds?: StepContext['movesWhoHolds'];
+  readonly show?: StepContext['show'];
+  /** The saved keys' door as the step opens them, or null for a window carrying none; absent, the door over `keys`. */
+  readonly keyring?: StepContext['keyring'];
 }
 
 /** A step's whole context as the runner hands it at step 3, over the calls `call` answers. */
@@ -177,21 +193,24 @@ export const aStepContext = (s: StepStandIns): StepContext =>
     relay: s.relay ?? nothingElse('a bare relay'),
     call: s.call ?? (async () => ({ status: 200, body: {} })),
     tell: s.tell,
-    show: () => undefined,
+    show: s.show ?? (() => undefined),
     confirm: s.confirm ?? (async () => undefined),
     releaseReadKeys: nothingElse('handing a page read keys'),
     sentByTheWallet: s.sentByTheWallet ?? nothingElse('sending straight to the chain'),
     seenOnTheChain: nothingElse('waiting to be seen on the chain'),
-    movesWhoHolds: nothingElse('moving who holds the company'),
-    keyring: {
-      open: () => ({
-        read: () => s.keys,
-        metadata: nothingElse('reading the metadata of the keys'),
-        seal: nothingElse('sealing the keys'),
-        letGo: nothingElse('letting the keys go')
-      }),
-      keep: async () => undefined
-    }
+    movesWhoHolds: s.movesWhoHolds ?? nothingElse('moving who holds the company'),
+    keyring:
+      s.keyring !== undefined
+        ? s.keyring
+        : {
+            open: () => ({
+              read: () => s.keys,
+              metadata: nothingElse('reading the metadata of the keys'),
+              seal: nothingElse('sealing the keys'),
+              letGo: nothingElse('letting the keys go')
+            }),
+            keep: async () => undefined
+          }
   });
 
 /** An approval's reach whose every kind refuses by name, but for what `over` hands it. */
@@ -205,4 +224,138 @@ export const anApprovalReach = (over: Partial<ApproveProposalReach> = {}): Appro
   afterCarried: nothingElse('a removal carried out'),
   beforeCarried: nothingElse('a removal carried out'),
   ...over
+});
+
+/** Where a test keeps no vault's secret: it keeps none, and holds none. */
+export const SECRETS_KEPT_NOWHERE: SecretKeptHere = {
+  keep: async () => undefined,
+  held: async () => null,
+  drop: async () => undefined
+};
+
+/** A one-off payment's reach whose every door refuses by name, but for what `over` hands it. */
+export const aOneOffPaymentReach = (over: Partial<OneOffPaymentReach> = {}): OneOffPaymentReach => ({
+  chain: () => aChainServing({}),
+  builder: () => aWorkerAnswering({}),
+  now: () => 0,
+  pause: nothingElse('a pause'),
+  secrets: () => SECRETS_KEPT_NOWHERE,
+  ...over
+});
+
+/** The company's directory as a device reads it, with `seats` seated in it. */
+export const aDirectoryWith = async (company: string, seats: DirectoryHere['dir']['seats']): Promise<DirectoryHere> => {
+  const one = await aOneSeatDirectory(company, 's1', '0a'.repeat(32));
+  return { ...one, dir: { ...one.dir, seats }, holders: { ...one.holders, seats: seats.map((s) => s.seat) } };
+};
+
+/** The vault worker's reads of the account, answering that it lists the vaults `listed` names now and refusing every other ask by name. */
+export const aSuperAdminWorkerListing = (
+  listed: () => { readonly adopted: readonly string[]; readonly retired: readonly string[] }
+): SuperAdminWorker =>
+  superAdminWorkerOver(async (request) => {
+    if (request.ask !== 'account-committee') throw new Error(`this test's worker never answers ${request.ask}`);
+    return {
+      id: 0,
+      ok: true,
+      ask: request.ask,
+      read: { authority: { why: 'who holds the account is not read in this test' }, vaults: listed() }
+    };
+  });
+
+/** The channel to the page for an action that runs on one window: `served` answers, and the rest takes what it is handed and says nothing back. */
+export const anActingChannel = (served: Pick<ActingChannel, 'call'> & Partial<ActingChannel>): ActingChannel => ({
+  step: () => true,
+  relay: async () => 'relayed',
+  keep: async () => {
+    throw new Error("this test's page is never handed saved keys");
+  },
+  answer: () => true,
+  refuse: () => true,
+  progress: () => true,
+  over: () => false,
+  stop: () => undefined,
+  ...served
+});
+
+/** An action's `answer` that keeps the one terminal message the action ends with in `ended`. */
+export const endedInto =
+  (ended: ActEnded[]): ActingChannel['answer'] =>
+  (answer) => {
+    if ('schema' in answer && answer.schema === ACT_ENDED_SCHEMA) ended.push(answer);
+    return true;
+  };
+
+/** The page's ask for the wallet to run `intent` whole, hearing its progress, until `expiresAt`. */
+export const anActRequest = (asked: ActIntent, expiresAt: number): ActRequest => ({
+  schema: 'midnight-identity/disclosure-request/v1',
+  kind: 'act',
+  requester: ASKER,
+  purpose: 'A test.',
+  nonce: 'n1',
+  expiresAt,
+  hearsProgress: true,
+  intent: asked
+});
+
+/** A company of one seat with every door refusing by name, but for what `served` hands it; its label is drawn afresh unless named. */
+export const aCompanyOfOneSeat = (served: Partial<CompanyReach> = {}): CompanyReach =>
+  aCompanyReachServing({
+    accountId: 'acc_1',
+    label: drawCompanyLabel(),
+    account: ACCOUNT,
+    seat: {
+      signerId: 's1',
+      signingSecret: '01'.repeat(32),
+      wrappingSecret: '02'.repeat(32),
+      blinding: '03'.repeat(32),
+      scope: 'cc'.repeat(32)
+    },
+    leaf: 'a1'.repeat(32),
+    companyKey: '11'.repeat(32),
+    companyKeys: aCompanyKeyHere(),
+    ...served
+  });
+
+/** A seat of a company's directory, believed with the rights `over` names unless every right. */
+export const aDirectorySeat = (
+  seat: string,
+  over: Partial<DirectoryHere['dir']['seats'][number]> = {}
+): DirectoryHere['dir']['seats'][number] => ({
+  seat,
+  person: 's1',
+  signingKey: '0a'.repeat(32),
+  wrappingKey: 'ab'.repeat(32),
+  committeeKey: ONE_SEATS_COMMITTEE,
+  role: 'admin',
+  retired: null,
+  ...over
+});
+
+/** A signer of a company's roster, seated at `leaf`, active unless `over` says otherwise. */
+export const aSignerAt = (id: string, leaf: string, over: Partial<Signer> = {}): Signer => ({
+  id,
+  leafCommitment: leaf,
+  userId: null,
+  name: id,
+  status: 'active',
+  signingPublicKey: '0a'.repeat(32),
+  wrappingPublicKey: '0b'.repeat(32),
+  ...over
+});
+
+/** An invitation's reach whose every door refuses by name, but for what `over` hands it. */
+export const anInviteReach = (over: Partial<InviteReach> = {}): InviteReach => ({
+  chain: () => aChainServing({}),
+  builder: () => aWorkerAnswering({}),
+  now: () => 0,
+  pause: nothingElse('a pause'),
+  commitments: nothingElse("the account's commitments"),
+  ...over
+});
+
+/** Where a payment and a charge on their way are kept, in memory, for a test that makes one. */
+export const keptInMemory: NonNullable<OneOffPaymentReach['kept']> = () => ({
+  payments: inFlightInMemory<PaymentInFlight>(),
+  charges: inFlightInMemory<ChargeInFlight>()
 });

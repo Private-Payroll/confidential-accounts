@@ -8,13 +8,18 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { FOUNDING_KEY_EPOCH, stateRecordId } from '../core/founding-state.js';
 import { ROSTER_ID } from '../core/roster-record.js';
+import { partVersionsOf } from '../db/postgres-store.js';
+import { aReaderMay } from '../db/scopes.js';
+import type { PostgresCompanyRecords } from '../db/vault-records.js';
 import { DIRECTORY_RECORD, type ManifestEntryBody } from '../midnight/record-manifest.js';
 import { COMPANY_RECORD_KINDS, type CompanyRecordKind } from '../midnight/sealed-record-wire.js';
 import { aSealedAccount } from '../testing/a-sealed-account-of-members.js';
-import { aStoreForThisFile } from '../testing/fresh-store.js';
+import { aDatabaseForThisFile } from '../testing/fresh-store.js';
 import { portOf } from '../testing/port-of.js';
+import { aCompanyMade } from '../testing/scopes-through-their-checks.js';
+import { signedInByTheTestHeader } from '../testing/signed-in-here.js';
 import { companyRecordsRoutes } from './company-records-route.js';
-import { type AccountWithReaders, aReaderMay, memberOrReaderReading, type ReadersKept } from './readers-route.js';
+import { type AccountWithReaders, companyCheck, type ReadersKept } from './readers-route.js';
 import { recordManifestRoutes } from './record-manifest-route.js';
 
 const CO = 'acc_one_rule';
@@ -52,35 +57,28 @@ const byKind = (kinds: readonly string[], n: Name): boolean =>
 const proofMay = (kinds: readonly string[], n: Name): boolean =>
   n.store === 'directory' || FOUNDING.has(`${n.store} ${n.kind} ${n.id}`) || byKind(kinds, n);
 
-const store = aStoreForThisFile();
+const db = aDatabaseForThisFile();
+const store = () => db().store;
 let base = '';
 let server: ReturnType<express.Express['listen']>;
 beforeAll(async () => {
   const app = express();
-  app.use((req, _res, next) => {
-    const p = req.headers['x-test-person'];
-    if (typeof p === 'string') req.userId = p;
-    next();
-  });
-  const signedIn: express.RequestHandler = (req, res, next) =>
-    req.userId ? next() : res.status(401).json({ error: 'sign in' });
-  const member = memberOrReaderReading(
-    (id, user) => id === CO && user === 'ada',
-    (id) => (id === CO ? account : null)
-  );
+  const company = store().at(await aCompanyMade(store(), account));
+  await company.write(async (ops) => ops.writeReaders(READERS, partVersionsOf((await ops.getAccount())!).readers));
+  const signedIn = signedInByTheTestHeader(() => db().sql);
+  const member = companyCheck;
   const nothing = {
-    get: async () => null,
-    versions: async () => [],
-    readEach: async (_company: string, asked: readonly unknown[]) => asked.map(() => []),
-    at: async () => null,
-    put: async () => undefined
+    under: () => {
+      throw new Error('nothing is filed here');
+    },
+    readsUnder: (scope: Parameters<PostgresCompanyRecords['readsUnder']>[0]) => db().records.readsUnder(scope)
   };
   app.use(
     companyRecordsRoutes({
       signedIn,
       member,
       records: nothing,
-      accountOf: () => null,
+      store: store(),
       directoryOf: async () => {
         throw new Error('not read here');
       }

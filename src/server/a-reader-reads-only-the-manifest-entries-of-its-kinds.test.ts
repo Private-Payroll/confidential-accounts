@@ -8,16 +8,19 @@ import { serviceSource } from 'vaults-web-shared/records-source.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { type Hex, newSigningKeypair } from '../core/crypto.js';
+import { partVersionsOf } from '../db/postgres-store.js';
 import { kindsAReaderFetches } from '../midnight/grants-record.js';
 import { type ManifestEntry, type ManifestEntryBody, signManifestEntry } from '../midnight/record-manifest.js';
 import { EMPTY_ROOT, GENESIS, nextTreeHeader, provenRefusal, treeKeyOf } from '../midnight/record-tree.js';
 import { DIRECTORY, FOUNDING_RECORDS } from '../midnight/records-held.js';
 import { aSealedAccount } from '../testing/a-sealed-account-of-members.js';
 import { bodyField, bodyList } from '../testing/answer-body.js';
-import { aStoreForThisFile } from '../testing/fresh-store.js';
+import { aDatabaseForThisFile } from '../testing/fresh-store.js';
 import { portOf } from '../testing/port-of.js';
 import { tagInATest } from '../testing/record-tree-double.js';
-import { type AccountWithReaders, memberOrReaderReading, type ReadersKept } from './readers-route.js';
+import { aCompanyMade } from '../testing/scopes-through-their-checks.js';
+import { signedInByTheTestHeader } from '../testing/signed-in-here.js';
+import { type AccountWithReaders, companyCheck, type ReadersKept } from './readers-route.js';
 import { recordManifestRoutes } from './record-manifest-route.js';
 
 const CO = 'acc_reader_manifest';
@@ -43,7 +46,8 @@ const PROPOSAL = { store: 'proposal', kind: 'proposal', id: 'prp_waiting01' } as
 /* The remedy a refusal names only when some purpose a reader can be granted reads the kind asked. */
 const GRANT_A_PURPOSE = /signers grant a purpose/u;
 
-const store = aStoreForThisFile();
+const db = aDatabaseForThisFile();
+const store = () => db().store;
 const READERS: ReadersKept = {
   sequence: 1,
   userIds: ['abe', 'mia', 'rhea'],
@@ -60,19 +64,21 @@ let server: ReturnType<express.Express['listen']>;
 
 beforeAll(async () => {
   /* The company's own rows, which its manifest is kept under. */
-  await store().createAccount({
-    id: CO,
-    createdAt: 'now',
-    keyEpoch: 0,
-    signerCount: 1,
-    memberUserIds: account.memberUserIds,
-    pendingSigners: [],
-    wrappedKeys: [],
-    inboxPublicKey: '00'.repeat(32),
-    sealedPolicy: { iv: '', tag: '', body: '' },
-    companyLabel: null
-  });
-  expect(await store().enterInManifest(CO, ANCHORED)).toBeNull();
+  const company = store().at(
+    await aCompanyMade(store(), {
+      id: CO,
+      createdAt: 'now',
+      keyEpoch: 0,
+      signerCount: 1,
+      memberUserIds: account.memberUserIds,
+      pendingSigners: [],
+      wrappedKeys: [],
+      inboxPublicKey: '00'.repeat(32),
+      sealedPolicy: { iv: '', tag: '', body: '' },
+      companyLabel: null
+    })
+  );
+  expect(await company.write((ops) => ops.enterInManifest(ANCHORED))).toBeNull();
   const made = nextTreeHeader(
     {
       company: CO,
@@ -87,21 +93,13 @@ beforeAll(async () => {
     },
     SEAT.secret
   )!;
-  expect(await store().fileTreeHeader(CO, made.header, ANCHORED)).toBeNull();
+  expect(await company.write((ops) => ops.fileTreeHeader(made.header, ANCHORED))).toBeNull();
   root = made.header.root;
-  expect(await store().enterInManifest(CO, WAITING)).toBeNull();
+  expect(await company.write((ops) => ops.enterInManifest(WAITING))).toBeNull();
   const app = express();
-  app.use((req, _res, next) => {
-    const p = req.headers['x-test-person'];
-    if (typeof p === 'string') req.userId = p;
-    next();
-  });
-  const signedIn: express.RequestHandler = (req, res, next) =>
-    req.userId ? next() : res.status(401).json({ error: 'sign in' });
-  const member = memberOrReaderReading(
-    (id, user) => id === CO && account.memberUserIds.includes(user),
-    (id) => (id === CO ? account : null)
-  );
+  await company.write(async (ops) => ops.writeReaders(READERS, partVersionsOf((await ops.getAccount())!).readers));
+  const signedIn = signedInByTheTestHeader(() => db().sql);
+  const member = companyCheck;
   app.use(
     recordManifestRoutes({
       signedIn,

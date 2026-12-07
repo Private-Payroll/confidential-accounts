@@ -1,8 +1,6 @@
-/**
- * **WHAT THE PERSON SIGNED IN ASKS OF THE SERVICE FOR THEMSELF**, and the paths each ask is sent to, before and beside
- * any company's view. Kept apart from the company's records (`records-source.ts`) so a page that only signs a person in
- * and asks who is signed in does not load the records' own code.
- */
+/* What the person signed in asks of the service for themself; kept apart from `records-source.ts` so a page that only
+ * signs a person in does not load the records' own code. */
+import { accountPath } from '../../../src/midnight/account-paths.js';
 
 /** The path that answers who is signed in now. */
 export const WHO_IS_SIGNED_IN = '/api/me';
@@ -13,11 +11,8 @@ export type PathAsk<R> = (
   init?: { readonly method?: 'GET' | 'PUT' | 'POST'; readonly body?: string; readonly signal?: AbortSignal }
 ) => Promise<R>;
 
-/**
- * What the person signed in asks of the service for themself, before and beside any company's view: their sign-in (its
- * challenge, the wallet's answer to it, who is signed in now, its end), their sessions, their saved keys, the companies
- * they belong to, and the name of one of them for their wallet to check. Each answers as `call` does.
- */
+/** What the person signed in asks of the service for themself: their sign-in, sessions, saved keys, companies, and one
+ * company's name for their wallet to check. Each answers as `call` does. */
 export interface PersonAsks<R> {
   challenge(): Promise<R>;
   signIn(answer: unknown): Promise<R>;
@@ -51,5 +46,5 @@ export const personAsks = <R>(call: PathAsk<R>): PersonAsks<R> =>
     savedKeys: () => call('/api/me/keys'),
     keepSavedKeys: (kept) => call('/api/me/keys', { method: 'PUT', body: JSON.stringify(kept) }),
     companies: () => call('/api/accounts'),
-    companyNamed: (company) => call(`/api/accounts/${company}/unlock`, posted())
+    companyNamed: (company) => call(accountPath(company, '/unlock'), posted())
   });

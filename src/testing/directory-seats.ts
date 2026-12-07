@@ -10,7 +10,7 @@ import { signDirectoryEntry } from 'midnight-identity/profile/records-key';
 import { type Hex, signingPublicKeyOf, toHex, utf8 } from '../core/crypto.js';
 import { seatBlinding, type SeatOpening, type WalletKey } from '../core/seat-opening.js';
 import type { SealedAccount } from '../core/types.js';
-import type { PostgresStore } from '../db/postgres-store.js';
+import type { CompanyWritesAt } from '../db/company-at.js';
 import { MidnightCommitments } from '../midnight/commitments.js';
 import { directoryEntryMade, type DirectoryFiling } from '../midnight/seat-directory.js';
 import { accountAddressFrom } from './branded-ids.js';
@@ -119,16 +119,16 @@ export const directorySeats = () => {
       holding.set(account, h);
       return seat;
     },
-    /** `claim` on the database store: the entry is filed there, and refused out loud if the directory does not take it. */
+    /** `claim` on a company in the database: the entry is filed there, and refused out loud if the directory does not take it. */
     claimOn: async (
-      store: Pick<PostgresStore, 'getAccount' | 'fileDirectory'>,
+      at: Pick<CompanyWritesAt, 'read' | 'write'>,
       account: string,
       person: string,
       signingSecret: string,
       n: number,
       viewingKey: Hex = A_TEST_VIEWING_KEY
     ): Promise<string> => {
-      const rec = await store.getAccount(account);
+      const rec = await at.read((r) => r.getAccount());
       const filings: DirectoryFiling[] = [];
       const seat = directory.claim(
         { getAccount: () => rec, fileDirectory: (_company, filing) => filings.push(filing) > 0 },
@@ -139,7 +139,7 @@ export const directorySeats = () => {
         viewingKey
       );
       for (const filing of filings) {
-        if (!(await store.fileDirectory(account, filing)))
+        if (!(await at.write((ops) => ops.fileDirectory(filing))))
           throw new Error(`the directory of ${account} did not take ${person}'s entry`);
       }
       return seat;

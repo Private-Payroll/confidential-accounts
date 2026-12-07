@@ -24,7 +24,7 @@ import { MidnightCommitments } from '../midnight/commitments.js';
 import { theNetwork } from '../midnight/network.js';
 import { signerOfferOf } from '../testing/a-signer-offer-as-a-link-opens-it.js';
 import { writesOver } from '../testing/writes-over-a-send.js';
-import { ACME, fromAda, ORIGIN, store } from './a-company-of-two-seats.test-support.js';
+import { ACME, fromAda, keptNow, ORIGIN } from './a-company-of-two-seats.test-support.js';
 import {
   aCompanyWhoseSignersChange,
   ADA,
@@ -73,7 +73,7 @@ const invitedAt = async (fill: number, threshold: string, role: 'approver' | 'in
     })
   );
   const offer = signerOfferOf((await openInvitationHere(made.link, sendAs(null))).signed.offer.for);
-  const proposal = (await store().listProposals(CO)).find(
+  const proposal = (await keptNow.at(CO).read((r) => r.listProposals())).find(
     (p) => String(p.chainId).toLowerCase() === offer.invited.terms.proposal!.toLowerCase()
   )!;
   const shown: SeatInvitationShown = {
@@ -118,12 +118,12 @@ describe('A SIGNER INVITED BY ADDRESS SETS THE THRESHOLD THE SIGNERS APPROVED, O
 
   it('RED WHEN: a threshold above the seats held once the seat is taken is raised, which the chain refuses only when the seat is taken', async () => {
     const before = events.length;
-    const proposals = (await store().listProposals(CO)).length;
+    const proposals = (await keptNow.at(CO).read((r) => r.listProposals())).length;
     await expect(invitedAt(82, '5')).rejects.toThrow(
       /Once this seat is taken the company has 4 signers, so it cannot need 5 approvals/u
     );
     expect(events.slice(before)).toEqual([]);
-    expect((await store().listProposals(CO)).length).toBe(proposals);
+    expect((await keptNow.at(CO).read((r) => r.listProposals())).length).toBe(proposals);
   });
 
   it('RED WHEN: an initiator, which approves no run, is counted as an approver, and a threshold that leaves company-wide runs short is raised', async () => {
@@ -208,12 +208,12 @@ describe('A SIGNER INVITED BY ADDRESS SETS THE THRESHOLD THE SIGNERS APPROVED, O
 
   it('RED WHEN: a removal is raised while a seat whose invitation raises the threshold above the bar it is approved at is open, and is stranded once that seat is taken', async () => {
     const before = events.length;
-    const proposals = (await store().listProposals(CO)).length;
+    const proposals = (await keptNow.at(CO).read((r) => r.listProposals())).length;
     await expect(removeSignerOnDevice(deviceOf(ADA), { viewingKey: KEY, leaf: CY.seat, name: 'cy' })).rejects.toThrow(
       /adds a signer whose seat sets the approvals the company needs to \d+ once it is taken, above the 2 this removal is approved at.*Let the person take that seat first, or withdraw that invitation/u
     );
     expect(events.slice(before)).toEqual([]);
-    expect((await store().listProposals(CO)).length).toBe(proposals);
+    expect((await keptNow.at(CO).read((r) => r.listProposals())).length).toBe(proposals);
   });
 
   it('RED WHEN: a seat entered under the leaf its person sent drops the threshold its invitation names, and is raised keeping the one in force', async () => {

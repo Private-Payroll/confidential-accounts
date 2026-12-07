@@ -32,10 +32,15 @@ import {
   VaultPoolVersionAlreadyFiled,
   VaultRecordRefused
 } from '../midnight/vault-pool.js';
+import { aSealedAccount } from '../testing/a-sealed-account-of-members.js';
 import { bodyField } from '../testing/answer-body.js';
+import { aDatabaseForThisFile } from '../testing/fresh-store.js';
 import { portOf } from '../testing/port-of.js';
+import { aCompanyMade } from '../testing/scopes-through-their-checks.js';
 import { readRoutesOverSend } from '../testing/service-routes-in-memory.js';
+import { signedInByTheTestHeader } from '../testing/signed-in-here.js';
 import { manifestKept, storeReachOver } from '../testing/writes-over-a-send.js';
+import { companyCheck } from './readers-route.js';
 import { readEachOf } from './vault-records-kept-in-memory.test-support.js';
 import { type MayTouchVaultRecords, VAULT_RECORD_BODY_LIMIT, vaultRecordsRoutes } from './vault-records-route.js';
 
@@ -51,6 +56,8 @@ let loseNext = 0;
 let refuseNext: string | null = null;
 const asked: { person: string; vault: string; record: WireRecord; act: string; filer?: Hex }[] = [];
 
+const CO = 'acc_vaults';
+const db = aDatabaseForThisFile();
 const ADA = newSigningKeypair();
 const BOB = newSigningKeypair();
 const sendAs =
@@ -80,7 +87,7 @@ const opener = { id: 'ada', wrappingSecret: signer.secret };
  * The directory's own answer is `seat-directory.test.ts`'s; here it is a table of one entry.
  */
 const entryKeyOf: Record<string, Hex> = { ada: ADA.publicKey };
-const mayTouch: MayTouchVaultRecords = async (person, vault, records, act, filer) => {
+const mayTouch: MayTouchVaultRecords = async (_scope, person, vault, records, act, filer) => {
   for (const record of records) asked.push({ person, vault, record, act, ...(filer === undefined ? {} : { filer }) });
   return person === 'ada' && vault === VAULT && (act === 'read' || filer === entryKeyOf[person]);
 };
@@ -97,7 +104,7 @@ const roster = judgeBelieving(ADA.publicKey);
 const served = (person: string | null): WireSend =>
   readRoutesOverSend(sendAs(person), { joined: true, directory: 'empty', newest: 'none-entered' });
 const pageStore = (record: WireRecord, send: WireSend, key: Hex = ADA.secret) =>
-  new HttpSealedPoolStore(record, storeReachOver(send, 'acc_vaults', manifestKept().manifest), key, roster);
+  new HttpSealedPoolStore(record, storeReachOver(send, CO, manifestKept().manifest), key, roster);
 
 beforeAll(async () => {
   stores = {
@@ -128,16 +135,16 @@ beforeAll(async () => {
       return inner.put(v, rec);
     }
   });
+  await aCompanyMade(db().store, aSealedAccount(CO, ['ada', 'bob']));
   const app = express();
   app.use(express.json({ limit: VAULT_RECORD_BODY_LIMIT }));
-  /* The stand-in for the sign-in: the person is whoever the header names, and nobody without it. */
-  app.use((req, _res, next) => {
-    const p = req.headers['x-test-person'];
-    if (typeof p === 'string') req.userId = p;
-    next();
-  });
+  app.use(
+    '/api/accounts/:id',
+    signedInByTheTestHeader(() => db().sql),
+    companyCheck
+  );
   const readEach = readEachOf((r) => stores[r]);
-  app.use(vaultRecordsRoutes({ records: { of: (r) => racy(stores[r], r), readEach }, mayTouch }));
+  app.use(vaultRecordsRoutes({ records: { under: () => ({ of: (r) => racy(stores[r], r), readEach }) }, mayTouch }));
   await new Promise<void>((resolve) => {
     server = app.listen(0, '127.0.0.1', () => resolve());
   });
@@ -215,7 +222,7 @@ describe("a vault's sealed records, from the page to the server and back", () =>
   it('A FILING NOBODY SIGNED, OR SIGNED FOR ANOTHER RECORD, IS REFUSED BEFORE THE STORE IS ASKED', async () => {
     const before = (await stores.pool.versions(VAULT)).length;
     const rec = sealPool(VAULT, { notes: [] }, await signers(), before + 1);
-    const at = `/api/vaults/${VAULT}/records/pool/${before + 1}`;
+    const at = `/api/accounts/${CO}/vaults/${VAULT}/records/pool/${before + 1}`;
     const unsigned = await sendAs('ada')(at, { method: 'PUT', body: JSON.stringify(toWire('pool', rec)) });
     expect(unsigned.status, "RED WHEN: anybody holding the signers' public keys can file a record that opens").toBe(
       403
@@ -322,7 +329,7 @@ describe("a vault's sealed records, from the page to the server and back", () =>
       'pool',
       storeReachOver(
         readRoutesOverSend(direct, { directory: 'empty', newest: 'none-entered' }),
-        'acc_vaults',
+        CO,
         manifestKept().manifest
       ),
       BOB.secret,
@@ -332,7 +339,7 @@ describe("a vault's sealed records, from the page to the server and back", () =>
       'pool',
       storeReachOver(
         readRoutesOverSend(direct, { directory: 'empty', newest: 'none-entered' }),
-        'acc_vaults',
+        CO,
         manifestKept().manifest
       ),
       ADA.secret,
@@ -356,7 +363,7 @@ describe("a vault's sealed records, from the page to the server and back", () =>
     const entered = manifestKept();
     const store = new HttpSealedPoolStore(
       'payment-journal',
-      storeReachOver(served('ada'), 'acc_vaults', entered.manifest),
+      storeReachOver(served('ada'), CO, entered.manifest),
       ADA.secret,
       roster
     );
@@ -406,12 +413,12 @@ describe("a vault's sealed records, from the page to the server and back", () =>
   });
 
   it('REFUSES a person who is not signed in, a person the answer says may not, and a vault spelled another way', async () => {
-    const nobody = await sendAs(null)(`/api/vaults/${VAULT}/records/pool`, { method: 'GET' });
+    const nobody = await sendAs(null)(`/api/accounts/${CO}/vaults/${VAULT}/records/pool`, { method: 'GET' });
     expect(nobody.status, "RED WHEN: a vault's records are served to nobody").toBe(401);
-    const stranger = await sendAs('bob')(`/api/vaults/${VAULT}/records/pool`, { method: 'GET' });
+    const stranger = await sendAs('bob')(`/api/accounts/${CO}/vaults/${VAULT}/records/pool`, { method: 'GET' });
     expect(stranger.status, 'RED WHEN: the answer to who may read is not asked, or not obeyed').toBe(403);
     await expect(pageStore('pool', served('bob')).get(VAULT)).rejects.toThrow(/this person may not read/);
-    const filing = await sendAs('bob')(`/api/vaults/${VAULT}/records/pool/9`, {
+    const filing = await sendAs('bob')(`/api/accounts/${CO}/vaults/${VAULT}/records/pool/9`, {
       method: 'PUT',
       body: JSON.stringify(
         toWire('pool', signFiling('pool', sealPool(VAULT, { notes: [] }, await signers(), 9), BOB.secret))
@@ -422,16 +429,18 @@ describe("a vault's sealed records, from the page to the server and back", () =>
       asked.some((a) => a.person === 'bob' && a.act === 'file'),
       'RED WHEN: filing is gated by the read answer'
     ).toBe(true);
-    const upper = await sendAs('ada')(`/api/vaults/${VAULT.toUpperCase()}/records/pool`, { method: 'GET' });
+    const upper = await sendAs('ada')(`/api/accounts/${CO}/vaults/${VAULT.toUpperCase()}/records/pool`, {
+      method: 'GET'
+    });
     expect(upper.status, 'RED WHEN: a second spelling of a vault reaches a store').toBe(400);
-    const theirs = await sendAs('ada')(`/api/vaults/${THEIRS}/records/pool`, { method: 'GET' });
+    const theirs = await sendAs('ada')(`/api/accounts/${CO}/vaults/${THEIRS}/records/pool`, { method: 'GET' });
     expect(theirs.status).toBe(403);
   });
 
   it('REFUSES a filing whose path, message and record disagree about the version, and files nothing', async () => {
     const before = (await stores.pool.versions(VAULT)).length;
     const rec = signFiling('pool', sealPool(VAULT, { notes: [] }, await signers(), before + 1), ADA.secret);
-    const at = (v: number) => `/api/vaults/${VAULT}/records/pool/${v}`;
+    const at = (v: number) => `/api/accounts/${CO}/vaults/${VAULT}/records/pool/${v}`;
     const wrongPath = await sendAs('ada')(at(before + 2), { method: 'PUT', body: JSON.stringify(toWire('pool', rec)) });
     expect(wrongPath.status, 'RED WHEN: the version in the path is not checked against the message').toBe(400);
     const asJournal = await sendAs('ada')(at(before + 1), {
@@ -464,7 +473,7 @@ describe("a vault's sealed records, from the page to the server and back", () =>
     ).resolves.toBeUndefined();
     expect(sends).toBe(1);
     expect(reads, 'RED WHEN: a lost race is settled without reading back the versions filed').toEqual([
-      `/api/vaults/${VAULT}/records/payment-journal/versions`
+      `/api/accounts/${CO}/vaults/${VAULT}/records/payment-journal/versions`
     ]);
     const other = sealPool(VAULT, { attempts: [] }, await signers(), next, 'payment-journal');
     await expect(
@@ -483,14 +492,14 @@ describe("a vault's sealed records, from the page to the server and back", () =>
   });
 
   it('SERVES ONE VERSION, or null for a version not filed', async () => {
-    const one = await sendAs('ada')(`/api/vaults/${VAULT}/records/pool/1`, { method: 'GET' });
+    const one = await sendAs('ada')(`/api/accounts/${CO}/vaults/${VAULT}/records/pool/1`, { method: 'GET' });
     expect(one.status).toBe(200);
     expect(bodyField(bodyField(one.body, 'filed'), 'version')).toBe(1);
-    const none = await sendAs('ada')(`/api/vaults/${VAULT}/records/pool/999`, { method: 'GET' });
+    const none = await sendAs('ada')(`/api/accounts/${CO}/vaults/${VAULT}/records/pool/999`, { method: 'GET' });
     expect(bodyField(none.body, 'filed'), 'RED WHEN: a version not filed is served as something').toBeNull();
-    const bad = await sendAs('ada')(`/api/vaults/${VAULT}/records/pool/0`, { method: 'GET' });
+    const bad = await sendAs('ada')(`/api/accounts/${CO}/vaults/${VAULT}/records/pool/0`, { method: 'GET' });
     expect(bad.status).toBe(400);
-    const stranger = await sendAs('bob')(`/api/vaults/${VAULT}/records/pool/1`, { method: 'GET' });
+    const stranger = await sendAs('bob')(`/api/accounts/${CO}/vaults/${VAULT}/records/pool/1`, { method: 'GET' });
     expect(stranger.status, 'RED WHEN: one version is served to a person who may not read').toBe(403);
   });
 
@@ -551,7 +560,7 @@ describe("a vault's sealed records, from the page to the server and back", () =>
 
   it("the page's store cannot be made without a signing key to file with", () => {
     expect(
-      () => new HttpSealedPoolStore('pool', storeReachOver(served('ada'), 'acc_vaults'), '' as Hex, roster),
+      () => new HttpSealedPoolStore('pool', storeReachOver(served('ada'), CO), '' as Hex, roster),
       'RED WHEN: a store that would file unsigned records can be built'
     ).toThrow(/no signing key/);
   });
@@ -564,7 +573,7 @@ describe("a vault's sealed records, from the page to the server and back", () =>
     };
     vi.stubGlobal('fetch', fake);
     try {
-      const r = await serviceAnswered(() => 'ada')('/api/vaults/x', { method: 'GET' });
+      const r = await serviceAnswered(() => 'ada')('/api/accounts/acc_1/vaults/x', { method: 'GET' });
       expect(r).toEqual({ status: 200, body: { ok: 1 } });
       expect(sent[0]!.init.credentials).toBe('same-origin');
       expect(new Headers(sent[0]!.init.headers).get('x-signed-in-as')).toBe('ada');

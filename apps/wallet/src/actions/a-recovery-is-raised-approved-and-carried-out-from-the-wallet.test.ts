@@ -563,7 +563,7 @@ describe("A RECOVERY RUN FROM EACH SIGNER'S OWN WALLET, ON THE CHAIN ALONE", () 
     const shape = ACT_INTENTS.recovery;
     expect(shape.calls).toEqual([]);
     expect('relays' in shape).toBe(false);
-    expect(routeOf(shape, 'POST', '/api/proposals/p/approve')).toBeNull();
+    expect(routeOf(shape, 'POST', '/api/accounts/acc_1/proposals/p/approve')).toBeNull();
     /* RED WHEN: the window or a refusal names words the wallet does not have. */
     const said =
       readFileSync(new URL('./recovery.ts', import.meta.url), 'utf8').match(

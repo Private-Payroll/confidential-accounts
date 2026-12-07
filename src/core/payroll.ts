@@ -1,25 +1,23 @@
 /** The service's last payroll doors: withdrawing an invitation and handing out sealed payslips. */
+import type { CompanyAtStore } from '../db/company-at.js';
 import { VersionMoved, versionOf } from '../db/company-store/versioned.js';
 import type { PostgresStore } from '../db/postgres-store.js';
-import { companyForOffer } from './company-address.js';
+import type { CompanyWriteScopeOf } from '../db/scopes.js';
+import { companyUnderLabel } from './company-address.js';
 import type { SealedPayslip } from './payslip-open.js';
 import type { Invite } from './types.js';
 export { canonicalPeriod, runLegOf } from './run-legs.js';
 
 export class PayrollService {
-  constructor(
-    private store: Pick<
-      PostgresStore,
-      'listInvites' | 'putInvite' | 'runsOfLabelFor' | 'accountsCarrying' | 'getAccount'
-    >
-  ) {}
+  constructor(private store: CompanyAtStore & Pick<PostgresStore, 'runsUnderLabel' | 'accountUnderLabel'>) {}
 
   /**
    * Withdraws a person's invitation, so its link no longer opens or sets an address; the roster entry is untouched.
    * @throws when the person has no invitation on record.
    */
-  async revokeInvite(accountId: string, employeeId: string): Promise<Invite> {
-    const invite = (await this.store.listInvites(accountId)).find((i) => i.subjectId === employeeId);
+  async revokeInvite(scope: CompanyWriteScopeOf, employeeId: string): Promise<Invite> {
+    const at = this.store.at(scope);
+    const invite = (await at.read((r) => r.listInvites())).find((i) => i.subjectId === employeeId);
     if (!invite) {
       throw new Error(
         `there is no invitation on record for ${employeeId}, so there is no link to take ` +
@@ -30,10 +28,10 @@ export class PayrollService {
     if (invite.revokedAt) return invite;
     const revoked: Invite = { ...invite, revokedAt: new Date().toISOString() };
     try {
-      await this.store.putInvite(revoked, versionOf(invite));
+      await at.write((ops) => ops.putInvite(revoked, versionOf(invite)));
     } catch (e) {
       /* Lost to a withdrawal made at the same moment: that one's time is the one kept, and is the answer. */
-      const now = (await this.store.listInvites(accountId)).find((i) => i.token === invite.token);
+      const now = (await at.read((r) => r.listInvites())).find((i) => i.token === invite.token);
       if (e instanceof VersionMoved && now?.revokedAt) return now;
       throw e;
     }
@@ -46,7 +44,7 @@ export class PayrollService {
    */
   async payslipsOf(label: string, period: string): Promise<SealedPayslip[]> {
     const out: SealedPayslip[] = [];
-    for (const run of (await this.store.runsOfLabelFor(label, period)).sort((a, b) =>
+    for (const run of (await this.store.runsUnderLabel(label, period)).sort((a, b) =>
       a.id < b.id ? -1 : a.id > b.id ? 1 : 0
     )) {
       for (const p of run.payslips ?? []) {
@@ -65,16 +63,9 @@ export class PayrollService {
     return out;
   }
 
-  /**
-   * The chain account of each company carrying this label (null where none was deployed), read before a wallet gives its key.
-   */
+  /** The chain account of the company carrying this label (null where none was deployed), read before a wallet gives its key. */
   async payslipAddressesOf(label: string): Promise<{ label: string; account: string | null }[]> {
-    const asked = label.toLowerCase();
-    const found = new Map<string, string | null>();
-    for (const accountId of await this.store.accountsCarrying(asked)) {
-      const now = await companyForOffer(this.store, accountId);
-      if (now?.label === asked) found.set(now.label, now.account);
-    }
-    return [...found.entries()].map(([l, account]) => ({ label: l, account }));
+    const now = await companyUnderLabel(this.store, label.toLowerCase());
+    return now === null ? [] : [{ label: now.label, account: now.account }];
   }
 }

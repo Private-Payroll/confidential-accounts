@@ -6,6 +6,7 @@ import { chainHoldsIt, standingOf } from '../core/proposal-standing.js';
 import type { SealedProposal } from '../core/types.js';
 import { messageOf } from '../core/what-was-thrown.js';
 import { FILER, HEX64, type ProposalRelayDeps, type RelaySteps } from './proposal-relay-steps.js';
+import { companyScopeOf } from './request-scope.js';
 
 /** A secret run's public parts, as the call that set its secret disclosed them; `previous` only for one that replaced a secret. */
 const SECRET_RUN_PARTS = z
@@ -24,6 +25,7 @@ const SECRET_RUN_PARTS = z
 /** Mounts the routes that write a proposal down as carried out or withdrawn, from this service's own read of the chain, and send nothing. */
 export function closedRoutes(router: express.Router, deps: ProposalRelayDeps, steps: RelaySteps): void {
   const { json, now, requireProposal, actingSeat, onTheNewest, parsed, readTheChain, written } = steps;
+  const gate = steps.proposalGate;
 
   /** A refusal answered with nothing sent. */
   const refusing = (res: express.Response) => (status: number, error: string) => {
@@ -35,10 +37,11 @@ export function closedRoutes(router: express.Router, deps: ProposalRelayDeps, st
     res: express.Response,
     filer: string
   ): Promise<SealedProposal | null> => {
-    const p = await requireProposal(String(req.params.id));
+    const asked = steps.proposalAsked(req, res);
+    const p = await requireProposal(asked.scope, asked.id);
     const refuse = refusing(res);
     try {
-      await actingSeat(p.accountId, (req as { userId?: unknown }).userId, filer);
+      await actingSeat(asked, filer);
     } catch (e) {
       refuse(403, messageOf(e));
       return null;
@@ -48,6 +51,7 @@ export function closedRoutes(router: express.Router, deps: ProposalRelayDeps, st
 
   /** What will tell whether the chain shows the vault's adoption or secret run done; undefined once refused. */
   const shownOnTheChain = (
+    company: string,
     p: SealedProposal,
     b: { run?: z.infer<typeof SECRET_RUN_PARTS>; again?: string },
     vault: Hex,
@@ -76,7 +80,7 @@ export function closedRoutes(router: express.Router, deps: ProposalRelayDeps, st
       }
       const vaultsAdopted = deps.vaultsAdopted;
       shown = async () => {
-        const adopted = await vaultsAdopted(p.accountId).catch(() => null);
+        const adopted = await vaultsAdopted(company).catch(() => null);
         if (adopted === null) return null;
         return adopted.some((v) => v.toLowerCase() === vault)
           ? 'shown'
@@ -131,7 +135,7 @@ export function closedRoutes(router: express.Router, deps: ProposalRelayDeps, st
    * A vault's adoption or secret run the chain carried out, written down as carried out: only for a seat that may act, once
    * this server's own read no longer holds it open, and only when the chain shows it done; absence alone writes nothing.
    */
-  router.post('/api/proposals/:id/carried', deps.signedIn, json, deps.ownsProposal, async (req, res) => {
+  router.post('/api/accounts/:id/proposals/:proposal/carried', deps.signedIn, json, ...gate, async (req, res) => {
     const b = parsed(
       res,
       z
@@ -155,7 +159,8 @@ export function closedRoutes(router: express.Router, deps: ProposalRelayDeps, st
     }
     const vault = b.vault.toLowerCase() as Hex;
     const what = b.run === undefined ? 'adoption' : 'secret run';
-    const shown = shownOnTheChain(p, b, vault, refuse);
+    const scope = companyScopeOf(res);
+    const shown = shownOnTheChain(scope.company, p, b, vault, refuse);
     if (shown === undefined) return;
     if ((p.status !== 'open' && p.status !== 'approved') || !p.raisedAt) {
       refuse(
@@ -166,7 +171,7 @@ export function closedRoutes(router: express.Router, deps: ProposalRelayDeps, st
       );
       return;
     }
-    const [status, seen] = await Promise.all([readTheChain(p.accountId), shown()]);
+    const [status, seen] = await Promise.all([readTheChain(scope), shown()]);
     if (status === null || seen === null) {
       refuse(
         503,
@@ -187,6 +192,7 @@ export function closedRoutes(router: express.Router, deps: ProposalRelayDeps, st
     }
     /* Written on the version read before the chain was; one written since is read again, and carried only while still open. */
     const carried = await onTheNewest(
+      scope,
       p.id,
       (q) =>
         (q.status === 'open' || q.status === 'approved') && q.raisedAt
@@ -201,7 +207,7 @@ export function closedRoutes(router: express.Router, deps: ProposalRelayDeps, st
    * A proposal a wallet carried out or withdrew straight on the chain, closed here on this service's own read of the account's
    * history, never the device's word; while the chain still holds it, the record is answered as it stands.
    */
-  router.post('/api/proposals/:id/closed', deps.signedIn, json, deps.ownsProposal, async (req, res) => {
+  router.post('/api/accounts/:id/proposals/:proposal/closed', deps.signedIn, json, ...gate, async (req, res) => {
     const b = parsed(
       res,
       z.object({ filer: FILER, how: z.enum(['carried', 'withdrawn']).optional() }).strict(),
@@ -228,9 +234,10 @@ export function closedRoutes(router: express.Router, deps: ProposalRelayDeps, st
       );
       return;
     }
-    const read = await deps.closedOnChain(p.accountId, p.chainId);
+    const scope = companyScopeOf(res);
+    const read = await deps.closedOnChain(scope.company, p.chainId);
     if (read === 'open') {
-      res.json(standingOf(await written(p.id, await readTheChain(p.accountId))));
+      res.json(standingOf(await written(scope, p.id, await readTheChain(scope))));
       return;
     }
     if (read === 'unknown') {
@@ -249,7 +256,7 @@ export function closedRoutes(router: express.Router, deps: ProposalRelayDeps, st
       );
       return;
     }
-    const closed = await onTheNewest(p.id, (latest) =>
+    const closed = await onTheNewest(scope, p.id, (latest) =>
       read === 'carried' ? { ...latest, status: 'executed', executedAt: now() } : { ...latest, status: 'cancelled' }
     );
     res.json(standingOf(closed));

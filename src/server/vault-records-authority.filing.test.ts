@@ -1,15 +1,45 @@
 import { ContractState } from '@midnightntwrk/ledger-v9';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 
+import type { Hex } from '../core/crypto.js';
+import type { CompanyWriteScopeOf } from '../db/scopes.js';
+import { aSealedAccount } from '../testing/a-sealed-account-of-members.js';
+import { aDatabaseForThisFile } from '../testing/fresh-store.js';
+import { aCompanyMade } from '../testing/scopes-through-their-checks.js';
 import { servedBytes } from '../testing/served-state.js';
-import { NotAVaultsState, signersOfTheVaultsCompany, vaultAccountFromTheIndexer } from './vault-records-authority.js';
+import {
+  type CompanyVaultReader,
+  NotAVaultsState,
+  signersOfTheVaultsCompany,
+  vaultAccountFromTheIndexer
+} from './vault-records-authority.js';
 
 /* A filing is bound to the key the filer's own seat entry names, with the directory's answer stood in by a table; `vault-records-authority.test.ts` holds who else may file. */
 const VAULT = 'ab'.repeat(32);
 const ACCOUNT = 'cd'.repeat(32);
 const MINE = '11'.repeat(32);
 const THEIRS = '22'.repeat(32);
-const companies = () => [{ id: 'acc_1', contractAddress: ACCOUNT, memberUserIds: ['ada', 'bo'] }];
+const db = aDatabaseForThisFile();
+const vaultOf: CompanyVaultReader = async (s, v) => ({
+  kept: await db()
+    .store.at(s)
+    .read((r) => r.getCompanyVault(v)),
+  address: s.company === 'acc_1' ? ACCOUNT : null
+});
+let acc1: CompanyWriteScopeOf;
+beforeAll(async () => {
+  acc1 = await aCompanyMade(db().store, aSealedAccount('acc_1', ['ada', 'bo']));
+  const kept = {
+    accountId: 'acc_1',
+    vault: VAULT as Hex,
+    deployedAt: 'now',
+    deployRef: 'tx',
+    intended: { committee: [], threshold: 1 }
+  };
+  await db()
+    .store.at(acc1)
+    .write((ops) => ops.putCompanyVault(kept, 0));
+});
 const accountOf = async () => ACCOUNT;
 
 describe("A FILING IS FROM THE KEY ITS FILER'S OWN SEAT ENTRY NAMES", () => {
@@ -17,17 +47,17 @@ describe("A FILING IS FROM THE KEY ITS FILER'S OWN SEAT ENTRY NAMES", () => {
   const asked: unknown[] = [];
   const may = signersOfTheVaultsCompany({
     accountOf,
-    companies,
-    mayFileUnder: (company, person, filer) => {
-      asked.push([company, person, filer]);
-      return company === 'acc_1' && given[person] === filer;
+    vaultOf,
+    mayFileUnder: (scope, person, filer) => {
+      asked.push([scope.company, person, filer]);
+      return scope.company === 'acc_1' && given[person] === filer;
     }
   });
 
   it("files under the key the person's entry names, in any spelling, and asks about the company, the person and the key - never the record's kind", async () => {
     asked.length = 0;
-    expect(await may('ada', VAULT, ['pool'], 'file', MINE)).toBe(true);
-    expect(await may('ada', VAULT, ['pool'], 'file', MINE.toUpperCase())).toBe(true);
+    expect(await may(acc1, 'ada', VAULT, ['pool'], 'file', MINE)).toBe(true);
+    expect(await may(acc1, 'ada', VAULT, ['pool'], 'file', MINE.toUpperCase())).toBe(true);
     /* RED WHEN: the record's kind is handed on, so the server could judge which kinds a seat's role may file. */
     expect(asked).toEqual([
       ['acc_1', 'ada', MINE],
@@ -36,18 +66,18 @@ describe("A FILING IS FROM THE KEY ITS FILER'S OWN SEAT ENTRY NAMES", () => {
   });
 
   it("REFUSES a filing signed with another member's key, or with a key nobody gave", async () => {
-    expect(await may('ada', VAULT, ['pool'], 'file', THEIRS)).toBe(false);
-    expect(await may('ada', VAULT, ['nonce-secret'], 'file', '33'.repeat(32))).toBe(false);
+    expect(await may(acc1, 'ada', VAULT, ['pool'], 'file', THEIRS)).toBe(false);
+    expect(await may(acc1, 'ada', VAULT, ['nonce-secret'], 'file', '33'.repeat(32))).toBe(false);
   });
 
   it('REFUSES a member with no entry at all, and still lets them read', async () => {
-    const none = signersOfTheVaultsCompany({ accountOf, companies, mayFileUnder: () => false });
-    expect(await none('ada', VAULT, ['pool'], 'file', MINE)).toBe(false);
-    expect(await none('ada', VAULT, ['pool'], 'read')).toBe(true);
+    const none = signersOfTheVaultsCompany({ accountOf, vaultOf, mayFileUnder: () => false });
+    expect(await none(acc1, 'ada', VAULT, ['pool'], 'file', MINE)).toBe(false);
+    expect(await none(acc1, 'ada', VAULT, ['pool'], 'read')).toBe(true);
   });
 
-  it('a non-member is refused whatever key they sign with', async () => {
-    expect(await may('carol', VAULT, ['pool'], 'file', MINE)).toBe(false);
+  it("a person their company's directory gives no key is refused whatever key they sign with", async () => {
+    expect(await may(acc1, 'carol', VAULT, ['pool'], 'file', MINE)).toBe(false);
   });
 });
 
@@ -76,8 +106,8 @@ describe('A CONTRACT THAT IS NOT A VAULT IS REFUSED, NOT LEFT UNDECIDED', () => 
       }
     );
     await expect(notAVault(VAULT)).rejects.toBeInstanceOf(NotAVaultsState);
-    const may = signersOfTheVaultsCompany({ accountOf: notAVault, companies, mayFileUnder: () => true });
-    expect(await may('ada', VAULT, ['pool'], 'read')).toBe(false);
+    const may = signersOfTheVaultsCompany({ accountOf: notAVault, vaultOf, mayFileUnder: () => true });
+    expect(await may(acc1, 'ada', VAULT, ['pool'], 'read')).toBe(false);
   });
 
   it('and a chain that fails for any other reason is still undecided', async () => {
@@ -85,9 +115,9 @@ describe('A CONTRACT THAT IS NOT A VAULT IS REFUSED, NOT LEFT UNDECIDED', () => 
       accountOf: async () => {
         throw new Error('indexer down');
       },
-      companies,
+      vaultOf,
       mayFileUnder: () => true
     });
-    await expect(down('ada', VAULT, ['pool'], 'read')).rejects.toThrow(/indexer down/);
+    await expect(down(acc1, 'ada', VAULT, ['pool'], 'read')).rejects.toThrow(/indexer down/);
   });
 });

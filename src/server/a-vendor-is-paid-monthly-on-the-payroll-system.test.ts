@@ -55,6 +55,7 @@ import {
   KEY,
   LABEL,
   ORIGIN,
+  readCompany,
   type Seat,
   sendAs,
   store
@@ -91,8 +92,8 @@ const peopleOn = (s: Seat): PeopleDevice => ({
 const recordsOf = (s: Seat) => ({
   people: () => readPeopleHere(peopleOn(s)),
   vendors: () => readVendorsHere(peopleOn(s)),
-  runs: async () => await store().listRuns(CO),
-  proposals: async () => await store().listProposals(CO),
+  runs: async () => await readCompany((reads) => reads.listRuns()),
+  proposals: async () => await readCompany((reads) => reads.listProposals()),
   directory: acmeDirectory,
   roundIdentity: pureCircuits,
   roundsOnChain: async (ids: readonly string[]) =>
@@ -196,7 +197,11 @@ const aVendor = async (
 };
 /** A run raised, as a raise leaves it: filed again as proposed by Ada's seat and entered in the company's records. */
 const raised = async (id: string): Promise<void> => {
-  const refiled = signRunFiling(CO, { ...(await store().getRun(id))!, status: 'proposed' }, ADA.signingSecret as Hex);
+  const refiled = signRunFiling(
+    CO,
+    { ...(await readCompany((reads) => reads.getRun(id)))!, status: 'proposed' },
+    ADA.signingSecret as Hex
+  );
   await keptNow.run(refiled);
   await ADA.entered.enter([{ store: 'run', run: refiled }]);
 };
@@ -259,9 +264,9 @@ describe('A VENDOR PAID MONTHLY IS PAID BY A RUN OVER THE VENDOR LIST', () => {
     /* RED WHEN: a vendor is paid other than their monthly terms, in their terms' token. */
     expect(onTheRun(vendorsInJanuary, byLink)).toMatchObject({ amount: 90000n, asset: TEST_NETWORK_COLOUR });
     /* RED WHEN: a run does not say inside its seal which list it pays, or says it where the service reads it. */
-    expect(openSealedRun((await store().getRun(vendorsInJanuary.id))!, KEY).list).toBe('vendors');
-    expect(openSealedRun((await store().getRun(january.id))!, KEY).list).toBe('employees');
-    expect(Object.keys((await store().getRun(vendorsInJanuary.id))!)).not.toContain('list');
+    expect(openSealedRun((await readCompany((reads) => reads.getRun(vendorsInJanuary.id)))!, KEY).list).toBe('vendors');
+    expect(openSealedRun((await readCompany((reads) => reads.getRun(january.id)))!, KEY).list).toBe('employees');
+    expect(Object.keys((await readCompany((reads) => reads.getRun(vendorsInJanuary.id)))!)).not.toContain('list');
   });
 
   it('a vendor paid by one-off payments is never on a monthly run, and is not recorded as left out of one', () => {
@@ -313,7 +318,7 @@ describe('A VENDOR PAID MONTHLY IS PAID BY A RUN OVER THE VENDOR LIST', () => {
 
   it('a second vendor run for a month whose vendor run is raised is refused, as a second payroll is', async () => {
     await raised(vendorsInJanuary.id);
-    const before = (await store().listRuns(CO)).length;
+    const before = (await readCompany((reads) => reads.listRuns())).length;
     /* RED WHEN: a vendor run for a month already raised is drawn again. */
     await expect(drawRunHere(drawingOn(ADA), { period: '2027-01', list: 'vendors' })).rejects.toThrow(
       /a run for 2027-01 already exists/u
@@ -321,7 +326,7 @@ describe('A VENDOR PAID MONTHLY IS PAID BY A RUN OVER THE VENDOR LIST', () => {
     await expect(drawRunHere(drawingOn(ADA), { period: '2027-01' })).rejects.toThrow(
       /a run for 2027-01 already exists/u
     );
-    expect((await store().listRuns(CO)).length).toBe(before);
+    expect((await readCompany((reads) => reads.listRuns())).length).toBe(before);
   });
 
   it('the months already raised are read per list, so a vendor run never holds back a change to an employee', async () => {

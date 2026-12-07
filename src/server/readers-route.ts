@@ -4,6 +4,7 @@ import express from 'express';
 import { READER_PURPOSES } from '../core/roles.js';
 import type { SealedAccount } from '../core/types.js';
 import { partVersionsOf, type PostgresStore, VersionMoved } from '../db/postgres-store.js';
+import { aReaderMay, companyAccessIn, type ReaderAsks, readerScopeOf } from '../db/scopes.js';
 import { HEX64 } from '../midnight/directory-change-shape.js';
 import {
   entriesDigestOf,
@@ -15,12 +16,13 @@ import {
   readersMessage,
   readersNamedIn
 } from '../midnight/grants-record.js';
-import { type ManifestEntryBody, recordKeyOf } from '../midnight/record-manifest.js';
-import { DIRECTORY, FOUNDING_RECORDS } from '../midnight/records-held.js';
+import type { ManifestEntryBody } from '../midnight/record-manifest.js';
 import type { CompanyRecordKind } from '../midnight/sealed-record-wire.js';
 import type { SeatSignature } from '../midnight/seat-directory.js';
 import { barReadable } from '../midnight/seat-quorum.js';
-import { CHAIN_UNREAD, type DirectoryNow } from './seat-directory-route.js';
+import { signedInOf } from './authed.js';
+import { companyScopeOf } from './request-scope.js';
+import { CHAIN_UNREAD, DirectoryChainUnread, type DirectoryNow, type DirectoryOf } from './seat-directory-route.js';
 import type {} from './signed-in-request.js';
 
 /**
@@ -38,17 +40,13 @@ export interface ReadersKept {
 export type AccountWithReaders = SealedAccount & { readonly readers?: ReadersKept };
 
 /** What the readers route needs of the store: the account read, and its readers part written on the version read. */
-export type ReadersStore = Pick<PostgresStore, 'getAccount' | 'writeReaders'>;
+export type ReadersStore = Pick<PostgresStore, 'at'>;
 
 /** A company's account record as it is served, without the readers the gate keeps or the kinds each reads. */
 export const withoutReaders = <T extends object>(account: T) => {
   const { readers: _kept, ...served } = account as T & { readers?: unknown };
   return served;
 };
-
-/** The readers the service keeps for a company, none when it keeps none. */
-export const readersOf = (account: AccountWithReaders | null | undefined): readonly string[] =>
-  account?.readers?.userIds ?? [];
 
 /**
  * The reads a reader's device makes for what its grant names, and nothing else; never the invitations, the people, a
@@ -70,34 +68,12 @@ const READER_ROUTES: readonly {
   { method: 'GET', path: /^\/api\/accounts\/[^/]+\/manifest\/tree\/(?:pending|headers)$/u }
 ];
 
-/** The kinds of record a company's reader may fetch, none when the service keeps none for it. */
-export const kindsOf = (account: AccountWithReaders | null | undefined, userId: string): readonly string[] => {
-  const kinds = account?.readers?.kinds;
-  return kinds !== undefined && Object.hasOwn(kinds, userId) ? (kinds[userId] ?? []) : [];
-};
-
-/** Where the member gate leaves the kinds of an admitted reader for the route it passes to; a member has none left. */
-const READER_KINDS = 'readerKinds';
-
 /** The kinds the reader this request was admitted for may fetch, or null when a member of the company asks. */
 export const readerKindsOf = (res: express.Response): readonly string[] | null => {
-  const kinds: unknown = res.locals[READER_KINDS];
-  return Array.isArray(kinds) ? kinds.filter((k): k is string => typeof k === 'string') : null;
+  return res.locals.readerScope?.kinds ?? null;
 };
 
-/* The records every reader's wallet proves to judge the company's roster, by exact name, whatever its grant reads. */
-const PROVEN_BY_EVERY_READER: ReadonlySet<string> = new Set([DIRECTORY, ...FOUNDING_RECORDS].map(recordKeyOf));
-
-/**
- * Whether a reader whose grant reads these kinds may be served this record's proof or body. The directory's and the
- * founding records' proofs pass by name, as every reader's wallet proves them to judge the roster.
- */
 type ManifestName = Pick<ManifestEntryBody, 'store' | 'kind' | 'id'>;
-export type ReaderAsks = 'proof' | 'body';
-export const aReaderMay = (kinds: readonly string[], r: ManifestName, asks: ReaderAsks): boolean => {
-  if (asks === 'proof' && (r.store === 'directory' || PROVEN_BY_EVERY_READER.has(recordKeyOf(r)))) return true;
-  return r.store !== 'vault' && (r.store === 'company' || r.kind === r.store) && kinds.includes(r.kind);
-};
 
 /**
  * Whether a request is one of the reads this reader may make, judged on the path it was routed by, mount and all; the
@@ -144,35 +120,25 @@ export const readerAskedBeyondItsKinds = (
 };
 
 /**
- * The member gate: a member passes on every route, a kept reader only on the reads its grant needs, with its kinds left
- * for the route; anyone else is told the account is not found.
+ * The company check: a member passes with the company's scope, a reader only on the reads its grant needs, with its
+ * grant's scope; anyone else is told the account is not found.
  */
-export const memberOrReaderReading =
-  (
-    isMember: (accountId: string, userId: string) => boolean | Promise<boolean>,
-    accountOf: (accountId: string) => AccountWithReaders | null | Promise<AccountWithReaders | null>
-  ): express.RequestHandler =>
-  (req, res, next) => {
-    const id = String(req.params.id);
-    const user = req.userId ?? '';
-    const gate = async (): Promise<void> => {
-      if (user !== '' && (await isMember(id, user))) {
-        next();
-        return;
-      }
-      const account = user === '' ? null : await accountOf(id);
-      const kinds = kindsOf(account, user);
-      if (readersOf(account).includes(user) && aReadersRead(req, kinds)) {
-        res.locals[READER_KINDS] = [...kinds];
-        next();
-        return;
-      }
-      res.status(404).json({ error: 'account not found' });
-    };
-    gate().catch((e: unknown) => {
-      next(e);
-    });
-  };
+export const companyCheck: express.RequestHandler = (req, res, next) => {
+  const signed = signedInOf(res);
+  const access = signed === null ? null : companyAccessIn(signed, String(req.params.id));
+  if (access?.seat === 'member') {
+    res.locals.companyScope = access.scope;
+    next();
+    return;
+  }
+  const reader = signed !== null && access?.seat === 'reader' ? readerScopeOf(signed, String(req.params.id)) : null;
+  if (reader !== null && aReadersRead(req, reader.kinds)) {
+    res.locals.readerScope = reader;
+    next();
+    return;
+  }
+  res.status(404).json({ error: 'account not found' });
+};
 
 const NAME = /^[A-Za-z0-9._:@-]{1,128}$/u;
 const MOST_READERS = 256;
@@ -232,15 +198,16 @@ interface Refusal {
 
 /** Why a list is not kept against the chain read now, or null when signatures of seats the chain holds reach its seat bar. */
 const refusedAtTheBar = async (
-  directoryOf: (accountId: string) => Promise<DirectoryNow>,
+  directoryNow: () => Promise<DirectoryNow>,
   id: string,
   list: ReadersList,
   kept: ReadersKept | undefined
 ): Promise<Refusal | null> => {
   let now: DirectoryNow;
   try {
-    now = await directoryOf(id);
+    now = await directoryNow();
   } catch (e) {
+    if (!(e instanceof DirectoryChainUnread)) throw e;
     return { status: 503, body: { error: CHAIN_UNREAD(e) } };
   }
   const chain = now.chain;
@@ -297,7 +264,7 @@ export const readersRoutes = (deps: {
   readonly member: express.RequestHandler;
   readonly store: ReadersStore;
   /** The company's seat directory against the chain now (`seat-directory-route.ts` `directoryOf`). */
-  readonly directoryOf: (accountId: string) => Promise<DirectoryNow>;
+  readonly directoryOf: DirectoryOf;
 }): express.Router => {
   const router = express.Router();
   router.post(
@@ -324,7 +291,8 @@ export const readersRoutes = (deps: {
         });
         return;
       }
-      const account: AccountWithReaders | null = await deps.store.getAccount(id);
+      const at = deps.store.at(companyScopeOf(res));
+      const account: AccountWithReaders | null = await at.read((rows) => rows.getAccount());
       if (account === null) {
         res.status(404).json({ error: 'account not found' });
         return;
@@ -342,21 +310,22 @@ export const readersRoutes = (deps: {
         });
         return;
       }
-      const refused = await refusedAtTheBar(deps.directoryOf, id, list, kept);
+      const refused = await refusedAtTheBar(() => deps.directoryOf(companyScopeOf(res)), id, list, kept);
       if (refused !== null) {
         res.status(refused.status).json(refused.body);
         return;
       }
       const kinds = Object.fromEntries(granted.map((e) => [e.person, kindsAReaderFetches(e.purposes)]));
       try {
-        await deps.store.writeReaders(
-          id,
-          { sequence, userIds: [...readers], kinds, granted: [...granted] },
-          partVersionsOf(account).readers
+        await at.write((ops) =>
+          ops.writeReaders(
+            { sequence, userIds: [...readers], kinds, granted: [...granted] },
+            partVersionsOf(account).readers
+          )
         );
       } catch (e) {
         if (!(e instanceof VersionMoved)) throw e;
-        const moved: AccountWithReaders | null = await deps.store.getAccount(id);
+        const moved: AccountWithReaders | null = await at.read((rows) => rows.getAccount());
         res.status(409).json({
           refused: 'readers-changed',
           sequence: moved?.readers?.sequence ?? null,

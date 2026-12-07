@@ -1,75 +1,69 @@
+import type * as ActIntentsModule from 'midnight-identity/profile/act-intents';
+import type { ActEnded, CalledOver } from 'midnight-identity/profile/channel';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AccountHoldersRead } from 'midnight-identity/profile/records-key';
-import type { ActEnded, ActingChannel, CalledOver, StepAt } from 'midnight-identity/profile/channel';
-import type { ActRequest } from 'midnight-identity/profile/request';
-import { treeKeptInMemory } from '../../../../packages/web-shared/src/tree-kept-here.js';
-import { NO_OWN_CHAIN_READS } from './step-views.test-support.js';
-import type { ReadHere } from '../../../../packages/web-shared/src/records-as-anchored.js';
-import { runAction } from './run.js';
-import type { ActionDefinition, Held, StepContext } from './definition.js';
-import type { CompanyReach } from './company-reach.js';
-import { CARRIED_BY, thresholdSet, type MovingKind } from './holders-moved-here.js';
+
 import { SentStraightNotRecorded } from '../../../../packages/web-shared/src/hand-over.js';
+import { aWorkerAnswering } from '../../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
+import { holdersAdopting } from '../../../../src/testing/account-holders-adopting.js';
+import { bodyList } from '../../../../src/testing/answer-body.js';
+import {
+  ACCOUNT,
+  aCompanyOfOneSeat,
+  anActingChannel,
+  anActRequest,
+  anApprovalReach,
+  endedInto,
+  HELD
+} from './a-company-reach.test-support.js';
+import type { ActionDefinition, StepContext } from './definition.js';
+import { CARRIED_BY, type MovingKind, thresholdSet } from './holders-moved-here.js';
 import {
   approving,
+  type CarryOut,
   carryStep,
   isChainOnly,
-  proposalKinds,
-  type CarryOut,
-  type ProposalKind
+  type ProposalKind,
+  proposalKinds
 } from './proposal-kinds.js';
+import { runAction } from './run.js';
+import { viewOverHolders } from './step-views.test-support.js';
 
 vi.mock('midnight-identity/profile/act-intents', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('midnight-identity/profile/act-intents')>();
+  const actual = await importOriginal<typeof ActIntentsModule>();
   return {
     ...actual,
     ACT_INTENTS: Object.freeze({
-      'carry-it': {
+      'approve-proposal': {
         fields: { company: 'record' },
         relays: [],
         calls: [
           { method: 'GET', path: '/api/accounts/:company/directory' },
           { method: 'POST', path: '/api/accounts/:company/manifest/newest', reads: true },
-          { method: 'POST', path: '/api/proposals/:proposal/carry', sends: true },
-          { method: 'POST', path: '/api/proposals/:proposal/closed' }
+          { method: 'POST', path: '/api/accounts/:record/proposals/:proposal/carry', sends: true },
+          { method: 'POST', path: '/api/accounts/:record/proposals/:proposal/closed' }
         ]
       }
     })
   };
 });
 
-/*
- * **A CARRY MOVES WHAT THE STEP READ BY ITS KIND'S OWN MOVE, BY WHICHEVER WAY IT GOES.** The one carry step declares the
- * move its kind names (one table, holders-moved-here.ts) for the carry written through the view and, when the service
- * took nothing of it, for the same call sent straight to the chain: what the step writes after it is checked against
- * the company moved by exactly that. A call that moves who holds the company and is not the kind's own carry is never
- * sent straight from a carry.
+/**
+ * A carry moves what the step read by its kind's own move, by whichever way it goes; a call that moves who holds the
+ * company and is not the kind's own carry is never sent straight from a carry.
  */
 
 const START = 1_755_000_000_000;
-const ACCOUNT = 'c0'.repeat(32);
-const held = { identity: {}, secret: new Uint8Array(32) } as unknown as Held;
-const request: ActRequest = {
-  schema: 'midnight-identity/disclosure-request/v1',
-  kind: 'act',
-  requester: { origin: 'https://app.example', name: 'Payroll', rdns: 'example.payroll' },
-  purpose: 'A test.',
-  nonce: 'n1',
-  expiresAt: START + 20 * 60_000,
-  hearsProgress: true,
-  intent: { name: 'carry-it' as never, fields: { company: 'acc_1', proposal: 'prp_1', threshold: '2' } }
-} as ActRequest;
+const request = anActRequest(
+  { name: 'approve-proposal', fields: { company: 'acc_1', proposal: 'prp_1', threshold: '2' } },
+  START + 20 * 60_000
+);
 
 /** The company on the chain as this test moves it, every call the page was handed, and how the service answers a carry. */
 const aCompany = () => {
   const chain = {
+    ...holdersAdopting([]),
     seats: ['aa', 'bb'],
-    approvals: 1,
-    adoptedVaults: [],
-    threshold: 1,
-    committee: [{ tag: 'schnorr', value: '11' }],
-    vaultThresholds: [],
-    policyBar: null
+    committee: [{ tag: 'schnorr', value: '11' }]
   };
   const posted: string[] = [];
   const ended: ActEnded[] = [];
@@ -80,52 +74,28 @@ const aCompany = () => {
       return {
         of: 'answered',
         status: 200,
-        body: { versions: (JSON.parse(body!) as { records: unknown[] }).records.map(() => 0) }
+        body: { versions: bodyList(JSON.parse(body!), 'records').map(() => 0) }
       };
     if (path.endsWith('/carry') && !service.takesTheCarry)
       return { of: 'answered', status: 503, body: { nothingWasSent: true, error: 'the service could not send it' } };
     return { of: 'answered', status: 200, body: {} };
   };
-  const channel = {
-    step: () => true,
-    relay: async () => 'relayed',
-    call: async (_at: StepAt, method: string, path: string, body?: string) => {
+  const channel = anActingChannel({
+    call: async (_at, method, path, body) => {
       posted.push(`${method} ${path}`);
       return answer(path, body);
     },
-    answer: (a: unknown) => {
-      ended.push(a as ActEnded);
-      return true;
-    }
-  } as unknown as ActingChannel;
-  const holders = async () => ({ ...chain, seats: [...chain.seats] }) as unknown as AccountHoldersRead;
-  const viewOf = (ctx: StepContext) =>
-    ctx.viewFor(
-      'acc_1',
-      {
-        holders,
-        onChain: async () => ({}) as never,
-        builder: { anchorHeads: async () => ({}) as never },
-        pause: async () => undefined,
-        kept: () => treeKeptInMemory(),
-        directory: async () => {
-          throw new Error('no directory is read here');
-        },
-        chain: NO_OWN_CHAIN_READS
-      },
-      async () => ({}) as ReadHere
-    );
+    answer: endedInto(ended)
+  });
+  const holders = async () => ({ ...chain, seats: [...chain.seats], account: ACCOUNT });
   /* The company as the carry step reads it: the proposal at its bar, and the step's own door straight to the chain. */
   const read = {
     at: async (ctx: StepContext) =>
-      ({
-        account: ACCOUNT,
-        chain: { indexer: 'http://indexer' },
+      aCompanyOfOneSeat({
         holders,
-        builder: { roundsOnChain: async () => ({ ch_1: { held: 'open', approvals: 2, needed: 2 } }) },
-        stepView: viewOf(ctx),
-        straight: ctx.sendStraight
-      }) as unknown as CompanyReach,
+        builder: aWorkerAnswering({ roundsOnChain: async () => ({ ch_1: { held: 'open', approvals: 2, needed: 2 } }) }),
+        stepView: viewOverHolders(ctx, 'acc_1', { holders })
+      }),
     renew: () => undefined
   };
   return { chain, posted, ended, channel, service, read };
@@ -147,12 +117,8 @@ const kindOf = (carries?: ProposalKind['carries']): ProposalKind => ({
 /* The kind's carry as the shared code sends it: through the view first, straight to the chain when the service took nothing, then its close written. */
 const carriedAs =
   (circuit: string, chainMoves: () => void): CarryOut =>
-  async (_ctx, r) => {
-    const view = (
-      r as unknown as {
-        stepView: { current(): { holders(): Promise<unknown>; write(w: unknown[]): Promise<unknown> } };
-      }
-    ).stepView;
+  async (ctx, r) => {
+    const view = r.stepView;
     await view.current().holders();
     const sent = await view
       .current()
@@ -162,8 +128,7 @@ const carriedAs =
         () => false
       );
     if (!sent) {
-      const straight = (r as unknown as { straight: StepContext['sendStraight'] }).straight;
-      await straight(
+      await ctx.sendStraight(
         async (door) => {
           door.handedOver();
         },
@@ -187,7 +152,7 @@ const go = (c: ReturnType<typeof aCompany>, kind: ProposalKind, carryOut: CarryO
     } as ActionDefinition,
     request,
     channel: c.channel,
-    held,
+    held: HELD,
     stop: new AbortController().signal,
     now: () => Date.now()
   });
@@ -215,7 +180,7 @@ describe("a carry moves what the step read by its kind's own move, by whichever 
         })
       );
       /* RED WHEN: the carry step declares no move for the carry written through the view, or a change beyond it passes. */
-      expect(c.posted.includes('POST /api/proposals/prp_1/closed'), String(to)).toBe(to === 2);
+      expect(c.posted.includes('POST /api/accounts/acc_1/proposals/prp_1/closed'), String(to)).toBe(to === 2);
       expect(c.ended[0], String(to)).toMatchObject(to === 2 ? { ended: 'done' } : { ended: 'stopped' });
     }
   });
@@ -230,9 +195,9 @@ describe("a carry moves what the step read by its kind's own move, by whichever 
           c.chain.approvals = to;
         })
       );
-      expect(c.posted).toContain('POST /api/proposals/prp_1/carry');
+      expect(c.posted).toContain('POST /api/accounts/acc_1/proposals/prp_1/carry');
       /* RED WHEN: the service's refusal drops the move, so the carry the wallet sent itself is taken for another signer's change. */
-      expect(c.posted.includes('POST /api/proposals/prp_1/closed'), String(to)).toBe(to === 2);
+      expect(c.posted.includes('POST /api/accounts/acc_1/proposals/prp_1/closed'), String(to)).toBe(to === 2);
       expect(c.ended[0], String(to)).toMatchObject(to === 2 ? { ended: 'done' } : { ended: 'stopped' });
     }
   });
@@ -241,8 +206,8 @@ describe("a carry moves what the step read by its kind's own move, by whichever 
     for (const kind of [kindOf(), threshold]) {
       const c = aCompany();
       const straight: string[] = [];
-      const carryOut: CarryOut = async (_ctx, r) => {
-        await (r as unknown as { straight: StepContext['sendStraight'] }).straight(
+      const carryOut: CarryOut = async (ctx) => {
+        await ctx.sendStraight(
           async (door) => {
             door.handedOver();
             straight.push('sent');
@@ -269,14 +234,10 @@ describe("a carry moves what the step read by its kind's own move, by whichever 
       }
     }));
     /* The company's hand-over goes straight to the chain: the service is never asked to carry it. */
-    const straightOnly: CarryOut = async (_ctx, r) => {
-      const view = (
-        r as unknown as {
-          stepView: { current(): { holders(): Promise<unknown>; write(w: unknown[]): Promise<unknown> } };
-        }
-      ).stepView;
+    const straightOnly: CarryOut = async (ctx, r) => {
+      const view = r.stepView;
       await view.current().holders();
-      await (r as unknown as { straight: StepContext['sendStraight'] }).straight(
+      await ctx.sendStraight(
         async (door) => {
           door.handedOver();
         },
@@ -322,17 +283,17 @@ describe("a carry moves what the step read by its kind's own move, by whichever 
       chainId: 'ch_1',
       read: { asset: 'a', chainId: 'ch_1', opening: { terms: { bands: [{ approvals: '2' }] } } }
     };
-    const kinds = proposalKinds({} as never);
+    const isMoving = (n: string): n is MovingKind => n in fields;
+    const kinds = proposalKinds(anApprovalReach());
     for (const [name, kind] of Object.entries(kinds)) {
       if (isChainOnly(kind)) continue;
       const listed = name in CARRIED_BY;
       /* RED WHEN: a kind the table lists carries out with no move named, or names another kind's, or a kind it does not list names one. */
       expect(kind.carries !== undefined, name).toBe(listed);
-      if (listed)
-        expect(
-          kind.carries!({ name: 'approve-proposal' as never, fields: fields[name as MovingKind] }, round).kind,
-          name
-        ).toBe(name);
+      if (listed) {
+        if (!isMoving(name)) throw new Error(`${name} is listed by the table and has no fields here`);
+        expect(kind.carries!({ name: 'approve-proposal', fields: fields[name] }, round).kind, name).toBe(name);
+      }
     }
   });
 });

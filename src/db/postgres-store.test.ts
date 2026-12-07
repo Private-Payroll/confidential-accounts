@@ -20,7 +20,11 @@ import type { SealedCompanyRecord } from '../midnight/sealed-record-wire.js';
 import type { DirectoryFiling } from '../midnight/seat-directory.js';
 import { freshDatabase } from '../testing/fresh-store.js';
 import { firstBatchOf, holdersOf, tagInATest } from '../testing/record-tree-double.js';
-import { partVersionsOf, PostgresStore, profileOf, RowTaken, VersionMoved, versionOf } from './postgres-store.js';
+import { aCompanyMade } from '../testing/scopes-through-their-checks.js';
+import { RowTaken } from './company-store/row-taken.js';
+import { partVersionsOf, PostgresStore, profileOf, VersionMoved, versionOf } from './postgres-store.js';
+import { writtenBy } from './store-network.js';
+import { userIdsKept } from './system-views.js';
 import { PostgresCompanyRecords } from './vault-records.js';
 
 const SEALED = { iv: '00', tag: '11', body: '22' };
@@ -37,11 +41,15 @@ const account = (id: string): SealedAccount => ({
   wiring: 'chain',
   companyLabel: null
 });
-const withAccounts = async (...ids: string[]) => {
-  const { sql } = await freshDatabase();
-  const store = await PostgresStore.open(sql);
-  for (const id of ids) await store.createAccount(account(id));
-  return { sql, store };
+const withNoAccount = async () => {
+  const { sql, owner } = await freshDatabase();
+  return { sql, owner, store: await PostgresStore.open(sql) };
+};
+const withAccounts = async (first: string, second?: string) => {
+  const { sql, owner, store } = await withNoAccount();
+  const scope = await aCompanyMade(store, account(first));
+  const scope2 = second === undefined ? scope : await aCompanyMade(store, account(second));
+  return { sql, owner, store, scope, scope2, at: store.at(scope), at2: store.at(scope2) };
 };
 const offer = (seat: string, person: string): VaultKeysOffer => ({
   person,
@@ -78,64 +86,73 @@ const invite = (token: string, extra: Partial<Invite> = {}): Invite => ({
 describe('invitations', () => {
   it('KEEPS, FINDS AND HANDS OVER AN INVITATION, AN OVERWRITE KEEPING THE HANDOVER HELD', async () => {
     // RED WHEN: an invitation read by its id or its person differs from what was written, or an overwrite drops its handover.
-    const { store } = await withAccounts('c1');
+    const { store, at } = await withAccounts('c1');
     const first = invite('tok-1');
     const later = invite('tok-2', { createdAt: '2026-11-04T00:00:00.000Z', acceptanceHash: 'ah' });
     for (const i of [first, later]) {
-      await store.putInvite(i, 0);
+      await at.write((ops) => ops.putInvite(i, 0));
     }
     const handover = { ephemeral: 'e1', ...SEALED };
     const hand = (key: string, h: Invite['handover'], builtOn: number) =>
-      store.inCompany('c1', (ops) => ops.setHandover(key, h, builtOn));
+      at.write((ops) => ops.setHandover(key, h, builtOn));
     expect(await hand(later.token, handover, 1)).toEqual(true);
     expect(await hand(inviteKeyOf('none'), handover, 1)).toBe(false);
     const older = { ...handover, ephemeral: 'e0' };
     expect(await hand(first.token, older, 1)).toEqual(true);
-    const read = (await store.invitationById(later.token))!;
-    await store.putInvite({ ...later, name: 'n', handover: null }, versionOf(read));
+    const invited = async (token: Invite['token']) => (await store.openInvitation(token))?.invite ?? null;
+    const read = (await invited(later.token))!;
+    await at.write((ops) => ops.putInvite({ ...later, name: 'n', handover: null }, versionOf(read)));
     const kept = { ...later, name: 'n', handover };
-    expect(await store.invitationById(later.token)).toEqual(kept);
-    expect(await store.invitationById(first.token)).toBeNull();
+    expect(await invited(later.token)).toEqual(kept);
+    expect(await invited(first.token)).toBeNull();
     const listed = [{ ...first, handover: older }, kept];
-    expect(await store.listInvites('c1')).toEqual(listed);
-    expect(await store.handoversFor('c1', ['emp_1'], 'employee')).toEqual([handover]);
-    await expect(store.putInvite({ ...later, name: 'm' }, versionOf(read))).rejects.toBeInstanceOf(VersionMoved);
+    expect(await at.read((reads) => reads.listInvites())).toEqual(listed);
+    expect(await at.read((reads) => reads.handoversFor(['emp_1'], 'employee'))).toEqual([handover]);
+    await expect(at.write((ops) => ops.putInvite({ ...later, name: 'm' }, versionOf(read)))).rejects.toBeInstanceOf(
+      VersionMoved
+    );
   });
 
   it("READS A PERSON'S HANDOVER ONLY FROM THEIR OWN COMPANY'S INVITATIONS", async () => {
     // RED WHEN: another company's newer invitation naming this company's person answers this company's handover read.
-    const { store } = await withAccounts('c1', 'c2');
+    const { at, at2 } = await withAccounts('c1', 'c2');
     const ours = invite('tok-b');
     const theirs = { ...invite('tok-a'), accountId: 'c2', createdAt: '2026-11-05T00:00:00.000Z' };
-    await store.putInvite(ours, 0);
-    await store.putInvite(theirs, 0);
+    await at.write((ops) => ops.putInvite(ours, 0));
+    await at2.write((ops) => ops.putInvite(theirs, 0));
     const shadow = { ephemeral: 'ea', ...SEALED };
-    await store.inCompany('c2', (ops) => ops.setHandover(theirs.token, shadow, 1));
-    expect(await store.handoversFor('c1', ['emp_1', 'emp_2'], 'employee')).toEqual([null, null]);
+    await at2.write((ops) => ops.setHandover(theirs.token, shadow, 1));
+    expect(await at.read((reads) => reads.handoversFor(['emp_1', 'emp_2'], 'employee'))).toEqual([null, null]);
     const handed = { ephemeral: 'eb', ...SEALED };
-    await store.inCompany('c1', (ops) => ops.setHandover(ours.token, handed, 1));
-    expect(await store.handoversFor('c1', ['emp_2', 'emp_1', 'emp_1'], 'employee')).toEqual([null, handed, handed]);
-    expect(await store.handoversFor('c2', ['emp_1'], 'employee')).toEqual([shadow]);
+    await at.write((ops) => ops.setHandover(ours.token, handed, 1));
+    expect(await at.read((reads) => reads.handoversFor(['emp_2', 'emp_1', 'emp_1'], 'employee'))).toEqual([
+      null,
+      handed,
+      handed
+    ]);
+    expect(await at2.read((reads) => reads.handoversFor(['emp_1'], 'employee'))).toEqual([shadow]);
   });
 
   it('SETS A HANDOVER ONLY INSIDE A COMPANY TRANSACTION, ON THE VERSION READ', async () => {
     // RED WHEN: a handover is set outside a company transaction, or on an invitation that moved since it was read.
-    const { store } = await withAccounts('c1');
-    await store.putInvite(invite('tok-1'), 0);
+    const { store, at } = await withAccounts('c1');
+    await at.write((ops) => ops.putInvite(invite('tok-1'), 0));
     const handover = { ephemeral: 'e1', ...SEALED };
     expect('setHandover' in store).toBe(false);
-    expect(await store.inCompany('c1', (ops) => ops.setHandover(inviteKeyOf('tok-1'), handover, 1))).toBe(true);
-    await expect(store.inCompany('c1', (ops) => ops.setHandover(inviteKeyOf('tok-1'), null, 1))).rejects.toBeInstanceOf(
+    expect(await at.write((ops) => ops.setHandover(inviteKeyOf('tok-1'), handover, 1))).toBe(true);
+    await expect(at.write((ops) => ops.setHandover(inviteKeyOf('tok-1'), null, 1))).rejects.toBeInstanceOf(
       VersionMoved
     );
-    expect((await store.listInvites('c1')).find((i) => i.token === inviteKeyOf('tok-1'))?.handover).toEqual(handover);
+    expect(
+      (await at.read((reads) => reads.listInvites())).find((i) => i.token === inviteKeyOf('tok-1'))?.handover
+    ).toEqual(handover);
   });
 });
 
 describe('vaults, the deploy, the opening and the vault keys', () => {
   it('ANSWERS EACH READ, AND EACH ONCE-ONLY WRITE ONCE', async () => {
     // RED WHEN: a vault, deploy, opening, key index or offer read differs from what was written, or a once-only write is kept twice.
-    const { store } = await withAccounts('c1', 'c2');
+    const { at, at2 } = await withAccounts('c1', 'c2');
     const vault: CompanyVault = {
       accountId: 'c1',
       vault: 'ab'.repeat(32),
@@ -143,10 +160,12 @@ describe('vaults, the deploy, the opening and the vault keys', () => {
       deployRef: 'r',
       intended: { committee: [], threshold: 1 }
     };
-    await store.putCompanyVault(vault, 0);
-    expect(await store.getCompanyVault('AB'.repeat(32))).toEqual(vault);
-    expect(await store.listCompanyVaults('c1')).toEqual([vault]);
-    await expect(store.putCompanyVault({ ...vault, accountId: 'c2' }, 0)).rejects.toThrow(/another company's/);
+    await at.write((ops) => ops.putCompanyVault(vault, 0));
+    expect(await at.read((reads) => reads.getCompanyVault('AB'.repeat(32)))).toEqual(vault);
+    expect(await at.read((reads) => reads.listCompanyVaults())).toEqual([vault]);
+    await expect(at2.write((ops) => ops.putCompanyVault({ ...vault, accountId: 'c2' }, 0))).rejects.toThrow(
+      /another company's/
+    );
     const deploy: AccountDeploy = {
       accountId: 'c1',
       address: 'cd'.repeat(32),
@@ -160,60 +179,66 @@ describe('vaults, the deploy, the opening and the vault keys', () => {
       [deploy, false],
       [{ ...deploy, accountId: 'c2' }, false]
     ] as const)
-      expect(await store.recordAccountDeploy(d)).toEqual(kept);
-    const held = async (id: string) => versionOf((await store.getAccountDeploy(id))!);
-    const first = await held('c1');
-    expect(await store.keepOnlyAccountDeployDigests('c1', first)).toEqual(true);
-    expect(await store.keepOnlyAccountDeployDigests('c2', 0)).toEqual(false);
+      expect(await (d.accountId === 'c2' ? at2 : at).write((ops) => ops.recordAccountDeploy(d))).toEqual(kept);
+    const held = async () => versionOf((await at.read((reads) => reads.getAccountDeploy()))!);
+    const first = await held();
+    expect(await at.write((ops) => ops.keepOnlyAccountDeployDigests(first))).toEqual(true);
+    expect(await at2.write((ops) => ops.keepOnlyAccountDeployDigests(0))).toEqual(false);
     for (const [d, kept] of [
       [{ ...deploy, recordedAt: 'y' }, true],
       [{ ...deploy, foundingKey: { tag: 't', value: 'w' } }, false]
-    ] as const)
-      expect(await store.replaceAccountDeploy(d, await held('c1'))).toEqual(kept);
+    ] as const) {
+      const read = await held();
+      expect(await at.write((ops) => ops.replaceAccountDeploy(d, read))).toEqual(kept);
+    }
     // RED WHEN: a deploy is replaced or trimmed over a write made since the version its caller read.
-    await expect(store.replaceAccountDeploy({ ...deploy, recordedAt: 'z' }, first)).rejects.toBeInstanceOf(
-      VersionMoved
-    );
-    await expect(store.keepOnlyAccountDeployDigests('c1', first)).rejects.toBeInstanceOf(VersionMoved);
+    await expect(
+      at.write((ops) => ops.replaceAccountDeploy({ ...deploy, recordedAt: 'z' }, first))
+    ).rejects.toBeInstanceOf(VersionMoved);
+    await expect(at.write((ops) => ops.keepOnlyAccountDeployDigests(first))).rejects.toBeInstanceOf(VersionMoved);
     const replaced = { ...deploy, recordedAt: 'y' };
-    expect(await store.getAccountDeploy('c1')).toEqual(replaced);
+    expect(await at.read((reads) => reads.getAccountDeploy())).toEqual(replaced);
     const opening = { accountId: 'c1', foundingKey: { tag: 't', value: 'v' }, foundingLeaf: 'l', companyLabel: 'acme' };
-    for (const kept of [true, false]) expect(await store.recordAccountOpening(opening)).toEqual(kept);
-    expect(await store.getAccountOpening('c1')).toEqual(opening);
+    for (const kept of [true, false]) expect(await at.write((ops) => ops.recordAccountOpening(opening))).toEqual(kept);
+    expect(await at.read((reads) => reads.getAccountOpening())).toEqual(opening);
     const index = { accountId: 'c1', signerCount: 1, readers: [], filers: [] };
-    await store.putVaultKeyIndex(index, 0);
-    expect(await store.getVaultKeyIndex('c1')).toEqual(index);
+    await at.write((ops) => ops.putVaultKeyIndex(index, 0));
+    expect(await at.read((reads) => reads.getVaultKeyIndex())).toEqual(index);
     for (const [o, builtOn] of [
       [offer('AA', 'p1'), 0],
       [offer('bb', 'p2'), 0],
       [offer('aa', 'p1'), 1]
     ] as const) {
-      await store.putVaultKeysOffer('c1', o, builtOn);
+      await at.write((ops) => ops.putVaultKeysOffer(o, builtOn));
     }
     const offered = [offer('aa', 'p1'), offer('bb', 'p2')];
-    expect(await store.vaultKeysOffersOf('c1')).toEqual(offered);
-    await store.dropVaultKeysOffers('c1', [{ ...offer('AA', 'p1'), builtOn: 2 }]);
-    expect(await store.vaultKeysOffersOf('c1')).toEqual([offer('bb', 'p2')]);
+    expect(await at.read((reads) => reads.vaultKeysOffersOf())).toEqual(offered);
+    await at.write((ops) => ops.dropVaultKeysOffers([{ ...offer('AA', 'p1'), builtOn: 2 }]));
+    expect(await at.read((reads) => reads.vaultKeysOffersOf())).toEqual([offer('bb', 'p2')]);
   });
 
   it('KEEPS AND DROPS AN OFFER ONLY ON THE VERSION READ', async () => {
     // RED WHEN: an offer is replaced or dropped after it moved since it was read.
-    const { store } = await withAccounts('c1');
+    const { at } = await withAccounts('c1');
     const o = offer('aa', 'p1');
-    expect(await store.putVaultKeysOffer('c1', o, 0)).toBe(1);
-    expect(await store.putVaultKeysOffer('c1', { ...o, signingKey: 's2' }, 1)).toBe(2);
-    await expect(store.putVaultKeysOffer('c1', { ...o, signingKey: 's3' }, 1)).rejects.toBeInstanceOf(VersionMoved);
-    await expect(store.dropVaultKeysOffers('c1', [{ ...o, builtOn: 1 }])).rejects.toBeInstanceOf(VersionMoved);
-    await store.dropVaultKeysOffers('c1', [{ ...o, builtOn: 2 }]);
-    await store.dropVaultKeysOffers('c1', [{ ...o, builtOn: 2 }]);
-    expect(await store.vaultKeysOffersOf('c1')).toEqual([]);
+    expect(await at.write((ops) => ops.putVaultKeysOffer(o, 0))).toBe(1);
+    expect(await at.write((ops) => ops.putVaultKeysOffer({ ...o, signingKey: 's2' }, 1))).toBe(2);
+    await expect(at.write((ops) => ops.putVaultKeysOffer({ ...o, signingKey: 's3' }, 1))).rejects.toBeInstanceOf(
+      VersionMoved
+    );
+    await expect(at.write((ops) => ops.dropVaultKeysOffers([{ ...o, builtOn: 1 }]))).rejects.toBeInstanceOf(
+      VersionMoved
+    );
+    await at.write((ops) => ops.dropVaultKeysOffers([{ ...o, builtOn: 2 }]));
+    await at.write((ops) => ops.dropVaultKeysOffers([{ ...o, builtOn: 2 }]));
+    expect(await at.read((reads) => reads.vaultKeysOffersOf())).toEqual([]);
   });
 });
 
 describe('the directory, the manifest and the tree', () => {
   it('FILES AND READS THEM, EACH FILING ONCE', async () => {
     // RED WHEN: a directory filing, a manifest read or a tree header filed or read answers otherwise than written here.
-    const { store } = await withAccounts('c1');
+    const { at } = await withAccounts('c1');
     const filing = filingAt;
     for (const [f, kept] of [
       [filing(1), true],
@@ -221,9 +246,9 @@ describe('the directory, the manifest and the tree', () => {
       [filing(3), false],
       [filing(2), true]
     ] as const)
-      expect(await store.fileDirectory('c1', f)).toEqual(kept);
+      expect(await at.write((ops) => ops.fileDirectory(f))).toEqual(kept);
     const filed = [filing(1), filing(2)];
-    expect(await store.directoryFilingsOf('c1')).toEqual(filed);
+    expect(await at.read((reads) => reads.directoryFilingsOf())).toEqual(filed);
     const founder = newSigningKeypair();
     const person: SealedCompanyRecord = {
       company: 'c1',
@@ -235,23 +260,24 @@ describe('the directory, the manifest and the tree', () => {
       wrapped: []
     };
     const first = firstBatchOf('c1', { seat: 'ab'.repeat(32), signingSecret: founder.secret, records: [person] });
-    expect(await store.fileTreeHeader('c1', first.header, first.entries)).toBeNull();
-    expect(await store.entriesPendingAt('c1', EMPTY_ROOT)).toEqual(first.entries);
-    for (let i = 0; i < 2; i += 1) expect(await store.fileTreeHeader('c1', first.header, first.entries)).toEqual(null);
-    expect(await store.enterInManifest('c1', first.entries.slice(0, 1))).toEqual(null);
-    expect(await store.entriesPendingAt('c1', EMPTY_ROOT)).toEqual(first.entries);
+    expect(await at.write((ops) => ops.fileTreeHeader(first.header, first.entries))).toBeNull();
+    expect(await at.read((reads) => reads.entriesPendingAt(EMPTY_ROOT))).toEqual(first.entries);
+    for (let i = 0; i < 2; i += 1)
+      expect(await at.write((ops) => ops.fileTreeHeader(first.header, first.entries))).toEqual(null);
+    expect(await at.write((ops) => ops.enterInManifest(first.entries.slice(0, 1)))).toEqual(null);
+    expect(await at.read((reads) => reads.entriesPendingAt(EMPTY_ROOT))).toEqual(first.entries);
     const page = { headers: [first.header], entries: first.entries, leaves: [] };
-    expect(await store.headersPage('c1', -1, 64)).toEqual(page);
-    expect(await store.entriesPendingAt('c1', first.header.root)).toEqual([]);
-    expect(await store.entriesPendingAt('c1', 'ee'.repeat(32))).toBeNull();
-    expect(await store.directoryPassedOver('c1')).toEqual(new Set());
+    expect(await at.read((reads) => reads.headersPage(-1, 64))).toEqual(page);
+    expect(await at.read((reads) => reads.entriesPendingAt(first.header.root))).toEqual([]);
+    expect(await at.read((reads) => reads.entriesPendingAt('ee'.repeat(32)))).toBeNull();
+    expect(await at.read((reads) => reads.directoryPassedOver())).toEqual(new Set());
     const e = first.entries[0]!;
-    expect(await store.newestEnteredOf('c1', [recordKeyOf(e)])).toEqual([1]);
+    expect(await at.read((reads) => reads.newestEnteredOf([recordKeyOf(e)]))).toEqual([1]);
   });
 
   it('FILES A LATER HEADER ON THE OLDER LEAVES IT NAMES, AND ANSWERS WHAT EACH ROOT LEAVES OPEN', async () => {
     // RED WHEN: a later header is judged without the leaves it replaces, or a root's open entries differ from those written here.
-    const { store } = await withAccounts('c1');
+    const { at } = await withAccounts('c1');
     const founder = newSigningKeypair();
     const seat = 'ab'.repeat(32);
     const person = (version: number, body = `2${version}`): SealedCompanyRecord => ({
@@ -292,36 +318,36 @@ describe('the directory, the manifest and the tree', () => {
       batches.push([made, [entry]]);
     }
     for (const [h, es] of batches) {
-      expect(await store.fileTreeHeader('c1', h, es)).toEqual(null);
-      expect(await store.fileTreeHeader('c1', h, es)).toBeNull();
+      expect(await at.write((ops) => ops.fileTreeHeader(h, es))).toEqual(null);
+      expect(await at.write((ops) => ops.fileTreeHeader(h, es))).toBeNull();
     }
     const [next, [second]] = batches[1]!;
-    expect(await store.fileTreeHeader('c1', next, [second!])).toBeNull();
+    expect(await at.write((ops) => ops.fileTreeHeader(next, [second!]))).toBeNull();
     const entered = batches.slice(1, 3).map(([, [x]]) => x!);
     const open = [entered, entered.slice(1), [], entered.slice(1)];
-    for (const [at, [{ root }, es]] of batches.entries()) {
-      expect(await store.entriesPendingAt('c1', root)).toEqual(open[at]);
+    for (const [index, [{ root }, es]] of batches.entries()) {
+      expect(await at.read((reads) => reads.entriesPendingAt(root))).toEqual(open[index]);
       const ask = { root, records: es, kinds: [{ store: 'company' as const, kind: 'person' }] };
       // RED WHEN: a proof read from the nodes kept differs from one built again from every header.
-      expect(proofsOf(await store.treeForProofs('c1', ask), ask)).toEqual(proofsOf(kept, ask));
+      expect(proofsOf(await at.read((reads) => reads.treeForProofs(ask)), ask)).toEqual(proofsOf(kept, ask));
     }
-    expect(await store.directoryPassedOver('c1')).toEqual(new Set());
+    expect(await at.read((reads) => reads.directoryPassedOver())).toEqual(new Set());
     const all = {
       headers: [0, 1, 3, 2].map((i) => batches[i]![0]),
       entries: [...first.entries, ...entered],
       leaves: [first.header.changes[0]!.leaf]
     };
-    expect(await store.headersPage('c1', -1, 64)).toEqual(all);
+    expect(await at.read((reads) => reads.headersPage(-1, 64))).toEqual(all);
   });
 
   it('NAMES THE DIRECTORY VERSIONS THE TREE PASSED OVER BELOW ITS NEWEST ANCHORED ONE', async () => {
     // RED WHEN: a passed-over directory version is missed, or the newest anchored one is named.
-    const { sql, store } = await withAccounts('c1');
+    const { owner, at } = await withAccounts('c1');
     for (const version of [1, 3, 5])
-      await sql`
+      await owner`
         INSERT INTO tree_changes (company, seq, tree_key, store, version, position)
         VALUES ('c1', ${version}, 'k', 'directory', ${version}, 1)`;
-    expect(await store.directoryPassedOver('c1')).toEqual(new Set([2, 4]));
+    expect(await at.read((reads) => reads.directoryPassedOver())).toEqual(new Set([2, 4]));
   });
 
   it('FILES AND READS THE TREE BY INDEXED QUESTIONS, NEVER BY THE WHOLE LOG', async () => {
@@ -331,9 +357,9 @@ describe('the directory, the manifest and the tree', () => {
     const sql = postgres(url, { max: 2, onnotice: () => undefined, debug: (_c, q) => asked.push(q) });
     try {
       const store = await PostgresStore.open(sql);
-      await store.createAccount(account('c1'));
+      const at = store.at(await aCompanyMade(store, account('c1')));
       const filing = filingAt(1);
-      expect(await store.fileDirectory('c1', filing)).toBe(true);
+      expect(await at.write((ops) => ops.fileDirectory(filing))).toBe(true);
       const founder = newSigningKeypair();
       const person: SealedCompanyRecord = {
         company: 'c1',
@@ -345,16 +371,16 @@ describe('the directory, the manifest and the tree', () => {
         wrapped: []
       };
       const first = firstBatchOf('c1', { seat: 'ab'.repeat(32), signingSecret: founder.secret, records: [person] });
-      expect(await store.fileTreeHeader('c1', first.header, first.entries)).toBeNull();
-      expect(await store.entriesPendingAt('c1', first.header.root)).toEqual([]);
-      expect((await store.headersPage('c1', -1, 64)).headers).toEqual([first.header]);
+      expect(await at.write((ops) => ops.fileTreeHeader(first.header, first.entries))).toBeNull();
+      expect(await at.read((reads) => reads.entriesPendingAt(first.header.root))).toEqual([]);
+      expect((await at.read((reads) => reads.headersPage(-1, 64))).headers).toEqual([first.header]);
       const ask = {
         root: first.header.root,
         records: first.entries,
         kinds: [{ store: 'company' as const, kind: 'person' }]
       };
-      expect(proofsOf(await store.treeForProofs('c1', ask), ask)?.records).toHaveLength(1);
-      expect(await store.directoryPassedOver('c1')).toEqual(new Set());
+      expect(proofsOf(await at.read((reads) => reads.treeForProofs(ask)), ask)?.records).toHaveLength(1);
+      expect(await at.read((reads) => reads.directoryPassedOver())).toEqual(new Set());
       const whole = asked
         .map((q) => q.replace(/\s+/g, ' ').trim())
         .filter(
@@ -379,8 +405,8 @@ describe('the directory, the manifest and the tree', () => {
     try {
       const store = await PostgresStore.open(sql);
       const statementsOf = async (company: string, people: number): Promise<number> => {
-        await store.createAccount(account(company));
-        expect(await store.fileDirectory(company, { ...filingAt(1), company })).toBe(true);
+        const at = store.at(await aCompanyMade(store, account(company)));
+        expect(await at.write((ops) => ops.fileDirectory({ ...filingAt(1), company }))).toBe(true);
         const records = Array.from({ length: people }, (_, i): SealedCompanyRecord => ({
           company,
           kind: 'person',
@@ -396,12 +422,12 @@ describe('the directory, the manifest and the tree', () => {
           records
         });
         said = 0;
-        expect(await store.fileTreeHeader(company, first.header, first.entries)).toBeNull();
+        expect(await at.write((ops) => ops.fileTreeHeader(first.header, first.entries))).toBeNull();
         return said;
       };
       const one = await statementsOf('c1', 1);
       expect(await statementsOf('c2', 50)).toBe(one);
-      expect(one).toBe(13);
+      expect(one).toBe(17);
     } finally {
       await sql.end();
     }
@@ -411,7 +437,7 @@ describe('the directory, the manifest and the tree', () => {
 describe('committee signatures, super admin changes, users and rosters', () => {
   it('KEEPS AND READS THEM, EACH OVERWRITE NAMING WHAT IT READ', async () => {
     // RED WHEN: one of these reads differs from what was written, or a write on what moved is kept.
-    const { sql, store } = await withAccounts('c1');
+    const { sql, owner, store, scope, at } = await withAccounts('c1');
     const sigs: CollectedCommitteeSignatures = {
       accountId: 'c1',
       address: 'AB'.repeat(32),
@@ -419,20 +445,26 @@ describe('committee signatures, super admin changes, users and rosters', () => {
       proposed: [],
       sentAt: null
     };
-    await store.putCommitteeSignatures(sigs, 0);
-    expect(await store.getCommitteeSignatures('c1', 'ab'.repeat(32))).toEqual(sigs);
-    expect(await store.listCommitteeSignatures('c1')).toEqual([sigs]);
-    await store.setSuperAdminChanges('c1', [change('x1'), change('x2')], new Map());
-    const read = new Map((await store.listSuperAdminChanges('c1')).map((c) => [c.chainId, versionOf(c)]));
-    await store.setSuperAdminChanges('c1', [change('x2'), change('x3')], read);
+    await at.write((ops) => ops.putCommitteeSignatures(sigs, 0));
+    expect(await at.read((reads) => reads.getCommitteeSignatures('ab'.repeat(32)))).toEqual(sigs);
+    expect(await at.read((reads) => reads.listCommitteeSignatures())).toEqual([sigs]);
+    await at.write((ops) => ops.setSuperAdminChanges([change('x1'), change('x2')], new Map()));
+    const read = new Map(
+      (await at.read((reads) => reads.listSuperAdminChanges())).map((c) => [c.chainId, versionOf(c)])
+    );
+    await at.write((ops) => ops.setSuperAdminChanges([change('x2'), change('x3')], read));
     const changes = [change('x2'), change('x3')];
-    expect(await store.listSuperAdminChanges('c1')).toEqual(changes);
-    await store.setSuperAdminChanges('c1', [change('x2'), change('x3')], read);
-    await expect(store.setSuperAdminChanges('c1', [change('x4')], read)).rejects.toBeInstanceOf(VersionMoved);
-    await store.putUser(user, 0);
-    expect(await store.getUser('usr_a')).toEqual(user);
-    expect(await store.getUserByWalletKey(' wk ')).toEqual(user);
-    expect(await store.getUser('usr_none')).toBeNull();
+    expect(await at.read((reads) => reads.listSuperAdminChanges())).toEqual(changes);
+    await at.write((ops) => ops.setSuperAdminChanges([change('x2'), change('x3')], read));
+    await expect(at.write((ops) => ops.setSuperAdminChanges([change('x4')], read))).rejects.toBeInstanceOf(
+      VersionMoved
+    );
+    const person = await store.makePerson(user);
+    expect(await store.userOf(person)).toEqual(user);
+    expect((await store.personOfWalletKey(' wk '))?.user).toEqual(user);
+    const gone = await store.makePerson({ ...user, id: 'usr_none', walletKey: 'wk-none' });
+    await owner`DELETE FROM users WHERE id = 'usr_none'`;
+    expect(await store.userOf(gone)).toBeNull();
     const roster: SealedCompanyRecord = {
       company: 'c1',
       kind: 'roster',
@@ -442,9 +474,9 @@ describe('committee signatures, super admin changes, users and rosters', () => {
       sealed: SEALED,
       wrapped: []
     };
-    await (await PostgresCompanyRecords.open(sql)).put(roster);
-    expect(await store.newestRoster('c1')).toEqual(roster);
-    expect(await store.rosterVersions('c1')).toEqual([roster]);
+    await (await PostgresCompanyRecords.open(sql)).under(scope).put(roster);
+    expect(await at.read((reads) => reads.newestRoster())).toEqual(roster);
+    expect(await at.read((reads) => reads.rosterVersions())).toEqual([roster]);
   });
 
   it('A ROSTER FILED AS A RECORD TAKES THE ROSTER THE ACCOUNT WAS FOUNDED WITH OFF IT, BY EITHER DOOR', async () => {
@@ -454,8 +486,9 @@ describe('committee signatures, super admin changes, users and rosters', () => {
     const accounts = new AccountService(store, new SimulatedLedger(SimulatedCommitments), SimulatedCommitments);
     const founded = async () => {
       const made = await accounts.create('Acme', [{ name: 'Ada', role: 'admin' }], 1, undefined, drawCompanyLabel());
-      expect((await store.getAccount(made.account.id))?.sealedRoster).toBeDefined();
-      return made.account.id;
+      const at = store.at(made.scope);
+      expect((await at.read((reads) => reads.getAccount()))?.sealedRoster).toBeDefined();
+      return { id: made.account.id, scope: made.scope, at };
     };
     const rosterOf = (company: string): SealedCompanyRecord => ({
       company,
@@ -467,91 +500,92 @@ describe('committee signatures, super admin changes, users and rosters', () => {
       wrapped: []
     });
     const bySeats = await founded();
-    await store.inCompany(bySeats, (ops) => ops.putCompanyRecord(rosterOf(bySeats)));
-    expect((await store.getAccount(bySeats))?.sealedRoster).toBeUndefined();
+    await bySeats.at.write((ops) => ops.putCompanyRecord(rosterOf(bySeats.id)));
+    expect((await bySeats.at.read((reads) => reads.getAccount()))?.sealedRoster).toBeUndefined();
     const byRecords = await founded();
-    await (await PostgresCompanyRecords.open(sql)).put(rosterOf(byRecords));
-    expect((await store.getAccount(byRecords))?.sealedRoster).toBeUndefined();
-    expect(await store.newestRoster(byRecords)).toEqual(rosterOf(byRecords));
+    await (await PostgresCompanyRecords.open(sql)).under(byRecords.scope).put(rosterOf(byRecords.id));
+    expect((await byRecords.at.read((reads) => reads.getAccount()))?.sealedRoster).toBeUndefined();
+    expect(await byRecords.at.read((reads) => reads.newestRoster())).toEqual(rosterOf(byRecords.id));
   });
 
   it("NEVER STARTS A SUPER ADMIN CHANGE'S VERSION AGAIN", async () => {
     // RED WHEN: a change removed and added again passes a write built on the version read before it went.
-    const { store } = await withAccounts('c1');
-    await store.setSuperAdminChanges('c1', [change('x1')], new Map());
+    const { at } = await withAccounts('c1');
+    await at.write((ops) => ops.setSuperAdminChanges([change('x1')], new Map()));
     const before = new Map([['x1', 1]]);
-    await store.setSuperAdminChanges('c1', [], before);
-    await store.setSuperAdminChanges('c1', [change('x1')], new Map());
-    await expect(store.setSuperAdminChanges('c1', [change('x1'), change('x9')], before)).rejects.toBeInstanceOf(
-      VersionMoved
-    );
-    expect((await store.listSuperAdminChanges('c1')).map((c) => versionOf(c))).toEqual([3]);
+    await at.write((ops) => ops.setSuperAdminChanges([], before));
+    await at.write((ops) => ops.setSuperAdminChanges([change('x1')], new Map()));
+    await expect(
+      at.write((ops) => ops.setSuperAdminChanges([change('x1'), change('x9')], before))
+    ).rejects.toBeInstanceOf(VersionMoved);
+    expect((await at.read((reads) => reads.listSuperAdminChanges())).map((c) => versionOf(c))).toEqual([3]);
   });
 
   it('REFUSES THE SECOND OF TWO KEY BUNDLE WRITES MADE ON ONE READ', async () => {
     // RED WHEN: two writes of a person's row built on one read are both kept, and the first is erased.
-    const { store } = await withAccounts();
-    await store.putUser(user, 0);
-    const a = (await store.getUser('usr_a'))!;
-    const b = (await store.getUser('usr_a'))!;
-    expect(await store.putUser({ ...a, name: 'one' }, versionOf(a))).toBe(2);
-    await expect(store.putUser({ ...b, name: 'two' }, versionOf(b))).rejects.toBeInstanceOf(VersionMoved);
-    expect((await store.getUser('usr_a'))?.name).toBe('one');
+    const { store } = await withNoAccount();
+    const person = await store.makePerson(user);
+    const a = (await store.userOf(person))!;
+    const b = (await store.userOf(person))!;
+    expect(await store.putUserOf(person, { ...a, name: 'one' }, versionOf(a))).toBe(2);
+    await expect(store.putUserOf(person, { ...b, name: 'two' }, versionOf(b))).rejects.toBeInstanceOf(VersionMoved);
+    expect((await store.userOf(person))?.name).toBe('one');
   });
 
   it('REFUSES A SECOND PERSON CARRYING A WALLET KEY ANOTHER PERSON HOLDS', async () => {
     // RED WHEN: one wallet key is kept on two people, so a sign-in finds one and a saved bundle sits on the other.
-    const { store } = await withAccounts();
-    await store.putUser(user, 0);
-    await expect(store.putUser({ ...user, id: 'usr_b' }, 0)).rejects.toBeInstanceOf(RowTaken);
-    expect(await store.getUser('usr_b')).toBeNull();
-    expect((await store.getUserByWalletKey('wk'))?.id).toBe('usr_a');
-    await store.putUser({ ...user, id: 'usr_0', walletKey: 'wk0' }, 0);
-    expect(await store.listUserIds()).toEqual(['usr_0', 'usr_a']);
+    const { sql, owner, store } = await withNoAccount();
+    await store.makePerson(user);
+    await expect(store.makePerson({ ...user, id: 'usr_b' })).rejects.toBeInstanceOf(RowTaken);
+    expect(await owner`SELECT id FROM users WHERE id = 'usr_b'`).toEqual([]);
+    expect((await store.personOfWalletKey('wk'))?.user.id).toBe('usr_a');
+    await store.makePerson({ ...user, id: 'usr_0', walletKey: 'wk0' });
+    expect(await userIdsKept(sql)).toEqual(['usr_0', 'usr_a']);
   });
 
   it('A REFUSED CREATE LEAVES NO COMPANY BEHIND', async () => {
     // RED WHEN: the head row is made apart from the account, so a refused create leaves a company with no account.
-    const { sql, store } = await withAccounts();
+    const { owner, store } = await withNoAccount();
     const label = readCompanyLabel(`co_${'c1'.repeat(32)}`);
-    await store.createAccount({ ...account('c1'), companyLabel: label });
-    await expect(store.createAccount({ ...account('c2'), companyLabel: label })).rejects.toThrow(/another company's/);
-    expect(await sql`SELECT company FROM companies ORDER BY company`).toEqual([{ company: 'c1' }]);
+    await aCompanyMade(store, { ...account('c1'), companyLabel: label });
+    await expect(aCompanyMade(store, { ...account('c2'), companyLabel: label })).rejects.toThrow(/another company's/);
+    expect(await owner`SELECT company FROM companies ORDER BY company`).toEqual([{ company: 'c1' }]);
   });
 
   it('REFUSES A KEPT BODY THAT IS NOT IN THE SHAPE THE SERVICE WRITES', async () => {
     // RED WHEN: a malformed row is handed to the service as a well-typed one.
-    const { sql, store } = await withAccounts('c1');
-    await store.putInvite(invite('tok-1'), 0);
-    await sql`UPDATE invites SET body = '{"kind": 1}'::jsonb`;
-    await expect(store.listInvites('c1')).rejects.toThrow(/not in the shape the service writes/);
-    await sql`UPDATE company_keys SET body = '{"keyEpoch": "one"}'::jsonb`;
-    await expect(store.getAccount('c1')).rejects.toThrow(/not in the shape the service writes/);
+    const { owner, at } = await withAccounts('c1');
+    await at.write((ops) => ops.putInvite(invite('tok-1'), 0));
+    await owner`UPDATE invites SET body = '{"kind": 1}'::jsonb`;
+    await expect(at.read((reads) => reads.listInvites())).rejects.toThrow(/not in the shape the service writes/);
+    await owner`UPDATE company_keys SET body = '{"keyEpoch": "one"}'::jsonb`;
+    await expect(at.read((reads) => reads.getAccount())).rejects.toThrow(/not in the shape the service writes/);
   });
 });
 
 describe('a command transaction', () => {
   it('OFFERS EVERY COMPANY OPERATION THE STORE OFFERS, EACH WRITE NOTING ITS WRITER', async () => {
     // RED WHEN: an operation of the store is missing from a command's transaction, or a write there leaves its writer unnoted.
-    const { store } = await withAccounts('c1');
+    const { sql, at } = await withAccounts('c1');
     const outside = new Set([
       'constructor',
-      'inCompany',
-      'fileCompanyRecordWith',
-      'inNewCompany',
-      'createAccount',
-      'listAccounts',
-      'accountsForUser',
-      'accountsCarrying',
-      'runsOfLabelFor',
-      'putUser',
-      'getUser',
-      'getUserByWalletKey',
-      'listUserIds',
-      'writtenBy',
-      'invitationById'
+      'personOfWalletKey',
+      'ownerOfAddress',
+      'signedIn',
+      'accountAwaited',
+      'superAdminScopeOf',
+      'openInvitation',
+      'makeCompany',
+      'makePerson',
+      'at',
+      'invitation',
+      'userOf',
+      'putUserOf',
+      'runsUnderLabel',
+      'accountUnderLabel',
+      'companyOfLabel'
     ]);
-    const offered = await store.inCompany('c1', async (ops) => Object.keys(ops));
+    const offered = await at.write(async (ops) => Object.keys(ops));
     const missing = Object.getOwnPropertyNames(PostgresStore.prototype).filter(
       (n) => !outside.has(n) && !offered.includes(n)
     );
@@ -566,12 +600,12 @@ describe('a command transaction', () => {
       sealed: SEALED,
       wiring: 'chain'
     };
-    await store.inCompany('c1', (ops) => ops.putRun(run, 0));
-    expect(await store.writtenBy()).toEqual(['chain']);
-    await store.inCompany('c1', async (ops) => {
+    await at.write((ops) => ops.putRun(run, 0));
+    expect(await writtenBy(sql)).toEqual(['chain']);
+    await at.write(async (ops) => {
       const kept = (await ops.getAccount())!;
       await ops.writeProfile({ ...profileOf(kept), wiring: 'simulated' }, partVersionsOf(kept).profile);
     });
-    expect(await store.writtenBy()).toEqual(['chain', 'simulated']);
+    expect(await writtenBy(sql)).toEqual(['chain', 'simulated']);
   });
 });

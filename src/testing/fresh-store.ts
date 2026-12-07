@@ -3,15 +3,22 @@ import { NETWORK } from 'midnight-identity/network';
 import postgres, { type Sql } from 'postgres';
 import { afterAll, beforeAll, inject, onTestFinished } from 'vitest';
 
+import { urlOf } from '../../scripts/local-database-rules.js';
 import { PostgresStore } from '../db/postgres-store.js';
 import { stampedFor } from '../db/store-network.js';
 import { openCompanyRecords, type PostgresCompanyRecords } from '../db/vault-records.js';
-import { POOL_SIZE, type TestDatabaseServer, urlOf } from './test-database.js';
+import { POOL_SIZE, type TestDatabaseServer } from './test-database.js';
 
 export interface TestDatabase {
   readonly name: string;
+  /** The service login's url, as the service is handed it. */
   readonly url: string;
+  /** The service login's pool: every row it reads or writes is under the scope its transaction sets. */
   readonly sql: Sql;
+  /** The tables' owner's pool, for a test that seeds or inspects rows outside any scope, or migrates. */
+  readonly owner: Sql;
+  /** The tables' owner's url, for a second runner of the migrations. */
+  readonly ownerUrl: string;
 }
 
 let admin: Sql | null = null;
@@ -54,13 +61,17 @@ const madeFrom = async (
       ? `CREATE DATABASE ${name} TEMPLATE template0`
       : `CREATE DATABASE ${name} TEMPLATE ${from} STRATEGY ${s.strategy}`
   );
-  const sql = postgres(urlOf(s, name), { max: POOL_SIZE, onnotice: () => undefined });
+  const url = urlOf({ ...s, ...s.logins.service }, name);
+  const sql = postgres(url, { max: POOL_SIZE, onnotice: () => undefined });
+  const ownerUrl = urlOf(s, name);
+  const owner = postgres(ownerUrl, { max: POOL_SIZE, onnotice: () => undefined });
+  if (from !== null) await owner`SELECT only_the_logins_connect(${s.logins.service.user}, ${s.logins.backup.user})`;
   whenDone(async () => {
     // A query a failed test left waiting would hold the end open for ever; the drop below ends it anyway.
-    await sql.end({ timeout: 5 });
+    await Promise.all([sql.end({ timeout: 5 }), owner.end({ timeout: 5 })]);
     await a.unsafe(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
   });
-  return { name, url: urlOf(s, name), sql };
+  return { name, url, sql, owner, ownerUrl };
 };
 
 /** A database cloned from the migrated template, dropped when the test ends. */

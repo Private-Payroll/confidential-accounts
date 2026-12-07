@@ -32,12 +32,13 @@ export function withdrawalRoutes(router: express.Router, deps: ProposalRelayDeps
     readTheChain,
     written
   } = steps;
+  const gate = steps.proposalGate;
 
   /*
    * Returns only when no raise of a proposal the chain never held can land: the chain's time is past its signed deadline and
    * the history read after that time shows it never held it (the time is read first). Otherwise throws why, and until when.
    */
-  const noRaiseCanLand = async (p: SealedProposal): Promise<void> => {
+  const noRaiseCanLand = async (company: string, p: SealedProposal): Promise<void> => {
     const mayStillArrive = p.txRef
       ? `this proposal was sent from a device, as ${p.txRef}, and the chain does not show it yet, so it may still arrive`
       : "the chain does not show this proposal, and a raise of it sent straight from a signer's wallet may still arrive";
@@ -58,7 +59,7 @@ export function withdrawalRoutes(router: express.Router, deps: ProposalRelayDeps
           `history to tell when that has passed, so it is not withdrawn here. ${sendItAgain}. Tell whoever runs this service`
       );
     }
-    const chainNow = await deps.chainTimeOf(p.accountId).catch(() => undefined);
+    const chainNow = await deps.chainTimeOf(company).catch(() => undefined);
     if (typeof chainNow !== 'number' || !Number.isSafeInteger(chainNow) || chainNow <= 0) {
       throw new Error(
         `${mayStillArrive} until ${until}, by the chain's time, and the chain's time could not be read just now, so ` +
@@ -67,7 +68,7 @@ export function withdrawalRoutes(router: express.Router, deps: ProposalRelayDeps
     }
     if (raiseMayStillLandAt(raiseByOf(p.createdAt), chainNow))
       throw new Error(`${mayStillArrive} until ${until}, by the chain's time. ${sendItAgain}, or after that time`);
-    const read = await deps.closedOnChain(p.accountId, p.chainId).catch((): ClosedOnChain => 'unknown');
+    const read = await deps.closedOnChain(company, p.chainId).catch((): ClosedOnChain => 'unknown');
     if (read === 'unknown') {
       throw new Error(
         "the chain's history could not be read to show whether this proposal ever reached it, so it is not " +
@@ -90,19 +91,20 @@ export function withdrawalRoutes(router: express.Router, deps: ProposalRelayDeps
     if (p.status === 'cancelled') throw new Error('this proposal is already withdrawn');
   };
 
-  router.post('/api/proposals/:id/cancel', deps.signedIn, json, deps.ownsProposal, async (req, res) => {
+  router.post('/api/accounts/:id/proposals/:proposal/cancel', deps.signedIn, json, ...gate, async (req, res) => {
     const b = parsed(res, z.object({ tx: TX.optional(), filer: FILER }).strict(), req.body, 'a withdrawal');
     if (b === null) return;
     await answerASend(
       req,
       res,
       async () => {
-        const id = String(req.params.id);
+        const asked = steps.proposalAsked(req, res);
+        const { id, scope } = asked;
         const { proposal, hold } = await beforeSending(async () => {
-          const p = await requireProposal(id);
-          await actingSeat(p.accountId, (req as { userId?: unknown }).userId, b.filer);
+          const p = await requireProposal(scope, id);
+          await actingSeat(asked, b.filer);
           stillWithdrawable(p);
-          const h = chainHoldsIt(p, await readTheChain(p.accountId));
+          const h = chainHoldsIt(p, await readTheChain(scope));
           if (h === 'unknown') throw new Error(CANNOT_ASK_THE_CHAIN);
           if (h === 'absent' && !p.raisedAt) {
             if (p.filedBy !== undefined && p.filedBy.publicKey.toLowerCase() !== b.filer.toLowerCase()) {
@@ -111,9 +113,9 @@ export function withdrawalRoutes(router: express.Router, deps: ProposalRelayDeps
                   'it down withdraws it: ask them'
               );
             }
-            await noRaiseCanLand(p);
+            await noRaiseCanLand(scope.company, p);
           }
-          if (h === 'absent' && (await sendClaimed(p.accountId, `send ${id}`)))
+          if (h === 'absent' && (await sendClaimed(scope, `send ${id}`)))
             throw new Error(RAISE_ON_ITS_WAY.replace(/\.\s*$/u, ''));
           if (h === 'present' && b.tx === undefined) {
             throw new Error(
@@ -130,31 +132,27 @@ export function withdrawalRoutes(router: express.Router, deps: ProposalRelayDeps
         });
         if (hold === 'present') {
           const claim = await beforeSending(() =>
-            held(proposal.accountId, `cancel ${id}`, 'this withdrawal', async (ops) => {
+            held(scope, `cancel ${id}`, 'this withdrawal', async (ops) => {
               stillWithdrawable(await proposalIn(ops, id));
               return null;
             })
           );
           try {
-            await relay(proposal.accountId, b.tx!, 'cancel', 'this withdrawal', claim.renewed);
+            await relay(scope.company, b.tx!, 'cancel', 'this withdrawal', claim.renewed);
           } finally {
             await claim.release();
           }
-          const after = await readTheChain(proposal.accountId);
+          const after = await readTheChain(scope);
           if (after === null || chainHoldsIt({ chainId: proposal.chainId }, after) !== 'absent') {
-            return standingOf(await written(id, after));
+            return standingOf(await written(scope, id, after));
           }
-          return standingOf(await onTheNewest(id, (latest) => ({ ...latest, status: 'cancelled' })));
+          return standingOf(await onTheNewest(scope, id, (latest) => ({ ...latest, status: 'cancelled' })));
         }
         /* Not on the chain: read again in the transaction a send is claimed in, so a send that started meanwhile is not closed over. */
-        const closed = await deps.store.inCompany(proposal.accountId, async (ops) => {
+        const closed = await deps.store.at(scope).write(async (ops) => {
           const latest = await proposalIn(ops, id);
           stillWithdrawable(latest);
-          if (
-            latest.txRef !== proposal.txRef ||
-            latest.raisedAt ||
-            (await sendClaimed(proposal.accountId, `send ${id}`, ops))
-          ) {
+          if (latest.txRef !== proposal.txRef || latest.raisedAt || (await sendClaimed(scope, `send ${id}`, ops))) {
             throw new NothingWasSent(
               'this proposal was sent to the chain while it was being withdrawn, so it is not withdrawn here. ' +
                 'Nothing was withdrawn. Try again, and the chain will be asked again.'

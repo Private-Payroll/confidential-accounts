@@ -1,13 +1,8 @@
 /** Which contract an account's reads go to: its own record or a handover, never an address it was not given. */
 import { describe, expect, it } from 'vitest';
 
-import {
-  ContractBook,
-  contractBookOver,
-  contractForAccount,
-  type RecordedContract,
-  recordedContractOf
-} from './account-contract.js';
+import type { RecordedContract } from '../db/system-views.js';
+import { ContractBook, contractForAccount } from './account-contract.js';
 
 // Fabricated on purpose: only well formed and different from each other.
 const REAL = '11111111222222223333333344444444555555556666666677777777aaaabbbb';
@@ -28,21 +23,9 @@ describe('an account resolves to its own contract and to nothing else', () => {
     expect(contractForAccount('acc_blank', onChain('   '), 'chain')).toBeNull();
   });
 
-  // RED WHEN a record's address is read without the source and the ledger that vouch for it, or a missing one is invented.
-  it("reads the address off an account's record with the two facts that vouch for it", () => {
-    expect(recordedContractOf({ contractAddress: REAL, addressSource: 'chain', wiring: 'chain' })).toEqual(
-      onChain(REAL)
-    );
-    expect(recordedContractOf({})).toEqual({ address: null, source: null, wiring: null });
-  });
-
-  // RED WHEN the book over a store reads anything but that store's record of the account asked for.
-  it("reads each account's contract from the store's own record of it", async () => {
-    const store = {
-      getAccount: async (id: string) =>
-        id === 'acc_1' ? { contractAddress: REAL, addressSource: 'chain' as const, wiring: 'chain' as const } : null
-    };
-    const book = contractBookOver(store, 'chain');
+  // RED WHEN the book reads anything but the record of the account asked for.
+  it("reads each account's contract from the record kept for it", async () => {
+    const book = new ContractBook(async (id) => (id === 'acc_1' ? onChain(REAL) : null), 'chain');
     await expect(book.lookUp('acc_1')).resolves.toBe(REAL);
     await expect(book.lookUp('acc_2')).resolves.toBeNull();
   });

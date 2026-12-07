@@ -29,7 +29,7 @@ import {
 import { registryWithTestPrivateForms, TEST_TOKEN } from '../testing/assets.js';
 import { payeeFor } from '../testing/payees.js';
 import { vaultDetails } from '../testing/vault-details.js';
-import { store } from './a-company-of-two-seats.test-support.js';
+import { readCompany } from './a-company-of-two-seats.test-support.js';
 import {
   aCompanyWhoseSignersChange,
   ADA,
@@ -217,7 +217,7 @@ describe("A ONE-OFF PAYMENT RAISED ON ONE SIGNER'S DEVICE IS MADE AGAIN ON ANOTH
     expect(Object.keys(body).sort()).toEqual(['proposal', 'salt', 'tx', 'vault', 'version']);
     for (const plain of ['31415926', 'Northwind', NORTHWIND, 'Invoice 2026-118'])
       expect(sent[0]!.includes(plain), plain).toBe(false);
-    expect((await store().getProposal(round.id))?.pays).toBeUndefined();
+    expect((await readCompany((r) => r.getProposal(round.id)))?.pays).toBeUndefined();
 
     /* RED WHEN: another signer's device cannot open the one-off a `transfer` proposal names, or rebuilds another run than the chain holds. */
     const opened = await checkedOn(ADA, round.id);

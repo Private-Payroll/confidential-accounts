@@ -4,14 +4,13 @@ import { z } from 'zod';
 import type { InvitationKind } from '../../core/invitation.js';
 import type { Invite } from '../../core/types.js';
 import type { CompanyScope, CompanyWrite } from '../company-store.js';
-import { bodyOf, readAll, readHeld, readVersioned, writeVersioned } from './versioned.js';
+import { bodyOf, claimFor, readAll, readHeld, readVersioned, writeVersioned } from './versioned.js';
 
 const invite = bodyOf<Invite>(
   'invitation',
   z.object({ token: z.string(), accountId: z.string(), kind: z.string(), createdAt: z.string() })
 );
 const handover = bodyOf<Invite['handover']>('handover', z.object({ ephemeral: z.string() }).nullable());
-const companies = z.array(z.object({ company: z.string() }));
 
 const write = (s: CompanyWrite, i: Invite, builtOn: number): Promise<number> =>
   writeVersioned(
@@ -22,8 +21,14 @@ const write = (s: CompanyWrite, i: Invite, builtOn: number): Promise<number> =>
   );
 
 /** One invitation by its kept token, or null. */
-export const getInvite = (s: CompanyScope, token: string): Promise<Invite | null> =>
+const getInvite = (s: CompanyScope, token: string): Promise<Invite | null> =>
   readVersioned(s, 'invites', { token }, invite);
+
+/** The invitation its token names, or null when there is none or it carries no acceptance to check a link against. */
+export const invitationIn = async (s: CompanyScope, token: string): Promise<Invite | null> => {
+  const row = await getInvite(s, token);
+  return row !== null && typeof row.acceptanceHash === 'string' ? row : null;
+};
 
 /**
  * Writes an invitation on the version read (0 for a new one); an overwrite keeps the handover already held.
@@ -33,12 +38,7 @@ export const putInvite = async (s: CompanyWrite, i: Invite, builtOn: number): Pr
   const stored = builtOn === 0 ? null : await getInvite(s, i.token);
   const { handover: _given, ...rest } = i;
   const written = await write(s, stored === null ? i : { ...rest, handover: stored.handover ?? null }, builtOn);
-  const [held] = companies.parse(
-    await s.sql`
-    INSERT INTO invitation_tokens (token, company) VALUES (${i.token}, ${s.company})
-    ON CONFLICT (token) DO UPDATE SET token = EXCLUDED.token RETURNING company`
-  );
-  if (held?.company !== s.company)
+  if (!(await claimFor(s, 'invitation_tokens', { token: i.token })))
     throw new Error("this invitation's token is another company's, so it was not written.");
   return written;
 };

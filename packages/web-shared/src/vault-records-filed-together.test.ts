@@ -1,66 +1,53 @@
 /**
- * **VAULT RECORDS FILED AS ONE BATCH THROUGH A STEP'S VIEW OF THE COMPANY.** Each store's filing waits until the batch is
- * sent; then the view checks once, sends each write in order and stops at the first refused. What landed before it is
- * filed and entered with one entry write, the refused one and every one after it are answered as not filed, and the
- * next batch files them. A change found before the first write sends nothing.
+ * **VAULT RECORDS FILED AS ONE BATCH THROUGH A STEP'S VIEW:** the view checks once, sends each write in order and stops at
+ * the first refused; what landed is entered with one entry write, the rest are answered as not filed and the next batch files them.
  */
 import { describe, expect, it } from 'vitest';
+
 import { newSigningKeypair, newWrappingKeypair } from '../../../src/core/crypto.js';
 import { sealPool, VaultRecordRefused } from '../../../src/midnight/vault-pool.js';
-import { HttpSealedPoolStore, readsJoinedIn } from './http-sealed-pool-store.js';
+import { bodyField, bodyList } from '../../../src/testing/answer-body.js';
 import { companyViewFor, viewHeldOver } from './company-view.js';
-import { CompanyChangedMeanwhile } from './company-view-probe.js';
-import { serviceSource, takenOrThrown, type ServiceCall } from './records-source.js';
+import { aViewDoors, believeAll, messageOf, NO_NOTES, noHeldRead, reasonOf } from './company-view.test-support.js';
+import { CompanyChangedMeanwhile, type HoldersStanding } from './company-view-probe.js';
+import { HttpSealedPoolStore, readsJoinedIn } from './http-sealed-pool-store.js';
+import { type ServiceCall, serviceSource, takenOrThrown } from './records-source.js';
 import { VaultRecordsHeld } from './vault-records-filed-together.js';
 
 const VAULTS = ['a1', 'b2', 'c3'].map((p) => p.repeat(32));
 const SIGNING = newSigningKeypair();
 const READERS = [{ id: 'aa'.repeat(32), wrappingPublicKey: newWrappingKeypair().publicKey }];
-const believeAll = async () => Object.assign(() => null, {}) as never;
-const poolOf = (vault: string) => sealPool(vault, { notes: [] } as never, READERS, 1, 'pool');
+const poolOf = (vault: string) => sealPool(vault, NO_NOTES, READERS, 1, 'pool');
 
 /** The company's service: each filing taken, except the vaults in `refusing`, each request kept in `asked`. */
 const service =
   (refusing: Set<string>, asked: string[]): ServiceCall =>
   async (path, init) => {
     const method = init?.method ?? 'GET';
-    const body =
-      init?.body === undefined
-        ? undefined
-        : (JSON.parse(String(init.body)) as { records?: unknown[]; digest?: string });
+    const body: unknown = init?.body === undefined ? undefined : JSON.parse(String(init.body));
+    const records = (): unknown[] => (body === undefined ? [] : bodyList(body, 'records'));
     asked.push(`${method} ${path.split('?')[0]}`);
     if (method === 'PUT') {
-      const vault = /\/api\/vaults\/([^/]+)\//u.exec(path)![1]!;
+      const vault = /\/vaults\/([^/]+)\//u.exec(path)![1]!;
       if (refusing.has(vault))
         return takenOrThrown({
           status: 409,
           body: { refused: 'not-filed', version: 1, why: 'refused here', error: 'refused' }
         });
-      return { filed: true, record: 'pool', version: 1, digest: body!.digest };
+      return { filed: true, record: 'pool', version: 1, digest: bodyField(body, 'digest') };
     }
     if (path.endsWith('/directory')) return { filings: [] };
-    if (path.endsWith('/manifest/newest')) return { versions: (body?.records ?? []).map(() => 0) };
+    if (path.endsWith('/manifest/newest')) return { versions: records().map(() => 0) };
     if (path.endsWith('/vault-records/read'))
-      return { records: (body?.records ?? []).map(() => ({ record: 'pool', filed: null })) };
+      return { records: records().map(() => ({ record: 'pool', filed: null })) };
     return {};
   };
 
 /** A step's view over `call`, opened again after a write it refused, whose holders are read through `holders`. */
-const stepOver = (call: ServiceCall, holders: () => Promise<unknown>) =>
-  viewHeldOver((from) =>
-    companyViewFor(
-      serviceSource(call, 'acc_batch'),
-      {
-        holders: holders as never,
-        onChain: async () => ({ landed: [], now: { approvals: 1 } }) as never,
-        builder: { anchorHeads: async () => ({}) as never }
-      },
-      async () => ({}) as never,
-      from
-    )
-  );
+const stepOver = (call: ServiceCall, holders: () => Promise<HoldersStanding>) =>
+  viewHeldOver((from) => companyViewFor(serviceSource(call, 'acc_batch'), aViewDoors(holders), noHeldRead, from));
 
-const HOLDERS = {
+const HOLDERS: HoldersStanding = {
   seats: ['a'],
   approvals: 1,
   adoptedVaults: VAULTS,
@@ -122,12 +109,11 @@ describe('vault records filed as one batch', () => {
     const step = stepOver(service(refusing, asked), async () => HOLDERS);
     const sent = await batchOf(step, VAULTS);
     expect(sent.map((s) => s.outcome.status)).toEqual(['fulfilled', 'rejected', 'rejected']);
-    for (const s of sent.slice(1))
-      expect((s.outcome as PromiseRejectedResult).reason).toBeInstanceOf(VaultRecordRefused);
-    expect((sent[2]!.outcome as PromiseRejectedResult).reason.message).toMatch(/was not sent, so it is not filed/u);
+    for (const s of sent.slice(1)) expect(reasonOf(s.outcome)).toBeInstanceOf(VaultRecordRefused);
+    expect(messageOf(reasonOf(sent[2]!.outcome))).toMatch(/was not sent, so it is not filed/u);
     expect(asked.filter((a) => a.startsWith('PUT'))).toEqual([
-      `PUT /api/vaults/${VAULTS[0]}/records/pool/1`,
-      `PUT /api/vaults/${VAULTS[1]}/records/pool/1`
+      `PUT /api/accounts/acc_batch/vaults/${VAULTS[0]}/records/pool/1`,
+      `PUT /api/accounts/acc_batch/vaults/${VAULTS[1]}/records/pool/1`
     ]);
     expect(asked.filter((a) => a.endsWith('/manifest/entries')).length).toBe(1);
 
@@ -136,8 +122,8 @@ describe('vault records filed as one batch', () => {
     const again = await batchOf(step, VAULTS.slice(1));
     expect(again.map((s) => s.outcome.status)).toEqual(['fulfilled', 'fulfilled']);
     expect(asked.filter((a) => a.startsWith('PUT'))).toEqual([
-      `PUT /api/vaults/${VAULTS[1]}/records/pool/1`,
-      `PUT /api/vaults/${VAULTS[2]}/records/pool/1`
+      `PUT /api/accounts/acc_batch/vaults/${VAULTS[1]}/records/pool/1`,
+      `PUT /api/accounts/acc_batch/vaults/${VAULTS[2]}/records/pool/1`
     ]);
   });
 
@@ -150,7 +136,7 @@ describe('vault records filed as one batch', () => {
     holders = { ...HOLDERS, seats: ['a', 'b'] };
     const sent = await batchOf(step, VAULTS);
     expect(sent.map((s) => s.outcome.status)).toEqual(['rejected', 'rejected', 'rejected']);
-    for (const s of sent) expect((s.outcome as PromiseRejectedResult).reason).toBeInstanceOf(CompanyChangedMeanwhile);
+    for (const s of sent) expect(reasonOf(s.outcome)).toBeInstanceOf(CompanyChangedMeanwhile);
     expect(asked.filter((a) => a.startsWith('PUT') || a.endsWith('/manifest/entries'))).toEqual([]);
   });
 });

@@ -14,7 +14,7 @@ import { admitSignerHere } from 'vaults-web-shared/roster-filed-here.js';
 import { rosterHere } from 'vaults-web-shared/roster-here.js';
 import { removeSignerOnDevice } from 'vaults-web-shared/signer-removed-on-device.js';
 import { directoryHere } from 'vaults-web-shared/vault-page-doors.js';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import { openAccount } from '../core/account.js';
 import { answerDigestOf, type SealedAnswer } from '../core/answer-opened.js';
@@ -23,7 +23,7 @@ import { MidnightCommitments } from '../midnight/commitments.js';
 import { aJoinersWallet } from '../testing/a-joiners-wallet.js';
 import { leafOfTheContract } from '../testing/directory-seats.js';
 import { writesOver } from '../testing/writes-over-a-send.js';
-import { ACME, acmeDirectoryDeps, fromAda, ORIGIN } from './a-company-of-two-seats.test-support.js';
+import { ACME, acmeDirectoryDeps, fromAda, ORIGIN, rosterServedAs } from './a-company-of-two-seats.test-support.js';
 import {
   aCompanyWhoseSignersChange,
   ADA,
@@ -36,10 +36,10 @@ import {
   deviceOf,
   KEY,
   LABEL,
+  readCompany,
   rosterDoorsOf,
   seatsOnTheChain,
-  sendAs,
-  store
+  sendAs
 } from './a-company-whose-signers-change-on-the-chain.test-support.js';
 
 aCompanyWhoseSignersChange();
@@ -88,7 +88,8 @@ describe('A PERSON SEATED ON THE CHAIN BEFORE A SIGNER LEAVES IS ADMITTED AFTER 
     const leaf = leafOfTheContract(kept[0]!.opening!)!;
     committeeKeyOfLeaf.set(leaf, DEES_KEY);
     const signerId = accepted.signerId!;
-    const box = (await store().getAccount(CO))!.pendingSigners.find((p) => p.id === signerId)!.sealed as SealedAnswer;
+    const box = (await readCompany((r) => r.getAccount()))!.pendingSigners.find((p) => p.id === signerId)!
+      .sealed as SealedAnswer;
     /* The chain seats Dee's leaf; nobody admits her yet. */
     const held = chains.get(CO)!;
     chains.set(CO, {
@@ -115,7 +116,7 @@ describe('A PERSON SEATED ON THE CHAIN BEFORE A SIGNER LEAVES IS ADMITTED AFTER 
         },
         { leaf: CY.seat }
       );
-    const older = (await store().rosterVersions(CO)).at(-2)!;
+    const older = (await readCompany((r) => r.rosterVersions())).at(-2)!;
     for (const [what, read] of [
       ['the service withholds the roster', () => null],
       ['the service serves a roster older than the one the anchor names', () => older],
@@ -126,20 +127,20 @@ describe('A PERSON SEATED ON THE CHAIN BEFORE A SIGNER LEAVES IS ADMITTED AFTER 
         }
       ]
     ] as const) {
-      const served = vi.spyOn(store(), 'newestRoster').mockImplementation(async () => read());
+      const served = rosterServedAs(read);
       try {
         /* RED WHEN: a roster read that is withheld, stale or fails is taken as admitting nobody, so the change of key goes past an admitted seat. */
         expect
           .soft(await rotate(), what)
           .toMatchObject({ state: 'waits', why: expect.stringMatching(/could not be read/u) });
       } finally {
-        served.mockRestore();
+        served.stop();
       }
     }
     /* RED WHEN: a seat the chain holds that was never admitted, and so holds no key, makes the change of key wait. */
     expect(await rotate()).toMatchObject({ state: 'rotated', epoch: 1 });
     expect(seatsOnTheChain()).toContain(leaf);
-    const change = (await store().directoryFilingsOf(CO)).at(-1)!.change;
+    const change = (await readCompany((r) => r.directoryFilingsOf())).at(-1)!.change;
     if (change.kind !== 'rotate') throw new Error('the last filing is not a change of key');
     /* RED WHEN: the change of key does not name the request waiting under the old inbox, so Dee could never be admitted from it. */
     expect(change.waiting).toEqual([answerDigestOf(box)]);
@@ -157,24 +158,26 @@ describe('A PERSON SEATED ON THE CHAIN BEFORE A SIGNER LEAVES IS ADMITTED AFTER 
     expect((await rosterHere({ ...rosterDoorsOf(ADA), viewingKey: ada })).account.notBelieved).toContain(leaf);
     await admitSignerHere({ ...rosterDoorsOf(ADA), viewingKey: ada }, { signerId, readOut: accepted.fingerprint });
     /* RED WHEN: the person admitted after the change is handed the key the removed signer still holds. */
-    const wrapped = (await store().getAccount(CO))!.wrappedKeys.find((w) => w.signerId === signerId)!;
+    const wrapped = (await readCompany((r) => r.getAccount()))!.wrappedKeys.find((w) => w.signerId === signerId)!;
     const handed = unwrapKey(wrapped, made_[0]!.wrappingSecret);
     expect(handed).toBe(ada.key);
     expect(handed).not.toBe(KEY);
     expect(
-      openAccount((await store().getAccount(CO))!, ada, await store().newestRoster(CO)).signers.find(
-        (x) => x.id === signerId
-      )?.status
+      openAccount(
+        (await readCompany((r) => r.getAccount()))!,
+        ada,
+        await readCompany((r) => r.newestRoster())
+      ).signers.find((x) => x.id === signerId)?.status
     ).toBe('active');
     /* RED WHEN: the roster that admits her is sealed under the key from before the change. */
-    expect((await store().newestRoster(CO))!.keyEpoch).toBe(1);
+    expect((await readCompany((r) => r.newestRoster()))!.keyEpoch).toBe(1);
 
     /* Dee's own device reads the key in force from the copy she was given, and every older key through it. */
     const dee = await companyKeyHere({
       accountId: CO,
       material: { signingSecret: made_[0]!.signingSecret },
       records: { directory: (asked) => directoryHere(acmeDirectoryDeps(), asked) },
-      filings: async () => await store().directoryFilingsOf(CO),
+      filings: () => readCompany((r) => r.directoryFilingsOf()),
       served: async () => handed as Hex,
       released: () => null,
       askTheWallet: async () => null,

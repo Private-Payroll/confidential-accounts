@@ -9,11 +9,19 @@ import type { WiringName } from '../core/provenance.js';
 import { runFilingRefusal } from '../core/run-filing.js';
 import { type PostgresStore, VersionMoved } from '../db/postgres-store.js';
 import { FILING_REFUSAL } from '../midnight/seat-directory.js';
+import { personSignedInOf } from './authed.js';
 import { isRunFiling } from './filings-checked.js';
-import { CHAIN_UNREAD, type DirectoryNow, filerSeatNow } from './seat-directory-route.js';
+import { companyScopeOf } from './request-scope.js';
+import {
+  CHAIN_UNREAD,
+  DirectoryChainUnread,
+  type DirectoryNow,
+  type DirectoryOf,
+  filerSeatNow
+} from './seat-directory-route.js';
 
 /** What this route needs of the store. */
-export type RunRouteStore = Pick<PostgresStore, 'getAccount' | 'getRun' | 'putRun'>;
+export type RunRouteStore = Pick<PostgresStore, 'at'>;
 
 const ALREADY_KEPT = { refused: 'already-kept', error: 'a run by this name is already kept. Nothing was kept.' };
 
@@ -21,7 +29,7 @@ export const runRoutes = (deps: {
   readonly signedIn: express.RequestHandler;
   readonly member: express.RequestHandler;
   readonly store: RunRouteStore;
-  readonly directoryOf: (accountId: string) => Promise<DirectoryNow>;
+  readonly directoryOf: DirectoryOf;
   readonly wiring: () => WiringName;
 }): express.Router => {
   const router = express.Router();
@@ -58,25 +66,23 @@ export const runRoutes = (deps: {
       }
       let now: DirectoryNow;
       try {
-        now = await deps.directoryOf(company);
+        now = await deps.directoryOf(companyScopeOf(res));
       } catch (e) {
+        if (!(e instanceof DirectoryChainUnread)) throw e;
         res.status(503).json({ error: CHAIN_UNREAD(e) });
         return;
       }
-      const seat = filerSeatNow(now, String((req as { userId?: unknown }).userId), run.filedBy.publicKey);
+      const seat = filerSeatNow(now, personSignedInOf(res).person, run.filedBy.publicKey);
       if (typeof seat === 'string') {
         res
           .status(403)
           .json({ refused: seat, error: `this run is not kept: ${FILING_REFUSAL[seat]}. Nothing was kept.` });
         return;
       }
-      const account = await deps.store.getAccount(company);
+      const at = deps.store.at(companyScopeOf(res));
+      const account = await at.read((rows) => rows.getAccount());
       if (account === null) {
         res.status(404).json({ error: 'account not found' });
-        return;
-      }
-      if ((await deps.store.getRun(run.id)) !== null) {
-        res.status(409).json(ALREADY_KEPT);
         return;
       }
       if (run.status !== 'draft' || (run.proposalIds ?? []).length > 0 || run.settledAt !== undefined) {
@@ -87,7 +93,7 @@ export const runRoutes = (deps: {
         return;
       }
       try {
-        await deps.store.putRun({ ...run, wiring: deps.wiring() }, 0);
+        await at.write((ops) => ops.putRun({ ...run, wiring: deps.wiring() }, 0));
       } catch (e) {
         if (!(e instanceof VersionMoved)) throw e;
         res.status(409).json(ALREADY_KEPT);

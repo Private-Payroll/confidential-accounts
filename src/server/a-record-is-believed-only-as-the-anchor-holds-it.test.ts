@@ -68,12 +68,11 @@ import {
   keptNow,
   KEY,
   ORIGIN,
-  peopleRecords,
   personVersions,
+  recordsUnder,
   type Seat,
   sendAs,
-  store,
-  vaultRecords
+  vaultStoreOf
 } from './a-company-of-two-seats.test-support.js';
 /** The day a payee leaves when a test marks them a leaver: their first day, with no month raised yet to leave out. */
 const LEFT = { leavingDate: '2026-10-01', pastDraft: async (): Promise<string[]> => [] };
@@ -93,7 +92,7 @@ const anchoredByAda = async (): Promise<Anchored> => {
       scope: '33'.repeat(32) as Hex
     },
     directory: () => acmeDirectoryWithItsFold(),
-    directoryFilings: async () => await store().directoryFilingsOf(CO),
+    directoryFilings: async () => await keptNow.at(CO).read((r) => r.directoryFilingsOf()),
     onChain: acmeChain.onChain,
     service: {
       callState: async () => ({ account: ADDRESS, accountState: acmeChain.head(), parameters: '', blockHash: 'b' }),
@@ -101,7 +100,7 @@ const anchoredByAda = async (): Promise<Anchored> => {
         const { previous, batch, held, tag } = anchorCallOf(tx);
         acmeChain.move(previous, batch, held, tag);
       },
-      sealedProposals: async (c) => await store().listProposals(c),
+      sealedProposals: async (c) => await keptNow.at(c).read((r) => r.listProposals()),
       foundingRecords: foundingRecordsOver(apiAs('ada'), CO)
     },
     builder: { ...anchorFunctions, anchor: anchorSentInATest }
@@ -309,7 +308,7 @@ describe('A RUN, READ AT ITS NEWEST VERSION', () => {
     await expect(runsListedHere(none)).rejects.toBeInstanceOf(RecordWithheld);
     /* Listed, it is read. */
     const listed = await runsListedHere(
-      recordsHereServing({ directory: acmeDirectory, runs: async () => await store().listRuns(CO) })
+      recordsHereServing({ directory: acmeDirectory, runs: async () => await keptNow.at(CO).read((r) => r.listRuns()) })
     );
     expect(listed.map((r) => r.id)).toContain(RUN);
   });
@@ -371,7 +370,7 @@ describe("A VAULT'S RECORDS, READ THROUGH THE ANCHOR", () => {
     const one = poolAt(1);
     const two = poolAt(2);
     for (const rec of [one, two]) {
-      await vaultRecords.of('pool').put(VAULT, rec);
+      await vaultStoreOf('pool').put(VAULT, rec);
       await ADA.entered.enter([vaultRecordEntry('pool', rec)]);
     }
     await anchoredByAda();
@@ -418,12 +417,12 @@ describe("A VAULT'S RECORDS, READ THROUGH THE ANCHOR", () => {
   it('A VERSION FILED AND NEVER ENTERED IS ANCHORED PAST: THE LIST SAYS IT, NEVER BELIEVES IT, AND ITS LATE ENTRY IS SUPERSEDED', async () => {
     /* Version 3 is filed and its entry never entered; version 4 is filed and entered, and anchored. */
     const three = poolAt(3);
-    await vaultRecords.of('pool').put(VAULT, three);
+    await vaultStoreOf('pool').put(VAULT, three);
     const four = poolAt(4);
-    await vaultRecords.of('pool').put(VAULT, four);
+    await vaultStoreOf('pool').put(VAULT, four);
     await ADA.entered.enter([vaultRecordEntry('pool', four)]);
     await anchoredByAda();
-    const kept = (await vaultRecords.of('pool').versions(VAULT)).map((v) => sealedOf(v) as ReturnType<typeof poolAt>);
+    const kept = (await vaultStoreOf('pool').versions(VAULT)).map((v) => sealedOf(v) as ReturnType<typeof poolAt>);
     /* RED WHEN: one version whose entry is lost holds every later version unanchored - the vault's newest pool never read again. */
     expect((await pageStore(kept).get(VAULT))?.version).toBe(4);
     /* RED WHEN: the list of versions throws on the version passed over (a freeze), or skips it silently, or gives its bytes. */
@@ -466,7 +465,7 @@ describe('THE DIRECTORY A DEVICE BELIEVES IS NEVER OLDER THAN THE ONE ANCHORED',
     ).person!;
     await anchoredByAda();
     /* RED WHEN: a directory served older than the one anchored is believed - a seat's role or retirement could be hidden from a device. */
-    const served = await store().directoryFilingsOf(CO);
+    const served = await keptNow.at(CO).read((r) => r.directoryFilingsOf());
     await expect(directoryHere({ ...acmeDirectoryDeps(), filings: async () => served.slice(0, -1) })).rejects.toThrow(
       new RegExp(
         `the company's directory was served without version ${served.length}, which the company's records anchor on chain`,
@@ -480,7 +479,7 @@ describe('THE DIRECTORY A DEVICE BELIEVES IS NEVER OLDER THAN THE ONE ANCHORED',
 describe("A COMPANY RECORD'S VERSIONS, ONE OF THEM NEVER ENTERED", () => {
   /** The next version of a proposal record Ada's device files, sealed to her seat. */
   const filedByAda = async (id: string) => {
-    const version = (await peopleRecords().versions(CO, 'proposal', id)).length + 1;
+    const version = (await (await recordsUnder()).versions('proposal', id)).length + 1;
     const rec = signCompanyFiling(
       {
         company: CO,
@@ -493,7 +492,7 @@ describe("A COMPANY RECORD'S VERSIONS, ONE OF THEM NEVER ENTERED", () => {
       },
       ADA.signingSecret as Hex
     );
-    await peopleRecords().put(rec);
+    await (await recordsUnder()).put(rec);
     return companyRecordEntry(rec);
   };
   it('THE LIST SAYS THE VERSION PASSED OVER, WITHOUT ITS BYTES, AND BELIEVES THE REST', async () => {

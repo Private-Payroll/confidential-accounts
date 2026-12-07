@@ -22,7 +22,8 @@ import {
 } from '../core/run-legs.js';
 import { receiptsOf } from '../core/run-raising.js';
 import type { Employee, PayrollRun, RosterEmployee, RunLeg, ShieldedEntry } from '../core/types.js';
-import { type PostgresStore, versionOf } from '../db/postgres-store.js';
+import type { CompanyWritesAt } from '../db/company-at.js';
+import { versionOf } from '../db/postgres-store.js';
 import { buildRetryRun, buildRun, type PaymentFacts } from '../midnight/payout-tree.js';
 import { vouchedFreshOf } from '../midnight/record-tree.js';
 import { NO_LEG } from '../midnight/spending-policy-record.js';
@@ -51,7 +52,7 @@ interface WrittenBy {
  * @returns the proposal written down.
  */
 const proposalWrittenDown = async (
-  store: Pick<PostgresStore, 'putProposal'>,
+  at: Pick<CompanyWritesAt, 'write'>,
   c: CompanyHere,
   run: PayrollRun,
   leg: RunLeg,
@@ -129,35 +130,37 @@ const proposalWrittenDown = async (
     },
     r.signingSecret
   );
-  await store.putProposal(
-    {
-      id: filing.id,
-      accountId: c.accountId,
-      status: 'open',
-      createdAt: r.createdAt,
-      digest,
-      chainId,
-      approvalCount: 0,
-      keyEpoch: filing.keyEpoch,
-      sealed: filing.sealed,
-      filedBy: filing.filedBy,
-      pays: filing.pays,
-      wiring: null
-    },
-    0
+  await at.write((ops) =>
+    ops.putProposal(
+      {
+        id: filing.id,
+        accountId: c.accountId,
+        status: 'open',
+        createdAt: r.createdAt,
+        digest,
+        chainId,
+        approvalCount: 0,
+        keyEpoch: filing.keyEpoch,
+        sealed: filing.sealed,
+        filedBy: filing.filedBy,
+        pays: filing.pays,
+        wiring: null
+      },
+      0
+    )
   );
   return { proposalId: r.id, filing, chainId, salt, amount: change.amount, batchDigest: change.batchDigest };
 };
 
-const keptRun = async (store: Pick<PostgresStore, 'getRun'>, c: CompanyHere, runId: string) => {
-  const kept = await store.getRun(runId);
+const keptRun = async (at: Pick<CompanyWritesAt, 'read'>, c: CompanyHere, runId: string) => {
+  const kept = await at.read((r) => r.getRun(runId));
   if (kept === null) throw new Error(`no run ${runId} is kept`);
   return { kept, run: openSealedRun(kept, c.viewingKey) };
 };
 
 /** Raises the leg of the kept run (the one leg, or `asset`'s) and writes its proposal down as `seat`. */
 export const aLegWrittenDownHere = async (
-  store: Pick<PostgresStore, 'getRun' | 'putRun' | 'putProposal'>,
+  at: Pick<CompanyWritesAt, 'read' | 'write'>,
   c: CompanyHere,
   runId: string,
   people: readonly RosterEmployee[],
@@ -170,10 +173,10 @@ export const aLegWrittenDownHere = async (
   } & WrittenBy
 ): Promise<WrittenDownHere> => {
   const id = newProposalId();
-  const tree = await aLegRaisedHere(store, c, runId, people, { ...o, proposalId: id });
-  const { kept, run } = await keptRun(store, c, runId);
+  const tree = await aLegRaisedHere(at, c, runId, people, { ...o, proposalId: id });
+  const { kept, run } = await keptRun(at, c, runId);
   const leg = legOf(run, legChoiceOf(o.asset === undefined ? {} : { asset: o.asset }), c.registry);
-  return proposalWrittenDown(store, c, run, leg, {
+  return proposalWrittenDown(at, c, run, leg, {
     ...o,
     id,
     keyEpoch: kept.keyEpoch,
@@ -188,7 +191,7 @@ export const aLegWrittenDownHere = async (
 
 /** Enters a retry of the people at `indices` on the raised leg, seals every slip's receipt again and writes its proposal down as `seat`. */
 export const aRetryWrittenDownHere = async (
-  store: Pick<PostgresStore, 'getRun' | 'putRun' | 'putProposal'>,
+  at: Pick<CompanyWritesAt, 'read' | 'write'>,
   c: CompanyHere,
   runId: string,
   indices: readonly number[],
@@ -200,7 +203,7 @@ export const aRetryWrittenDownHere = async (
     readonly account: string | null;
   } & WrittenBy
 ): Promise<WrittenDownHere> => {
-  const { kept, run } = await keptRun(store, c, runId);
+  const { kept, run } = await keptRun(at, c, runId);
   const leg = legOf(run, legChoiceOf(o.asset === undefined ? {} : { asset: o.asset }), c.registry);
   const recorded = run.payout?.[leg];
   if (recorded === undefined)
@@ -245,9 +248,11 @@ export const aRetryWrittenDownHere = async (
     ...withRetry,
     payslips: receiptsOf(withRetry, c.seeds, c.payKey, undefined, { company: o.account, label: c.label })
   };
-  await store.putRun({ ...kept, ...sealedRunOf(raised, c.viewingKey, kept.keyEpoch) }, versionOf(kept));
+  await at.write((ops) =>
+    ops.putRun({ ...kept, ...sealedRunOf(raised, c.viewingKey, kept.keyEpoch) }, versionOf(kept))
+  );
   const onTheLeg = legEmployees(run, leg);
-  return proposalWrittenDown(store, c, run, leg, {
+  return proposalWrittenDown(at, c, run, leg, {
     ...o,
     id,
     keyEpoch: kept.keyEpoch,

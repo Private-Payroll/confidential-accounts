@@ -6,7 +6,7 @@ import { join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { describeDb, loadEnvFile, redact, sameDatabase } from './connect.js';
+import { describeDb, loadEnvFile, redact } from './connect.js';
 
 const NEON =
   'postgres://neondb_owner:npg_A_REAL_LOOKING_SECRET@ep-cool-frost-a1b2c3.eu-central-1.aws.neon.tech/neondb?sslmode=require'; // not-a-secret: a made-up example, kept so the scanner is strict by default
@@ -89,41 +89,5 @@ describe('never printing a password', () => {
     const junk = 'postgres//user:hunter2@host/db';
     expect(redact(junk)).not.toContain('hunter2');
     expect(describeDb(junk)).not.toContain('hunter2');
-  });
-});
-
-describe('the guard between the tests and live data', () => {
-  // The setup refuses a test database that is the live one by this check: a false for one database runs the tests on live data.
-  const A = 'postgres://owner:pw@ep-cool-frost.neon.tech/neondb?sslmode=require'; // not-a-secret: a made-up example, kept so the scanner is strict by default
-
-  it('the same string is the same database', () => {
-    expect(sameDatabase(A, A)).toBe(true);
-  });
-
-  it('THE ONE STRING EQUALITY WOULD MISS: same database, different spelling', () => {
-    for (const other of [
-      'postgres://owner:pw@ep-cool-frost.neon.tech/neondb' /* no sslmode; not-a-secret: a made-up example */,
-      'postgres://owner:pw@ep-cool-frost.neon.tech/neondb/' /* trailing slash; not-a-secret: a made-up example */,
-      'postgres://someone_else:other@ep-cool-frost.neon.tech/neondb' /* different user; not-a-secret: a made-up example */,
-      '  postgres://owner:pw@ep-cool-frost.neon.tech/neondb?sslmode=require  ' /* whitespace; not-a-secret: a made-up example */,
-      'postgres://owner:pw@EP-COOL-FROST.neon.tech/neondb' /* case; not-a-secret: a made-up example */,
-      'postgres://owner:pw@ep-cool-frost.neon.tech/neondb?connect_timeout=10' /* not-a-secret: a made-up example */
-    ]) {
-      expect(sameDatabase(A, other), other).toBe(true);
-    }
-  });
-
-  it('a real Neon branch is a different database and is allowed', () => {
-    // Branches differ in the HOST, which is the whole point of using one.
-    expect(sameDatabase(A, 'postgres://owner:pw@ep-shy-dawn.neon.tech/neondb?sslmode=require')) // not-a-secret: a made-up example, kept so the scanner is strict by default
-      .toBe(false);
-    // And so is a different database name on the same host.
-    expect(sameDatabase(A, 'postgres://owner:pw@ep-cool-frost.neon.tech/neondb_test')) // not-a-secret: a made-up example, kept so the scanner is strict by default
-      .toBe(false);
-  });
-
-  it('when it cannot tell, it says they are the same and stops the run', () => {
-    expect(sameDatabase('not a url', 'also not a url')).toBe(true);
-    expect(sameDatabase(A, 'nonsense')).toBe(true);
   });
 });

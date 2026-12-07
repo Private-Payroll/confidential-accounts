@@ -12,8 +12,10 @@ import {
 } from '../core/proposal-filing.js';
 import { sealToInbox } from '../core/sealed-records.js';
 import type { PendingSignerPayload, Role } from '../core/types.js';
-import { partVersionsOf, type PostgresStore } from '../db/postgres-store.js';
+import type { CompanyWritesAt } from '../db/company-at.js';
+import { partVersionsOf } from '../db/postgres-store.js';
 import { governanceIdentityOfTheContract } from './invitation-approved.js';
+import type { ProposalWrittenAt } from './seat-round-bound.js';
 
 type GovernanceKind = Parameters<typeof sealGovernanceProposal>[0]['kind'];
 
@@ -41,7 +43,7 @@ interface GovernanceWrittenDown {
  * The filing is signed only when `signingSecret` is given.
  */
 export const aGovernanceProposalWrittenDownHere = async (
-  store: Pick<PostgresStore, 'putProposal'>,
+  company: ProposalWrittenAt,
   c: { readonly accountId: string; readonly viewingKey: Hex },
   r: {
     readonly change: GovernedThroughTheRecords;
@@ -76,21 +78,23 @@ export const aGovernanceProposalWrittenDownHere = async (
     })
   };
   const filing = r.signingSecret === undefined ? unsigned : signProposalFiling(c.accountId, unsigned, r.signingSecret);
-  await store.putProposal(
-    {
-      id: filing.id,
-      accountId: c.accountId,
-      status: 'open',
-      createdAt: filing.createdAt,
-      digest: filing.digest,
-      chainId: filing.chainId,
-      approvalCount: 0,
-      keyEpoch: filing.keyEpoch,
-      sealed: filing.sealed,
-      wiring: null,
-      ...('filedBy' in filing ? { filedBy: filing.filedBy } : {})
-    },
-    0
+  await company.write((ops) =>
+    ops.putProposal(
+      {
+        id: filing.id,
+        accountId: c.accountId,
+        status: 'open',
+        createdAt: filing.createdAt,
+        digest: filing.digest,
+        chainId: filing.chainId,
+        approvalCount: 0,
+        keyEpoch: filing.keyEpoch,
+        sealed: filing.sealed,
+        wiring: null,
+        ...('filedBy' in filing ? { filedBy: filing.filedBy } : {})
+      },
+      0
+    )
   );
   return {
     id: filing.id,
@@ -108,12 +112,12 @@ export const aGovernanceProposalWrittenDownHere = async (
 
 /** `request`, by the person signed in as `userId`, waiting in `accountId`'s inbox; returns its name there. */
 export const aSeatRequestWaitingHere = async (
-  store: Pick<PostgresStore, 'getAccount' | 'writePendingSigners'>,
+  company: Pick<CompanyWritesAt, 'read' | 'write'>,
   accountId: string,
   userId: string,
   request: PendingSignerPayload
 ): Promise<{ readonly id: string }> => {
-  const rec = await store.getAccount(accountId);
+  const rec = await company.read((r) => r.getAccount());
   if (rec === null) throw new Error(`the test's store holds no company ${accountId}`);
   const pending = {
     id: `sgn_${nanoid(10)}`,
@@ -121,6 +125,8 @@ export const aSeatRequestWaitingHere = async (
     createdAt: new Date().toISOString(),
     sealed: sealToInbox(request, rec.inboxPublicKey)
   };
-  await store.writePendingSigners(accountId, [...rec.pendingSigners, pending], partVersionsOf(rec).pendingSigners);
+  await company.write((ops) =>
+    ops.writePendingSigners([...rec.pendingSigners, pending], partVersionsOf(rec).pendingSigners)
+  );
   return { id: pending.id };
 };

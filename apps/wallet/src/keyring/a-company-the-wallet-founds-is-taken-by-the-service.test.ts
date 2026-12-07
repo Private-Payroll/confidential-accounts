@@ -16,6 +16,7 @@ import { PostgresCompanyRecords } from '../../../../src/db/vault-records.js';
 import { aCompanyCreatedOnTheLedger } from '../../../../src/server/company-made-on-the-device.js';
 import { savedKeysSealKey } from '../../../../src/testing/a-wallet-founds-a-company.js';
 import { freshDatabase } from '../../../../src/testing/fresh-store.js';
+import { aSignInIssued, theMembersScope } from '../../../../src/testing/scopes-through-their-checks.js';
 import { foundTheCompanyInTheWallet } from './found-company.js';
 import type { KeyringMark, KeyringMarks } from './held-keyring.js';
 import { refuseIfItCarriesASecret } from './nothing-secret-crosses.js';
@@ -125,7 +126,7 @@ async function theService() {
             ledger: { wiring: 'chain', takesCompaniesFromTheirFoundingSigner: true },
             records
           },
-          as,
+          async () => (await aSignInIssued(sql, store, as)).signed,
           body
         );
         answered.push(answer!);
@@ -135,7 +136,7 @@ async function theService() {
         return json(404, { error: `no route for ${route}` });
     }
   };
-  return { store, answered, sent, saved: () => saved };
+  return { sql, store, answered, sent, saved: () => saved };
 }
 
 /** The saved keys as kept, refused unless sealed. */
@@ -168,7 +169,8 @@ describe('A COMPANY CREATED FROM THE PAGE', () => {
     /* RED WHEN: the founding the page reads back from the wallet's release loses a field the service requires of a company made on the device (its address source or wiring), so Create a company is refused at step 1. */
     expect(service.answered).toEqual([{ status: 201, body: { account: { id: started.accountId }, state: 'made' } }]);
     /* RED WHEN: the service records a company other than the one the wallet founded under the label it drew. */
-    expect(await service.store.getAccount(started.accountId)).toMatchObject({
+    const madeHere = service.store.at(await theMembersScope(service.sql, PERSON.id, started.accountId));
+    expect(await madeHere.read((reads) => reads.getAccount())).toMatchObject({
       id: started.accountId,
       companyLabel: started.label,
       contractAddress: null,

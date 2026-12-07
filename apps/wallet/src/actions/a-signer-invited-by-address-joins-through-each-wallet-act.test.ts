@@ -43,8 +43,9 @@ import type { SealedPool } from '../../../../src/midnight/vault-pool.js';
 import {
   acmeChain,
   acmeReads,
+  mountTheVaultRecords,
   ORIGIN,
-  vaultRecords
+  vaultStoreOf
 } from '../../../../src/server/a-company-of-two-seats.test-support.js';
 import {
   aCompanyWhoseSignersChange,
@@ -63,11 +64,9 @@ import {
   LABEL,
   type Seat,
   sendAs,
-  store,
   theChain,
   theInviteeTakesTheSeatHere
 } from '../../../../src/server/a-company-whose-signers-change-on-the-chain.test-support.js';
-import { VAULT_RECORD_BODY_LIMIT, vaultRecordsRoutes } from '../../../../src/server/vault-records-route.js';
 import { aWorkerAnswering } from '../../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
 import { bodyField, bodyString } from '../../../../src/testing/answer-body.js';
 import { anchorFunctions, anchorSentInATest } from '../../../../src/testing/record-tree-double.js';
@@ -305,7 +304,10 @@ const callAs =
       return { status: 200, body: {} };
     }
     /* The vault records, one by one or many in one read, are the vault service's. */
-    if (path.startsWith('/api/vaults/') || /^\/api\/accounts\/[^/]+\/vault-records\/read$/u.test(path)) {
+    if (
+      /^\/api\/accounts\/[^/]+\/vaults\/[^/]+\/records\//u.test(path) ||
+      /^\/api\/accounts\/[^/]+\/vault-records\/read$/u.test(path)
+    ) {
       const r = await fetch(vaultBase + path, {
         method,
         ...(body === undefined ? {} : { body }),
@@ -500,7 +502,7 @@ const companyKeyHeldBy = (w: Wallet): Hex =>
 let vaultServer: ReturnType<express.Express['listen']>;
 beforeAll(async () => {
   /* The service holds the company's viewing key wrapped to each seated signer's saved wrapping key. */
-  const account = (await store().getAccount(CO))!;
+  const account = (await keptNow.at(CO).read((reads) => reads.getAccount()))!;
   await keptNow.account({
     ...account,
     wrappedKeys: [ada, bo].map((w) => ({
@@ -510,22 +512,26 @@ beforeAll(async () => {
   });
   /* The vault records are the service's own routes over the company's in-memory store. */
   const app = express();
-  app.use((req, _res, next) => {
-    const p = req.headers['x-test-person'];
-    if (typeof p === 'string') (req as { userId?: string }).userId = p;
-    next();
-  });
-  app.use(express.json({ limit: VAULT_RECORD_BODY_LIMIT }));
-  app.use(
-    vaultRecordsRoutes({
-      records: vaultRecords,
-      mayTouch: async (person) => (await store().getAccount(CO))?.memberUserIds.includes(person) ?? false
-    })
-  );
+  mountTheVaultRecords(app);
   await new Promise<void>((resolve) => {
     vaultServer = app.listen(0, '127.0.0.1', () => resolve());
   });
   vaultBase = `http://127.0.0.1:${portOf(vaultServer)}`;
+  /* The company holds each vault, as its chain does, so the service's own check of a vault finds it. */
+  for (const [at, vault] of VAULTS.entries())
+    await keptNow.at(CO).write((ops) =>
+      ops.putCompanyVault(
+        {
+          accountId: CO,
+          vault,
+          deployedAt: `2026-10-01T00:00:0${at}.000Z`,
+          deployRef: `ref${at}`,
+          intended: { committee: [], threshold: 1 },
+          bornHeld: true
+        },
+        0
+      )
+    );
   /* Each vault's nonce secret, filed by the inviting seat's wallet and sealed to its own records key alone. */
   const intent: ActIntent = { name: 'invite', fields: companyFields };
   const ctx = ctxOf(ada, intent, 1, 1, {});
@@ -579,7 +585,7 @@ describe(
       expect(kept).toBeDefined();
       offer = signerOfferKept(ID);
       inviter = kept!.offer.offer.inviter;
-      proposal = (await store().listProposals(CO)).find(
+      proposal = (await keptNow.at(CO).read((reads) => reads.listProposals())).find(
         (p) => String(p.chainId).toLowerCase() === offer.invited.terms.proposal!.toLowerCase()
       )!;
       /* RED WHEN: the proposal raised is not the one the invitation names. */
@@ -663,7 +669,9 @@ describe(
       const saved = dee.kept.accounts[CO]!;
       signerId = saved.signerId;
       /* RED WHEN: the wallet keeps the seat under an id the service did not give the request, or without the seat, invitation and inviter it joined by. */
-      expect((await store().getAccount(CO))!.pendingSigners.map((p) => p.id)).toContain(signerId);
+      expect((await keptNow.at(CO).read((reads) => reads.getAccount()))!.pendingSigners.map((p) => p.id)).toContain(
+        signerId
+      );
       expect(saved).toMatchObject({
         seat: 0,
         invited: offer.invited,
@@ -705,7 +713,9 @@ describe(
         name: 'dee'
       });
       /* RED WHEN: the company's key is wrapped for the new seat to a key its own saved wrapping secret does not open. */
-      const wrapped = (await store().getAccount(CO))!.wrappedKeys.find((w) => w.signerId === signerId);
+      const wrapped = (await keptNow.at(CO).read((reads) => reads.getAccount()))!.wrappedKeys.find(
+        (w) => w.signerId === signerId
+      );
       expect(wrapped).toBeDefined();
       expect(unwrapKey(wrapped!, dee.kept.accounts[CO]!.wrappingSecret)).toBe(KEY);
     });
@@ -718,7 +728,7 @@ describe(
       expect(dee.kept.directoryEntriesOwed?.[CO]).toBeUndefined();
       const signing = signingPublicKeyOf(dee.kept.accounts[CO]!.signingSecret).toLowerCase();
       /* RED WHEN: the entry filed for the new seat names another seat, filing key or records key than the wallet's own. */
-      const claim = (await store().directoryFilingsOf(CO))
+      const claim = (await keptNow.at(CO).read((reads) => reads.directoryFilingsOf()))
         .map((f) => f.change)
         .find((c) => c.kind === 'claim' && c.entry.statement.seat.toLowerCase() === leaf);
       expect(claim).toMatchObject({
@@ -745,7 +755,7 @@ describe(
       const seen = (await directoryOf(ADA)()).dir.seats.find((d) => d.seat.toLowerCase() === leaf);
       expect(seen).toMatchObject({ person: 'dee', role: 'approver', wrappingKey: recordsKeyOf(dee) });
       for (const v of VAULTS) {
-        const filed = (await vaultRecords.of('nonce-secret').get(v))!;
+        const filed = (await vaultStoreOf('nonce-secret').get(v))!;
         const adas = openNonceSecrets(filed, v, recordsKeypairFrom(fromHex(companyKeyHeldBy(ada)))).secrets;
         /* RED WHEN: a vault's secret is not given to the new seat, or the secret the new signer opens with their own records key is not that vault's. */
         expect(openNonceSecrets(filed, v, recordsKeypairFrom(fromHex(companyKeyHeldBy(dee)))).secrets, v).toEqual(adas);
@@ -807,7 +817,7 @@ describe('AT ONE APPROVAL TO ADD A SIGNER, THE RAISING SEAT FINISHES ADDING THE 
     });
     TOKEN = tokenShown();
     const offer = signerOfferKept(invitationIdOf(TOKEN));
-    proposal = (await store().listProposals(CO)).find(
+    proposal = (await keptNow.at(CO).read((reads) => reads.listProposals())).find(
       (p) => String(p.chainId).toLowerCase() === offer.invited.terms.proposal!.toLowerCase()
     )!;
     shown = addSignerByAddressIn(proposal, CO, KEY)!;
@@ -818,7 +828,9 @@ describe('AT ONE APPROVAL TO ADD A SIGNER, THE RAISING SEAT FINISHES ADDING THE 
   it("the invitee takes the seat; the raiser's approval is refused as carried out, and the raiser finishes adding them", async () => {
     await run(ACTS.seat, eve, 'seat-invited', { ...companyFields, token: TOKEN });
     const signer = eve.kept.accounts[CO]!.signerId;
-    expect((await store().getAccount(CO))!.pendingSigners.map((p) => p.id)).toContain(signer);
+    expect((await keptNow.at(CO).read((reads) => reads.getAccount()))!.pendingSigners.map((p) => p.id)).toContain(
+      signer
+    );
     await expect(
       run(ACTS.approveByTheRaiser, ada, 'approve-proposal', {
         ...companyFields,
@@ -847,10 +859,12 @@ describe('AT ONE APPROVAL TO ADD A SIGNER, THE RAISING SEAT FINISHES ADDING THE 
     ).toLowerCase();
     /* RED WHEN: the admitted signer's give-vault-keys files no directory entry for their own seat. */
     const claims = async () =>
-      (await store().directoryFilingsOf(CO)).map((f) => f.change).filter((c) => c.kind === 'claim');
+      (await keptNow.at(CO).read((reads) => reads.directoryFilingsOf()))
+        .map((f) => f.change)
+        .filter((c) => c.kind === 'claim');
     expect((await claims()).filter((c) => c.entry.statement.seat.toLowerCase() === leaf)).toHaveLength(1);
     const vaultRecordsSeen = new Map<string, SealedPool | null>();
-    for (const v of VAULTS) vaultRecordsSeen.set(v, await vaultRecords.of('nonce-secret').get(v));
+    for (const v of VAULTS) vaultRecordsSeen.set(v, await vaultStoreOf('nonce-secret').get(v));
     const opens = (w: Wallet, v: string): unknown => {
       const seen = vaultRecordsSeen.get(v);
       if (seen === undefined || seen === null) return null;
@@ -868,7 +882,7 @@ describe('AT ONE APPROVAL TO ADD A SIGNER, THE RAISING SEAT FINISHES ADDING THE 
     const told: Record<string, string | number> = {};
     await upkeep.first.run(ctxOf(ada, intent, 1, 2, told));
     await upkeep.last.run(ctxOf(ada, intent, 2, 2, told));
-    for (const v of VAULTS) vaultRecordsSeen.set(v, await vaultRecords.of('nonce-secret').get(v));
+    for (const v of VAULTS) vaultRecordsSeen.set(v, await vaultStoreOf('nonce-secret').get(v));
     for (const v of VAULTS) {
       /* RED WHEN: the upkeep of the raising seat's next act, after the new signer gave their keys, does not give them each vault's secret. */
       expect(opens(eve, v), v).toEqual(opens(ada, v));
@@ -933,7 +947,7 @@ describe(
       const offer = signerOfferKept(invitationIdOf(TOKEN));
       /* RED WHEN: the threshold asked is not in the invitation the signers approve. */
       expect(offer.invited.terms.invite!.threshold).toBe('3');
-      proposal = (await store().listProposals(CO)).find(
+      proposal = (await keptNow.at(CO).read((reads) => reads.listProposals())).find(
         (p) => String(p.chainId).toLowerCase() === offer.invited.terms.proposal!.toLowerCase()
       )!;
       shown = addSignerByAddressIn(proposal, CO, KEY)!;

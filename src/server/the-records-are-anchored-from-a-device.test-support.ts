@@ -17,8 +17,8 @@ import {
   ADDRESS,
   apiAs,
   CO,
-  type Seat,
-  store
+  readCompany,
+  type Seat
 } from './a-company-of-two-seats.test-support.js';
 
 /* The chain, as every device here reads it: Acme's anchor on the test's chain, and what happened to it, in order. */
@@ -54,7 +54,7 @@ export const doorsOf = (
     }
   },
   directory: () => acmeDirectoryWithItsFold(),
-  directoryFilings: async () => await store().directoryFilingsOf(CO),
+  directoryFilings: async () => await readCompany((reads) => reads.directoryFilingsOf()),
   onChain: acmeChain.onChain,
   service: {
     callState: async () => ({ account: ADDRESS, accountState: head(), parameters: '', blockHash: 'b' }),
@@ -69,7 +69,7 @@ export const doorsOf = (
       acmeChain.move(previous, batch, held, tag);
       log.push(`${s.person} anchored`);
     },
-    sealedProposals: async (company) => await store().listProposals(company),
+    sealedProposals: async (company) => await readCompany((reads) => reads.listProposals(), company),
     foundingRecords: foundingRecordsOver(apiAs(s.person), CO)
   },
   builder

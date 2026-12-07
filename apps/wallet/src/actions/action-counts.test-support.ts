@@ -5,7 +5,12 @@ import { fileURLToPath } from 'node:url';
 import type { ActIntent } from 'midnight-identity/profile/request';
 import { describe, expect, it } from 'vitest';
 
-import { ADA, CO, CY, store } from '../../../../src/server/a-company-whose-signers-change-on-the-chain.test-support.js';
+import {
+  ADA,
+  CO,
+  CY,
+  keptNow
+} from '../../../../src/server/a-company-whose-signers-change-on-the-chain.test-support.js';
 import { bodyField } from '../../../../src/testing/answer-body.js';
 import { noteRan, runsOfThisCountFile } from './actions-each-count-file-runs.test-support.js';
 import {
@@ -71,7 +76,7 @@ export const carriedByRouteOf = (c: IntentCount): Reads[] =>
 
 /* What one call reads and what it writes, each named by the record, vault record, list, entry or header it reaches. */
 const ACCOUNT_RECORD = /^\/api\/accounts\/[^/]+\/records\/([^/]+)\/([^/]+)/u;
-const VAULT_RECORD = /^\/api\/vaults\/([^/]+)\/records\/([^/]+)/u;
+const VAULT_RECORD = /^\/api\/accounts\/[^/]+\/vaults\/([^/]+)\/records\/([^/]+)/u;
 const VERSIONED_LIST = /^\/api\/accounts\/[^/]+\/(directory|vault-keys)(?:\/[^/]*)?$/u;
 const LISTS_ITS_RECORDS = /^\/api\/accounts\/[^/]+\/(manifest\/tree\/pending|manifest\/tree\/headers|people)$/u;
 const ENTRIES = /^\/api\/accounts\/[^/]+\/manifest\/entries$/u;
@@ -157,7 +162,7 @@ export const listedThenNot = (was: IntentCount, now: IntentCount): string[] => {
 
 /** The company's open proposals, oldest first, as the service holds them. */
 const openProposals = async (): Promise<string[]> =>
-  (await store().listProposals(CO))
+  (await keptNow.at(CO).read((reads) => reads.listProposals()))
     .filter((p) => (p as { readonly status?: string }).status === 'open')
     .map((p) => p.id);
 
@@ -268,9 +273,9 @@ export interface Filed {
 /** The records a run files, counted from the service before and after it. */
 export const filedBy = async (run: () => Promise<IntentCount>): Promise<Filed & { readonly count: IntentCount }> => {
   const held = async (): Promise<Filed> => ({
-    invites: (await store().listInvites(CO)).length,
-    proposals: (await store().listProposals(CO)).length,
-    roster: (await store().rosterVersions(CO)).length
+    invites: (await keptNow.at(CO).read((reads) => reads.listInvites())).length,
+    proposals: (await keptNow.at(CO).read((reads) => reads.listProposals())).length,
+    roster: (await keptNow.at(CO).read((reads) => reads.rosterVersions())).length
   });
   const was = await held();
   const count = await run();
@@ -314,33 +319,49 @@ export type PinTable =
   | { readonly name: string; readonly about: string; readonly reads: PinnedReads }
   | { readonly name: string; readonly about: string; readonly carried: Readonly<Record<string, readonly number[]>> };
 
-const PINS_FILE = fileURLToPath(new URL('./action-count-pins.test-support.ts', import.meta.url));
+/* The pins files, each a table or two: what each read asked, a company grown or set up first, and the rest. */
+const PIN_FILES: readonly (readonly [RegExp, string])[] = [
+  [/^ACTION_PINS_FOUR_BATCHES_ASKED$/u, 'action-count-four-batches-asked-pins'],
+  [/_ASKED$/u, 'action-count-asked-pins'],
+  [/^ACTION_PINS_FOUR_BATCHES$/u, 'action-count-four-batches-pins'],
+  [/^AS_MONEY_GROWS/u, 'action-count-money-grows-pins'],
+  [/^(SET_UP|ON_THEIR_OWN)/u, 'action-count-set-up-pins']
+];
+const fileOf = (table: string): string =>
+  fileURLToPath(
+    new URL(
+      `./${PIN_FILES.find(([named]) => named.test(table))?.[1] ?? 'action-count-pins'}.test-support.ts`,
+      import.meta.url
+    )
+  );
 
 const HEADER = `/*
- * What each wallet action reads, step by step, on the company the count harness makes: every route by name and every read
- * through a door by door and ask, and the records the service's answers to each step carried. Measured on one device that
- * has checked the company before, running the actions in the order the count files run them. A file that counts an action
- * at another size of the company holds its reads to these. Each table is written by the pins writer in the count harness
- * from a run of the count file that measures it, with WRITE_PINS=1; not changed by hand.
+ * What each wallet action's steps read, asked and carried on the company the count harness makes, as the count files measured them.
+ * Each table is written by the pins writer (WRITE_PINS=1 on its count file); not changed by hand.
  */
 `;
 const READS = 'Readonly<Record<string, readonly Readonly<Record<string, number>>[]>>';
 const CARRIED = 'Readonly<Record<string, readonly number[]>>';
 
-const stepSource = (step: Readonly<Record<string, number>>): string =>
-  `{${Object.keys(step)
-    .sort()
-    .map((k) => `'${k}': ${step[k]}`)
-    .join(', ')}}`;
+/* A key as the formatter writes it: bare when it is a plain name, quoted when it is not. */
+const keyOf = (name: string): string => (/^[A-Za-z_$][\w$]*$/u.test(name) ? name : `'${name}'`);
+
+const stepSource = (step: Readonly<Record<string, number>>): string => {
+  const keys = Object.keys(step).sort();
+  return keys.length === 0 ? '{}' : `{\n${keys.map((k) => `      ${keyOf(k)}: ${step[k]}`).join(',\n')}\n    }`;
+};
+const rowsText = (rows: readonly string[]): string => (rows.length === 0 ? '' : `${rows.join(',\n')}\n`);
 /** The text of one table of the pins file, as the writer writes it. */
 export const tableSource = (t: PinTable): string => {
   const rows =
     'reads' in t
-      ? Object.entries(t.reads).map(
-          ([name, steps]) => `  '${name}': [\n${steps.map((s) => `    ${stepSource(s)},\n`).join('')}  ],\n`
+      ? Object.entries(t.reads).map(([name, steps]) =>
+          steps.length === 0
+            ? `  ${keyOf(name)}: []`
+            : `  ${keyOf(name)}: [\n${steps.map((s) => `    ${stepSource(s)}`).join(',\n')}\n  ]`
         )
-      : Object.entries(t.carried).map(([name, steps]) => `  '${name}': [${steps.join(', ')}],\n`);
-  return `/* ${t.about} */\nexport const ${t.name}: ${'reads' in t ? READS : CARRIED} = {\n${rows.join('')}};\n`;
+      : Object.entries(t.carried).map(([name, steps]) => `  ${keyOf(name)}: [${steps.join(', ')}]`);
+  return `/* ${t.about} */\nexport const ${t.name}: ${'reads' in t ? READS : CARRIED} = {\n${rowsText(rows)}};\n`;
 };
 
 /* The text of the table named `name` in the pins file's text, from its comment to its close, or null. */
@@ -350,11 +371,14 @@ const tableIn = (file: string, name: string): string | null =>
 /* The rows of a table's text, each by its action's name, in the order the text holds them. */
 const rowsIn = (table: string): Map<string, string> =>
   new Map(
-    [...table.matchAll(/^ {2}'([^']+)': \[(?:[^\n]*\],\n|\n(?:[^\n]*\n)*? {2}\],\n)/gmu)].map((m) => [m[1]!, m[0]])
+    [...table.matchAll(/^ {2}(?:'([^']+)'|([A-Za-z_$][\w$]*)): \[(?:[^\n]*\]|\n(?:[^\n]*\n)*? {2}\])/gmu)].map((m) => [
+      (m[1] ?? m[2])!,
+      m[0]
+    ])
   );
 /* A table's text from its opening lines and the rows given, in their order. */
 const withRows = (table: string, rows: Iterable<string>): string =>
-  `${table.slice(0, table.indexOf('{\n') + 2)}${[...rows].join('')}};\n`;
+  `${table.slice(0, table.indexOf('{\n') + 2)}${rowsText([...rows])}};\n`;
 
 /** The table named `measured.name` as the pins file holds it, or the rows of the actions the run counted; with WRITE_PINS=1 it is first rewritten from `measured`. */
 export const tableHeld = (
@@ -362,7 +386,8 @@ export const tableHeld = (
   everyActionCounted: boolean,
   holds?: readonly string[]
 ): string | null => {
-  const file = readFileSync(PINS_FILE, 'utf8');
+  const pinsFile = fileOf(measured.name);
+  const file = readFileSync(pinsFile, 'utf8');
   const was = tableIn(file, measured.name);
   const made = tableSource(measured);
   if (process.env['WRITE_PINS'] === '1') {
@@ -371,14 +396,14 @@ export const tableHeld = (
       .filter(([n]) => holds?.includes(n) ?? true)
       .map(([, r]) => r);
     const merged = was === null || everyActionCounted ? made : withRows(made, rows);
-    writeFileSync(PINS_FILE, was === null ? `${headed.trimEnd()}\n\n${merged}` : headed.replace(was, merged));
+    writeFileSync(pinsFile, was === null ? `${headed.trimEnd()}\n\n${merged}` : headed.replace(was, merged));
   }
-  const held = tableIn(readFileSync(PINS_FILE, 'utf8'), measured.name);
+  const held = tableIn(readFileSync(pinsFile, 'utf8'), measured.name);
   if (held === null || everyActionCounted) return held;
   const rows = rowsIn(held);
   return withRows(
     held,
-    [...rowsIn(made).keys()].map((n) => rows.get(n) ?? `  '${n}': not pinned\n`)
+    [...rowsIn(made).keys()].map((n) => rows.get(n) ?? `  ${keyOf(n)}: not pinned`)
   );
 };
 

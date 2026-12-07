@@ -24,6 +24,7 @@ import {
   emptyDirectory,
   type RotateChange
 } from '../../../src/midnight/seat-directory.js';
+import { fileDatabase } from '../../../src/server/a-company-of-two-seats.test-support.js';
 import {
   aCompanyWhoseSignersChange,
   ADA as ADA_SEAT,
@@ -39,6 +40,7 @@ import {
 } from '../../../src/server/a-company-whose-signers-change-on-the-chain.test-support.js';
 import { recordsHereServing } from '../../../src/testing/a-device-reads-only-what-a-test-serves.js';
 import { accountAddressFrom, companyLabelFrom } from '../../../src/testing/branded-ids.js';
+import { theMembersScope } from '../../../src/testing/scopes-through-their-checks.js';
 import {
   answerDigestOf,
   CompanyKeyBeingChanged,
@@ -76,6 +78,11 @@ vi.mock('../../../src/core/company-key.js', async (real) => {
 });
 
 const ACC = 'acc_key';
+/** The company's directory as it is filed now, read in the scope its founding seat's check makes. */
+const directoryFilingsNow = async () =>
+  store()
+    .at(await theMembersScope(fileDatabase(), ADA_SEAT.person, CO))
+    .read((r) => r.directoryFilingsOf());
 const LABEL = companyLabelFrom(`co_${'c4'.repeat(32)}`);
 const ACCOUNT = accountAddressFrom('ad'.repeat(32));
 /** The company's key at its founding: what the service serves each seat a copy of. */
@@ -1295,7 +1302,7 @@ describe("one removal on two staying seats' devices ends with the company's key 
     /* RED WHEN: the staying device that carries a removal does not change the key once the chain takes the leaf off. */
     expect(carried).toMatchObject({ state: 'done', rotation: { state: 'rotated', epoch: 1 } });
     expect(seatsOnTheChain()).toEqual([ADA_SEAT.seat, BO_SEAT.seat]);
-    const filing = (await store().directoryFilingsOf(CO)).at(-1)!;
+    const filing = (await directoryFilingsNow()).at(-1)!;
     /* RED WHEN: the change of the key is filed before the leaf is off the chain, or is not anchored. */
     expect(events.slice(-3)).toEqual([
       `chain removeSignerAndSetThreshold removing ${CY_SEAT.seat}`,
@@ -1323,11 +1330,11 @@ describe("one removal on two staying seats' devices ends with the company's key 
     /* RED WHEN: the leaver gets a key above the epoch they held. */
     expect(cy.epoch).toBe(0);
     expect(() => cy.keyAt(1)).toThrow(/no key of the company at epoch 1/u);
-    const versions = (await store().directoryFilingsOf(CO)).length;
+    const versions = (await directoryFilingsNow()).length;
     const again = await removeSignerOnDevice(deviceOf(CY_SEAT, { changesTheKey: true }), remove);
     /* RED WHEN: the leaver's device changes the key once its removal is done. */
     expect(again).toMatchObject({ state: 'done', rotation: { state: 'not-this-seat' } });
-    expect((await store().directoryFilingsOf(CO)).length).toBe(versions);
+    expect((await directoryFilingsNow()).length).toBe(versions);
   }, 170_000);
 });
 

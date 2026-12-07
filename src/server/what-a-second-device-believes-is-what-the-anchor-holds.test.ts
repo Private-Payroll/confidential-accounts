@@ -49,9 +49,9 @@ import {
   headersHeld,
   ORIGIN,
   personVersions,
+  readCompany,
   type Seat,
-  sendAs,
-  store
+  sendAs
 } from './a-company-of-two-seats.test-support.js';
 /** The day a payee leaves when a test marks them a leaver: their first day, with no month raised yet to leave out. */
 const LEFT = { leavingDate: '2026-10-01', pastDraft: async (): Promise<string[]> => [] };
@@ -77,12 +77,12 @@ const anchoringOn = (s: Seat, send: (tx: string) => Promise<unknown> = async (tx
     scope: '33'.repeat(32) as Hex
   },
   directory: () => acmeDirectoryWithItsFold(),
-  directoryFilings: async () => await store().directoryFilingsOf(CO),
+  directoryFilings: async () => await readCompany((reads) => reads.directoryFilingsOf()),
   onChain: acmeChain.onChain,
   service: {
     callState: async () => ({ account: ADDRESS, accountState: acmeChain.head(), parameters: '', blockHash: 'b' }),
     sendProven: async (_c, tx) => send(tx),
-    sealedProposals: async (c) => await store().listProposals(c),
+    sealedProposals: async (c) => await readCompany((reads) => reads.listProposals(), c),
     foundingRecords: foundingRecordsOver(apiAs(s.person), CO)
   },
   builder: { ...anchorFunctions, anchor: anchorSentInATest },

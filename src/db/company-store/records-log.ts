@@ -26,7 +26,7 @@ import {
 } from '../../midnight/record-tree.js';
 import type { DirectoryFiling } from '../../midnight/seat-directory.js';
 import type { CompanyScope, CompanyWrite } from '../company-store.js';
-import { enterEntries } from './manifest.js';
+import { enterInManifest, type ManifestRefusal } from './manifest.js';
 import { asJson, bodyOf, insertRows } from './versioned.js';
 
 const filing = bodyOf<DirectoryFiling>('directory filing', z.object({ company: z.string(), version: z.number() }));
@@ -298,17 +298,16 @@ export const fileTreeHeader = async (
   s: CompanyWrite,
   h: TreeHeader,
   given: readonly ManifestEntry[] = []
-): Promise<string | null> => {
+): Promise<string | ManifestRefusal | null> => {
   const kept = await keptAround(s, h);
   const named = [...new Set(h.changes.map((c) => c.leaf.entryId as string))];
   const held = await entriesNamed(s, named);
   const handed = new Map(given.map((e) => [entryIdOf(e), e] as const).filter(([id]) => named.includes(id)));
   const why = treeHeaderFilingRefusal(kept, (id) => held.get(id) ?? handed.get(id), h);
   if (why !== null) return why;
-  await enterEntries(
-    s,
-    [...handed].filter(([id]) => !held.has(id)).map(([, e]) => e)
-  );
+  const toEnter = [...handed].filter(([id]) => !held.has(id)).map(([, e]) => e);
+  const refused = await enterInManifest(s, toEnter, true);
+  if (refused !== null) return refused;
   if (kept.here.some((x) => canonical(x) === canonical(h))) return null;
   await s.sql`
     INSERT INTO tree_headers (company, seq, root, raced, position, body)

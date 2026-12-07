@@ -1,60 +1,85 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
+
 import { bech32m } from '@scure/base';
 import { addressFor } from 'midnight-identity';
 import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
-import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
-import { intentShapeOf, routeOf, type ActIntent } from 'midnight-identity/profile/request';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
+import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import { signDirectoryEntry } from 'midnight-identity/profile/records-key';
+import { type ActIntent, intentShapeOf, routeOf } from 'midnight-identity/profile/request';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type { RoundOnChain } from '../../../../packages/web-shared/src/account-calls-read.js';
+import type * as InvitationOnDeviceModule from '../../../../packages/web-shared/src/invitation-on-device.js';
+import type { KeptSeatInvitation } from '../../../../packages/web-shared/src/invitation-on-device.js';
+import { withSeatInvitationKept } from '../../../../packages/web-shared/src/kept-seat-invitations.js';
+import { type Keyring, metadataOf } from '../../../../packages/web-shared/src/keyring-blob.js';
+import { FiledNotEntered } from '../../../../packages/web-shared/src/record-entered-here.js';
+import type * as SeatInvitedOnDeviceModule from '../../../../packages/web-shared/src/seat-invited-on-device.js';
+import { fromHex, type Hex, signingPublicKeyOf } from '../../../../src/core/crypto.js';
 import {
   invitationIdOf,
   invitationLink,
+  type InvitationOffer,
   newInvitationToken,
   sealOffer,
+  type SignedOffer,
   signOffer,
-  signSeatInvitation,
-  type InvitationOffer,
-  type SignedOffer
+  signSeatInvitation
 } from '../../../../src/core/invitation.js';
-import { fromHex, signingPublicKeyOf, type Hex } from '../../../../src/core/crypto.js';
-import type { Role, RosterEmployee } from '../../../../src/core/types.js';
 import { sealPerson } from '../../../../src/core/person-record.js';
-import { sealVendor, type VendorRecord } from '../../../../src/core/vendor-record.js';
-import { signCompanyFiling, toCompanyWire } from '../../../../src/midnight/sealed-record-wire.js';
-import { companyRecordEntry } from '../../../../src/midnight/record-manifest.js';
-import { FiledNotEntered } from '../../../../packages/web-shared/src/record-entered-here.js';
-import { MidnightCommitments } from '../../../../src/midnight/commitments.js';
-import { registryWithTestPrivateForms, TEST_TOKEN } from '../../../../src/testing/assets.js';
-import { metadataOf, type Keyring } from '../../../../packages/web-shared/src/keyring-blob.js';
-import { withSeatInvitationKept } from '../../../../packages/web-shared/src/kept-seat-invitations.js';
-import type { KeptSeatInvitation } from '../../../../packages/web-shared/src/invitation-on-device.js';
-import { StepRefused, type StepContext } from './definition.js';
 import { scopeOfRole } from '../../../../src/core/seat-rights.js';
-import { viewOverItsApi, stepOverItsCall } from './step-views.test-support.js';
+import type { RosterEmployee } from '../../../../src/core/types.js';
+import { EVERY_RIGHT } from '../../../../src/core/vault-approvers.js';
+import { sealVendor, type VendorRecord } from '../../../../src/core/vendor-record.js';
+import { MidnightCommitments } from '../../../../src/midnight/commitments.js';
+import { companyRecordEntry } from '../../../../src/midnight/record-manifest.js';
+import { signCompanyFiling, toCompanyWire } from '../../../../src/midnight/sealed-record-wire.js';
+import { aWorkerAnswering } from '../../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
+import { holdersAdopting } from '../../../../src/testing/account-holders-adopting.js';
+import { acmeAccountOf } from '../../../../src/testing/acme-account-of-signers.js';
+import { bodyField, bodyList, bodyString } from '../../../../src/testing/answer-body.js';
+import { registryWithTestPrivateForms, TEST_TOKEN } from '../../../../src/testing/assets.js';
+import { heldEntering } from '../../../../src/testing/record-tree-double.js';
+import {
+  ACCOUNT,
+  aChainServing,
+  aCompanyKeyHere,
+  aCompanyReachServing,
+  aDirectorySeat,
+  aDirectoryWith,
+  anInviteReach,
+  aStepContext,
+  intent as intentNamed,
+  judgesServing,
+  refusedAs,
+  rosterReadsServing,
+  WORDS
+} from './a-company-reach.test-support.js';
+import { type StepContext } from './definition.js';
+import type * as LeavingReadInTheWalletModule from './leaving-read-in-the-wallet.js';
+import { viewOverItsApi } from './step-views.test-support.js';
+import type * as UpkeepModule from './upkeep.js';
 
-/*
- * **SOMEBODY IS INVITED FROM THE WALLET, IN ONE WINDOW, WITH THE WALLET'S OWN SEAT.** What the action asks of the
- * invitation's shared code (`inviteHere`, stood in for here and followed end to end against the service and the chain
- * in a-signer-invited-by-address-is-seated-by-their-own-wallet.test.ts) is pinned: the page's token for the link, the
- * person's details as the page gave them, the wallet's own doors for a vendor and a signer by address, the invitation
- * kept in the saved keys before anything is raised and taken up again rather than made anew, a press again under a
- * token already used carried on only with the first press's kind and details, kept or filed, the record a first press
- * filed and did not enter entered before a press again is told done, and the words of every stop.
+/**
+ * Somebody is invited from the wallet in one window with the wallet's own seat; what the action asks of the shared
+ * `inviteHere` (stood in here) is pinned, from the saved keys it keeps to the words of every stop.
  */
 
+type InviteAsked = Parameters<typeof InvitationOnDeviceModule.inviteHere>;
+type GovernanceAsked = Parameters<typeof SeatInvitedOnDeviceModule.signerByAddressDoorsOf>;
 const t = vi.hoisted(() => ({
   calls: [] as string[],
   /* The governance doors the raise of a signer by address is handed, as the wallet made them. */
-  governance: null as any,
-  invite: null as null | ((...a: any[]) => Promise<unknown>),
+  governance: null as GovernanceAsked[0] | null,
+  invite: null as null | ((...a: InviteAsked) => Promise<unknown>),
   /* What the company's service answers for a record's versions, and the newest version its records hold. */
   records: null as null | ((kind: string, id: string) => { status: number; body: unknown }),
   entered: 1,
   entries: [] as unknown[],
   enterFails: false,
   /* How the chain holds the proposal every kept seat offer names: open, cleared, closed or never raised (the default). */
-  held: 'never' as string,
+  held: 'never' as RoundOnChain['held'],
   /* Whether the wallet's own seat, as its directory believes it, is held on no vault, whatever its saved keys say. */
   seatOnNoVault: false,
   /* The vaults the wallet's own seat holds when it does not cover every vault; and the vaults the account on the chain holds. */
@@ -63,28 +88,28 @@ const t = vi.hoisted(() => ({
 }));
 /* Who is leaving the company is not this file's subject, and this company's stand-in reads no proposals: no seat here is leaving. */
 vi.mock('./leaving-read-in-the-wallet.js', async (real) => ({
-  ...(await real<typeof import('./leaving-read-in-the-wallet.js')>()),
+  ...(await real<typeof LeavingReadInTheWalletModule>()),
   stopsFor: () => async () => null
 }));
 vi.mock('../../../../packages/web-shared/src/invitation-on-device.js', async (real) => ({
-  ...(await real<typeof import('../../../../packages/web-shared/src/invitation-on-device.js')>()),
-  inviteHere: (...a: any[]) => {
+  ...(await real<typeof InvitationOnDeviceModule>()),
+  inviteHere: (...a: InviteAsked) => {
     t.calls.push(`invite ${a[2]}`);
     return t.invite!(...a);
   }
 }));
 vi.mock('../../../../packages/web-shared/src/seat-invited-on-device.js', async (real) => {
-  const actual = await real<typeof import('../../../../packages/web-shared/src/seat-invited-on-device.js')>();
+  const actual = await real<typeof SeatInvitedOnDeviceModule>();
   return {
     ...actual,
-    signerByAddressDoorsOf: (doors: any, ...rest: any[]) => {
-      t.governance = doors;
-      return (actual.signerByAddressDoorsOf as any)(doors, ...rest);
+    signerByAddressDoorsOf: (...a: GovernanceAsked) => {
+      t.governance = a[0];
+      return actual.signerByAddressDoorsOf(...a);
     }
   };
 });
 vi.mock('./upkeep.js', async (real) => {
-  const actual = await real<typeof import('./upkeep.js')>();
+  const actual = await real<typeof UpkeepModule>();
   return {
     ...actual,
     upkeepSteps: (company: { reach: (c: unknown) => Promise<unknown>; renew: () => void }) => ({
@@ -116,13 +141,8 @@ const identity = identityFromSecret(secret);
 const OWN_ADDRESS = addressFor(identity.moneyAt(0).zswap, NET).bech32;
 const DEES_ADDRESS = addressFor(identityFromSecret(new Uint8Array(32).fill(4)).moneyAt(0).zswap, NET).bech32;
 const LABEL = drawCompanyLabel();
-const ACCOUNT = 'c0'.repeat(32);
 const ALL = MidnightCommitments.allVaults().toLowerCase();
 const NOW_MS = 1_800_000_000_000;
-const WORDS = JSON.parse(readFileSync(new URL('../locales/en.json', import.meta.url), 'utf8')) as Record<
-  string,
-  string
->;
 const SOURCE = readFileSync(new URL('./invite.ts', import.meta.url), 'utf8');
 const OPENING = {
   publicKey: '05'.repeat(32),
@@ -164,11 +184,24 @@ const VENDOR = {
 };
 const SIGNER = { ...AT, kind: 'signer', personName: 'Dee', role: 'approver', address: DEES_ADDRESS };
 const HEX64 = /^[0-9a-f]{64}$/u;
-const intent = (fields: Record<string, string | undefined>): ActIntent =>
-  ({
-    name: 'invite',
-    fields: Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined)) as Record<string, string>
-  }) as ActIntent;
+const intent = (fields: Record<string, string | undefined>): ActIntent => intentNamed('invite', fields);
+/** What `t.invite` was last asked with, once it has been: the shared code the wallet's invitation hands over to. */
+const inviteKept = (): (() => InviteAsked) & { reset(): void } => {
+  const last: { asked: InviteAsked | null } = { asked: null };
+  t.invite = async (...a) => {
+    last.asked = a;
+    return { link: 'l', id: 'i' };
+  };
+  const asked = (): InviteAsked => {
+    if (last.asked === null) throw new Error('the shared code was never asked to invite');
+    return last.asked;
+  };
+  return Object.assign(asked, {
+    reset: () => {
+      last.asked = null;
+    }
+  });
+};
 
 /*
  * The offers a first press made, signed by this wallet's own seat as the wallet signs them: a seat offered by address
@@ -176,11 +209,11 @@ const intent = (fields: Record<string, string | undefined>): ActIntent =>
  */
 const SIGNING = '01'.repeat(32) as Hex;
 const INVITER = {
-  committeeKey: committeeKeyFor(identity, LABEL) as { tag: string; value: string },
+  committeeKey: committeeKeyFor(identity, LABEL),
   statement: signDirectoryEntry(
     identity,
     LABEL,
-    ACCOUNT as never,
+    ACCOUNT,
     fromHex('11'.repeat(32)),
     signingPublicKeyOf(SIGNING).toLowerCase(),
     'aa'.repeat(32)
@@ -199,10 +232,12 @@ const offerOf = (forWhom: InvitationOffer['for'], o: { company?: string; expires
       madeAt: '2026-10-29T04:00:00Z',
       for: forWhom,
       inviter: INVITER
-    } as unknown as InvitationOffer,
+    },
     SIGNING
   );
-const seatFor = (o: { name?: string; role?: Role; scope?: string; address?: string } = {}): InvitationOffer['for'] => {
+const seatFor = (
+  o: { name?: string; role?: Parameters<typeof scopeOfRole>[0]; scope?: Hex; address?: string } = {}
+): InvitationOffer['for'] => {
   const name = o.name ?? 'Dee';
   const role = o.role ?? 'approver';
   const invited = signSeatInvitation(
@@ -215,7 +250,7 @@ const seatFor = (o: { name?: string; role?: Role; scope?: string; address?: stri
       invite: {
         address: '0a'.repeat(32) as Hex,
         salt: '0b'.repeat(32) as Hex,
-        scope: (o.scope ?? scopeOfRole(role as 'admin')) as Hex
+        scope: o.scope ?? scopeOfRole(role)
       },
       proposal: '0c'.repeat(32) as Hex
     },
@@ -230,7 +265,7 @@ const seatFor = (o: { name?: string; role?: Role; scope?: string; address?: stri
     byAddress: { address: o.address ?? DEES_ADDRESS, proposalSalt: '0f'.repeat(32) as Hex }
   };
 };
-const EMPLOYEE_OFFERED = {
+const EMPLOYEE_OFFERED: InvitationOffer['for'] = {
   kind: 'employee',
   person: 'emp_00000000000000000000',
   name: 'Ada Lovelace',
@@ -240,15 +275,15 @@ const EMPLOYEE_OFFERED = {
   baseAmount: 5000n,
   startDate: '2026-11-01',
   classification: 'full-time'
-} as unknown as InvitationOffer['for'];
-const VENDOR_OFFERED = {
+};
+const VENDOR_OFFERED: InvitationOffer['for'] = {
   kind: 'vendor',
   person: 'ven_00000000000000000000',
   name: 'Acme Printing',
   email: null,
   startDate: '2026-11-01',
   address: DEES_ADDRESS
-} as unknown as InvitationOffer['for'];
+};
 const KEPT_OFFER = offerOf(seatFor());
 const KEPT = (id = invitationIdOf(TOKEN), signature?: string, expiresAt = NOW_MS + 60_000): KeptSeatInvitation => ({
   company: 'acc_1',
@@ -262,7 +297,7 @@ const KEPT = (id = invitationIdOf(TOKEN), signature?: string, expiresAt = NOW_MS
 });
 /** The first version of the employee's and the vendor's record a first press filed with the invitation, signed by `secret`. */
 const MADE = { madeBy: signingPublicKeyOf(SIGNING), madeAt: '2026-10-29T04:00:00Z' };
-const PERSON_V1 = (secret: Hex = SIGNING) =>
+const PERSON_V1 = (signer: Hex = SIGNING) =>
   signCompanyFiling(
     sealPerson(
       {
@@ -284,14 +319,14 @@ const PERSON_V1 = (secret: Hex = SIGNING) =>
         pay: [{ amount: 5000n, from: '2026-11-01', ...MADE }],
         classifications: [{ classification: 'full-time', from: '2026-11-01', ...MADE }],
         ...MADE
-      } as unknown as RosterEmployee,
+      } satisfies RosterEmployee,
       1,
       0,
       '11'.repeat(32) as Hex
     ),
-    secret
+    signer
   );
-const VENDOR_V1 = (secret: Hex = SIGNING) =>
+const VENDOR_V1 = (signer: Hex = SIGNING) =>
   signCompanyFiling(
     sealVendor(
       {
@@ -310,12 +345,12 @@ const VENDOR_V1 = (secret: Hex = SIGNING) =>
         admittedAt: null,
         invitedAddress: DEES_ADDRESS,
         ...MADE
-      } as unknown as VendorRecord,
+      } satisfies VendorRecord,
       1,
       0,
       '11'.repeat(32) as Hex
     ),
-    secret
+    signer
   );
 const versionsOf = (...filed: ReturnType<typeof PERSON_V1>[]) => ({
   status: 200,
@@ -342,20 +377,15 @@ const ctxWith = (
   } = {}
 ) => {
   const calls: string[] = [];
-  const told: Array<Record<string, unknown>> = [];
-  const shown: Array<{ key: string; values?: Record<string, string> }> = [];
+  const told: Record<string, unknown>[] = [];
+  const shown: Parameters<StepContext['show']>[0][] = [];
   let held: Keyring = o.keyring ?? { accounts: {} };
   const kept: Keyring[] = [];
-  const ctx = stepOverItsCall({
+  const ctx = aStepContext({
     intent: i,
-    asker: { origin: 'https://app.example', name: 'Payroll', rdns: 'example.payroll' },
-    person: 'usr_a',
+    steps: 4,
+    keys: held,
     held: { identity, secret, account: 0 },
-    at: { step: 3, steps: 4 },
-    signal: new AbortController().signal,
-    relay: async () => {
-      throw new Error('an invitation is sent through its calls, never a bare relay');
-    },
     call: async (method: string, path: string) => {
       calls.push(`${method} ${path}`);
       const only = o.offerAt?.[path.split('/')[3] ?? ''];
@@ -364,154 +394,136 @@ const ctxWith = (
         ? { status: o.offer.status, body: o.offer.body ?? {} }
         : { status: 404, body: {} };
     },
-    tell: (x: Record<string, unknown>) => {
+    tell: (x) => {
       told.push(x);
       if (x['state'] !== undefined) t.calls.push(`told ${String(x['state'])}`);
     },
-    show: (w: { key: string; values?: Record<string, string> }) => {
+    show: (w) => {
       shown.push(w);
     },
     keyring:
       o.keyring === null
         ? null
         : {
-            open: () => ({ read: () => held }),
+            open: () => ({
+              read: () => held,
+              metadata: () => metadataOf(held),
+              seal: () => {
+                throw new Error('this test seals no keys');
+              },
+              letGo: () => undefined
+            }),
             keep: async (change: (k: Keyring) => Keyring) => {
               held = change(held);
               kept.push(held);
               t.calls.push('kept');
             }
           }
-  }) as unknown as StepContext;
+  });
   return { ctx, calls, told, shown, kept, held: () => held };
 };
 
-const KEYS = {
-  epoch: 0,
-  key: '11'.repeat(32),
-  newest: 0,
-  keyAt: () => '11'.repeat(32),
-  sealing: () => ({ key: '11'.repeat(32), epoch: 0 })
-};
 const reachOf = (scope = ALL) =>
   viewOverItsApi(
     {
-      accountId: 'acc_1',
-      label: LABEL,
-      account: ACCOUNT,
-      seat: seatWith(scope),
-      leaf: 'aa'.repeat(32),
-      companyKey: '11'.repeat(32),
+      ...aCompanyReachServing({
+        accountId: 'acc_1',
+        label: LABEL,
+        account: ACCOUNT,
+        seat: seatWith(scope),
+        leaf: 'aa'.repeat(32),
+        companyKey: '11'.repeat(32),
+        companyKeys: aCompanyKeyHere(),
+        holders: async () => ({
+          ...holdersAdopting(t.adopted),
+          seats: ['aa'.repeat(32)],
+          account: ACCOUNT
+        }),
+        judges: judgesServing({
+          /* The wallet's own seat as its directory believes it: every right at every vault, or none outside the vaults it holds. */
+          directoryHereFor: () => async () =>
+            aDirectoryWith('acc_1', [
+              aDirectorySeat('aa'.repeat(32), {
+                signingKey: signingPublicKeyOf(SIGNING).toLowerCase(),
+                person: 'ada',
+                rights:
+                  t.ownVaults !== null
+                    ? { every: false, mayApprove: true, everyVault: false, onVaults: t.ownVaults }
+                    : scope === ALL && !t.seatOnNoVault
+                      ? EVERY_RIGHT
+                      : { every: false, mayApprove: true, everyVault: false, onVaults: [] }
+              })
+            ]),
+          filingJudgeFor: () => async () => () => null,
+          leavesFor: () => async () => [],
+          rosterReadsFor: () =>
+            rosterReadsServing({
+              filings: async () => [],
+              holders: async () => ({ ...holdersAdopting([]), account: ACCOUNT }),
+              anchored: async () => heldEntering('acc_1'),
+              leaves: async () => [],
+              invitedSeats: async () => ({})
+            })
+        }),
+        roster: async () => ({ ...acmeAccountOf('acc_1', [], ACCOUNT, LABEL), notBelieved: [], refused: [] }),
+        builder: aWorkerAnswering({
+          roundsOnChain: async (q) => Object.fromEntries(q.chainIds.map((c) => [c, { held: t.held, approvals: 0 }])),
+          companyWide: async () => 'cc'.repeat(32)
+        }),
+        chain: aChainServing({
+          indexer: { indexerUri: 'https://indexer.wallet.example', indexerWsUri: 'wss://indexer.wallet.example' },
+          callState: async () => ({ blockHash: 'b'.repeat(64), accountState: 'AS', parameters: 'PP' })
+        })
+      }),
       api: async (path: string, init?: RequestInit) => {
         t.calls.push(`api ${init?.method ?? 'GET'} ${path}`);
         if (path.endsWith('/manifest/newest'))
-          return { versions: (JSON.parse(String(init?.body)) as { records: unknown[] }).records.map(() => t.entered) };
+          return { versions: bodyList(JSON.parse(String(init?.body)), 'records').map(() => t.entered) };
         if (path.endsWith('/records/read') && t.records !== null) {
           /* Every version of each record asked, as the records read answers it, or the service's refusal. */
-          const asked = (JSON.parse(String(init?.body)) as { records: { kind: string; id: string }[] }).records;
+          const asked = bodyList(JSON.parse(String(init?.body)), 'records');
           return {
             records: asked.map((a) => {
-              const answer = t.records!(a.kind, a.id);
+              const [kind, id] = [bodyString(a, 'kind'), bodyString(a, 'id')];
+              const answer = t.records!(kind, id);
               if (answer.status !== 200)
                 throw Object.assign(new Error(`the service answered ${answer.status}`), { status: answer.status });
-              return { kind: a.kind, id: a.id, ...(answer.body as object) };
+              return { kind, id, ...Object(answer.body) };
             })
           };
         }
         if (path.endsWith('/manifest/entries')) {
           if (t.enterFails) throw new Error('the service is down');
-          t.entries.push(...(JSON.parse(String(init?.body)) as { entries: unknown[] }).entries);
+          t.entries.push(...bodyList(JSON.parse(String(init?.body)), 'entries'));
           return {};
         }
         return [];
-      },
-      send: async () => ({ status: 404, body: {} }),
-      holders: async () => ({
-        seats: ['aa'.repeat(32)],
-        committee: [],
-        threshold: 1,
-        approvals: 1,
-        vaultThresholds: [],
-        adoptedVaults: t.adopted,
-        account: ACCOUNT
-      }),
-      judges: {
-        /* The wallet's own seat as its directory believes it: every right at every vault, or none outside the vaults it holds. */
-        directoryHereFor: () => async () => ({
-          dir: {
-            seats: [
-              {
-                seat: 'aa'.repeat(32),
-                signingKey: signingPublicKeyOf(SIGNING).toLowerCase(),
-                role: 'admin',
-                retired: null,
-                person: 'ada',
-                rights:
-                  t.ownVaults !== null
-                    ? { mayApprove: true, everyVault: false, onVaults: t.ownVaults }
-                    : scope === ALL && !t.seatOnNoVault
-                      ? { every: true }
-                      : { mayApprove: true, everyVault: false, onVaults: [] }
-              }
-            ]
-          },
-          another: new Set(),
-          holders: { seats: ['aa'.repeat(32)] },
-          leafOf: () => null,
-          records: { history: new Map() }
-        }),
-        filingJudgeFor: () => async () => null,
-        leavesFor: () => async () => [],
-        rosterReadsFor: () => ({
-          filings: async () => [],
-          holders: async () => ({ seats: [] }),
-          anchored: async () => ({}),
-          leaves: async () => [],
-          invitedSeats: async () => ({})
-        })
-      },
-      sealed: {},
-      companyKeys: KEYS,
-      roster: async () => ({ id: 'acc_1', name: 'Acme', signers: [] }),
-      builder: {
-        roundsOnChain: async (q: { chainIds: string[] }) =>
-          Object.fromEntries(q.chainIds.map((c) => [c, { held: t.held, approvals: 0 }])),
-        companyWide: async () => 'cc'.repeat(32)
-      },
-      chain: {
-        indexer: { indexerUri: 'https://indexer.wallet.example', indexerWsUri: 'wss://indexer.wallet.example' },
-        callState: async () => ({ blockHash: 'b'.repeat(64), accountState: 'AS', parameters: 'PP' })
       }
     },
     { newest: true }
   );
 
 const action = (scope = ALL) =>
-  inviteAction({
-    chain: () => ({}) as never,
-    builder: () => ({}) as never,
-    now: () => NOW_MS,
-    pause: async () => {},
-    commitments: async () => MidnightCommitments as never,
-    reachFor: async () => reachOf(scope) as never,
-    assets: registryWithTestPrivateForms(),
-    network: NET,
-    waitMs: 3,
-    everyMs: 1
-  });
+  inviteAction(
+    anInviteReach({
+      now: () => NOW_MS,
+      pause: async () => {
+        /* waits for nothing */
+      },
+      commitments: async () => MidnightCommitments,
+      reachFor: async () => reachOf(scope),
+      assets: registryWithTestPrivateForms(),
+      network: NET,
+      waitMs: 3,
+      everyMs: 1
+    })
+  );
 
 /** Runs every step of the action, as the wallet's runner does, until one refuses. */
 const run = async (i: ActIntent, ctx: StepContext, scope = ALL): Promise<void> => {
   for (const step of action(scope).steps(i)) await step.run(ctx);
 };
-const refusedWith = async (p: Promise<unknown>): Promise<string> => {
-  const e = await p.then(
-    () => null,
-    (x: unknown) => x
-  );
-  expect(e).toBeInstanceOf(StepRefused);
-  return (e as StepRefused).words.key;
-};
+const refusedWith = async (p: Promise<unknown>): Promise<string> => (await refusedAs(p)).words.key;
 
 beforeEach(() => {
   t.calls.length = 0;
@@ -529,18 +541,14 @@ beforeEach(() => {
 describe('SOMEBODY IS INVITED FROM THE WALLET, WITH ITS OWN SEAT', () => {
   it("an employee is invited with the page's token for the link and the details the page gave, between the upkeep's two steps", async () => {
     const { ctx, told } = ctxWith(intent(EMPLOYEE));
-    let asked: any[] = [];
-    t.invite = async (...a: any[]) => {
-      asked = a;
-      return { link: 'l', id: 'i' };
-    };
+    const asked = inviteKept();
     await run(intent(EMPLOYEE), ctx);
     /* RED WHEN: the invitation is made with a token of the wallet's own, so the page's link does not open it. */
-    expect(asked[7]).toEqual({ token: TOKEN });
+    expect(asked()[7]).toEqual({ token: TOKEN });
     /* RED WHEN: the link is made for another page than the one that asked. */
-    expect(asked[4]).toBe('https://app.example');
+    expect(asked()[4]).toBe('https://app.example');
     /* RED WHEN: the employee's pay or details are not the ones the page gave and the window showed. */
-    expect(asked[3]).toEqual({
+    expect(asked()[3]).toEqual({
       name: 'Ada Lovelace',
       email: 'ada@example.com',
       title: 'Engineer',
@@ -550,8 +558,8 @@ describe('SOMEBODY IS INVITED FROM THE WALLET, WITH ITS OWN SEAT', () => {
       classification: 'full-time'
     });
     /* RED WHEN: the invitation is made by another seat than the one this wallet holds, or before the upkeep's first step. */
-    expect(asked[1].signingSecret).toBe('01'.repeat(32));
-    expect(asked[1].opening).toEqual(OPENING);
+    expect(asked()[1].signingSecret).toBe('01'.repeat(32));
+    expect(asked()[1].opening).toEqual(OPENING);
     expect(t.calls.filter((c) => !c.startsWith('api'))).toEqual([
       'upkeep-first',
       'invite employee',
@@ -562,15 +570,11 @@ describe('SOMEBODY IS INVITED FROM THE WALLET, WITH ITS OWN SEAT', () => {
   });
 
   it("a vendor invited at an address is checked against the company's vendors as this wallet reads them", async () => {
-    let asked: any[] = [];
-    t.invite = async (...a: any[]) => {
-      asked = a;
-      return { link: 'l', id: 'i' };
-    };
+    const asked = inviteKept();
     await run(intent(VENDOR), ctxWith(intent(VENDOR)).ctx);
     /* RED WHEN: a vendor by address is invited with no read of the vendors, so one address could be paid twice. */
-    expect(typeof asked[6]?.vendors).toBe('function');
-    expect(asked[3]).toMatchObject({
+    expect(typeof bodyField(asked()[6], 'vendors')).toBe('function');
+    expect(asked()[3]).toMatchObject({
       name: 'Acme Printing',
       terms: { kind: 'one-off' },
       network: NET,
@@ -580,10 +584,17 @@ describe('SOMEBODY IS INVITED FROM THE WALLET, WITH ITS OWN SEAT', () => {
 
   it("a signer by address is kept in the saved keys before anything is raised, with the wallet's own doors and token", async () => {
     const { ctx, held, told, shown } = ctxWith(intent(SIGNER));
-    let asked: any[] = [];
-    t.invite = async (...a: any[]) => {
-      asked = a;
-      await a[6].keep(KEPT());
+    const last: { asked: InviteAsked | null } = { asked: null };
+    const asked = (): InviteAsked => {
+      if (last.asked === null) throw new Error('the shared code was never asked to invite');
+      return last.asked;
+    };
+    t.invite = async (...a) => {
+      last.asked = a;
+      const doors = a[6];
+      if (doors === undefined || !('keep' in doors))
+        throw new Error('the raise was handed no door to keep the invitation');
+      await doors.keep(KEPT());
       t.calls.push('raised');
       return { link: 'l', id: 'i' };
     };
@@ -592,12 +603,12 @@ describe('SOMEBODY IS INVITED FROM THE WALLET, WITH ITS OWN SEAT', () => {
     expect(t.calls.filter((c) => ['kept', 'told kept', 'raised'].includes(c))).toEqual(['kept', 'told kept', 'raised']);
     expect(held().seatInvitationsKept?.[invitationIdOf(TOKEN)]).toEqual(KEPT());
     /* RED WHEN: the raise has no door to refuse a wallet already seated or invited here. */
-    expect(typeof asked[6].held).toBe('function');
+    expect(typeof bodyField(asked()[6], 'held')).toBe('function');
     /* RED WHEN: a signer invited with a new threshold cannot anchor the company's directory first, so the raise refuses instead. */
     expect(typeof t.governance?.anchorDirectory).toBe('function');
-    expect(asked[3]).toMatchObject({ name: 'Dee', role: 'approver', address: DEES_ADDRESS });
+    expect(asked()[3]).toMatchObject({ name: 'Dee', role: 'approver', address: DEES_ADDRESS });
     /* RED WHEN: a signer's invitation is made under no token of this wallet's own. */
-    const made = asked[7].token as string;
+    const made = bodyString(asked()[7], 'token');
     expect(made).toMatch(HEX64);
     /* RED WHEN: the page is told the token, which opens the seat's offer. */
     expect(JSON.stringify(told)).not.toContain(made);
@@ -610,30 +621,22 @@ describe('SOMEBODY IS INVITED FROM THE WALLET, WITH ITS OWN SEAT', () => {
 
   it("a token a page gives for a signer is not the invitation's: the wallet makes its own", async () => {
     const i = intent({ ...SIGNER, token: TOKEN });
-    let asked: any[] = [];
-    t.invite = async (...a: any[]) => {
-      asked = a;
-      return { link: 'l', id: 'i' };
-    };
+    const asked = inviteKept();
     expect(await action().check(i, { identity, secret })).toBeNull();
     await run(i, ctxWith(i).ctx);
     /* RED WHEN: a signer is invited under the token the page sent, so the page can open the seat's offer. */
-    expect(asked[7].token).toMatch(HEX64);
-    expect(asked[7].token).not.toBe(TOKEN);
+    expect(bodyString(asked()[7], 'token')).toMatch(HEX64);
+    expect(bodyString(asked()[7], 'token')).not.toBe(TOKEN);
   });
 
   it('a signer kept by an earlier attempt is taken up again, not invited anew', async () => {
     const { ctx } = ctxWith(intent(SIGNER), {
       keyring: { accounts: {}, seatInvitationsKept: { [invitationIdOf(TOKEN)]: KEPT() } }
     });
-    let asked: any[] = [];
-    t.invite = async (...a: any[]) => {
-      asked = a;
-      return { link: 'l', id: 'i' };
-    };
+    const asked = inviteKept();
     await run(intent(SIGNER), ctx);
     /* RED WHEN: a step taken up again makes a new invitation, and a second proposal, for one address. */
-    expect(asked[7]).toEqual({ token: TOKEN, resume: KEPT() });
+    expect(asked()[7]).toEqual({ token: TOKEN, resume: KEPT() });
   });
 
   it('an invitation already filed for this token is not made a second time', async () => {
@@ -677,15 +680,11 @@ describe('SOMEBODY IS INVITED FROM THE WALLET, WITH ITS OWN SEAT', () => {
     const [v1, v2] = ['0a'.repeat(32), '0b'.repeat(32)];
     t.ownVaults = [v1];
     t.adopted = [v1, v2];
-    let asked: any[] = [];
-    t.invite = async (...a: any[]) => {
-      asked = a;
-      return { link: 'l', id: 'i' };
-    };
-    const onOwn = intent({ ...SIGNER, vaults: v1.toUpperCase(), scope: scopeOfRole('approver', [v1 as never]) });
+    const asked = inviteKept();
+    const onOwn = intent({ ...SIGNER, vaults: v1.toUpperCase(), scope: scopeOfRole('approver', [v1]) });
     await run(onOwn, ctxWith(onOwn).ctx);
     /* RED WHEN: the vaults the page names do not reach the invitation, so a scoped seat can invite nobody through the wallet. */
-    expect(asked[3]).toMatchObject({ role: 'approver', vaults: [v1] });
+    expect(asked()[3]).toMatchObject({ role: 'approver', vaults: [v1] });
     /* RED WHEN: a seat offers a vault it does not hold itself. */
     const beyond = intent({ ...SIGNER, vaults: `${v1},${v2}` });
     expect(await refusedWith(run(beyond, ctxWith(beyond).ctx))).toBe('act.invite.why.wider-scope');
@@ -704,7 +703,7 @@ describe('SOMEBODY IS INVITED FROM THE WALLET, WITH ITS OWN SEAT', () => {
 
   it('the window names the vaults a signer is invited on, and never says every vault when some are named', async () => {
     const v1 = '0a'.repeat(32);
-    const shown = await inviteAction({} as never).shown(intent({ ...SIGNER, vaults: v1 }));
+    const shown = await inviteAction(anInviteReach()).shown(intent({ ...SIGNER, vaults: v1 }));
     const keys = shown.map((l) => l.key);
     /* RED WHEN: a seat invited on some vaults is shown to the inviter as one on every vault. */
     expect(keys).toContain('act.invite.shown.vaults');
@@ -779,7 +778,7 @@ describe('SOMEBODY IS INVITED FROM THE WALLET, WITH ITS OWN SEAT', () => {
       a.check(intent(fields), { identity, secret });
     const VENDOR_MONTHLY = { ...VENDOR, terms: 'monthly', termsAsset: TEST_TOKEN, termsAmount: '10' };
     expect(await refusal(VENDOR_MONTHLY)).toBeNull();
-    const table: Array<[string, Record<string, string | undefined>, string]> = [
+    const table: [string, Record<string, string | undefined>, string][] = [
       /* RED WHEN: a person is invited with no name, so an offer is filed for nobody and the page shows a blank. */
       ['employee, no name', { ...EMPLOYEE, personName: '' }, 'no-name'],
       ['employee, a blank name', { ...EMPLOYEE, personName: '   ' }, 'no-name'],
@@ -847,7 +846,7 @@ describe('SOMEBODY IS INVITED FROM THE WALLET, WITH ITS OWN SEAT', () => {
       ['GET', `/api/invites/${'ab'.repeat(32)}/offer`],
       ['POST', '/api/accounts/acc_1/invites'],
       ['POST', '/api/accounts/acc_1/proposals'],
-      ['POST', '/api/proposals/prp_abcdefghijkl/standing'],
+      ['POST', '/api/accounts/acc_1/proposals/prp_abcdefghijkl/standing'],
       ['GET', '/api/accounts/acc_1/runs'],
       ['POST', '/api/accounts/acc_1/manifest/entries']
     ] as const) {
@@ -914,14 +913,6 @@ describe('A SEAT OFFERED BY ADDRESS IS KEPT IN THE SAVED KEYS, AND NEVER SHOWN T
 describe("A PRESS AGAIN WITH THE SAME TOKEN CARRIES THE FIRST PRESS'S ASK, OR IS REFUSED BEFORE ANYTHING IS RAISED, FILED OR SIGNED", () => {
   const OTHER_ADDRESS = addressFor(identityFromSecret(new Uint8Array(32).fill(5)).moneyAt(0).zswap, NET).bech32;
   const keptHere = (): Keyring => ({ accounts: {}, seatInvitationsKept: { [invitationIdOf(TOKEN)]: KEPT() } });
-  const refused = async (p: Promise<unknown>): Promise<StepRefused> => {
-    const e = await p.then(
-      () => null,
-      (x: unknown) => x
-    );
-    expect(e).toBeInstanceOf(StepRefused);
-    return e as StepRefused;
-  };
   /** Nothing of the invitation was made: no invitation, no keep, no told outcome but the refusal's. */
   const nothingMade = (): void => {
     expect(t.calls.filter((c) => c.startsWith('invite') || c === 'kept' || c.startsWith('told'))).toEqual([]);
@@ -931,7 +922,7 @@ describe("A PRESS AGAIN WITH THE SAME TOKEN CARRIES THE FIRST PRESS'S ASK, OR IS
     for (const other of [{ role: 'admin' }, { personName: 'Dee Two' }]) {
       t.calls.length = 0;
       const i = intent({ ...SIGNER, ...other });
-      const e = await refused(run(i, ctxWith(i, { keyring: keptHere() }).ctx));
+      const e = await refusedAs(run(i, ctxWith(i, { keyring: keptHere() }).ctx));
       /* RED WHEN: a press again raises the kept seat while the window showed another role, rights, name or address. */
       expect(e.words.key).toBe('act.invite.why.not-made');
       expect(String(e.words.values?.['says'])).toMatch(
@@ -940,26 +931,18 @@ describe("A PRESS AGAIN WITH THE SAME TOKEN CARRIES THE FIRST PRESS'S ASK, OR IS
       nothingMade();
     }
     t.calls.length = 0;
-    let asked: any[] = [];
-    t.invite = async (...a: any[]) => {
-      asked = a;
-      return { link: 'l', id: 'i' };
-    };
+    const asked = inviteKept();
     await run(intent(SIGNER), ctxWith(intent(SIGNER), { keyring: keptHere() }).ctx);
-    expect(asked[7]).toEqual({ token: TOKEN, resume: KEPT() });
+    expect(asked()[7]).toEqual({ token: TOKEN, resume: KEPT() });
   });
 
   it('a signer pressed again goes on with the invitation this wallet kept for the same company and address, and never tells the page its token', async () => {
     const i = intent(SIGNER);
-    let asked: any[] = [];
-    t.invite = async (...a: any[]) => {
-      asked = a;
-      return { link: 'l', id: 'i' };
-    };
+    const asked = inviteKept();
     const first = ctxWith(i, { keyring: keptHere() });
     await run(i, first.ctx);
     /* RED WHEN: a press again starts a new invitation, which the address's open proposal then refuses. */
-    expect(asked[7]).toEqual({ token: TOKEN, resume: KEPT() });
+    expect(asked()[7]).toEqual({ token: TOKEN, resume: KEPT() });
     /* RED WHEN: the page is told the token the invitation goes on under. */
     expect(JSON.stringify(first.told)).not.toContain(TOKEN);
     expect(first.shown.map((w) => w.values?.['link'])).toEqual([invitationLink('https://app.example', TOKEN)]);
@@ -970,55 +953,51 @@ describe("A PRESS AGAIN WITH THE SAME TOKEN CARRIES THE FIRST PRESS'S ASK, OR IS
       KEPT(idOf, undefined, NOW_MS - 1),
       { ...KEPT(idOf), offer: offerOf(seatFor({ address: OTHER_ADDRESS })) }
     ]) {
-      asked = [];
+      asked.reset();
       const keyring: Keyring = { accounts: {}, seatInvitationsKept: { [idOf]: other } };
       await run(i, ctxWith(i, { keyring }).ctx);
-      expect(asked[7].token).toMatch(HEX64);
-      expect([TOKEN, idOf]).not.toContain(asked[7].token);
+      expect(bodyString(asked()[7], 'token')).toMatch(HEX64);
+      expect([TOKEN, idOf]).not.toContain(bodyString(asked()[7], 'token'));
     }
     /* RED WHEN: a press that differs from the kept invitation in name, role or rights is taken up as the kept one. */
     t.calls.length = 0;
     const differs = intent({ ...SIGNER, role: 'admin' });
-    const e = await refused(run(differs, ctxWith(differs, { keyring: keptHere() }).ctx));
+    const e = await refusedAs(run(differs, ctxWith(differs, { keyring: keptHere() }).ctx));
     expect(String(e.words.values?.['says'])).toMatch(/press again with the same details as the first time/u);
     nothingMade();
   });
 
   it('RED WHEN: a kept invitation whose link was used or withdrawn, or whose proposal is closed, is taken up again', async () => {
     const i = intent(SIGNER);
-    let asked: any[] = [];
-    t.invite = async (...a: any[]) => {
-      asked = a;
-      return { link: 'l', id: 'i' };
-    };
+    const asked = inviteKept();
     /* The service answers that the kept link is closed: it is passed over and let go of, and a new invitation is made. */
     const used = ctxWith(i, { keyring: keptHere(), offerAt: { [invitationIdOf(TOKEN)]: { status: 410 } } });
     await run(i, used.ctx);
-    expect(asked[7].token).toMatch(HEX64);
-    expect(asked[7].token).not.toBe(TOKEN);
+    expect(bodyString(asked()[7], 'token')).toMatch(HEX64);
+    expect(bodyString(asked()[7], 'token')).not.toBe(TOKEN);
     expect(used.held().seatInvitationsKept ?? {}).toEqual({});
     /* The chain holds its proposal closed (withdrawn or carried out): the same. */
     t.held = 'closed';
-    asked = [];
+    asked.reset();
     const closed = ctxWith(i, { keyring: keptHere() });
     await run(i, closed.ctx);
-    expect(asked[7].token).toMatch(HEX64);
-    expect(asked[7].token).not.toBe(TOKEN);
+    expect(bodyString(asked()[7], 'token')).toMatch(HEX64);
+    expect(bodyString(asked()[7], 'token')).not.toBe(TOKEN);
     expect(closed.held().seatInvitationsKept ?? {}).toEqual({});
     /* RED WHEN: one closed and one open of two kept for an address are told as two live ones, so the person is refused. */
     t.held = 'never';
-    asked = [];
+    asked.reset();
     const second = 'cd'.repeat(32);
     const two = ctxWith(i, {
       keyring: { accounts: {}, seatInvitationsKept: { [invitationIdOf(TOKEN)]: KEPT(), [second]: KEPT(second) } },
       offerAt: { [second]: { status: 410 } }
     });
     await run(i, two.ctx);
-    expect(asked[7]).toEqual({ token: TOKEN, resume: KEPT() });
+    expect(asked()[7]).toEqual({ token: TOKEN, resume: KEPT() });
     expect(Object.keys(two.held().seatInvitationsKept ?? {})).toEqual([invitationIdOf(TOKEN)]);
     /* RED WHEN: a read of the service that fails is taken for a closed invitation. */
     t.calls.length = 0;
-    const unread = await refused(
+    const unread = await refusedAs(
       run(i, ctxWith(i, { keyring: keptHere(), offerAt: { [invitationIdOf(TOKEN)]: { status: 503 } } }).ctx)
     );
     expect(unread.words.key).toBe('act.invite.why.offer-not-read');
@@ -1032,7 +1011,7 @@ describe("A PRESS AGAIN WITH THE SAME TOKEN CARRIES THE FIRST PRESS'S ASK, OR IS
       seatInvitationsKept: { [invitationIdOf(TOKEN)]: KEPT(), ['cd'.repeat(32)]: KEPT('cd'.repeat(32)) }
     };
     t.calls.length = 0;
-    const e = await refused(run(i, ctxWith(i, { keyring }).ctx));
+    const e = await refusedAs(run(i, ctxWith(i, { keyring }).ctx));
     expect(e.words.key).toBe('act.invite.why.not-made');
     expect(String(e.words.values?.['says'])).toMatch(
       /more than one invitation kept on this device for this address.*withdraw/u
@@ -1043,7 +1022,7 @@ describe("A PRESS AGAIN WITH THE SAME TOKEN CARRIES THE FIRST PRESS'S ASK, OR IS
   it('an employee or a vendor asked under the token of a seat offer kept and raised is refused, and nothing is filed under its id', async () => {
     for (const i of [intent(EMPLOYEE), intent(VENDOR)]) {
       t.calls.length = 0;
-      const e = await refused(run(i, ctxWith(i, { keyring: keptHere() }).ctx));
+      const e = await refusedAs(run(i, ctxWith(i, { keyring: keptHere() }).ctx));
       /* RED WHEN: a payee's offer is filed under the id of a seat offer already raised, which can then never be filed. */
       expect(e.words.key).toBe('act.invite.why.not-made');
       expect(String(e.words.values?.['says'])).toMatch(/a signer, not an employee|a signer, not a vendor/u);
@@ -1065,7 +1044,7 @@ describe("A PRESS AGAIN WITH THE SAME TOKEN CARRIES THE FIRST PRESS'S ASK, OR IS
       keyring?: Keyring
     ): Promise<string> => {
       t.calls.length = 0;
-      const e = await refused(run(i, ctxWith(i, { offer, ...(keyring === undefined ? {} : { keyring }) }).ctx));
+      const e = await refusedAs(run(i, ctxWith(i, { offer, ...(keyring === undefined ? {} : { keyring }) }).ctx));
       expect(e.words.key).toBe('act.invite.why.not-made');
       nothingMade();
       return String(e.words.values?.['says']);
@@ -1106,7 +1085,7 @@ describe("A PRESS AGAIN WITH THE SAME TOKEN CARRIES THE FIRST PRESS'S ASK, OR IS
       filedAs(EMPLOYEE_OFFERED, { company: 'acc_2' })
     ]) {
       t.calls.length = 0;
-      const e = await refused(run(intent(EMPLOYEE), ctxWith(intent(EMPLOYEE), { offer }).ctx));
+      const e = await refusedAs(run(intent(EMPLOYEE), ctxWith(intent(EMPLOYEE), { offer }).ctx));
       expect(e.words.key).toBe('act.invite.why.not-made');
       expect(String(e.words.values?.['says'])).toMatch(/start a new invitation/u);
       nothingMade();
@@ -1116,7 +1095,7 @@ describe("A PRESS AGAIN WITH THE SAME TOKEN CARRIES THE FIRST PRESS'S ASK, OR IS
   it('RED WHEN: a press again after its invitation was used, expired or withdrawn raises or files anything, for an id that can never be filed again', async () => {
     for (const i of [intent(SIGNER), intent(EMPLOYEE)]) {
       t.calls.length = 0;
-      const e = await refused(run(i, ctxWith(i, { offer: { status: 410, body: { refused: 'used' } } }).ctx));
+      const e = await refusedAs(run(i, ctxWith(i, { offer: { status: 410, body: { refused: 'used' } } }).ctx));
       expect(e.words.key).toBe('act.invite.why.not-made');
       expect(String(e.words.values?.['says'])).toMatch(/used, has expired or was withdrawn.*start a new invitation/u);
       nothingMade();
@@ -1126,7 +1105,7 @@ describe("A PRESS AGAIN WITH THE SAME TOKEN CARRIES THE FIRST PRESS'S ASK, OR IS
   it('RED WHEN: a press again that cannot read whether its invitation is filed makes one anyway, or tells the page to start a new one', async () => {
     for (const status of [429, 503]) {
       t.calls.length = 0;
-      const e = await refused(run(intent(EMPLOYEE), ctxWith(intent(EMPLOYEE), { offer: { status } }).ctx));
+      const e = await refusedAs(run(intent(EMPLOYEE), ctxWith(intent(EMPLOYEE), { offer: { status } }).ctx));
       expect(e.words).toEqual({ key: 'act.invite.why.offer-not-read', values: { status } });
       nothingMade();
     }
@@ -1135,15 +1114,6 @@ describe("A PRESS AGAIN WITH THE SAME TOKEN CARRIES THE FIRST PRESS'S ASK, OR IS
 });
 
 describe('A PRESS AGAIN WHOSE FIRST PRESS FILED THE INVITATION AND ITS RECORD ENTERS THE RECORD BEFORE IT IS TOLD DONE', () => {
-  const refused = async (p: Promise<unknown>): Promise<StepRefused> => {
-    const e = await p.then(
-      () => null,
-      (x: unknown) => x
-    );
-    expect(e).toBeInstanceOf(StepRefused);
-    return e as StepRefused;
-  };
-
   it("a press again whose first press filed an employee's or a vendor's record and did not enter it enters it, signed by this seat, before it is told done", async () => {
     for (const [i, offered, filed, kind] of [
       [intent(EMPLOYEE), EMPLOYEE_OFFERED, PERSON_V1(), 'person'],
@@ -1179,7 +1149,7 @@ describe('A PRESS AGAIN WHOSE FIRST PRESS FILED THE INVITATION AND ITS RECORD EN
       t.entered = 0;
       t.entries.length = 0;
       t.calls.length = 0;
-      const e = await refused(
+      const e = await refusedAs(
         run(intent(EMPLOYEE), ctxWith(intent(EMPLOYEE), { offer: filedAs(EMPLOYEE_OFFERED) }).ctx)
       );
       expect(e.words.key).toBe('act.invite.why.not-made');
@@ -1193,19 +1163,19 @@ describe('A PRESS AGAIN WHOSE FIRST PRESS FILED THE INVITATION AND ITS RECORD EN
     t.invite = async () => {
       throw new FiledNotEntered('the service is down');
     };
-    const fresh = await refused(run(intent(EMPLOYEE), ctxWith(intent(EMPLOYEE)).ctx));
+    const fresh = await refusedAs(run(intent(EMPLOYEE), ctxWith(intent(EMPLOYEE)).ctx));
     expect(fresh.words).toEqual({ key: 'act.invite.why.filed-not-entered', values: { says: 'the service is down' } });
     t.entered = 0;
     t.enterFails = true;
     t.calls.length = 0;
-    const again = await refused(
+    const again = await refusedAs(
       run(intent(EMPLOYEE), ctxWith(intent(EMPLOYEE), { offer: filedAs(EMPLOYEE_OFFERED) }).ctx)
     );
     expect(again.words.key).toBe('act.invite.why.filed-not-entered');
     expect(t.calls.filter((c) => c.startsWith('told'))).toEqual([]);
     for (const status of [503]) {
       t.records = () => ({ status, body: {} });
-      const unread = await refused(
+      const unread = await refusedAs(
         run(intent(VENDOR), ctxWith(intent(VENDOR), { offer: filedAs(VENDOR_OFFERED) }).ctx)
       );
       expect(unread.words.key).toBe('act.invite.why.filed-not-entered');

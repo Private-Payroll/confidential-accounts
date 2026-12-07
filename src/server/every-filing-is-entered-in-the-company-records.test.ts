@@ -45,6 +45,7 @@ import {
   LABEL,
   newestPerson,
   ORIGIN,
+  readCompany,
   type Seat,
   sendAs,
   store
@@ -171,8 +172,8 @@ describe('THE ONE FILING CALL', () => {
         entered: ADA.entered,
         records: {
           people: () => readPeopleHere(peopleOn(ADA)),
-          runs: async () => await store().listRuns(CO),
-          proposals: async () => await store().listProposals(CO),
+          runs: async () => await readCompany((reads) => reads.listRuns()),
+          proposals: async () => await readCompany((reads) => reads.listProposals()),
           directory: acmeDirectory,
           roundIdentity: pureCircuits
         }
@@ -181,7 +182,7 @@ describe('THE ONE FILING CALL', () => {
     );
     /* RED WHEN: a run drawn from a device is not entered, or is entered as the service keeps it rather than as its seat signed it. */
     expect(await enteredFor('run', run.id)).toEqual([
-      { ...runEntry(CO, (await store().getRun(run.id))!, 1), by: ADA.statement.signingKey }
+      { ...runEntry(CO, (await readCompany((reads) => reads.getRun(run.id)))!, 1), by: ADA.statement.signingKey }
     ]);
   });
 

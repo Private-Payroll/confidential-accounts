@@ -1,12 +1,12 @@
 /** A company's vaults, its account's deploy and opening, and the vault keys its signers are offered. */
-import type { Sql } from 'postgres';
+import type { TransactionSql } from 'postgres';
 import { z } from 'zod';
 
 import { accountDeployDigest } from '../../core/stored-keys.js';
 import type { AccountDeploy, AccountOpeningRecord, CompanyVault } from '../../core/types.js';
 import type { CompanyVaultKeyIndex, VaultKeysOffer } from '../../core/vault-keys.js';
 import type { CompanyScope, CompanyWrite } from '../company-store.js';
-import { bodyOf, readAll, readHeld, readVersioned, VersionMoved, writeVersioned } from './versioned.js';
+import { bodyOf, claimFor, readAll, readHeld, readVersioned, VersionMoved, writeVersioned } from './versioned.js';
 
 const vault = bodyOf<CompanyVault>(
   'vault',
@@ -37,16 +37,9 @@ const offer = bodyOf<VaultKeysOffer>(
   'vault keys offer',
   z.object({ person: z.string(), seat: z.string(), sealed: z.object({}) })
 );
-const companies = z.array(z.object({ company: z.string() }));
 
-const claimAddress = async (s: CompanyWrite, address: string, kind: 'account' | 'vault'): Promise<boolean> => {
-  const [held] = companies.parse(
-    await s.sql`
-    INSERT INTO company_addresses (address, company, kind) VALUES (${address.toLowerCase()}, ${s.company}, ${kind})
-    ON CONFLICT (address) DO UPDATE SET address = EXCLUDED.address RETURNING company`
-  );
-  return held?.company === s.company;
-};
+const claimAddress = (s: CompanyWrite, address: string, kind: 'account' | 'vault'): Promise<boolean> =>
+  claimFor(s, 'company_addresses', { address: address.toLowerCase() }, { kind });
 
 /**
  * Writes a vault on the version read (0 for a new one) and keeps its address as the company's.
@@ -73,9 +66,14 @@ export const listCompanyVaults = (s: CompanyScope): Promise<CompanyVault[]> =>
   readAll(s, 'company_vaults', ['deployed_at', 'vault'], vault);
 
 /** The company an account or vault address belongs to, or null. */
-export const companyOfAddress = async (sql: Sql, address: string): Promise<string | null> =>
-  companies.parse(await sql`SELECT company FROM company_addresses WHERE address = ${address.toLowerCase()}`)[0]
-    ?.company ?? null;
+const owners = z.array(z.object({ company: z.string(), kind: z.enum(['account', 'vault']) }));
+
+/** The company an account or vault address is kept for, and which of the two it is. */
+export const ownerOfAddress = async (
+  sql: TransactionSql,
+  address: string
+): Promise<{ readonly company: string; readonly kind: 'account' | 'vault' } | null> =>
+  owners.parse(await sql`SELECT company, kind FROM company_addresses WHERE address = ${address}`)[0] ?? null;
 
 const writeDeploy = (s: CompanyWrite, d: AccountDeploy, builtOn: number): Promise<number> =>
   writeVersioned(s, { table: 'account_deploys', keys: {}, columns: { address: d.address.toLowerCase() } }, d, builtOn);

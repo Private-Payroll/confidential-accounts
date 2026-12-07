@@ -15,7 +15,7 @@ import { throughAView } from '../testing/anchor-doors-through-a-view.js';
 import { registryWithTestPrivateForms, TEST_TOKEN } from '../testing/assets.js';
 import { payeeFor } from '../testing/payees.js';
 import { storeReachOver } from '../testing/writes-over-a-send.js';
-import { peopleRecords } from './a-company-of-two-seats.test-support.js';
+import { recordsUnder } from './a-company-of-two-seats.test-support.js';
 import {
   aCompanyWhoseSignersChange,
   ADA,
@@ -88,7 +88,7 @@ describe("A ONE-OFF PAYMENT'S RECORD IS FILED ON ONE SIGNER'S DEVICE AND READ ON
     const id = newOneOffId();
     const g = given();
     expect(await fileOneOffHere(doorsOf(CY), { id, given: g })).toEqual({ state: 'filed', id, version: 1 });
-    expect((await peopleRecords().versions(CO, ONE_OFF_KIND, id)).length).toBe(1);
+    expect((await (await recordsUnder()).versions(ONE_OFF_KIND, id)).length).toBe(1);
 
     /* RED WHEN: the record is filed and not entered in the company's records, so no device believes it once the anchor is read. */
     const entered = (
@@ -133,13 +133,13 @@ describe("A ONE-OFF PAYMENT'S RECORD IS FILED ON ONE SIGNER'S DEVICE AND READ ON
     await expect(fileOneOffHere(doorsOf(ADA), { id, given: g })).rejects.toThrow(
       /another record is already filed under this id/u
     );
-    expect((await peopleRecords().versions(CO, ONE_OFF_KIND, id)).length).toBe(1);
+    expect((await (await recordsUnder()).versions(ONE_OFF_KIND, id)).length).toBe(1);
   }, 170_000);
 
   it('A RECORD THE DIRECTORY DOES NOT BELIEVE ITS FILER OF IS NOT READ, WHATEVER STORE SERVED IT', async () => {
     const id = newOneOffId();
     await fileOneOffHere(doorsOf(ADA), { id, given: given() });
-    const held = (await peopleRecords().versions(CO, ONE_OFF_KIND, id))[0]!;
+    const held = (await (await recordsUnder()).versions(ONE_OFF_KIND, id))[0]!;
     /* The same record, re-signed by a key no seat's entry names, served by a store that judges nothing. */
     const unjudged = {
       ...doorsOf(BO),
@@ -183,6 +183,6 @@ describe("A ONE-OFF PAYMENT'S RECORD IS FILED ON ONE SIGNER'S DEVICE AND READ ON
     await expect(fileOneOffHere({ ...doorsOf(ADA), keys: mislabelled }, { id, given: given() })).rejects.toThrow(
       OneOffNotFiled
     );
-    expect((await peopleRecords().versions(CO, ONE_OFF_KIND, id)).length).toBe(0);
+    expect((await (await recordsUnder()).versions(ONE_OFF_KIND, id)).length).toBe(0);
   }, 170_000);
 });

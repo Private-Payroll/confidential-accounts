@@ -12,12 +12,12 @@ import type { ContractState } from '@midnight-ntwrk/compact-runtime';
 
 import type { LedgerStatus } from '../src/core/ledger.js';
 import { loadEnvFile } from '../src/db/connect.js';
-import { PostgresStore } from '../src/db/postgres-store.js';
+import { contractsKept, type RecordedContract } from '../src/db/system-views.js';
 import { contractStateAt } from '../src/midnight/contract-state-at.js';
 import { type NetworkName, theNetwork } from '../src/midnight/network.js';
 import { publicDataProviderAt } from '../src/midnight/providers.js';
 import { parseVaultRegistry, theVault, vaultRegistryFile } from '../src/midnight/vault-record.js';
-import { ContractBook, type RecordedContract, recordedContractOf } from '../src/wiring/account-contract.js';
+import { ContractBook } from '../src/wiring/account-contract.js';
 import {
   type Deployment,
   deployment,
@@ -245,16 +245,10 @@ async function theStoredContracts(network: NetworkName): Promise<Map<string, Rec
 
   const stored = new Map<string, RecordedContract>();
   try {
-    const done = await withTheLocalDatabase(
-      network,
-      'READ-THE-CHAIN',
-      (s) => say(`  ${D}${s}${O}`),
-      async (sql) => (await PostgresStore.open(sql)).listAccounts()
-    );
-    for (const a of done.answer) {
-      const recorded = recordedContractOf(a);
+    const done = await withTheLocalDatabase(network, 'READ-THE-CHAIN', (s) => say(`  ${D}${s}${O}`), contractsKept);
+    for (const { company, ...recorded } of done.answer) {
       if (recorded.address !== null && recorded.address.trim() !== '') {
-        stored.set(a.id, recorded);
+        stored.set(company, recorded);
         secret.push({ what: 'a stored account address', value: recorded.address });
       }
     }

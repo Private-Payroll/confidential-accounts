@@ -2,11 +2,14 @@
 import { connect } from 'node:net';
 
 import express from 'express';
+import type { Sql } from 'postgres';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
+import { StoredLabelUnreadable } from '../core/company-address.js';
 import { type Hex, newSymmetricKey, sign, signingPublicKeyOf } from '../core/crypto.js';
 import type { ReaderRole } from '../core/roles.js';
-import { partVersionsOf, type PostgresStore } from '../db/postgres-store.js';
+import { partVersionsOf, PostgresStore } from '../db/postgres-store.js';
+import type { CompanyWriteScopeOf } from '../db/scopes.js';
 import {
   entriesDigestOf,
   entriesInOrder,
@@ -17,16 +20,17 @@ import {
   readersNamedIn
 } from '../midnight/grants-record.js';
 import type { DirectorySeat } from '../midnight/seat-directory.js';
-import { freshStore } from '../testing/fresh-store.js';
+import { freshDatabase } from '../testing/fresh-store.js';
+import { aCompanyMade } from '../testing/scopes-through-their-checks.js';
+import { signedInByTheTestHeader } from '../testing/signed-in-here.js';
 import {
   type AccountWithReaders,
-  memberOrReaderReading,
-  readersOf,
+  companyCheck,
   readersRoutes,
   type ReadersStore,
   withoutReaders
 } from './readers-route.js';
-import type { DirectoryNow } from './seat-directory-route.js';
+import { DirectoryChainUnread, type DirectoryNow, type DirectoryOf } from './seat-directory-route.js';
 
 const CO = 'acc_readers';
 const seat = (n: number) => {
@@ -45,9 +49,12 @@ const ADA = seat(1);
 const BO = seat(2);
 const GONE = seat(3);
 let store: PostgresStore;
+let sql: Sql;
+let companyScope: CompanyWriteScopeOf;
 beforeEach(async () => {
-  store = await freshStore();
-  await store.createAccount({
+  ({ sql } = await freshDatabase());
+  store = await PostgresStore.open(sql);
+  companyScope = await aCompanyMade(store, {
     id: CO,
     createdAt: '2026-11-01T00:00:00.000Z',
     keyEpoch: 0,
@@ -62,11 +69,12 @@ beforeEach(async () => {
 });
 /* The routes are mounted once and read whichever store this test made. */
 const live: ReadersStore = {
-  getAccount: (id) => store.getAccount(id),
-  writeReaders: (id, r, v) => store.writeReaders(id, r, v)
+  get at() {
+    return store.at.bind(store);
+  }
 };
 const account = async (): Promise<AccountWithReaders> => {
-  const kept = await store.getAccount(CO);
+  const kept = await store.at(companyScope).read((reads) => reads.getAccount());
   if (kept === null) throw new Error('the company is not kept');
   return kept;
 };
@@ -74,12 +82,20 @@ const account = async (): Promise<AccountWithReaders> => {
 let seatBar = 2;
 /* Run once, inside the next chain read, before it answers. */
 let whileTheChainIsRead: (() => Promise<void>) | null = null;
-const directoryOf = async (): Promise<DirectoryNow> => {
+/* Thrown by the next directory read in place of its answer. */
+let theReadFails: Error | null = null;
+const directoryOf: DirectoryOf = async (scope): Promise<DirectoryNow> => {
   const during = whileTheChainIsRead;
   whileTheChainIsRead = null;
+  const fails = theReadFails;
+  theReadFails = null;
+  if (fails !== null) throw fails;
   if (during !== null) await during();
+  /* Another company's scope reads none of this company's seats, and no account on the chain. */
+  if (scope.company !== CO) return { dir: { company: scope.company, version: 0, seats: [] }, chain: null, label: null };
   return {
     dir: { company: CO, version: 3, seats: [ADA.s, BO.s, GONE.s] },
+    label: null,
     chain: { seats: { committee: [], threshold: 1, seats: [ADA.s.seat, BO.s.seat] }, approvals: 1, seatBar }
   };
 };
@@ -120,20 +136,10 @@ const portOf = (): number => {
 };
 beforeAll(async () => {
   const app = express();
-  app.use((req, _res, next) => {
-    const p = req.headers['x-test-person'];
-    if (typeof p === 'string') req.userId = p;
-    next();
-  });
-  const signedIn: express.RequestHandler = (req, res, next) =>
-    req.userId ? next() : res.status(401).json({ error: 'sign in' });
-  const isMember = async (id: string, user: string) =>
-    (await live.getAccount(id))?.memberUserIds.includes(user) ?? false;
-  const member = memberOrReaderReading(isMember, (id) => live.getAccount(id));
+  const signedIn = signedInByTheTestHeader(() => sql);
+  const member = companyCheck;
   app.use(readersRoutes({ signedIn, member, store: live, directoryOf }));
-  /* The service hands the gate its membership as a promise. */
-  const promised = memberOrReaderReading(isMember, (id) => live.getAccount(id));
-  app.get('/api/accounts/:id/promised', signedIn, promised, (_req, res) => {
+  app.get('/api/accounts/:id/promised', signedIn, member, (_req, res) => {
     res.json({ read: true });
   });
   app.get('/api/accounts/:id/records/:kind/:rid/versions', signedIn, member, (_req, res) => {
@@ -204,11 +210,26 @@ const raw = (person: string, method: string, target: string): Promise<number> =>
     socket.on('error', reject);
   });
 
-describe('THE MEMBER GATE, WITH MEMBERSHIP ANSWERED AS A PROMISE', () => {
+describe('THE COMPANY CHECK', () => {
   it('LETS A MEMBER THROUGH AND ANSWERS 404 TO ANYONE ELSE', async () => {
-    // RED WHEN a promised membership is read as a truth value, which lets every signed-in person through.
+    // RED WHEN the check lets a signed-in person through on a seat of another company, or on none.
     expect((await as('ada', 'GET', `/api/accounts/${CO}/promised`)).status).toBe(200);
     expect((await as('mallory', 'GET', `/api/accounts/${CO}/promised`)).status).toBe(404);
+    // RED WHEN a company the person has no seat in answers apart from one that does not exist, telling which ids exist.
+    expect(await as('mallory', 'GET', `/api/accounts/${CO}/promised`)).toEqual(
+      await as('mallory', 'GET', '/api/accounts/acc_doesnotexist/promised')
+    );
+  });
+
+  it('REFUSES A COMPANY THE PERSON HAS NO SEAT IN WITHOUT ITS CONTRACT ADDRESS', async () => {
+    // RED WHEN the refusal of another company's read carries anything of that company, its address included.
+    const address = 'c0'.repeat(32);
+    const company = store.at(companyScope);
+    const built = partVersionsOf((await company.read((r) => r.getAccount()))!).deploy;
+    await company.write((ops) => ops.writeDeploy({ contractAddress: address, addressSource: 'chain' }, built));
+    const refused = await as('mallory', 'GET', `/api/accounts/${CO}/promised`);
+    expect(refused.status).toBe(404);
+    expect(JSON.stringify(refused.body)).not.toContain(address);
   });
 });
 
@@ -236,7 +257,7 @@ describe("A COMPANY'S READERS, AS THE SERVICE KEEPS THEM", () => {
     });
     /* RED WHEN: the readers are kept among the members, where every write route would let them in. */
     const kept = await account();
-    expect([kept.memberUserIds, readersOf(kept)]).toEqual([['ada', 'bo'], readers]);
+    expect([kept.memberUserIds, kept.readers?.userIds]).toEqual([['ada', 'bo'], readers]);
     /* RED WHEN: the member gate does not admit a reader on a read. */
     expect(await as('rhea', 'GET', `/api/accounts/${CO}/records/grants/read-grants/versions`)).toEqual({
       status: 200,
@@ -309,6 +330,23 @@ describe("A COMPANY'S READERS, AS THE SERVICE KEEPS THEM", () => {
     expect(await raw('ada', 'POST', `/api/accounts/${CO}/manifest/tree/entries#f`)).toBe(201);
   });
 
+  it('ANSWERS A CHAIN THAT COULD NOT BE READ AS A RETRY, AND A STORED LABEL THAT IS NOT ONE AS A SERVER ERROR', async () => {
+    // RED WHEN: a directory read that will never succeed is answered as the chain to be read again.
+    const asked = async () =>
+      (
+        await fetch(`${base}/api/accounts/${CO}/readers`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-test-person': 'ada' },
+          body: JSON.stringify(listOf(9, ['zed'], [ADA]))
+        })
+      ).status;
+    theReadFails = new DirectoryChainUnread(new Error('the indexer did not answer'));
+    expect(await asked()).toBe(503);
+    theReadFails = new StoredLabelUnreadable();
+    expect(await asked()).toBe(500);
+    expect((await account()).readers?.userIds ?? []).not.toContain('zed');
+  });
+
   it('REFUSES TO COUNT SIGNATURES AGAINST A CHAIN READ WITH NO SEAT BAR, AND KEEPS NOTHING', async () => {
     const readers = ['zed'];
     seatBar = Number.NaN;
@@ -317,7 +355,7 @@ describe("A COMPANY'S READERS, AS THE SERVICE KEEPS THEM", () => {
       status: 503
     });
     seatBar = 2;
-    expect(readersOf(await account())).not.toContain('zed');
+    expect((await account()).readers?.userIds ?? []).not.toContain('zed');
   });
 
   it('A LIMITED READER IS REFUSED THE PEOPLE AND THE RUNS, AND AN ACCOUNTANT READS THEM, AS THE SIGNED ENTRIES SAY', async () => {
@@ -369,7 +407,8 @@ describe("A COMPANY'S READERS, AS THE SERVICE KEEPS THEM", () => {
   });
 
   it('A LIST KEPT WITHOUT ITS KINDS LETS ITS READERS FETCH NO RECORD UNTIL THE SAME CHANGE IS HANDED IN WITH ITS ENTRIES', async () => {
-    await store.writeReaders(CO, { sequence: 20, userIds: ['rhea'] }, partVersionsOf(await account()).readers);
+    const builtOn = partVersionsOf(await account()).readers;
+    await store.at(companyScope).write((ops) => ops.writeReaders({ sequence: 20, userIds: ['rhea'] }, builtOn));
     const grants = `/api/accounts/${CO}/records/grants/read-grants/versions`;
     expect((await as('rhea', 'GET', grants)).status).toBe(404);
     /* RED WHEN: the same change handed in again is answered as kept, so its readers never gain their kinds. */
@@ -398,7 +437,7 @@ describe("A COMPANY'S READERS, AS THE SERVICE KEEPS THEM", () => {
     expect(
       await as('ada', 'POST', `/api/accounts/${CO}/readers`, listOf(32, ['abe', 'rhea'], [ADA, GONE]))
     ).toMatchObject({ status: 403, body: { refused: 'below-quorum' } });
-    expect(readersOf(await account())).toEqual(['rhea']);
+    expect((await account()).readers?.userIds).toEqual(['rhea']);
   });
 
   it("SERVES A COMPANY'S ACCOUNT RECORD WITHOUT THE READERS IT KEEPS OR THE KINDS EACH READS", async () => {
@@ -408,7 +447,7 @@ describe("A COMPANY'S READERS, AS THE SERVICE KEEPS THEM", () => {
     /* RED WHEN: the account record a member or a reader is served names the company's readers and what each may read. */
     expect('readers' in served).toBe(false);
     expect(served).toMatchObject({ id: CO, memberUserIds: ['ada', 'bo'] });
-    expect(readersOf(kept)).toEqual(['rhea']);
+    expect(kept.readers?.userIds).toEqual(['rhea']);
   });
 
   it('A LIST KEPT WHILE ANOTHER WAITS ON THE CHAIN SURVIVES, AND THE ONE CHECKED AGAINST THE OLDER READERS IS REFUSED', async () => {
@@ -421,6 +460,6 @@ describe("A COMPANY'S READERS, AS THE SERVICE KEEPS THEM", () => {
       body: { refused: 'readers-changed', sequence: 41 }
     });
     const kept = await account();
-    expect([kept.readers?.sequence, readersOf(kept)]).toEqual([41, ['abe']]);
+    expect([kept.readers?.sequence, kept.readers?.userIds]).toEqual([41, ['abe']]);
   });
 });

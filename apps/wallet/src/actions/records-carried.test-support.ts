@@ -3,8 +3,8 @@ import { createHash } from 'node:crypto';
 
 import { READ_AT_ONCE } from '../../../../packages/web-shared/src/records-source.js';
 import { COMPANY_RECORD_KINDS, type CompanyRecordKind } from '../../../../src/midnight/sealed-record-wire.js';
-import { peopleRecords } from '../../../../src/server/a-company-of-two-seats.test-support.js';
-import { CO, store } from '../../../../src/server/a-company-whose-signers-change-on-the-chain.test-support.js';
+import { recordsUnder } from '../../../../src/server/a-company-of-two-seats.test-support.js';
+import { CO, keptNow } from '../../../../src/server/a-company-whose-signers-change-on-the-chain.test-support.js';
 import { bodyField } from '../../../../src/testing/answer-body.js';
 
 type Row = Readonly<Record<string, unknown>>;
@@ -131,10 +131,19 @@ export const unversioned = (name: string): string => name.replace(/ v\d+$/u, '')
 
 /* The records each list route lists, as the service holds them now. */
 const HELD_LISTS: readonly (readonly [RegExp, () => Promise<readonly string[]>])[] = [
-  [/^\/api\/accounts\/[^/]+\/proposals$/u, async () => (await store().listProposals(CO)).map((p) => rowName(p))],
-  [/^\/api\/accounts\/[^/]+\/invites$/u, async () => (await store().listInvites(CO)).map((i) => rowName(i))],
-  [/^\/api\/accounts\/[^/]+\/runs$/u, async () => (await store().listRuns(CO)).map((r) => rowName(r))],
-  [/^\/api\/accounts\/[^/]+\/people$/u, async () => (await peopleRecords().peopleOf(CO)).map((p) => rowName(p))]
+  [
+    /^\/api\/accounts\/[^/]+\/proposals$/u,
+    async () => (await keptNow.at(CO).read((reads) => reads.listProposals())).map((p) => rowName(p))
+  ],
+  [
+    /^\/api\/accounts\/[^/]+\/invites$/u,
+    async () => (await keptNow.at(CO).read((reads) => reads.listInvites())).map((i) => rowName(i))
+  ],
+  [
+    /^\/api\/accounts\/[^/]+\/runs$/u,
+    async () => (await keptNow.at(CO).read((reads) => reads.listRuns())).map((r) => rowName(r))
+  ],
+  [/^\/api\/accounts\/[^/]+\/people$/u, async () => (await (await recordsUnder()).peopleOf()).map((p) => rowName(p))]
 ];
 /** Whether a call lists every record of its kind the service holds. */
 export const listsItsKind = (method: string, path: string): boolean =>
@@ -150,8 +159,8 @@ const companyRecordKindOf = (named: unknown): CompanyRecordKind => {
 /* How many versions of a company record the service has filed: the roster's in the account's store, any other in the company's records. */
 const versionsFiled = async (a: Row): Promise<number> =>
   a['kind'] === 'roster'
-    ? (await store().rosterVersions(CO)).length
-    : (await peopleRecords().versions(CO, companyRecordKindOf(a['kind']), str(a['id']))).length;
+    ? (await keptNow.at(CO).read((reads) => reads.rosterVersions())).length
+    : (await (await recordsUnder()).versions(companyRecordKindOf(a['kind']), str(a['id']))).length;
 
 /** How a list's or a read's answer breaks the rule it is held to, or null: a record carried twice, a list that misses one the service holds, or a read that carries one it did not ask. */
 export const carriedNotAsHeld = async (

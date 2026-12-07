@@ -27,7 +27,7 @@ const aStore = (
   const sql = async (strings: TemplateStringsArray, ...values: string[]) => {
     const text = strings.join('$');
     asked.push(text);
-    if (/EXISTS \(SELECT 1 FROM sessions\)/u.test(text)) return [{ held: holdsRecords }];
+    if (/^SELECT held FROM store_records_held$/u.test(text)) return [{ held: holdsRecords }];
     if (/^\s*INSERT INTO store_network/u.test(text)) {
       expect(text).toMatch(/ON CONFLICT \(one_row\) DO NOTHING/u);
       if (row === null) row = values[0]!;
@@ -104,10 +104,9 @@ describe("a database's store names its network, and a service of another network
 
   /* RED WHEN the emptiness question leaves out a table that holds a network's records, or asks of one that does not. */
   it("a store is empty when every table that holds a network's records is empty", async () => {
-    const store = aStore();
-    await stampedFor(store, NETWORK);
-    const question = store.asked.find((q) => /EXISTS/u.test(q))!;
-    expect([...question.matchAll(/FROM (\w+)\)/gu)].map((m) => m[1]).sort()).toEqual([
+    const { sql } = await freshDatabase();
+    const [view] = await sql<{ d: string }[]>`SELECT pg_get_viewdef('store_records_held') AS d`;
+    expect([...view!.d.matchAll(/FROM (\w+)\)/gu)].map((m) => m[1]).sort()).toEqual([
       'companies',
       'company_sealed_records',
       'sessions',

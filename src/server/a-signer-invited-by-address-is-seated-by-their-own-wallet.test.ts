@@ -62,8 +62,7 @@ import {
   fromAda,
   keptNow,
   ORIGIN,
-  seatsTakenByInvitation,
-  store
+  seatsTakenByInvitation
 } from './a-company-of-two-seats.test-support.js';
 import {
   aCompanyWhoseSignersChange,
@@ -223,11 +222,11 @@ describe('A SIGNER INVITED BY ADDRESS IS SEATED BY THEIR OWN WALLET, AND BELIEVE
           waiting: sealToInbox(waiting(), opened.signed.offer.inboxPublicKey)
         })
       });
-    const waitingBefore = (await store().getAccount(CO))!.pendingSigners.length;
+    const waitingBefore = (await keptNow.at(CO).read((r) => r.getAccount()))!.pendingSigners.length;
     expect(await askAgain('dee')).toMatchObject({ status: 201, body: { id: signerId } });
-    expect((await store().getAccount(CO))!.pendingSigners.length).toBe(waitingBefore);
+    expect((await keptNow.at(CO).read((r) => r.getAccount()))!.pendingSigners.length).toBe(waitingBefore);
     expect((await askAgain('mallory')).body).not.toMatchObject({ id: signerId });
-    const invitation = (await store().invitationById(invitationIdOf(token)))!;
+    const invitation = (await keptNow.at(CO).read((r) => r.invitationById(invitationIdOf(token))))!;
     await keptNow.invite({ ...invitation, expiresAt: new Date(Date.now() - 1000).toISOString() });
     try {
       expect(await askAgain('dee')).toMatchObject({ status: 201, body: { id: signerId } });
@@ -323,11 +322,13 @@ describe('A SIGNER INVITED BY ADDRESS IS SEATED BY THEIR OWN WALLET, AND BELIEVE
   });
 
   it('the proposal to seat an address carries the coin key of the wallet it invites, bound to the address it commits to', async () => {
-    const invited = addressesInvitedIn(await store().listProposals(CO), CO, KEY, inviteAddressOf);
+    const invited = addressesInvitedIn(await keptNow.at(CO).read((r) => r.listProposals()), CO, KEY, inviteAddressOf);
     /* RED WHEN: a raise by address seals no coin key, so no device can tell a wallet invited twice from a new person. */
     expect(invited.map((x) => x.coinPublicKey)).toContain(DEES_COIN_KEY);
     /* RED WHEN: a coin key that does not make the commitment the invitation names is believed. */
-    expect(addressesInvitedIn(await store().listProposals(CO), CO, KEY, () => '00'.repeat(32) as Hex)).toEqual([]);
+    expect(
+      addressesInvitedIn(await keptNow.at(CO).read((r) => r.listProposals()), CO, KEY, () => '00'.repeat(32) as Hex)
+    ).toEqual([]);
   });
 
   it('RED WHEN: a wallet already seated on the company is invited to a second seat, and would approve twice', async () => {
@@ -352,7 +353,7 @@ describe('A SIGNER INVITED BY ADDRESS IS SEATED BY THEIR OWN WALLET, AND BELIEVE
 
   it('RED WHEN: the service leaves out the proposal that seated a wallet, and that wallet is invited to a second seat', async () => {
     const seatedBy = new Set(
-      addressesInvitedIn(await store().listProposals(CO), CO, KEY, inviteAddressOf)
+      addressesInvitedIn(await keptNow.at(CO).read((r) => r.listProposals()), CO, KEY, inviteAddressOf)
         .filter((x) => x.coinPublicKey === DEES_COIN_KEY)
         .map((x) => x.chainId)
     );
@@ -727,9 +728,12 @@ describe('A SIGNER INVITED BY ADDRESS IS SEATED BY THEIR OWN WALLET, AND BELIEVE
       writesOver(fromAda),
       signerByAddressDoorsOf(seatingDevice(ADA), KEY, NETWORK, MidnightCommitments, async () => undefined)
     );
-    const first = addressesInvitedIn(await store().listProposals(CO), CO, KEY, inviteAddressOf).find(
-      (x) => x.coinPublicKey === ivysKey
-    )!;
+    const first = addressesInvitedIn(
+      await keptNow.at(CO).read((r) => r.listProposals()),
+      CO,
+      KEY,
+      inviteAddressOf
+    ).find((x) => x.coinPublicKey === ivysKey)!;
     const raiseByMs = Number(first.raiseBy) * 1000;
     const ada = seatingDevice(ADA);
     /* The chain shows nothing of Ivy's proposal yet, as when its record is filed and its raise is still on its way. */

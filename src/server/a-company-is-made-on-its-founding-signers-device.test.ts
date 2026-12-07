@@ -1,22 +1,32 @@
 // On a chain the service makes nothing for a company: it records what the founding device made, and refuses a secret.
+import express from 'express';
 import type { CompanyLabel } from 'midnight-identity/profile/company-label';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import { newSeatKeys } from '../../packages/web-shared/src/accept-seat.js';
-import { newStateBlinding, openAccount, sealState } from '../core/account.js';
+import { AccountService, newStateBlinding, openAccount, sealState } from '../core/account.js';
 import { type CompanyFounded, foundTheCompanyHere } from '../core/company-founding.js';
 import { type Hex, newSigningKeypair, newWrappingKeypair } from '../core/crypto.js';
-import type { Ledger } from '../core/ledger.js';
+import { IdentityService } from '../core/identity.js';
+import { type Ledger, SimulatedCommitments, SimulatedLedger } from '../core/ledger.js';
+import type { CompanyReads } from '../db/company-at.js';
+import { PostgresSessionStore } from '../db/postgres-sessions.js';
 import { PostgresStore } from '../db/postgres-store.js';
+import { contractsKept } from '../db/system-views.js';
 import { PostgresCompanyRecords } from '../db/vault-records.js';
 import { signCompanyFiling } from '../midnight/sealed-record-wire.js';
 import { companyLabelFrom } from '../testing/branded-ids.js';
 import { freshDatabase } from '../testing/fresh-store.js';
+import { portOf } from '../testing/port-of.js';
+import { aSignInIssued, theMembersScope, thePersonSignedInBy } from '../testing/scopes-through-their-checks.js';
+import { accountRoutes } from './account-routes.js';
+import { authedBy } from './authed.js';
 import {
   aCompanyCreatedOnTheLedger,
   recordTheCompanyMadeOnTheDevice,
   secretCarried
 } from './company-made-on-the-device.js';
+import { companyCheck } from './readers-route.js';
 
 const LABEL = companyLabelFrom(`co_${'3d'.repeat(32)}`);
 const OTHER_LABEL = companyLabelFrom(`co_${'4d'.repeat(32)}`);
@@ -51,7 +61,7 @@ const request = (founding: unknown, over: Record<string, unknown> = {}) => ({
 });
 
 async function aService(opts: { noFiling?: true; wiring?: 'chain' | 'simulated' } = {}) {
-  const { sql } = await freshDatabase();
+  const { sql, owner } = await freshDatabase();
   const store = await PostgresStore.open(sql);
   const records = await PostgresCompanyRecords.open(sql);
   const ledger: Pick<Ledger, 'wiring' | 'takesCompaniesFromTheirFoundingSigner'> = {
@@ -60,12 +70,27 @@ async function aService(opts: { noFiling?: true; wiring?: 'chain' | 'simulated' 
   };
   /* Every company record the service filed, write by write; one write's state before its roster. */
   const filed = async (): Promise<unknown[]> =>
-    (await sql<{ body: string }[]>`SELECT body FROM company_sealed_records ORDER BY position, kind DESC`).map(
+    (await owner<{ body: string }[]>`SELECT body FROM company_sealed_records ORDER BY position, kind DESC`).map(
       (r): unknown => JSON.parse(r.body)
     );
+  /* The sign-in check for `person`, run afresh on every call as the route runs it, over one session issued once. */
+  const issued = new Map<string, Promise<{ readonly token: string }>>();
+  const signInOf =
+    (person = PERSON) =>
+    async () => {
+      const once = issued.get(person) ?? aSignInIssued(sql, store, person);
+      issued.set(person, once);
+      return thePersonSignedInBy(store, (await once).token);
+    };
   const send = (body: unknown, userId = PERSON) =>
-    recordTheCompanyMadeOnTheDevice({ store, ledger, records }, userId, body);
-  return { store, filed, records, send };
+    recordTheCompanyMadeOnTheDevice({ store, ledger, records }, signInOf(userId), body);
+  /* What `company` keeps now, read through the scope its founder's sign-in makes. */
+  const read = async <T>(company: string, fn: (reads: CompanyReads) => Promise<T>): Promise<T> =>
+    store.at(await theMembersScope(sql, PERSON, company)).read(fn);
+  /* The openings kept for a company never made: none is made, so there is no scope to read them through. */
+  const openingsOf = async (company: string): Promise<number> =>
+    (await owner<{ n: number }[]>`SELECT count(*)::int AS n FROM account_openings WHERE company = ${company}`)[0]!.n;
+  return { store, sql, filed, records, send, signInOf, read, openingsOf };
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
@@ -93,9 +118,9 @@ describe("A COMPANY ITS FOUNDING SIGNER'S DEVICE MADE", () => {
     const answer = await s.send(request(f));
     expect(answer).toEqual({ status: 201, body: { account: { id: f.account.id }, state: 'made' } });
     /* RED WHEN: the record kept is not the one the device sealed, or does not say which ledger it is on. */
-    expect(await s.store.getAccount(f.account.id)).toEqual({ ...f.account, wiring: 'chain' });
+    expect(await s.read(f.account.id, (r) => r.getAccount())).toEqual({ ...f.account, wiring: 'chain' });
     /* RED WHEN: the account would be read against another seat, key or label than the device made and the wallet gave. */
-    expect(await s.store.getAccountOpening(f.account.id)).toEqual({
+    expect(await s.read(f.account.id, (r) => r.getAccountOpening())).toEqual({
       accountId: f.account.id,
       foundingKey: KEY,
       foundingLeaf: LEAF,
@@ -105,7 +130,7 @@ describe("A COMPANY ITS FOUNDING SIGNER'S DEVICE MADE", () => {
     expect(await s.filed()).toEqual([f.state, f.roster]);
     /* RED WHEN: the signers are kept anywhere but the roster record: the account record carries none. */
     expect(f.account.sealedRoster).toBeUndefined();
-    expect((await s.store.getAccount(f.account.id))?.sealedRoster).toBeUndefined();
+    expect((await s.read(f.account.id, (r) => r.getAccount()))?.sealedRoster).toBeUndefined();
     /* RED WHEN: the answer carries anything secret, or anything this service made. */
     expect(secretCarried(answer)).toBeNull();
   });
@@ -117,7 +142,7 @@ describe("A COMPANY ITS FOUNDING SIGNER'S DEVICE MADE", () => {
     /* RED WHEN: a page that did not hear the first answer makes a second company, or is refused, by sending it again. */
     expect(await s.send(request(f))).toEqual({ status: 200, body: { account: { id: f.account.id }, state: 'made' } });
     expect(await s.filed()).toHaveLength(2);
-    expect(await s.store.listAccounts()).toHaveLength(1);
+    expect(await contractsKept(s.sql)).toHaveLength(1);
     /* RED WHEN: another company sent under an id already recorded is written over the first. */
     const other = (() => {
       const o = madeHere();
@@ -139,7 +164,7 @@ describe("A COMPANY ITS FOUNDING SIGNER'S DEVICE MADE", () => {
     const refused = await s.send(request(other));
     expect(refused.status).toBe(409);
     expect(refused.body.code).toBe('company-taken');
-    expect(await s.store.getAccount(f.account.id)).toEqual({ ...f.account, wiring: 'chain' });
+    expect(await s.read(f.account.id, (r) => r.getAccount())).toEqual({ ...f.account, wiring: 'chain' });
   });
 
   it('SENT AGAIN WITH ANOTHER FIRST ROSTER, THE COMPANY RECORDED IS REFUSED, AND ITS ROSTER IS NOT WRITTEN OVER', async () => {
@@ -187,7 +212,7 @@ describe("A COMPANY ITS FOUNDING SIGNER'S DEVICE MADE", () => {
     /* RED WHEN: the second of two concurrent sends is refused, or fails on the store's refusal of a second version 1. */
     expect(answers.map((a) => a.status).sort()).toEqual([200, 201]);
     expect(await s.filed()).toEqual([f.state, f.roster]);
-    expect((await s.store.listAccounts()).map((a) => a.id)).toEqual([f.account.id]);
+    expect((await contractsKept(s.sql)).map((a) => a.company)).toEqual([f.account.id]);
   });
 
   it('EVERY SECRET THE DEVICE MAKES AT A FOUNDING IS ONE THE SERVICE REFUSES BY NAME', () => {
@@ -222,7 +247,7 @@ describe("A COMPANY ITS FOUNDING SIGNER'S DEVICE MADE", () => {
           'a-secret-was-sent',
           expect.stringContaining(`"${name}"`)
         ]);
-        expect(await s.store.listAccounts()).toEqual([]);
+        expect(await contractsKept(s.sql)).toEqual([]);
         expect(await s.filed()).toEqual([]);
       }
     }
@@ -234,7 +259,7 @@ describe("A COMPANY ITS FOUNDING SIGNER'S DEVICE MADE", () => {
     const answer = await s.send(rest);
     /* RED WHEN: a creation with no company made on the device is taken, which is this service making its secrets. */
     expect([answer.status, answer.body.code]).toEqual([409, 'made-on-the-founding-signers-device']);
-    expect(await s.store.listAccounts()).toEqual([]);
+    expect(await contractsKept(s.sql)).toEqual([]);
   });
 
   it('A COMPANY IS CREATED WITH ITS FOUNDING SIGNER ONLY', async () => {
@@ -251,7 +276,7 @@ describe("A COMPANY ITS FOUNDING SIGNER'S DEVICE MADE", () => {
       const answer = await s.send(request(madeHere(), over));
       /* RED WHEN: a second signer or a threshold above one is taken. */
       expect([answer.status, answer.body.code]).toEqual([400, 'founded-with-its-founding-signer-only']);
-      expect(await s.store.listAccounts()).toEqual([]);
+      expect(await contractsKept(s.sql)).toEqual([]);
     }
   });
 
@@ -396,7 +421,7 @@ describe("A COMPANY ITS FOUNDING SIGNER'S DEVICE MADE", () => {
       const answer = await s.send(request(founding));
       /* RED WHEN: the named misfit is recorded. */
       expect([answer.status, answer.body.code], why).toEqual([status, code]);
-      expect(await s.store.listAccounts(), why).toEqual([]);
+      expect(await contractsKept(s.sql), why).toEqual([]);
       expect(await s.filed(), why).toEqual([]);
     }
   });
@@ -407,14 +432,14 @@ describe("A COMPANY ITS FOUNDING SIGNER'S DEVICE MADE", () => {
     const second = await s.send(request(madeHere()));
     /* RED WHEN: two companies are recorded with one label. */
     expect([second.status, second.body.code]).toEqual([409, 'company-label-taken']);
-    expect(await s.store.listAccounts()).toHaveLength(1);
+    expect(await contractsKept(s.sql)).toHaveLength(1);
     const none = await aService({ noFiling: true });
     const f = madeHere();
     const answer = await none.send(request(f));
     /* RED WHEN: a company is recorded whose first state was kept nowhere. */
     expect(answer.status).toBe(503);
-    expect(await none.store.listAccounts()).toEqual([]);
-    expect(await none.store.getAccountOpening(f.account.id)).toBeNull();
+    expect(await contractsKept(none.sql)).toEqual([]);
+    expect(await none.openingsOf(f.account.id)).toBe(0);
   });
 });
 
@@ -459,11 +484,11 @@ describe('THE ONE WAY A COMPANY IS CREATED ON A CHAIN', () => {
     expect(
       await aCompanyCreatedOnTheLedger(
         { store: chain.store, ledger: { wiring: 'chain' }, records: chain.records },
-        PERSON,
+        chain.signInOf(),
         old
       )
     ).toMatchObject({ status: 409, body: { code: 'created-from-the-founding-signers-browser' } });
-    expect(await chain.store.listAccounts()).toEqual([]);
+    expect(await contractsKept(chain.sql)).toEqual([]);
     /* RED WHEN: on a chain, a company the device made is not recorded as it was sent. */
     const f = madeHere();
     const sim = await aService({ wiring: 'simulated' });
@@ -474,7 +499,7 @@ describe('THE ONE WAY A COMPANY IS CREATED ON A CHAIN', () => {
           ledger: { wiring: s === sim ? 'simulated' : 'chain', takesCompaniesFromTheirFoundingSigner: true },
           records: s.records
         },
-        PERSON,
+        s.signInOf(),
         body
       );
     expect(await send(chain, request(f))).toEqual({
@@ -484,13 +509,13 @@ describe('THE ONE WAY A COMPANY IS CREATED ON A CHAIN', () => {
     expect(await chain.filed()).toHaveLength(2);
     /* RED WHEN: the simulated ledger, which development and the tests run on, is sent down the chain's path. */
     expect(await send(sim, old)).toBeNull();
-    expect(await sim.store.listAccounts()).toEqual([]);
+    expect(await contractsKept(sim.sql)).toEqual([]);
   });
 
   it('AN ID WHOSE OPENING ANOTHER CREATION ALREADY RECORDED IS REFUSED, AND NOTHING OF THIS ONE IS KEPT', async () => {
     const s = await aService();
     const f = madeHere();
-    await s.store.inNewCompany(f.account.id, (ops) =>
+    const { scope } = await s.store.makeCompany(f.account.id, (ops) =>
       ops.recordAccountOpening({
         accountId: f.account.id,
         foundingKey: KEY,
@@ -501,7 +526,7 @@ describe('THE ONE WAY A COMPANY IS CREATED ON A CHAIN', () => {
     /* RED WHEN: a creation goes on to keep its state and its company under an id another creation has already opened. */
     expect((await s.send(request(f))).body).toMatchObject({ code: 'company-taken' });
     expect(await s.filed()).toEqual([]);
-    expect(await s.store.getAccount(f.account.id)).toBeNull();
+    expect(await s.store.at(scope).read((r) => r.getAccount())).toBeNull();
   });
 
   it('TWO COMPANIES WITH ONE LABEL SENT AT ONCE: ONE IS RECORDED, AND NOTHING OF THE OTHER IS KEPT', async () => {
@@ -510,7 +535,55 @@ describe('THE ONE WAY A COMPANY IS CREATED ON A CHAIN', () => {
     const answers = await Promise.all([s.send(request(one)), s.send(request(two))]);
     /* RED WHEN: the label is asked about apart from the write, so two companies sent at once are both recorded with it. */
     expect(answers.map((a) => a.body.code ?? a.status).sort()).toEqual([201, 'company-label-taken']);
-    expect(await s.store.listAccounts()).toHaveLength(1);
+    expect(await contractsKept(s.sql)).toHaveLength(1);
     expect(await s.filed()).toHaveLength(2);
+  });
+
+  describe('THROUGH THE ACCOUNT ROUTES', () => {
+    let close: () => Promise<void> = async () => undefined;
+    afterEach(() => close());
+
+    it('A COMPANY MADE ON A DEVICE IS TAKEN FOR THE PERSON SIGNED IN, AND THE SAME ONE SENT AGAIN IS THE SAME COMPANY', async () => {
+      const s = await aService();
+      const identity = new IdentityService(s.store, new PostgresSessionStore(s.sql));
+      const app = express();
+      app.use(express.json({ limit: '1mb' }));
+      accountRoutes(app, {
+        store: s.store,
+        accounts: new AccountService(s.store, new SimulatedLedger(SimulatedCommitments), SimulatedCommitments),
+        identity,
+        ledger: { wiring: 'chain', takesCompaniesFromTheirFoundingSigner: true },
+        chosen: { name: 'simulated' },
+        companyRecordStore: s.records,
+        authed: authedBy({ identity, cookieScope: { domain: null, secure: false }, appOrigin: () => undefined }),
+        member: companyCheck,
+        wrap: (fn) => fn
+      });
+      const server = app.listen(0, '127.0.0.1');
+      await new Promise<void>((resolve) => server.once('listening', () => resolve()));
+      close = () => new Promise<void>((resolve) => server.close(() => resolve()));
+      const send = async (person: string, body: unknown) => {
+        const { token } = await aSignInIssued(s.sql, s.store, person);
+        const r = await fetch(`http://127.0.0.1:${portOf(server)}/api/accounts`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+          body: JSON.stringify(body)
+        });
+        const answered: unknown = await r.json();
+        return { status: r.status, body: answered };
+      };
+      const f = madeHere();
+      /* RED WHEN: the route takes the company for anybody but the person its session signs in. */
+      expect((await send('usr_other', request(f))).body).toMatchObject({ code: 'the-company-does-not-fit' });
+      expect(await send(PERSON, request(f))).toEqual({
+        status: 201,
+        body: { account: { id: f.account.id }, state: 'made' }
+      });
+      /* RED WHEN: the same company sent again is not read through the scope its founder's sign-in makes. */
+      expect(await send(PERSON, request(f))).toEqual({
+        status: 200,
+        body: { account: { id: f.account.id }, state: 'made' }
+      });
+    });
   });
 });

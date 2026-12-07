@@ -2,6 +2,9 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+/** The file the schema owner's and the backup's urls are kept in: never `.env`, which the service loads. */
+export const migrationEnvFile = (): string => join(process.cwd(), '.env.migration');
+
 /** Fills `process.env` from a `.env` file. Real environment always wins. */
 export function loadEnvFile(path = join(process.cwd(), '.env')): void {
   if (!existsSync(path)) return;
@@ -38,21 +41,5 @@ export function describeDb(url: string): string {
     return `${u.hostname}${u.port === '' ? '' : `:${u.port}`}${u.pathname}`;
   } catch {
     return '(unparseable connection string)';
-  }
-}
-
-/**
- * Whether two connection strings name the same database, compared parsed rather than as text: the guard between
- * the tests, which empty tables, and live data. What cannot be parsed counts as the same, which stops the run.
- */
-export function sameDatabase(a: string, b: string): boolean {
-  const norm = (u: string) => {
-    const p = new URL(u.trim());
-    return `${p.host.toLowerCase()}${p.pathname.replace(/\/+$/, '')}`;
-  };
-  try {
-    return norm(a) === norm(b);
-  } catch {
-    return true;
   }
 }

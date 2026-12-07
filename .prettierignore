@@ -24,15 +24,9 @@ contracts/src/witnesses.ts
 # NOT FORMATTED YET. Files left as they are for now, because another change is rewriting them or the next one formats
 # them; that change formats each and takes its line off. One shipped file per line, each one the formatter would change.
 apps/wallet/src/actions/a-page-that-files-past-256-records-anchors-them.test.ts
-apps/wallet/src/actions/action-count-pins.test-support.ts
 apps/wallet/src/actions/actions-each-count-file-runs.test-support.ts
-apps/wallet/src/actions/every-action-reads-once-at-the-first-size.test.ts
-apps/wallet/src/actions/every-action-reads-once-on-more-seats.test.ts
-apps/wallet/src/actions/every-action-reads-once-over-more-batches.test.ts
-apps/wallet/src/actions/every-action-reads-once-past-256.test.ts
 apps/wallet/src/actions/own-wallet-double.test-support.ts
 apps/wallet/src/actions/seats-the-words-make.test-support.ts
-apps/wallet/src/actions/step-views.test-support.ts
 contracts/test/payroll-is-approved-by-two-of-five-seats.test.ts
 contracts/test/vault-client.test.ts
 contracts/test/vault-threshold-recovery.test.ts
@@ -86,7 +80,6 @@ src/core/nothing-else-reads-the-network.test.ts
 src/core/payable-days.ts
 src/core/payee-keys.ts
 src/core/payslip-key.ts
-src/core/payslip-open.ts
 src/core/principal.test.ts
 src/core/proposal-standing.ts
 src/core/redact-secrets.test.ts
@@ -206,7 +199,6 @@ src/midnight/public-balance.ts
 src/midnight/rebuild-from-records.test.ts
 src/midnight/rebuild-from-records.ts
 src/midnight/record-manifest.test.ts
-src/midnight/record-manifest.ts
 src/midnight/record-tree-checked-forward.ts
 src/midnight/record-tree-headers.ts
 src/midnight/record-tree-leaves.ts
@@ -223,7 +215,6 @@ src/midnight/run-keys.ts
 src/midnight/run-skips.ts
 src/midnight/run-status.ts
 src/midnight/sealed-copies-tree.ts
-src/midnight/sealed-record-wire.test.ts
 src/midnight/sealed-secret-copy.test.ts
 src/midnight/sealed-secret-copy.ts
 src/midnight/sealed-store.test.ts
@@ -287,14 +278,12 @@ src/midnight/what-a-device-may-persist.test.ts
 src/midnight/what-a-device-may-persist.ts
 src/server/a-started-server.test-support.ts
 src/server/a-started-server.test.ts
-src/server/authed.ts
 src/server/circuit-size-worker.mjs
 src/server/proving-parameters.test.ts
 src/server/proving-parameters.ts
 src/server/read-at-once.ts
 src/server/refusal-log.ts
 src/server/session-cookie.ts
-src/server/signed-in-request.ts
 src/server/vault-artefacts.test.ts
 src/server/vault-artefacts.ts
 src/server/vault-chain.test.ts
@@ -310,8 +299,6 @@ src/testing/record-tree-double.test.ts
 src/testing/records-entered.ts
 src/testing/redact.ts
 src/testing/served-state.ts
-src/testing/service-routes-in-memory.test.ts
-src/testing/service-routes-in-memory.ts
 src/testing/vault-details.ts
 src/testing/wallet-session.ts
 src/testing/writes-over-a-send.test.ts

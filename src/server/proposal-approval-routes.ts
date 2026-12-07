@@ -31,6 +31,7 @@ const VERSIONS_KEPT_PER_SEAT = 4;
 export function approvalRoutes(router: express.Router, deps: ProposalRelayDeps, steps: RelaySteps): void {
   const { json, requireProposal, proposalIn, actingSeat, onTheNewest, held, parsed, relay, readTheChain, written } =
     steps;
+  const gate = steps.proposalGate;
   /*
    * Keeps a retirement signature beside its proposal under the signed-in seat's own filing key, replacing its earlier one for
    * that version: kept and served as given, since this service judges no signature and every device checks each.
@@ -53,11 +54,11 @@ export function approvalRoutes(router: express.Router, deps: ProposalRelayDeps, 
 
   /* One approval as a signer's device built and proved it; the chain counts one per signer, and the answer is the standing read after. */
   router.post(
-    '/api/proposals/:id/approve',
+    '/api/accounts/:id/proposals/:proposal/approve',
     deps.signedIn,
     json,
     deps.refuseSigningSecret,
-    deps.ownsProposal,
+    ...gate,
     async (req, res) => {
       const b = parsed(
         res,
@@ -70,16 +71,17 @@ export function approvalRoutes(router: express.Router, deps: ProposalRelayDeps, 
         req,
         res,
         async () => {
-          const id = String(req.params.id);
-          const { checked: proposal, ...claim } = await beforeSending(async () => {
-            const read = await requireProposal(id);
-            const seat = await actingSeat(read.accountId, (req as { userId?: unknown }).userId, b.filer);
+          const asked = steps.proposalAsked(req, res);
+          const { id, scope } = asked;
+          const claim = await beforeSending(async () => {
+            await requireProposal(scope, id);
+            const seat = await actingSeat(asked, b.filer);
             if (b.retirement !== undefined && b.retirement.publicKey !== b.filer) {
               throw new NothingWasSent(
                 'the retirement signature this approval carries is not under the key of the seat sending it. Nothing was sent.'
               );
             }
-            return held(read.accountId, `approve ${id} ${seat.seat}`, 'this approval', async (ops) => {
+            return held(scope, `approve ${id} ${seat.seat}`, 'this approval', async (ops) => {
               const p = await proposalIn(ops, id);
               if (p.status === 'executed')
                 throw new NothingWasSent(
@@ -102,11 +104,11 @@ export function approvalRoutes(router: express.Router, deps: ProposalRelayDeps, 
             });
           });
           try {
-            await relay(proposal.accountId, b.tx, 'approve', 'this approval', claim.renewed);
+            await relay(scope.company, b.tx, 'approve', 'this approval', claim.renewed);
           } finally {
             await claim.release();
           }
-          return standingOf(await written(id, await readTheChain(proposal.accountId)));
+          return standingOf(await written(scope, id, await readTheChain(scope)));
         },
         deps.recordRefusal
       );
@@ -114,7 +116,7 @@ export function approvalRoutes(router: express.Router, deps: ProposalRelayDeps, 
   );
 
   /* A retirement signed again over the next directory version, with no approval sent; kept whatever the status, as a carried-out removal still needs it. */
-  router.post('/api/proposals/:id/retirement', deps.signedIn, json, deps.ownsProposal, async (req, res) => {
+  router.post('/api/accounts/:id/proposals/:proposal/retirement', deps.signedIn, json, ...gate, async (req, res) => {
     const b = parsed(
       res,
       z.object({ signature: RETIREMENT_SIGNATURE, filer: FILER }).strict(),
@@ -126,10 +128,11 @@ export function approvalRoutes(router: express.Router, deps: ProposalRelayDeps, 
       req,
       res,
       async () => {
-        const id = String(req.params.id);
+        const asked = steps.proposalAsked(req, res);
+        const { id, scope } = asked;
         await beforeSending(async () => {
-          const p = await requireProposal(id);
-          await actingSeat(p.accountId, (req as { userId?: unknown }).userId, b.filer);
+          const p = await requireProposal(scope, id);
+          await actingSeat(asked, b.filer);
           if (b.signature.publicKey !== b.filer) {
             throw new NothingWasSent(
               'this retirement signature is not under the key of the seat sending it. Nothing was sent.'
@@ -138,17 +141,18 @@ export function approvalRoutes(router: express.Router, deps: ProposalRelayDeps, 
           if (p.status === 'cancelled')
             throw new NothingWasSent('this proposal was withdrawn, so its retirement is not signed. Nothing was sent.');
         });
-        return standingOf(await onTheNewest(id, (p) => withRetirementSignature(p, b.signature)));
+        return standingOf(await onTheNewest(scope, id, (p) => withRetirementSignature(p, b.signature)));
       },
       deps.recordRefusal
     );
   });
 
   /* Where a proposal stands on the chain now, read and written down; sends nothing, so a device asks here until its approval is counted. */
-  router.post('/api/proposals/:id/standing', deps.signedIn, json, deps.ownsProposal, async (req, res) => {
+  router.post('/api/accounts/:id/proposals/:proposal/standing', deps.signedIn, json, ...gate, async (req, res) => {
     if (parsed(res, z.object({}).strict(), req.body, 'a question about a proposal') === null) return;
-    const p = await requireProposal(String(req.params.id));
-    const answer: ProposalStanding = standingOf(await written(p.id, await readTheChain(p.accountId)));
+    const { id, scope } = steps.proposalAsked(req, res);
+    const p = await requireProposal(scope, id);
+    const answer: ProposalStanding = standingOf(await written(scope, p.id, await readTheChain(scope)));
     res.json(answer);
   });
 }

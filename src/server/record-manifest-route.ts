@@ -7,7 +7,10 @@ import { z } from 'zod';
 
 import type { Hex } from '../core/crypto.js';
 import type { SealedProposal, SealedRun } from '../core/types.js';
+import type { ManifestRefusal } from '../db/company-store/manifest.js';
 import type { PostgresStore } from '../db/postgres-store.js';
+import { aReaderMay, type CompanyWriteScopeOf } from '../db/scopes.js';
+import type { PostgresCompanyRecords } from '../db/vault-records.js';
 import {
   companyRecordEntry,
   directoryEntry,
@@ -31,36 +34,30 @@ import {
   treeHeaderShapeRefusal,
   treeHeaderSigned
 } from '../midnight/record-tree.js';
-import {
-  COMPANY_RECORD_KINDS,
-  type CompanyRecordStore,
-  WIRE_RECORDS,
-  type WireRecord
-} from '../midnight/sealed-record-wire.js';
+import { COMPANY_RECORD_KINDS, WIRE_RECORDS } from '../midnight/sealed-record-wire.js';
 import { filerSeatIn, FILING_REFUSAL } from '../midnight/seat-directory.js';
-import type { SealedPoolStore } from '../midnight/vault-pool.js';
 import { isManifestEntry, isTreeHeader } from './filings-checked.js';
-import { aReaderMay, readerAskedBeyondItsKinds, readerKindsOf } from './readers-route.js';
-import { anchoringSeatThen, CHAIN_UNREAD, type DirectoryNow, signerSeatNow } from './seat-directory-route.js';
+import { readerAskedBeyondItsKinds, readerKindsOf } from './readers-route.js';
+import { companyScopeOf, readHere } from './request-scope.js';
+import {
+  anchoringSeatThen,
+  CHAIN_UNREAD,
+  DirectoryChainUnread,
+  type DirectoryNow,
+  type DirectoryOf,
+  signerSeatNow
+} from './seat-directory-route.js';
+import type { VaultRecordsKept } from './vault-records-route.js';
 
 /** What this route needs of the store. */
-export type ManifestRouteStore = Pick<
-  PostgresStore,
-  | 'enterInManifest'
-  | 'directoryFilingsOf'
-  | 'headersPage'
-  | 'treeForProofs'
-  | 'newestEnteredOf'
-  | 'entriesPendingAt'
-  | 'fileTreeHeader'
->;
+export type ManifestRouteStore = Pick<PostgresStore, 'at'>;
 
 /** Where this service keeps the records an entry can name, other than the directory. */
 export interface KeptRecords {
-  readonly company: CompanyRecordStore;
-  readonly vault: { of(record: WireRecord): SealedPoolStore };
-  readonly runs: (company: string) => Promise<readonly SealedRun[]>;
-  readonly proposals: (company: string) => Promise<readonly SealedProposal[]>;
+  readonly company: Pick<PostgresCompanyRecords, 'under'>;
+  readonly vault: VaultRecordsKept;
+  readonly runs: (scope: CompanyWriteScopeOf) => Promise<readonly SealedRun[]>;
+  readonly proposals: (scope: CompanyWriteScopeOf) => Promise<readonly SealedProposal[]>;
 }
 
 const isOneOf = <K extends string>(list: readonly K[], k: string): k is K => list.some((x) => x === k);
@@ -78,15 +75,19 @@ const filedAsOf = <R extends { filedBy?: { publicKey: string } }>(
  */
 export const filedAsIn =
   (kept: KeptRecords) =>
-  async (company: string, e: ManifestEntryBody): Promise<FiledAs | null> => {
+  async (scope: CompanyWriteScopeOf, e: ManifestEntryBody): Promise<FiledAs | null> => {
+    const { company } = scope;
     switch (e.store) {
       case 'company':
         if (!isOneOf(COMPANY_RECORD_KINDS, e.kind)) return null;
-        return filedAsOf(await kept.company.at(company, e.kind, e.id, e.version), (r) => companyRecordEntry(r).digest);
+        return filedAsOf(
+          await kept.company.under(scope).at(e.kind, e.id, e.version),
+          (r) => companyRecordEntry(r).digest
+        );
       case 'vault': {
         const kind = e.kind;
         if (!isOneOf(WIRE_RECORDS, kind)) return null;
-        const store = kept.vault.of(kind);
+        const store = kept.vault.under(scope).of(kind);
         const rec =
           store.at !== undefined
             ? await store.at(e.id, e.version)
@@ -95,12 +96,12 @@ export const filedAsIn =
       }
       case 'run':
         return filedAsOf(
-          (await kept.runs(company)).find((r) => r.id === e.id),
+          (await kept.runs(scope)).find((r) => r.id === e.id),
           (r) => runEntry(company, r, e.version).digest
         );
       case 'proposal':
         return filedAsOf(
-          (await kept.proposals(company)).find((p) => p.id === e.id),
+          (await kept.proposals(scope)).find((p) => p.id === e.id),
           (p) => proposalEntry(company, p).digest
         );
       case 'directory':
@@ -110,7 +111,7 @@ export const filedAsIn =
 
 /** The answer to entries the store would not enter, in words that say what to do. */
 const notEnteredAnswer = (
-  notNext: NonNullable<Awaited<ReturnType<ManifestRouteStore['enterInManifest']>>>
+  notNext: ManifestRefusal
 ): { readonly status: number; readonly body: Record<string, unknown> } => {
   const { entry, why } = notNext;
   if (why === 'superseded') {
@@ -143,9 +144,9 @@ export const recordManifestRoutes = (deps: {
   readonly signedIn: express.RequestHandler;
   readonly member: express.RequestHandler;
   readonly store: ManifestRouteStore;
-  readonly directoryOf: (accountId: string) => Promise<DirectoryNow>;
+  readonly directoryOf: DirectoryOf;
   /** The record an entry names, as this service keeps it (`filedAsIn`). */
-  readonly filedAs: (company: string, entry: ManifestEntryBody) => Promise<FiledAs | null>;
+  readonly filedAs: (scope: CompanyWriteScopeOf, entry: ManifestEntryBody) => Promise<FiledAs | null>;
 }): express.Router => {
   const router = express.Router();
   const base = '/api/accounts/:id/manifest';
@@ -156,7 +157,6 @@ export const recordManifestRoutes = (deps: {
 
   /** The newest version entered for each record asked, 0 for none: what a filer numbers its next entry from. */
   router.post(`${base}/newest`, deps.signedIn, deps.member, express.json({ limit: '128kb' }), async (req, res) => {
-    const company = String(req.params.id);
     const b = z
       .object({ records: z.array(recordName).max(ENTRIES_AT_ONCE * 4) })
       .strict()
@@ -168,7 +168,7 @@ export const recordManifestRoutes = (deps: {
       return;
     }
     if (readerAskedBeyondItsKinds(res, b.data.records, 'proof')) return;
-    res.json({ versions: await deps.store.newestEnteredOf(company, b.data.records.map(recordKeyOf)) });
+    res.json({ versions: await readHere(deps.store, res, (r) => r.newestEnteredOf(b.data.records.map(recordKeyOf))) });
   });
 
   router.post(`${base}/entries`, deps.signedIn, deps.member, express.json({ limit: '256kb' }), async (req, res) => {
@@ -196,12 +196,14 @@ export const recordManifestRoutes = (deps: {
     }
     let now: DirectoryNow;
     try {
-      now = await deps.directoryOf(company);
+      now = await deps.directoryOf(companyScopeOf(res));
     } catch (e) {
+      if (!(e instanceof DirectoryChainUnread)) throw e;
       res.status(503).json({ error: CHAIN_UNREAD(e) });
       return;
     }
-    const filings = await deps.store.directoryFilingsOf(company);
+    const at = deps.store.at(companyScopeOf(res));
+    const filings = await at.read((r) => r.directoryFilingsOf());
     for (const e of entries) {
       /* Judged by the entry's own signature and its signer's standing, whoever hands it in: a device files again what another seat signed. */
       const seat = signerSeatNow(now, e.filedBy.publicKey);
@@ -222,7 +224,7 @@ export const recordManifestRoutes = (deps: {
         return;
       }
       if (e.store === 'directory') continue;
-      const kept = await deps.filedAs(company, e);
+      const kept = await deps.filedAs(companyScopeOf(res), e);
       if (kept === null || kept.digest !== e.digest) {
         res.status(422).json({
           refused: 'not-the-filed-bytes',
@@ -242,7 +244,7 @@ export const recordManifestRoutes = (deps: {
         return;
       }
     }
-    const notNext = await deps.store.enterInManifest(company, entries);
+    const notNext = await at.write((ops) => ops.enterInManifest(entries));
     if (notNext !== null) {
       const a = notEnteredAnswer(notNext);
       res.status(a.status).json(a.body);
@@ -252,7 +254,6 @@ export const recordManifestRoutes = (deps: {
   });
 
   router.get(`${base}/tree/headers`, deps.signedIn, deps.member, async (req, res) => {
-    const company = String(req.params.id);
     const q = z
       .object({
         after: z.coerce.number().int().min(-1),
@@ -265,7 +266,7 @@ export const recordManifestRoutes = (deps: {
       });
       return;
     }
-    res.json(await deps.store.headersPage(company, q.data.after, q.data.limit ?? HEADERS_AT_ONCE));
+    res.json(await readHere(deps.store, res, (r) => r.headersPage(q.data.after, q.data.limit ?? HEADERS_AT_ONCE)));
   });
 
   router.post(
@@ -310,8 +311,9 @@ export const recordManifestRoutes = (deps: {
       }
       let now: DirectoryNow;
       try {
-        now = await deps.directoryOf(company);
+        now = await deps.directoryOf(companyScopeOf(res));
       } catch (e) {
+        if (!(e instanceof DirectoryChainUnread)) throw e;
         res.status(503).json({ error: CHAIN_UNREAD(e) });
         return;
       }
@@ -336,7 +338,12 @@ export const recordManifestRoutes = (deps: {
           return;
         }
       }
-      const refused = await deps.store.fileTreeHeader(company, header, given);
+      const refused = await deps.store.at(companyScopeOf(res)).write((ops) => ops.fileTreeHeader(header, given));
+      if (refused !== null && typeof refused !== 'string') {
+        const { status, body } = notEnteredAnswer(refused);
+        res.status(status).json(body);
+        return;
+      }
       if (refused !== null) {
         res.status(422).json({
           refused: 'not-the-next-header',
@@ -351,7 +358,6 @@ export const recordManifestRoutes = (deps: {
   );
 
   router.get(`${base}/tree/pending`, deps.signedIn, deps.member, async (req, res) => {
-    const company = String(req.params.id);
     const q = z.object({ root: z.string().regex(/^[0-9a-f]{64}$/u) }).safeParse({ root: req.query.root });
     if (!q.success) {
       res
@@ -360,7 +366,7 @@ export const recordManifestRoutes = (deps: {
       return;
     }
     const root: Hex = q.data.root;
-    const pending = await deps.store.entriesPendingAt(company, root);
+    const pending = await readHere(deps.store, res, (r) => r.entriesPendingAt(root));
     if (pending === null) {
       res.status(200).json({
         refused: 'root-not-kept',
@@ -377,7 +383,6 @@ export const recordManifestRoutes = (deps: {
   /* Every kind a company files, in each store, so a device can ask about all of them in one read. */
   const KINDS_AT_ONCE = COMPANY_RECORD_KINDS.length + WIRE_RECORDS.length + 3;
   router.post(`${base}/tree/proofs`, deps.signedIn, deps.member, express.json({ limit: '128kb' }), async (req, res) => {
-    const company = String(req.params.id);
     const kind = z.object({ store: z.enum(MANIFEST_STORES), kind: z.string().max(64) }).strict();
     const b = z
       .object({
@@ -394,7 +399,7 @@ export const recordManifestRoutes = (deps: {
       return;
     }
     if (readerAskedBeyondItsKinds(res, [...b.data.records, ...b.data.kinds], 'proof')) return;
-    const given = proofsOf(await deps.store.treeForProofs(company, b.data), b.data);
+    const given = proofsOf(await readHere(deps.store, res, (r) => r.treeForProofs(b.data)), b.data);
     if (given === null) {
       /* Answered, not failed: a root not kept here is an answer the device acts on (it reads the head again). */
       res.status(200).json({

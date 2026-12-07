@@ -6,13 +6,16 @@ import { pureCircuits as vaultPure } from '../../contracts/managed-vault/contrac
 import type { Hex } from '../core/crypto.js';
 import type { Ledger } from '../core/ledger.js';
 import { networkRecord } from '../core/networks.js';
-import type { PostgresStore } from '../db/postgres-store.js';
-import { openVaultRecords, type RecordsSql, refuseVaultsTheOperatorToolsKeep } from '../db/vault-records.js';
+import {
+  openVaultRecords,
+  type PostgresCompanyRecords,
+  type RecordsSql,
+  refuseVaultsTheOperatorToolsKeep
+} from '../db/vault-records.js';
 import { MidnightCommitments } from '../midnight/commitments.js';
 import { DEPLOYED_CIRCUITS } from '../midnight/deferral.js';
 import type { theNetwork } from '../midnight/network.js';
 import { publicDataProviderAt } from '../midnight/providers.js';
-import type { CompanyRecordStore, PeopleRecords } from '../midnight/sealed-record-wire.js';
 import { adoptionRoundOf, firstSecretRunCarriedOf } from '../midnight/vault-start.js';
 import type { ContractBook } from '../wiring/account-contract.js';
 import { storeDir } from '../wiring/deployment.js';
@@ -24,7 +27,7 @@ import { type AccountCreationDeps, accountCreationRoutes } from './account-creat
 import { companyRecordsRoutes } from './company-records-route.js';
 import { type CompanyVaultDeps, companyVaultRoutes, type VaultChain } from './company-vaults.js';
 import { invitationRoutes, type InvitationStore } from './invitations-route.js';
-import { peopleRoutes, type PeopleRouteStore, type PersonHeldFor } from './people-route.js';
+import { peopleRoutes, type PeopleRouteStore } from './people-route.js';
 import { closedOnChain } from './proposal-closed-on-chain.js';
 import type { RelayStore } from './proposal-relay-steps.js';
 import { proposalRelayRoutes } from './proposal-relays.js';
@@ -36,9 +39,9 @@ import { runRoutes, type RunRouteStore } from './run-routes.js';
 import {
   directoryChainFromTheContract,
   type DirectoryChainRead,
+  type DirectoryOf,
   directoryOf,
   type DirectoryStore,
-  filerSeatNow,
   seatDirectoryRoutes
 } from './seat-directory-route.js';
 import { signerRoutes, type SignerRouteStore } from './signer-routes.js';
@@ -51,7 +54,13 @@ import {
   vaultChainFromTheIndexer,
   vaultVerifierKeysIn
 } from './vault-chain.js';
-import { mountVaultRecords, vaultAccountFromTheIndexer, type VaultAccountReader } from './vault-records-authority.js';
+import {
+  companyVaultAt,
+  mayFileUnderTheirSeat,
+  mountVaultRecords,
+  vaultAccountFromTheIndexer,
+  type VaultAccountReader
+} from './vault-records-authority.js';
 import type { VaultRecordsKept } from './vault-records-route.js';
 
 /** The account's ledger out of a served state's data, which this build's runtime decoded; anything else is refused. */
@@ -59,9 +68,8 @@ const accountLedgerOf = (data: unknown): ReturnType<typeof readAccountLedger> =>
   if (!(data instanceof ChargedState)) throw new Error("the account's state carries no ledger this build reads");
   return readAccountLedger(data);
 };
-/** The store operations the routes below are given: each route's own, and the company lists the records and manifest read. */
-export type RecordsAndChainStore = Pick<PostgresStore, 'listAccounts' | 'getAccount' | 'listRuns' | 'listProposals'> &
-  ReadersStore &
+/** The store operations the routes below are given: each route's own. */
+export type RecordsAndChainStore = ReadersStore &
   InvitationStore &
   PeopleRouteStore &
   SignerRouteStore &
@@ -80,14 +88,11 @@ export interface RecordsAndChainParts {
   readonly ledger: Ledger;
   readonly store: RecordsAndChainStore;
   readonly book: ContractBook;
-  readonly companyRecords: CompanyRecordStore & PeopleRecords;
+  readonly companyRecords: Pick<PostgresCompanyRecords, 'under' | 'readsUnder'>;
   readonly writeCapability: WriteCapability | undefined;
   readonly NETWORK: ReturnType<typeof theNetwork>;
   readonly authed: express.RequestHandler;
   readonly member: express.RequestHandler;
-  readonly ownsPerson: express.RequestHandler;
-  readonly personHeldFor: PersonHeldFor;
-  readonly ownsProposal: express.RequestHandler;
   readonly refuseSigningSecret: express.RequestHandler;
   readonly meteredOfferLookup: (req: express.Request, res: express.Response) => Promise<boolean>;
 }
@@ -98,7 +103,7 @@ interface ChainReads {
   readonly accountOf: VaultAccountReader;
   readonly theChain: VaultChain;
   readonly directoryChain: DirectoryChainRead;
-  readonly directoryNow: (accountId: string, also?: readonly string[]) => ReturnType<typeof directoryOf>;
+  readonly directoryNow: DirectoryOf;
 }
 
 /** Mounts the company records, proposal and vault routes, each over one read of the chain made here. */
@@ -148,21 +153,20 @@ async function chainReadsOf(parts: RecordsAndChainParts): Promise<ChainReads> {
       contractState: (address) => theChain.contractState(address as Hex),
       readLedger: accountLedgerOf
     });
-  const directoryNow = (accountId: string, also?: readonly string[]) =>
-    directoryOf(store, directoryChain, accountId, also);
+  const directoryNow: DirectoryOf = (scope, also) => directoryOf(store, directoryChain, scope, also);
   return { records, accountOf, theChain, directoryChain, directoryNow };
 }
 
 function companyRecordRoutes(app: express.Express, parts: RecordsAndChainParts, reads: ChainReads): void {
-  const { authed, member, ownsPerson, personHeldFor, meteredOfferLookup, store, ledger, companyRecords } = parts;
-  const { records, accountOf, directoryNow } = reads;
+  const { authed, member, meteredOfferLookup, store, ledger, companyRecords } = parts;
+  const { records, accountOf, directoryChain, directoryNow } = reads;
   mountVaultRecords(app, {
     signedIn: (req, res, next) => authed(req, res, next),
+    member: (req, res, next) => member(req, res, next),
     records,
     accountOf,
-    companies: () => store.listAccounts(),
-    mayFileUnder: async (companyId, person, filer) =>
-      typeof filerSeatNow(await directoryNow(companyId), person, filer) !== 'string'
+    vaultOf: companyVaultAt(store),
+    mayFileUnder: mayFileUnderTheirSeat(directoryNow)
   });
 
   app.use(
@@ -170,7 +174,7 @@ function companyRecordRoutes(app: express.Express, parts: RecordsAndChainParts, 
       signedIn: (req, res, next) => authed(req, res, next),
       member: (req, res, next) => member(req, res, next),
       records: companyRecords,
-      accountOf: (accountId) => store.getAccount(accountId),
+      store,
       directoryOf: directoryNow
     })
   );
@@ -190,6 +194,7 @@ function companyRecordRoutes(app: express.Express, parts: RecordsAndChainParts, 
       store,
       records: () => companyRecords,
       directoryOf: directoryNow,
+      directoryChain,
       meterOffer: (req, res) => meteredOfferLookup(req, res),
       recordRefusal: appendRefusal
     })
@@ -198,11 +203,8 @@ function companyRecordRoutes(app: express.Express, parts: RecordsAndChainParts, 
     peopleRoutes({
       signedIn: (req, res, next) => authed(req, res, next),
       member: (req, res, next) => member(req, res, next),
-      ownsPerson: (req, res, next) => ownsPerson(req, res, next),
-      heldFor: personHeldFor,
       store,
       records: () => companyRecords,
-      people: () => companyRecords,
       directoryOf: directoryNow
     })
   );
@@ -230,13 +232,12 @@ function companyRecordRoutes(app: express.Express, parts: RecordsAndChainParts, 
 }
 
 function proposalRoutes(app: express.Express, parts: RecordsAndChainParts, reads: ChainReads): void {
-  const { authed, member, ownsProposal, refuseSigningSecret, store, ledger, startup } = parts;
+  const { authed, member, refuseSigningSecret, store, ledger, startup } = parts;
   const { theChain, directoryNow } = reads;
   /* Nothing here holds a key: each step is proved on a signer's device and only relayed. */
   app.use(
     proposalRelayRoutes({
       signedIn: (req, res, next) => authed(req, res, next),
-      ownsProposal: (req, res, next) => ownsProposal(req, res, next),
       refuseSigningSecret: (req, res, next) => refuseSigningSecret(req, res, next),
       member: (req, res, next) => member(req, res, next),
       store,
@@ -331,8 +332,8 @@ async function vaultRoutes(app: express.Express, parts: RecordsAndChainParts, re
       filedAs: filedAsIn({
         company: companyRecords,
         vault: records,
-        runs: (company) => store.listRuns(company),
-        proposals: (company) => store.listProposals(company)
+        runs: (scope) => store.at(scope).read((r) => r.listRuns()),
+        proposals: (scope) => store.at(scope).read((r) => r.listProposals())
       })
     })
   );

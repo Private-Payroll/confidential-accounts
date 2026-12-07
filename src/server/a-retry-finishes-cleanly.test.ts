@@ -56,7 +56,8 @@ const aCompany = async (name: string) => {
   const created = await accounts.create(name, [{ name: 'Ada', role: 'admin' }], 1, undefined, drawCompanyLabel());
   const { viewingKey } = created;
   const account = created.account.id;
-  const rec = (await store.getAccount(account))!;
+  const company = store.at(created.scope);
+  const rec = (await company.read((r) => r.getAccount()))!;
   const sealedState = (await ledger.fetch(account, 0))!.sealedState;
   const here = {
     accountId: account,
@@ -77,20 +78,20 @@ const aCompany = async (name: string) => {
     })
   );
   const companyAddress = rec.contractAddress ?? null;
-  const runId = await aRunDrawnHere(store, here, '2026-08', people, companyAddress);
+  const runId = await aRunDrawnHere(company, here, '2026-08', people, companyAddress);
   const seat = created.secrets[0]!;
   const by = { seat: seat.signerId, signingSecret: seat.signingSecret as Hex, vault: VAULT, account: companyAddress };
-  const leaf = openAccount(rec, viewingKey, await store.newestRoster(account)).signers.find(
+  const leaf = openAccount(rec, viewingKey, await company.read((reads) => reads.newestRoster())).signers.find(
     (s) => s.id === seat.signerId
   )!.leafCommitment;
   if (typeof leaf !== 'string') throw new Error("the founding signer's seat has no leaf");
   at(0);
-  const leg = await aLegWrittenDownHere(store, here, runId, people, {
+  const leg = await aLegWrittenDownHere(company, here, runId, people, {
     ...by,
     opensAt: BigInt(LEG.opensAt),
     closesAt: BigInt(LEG.closesAt)
   });
-  const raised = openSealedRun((await store.getRun(runId))!, viewingKey as Hex).payout![LEG_OF]!;
+  const raised = openSealedRun((await company.read((r) => r.getRun(runId)))!, viewingKey as Hex).payout![LEG_OF]!;
   await ledger.proposeRun(
     account,
     {
@@ -111,15 +112,16 @@ const aCompany = async (name: string) => {
     person: 'usr_ada',
     sealedState,
     registry: productAssets,
-    kept: () => store,
+    kept: () => company,
     openOnChain: async () => (await ledger.status(account))?.openProposals ?? [],
     closedBy: (chainId) => (cancelled.has(chainId.toLowerCase()) ? ['cancel'] : ['a call this test does not name'])
   });
-  return { account, viewingKey: viewingKey as Hex, runId, seat, here, by, leaf, records, cancelled };
+  return { account, company, viewingKey: viewingKey as Hex, runId, seat, here, by, leaf, records, cancelled };
 };
 type Company = Awaited<ReturnType<typeof aCompany>>;
 
-const runOf = async (c: Company): Promise<PayrollRun> => openSealedRun((await store.getRun(c.runId))!, c.viewingKey);
+const runOf = async (c: Company): Promise<PayrollRun> =>
+  openSealedRun((await c.company.read((r) => r.getRun(c.runId)))!, c.viewingKey);
 
 /** What the retry checks read, as the device reads it: proposals and their chain standing, the rounds, the time; anything else throws. */
 const retryFactsOf = async (c: Company): Promise<FactsHere> => {
@@ -187,7 +189,7 @@ const aRetry = async (c: Company, indices: number[], w: { opensAt: number; close
   };
   const facts = await retryFactsOf(c);
   for (const check of checksOf()) check.check(round, facts);
-  return aRetryWrittenDownHere(store, c.here, c.runId, indices, {
+  return aRetryWrittenDownHere(c.company, c.here, c.runId, indices, {
     ...c.by,
     opensAt: BigInt(w.opensAt),
     closesAt: BigInt(w.closesAt)
@@ -196,8 +198,10 @@ const aRetry = async (c: Company, indices: number[], w: { opensAt: number; close
 const retriesOf = async (c: Company) => (await runOf(c)).payout![LEG_OF]!.retries ?? [];
 const retryRoundsOf = async (c: Company) => (await retryFactsOf(c)).rounds.filter((r) => r.retry !== undefined);
 const putRun = async (c: Company, run: PayrollRun) => {
-  const kept = (await store.getRun(c.runId))!;
-  await store.putRun({ ...kept, ...sealedRunOf(run, c.viewingKey, kept.keyEpoch) }, versionOf(kept));
+  const kept = (await c.company.read((r) => r.getRun(c.runId)))!;
+  await c.company.write((ops) =>
+    ops.putRun({ ...kept, ...sealedRunOf(run, c.viewingKey, kept.keyEpoch) }, versionOf(kept))
+  );
 };
 
 /** The run's record of who it left out, naming somebody on the leg: reached by writing the run directly, as no product path makes it. */
@@ -224,7 +228,7 @@ const markNotToBePaid = async (
 
 /** A retry written down whose raise did not answer: its round kept and the leg's entry naming none, reached by writing both directly. */
 const anUntoldRetry = async (c: Company, indices: number[], w: { opensAt: number; closesAt: number }) => {
-  const written = await aRetryWrittenDownHere(store, c.here, c.runId, indices, {
+  const written = await aRetryWrittenDownHere(c.company, c.here, c.runId, indices, {
     ...c.by,
     opensAt: BigInt(w.opensAt),
     closesAt: BigInt(w.closesAt)

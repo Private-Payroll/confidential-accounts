@@ -3,18 +3,24 @@
  * One person the signed-in person may not read refuses the whole list, before anything is read.
  */
 
+import { createHash } from 'node:crypto';
+
 import express from 'express';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import type { Invite } from '../core/types.js';
+import type { CompanyWriteScopeOf } from '../db/scopes.js';
 import type { PostgresCompanyRecords } from '../db/vault-records.js';
 import type { SealedCompanyRecord } from '../midnight/sealed-record-wire.js';
 import { aSealedAccount } from '../testing/a-sealed-account-of-members.js';
 import { bodyField, bodyList } from '../testing/answer-body.js';
 import { aDatabaseForThisFile } from '../testing/fresh-store.js';
 import { portOf } from '../testing/port-of.js';
-import { ownsPersonBy, peopleRoutes, type PeopleRouteStore, personHeldIn } from './people-route.js';
+import { aCompanyMade } from '../testing/scopes-through-their-checks.js';
+import { signedInByTheTestHeader } from '../testing/signed-in-here.js';
+import { peopleRoutes, type PeopleRouteStore } from './people-route.js';
 import { READ_AT_ONCE } from './read-at-once.js';
+import { companyCheck } from './readers-route.js';
 
 const CO = 'acc_handovers';
 const OTHER = 'acc_handovers_other';
@@ -36,30 +42,52 @@ const HANDED: Record<string, Invite['handover']> = {
   p3: { ephemeral: '03'.repeat(32), iv: '0d'.repeat(12), tag: '', body: 'cc' },
   q1: { ephemeral: '09'.repeat(32), iv: '0e'.repeat(12), tag: '', body: 'ee' }
 };
-/* What each vendor handed over, by the invitation it waits on: one of this company's vendors has, one of another company's has. */
-const vendorInvite = (accountId: string, subjectId: string, handover: Invite['handover']): Invite => ({
-  token: `${accountId}:${subjectId}`,
+/* What a person or vendor handed over, by the invitation it waits on. */
+const anInvite = (
+  accountId: string,
+  subjectId: string,
+  kind: Invite['kind'],
+  handover: Invite['handover'],
+  createdAt = ''
+): Invite => ({
+  token: createHash('sha256').update(`${accountId}:${subjectId}:${createdAt}`).digest('hex'),
   accountId,
   subjectId,
-  kind: 'vendor',
-  createdAt: '',
+  kind,
+  createdAt,
   handover
 });
-const VENDOR_INVITES: Invite[] = [vendorInvite(CO, 'v1', HANDED.p1), vendorInvite(OTHER, 'w1', HANDED.q1)];
+/* Two of this company's people and one of another's handed over; so did one vendor of each, and one vendor twice. */
+const INVITES: Invite[] = [
+  anInvite(CO, 'p1', 'employee', HANDED.p1),
+  anInvite(CO, 'p3', 'employee', HANDED.p3),
+  anInvite(OTHER, 'q1', 'employee', HANDED.q1),
+  anInvite(CO, 'v1', 'vendor', HANDED.p1),
+  anInvite(OTHER, 'w1', 'vendor', HANDED.q1),
+  anInvite(CO, 'v3', 'vendor', HANDED.p1, '2026-01-01T00:00:00.000Z'),
+  anInvite(CO, 'v3', 'vendor', HANDED.p3, '2026-02-01T00:00:00.000Z')
+];
 let reads = 0;
-/* The store's reads stood in, each counted: a list read writes nothing. */
+const db = aDatabaseForThisFile();
+/* The service's store on this file's database, each read of hand-overs counted. */
 const store: PeopleRouteStore = {
-  getAccount: async (id) => (MEMBERS[id] ? aSealedAccount(id, MEMBERS[id]) : null),
-  handoversFor: async (_company, ids) => {
-    reads += 1;
-    return ids.map((id) => HANDED[id] ?? null);
-  },
-  listInvites: async (company) => VENDOR_INVITES.filter((i) => i.accountId === company),
-  inCompany: async () => {
-    throw new Error('a list read writes nothing');
+  at: (scope) => {
+    const at = db().store.at(scope);
+    return {
+      read: (fn) =>
+        at.read((r) =>
+          fn({
+            ...r,
+            handoversFor: async (...asked) => {
+              reads += 1;
+              return r.handoversFor(...asked);
+            }
+          })
+        ),
+      write: (fn) => at.write(fn)
+    };
   }
 };
-const db = aDatabaseForThisFile();
 /** The company's records as the service keeps them, on this file's database. */
 const people = (): PostgresCompanyRecords => db().records;
 
@@ -67,34 +95,27 @@ let base = '';
 let server: ReturnType<express.Express['listen']>;
 
 beforeAll(async () => {
-  for (const company of [CO, OTHER]) await db().store.createAccount(aSealedAccount(company, MEMBERS[company]!));
+  const scopes = new Map<string, CompanyWriteScopeOf>();
+  for (const company of [CO, OTHER])
+    scopes.set(company, await aCompanyMade(db().store, aSealedAccount(company, MEMBERS[company]!)));
+  const scopeOf = (company: string): CompanyWriteScopeOf => {
+    const scope = scopes.get(company);
+    if (scope === undefined) throw new Error(`no company ${company} is made here`);
+    return scope;
+  };
   for (const rec of [person(CO, 'p1'), person(CO, 'p2'), person(CO, 'p3'), person(OTHER, 'q1')])
-    await people().put(rec);
+    await people().under(scopeOf(rec.company)).put(rec);
+  for (const invite of INVITES)
+    await db()
+      .store.at(scopeOf(invite.accountId))
+      .write((ops) => ops.putInvite(invite, 0));
   const app = express();
-  /* The stand-in for the sign-in: the person is whoever the header names, and nobody without it. */
-  app.use((req, _res, next) => {
-    const p = req.headers['x-test-person'];
-    if (typeof p === 'string') req.userId = p;
-    next();
-  });
-  const signedIn: express.RequestHandler = (req, res, next) =>
-    req.userId ? next() : res.status(401).json({ error: 'sign in' });
-  const member: express.RequestHandler = (req, res, next) =>
-    MEMBERS[String(req.params.id)]?.includes(req.userId!)
-      ? next()
-      : res.status(404).json({ error: 'account not found' });
-  /* The service's own person gate, over the company's records as this test keeps them. */
-  const heldFor = personHeldIn(people, (company, user) => MEMBERS[company]?.includes(user) ?? false);
-  const ownsPerson = ownsPersonBy(heldFor);
   app.use(
     peopleRoutes({
-      signedIn,
-      member,
-      ownsPerson,
-      heldFor,
+      signedIn: signedInByTheTestHeader(() => db().sql),
+      member: companyCheck,
       store,
       records: people,
-      people,
       directoryOf: async () => {
         throw new Error('a read asks nothing of the directory');
       }
@@ -121,12 +142,12 @@ const readList = (who: string | null, named: unknown[], company = CO) =>
 const readVendors = (who: string | null, named: unknown[], company = CO) =>
   as(who, `/api/accounts/${company}/handovers`, { vendors: named });
 
-describe('the person gate, with membership answered as a promise', () => {
-  it('finds the company only for its member', async () => {
-    // RED WHEN a promised membership is read as a truth value, which finds the company for every signed-in person.
-    const promised = personHeldIn(people, async (company, user) => MEMBERS[company]?.includes(user) ?? false);
-    expect(await promised('p1', 'ada')).toBe(CO);
-    expect(await promised('p1', 'mallory')).toBeNull();
+describe('the person gate, behind the company check', () => {
+  it("finds the person only for a member of their company, and only in that company's path", async () => {
+    // RED WHEN the person gate lets a person of another company through, or a non-member reaches one.
+    expect((await as('ada', `/api/accounts/${CO}/employees/p1/handover`)).status).toBe(200);
+    expect((await as('mallory', `/api/accounts/${CO}/employees/p1/handover`)).status).toBe(404);
+    expect((await as('eve', `/api/accounts/${CO}/employees/q1/handover`)).status).toBe(404);
   });
 });
 
@@ -134,7 +155,9 @@ describe("a list read of what the company's people handed over", () => {
   it("answers each of three people exactly as reading that person's handover alone answers it, in the order asked", async () => {
     /* RED WHEN: a person in the list is answered other than as their own handover read answers them, or out of order. */
     const named = ['p3', 'p2', 'p1'];
-    const alone = await Promise.all(named.map(async (p) => (await as('ada', `/api/employees/${p}/handover`)).body));
+    const alone = await Promise.all(
+      named.map(async (p) => (await as('ada', `/api/accounts/${CO}/employees/${p}/handover`)).body)
+    );
     const listed = await readList('ada', named);
     expect(listed.status).toBe(200);
     expect(bodyField(listed.body, 'handovers')).toEqual(alone);
@@ -153,7 +176,7 @@ describe("a list read of what the company's people handed over", () => {
 
   it('refuses a list naming one person of another company whole, even to a member of both, and reads nothing', async () => {
     /* RED WHEN: a person on another company's payroll is read under this company's account, or the rest of the list is read. */
-    expect((await as('eve', '/api/employees/q1/handover')).status).toBe(200);
+    expect((await as('eve', `/api/accounts/${OTHER}/employees/q1/handover`)).status).toBe(200);
     reads = 0;
     const listed = await readList('eve', ['p1', 'q1']);
     expect(listed.status).toBe(404);
@@ -162,7 +185,7 @@ describe("a list read of what the company's people handed over", () => {
 
   it('refuses a list naming a person no company holds whole, as reading that person alone refuses it, and reads nothing', async () => {
     /* RED WHEN: a person no company's records hold is answered rather than refused. */
-    expect((await as('ada', '/api/employees/nobody/handover')).status).toBe(404);
+    expect((await as('ada', `/api/accounts/${CO}/employees/nobody/handover`)).status).toBe(404);
     reads = 0;
     expect((await readList('ada', ['p1', 'nobody'])).status).toBe(404);
     expect(reads).toBe(0);
@@ -170,9 +193,9 @@ describe("a list read of what the company's people handed over", () => {
 
   it("refuses one person's handover to someone signed out, or not a member of the company that holds them", async () => {
     /* RED WHEN: the read of one person's handover lets through someone signed out, or a signed-in person of another company only. */
-    expect((await as(null, '/api/employees/p1/handover')).status).toBe(401);
-    expect((await as('ada', '/api/employees/q1/handover')).status).toBe(404);
-    expect((await as('bob', '/api/employees/q1/handover')).status).toBe(200);
+    expect((await as(null, `/api/accounts/${CO}/employees/p1/handover`)).status).toBe(401);
+    expect((await as('ada', `/api/accounts/${OTHER}/employees/q1/handover`)).status).toBe(404);
+    expect((await as('bob', `/api/accounts/${OTHER}/employees/q1/handover`)).status).toBe(200);
   });
 
   it("serves nobody signed out, and a person who is not the company's member nothing", async () => {
@@ -219,6 +242,12 @@ describe("a list read of what the company's vendors handed over", () => {
     expect(listed.status).toBe(200);
     expect(bodyField(listed.body, 'handovers')).toEqual(alone);
     expect(alone).toEqual([{ inbox: null }, { inbox: HANDED.p1 }]);
+  });
+
+  it('answers what the newest invitation of a vendor invited twice waits on', async () => {
+    /* RED WHEN: a vendor's older invitation is answered while a newer one waits. */
+    expect(bodyField((await readVendors('ada', ['v3'])).body, 'handovers')).toEqual([{ inbox: HANDED.p3 }]);
+    expect((await as('ada', `/api/accounts/${CO}/vendors/v3/handover`)).body).toEqual({ inbox: HANDED.p3 });
   });
 
   it('answers nothing for a vendor another company invited, even to a member of both', async () => {

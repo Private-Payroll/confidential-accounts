@@ -15,9 +15,11 @@ import { type Hex, toHex } from '../core/crypto.js';
 import { sealRoster, signedFoundingRoster } from '../core/roster-record.js';
 import type { VaultKeysOffer } from '../core/vault-keys.js';
 import { openVaultKeysOffer, rosterVaultKeys, signVaultKeys, vaultKeyIndexOf } from '../core/vault-keys.js';
+import { PostgresCompanyRecords } from '../db/vault-records.js';
 import { companyRecordEntry } from '../midnight/record-manifest.js';
 import { type SealedCompanyRecord, signCompanyFiling, toCompanyWire } from '../midnight/sealed-record-wire.js';
 import { type ChainHolders, directoryEntryMade } from '../midnight/seat-directory.js';
+import { aGate } from '../testing/a-gate.js';
 import { aServiceMethodOf } from '../testing/a-service-method.js';
 import { acmeAccountOf } from '../testing/acme-account-of-signers.js';
 import { bodyField, bodyList, bodyString } from '../testing/answer-body.js';
@@ -32,17 +34,27 @@ import {
   chains,
   CO,
   entriesHeld,
+  fileDatabaseOwner,
   keptNow,
   KEY,
   LABEL,
+  readCompany,
+  scopeOf,
   type Seat,
   seatOf,
   sendAs,
   store
 } from './a-company-of-two-seats.test-support.js';
+import { companyScopeOf } from './request-scope.js';
 import { signerRoutes } from './signer-routes.js';
 
 const CY = seatOf('cy', 3);
+/** The statements on the file's database waiting on a lock now, as the server reports them. */
+const waitingOnALock = async (): Promise<number> => {
+  const [row] = await fileDatabaseOwner()<{ n: number }[]>`
+    SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+  return row?.n ?? 0;
+};
 const ID: Record<string, string> = { ada: 'sgn_ada', bo: 'sgn_bo', cy: 'sgn_cy' };
 const seated = (seats: Seat[]): ChainHolders => ({
   seats: { committee: seats.map((s) => s.committeeKey), threshold: 1, seats: seats.map((s) => s.seat) },
@@ -53,9 +65,12 @@ const seated = (seats: Seat[]): ChainHolders => ({
 aCompanyOfTwoSeats(
   (app, deps) => {
     /* The company as a page reads it: the account record, with its newest roster record beside it. */
-    app.get('/api/accounts/:id', deps.signedIn, deps.member, async (req, res) => {
-      const id = String(req.params.id);
-      res.json({ ...(await store().getAccount(id)), roster: await store().newestRoster(id) });
+    app.get('/api/accounts/:id', deps.signedIn, deps.member, async (_req, res) => {
+      const company = store().at(companyScopeOf(res));
+      res.json({
+        ...(await company.read((reads) => reads.getAccount())),
+        roster: await company.read((reads) => reads.newestRoster())
+      });
     });
     app.use(
       signerRoutes({
@@ -221,7 +236,8 @@ describe("A NEW SIGNER'S VAULT KEYS, OFFERED", () => {
     expect(await offers()).toEqual([]);
     await offer(BO);
     /* RED WHEN: a signer's wallet key, or a signature only it checks, is in anything the service keeps or hands to members. */
-    const kept = JSON.stringify(await store().vaultKeysOffersOf(CO)) + JSON.stringify(await offers());
+    const kept =
+      JSON.stringify(await readCompany((reads) => reads.vaultKeysOffersOf())) + JSON.stringify(await offers());
     expect(kept).not.toContain(BO.committeeKey.value.toLowerCase());
     expect(kept).not.toContain(BO.statement.signature);
     expect(kept).not.toContain(walletOf(BO).recordsKey.signature);
@@ -282,15 +298,21 @@ describe('OFFERS, FOLDED BY A SEAT THE COMPANY BELIEVES', () => {
 
   it('A FOLD WHOSE INDEX IS NOT WRITTEN KEEPS NOTHING: THE ROSTER, THE OFFERS LET GO AND THE INDEX ARE ONE WRITE', async () => {
     const before = await rosterNow();
-    const indexBefore = await store().getVaultKeyIndex(CO);
-    const inCompany = store().inCompany.bind(store());
-    const failing = vi
-      .spyOn(store(), 'inCompany')
-      .mockImplementation((company, fn) =>
-        inCompany(company, (ops) =>
-          fn({ ...ops, putVaultKeyIndex: () => Promise.reject(new Error('the index write failed')) })
-        )
-      );
+    const indexBefore = await readCompany((reads) => reads.getVaultKeyIndex());
+    const under = PostgresCompanyRecords.prototype.under;
+    const failing = vi.spyOn(PostgresCompanyRecords.prototype, 'under').mockImplementation(function (
+      this: PostgresCompanyRecords,
+      scope
+    ) {
+      const kept = under.call(this, scope);
+      return {
+        ...kept,
+        put: (rec, also) =>
+          kept.put(rec, async (ops) => {
+            await also?.({ ...ops, putVaultKeyIndex: () => Promise.reject(new Error('the index write failed')) });
+          })
+      };
+    });
     try {
       await foldOffersHere(deviceOf(ADA)).catch((e: unknown) => e);
     } finally {
@@ -299,7 +321,7 @@ describe('OFFERS, FOLDED BY A SEAT THE COMPANY BELIEVES', () => {
     /* RED WHEN: the roster or the offers let go are written in a transaction of their own, so a failed index write leaves them. */
     expect((await rosterNow()).version).toBe(before.version);
     expect(await offers()).toHaveLength(1);
-    expect(await store().getVaultKeyIndex(CO)).toEqual(indexBefore);
+    expect(await readCompany((reads) => reads.getVaultKeyIndex())).toEqual(indexBefore);
   });
 
   it('A GOOD OFFER FOLDS INTO THE ROSTER AS ITS SIGNER SIGNED IT, AND THE OFFER IS GONE WITH THAT FILING', async () => {
@@ -320,15 +342,17 @@ describe('OFFERS, FOLDED BY A SEAT THE COMPANY BELIEVES', () => {
       (e) => e.store === 'company' && e.kind === 'roster' && e.version > 1
     );
     expect(entered.map(({ filedBy: _f, ...body }) => body)).toEqual([
-      companyRecordEntry((await store().newestRoster(CO))!)
+      companyRecordEntry((await keptNow.at(CO).read((reads) => reads.newestRoster()))!)
     ]);
     expect(entered[0]!.filedBy.publicKey).toBe(ADA.statement.signingKey);
     /* Bo's entry keeps the directory entry his own wallet signed, beside his keys. */
     const bo = (await rosterNow()).account.signers.find((x) => x.id === ID.bo)!;
     expect(bo.directoryEntry?.statement).toEqual(BO.statement);
     /* RED WHEN: the index the service keeps carries a wallet key. */
-    expect(await store().getVaultKeyIndex(CO)).not.toHaveProperty('committeeKeys');
-    expect(JSON.stringify(await store().getVaultKeyIndex(CO))).not.toContain(BO.committeeKey.value.toLowerCase());
+    expect(await readCompany((reads) => reads.getVaultKeyIndex())).not.toHaveProperty('committeeKeys');
+    expect(JSON.stringify(await readCompany((reads) => reads.getVaultKeyIndex()))).not.toContain(
+      BO.committeeKey.value.toLowerCase()
+    );
   });
 
   it('AN OFFER THAT DOES NOT MATCH THE ROSTER IS REFUSED, NEVER FOLDED, AND STAYS OPEN UNTIL ITS OWN SIGNER OFFERS AGAIN', async () => {
@@ -455,7 +479,7 @@ describe('OFFERS, FOLDED BY A SEAT THE COMPANY BELIEVES', () => {
     expect(await offers()).toHaveLength(1);
     const now = await rosterNow();
     const file = async (index: ReturnType<typeof vaultKeyIndexOf>) => {
-      const version = (await store().newestRoster(CO))!.version + 1;
+      const version = (await keptNow.at(CO).read((reads) => reads.newestRoster()))!.version + 1;
       const rec = signCompanyFiling(
         sealRoster(CO, { name: 'Acme', signers: now.account.signers }, version, 0, KEY),
         ADA.signingSecret as Hex
@@ -536,7 +560,9 @@ describe('OFFERS, FOLDED BY A SEAT THE COMPANY BELIEVES', () => {
       },
       viewOver(api('bo'), CO)
     );
-    const kept = (await store().vaultKeysOffersOf(CO)).find((o) => o.seat === BO.seat)! as VaultKeysOffer;
+    const kept = (await readCompany((reads) => reads.vaultKeysOffersOf())).find(
+      (o) => o.seat === BO.seat
+    )! as VaultKeysOffer;
     const why = vaultKeysOfferOpened(CO, kept, KEY as Hex, LABEL, ADDRESS);
     expect(typeof why).toBe('string');
     const before = (await rosterNow()).version;
@@ -551,7 +577,7 @@ describe('OFFERS, FOLDED BY A SEAT THE COMPANY BELIEVES', () => {
     /* Ada's seat files Bo's entry naming another person: every device refuses that entry, for good. */
     const now = await rosterNow();
     const honestBo = now.account.signers.find((x) => x.id === ID.bo)!;
-    const version = (await store().newestRoster(CO))!.version + 1;
+    const version = (await keptNow.at(CO).read((reads) => reads.newestRoster()))!.version + 1;
     const signers = now.account.signers.map((x) => (x.id === ID.bo ? { ...x, userId: 'mallory' } : x));
     const rec = signCompanyFiling(sealRoster(CO, { name: 'Acme', signers }, version, 0, KEY), ADA.signingSecret as Hex);
     expect((await rosterFiledByAda(rec, { folded: [], index: vaultKeyIndexOf({ id: CO, signers }) })).status).toBe(201);
@@ -561,7 +587,7 @@ describe('OFFERS, FOLDED BY A SEAT THE COMPANY BELIEVES', () => {
     const bo = () => rosterNow().then((r) => r.account.signers.filter((x) => x.id === ID.bo));
     /* RED WHEN: a device folds an offer into an entry it does not believe, and files that entry on as if it did. */
     expect((await bo()).map((x) => x.userId)).toEqual([honestBo.userId]);
-    expect((await store().newestRoster(CO))!.version).toBe(version + 1);
+    expect((await keptNow.at(CO).read((reads) => reads.newestRoster()))!.version).toBe(version + 1);
     expect(await offers()).toEqual([]);
     /* Bo's vault keys rewritten by Ada's seat: the fold that follows carries his own keys from the version before, never Ada's. */
     const adas = walletOf(ADA).recordsKey;
@@ -615,7 +641,7 @@ describe('OFFERS, FOLDED BY A SEAT THE COMPANY BELIEVES', () => {
       directoryEntry: null
     };
     const signers = [...now.account.signers, deeEntry];
-    const version = (await store().newestRoster(CO))!.version + 1;
+    const version = (await keptNow.at(CO).read((reads) => reads.newestRoster()))!.version + 1;
     const rec = signCompanyFiling(sealRoster(CO, { name: 'Acme', signers }, version, 0, KEY), ADA.signingSecret as Hex);
     chains.set(CO, seated([ADA, BO, DEE]));
     try {
@@ -660,7 +686,7 @@ describe('OFFERS, FOLDED BY A SEAT THE COMPANY BELIEVES', () => {
       /* RED WHEN: a fold makes an entry the device itself would refuse - a wallet no opening proves for her seat - and files it. */
       expect(folded.folded).toEqual([]);
       expect(folded.refused.map((r) => r.seat)).toEqual([DEE.seat]);
-      expect((await store().newestRoster(CO))!.version).toBe(version);
+      expect((await keptNow.at(CO).read((reads) => reads.newestRoster()))!.version).toBe(version);
     } finally {
       await keptNow.vaultKeysOffersGone(CO, [{ seat: DEE.seat, person: 'dee' }]);
       chains.set(CO, seated([ADA, BO]));
@@ -672,12 +698,12 @@ describe('VAULT KEYS ARE KEPT FOR ANY ENTRY THE PERSON FILED FOR THE SEAT, NEVER
   it("a member's entry filed first on a newcomer's seat does not stop the newcomer's vault keys being kept, and the squatter's own keys for their own seat are kept too", async () => {
     /* Dee is a newcomer, seated on the chain; before her device files her entry, Bo files one for her seat under his own wallet and filing key. */
     const DEE = seatOf('dee', 5);
-    const acme = (await store().getAccount(CO))!;
+    const acme = (await readCompany((reads) => reads.getAccount()))!;
     await keptNow.account({ ...acme, memberUserIds: [...acme.memberUserIds, 'dee'] });
     chains.set(CO, seated([ADA, BO, DEE]));
     try {
       const file = async (person: string, entry: unknown) => {
-        const version = (await store().directoryFilingsOf(CO)).length + 1;
+        const version = (await readCompany((reads) => reads.directoryFilingsOf())).length + 1;
         return sendAs(person)(`/api/accounts/${CO}/directory/${version}`, {
           method: 'POST',
           body: JSON.stringify({ company: CO, version, change: { kind: 'claim', entry } })
@@ -734,6 +760,41 @@ describe('VAULT KEYS ARE KEPT FOR ANY ENTRY THE PERSON FILED FOR THE SEAT, NEVER
       chains.set(CO, seated([ADA, BO]));
     }
   });
+
+  it('TWO ROSTERS FILED AT ONCE UNDER ONE VERSION: ONE IS KEPT, AND THE OTHER IS ANSWERED BY NAME AS A VERSION ALREADY FILED', async () => {
+    const now = await rosterNow();
+    const version = (await keptNow.at(CO).read((reads) => reads.newestRoster()))!.version + 1;
+    const index = vaultKeyIndexOf({ id: CO, signers: now.account.signers });
+    const rosterNamed = (name: string) =>
+      signCompanyFiling(
+        sealRoster(CO, { name, signers: now.account.signers }, version, 0, KEY),
+        ADA.signingSecret as Hex
+      );
+    /* Both filings read the same next version while the company's head row is held, so both reach the write. */
+    const gate = aGate();
+    const locked = aGate();
+    const held = store()
+      .at(await scopeOf())
+      .write(async () => {
+        locked.open();
+        await gate.shut;
+      });
+    await locked.shut;
+    const filing = [rosterNamed('Acme'), rosterNamed('Acme Ltd')].map((rec) =>
+      sendAs('ada')(`/api/accounts/${CO}/roster`, {
+        method: 'POST',
+        body: JSON.stringify({ roster: { version, message: toCompanyWire(rec) }, folded: [], index })
+      })
+    );
+    while ((await waitingOnALock()) < 2) await new Promise((done) => setTimeout(done, 10));
+    gate.open();
+    await held;
+    const answers = await Promise.all(filing);
+    /* RED WHEN: the filing that lost the race is answered 503, as if the store could not be reached. */
+    expect(answers.map((r) => r.status).sort()).toEqual([201, 409]);
+    expect(bodyField(answers.find((r) => r.status === 409)!.body, 'refused')).toBe('version-already-filed');
+    expect((await keptNow.at(CO).read((reads) => reads.newestRoster()))!.version).toBe(version);
+  });
 });
 
 describe("AN OFFER ACROSS A CHANGE OF THE COMPANY'S KEY", () => {
@@ -751,7 +812,7 @@ describe("AN OFFER ACROSS A CHANGE OF THE COMPANY'S KEY", () => {
     };
     chains.set(CO, seated([ADA, BO]));
     await offer(BO);
-    const kept = JSON.stringify(await store().vaultKeysOffersOf(CO));
+    const kept = JSON.stringify(await readCompany((reads) => reads.vaultKeysOffersOf()));
     /* RED WHEN: an offer is sealed without asking whether sealing is paused, so the signer who left reads it. */
     await expect(
       offerVaultKeysHere(
@@ -768,11 +829,11 @@ describe("AN OFFER ACROSS A CHANGE OF THE COMPANY'S KEY", () => {
         viewOver(api('bo'), CO)
       )
     ).rejects.toThrow(CompanyKeyBeingChanged);
-    expect(JSON.stringify(await store().vaultKeysOffersOf(CO))).toBe(kept);
-    const version = (await store().newestRoster(CO))!.version;
+    expect(JSON.stringify(await readCompany((reads) => reads.vaultKeysOffersOf()))).toBe(kept);
+    const version = (await keptNow.at(CO).read((reads) => reads.newestRoster()))!.version;
     /* RED WHEN: a fold files the roster's next version while sealing is paused. */
     await expect(foldOffersHere({ ...deviceOf(ADA), viewingKey: paused })).rejects.toThrow(CompanyKeyBeingChanged);
-    expect((await store().newestRoster(CO))!.version).toBe(version);
+    expect((await keptNow.at(CO).read((reads) => reads.newestRoster()))!.version).toBe(version);
   });
 
   it('ONE MADE BEFORE THE CHANGE IS STILL FOLDED AFTER IT, AND ONE MADE AFTER IS SEALED UNDER THE KEY IN FORCE', async () => {
@@ -794,7 +855,7 @@ describe("AN OFFER ACROSS A CHANGE OF THE COMPANY'S KEY", () => {
     /* RED WHEN: an offer made before the change, sealed under the founding key, is refused once the key changes. */
     expect((await foldOffersHere({ ...deviceOf(ADA), viewingKey: after })).folded).toEqual([BO.seat]);
     /* RED WHEN: the roster version a fold files after the change is sealed at the epoch of a key the signer who left holds. */
-    expect((await store().newestRoster(CO))!.keyEpoch).toBe(1);
+    expect((await keptNow.at(CO).read((reads) => reads.newestRoster()))!.keyEpoch).toBe(1);
     await offerVaultKeysHere(
       CO,
       {
@@ -808,7 +869,9 @@ describe("AN OFFER ACROSS A CHANGE OF THE COMPANY'S KEY", () => {
       },
       viewOver(api('bo'), CO)
     );
-    const kept = (await store().vaultKeysOffersOf(CO)).find((o) => o.seat === BO.seat)! as VaultKeysOffer;
+    const kept = (await readCompany((reads) => reads.vaultKeysOffersOf())).find(
+      (o) => o.seat === BO.seat
+    )! as VaultKeysOffer;
     /* RED WHEN: an offer made after the change is sealed under the founding key, which the signer who left still holds. */
     expect(typeof openVaultKeysOffer(CO, kept, key1)).toBe('object');
     expect(typeof openVaultKeysOffer(CO, kept, KEY as Hex)).toBe('string');

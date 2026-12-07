@@ -100,18 +100,15 @@ const afterTheLegsWindow = () => vi.setSystemTime((now + 60) * 1000);
 const UNPAID = [1, 2];
 
 const { store } = database;
-await store.putUser(
-  {
-    id: USER,
-    email: 'ada@northwind.example',
-    name: 'ada',
-    keyBundle: null,
-    keyBundleVersion: 0,
-    walletKey: walletKeyOf(addressOfSlot(SLOT, NETWORK)),
-    createdAt: '2026-09-23T00:00:00.000Z'
-  },
-  0
-);
+await store.makePerson({
+  id: USER,
+  email: 'ada@northwind.example',
+  name: 'ada',
+  keyBundle: null,
+  keyBundleVersion: 0,
+  walletKey: walletKeyOf(addressOfSlot(SLOT, NETWORK)),
+  createdAt: '2026-09-23T00:00:00.000Z'
+});
 /* The service makes each company; its people, run, leg and retry are made as a signer's device makes them. */
 const accounts = new AccountService(store, ledger, MidnightCommitments);
 
@@ -127,10 +124,12 @@ const aStoppedRun = async (name: string) => {
   );
   const { viewingKey } = created;
   const account = created.account.id;
-  const rec = (await store.getAccount(account))!;
-  for (const s of openAccount(rec, viewingKey, await store.newestRoster(account)).signers)
+  const { scope } = created;
+  const company = store.at(scope);
+  const rec = (await company.read((reads) => reads.getAccount()))!;
+  for (const s of openAccount(rec, viewingKey, await company.read((reads) => reads.newestRoster())).signers)
     if (typeof s.leafCommitment === 'string') leaves.set(`${account} ${s.id}`, s.leafCommitment);
-  await seats.claimOn(store, account, USER, created.secrets[0]!.signingSecret, 0x62);
+  await seats.claimOn(company, account, USER, created.secrets[0]!.signingSecret, 0x62);
   const here = {
     accountId: account,
     viewingKey: viewingKey as Hex,
@@ -151,17 +150,17 @@ const aStoppedRun = async (name: string) => {
     })
   );
   const companyAddress = rec.contractAddress ?? null;
-  const runId = await aRunDrawnHere(store, here, '2026-08', people, companyAddress);
+  const runId = await aRunDrawnHere(company, here, '2026-08', people, companyAddress);
   const seat = created.secrets[0]!;
   const by = { seat: seat.signerId, signingSecret: seat.signingSecret as Hex, vault: VAULT, account: companyAddress };
   atTheLegsRaise();
   /* The leg, raised and written down on Ada's device and taken by the chain, whose window then closes with #2 and #3 unpaid. */
-  const leg = await aLegWrittenDownHere(store, here, runId, people, {
+  const leg = await aLegWrittenDownHere(company, here, runId, people, {
     ...by,
     opensAt: BigInt(LEG_WINDOW.opensAt),
     closesAt: BigInt(LEG_WINDOW.closesAt)
   });
-  const raised = openSealedRun((await store.getRun(runId))!, viewingKey as Hex);
+  const raised = openSealedRun((await company.read((reads) => reads.getRun(runId)))!, viewingKey as Hex);
   const legRaised = Object.values(raised.payout!)[0]!;
   await ledger.proposeRun(
     account,
@@ -182,7 +181,7 @@ const aStoppedRun = async (name: string) => {
   );
   afterTheLegsWindow();
   /* The retry of #2 and #3, written down on Ada's device and not yet sent. */
-  const retry = await aRetryWrittenDownHere(store, here, runId, UNPAID, {
+  const retry = await aRetryWrittenDownHere(company, here, runId, UNPAID, {
     ...by,
     opensAt: BigInt(WINDOW.opensAt),
     closesAt: BigInt(WINDOW.closesAt)
@@ -190,6 +189,7 @@ const aStoppedRun = async (name: string) => {
   const filer = signingPublicKeyOf(seat.signingSecret as Hex);
   return {
     account,
+    scope,
     viewingKey,
     runId,
     signer: seat.signerId,
@@ -259,7 +259,7 @@ const recordsHere = (c: Company) =>
     person: USER,
     sealedState: c.sealedState,
     registry: productAssets,
-    kept: () => store,
+    kept: () => store.at(c.scope),
     openOnChain: async () => (await ledger.status(c.account))?.openProposals ?? []
   });
 /** What a signer's device pays the people at `indices` of the leg: their recorded payments. */
@@ -270,7 +270,11 @@ const digestOf = (payments: readonly { kind: string; token: string; amount: stri
 
 describe('A RETRY WRITTEN DOWN ON A DEVICE IS SENT ONLY FROM THE CURRENT PAGE, AS THE CALL IT PROVED', () => {
   const send = (c: Company & { retryId?: string; filer: string }, more: Record<string, unknown>) =>
-    post(`/api/proposals/${c.retryId}/send`, { tx: Buffer.from('{}').toString('base64'), filer: c.filer, ...more });
+    post(`/api/accounts/${c.account}/proposals/${c.retryId}/send`, {
+      tx: Buffer.from('{}').toString('base64'),
+      filer: c.filer,
+      ...more
+    });
 
   it('3c. A RETRY SEND FROM AN OUT-OF-DATE PAGE, OR CARRYING WHAT THE DEVICE CHECKED, IS REFUSED, AND NOTHING IS SENT', async () => {
     const c = seeded.written;

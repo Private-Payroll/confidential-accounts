@@ -1,115 +1,43 @@
 import { describe, expect, it } from 'vitest';
-import type { RecordName } from '../../../src/midnight/record-tree.js';
-import { companyViewFor, viewHeldOver, ViewEnded, type CompanyView, type HeldReader } from './company-view.js';
+
+import type { ManifestEntry } from '../../../src/midnight/record-manifest.js';
+import type { RecordsAsked } from '../../../src/midnight/records-held.js';
+import { companyViewFor, ViewEnded, viewHeldOver } from './company-view.js';
+import {
+  A_HEADER,
+  aDirectoryFiling,
+  anEntry,
+  aReadHere,
+  aService,
+  aView,
+  COMPANY,
+  heldAt,
+  type Holders,
+  holdersOf,
+  movedBy,
+  NO_HELD,
+  NOTHING_LANDED,
+  seated
+} from './company-view.test-support.js';
 import {
   ANOTHER_SIGNER_CHANGED,
   Baseline,
   CompanyChangedMeanwhile,
   ENDED_BY_ANOTHER_SIGNER,
   GRANTS_NAME,
+  type HoldersStanding,
   holdersStandingOf,
   probe
 } from './company-view-probe.js';
+import {
+  AskTooLong,
+  type RecordWrite,
+  type ServiceCall,
+  serviceSource,
+  superAdminAsks,
+  treeServiceOf
+} from './records-source.js';
 import { LANDED_EVERY_MS, LANDED_WITHIN_MS } from './watched-on-the-chain.js';
-import { AskTooLong, serviceSource, superAdminAsks, treeServiceOf, type ServiceCall } from './records-source.js';
-import type { ReadHere } from './records-anchored-here.js';
-import { vaultsReadInTheView, withoutTheAccount } from './vaults-read-in-the-view.js';
-import type { VaultOnChainOnTheWire } from './vault-worker-client.js';
-import { vaultStandingHere } from './vault-read-here.js';
-
-const COMPANY = 'c1';
-
-/** A service in memory: the directory, the newest version entered of each record, and every call made to it. */
-const aService = () => {
-  const state = {
-    directory: 2,
-    newest: new Map<string, number>(),
-    refuseWrites: false,
-    dropAnswers: false,
-    people: [] as unknown[]
-  };
-  const calls: { readonly path: string; readonly method: string; readonly body: any }[] = [];
-  const call: ServiceCall = async (path, init) => {
-    const method = init?.method ?? 'GET';
-    const body = init?.body === undefined ? undefined : JSON.parse(String(init.body));
-    calls.push({ path, method, body });
-    const p = path.split('?')[0]!;
-    if (method !== 'GET' && !init?.read) {
-      if (state.refuseWrites) throw new Error('refused');
-      if (p.endsWith('/manifest/entries') || p.endsWith('/tree/headers'))
-        for (const e of body.entries ?? [])
-          state.newest.set(`${e.kind}:${e.id}`, Math.max(e.version, state.newest.get(`${e.kind}:${e.id}`) ?? 0));
-      if (p.includes('/directory/')) state.directory = body.version;
-      if (state.dropAnswers) throw new Error('the connection dropped');
-      return { ok: true };
-    }
-    if (p.endsWith('/directory'))
-      return { filings: Array.from({ length: state.directory }, (_, i) => ({ company: COMPANY, version: i + 1 })) };
-    if (p.endsWith('/manifest/newest'))
-      return { versions: body.records.map((r: RecordName) => state.newest.get(`${r.kind}:${r.id}`) ?? 0) };
-    if (p.endsWith('/records/read') && !p.endsWith('/vault-records/read'))
-      return {
-        records: body.records.map((r: { kind: string; id: string }) => ({ kind: r.kind, id: r.id, filed: null }))
-      };
-    if (p.endsWith('/vault-records/read')) return { records: body.records.map(() => ({ filed: null })) };
-    if (p.endsWith('/handovers'))
-      return {
-        handovers:
-          body.people === undefined
-            ? body.vendors.map((v: string) => ({ inbox: v === 'v-invited' ? 'sealed' : null }))
-            : body.people.map(() => null)
-      };
-    if (p.endsWith('/proposals')) return { proposals: [] };
-    if (p.endsWith('/people')) return { people: state.people };
-    if (p.endsWith('/tree/pending')) return { entries: [] };
-    return {};
-  };
-  return {
-    state,
-    calls,
-    call,
-    readsOf: (end: string) => calls.filter((c) => c.path.split('?')[0]!.endsWith(end)).length
-  };
-};
-
-/** Who holds the company, as the chain answers it here. */
-interface Holders {
-  seats: string[];
-  approvals: number;
-  adoptedVaults: string[];
-  threshold: number;
-  committee: { tag: string; value: string }[];
-  vaultThresholds: { vault: string; threshold: number }[];
-  policyBar: number | null;
-}
-const seated = (...seats: string[]): Holders => ({
-  seats,
-  approvals: 1,
-  adoptedVaults: ['v1'],
-  threshold: 1,
-  committee: [],
-  vaultThresholds: [],
-  policyBar: null
-});
-
-const holdersOf = (h: Holders) => ({
-  holders: async () => h,
-  onChain: async () => ({ landed: [], now: { approvals: 1 } }) as never,
-  builder: { anchorHeads: async () => ({}) as never }
-});
-
-const NO_HELD: HeldReader = async () => ({}) as ReadHere;
-
-const aView = (held: HeldReader = NO_HELD, filer?: string) => {
-  const service = aService();
-  const chain = seated('a', 'b');
-  const view: CompanyView<Holders> = companyViewFor(
-    serviceSource(service.call, COMPANY),
-    { ...holdersOf(chain), ...(filer === undefined ? {} : { filer: () => filer }) },
-    held
-  );
-  return { service, chain, view };
-};
 
 const person = (i: number) => ({ kind: 'person' as const, id: `p${i}` });
 
@@ -168,15 +96,15 @@ describe('a view reads each thing once, however many ask, and joins what is aske
   });
 
   it('proves every declared record in one held read, and reads held again only when something new is declared', async () => {
-    const asked: unknown[] = [];
+    const asked: RecordsAsked[] = [];
     const { view } = aView(async (_v, a) => {
       asked.push(a);
-      return {} as ReadHere;
+      return aReadHere();
     });
     view.declare({ records: [{ store: 'company', ...person(1) }] });
     await Promise.all([view.held({ records: [{ store: 'company', ...person(2) }] }), view.held()]);
     expect(asked).toHaveLength(1);
-    expect((asked[0] as { records: unknown[] }).records).toHaveLength(2);
+    expect(asked[0]?.records).toHaveLength(2);
     await view.held({ records: [{ store: 'company', ...person(1) }] });
     expect(asked).toHaveLength(1);
     await view.held({ kinds: [{ store: 'company', kind: 'run' }] });
@@ -184,10 +112,10 @@ describe('a view reads each thing once, however many ask, and joins what is aske
   });
 
   it("reads held again for no record of a kind already declared: the kind's read proves every record of it", async () => {
-    const asked: unknown[] = [];
+    const asked: RecordsAsked[] = [];
     const { view } = aView(async (_v, a) => {
       asked.push(a);
-      return { records: { history: new Map(), notYetAnchored: [] } } as unknown as ReadHere;
+      return aReadHere();
     });
     const proposal = (id: string) => ({ store: 'proposal' as const, kind: 'proposal', id });
     await view.held({ kinds: [{ store: 'proposal', kind: 'proposal' }] });
@@ -197,7 +125,7 @@ describe('a view reads each thing once, however many ask, and joins what is aske
     await view.held({ records: [{ store: 'company', ...person(1) }] });
     /* RED WHEN: a record of a kind not declared is taken as proven by another kind's read. */
     expect(asked).toHaveLength(2);
-    expect((asked[1] as { records: unknown[] }).records).toEqual([{ store: 'company', ...person(1) }]);
+    expect(asked[1]?.records).toEqual([{ store: 'company', ...person(1) }]);
   });
 
   it("lets go of the held answer, what is built on it and the chain's head once, for a body newer than it, and never twice", async () => {
@@ -208,12 +136,12 @@ describe('a view reads each thing once, however many ask, and joins what is aske
         ...holdersOf(seated('a', 'b')),
         onChain: async () => {
           chain += 1;
-          return { landed: [], now: { approvals: 1 } } as never;
+          return NOTHING_LANDED;
         }
       },
       async () => {
         held += 1;
-        return {} as ReadHere;
+        return aReadHere();
       }
     );
     const layer = () =>
@@ -384,18 +312,18 @@ describe("A VIEW READS WHO HOLDS THE ACCOUNT, THE COMMITTEE CHANGE OWED, THE VAU
 });
 
 describe('a view writes only when the company is as it read it', () => {
-  const entry = (id: string, version: number) =>
-    ({ store: 'company', kind: 'person', id, version, digest: '0x00', filedBy: {} }) as never;
   /** `e`, filed by the seat whose filing key is `publicKey`. */
-  const filedBy = (e: never, publicKey: string) =>
-    ({ ...(e as object), filedBy: { publicKey, signature: '00' } }) as never;
+  const filedBy = (e: ManifestEntry, publicKey: string): ManifestEntry => ({
+    ...e,
+    filedBy: { publicKey, signature: '00' }
+  });
 
   it('checks in three requests, then writes', async () => {
     const { service, view } = aView();
     await view.filings();
     await view.holders();
     const before = service.calls.length;
-    await view.write([{ to: 'entries', entries: [entry('p1', 1)] }]);
+    await view.write([{ to: 'entries', entries: [anEntry('p1', 1)] }]);
     expect(service.calls.slice(before).map((c) => c.path.split('/').slice(-2).join('/'))).toEqual([
       'c1/directory',
       'manifest/newest',
@@ -408,7 +336,7 @@ describe('a view writes only when the company is as it read it', () => {
     const { service, view } = aView();
     await view.filings();
     service.state.directory = 3;
-    await expect(view.write([{ to: 'entries', entries: [entry('p1', 1)] }])).rejects.toThrow(ANOTHER_SIGNER_CHANGED);
+    await expect(view.write([{ to: 'entries', entries: [anEntry('p1', 1)] }])).rejects.toThrow(ANOTHER_SIGNER_CHANGED);
     expect(service.readsOf('/manifest/entries')).toBe(0);
     await expect(view.filings()).rejects.toBeInstanceOf(ViewEnded);
   });
@@ -427,7 +355,7 @@ describe('a view writes only when the company is as it read it', () => {
     service.state.newest.set('person:p7', 4);
     const refused = await view.write([{ to: 'roster', body: {} }]).catch((e: unknown) => e);
     expect(refused).toBeInstanceOf(CompanyChangedMeanwhile);
-    expect((refused as CompanyChangedMeanwhile).moved).toEqual(['person p7']);
+    expect(movedBy(refused)).toEqual(['person p7']);
   });
 
   it('stops before its first write when the read grants moved after it began, though it never served them', async () => {
@@ -445,7 +373,7 @@ describe('a view writes only when the company is as it read it', () => {
     service.state.newest.set('pool:v1', 5);
     service.state.newest.set('person:p3', 2);
     const refused = await view.write([{ to: 'roster', body: {} }]).catch((e: unknown) => e);
-    expect((refused as CompanyChangedMeanwhile).moved).toEqual(['person p3', 'pool v1']);
+    expect(movedBy(refused)).toEqual(['person p3', 'pool v1']);
   });
 
   it('stops before writing when a person the people list served was filed again by someone else, though never read by name', async () => {
@@ -456,7 +384,7 @@ describe('a view writes only when the company is as it read it', () => {
     service.state.newest.set('person:p5', 2);
     const refused = await view.write([{ to: 'roster', body: {} }]).catch((e: unknown) => e);
     expect(refused).toBeInstanceOf(CompanyChangedMeanwhile);
-    expect((refused as CompanyChangedMeanwhile).moved).toEqual(['person p5']);
+    expect(movedBy(refused)).toEqual(['person p5']);
     expect(service.readsOf('/roster')).toBe(0);
   });
 
@@ -467,15 +395,13 @@ describe('a view writes only when the company is as it read it', () => {
     await view.write([{ to: 'roster', body: {} }]);
     service.state.newest.set('person:p6', 1);
     const refused = await view.write([{ to: 'roster', body: {} }]).catch((e: unknown) => e);
-    expect((refused as CompanyChangedMeanwhile).moved).toEqual(['person p6']);
+    expect(movedBy(refused)).toEqual(['person p6']);
   });
 
   it('stops before writing when a record of a kind it read whole, named by the step, was entered again by someone else', async () => {
     const proposal = { store: 'proposal' as const, kind: 'proposal', id: 'p1' };
     /* The kind's held read proves the proposal at its version 1, and nothing newer waiting. */
-    const heldAtOne = {
-      records: { history: new Map([['proposal:proposal:p1', [{ version: 1 }]]]), notYetAnchored: [] }
-    } as unknown as ReadHere;
+    const heldAtOne = await aReadHere({ history: new Map([['proposal:proposal:p1', [heldAt(1)]]]) });
     const { service, view } = aView(async () => heldAtOne);
     service.state.newest.set('proposal:p1', 1);
     await view.held({ kinds: [{ store: 'proposal', kind: 'proposal' }] });
@@ -486,19 +412,16 @@ describe('a view writes only when the company is as it read it', () => {
     service.state.newest.set('proposal:p1', 2);
     /* RED WHEN: the step's write goes ahead though a proposal it named moved after the kind's read. */
     const refused = await view.write([{ to: 'roster', body: {} }]).catch((e: unknown) => e);
-    expect((refused as CompanyChangedMeanwhile).moved).toEqual(['proposal p1']);
+    expect(movedBy(refused)).toEqual(['proposal p1']);
   });
 
   it('does not stop on a waiting entry of a record of a kind it read whole that the read saw and left out, and stops on one entered after it', async () => {
     const proposal = { store: 'proposal' as const, kind: 'proposal', id: 'p1' };
     /* The kind's held read believes the proposal at version 1, and saw version 2 waiting, filed by a seat it does not place. */
-    const leftOut = {
-      records: {
-        history: new Map([['proposal:proposal:p1', [{ version: 1 }]]]),
-        notYetAnchored: [],
-        seenWaiting: new Map([['proposal:proposal:p1', 2]])
-      }
-    } as unknown as ReadHere;
+    const leftOut = await aReadHere({
+      history: new Map([['proposal:proposal:p1', [heldAt(1)]]]),
+      seenWaiting: new Map([['proposal:proposal:p1', 2]])
+    });
     const { service, view } = aView(async () => leftOut);
     service.state.newest.set('proposal:p1', 2);
     await view.held({ kinds: [{ store: 'proposal', kind: 'proposal' }] });
@@ -519,13 +442,13 @@ describe('a view writes only when the company is as it read it', () => {
     await again.view.held({ records: [proposal] });
     /* RED WHEN: an entry made after the read is taken in, as a later read of the newest would take it, and the write goes ahead. */
     const refused = await again.view.write([{ to: 'roster', body: {} }]).catch((e: unknown) => e);
-    expect((refused as CompanyChangedMeanwhile).moved).toEqual(['proposal p1']);
+    expect(movedBy(refused)).toEqual(['proposal p1']);
   });
 
   it('does not take a version that jumps past its own next one as its own', async () => {
     const { service, view } = aView();
     await view.newest([{ store: 'company', ...person(7) }]);
-    await view.write([{ to: 'entries', entries: [entry('p7', 3)] }]);
+    await view.write([{ to: 'entries', entries: [anEntry('p7', 3)] }]);
     expect(service.state.newest.get('person:p7')).toBe(3);
     await expect(view.write([{ to: 'roster', body: {} }])).rejects.toBeInstanceOf(CompanyChangedMeanwhile);
   });
@@ -533,7 +456,7 @@ describe('a view writes only when the company is as it read it', () => {
   it('takes the entries of its own a header it files carries as its own, and writes again', async () => {
     const { view } = aView(NO_HELD, 'aa'.repeat(32));
     await view.newest([{ store: 'company', ...person(7) }]);
-    await view.write([{ to: 'header', header: {} as never, entries: [filedBy(entry('p7', 1), 'AA'.repeat(32))] }]);
+    await view.write([{ to: 'header', header: A_HEADER, entries: [filedBy(anEntry('p7', 1), 'AA'.repeat(32))] }]);
     /* RED WHEN: a lost entry this device files again with its header is taken for another signer's change. */
     await expect(view.write([{ to: 'roster', body: {} }])).resolves.toHaveLength(1);
   });
@@ -543,11 +466,11 @@ describe('a view writes only when the company is as it read it', () => {
     await view.filings();
     service.state.directory = 3;
     /* RED WHEN: a repair is stopped by the check before a write, as though it changed what the step read. */
-    await expect(view.tree.refileHeader!(COMPANY, {} as never, [])).resolves.toBe(true);
+    await expect(view.tree.refileHeader!(COMPANY, A_HEADER, [])).resolves.toBe(true);
     expect(service.readsOf('/tree/headers')).toBe(1);
     service.state.refuseWrites = true;
     /* RED WHEN: a repair refused or unanswered ends the view, so the held read the repair was for throws ViewEnded. */
-    await expect(view.tree.refileHeader!(COMPANY, {} as never, [])).resolves.toBe(false);
+    await expect(view.tree.refileHeader!(COMPANY, A_HEADER, [])).resolves.toBe(false);
     expect(view.ended).toBeNull();
     const filings = service.readsOf('/directory');
     await Promise.all([view.filings(), view.filings()]);
@@ -556,17 +479,17 @@ describe('a view writes only when the company is as it read it', () => {
   });
 
   it('takes its own entries a re-filed header carries as its own only when the service answered it kept', async () => {
-    const own = [filedBy(entry('p7', 1), 'AA'.repeat(32))];
+    const own = [filedBy(anEntry('p7', 1), 'AA'.repeat(32))];
     const kept = aView(NO_HELD, 'aa'.repeat(32));
     await kept.view.newest([{ store: 'company', ...person(7) }]);
-    await expect(kept.view.tree.refileHeader!(COMPANY, {} as never, own)).resolves.toBe(true);
+    await expect(kept.view.tree.refileHeader!(COMPANY, A_HEADER, own)).resolves.toBe(true);
     /* RED WHEN: a re-file the service kept is taken for another signer's change. */
     await expect(kept.view.write([{ to: 'roster', body: {} }])).resolves.toHaveLength(1);
     const lost = aView(NO_HELD, 'aa'.repeat(32));
     await lost.view.newest([{ store: 'company', ...person(7) }]);
     /* The entry is entered meanwhile, and the re-file's answer never comes back: whose version it is, is not known. */
     lost.service.state.dropAnswers = true;
-    await expect(lost.view.tree.refileHeader!(COMPANY, {} as never, own)).resolves.toBe(false);
+    await expect(lost.view.tree.refileHeader!(COMPANY, A_HEADER, own)).resolves.toBe(false);
     lost.service.state.dropAnswers = false;
     /* RED WHEN: an unanswered re-file is taken as this device's own, so another seat's version entered meanwhile is passed over. */
     await expect(lost.view.write([{ to: 'roster', body: {} }])).rejects.toBeInstanceOf(CompanyChangedMeanwhile);
@@ -575,27 +498,26 @@ describe('a view writes only when the company is as it read it', () => {
   it("does not take another seat's entry a header it files carries as its own, so the next write stops on it", async () => {
     const { view } = aView(NO_HELD, 'aa'.repeat(32));
     await view.newest([{ store: 'company', ...person(7) }]);
-    await view.write([{ to: 'header', header: {} as never, entries: [filedBy(entry('p7', 1), 'bb'.repeat(32))] }]);
+    await view.write([{ to: 'header', header: A_HEADER, entries: [filedBy(anEntry('p7', 1), 'bb'.repeat(32))] }]);
     /* RED WHEN: another seat's entry the service lost, carried again by this device's header, moves the view's reading on, so a write built on the older version passes. */
     const refused = await view.write([{ to: 'roster', body: {} }]).catch((e: unknown) => e);
-    expect((refused as CompanyChangedMeanwhile).moved).toEqual(['person p7']);
+    expect(movedBy(refused)).toEqual(['person p7']);
   });
 
   it('takes two versions of one record entered in one write as its own, whatever order they are given in', async () => {
     const { view } = aView();
     await view.newest([{ store: 'company', ...person(7) }]);
-    await view.write([{ to: 'entries', entries: [entry('p7', 2), entry('p7', 1)] }]);
+    await view.write([{ to: 'entries', entries: [anEntry('p7', 2), anEntry('p7', 1)] }]);
     /* RED WHEN: versions entered newest first move the baseline once, and the next write stops on its own entry. */
     await expect(view.write([{ to: 'roster', body: {} }])).resolves.toHaveLength(1);
   });
 
   it('takes its own entry of a directory version it read as its own, though the versions between were never entered', async () => {
     const { view } = aView();
-    const directory = { store: 'directory', kind: 'directory', id: 'directory' } as const;
-    await view.newest([directory]);
+    await view.newest([{ store: 'directory', kind: 'directory', id: 'directory' }]);
     await view.filings();
     await view.write([
-      { to: 'entries', entries: [{ ...directory, version: 2, digest: '0x00', filedBy: {} } as never] }
+      { to: 'entries', entries: [{ ...anEntry('directory', 2), store: 'directory', kind: 'directory' }] }
     ]);
     /* RED WHEN: a device that passed over a directory version takes its own entry of the next one for another signer's change. */
     await expect(view.write([{ to: 'roster', body: {} }])).resolves.toHaveLength(1);
@@ -603,11 +525,10 @@ describe('a view writes only when the company is as it read it', () => {
 
   it('does not take an entry of a directory version past the one it read as its own', async () => {
     const { view } = aView();
-    const directory = { store: 'directory', kind: 'directory', id: 'directory' } as const;
-    await view.newest([directory]);
+    await view.newest([{ store: 'directory', kind: 'directory', id: 'directory' }]);
     await view.filings();
     await view.write([
-      { to: 'entries', entries: [{ ...directory, version: 3, digest: '0x00', filedBy: {} } as never] }
+      { to: 'entries', entries: [{ ...anEntry('directory', 3), store: 'directory', kind: 'directory' }] }
     ]);
     /* RED WHEN: an entry of a directory version the view never read is taken as its own, so a change it never saw passes. */
     await expect(view.write([{ to: 'roster', body: {} }])).rejects.toBeInstanceOf(CompanyChangedMeanwhile);
@@ -622,12 +543,12 @@ describe('a view writes only when the company is as it read it', () => {
         ...holdersOf(seated('a', 'b')),
         onChain: async () => {
           chain += 1;
-          return { landed: [], now: { approvals: 1 } } as never;
+          return NOTHING_LANDED;
         }
       },
       async () => {
         held += 1;
-        return {} as ReadHere;
+        return aReadHere();
       }
     );
     await Promise.all([counted.doors.onChain(), counted.held()]);
@@ -646,7 +567,7 @@ describe('a view writes only when the company is as it read it', () => {
     await Promise.all([view.standing('pr1'), view.standing('pr1'), view.callState(), view.callState()]);
     expect([service.readsOf('/standing'), service.readsOf('/call-state')]).toEqual([1, 1]);
     expect(service.calls.find((c) => c.path.endsWith('/standing'))).toMatchObject({
-      path: '/api/proposals/pr1/standing',
+      path: '/api/accounts/c1/proposals/pr1/standing',
       method: 'POST'
     });
     await view.write([{ to: 'proposal', id: 'pr1', act: 'approve', body: {} }]);
@@ -667,7 +588,7 @@ describe('a view writes only when the company is as it read it', () => {
         v.payoutState('v1'),
         v.account(),
         v.list('vaults'),
-        v.vaultRecords([{ vault: 'v1', record: 'pool' } as never])
+        v.vaultRecords([{ vault: 'v1', record: 'pool' }])
       ]);
     };
     await reads();
@@ -713,10 +634,10 @@ describe('a view writes only when the company is as it read it', () => {
     const chain = seated('a', 'b');
     const source = {
       ...serviceSource(service.call, COMPANY),
-      movesOf: (w: { to: string }) =>
-        w.to === 'proposal' ? <H extends Holders>(h: H): H => ({ ...h, seats: [...h.seats, 'c'] }) : undefined
+      movesOf: (w: RecordWrite) =>
+        w.to === 'proposal' ? <H extends HoldersStanding>(h: H): H => ({ ...h, seats: [...h.seats, 'c'] }) : undefined
     };
-    const held = viewHeldOver((from) => companyViewFor(source as never, holdersOf(chain), NO_HELD, from));
+    const held = viewHeldOver((from) => companyViewFor(source, holdersOf(chain), NO_HELD, from));
     await held.current().account();
     await held.current().write([{ to: 'proposal', id: 'p1', act: 'carry', body: {} }]);
     chain.seats = ['a', 'b', 'c'];
@@ -756,7 +677,9 @@ describe('a view writes only when the company is as it read it', () => {
     await view.write([{ to: 'vault-record', vault: 'v1', record: 'pool', version: 1, body: {} }]);
     await view.vaultRecords([{ vault: 'v1', record: 'pool' }]);
     expect(service.readsOf('/vault-records/read')).toBe(2);
-    expect(service.calls.some((c) => c.method === 'PUT' && c.path === '/api/vaults/v1/records/pool/1')).toBe(true);
+    expect(
+      service.calls.some((c) => c.method === 'PUT' && c.path === '/api/accounts/c1/vaults/v1/records/pool/1')
+    ).toBe(true);
   });
 
   it('refuses the record tree and the chain once it has ended, and never answers them from before', async () => {
@@ -787,8 +710,8 @@ describe('a view writes only when the company is as it read it', () => {
     await view.newest([{ store: 'company', ...person(7) }]);
     await view.filings();
     await view.write([
-      { to: 'entries', entries: [entry('p7', 1)] },
-      { to: 'directory', filing: { company: COMPANY, version: 3 } as never }
+      { to: 'entries', entries: [anEntry('p7', 1)] },
+      { to: 'directory', filing: aDirectoryFiling(3) }
     ]);
     await expect(view.write([{ to: 'roster', body: {} }])).resolves.toHaveLength(1);
   });
@@ -796,7 +719,7 @@ describe('a view writes only when the company is as it read it', () => {
   it('reads the directory again after filing it, and never answers from what it kept before', async () => {
     const { service, view } = aView();
     await view.filings();
-    await view.write([{ to: 'directory', filing: { company: COMPANY, version: 3 } as never }]);
+    await view.write([{ to: 'directory', filing: aDirectoryFiling(3) }]);
     expect((await view.filings()).length).toBe(3);
     expect(service.readsOf('/directory')).toBe(3);
   });
@@ -895,10 +818,10 @@ describe("AN INDEXER THAT DOES NOT SHOW THIS SIDE'S OWN SEND YET IS WAITED FOR, 
     const chain = seated('a', 'b');
     const source = {
       ...serviceSource(service.call, COMPANY),
-      movesOf: (w: { to: string }) =>
-        w.to === 'proposal' ? <H extends Holders>(h: H): H => ({ ...h, seats: [...h.seats, 'c'] }) : undefined
+      movesOf: (w: RecordWrite) =>
+        w.to === 'proposal' ? <H extends HoldersStanding>(h: H): H => ({ ...h, seats: [...h.seats, 'c'] }) : undefined
     };
-    const held = viewHeldOver((from) => companyViewFor(source as never, holdersOf(chain), NO_HELD, from));
+    const held = viewHeldOver((from) => companyViewFor(source, holdersOf(chain), NO_HELD, from));
     await held.current().account();
     await held.current().write([{ to: 'proposal', id: 'p1', act: 'carry', body: {} }]);
     /* RED WHEN: a view opened again after its own send forgets the reading before it, so a lagging indexer stops it at once. */
@@ -1008,7 +931,7 @@ describe("a vault's start and a proposal carried go through the view to their ow
     /* RED WHEN: a carried proposal is told to another route, or ends the view as if a call had gone to the chain. */
     expect(service.calls.at(-1)).toMatchObject({
       method: 'POST',
-      path: '/api/proposals/prp%2F1/carried',
+      path: '/api/accounts/c1/proposals/prp%2F1/carried',
       body: { vault: 'v1' }
     });
     expect(view.ended).toBeNull();
@@ -1051,256 +974,6 @@ describe('what a device reads of the company on the chain itself is never asked 
   });
 });
 
-describe('THE VAULTS A STEP STANDS ON ARE READ ONCE FOR IT, IN ITS VIEW', () => {
-  const INDEXER = { indexerUri: 'https://indexer.example', indexerWsUri: 'wss://indexer.example' };
-  const ACCOUNT = 'c0'.repeat(32) as never;
-  const aVault = (vault: string): VaultOnChainOnTheWire => ({
-    onChain: true,
-    state: vault,
-    notesFromThisBuild: true,
-    everCreated: [],
-    account: 'c0'.repeat(32),
-    started: true,
-    circuits: null,
-    accountCircuits: null
-  });
-  /*
-   * The builder standing in: each ask of many vaults named in `asked`, and whether it named the account in `named`;
-   * `leave` drops the last vault from the next answer, `fail` refuses it, and an ask naming a vault in `unreadable` fails.
-   */
-  const aBuilder = () => {
-    const b = {
-      asked: [] as string[][],
-      named: [] as boolean[],
-      leave: false,
-      fail: false,
-      unreadable: new Set<string>()
-    };
-    return Object.assign(b, {
-      vaultsOnChain: async (i: { vaults: readonly string[]; account?: string }) => {
-        b.asked.push([...i.vaults]);
-        b.named.push(i.account !== undefined);
-        if (b.fail) {
-          b.fail = false;
-          throw new Error('the indexer did not answer');
-        }
-        if (i.vaults.some((v) => b.unreadable.has(v)))
-          throw new Error(`vault ${i.vaults.find((v) => b.unreadable.has(v))} could not be read`);
-        const answer = i.vaults.map(aVault);
-        if (b.leave) {
-          b.leave = false;
-          answer.pop();
-        }
-        return answer;
-      }
-    });
-  };
-
-  it('READS EVERY VAULT ASKED IN ONE TURN AND EVERY VAULT DECLARED IN ONE ASK, AND ASKS NONE OF THEM AGAIN UNTIL THE VIEW WRITES', async () => {
-    const { view } = aView();
-    const b = aBuilder();
-    const vaults = vaultsReadInTheView(() => view, b);
-    vaults.declare(['V3']);
-    const [one, two] = await Promise.all([
-      vaults.read('v1' as never, INDEXER, ACCOUNT),
-      vaults.read('v2' as never, INDEXER, ACCOUNT)
-    ]);
-    /* RED WHEN: each vault is asked on its own, or a declared vault is left to an ask of its own. */
-    expect(b.asked).toEqual([['v1', 'v3', 'v2']]);
-    expect([one!.onChain && one.state, two!.onChain && two.state]).toEqual(['v1', 'v2']);
-    await vaults.read('v3' as never, INDEXER, ACCOUNT);
-    await vaults.read('v1' as never, INDEXER, ACCOUNT);
-    /* RED WHEN: a vault already read in this view is asked again before anything is written. */
-    expect(b.asked).toHaveLength(1);
-    await view.write([{ to: 'vault-record', vault: 'v1', record: 'pool', version: 1, body: {} }]);
-    await vaults.read('v1' as never, INDEXER, ACCOUNT);
-    /* RED WHEN: a read kept from before the view wrote is served after it. */
-    expect(b.asked).toEqual([
-      ['v1', 'v3', 'v2'],
-      ['v1', 'v3']
-    ]);
-  });
-
-  it('A VAULT THAT CANNOT BE READ FAILS ONLY ITSELF: EVERY OTHER VAULT OF THE STEP, AND OF THE SCREEN, IS READ', async () => {
-    const { view } = aView();
-    const b = aBuilder();
-    b.unreadable.add('v2');
-    const vaults = vaultsReadInTheView(() => view, b);
-    vaults.declare(['v1', 'v2', 'v3']);
-    const read = await Promise.allSettled(['v1', 'v2', 'v3'].map((v) => vaults.read(v as never, INDEXER, ACCOUNT)));
-    /* RED WHEN: one vault that cannot be read fails every vault's read in the step, or is read as absent rather than refused. */
-    expect(read.map((r) => r.status)).toEqual(['fulfilled', 'rejected', 'fulfilled']);
-    expect((read[1] as PromiseRejectedResult).reason).toEqual(new Error('vault v2 could not be read'));
-    /* RED WHEN: the vaults are read one by one when nothing failed. */
-    expect(b.asked).toEqual([['v1', 'v2', 'v3'], ['v1'], ['v2'], ['v3']]);
-    /* RED WHEN: a vault whose read failed is asked again within the same view, so a builder that fails is asked once more for every later read. */
-    await expect(vaults.read('v2' as never, INDEXER, ACCOUNT)).rejects.toThrow(/v2 could not be read/u);
-    expect(b.asked).toHaveLength(4);
-    const page = aBuilder();
-    page.unreadable.add('v1');
-    const shown = await Promise.allSettled(
-      ['v1', 'v2'].map((v) => vaultsReadInTheView(() => aView().view, page).read(v as never, INDEXER))
-    );
-    /* RED WHEN: one vault a screen cannot read leaves every vault of the screen unread. */
-    expect(shown.map((r) => r.status)).toEqual(['rejected', 'fulfilled']);
-  });
-
-  it('A BUILDER THAT FAILS EVERY ASK IS ASKED ONCE FOR THE VIEW AND ONCE FOR EACH VAULT, HOWEVER MANY READS THE VIEW MAKES', async () => {
-    const { view } = aView();
-    const b = aBuilder();
-    for (const v of ['v1', 'v2', 'v3']) b.unreadable.add(v);
-    const vaults = vaultsReadInTheView(() => view, b);
-    vaults.declare(['v1', 'v2', 'v3']);
-    await expect(vaults.read('v1' as never, INDEXER, ACCOUNT)).rejects.toThrow(/v1 could not be read/u);
-    await expect(vaults.read('v2' as never, INDEXER, ACCOUNT)).rejects.toThrow(/v2 could not be read/u);
-    /* RED WHEN: each read of the same view asks every vault again, 2 x (1 + 3) asks where 1 + 3 is the cost. */
-    expect(b.asked).toEqual([['v1', 'v2', 'v3'], ['v1'], ['v2'], ['v3']]);
-  });
-
-  it("A HEALTHY VAULT'S READ DOES NOT WAIT ON A VAULT THAT FAILED", async () => {
-    const { view } = aView();
-    const b = aBuilder();
-    b.unreadable.add('v2');
-    let asksOfV2 = 0;
-    const builder = {
-      vaultsOnChain: (i: { vaults: readonly string[]; account?: string }) => {
-        if (i.vaults.length === 1 && i.vaults[0] === 'v2' && ++asksOfV2 > 1) return new Promise<never>(() => {});
-        return b.vaultsOnChain(i);
-      }
-    };
-    const vaults = vaultsReadInTheView(() => view, builder);
-    vaults.declare(['v1', 'v2', 'v3']);
-    await vaults.read('v1' as never, INDEXER, ACCOUNT);
-    const late = new Promise((r) => {
-      setTimeout(() => r('still waiting'), 50);
-    });
-    /* RED WHEN: a read of a vault already kept waits for the failed vault to be asked again, here an ask that never answers. */
-    expect(
-      await Promise.race([vaults.read('v3' as never, INDEXER, ACCOUNT).then((r) => r.onChain && r.state), late])
-    ).toBe('v3');
-    expect(asksOfV2).toBe(1);
-  });
-
-  it("A VAULT THAT DOES NOT ANSWER HOLDS UP NO HEALTHY VAULT'S READ, BEFORE OR AFTER THE VIEW WRITES", async () => {
-    const { view } = aView();
-    const b = aBuilder();
-    /* Every ask naming 'v2' waits until the test runs out its bound, as an indexer that never answers does. */
-    const waiting: Array<() => void> = [];
-    const builder = {
-      vaultsOnChain: (i: { vaults: readonly string[]; account?: string }) =>
-        i.vaults.includes('v2')
-          ? new Promise<never>((_r, no) => {
-              b.asked.push([...i.vaults]);
-              waiting.push(() => no(new Error('the read ran out of time')));
-            })
-          : b.vaultsOnChain(i)
-    };
-    const settledSoon = <T>(p: Promise<T>) =>
-      Promise.race([
-        p.then(
-          () => 'settled',
-          () => 'settled'
-        ),
-        new Promise((r) => {
-          setTimeout(() => r('waiting'), 30);
-        })
-      ]);
-    const tick = () =>
-      new Promise((r) => {
-        setTimeout(r, 10);
-      });
-    const vaults = vaultsReadInTheView(() => view, builder);
-    vaults.declare(['v1', 'v2', 'v3']);
-    const one = vaults.read('v1' as never, INDEXER, ACCOUNT);
-    await tick();
-    waiting.shift()!();
-    /* RED WHEN: a healthy vault waits for the vault that does not answer to run out its own ask too, or its read waits on another declared vault's. */
-    expect(await settledSoon(one)).toBe('settled');
-    expect(b.asked).toEqual([['v1', 'v2', 'v3'], ['v1'], ['v2'], ['v3']]);
-    waiting.shift()!();
-    await expect(vaults.read('v2' as never, INDEXER, ACCOUNT)).rejects.toThrow(/ran out of time/u);
-    await view.write([{ to: 'vault-record', vault: 'v1', record: 'pool', version: 1, body: {} }]);
-    const again = vaults.read('v2' as never, INDEXER, ACCOUNT);
-    /* RED WHEN: after a write the vault that did not answer is joined with the healthy vaults again, so each of their reads waits out its bound once more. */
-    expect(await settledSoon(vaults.read('v3' as never, INDEXER, ACCOUNT))).toBe('settled');
-    /* RED WHEN: the vault that failed is not asked again after the write, or is asked with the others. */
-    expect(b.asked.slice(4)).toEqual([['v2'], ['v1', 'v3']]);
-    waiting.shift()!();
-    await expect(again).rejects.toThrow(/ran out of time/u);
-  });
-
-  it('TAKES NO ANSWER THAT LEFT A VAULT OUT, KEEPS A FAILED READ ONLY FOR ITS VIEW, AND NOTHING FROM A VIEW THAT ENDED', async () => {
-    const { view } = aView();
-    const b = aBuilder();
-    const vaults = vaultsReadInTheView(() => view, b);
-    b.leave = true;
-    /* RED WHEN: an answer that leaves a vault out is taken, so that vault reads as whatever comes next: each is read on its own instead. */
-    const [one, two] = await Promise.all([
-      vaults.read('v1' as never, INDEXER, ACCOUNT),
-      vaults.read('v2' as never, INDEXER, ACCOUNT)
-    ]);
-    expect([one.onChain && one.state, two.onChain && two.state]).toEqual(['v1', 'v2']);
-    expect(b.asked).toEqual([['v1', 'v2'], ['v1'], ['v2']]);
-    b.asked.length = 0;
-    b.fail = true;
-    await expect(vaults.read('v3' as never, INDEXER, ACCOUNT)).rejects.toThrow(/did not answer/u);
-    await expect(vaults.read('v3' as never, INDEXER, ACCOUNT)).rejects.toThrow(/did not answer/u);
-    expect(b.asked).toEqual([['v3']]);
-    /* RED WHEN: a failed read is served past its view: the next view asks the chain again. */
-    const next = vaultsReadInTheView(() => aView().view, b);
-    expect((await next.read('v3' as never, INDEXER, ACCOUNT)).onChain).toBe(true);
-    expect(b.asked).toEqual([['v3'], ['v3']]);
-    view.end('a reload');
-    await expect(vaults.read('v1' as never, INDEXER, ACCOUNT)).rejects.toBeInstanceOf(ViewEnded);
-  });
-
-  it('A READ THAT NAMES NO ACCOUNT ASKS NO ACCOUNT, AND IS KEPT APART FROM ONE THAT DOES', async () => {
-    const { view } = aView();
-    const b = aBuilder();
-    const vaults = vaultsReadInTheView(() => view, b);
-    const [one, two] = await Promise.all([vaults.read('V1' as never, INDEXER), vaults.read('v2' as never, INDEXER)]);
-    /* RED WHEN: a page's read of its vaults asks the account's circuits it never shows, or each vault is asked on its own. */
-    expect([b.asked, b.named]).toEqual([[['v1', 'v2']], [false]]);
-    expect([one.onChain && one.state, two.onChain && two.state]).toEqual(['v1', 'v2']);
-    await vaults.read('v1' as never, INDEXER, ACCOUNT);
-    /* RED WHEN: a read without the account's circuits answers one that asked for them. */
-    expect([b.asked, b.named]).toEqual([
-      [['v1', 'v2'], ['v1']],
-      [false, true]
-    ]);
-  });
-
-  it("A STANDING READ MADE AFTER THE STEP'S VIEW ENDED SAYS THE VIEW ENDED, NOT THAT THE CHAIN COULD NOT BE READ", async () => {
-    const { view } = aView();
-    const vaults = vaultsReadInTheView(() => view, aBuilder());
-    view.end('changed');
-    /* RED WHEN: the ended view is worded as a chain that could not be read, so the stop names the wrong remedy. */
-    await expect(
-      vaultStandingHere({ indexer: async () => INDEXER, account: ACCOUNT, vaultsHere: vaults } as never, 'v1' as never)
-    ).rejects.toBeInstanceOf(ViewEnded);
-  });
-
-  it('A SEND THAT OPENS THE VIEW AGAIN READS THE VAULTS AGAIN, WHATEVER IT WAS SENT THROUGH', async () => {
-    const service = aService();
-    const held = viewHeldOver((from) =>
-      companyViewFor(serviceSource(service.call, COMPANY), holdersOf(seated('a', 'b')), NO_HELD, from)
-    );
-    const b = aBuilder();
-    const vaults = vaultsReadInTheView(() => held.current(), b);
-    await vaults.read('v1' as never, INDEXER, ACCOUNT);
-    held.current().end('a vault send through the chain', 'sent');
-    await vaults.read('v1' as never, INDEXER, ACCOUNT);
-    /* RED WHEN: a vault read before a send made outside the view's own writes is served after it. */
-    expect(b.asked).toEqual([['v1'], ['v1']]);
-  });
-
-  it('A READ THAT DID NOT NAME THE ACCOUNT IS SERVED WITHOUT WHAT IT SAYS OF THE ACCOUNT', () => {
-    expect(withoutTheAccount(aVault('v1'))).not.toHaveProperty('accountCircuits');
-    expect(withoutTheAccount(aVault('v1'))).toMatchObject({ state: 'v1', circuits: null });
-    expect(withoutTheAccount({ onChain: false })).toEqual({ onChain: false });
-  });
-});
-
 /** A company whose handovers, invitations and account the test moves, as another seat or the service would. */
 const aCompanyOfFacts = () => {
   const service = aService();
@@ -1323,7 +996,7 @@ const aCompanyOfFacts = () => {
       sealedPolicy: { body: 'p' },
       sealedRoster: { body: 'r1' },
       roster: { version: 1, body: 'r1' }
-    } as Record<string, any>
+    } as Record<string, unknown>
   };
   const seen = (path: string, method: string, body?: unknown) => {
     service.calls.push({ path, method, body });
@@ -1417,7 +1090,7 @@ describe('the check reads again what a write rests on that carries no version', 
   });
 
   it("stops a write when the account's roster, waiting signers, wrapped keys or key epoch moved meanwhile, and for nothing else of it", async () => {
-    const moves: readonly ((a: Record<string, any>) => void)[] = [
+    const moves: readonly ((a: Record<string, unknown>) => void)[] = [
       (a) => {
         a['roster'] = { version: 2, body: 'r2' };
       },
@@ -1428,7 +1101,10 @@ describe('the check reads again what a write rests on that carries no version', 
         a['pendingSigners'] = [{ id: 's-b', leaf: '00' }];
       },
       (a) => {
-        a['wrappedKeys'] = [...a['wrappedKeys'], { signerId: 's-b', body: 'k-b' }];
+        a['wrappedKeys'] = [
+          { signerId: 's-a', body: 'k-a' },
+          { signerId: 's-b', body: 'k-b' }
+        ];
       },
       (a) => {
         a['keyEpoch'] = 2;
@@ -1514,10 +1190,10 @@ describe('a send is checked call by call', () => {
 
   it('sends no deposit into a vault an earlier write of the batch stopped adopting, and reads on from what landed', async () => {
     const service = aService();
-    const retired = (h: Holders): Holders => ({ ...h, adoptedVaults: [] });
+    const retired = <H extends HoldersStanding>(h: H): H => ({ ...h, adoptedVaults: [] });
     const source = {
       ...serviceSource(service.call, COMPANY),
-      movesOf: (w: { readonly to: string }) => (w.to === 'proposal' ? (retired as never) : undefined)
+      movesOf: (w: RecordWrite) => (w.to === 'proposal' ? retired : undefined)
     };
     const view = companyViewFor(source, holdersOf(seated('a', 'b')), NO_HELD);
     await view.holders();
@@ -1529,7 +1205,7 @@ describe('a send is checked call by call', () => {
       .catch((e: unknown) => e);
     /* RED WHEN: every deposit is checked only against the holders read before the batch, so it goes into the vault just retired. */
     expect(failed).toMatchObject({ name: 'VaultNotAdopted', vault: 'v1', thisSendNotSent: true });
-    expect((failed as { nothingWasSent?: unknown }).nothingWasSent).toBeUndefined();
+    expect(failed).not.toMatchObject({ nothingWasSent: expect.anything() });
     expect(service.calls.filter((c) => c.path.endsWith('/vaults/v1/deposit'))).toHaveLength(0);
     /* RED WHEN: the reading stays where it was before the retirement that landed, so the next view stops as if another signer moved it. */
     expect(view.carried().holders).toBe(holdersStandingOf(retired(seated('a', 'b'))));
@@ -1556,7 +1232,8 @@ describe('an ended view lets go of what it read', () => {
     const v8 = await import('node:v8');
     const vm = await import('node:vm');
     v8.setFlagsFromString('--expose_gc');
-    const gc = vm.runInNewContext('gc') as () => void;
+    const gc: unknown = vm.runInNewContext('gc');
+    if (typeof gc !== 'function') throw new Error('the collector was not exposed to this test');
     const { view } = aView();
     const refs: WeakRef<object>[] = [];
     await view
@@ -1592,7 +1269,7 @@ describe("the builder's doors and the rounds of reading again, through the view"
       {
         ...holdersOf(seated('a')),
         builder: {
-          anchorHeads: async () => ({}) as never,
+          anchorHeads: async () => ({ after: [], seats: [], holderSeats: [] }),
           vaultsOnChain: async (a) => {
             asked.push([...a.vaults]);
             return [];
@@ -1623,15 +1300,14 @@ describe("the builder's doors and the rounds of reading again, through the view"
 describe('THE CHECK BEFORE A WRITE ASKS THE NEWEST VERSIONS BY NAME ALONE', () => {
   it("a record served or read before with more than its name, a run's entry with its digest among them, is asked by its name only", () => {
     const base = new Baseline();
-    const entry = {
+    const entry: ManifestEntry = {
+      ...anEntry('run_aaaaaaaaaaa1', 1),
       store: 'run',
       kind: 'run',
-      id: 'run_aaaaaaaaaaa1',
-      digest: 'ab'.repeat(32),
-      version: 1
-    } as unknown as RecordName;
+      digest: 'ab'.repeat(32)
+    };
     base.served(entry, 1);
-    base.readBefore({ ...entry, id: 'run_aaaaaaaaaaa2' } as RecordName, 1);
+    base.readBefore({ ...entry, id: 'run_aaaaaaaaaaa2' }, 1);
     /* RED WHEN: a name keeps what else its entry carried, which the service's ask for the newest versions refuses with a 400. */
     expect(
       base

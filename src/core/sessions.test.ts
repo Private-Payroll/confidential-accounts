@@ -4,115 +4,132 @@ import { createHash } from 'node:crypto';
 import postgres from 'postgres';
 import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 
+import { PostgresSessionStore } from '../db/postgres-sessions.js';
+import { PostgresStore } from '../db/postgres-store.js';
+import type { PersonScopeOf } from '../db/scopes.js';
 import { freshDatabase } from '../testing/fresh-store.js';
-import { newToken, PostgresSessionStore, type SessionStore, tokenHash } from './sessions.js';
+import {
+  thePersonOf,
+  thePersonSignedInBy,
+  whoATokenNames,
+  whyATokenIsRefused
+} from '../testing/scopes-through-their-checks.js';
+import { newToken, type SessionStore, tokenHash } from './sessions.js';
 
 describe('postgres sessions', () => {
   let make: () => SessionStore;
+  let as: (token: string) => Promise<PersonScopeOf>;
+  let named: (token: string, now?: Date) => Promise<string | null>;
+  let refusalOf: (token: string) => ReturnType<typeof whyATokenIsRefused>;
+  let person: (id: string) => Promise<PersonScopeOf>;
   beforeEach(async () => {
     const { sql } = await freshDatabase();
+    const store = await PostgresStore.open(sql);
     make = () => new PostgresSessionStore(sql);
+    person = (id) => thePersonOf(sql, store, id);
+    named = (token, now) => whoATokenNames(store, token, now);
+    refusalOf = (token) => whyATokenIsRefused(store, token);
+    as = async (token) => (await thePersonSignedInBy(store, token)).person;
   });
 
   it('issues a token that resolves to the user', async () => {
     const s = make();
-    const { token } = await s.issue('usr_1');
-    expect(await s.resolve(token)).toBe('usr_1');
+    const { token } = await s.issue(await person('usr_1'));
+    expect(await named(token)).toBe('usr_1');
   });
 
   it('signing out actually ends the sign-in', async () => {
     // A stolen token, or one on a lost laptop, has to stop working the moment its session is ended.
     const s = make();
-    const { token } = await s.issue('usr_1');
-    expect(await s.resolve(token)).toBe('usr_1');
+    const { token } = await s.issue(await person('usr_1'));
+    expect(await named(token)).toBe('usr_1');
 
     await s.revoke(token);
-    expect(await s.resolve(token)).toBeNull();
+    expect(await named(token)).toBeNull();
   });
 
   it('revoking twice is not an error', async () => {
     // Sign-out is a button a person can press twice, and a network can retry.
     const s = make();
-    const { token } = await s.issue('usr_1');
+    const { token } = await s.issue(await person('usr_1'));
     await s.revoke(token);
     await expect(s.revoke(token)).resolves.not.toThrow();
-    expect(await s.resolve(token)).toBeNull();
+    expect(await named(token)).toBeNull();
   });
 
   it('signs out everywhere, and can keep the sign-in doing the asking', async () => {
     const s = make();
-    const a = await s.issue('usr_1');
-    const b = await s.issue('usr_1');
-    const c = await s.issue('usr_1');
+    const a = await s.issue(await person('usr_1'));
+    const b = await s.issue(await person('usr_1'));
+    const c = await s.issue(await person('usr_1'));
 
-    const ended = await s.revokeAll('usr_1', { except: b.token });
+    const ended = await s.revokeAll(await as(b.token), { except: b.token });
     expect(ended).toBe(2);
-    expect(await s.resolve(a.token)).toBeNull();
-    expect(await s.resolve(c.token)).toBeNull();
-    expect(await s.resolve(b.token)).toBe('usr_1');
+    expect(await named(a.token)).toBeNull();
+    expect(await named(c.token)).toBeNull();
+    expect(await named(b.token)).toBe('usr_1');
   });
 
   it("does not touch another user's sessions", async () => {
     const s = make();
-    const mine = await s.issue('usr_1');
-    const theirs = await s.issue('usr_2');
-    await s.revokeAll('usr_1');
-    expect(await s.resolve(mine.token)).toBeNull();
-    expect(await s.resolve(theirs.token)).toBe('usr_2');
+    const mine = await s.issue(await person('usr_1'));
+    const theirs = await s.issue(await person('usr_2'));
+    await s.revokeAll(await as(mine.token));
+    expect(await named(mine.token)).toBeNull();
+    expect(await named(theirs.token)).toBe('usr_2');
   });
 
   it('refuses an expired session', async () => {
     const s = make();
     const t0 = new Date('2026-08-14T10:00:00Z');
-    const { token } = await s.issue('usr_1', { ttlHours: 1, now: t0 });
-    expect(await s.resolve(token, new Date('2026-08-14T10:30:00Z'))).toBe('usr_1');
-    expect(await s.resolve(token, new Date('2026-08-14T11:00:01Z'))).toBeNull();
+    const { token } = await s.issue(await person('usr_1'), { ttlHours: 1, now: t0 });
+    expect(await named(token, new Date('2026-08-14T10:30:00Z'))).toBe('usr_1');
+    expect(await named(token, new Date('2026-08-14T11:00:01Z'))).toBeNull();
   });
 
   it('refuses a token that was never issued, and one that is nonsense', async () => {
-    const s = make();
-    expect(await s.resolve(newToken())).toBeNull();
-    expect(await s.resolve('')).toBeNull();
-    expect(await s.resolve('not-a-token')).toBeNull();
+    expect(await named(newToken())).toBeNull();
+    expect(await named('')).toBeNull();
+    expect(await named('not-a-token')).toBeNull();
   });
 
   it('gives the same answer — null — for unknown, expired and revoked', async () => {
-    // Why a token is not live is asked of `whyNot` only once `resolve` has said no, so a live session is looked up once.
     const s = make();
     const t0 = new Date('2026-08-14T10:00:00Z');
-    const expired = await s.issue('usr_1', { ttlHours: 1, now: t0 });
-    const revoked = await s.issue('usr_1');
+    const expired = await s.issue(await person('usr_1'), { ttlHours: 1, now: t0 });
+    const revoked = await s.issue(await person('usr_1'));
     await s.revoke(revoked.token);
     const later = new Date('2026-08-14T12:00:00Z');
 
-    expect(await s.resolve(newToken(), later)).toBeNull();
-    expect(await s.resolve(expired.token, later)).toBeNull();
-    expect(await s.resolve(revoked.token, later)).toBeNull();
+    expect(await named(newToken(), later)).toBeNull();
+    expect(await named(expired.token, later)).toBeNull();
+    expect(await named(revoked.token, later)).toBeNull();
   });
 
   /* RED WHEN: a revoked session is named unknown-or-expired, an unknown or expired one is named revoked, or a revoked sign-in past its time is not named revoked. */
   it('says why a token is not live: revoked, or unknown-or-expired', async () => {
     const s = make();
     const t0 = new Date('2026-08-14T10:00:00Z');
-    const expired = await s.issue('usr_1', { ttlHours: 1, now: t0 });
-    const revoked = await s.issue('usr_1');
+    const expired = await s.issue(await person('usr_1'), { ttlHours: 1, now: t0 });
+    const revoked = await s.issue(await person('usr_1'));
     await s.revoke(revoked.token);
-    const both = await s.issue('usr_1', { ttlHours: 1, now: t0 });
+    const both = await s.issue(await person('usr_1'), { ttlHours: 1, now: t0 });
     await s.revoke(both.token, t0);
-    expect(await s.whyNot(revoked.token)).toBe('revoked');
-    expect(await s.whyNot(both.token)).toBe('revoked');
-    expect(await s.whyNot(expired.token)).toBe('unknown-or-expired');
-    expect(await s.whyNot(newToken())).toBe('unknown-or-expired');
-    expect(await s.whyNot('')).toBe('unknown-or-expired');
+    expect(await refusalOf(revoked.token)).toBe('revoked');
+    expect(await refusalOf(both.token)).toBe('revoked');
+    expect(await refusalOf(expired.token)).toBe('unknown-or-expired');
+    expect(await refusalOf(newToken())).toBe('unknown-or-expired');
+    expect(await refusalOf('')).toBe('unknown-or-expired');
   });
 
   it('lists live sessions, marks the current one, and never returns a token', async () => {
     const s = make();
-    const a = await s.issue('usr_1', { userAgent: 'Firefox on a Mac' });
-    const b = await s.issue('usr_1', { userAgent: 'a phone' });
+    const a = await s.issue(await person('usr_1'), { userAgent: 'Firefox on a Mac' });
+    const b = await s.issue(await person('usr_1'), { userAgent: 'a phone' });
+    const me = await as(b.token);
     await s.revoke(a.token);
 
-    const live = await s.list('usr_1', { current: b.token });
+    const live = await s.list(me, { current: b.token });
     expect(live).toHaveLength(1);
     expect(live[0]!.current).toBe(true);
     expect(live[0]!.userAgent).toBe('a phone');
@@ -122,57 +139,51 @@ describe('postgres sessions', () => {
   it('a sign-in in the list can actually be signed out, by its id', async () => {
     // The browser reading the list does not hold the phone's token, so a listed session is ended by its id.
     const s = make();
-    const here = await s.issue('usr_1', { userAgent: 'this browser' });
-    await s.issue('usr_1', { userAgent: 'a phone' });
+    const here = await s.issue(await person('usr_1'), { userAgent: 'this browser' });
+    await s.issue(await person('usr_1'), { userAgent: 'a phone' });
+    const me = await as(here.token);
 
-    const phone = (await s.list('usr_1')).find((x) => x.userAgent === 'a phone')!;
-    expect(await s.revokeSession('usr_1', phone.id)).toBe(true);
+    const phone = (await s.list(me)).find((x) => x.userAgent === 'a phone')!;
+    expect(await s.revokeSession(me, phone.id)).toBe(true);
 
-    const after = await s.list('usr_1');
+    const after = await s.list(me);
     expect(after.map((x) => x.userAgent)).toEqual(['this browser']);
-    expect(await s.resolve(here.token)).toBe('usr_1');
+    expect(await named(here.token)).toBe('usr_1');
   });
 
   it("a sign-in's id is not a licence to end a stranger's sign-in", async () => {
     // An id is shown on a screen and copied into a URL: the `user_id` clause alone stops it ending a stranger's session.
     const s = make();
-    const victim = await s.issue('usr_victim', { userAgent: 'the target' });
-    const theirs = (await s.list('usr_victim'))[0]!;
+    const victim = await s.issue(await person('usr_victim'), { userAgent: 'the target' });
+    const theirs = (await s.list(await as(victim.token)))[0]!;
+    const attacker = await as((await s.issue(await person('usr_attacker'))).token);
 
-    expect(await s.revokeSession('usr_attacker', theirs.id)).toBe(false);
-    expect(await s.resolve(victim.token)).toBe('usr_victim');
+    expect(await s.revokeSession(attacker, theirs.id)).toBe(false);
+    expect(await named(victim.token)).toBe('usr_victim');
   });
 
   it('revoking an unknown id, or the same one twice, is a false rather than a throw', async () => {
     const s = make();
-    const { token } = await s.issue('usr_1');
-    const only = (await s.list('usr_1'))[0]!;
-    expect(await s.revokeSession('usr_1', 'ffffffffffff')).toBe(false);
-    expect(await s.revokeSession('usr_1', only.id)).toBe(true);
-    expect(await s.revokeSession('usr_1', only.id)).toBe(false);
-    expect(await s.resolve(token)).toBeNull();
+    const { token } = await s.issue(await person('usr_1'));
+    const me = await as(token);
+    const only = (await s.list(me))[0]!;
+    expect(await s.revokeSession(me, 'ffffffffffff')).toBe(false);
+    expect(await s.revokeSession(me, only.id)).toBe(true);
+    expect(await s.revokeSession(me, only.id)).toBe(false);
+    expect(await named(token)).toBeNull();
   });
 
   it('a sign-in used while it runs low is renewed, and one with plenty left or already over is not', async () => {
     const s = make();
     const t0 = new Date('2026-10-20T05:47:00Z');
     const at = (h: number) => new Date(t0.getTime() + h * 3600_000);
-    const { token } = await s.issue('usr_1', { now: t0 });
+    const { token } = await s.issue(await person('usr_1'), { now: t0 });
     expect(await s.renew(token, at(2))).toBeNull();
     expect(await s.renew(token, at(7))).toBe(at(19).toISOString());
-    expect(await s.resolve(token, at(13))).toBe('usr_1');
+    expect(await named(token, at(13))).toBe('usr_1');
     expect(await s.renew('never-issued', at(7))).toBeNull();
-    const gone = await s.issue('usr_2', { now: t0 });
+    const gone = await s.issue(await person('usr_2'), { now: t0 });
     expect(await s.renew(gone.token, at(13))).toBeNull();
-  });
-
-  it('sweeping removes expired rows and leaves live ones', async () => {
-    const s = make();
-    const t0 = new Date('2026-08-14T10:00:00Z');
-    await s.issue('usr_1', { ttlHours: 1, now: t0 });
-    const live = await s.issue('usr_1', { ttlHours: 48, now: t0 });
-    expect(await s.sweep(new Date('2026-08-14T12:00:00Z'))).toBe(1);
-    expect(await s.resolve(live.token, new Date('2026-08-14T12:00:00Z'))).toBe('usr_1');
   });
 });
 
@@ -180,7 +191,7 @@ describe('postgres sessions', () => {
 describe("postgres sessions say why a token is not live, from the row's own revoked_at", () => {
   /** A store on a database of its own, with every query it sends written down by the driver's own debug hook. */
   const asking = async () => {
-    const { url } = await freshDatabase();
+    const { url, sql: served, owner } = await freshDatabase();
     const seen: { text: string; values: unknown[] }[] = [];
     const sql = postgres(url, {
       fetch_types: false,
@@ -190,26 +201,39 @@ describe("postgres sessions say why a token is not live, from the row's own revo
       }
     });
     onTestFinished(() => sql.end({ timeout: 5 }));
-    return { store: new PostgresSessionStore(sql), seen };
+    return { sql, served, owner, store: new PostgresSessionStore(sql), checked: await PostgresStore.open(sql), seen };
   };
 
   it('a row with a revoked_at is revoked; a row without one, and no row, are unknown-or-expired', async () => {
-    const { store } = await asking();
-    const revoked = await store.issue('usr_1');
+    const { served, owner, store, checked } = await asking();
+    const usr1 = await thePersonOf(served, checked, 'usr_1');
+    const revoked = await store.issue(usr1);
     await store.revoke(revoked.token);
-    const live = await store.issue('usr_1');
-    expect(await store.whyNot(revoked.token)).toBe('revoked');
-    expect(await store.whyNot(live.token)).toBe('unknown-or-expired');
-    expect(await store.whyNot('t')).toBe('unknown-or-expired');
+    const live = await store.issue(usr1);
+    await owner`DELETE FROM users WHERE id = 'usr_1'`;
+    expect(await whyATokenIsRefused(checked, revoked.token)).toBe('revoked');
+    expect(await whyATokenIsRefused(checked, live.token)).toBe('no-such-user');
+    expect(await whyATokenIsRefused(checked, 't')).toBe('unknown-or-expired');
   });
 
-  it("asks for the one row of the token's hash, and writes nothing", async () => {
-    const { store, seen } = await asking();
-    await store.whyNot('t');
-    expect(seen).toHaveLength(1);
-    expect(seen[0]!.text).toMatch(/^\s*SELECT revoked_at FROM sessions\s+WHERE token_hash = \$1\s*$/);
-    /* The hash as the driver writes a bytea parameter. */
-    expect(seen[0]!.values).toEqual([`\\x${Buffer.from(tokenHash('t')).toString('hex')}`]);
+  it("asks only for the rows of the token's hash, in a transaction keyed on that hash alone, and writes nothing", async () => {
+    // RED WHEN: the sign-in check reads sessions by anything but the token's hash, writes a row, or runs outside a lookup on it.
+    const { checked, seen } = await asking();
+    const before = seen.length;
+    await checked.signedIn('t');
+    const asked = seen.slice(before);
+    const hash = Buffer.from(tokenHash('t')).toString('hex');
+    const statements = asked.map((q) => /^\s*(\w+)/u.exec(q.text)?.[1]?.toLowerCase());
+    expect(statements).toEqual(['begin', 'select', 'select', 'select', 'commit']);
+    const ofSessions = asked.filter((q) => /\bsessions\b/u.test(q.text));
+    expect(ofSessions).toHaveLength(2);
+    for (const q of ofSessions) {
+      expect(q.text).toMatch(/^\s*SELECT [a-z_, ]+ FROM sessions\s+WHERE token_hash = \$1\b/u);
+      /* The hash as the driver writes a bytea parameter. */
+      expect(q.values[0]).toBe(`\\x${hash}`);
+    }
+    const keyed = asked.find((q) => q.text.includes('set_config'));
+    expect(keyed?.values.slice(0, 2)).toEqual(['app.session', hash]);
   });
 });
 
@@ -217,9 +241,11 @@ describe('what is stored is not what is handed out', () => {
   it('the token never appears in the store; only its sha256 does', async () => {
     /* A copy of the database must not be a stack of working sign-ins. The hash expected is Node's own sha256, never
        the module's `tokenHash`, so a store that kept the token itself goes red. */
-    const { sql } = await freshDatabase();
-    const { token } = await new PostgresSessionStore(sql).issue('usr_1');
-    const rows = await sql`SELECT * FROM sessions`;
+    const { sql, owner } = await freshDatabase();
+    const { token } = await new PostgresSessionStore(sql).issue(
+      await thePersonOf(sql, await PostgresStore.open(sql), 'usr_1')
+    );
+    const rows = await owner`SELECT * FROM sessions`;
     const dump = JSON.stringify(
       rows.map((r) =>
         Object.fromEntries(
@@ -287,13 +313,13 @@ describe('sessions outlive a restart', () => {
     const secondProcess = postgres(url, { onnotice: () => undefined });
     try {
       const issuing = new PostgresSessionStore(sql);
-      const { token } = await issuing.issue('usr_restart');
+      const { token } = await issuing.issue(await thePersonOf(sql, await PostgresStore.open(sql), 'usr_restart'));
 
       const other = new PostgresSessionStore(secondProcess);
-      expect(await other.resolve(token)).toBe('usr_restart');
+      expect(await whoATokenNames(await PostgresStore.open(secondProcess), token)).toBe('usr_restart');
 
       await other.revoke(token);
-      expect(await issuing.resolve(token)).toBeNull();
+      expect(await whoATokenNames(await PostgresStore.open(sql), token)).toBeNull();
     } finally {
       await secondProcess.end();
     }

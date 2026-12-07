@@ -23,7 +23,7 @@ import {
 } from '../core/invitation.js';
 import { newSeatInvitation, SeatKeyNotFromTheInvitee } from '../core/seat-invite-proof.js';
 import { proposalEntry } from '../midnight/record-manifest.js';
-import { acmeReads, keptNow, store } from './a-company-of-two-seats.test-support.js';
+import { acmeReads, keptNow } from './a-company-of-two-seats.test-support.js';
 import {
   aCompanyWhoseSignersChange,
   ADA,
@@ -215,7 +215,7 @@ describe('A SEAT TAKEN BY ADDRESS IS ADMITTED ONLY ON THE INVITATION ITS PROPOSA
       const cys = ID[CY.person]!;
       /* The service answers the request under Cy's id, as only the service chooses the id a person waits under. */
       const named = async (from: string, to: string): Promise<void> => {
-        const rec = (await store().getAccount(CO))!;
+        const rec = (await keptNow.at(CO).read((r) => r.getAccount()))!;
         await keptNow.account({
           ...rec,
           pendingSigners: rec.pendingSigners.map((p) => (p.id === from ? { ...p, id: to } : p))

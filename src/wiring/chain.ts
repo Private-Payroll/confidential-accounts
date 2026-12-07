@@ -24,7 +24,7 @@ import type {
 } from '../core/ledger.js';
 import { shownAddress, shownAddressesIn } from '../core/networks.js';
 import { messageOf } from '../core/what-was-thrown.js';
-import { refuseInACompanyTransaction } from '../db/company-store.js';
+import { refuseInACompanyTransaction } from '../db/postgres-store.js';
 import { MidnightCommitments } from '../midnight/commitments.js';
 import { FeeRefused } from '../midnight/fee-ceiling.js';
 import { type FeeSponsor, type MidnightConfig, MidnightLedger, MidnightProofSystem } from '../midnight/ledger.js';

@@ -8,6 +8,7 @@ import { NONE_COUNTS } from './committee-signatures-kept.js';
 import { hex, key, LABEL, theVaultRoutes, VAULT } from './company-vaults.test-support.js';
 
 const w = theVaultRoutes();
+const signaturesKept = (address: string) => w.keep.at('acc_1').read((r) => r.getCommitteeSignatures(address));
 
 describe("A CHANGE OF WHO HOLDS THE CONTRACTS: KEPT AND HANDED BACK, AND SENT ONLY ON A DEVICE'S REQUEST", () => {
   const ACCOUNT = hex(0xc0);
@@ -118,14 +119,14 @@ describe("A CHANGE OF WHO HOLDS THE CONTRACTS: KEPT AND HANDED BACK, AND SENT ON
     /* RED WHEN: keeping a signature sends the update - a send is a device's to ask for. */
     expect(w.sent).toEqual([]);
     /* RED WHEN: anything but the place and the signature is kept, or a signature that counts for nothing is kept. */
-    expect(await w.store.getCommitteeSignatures('acc_1', VAULT)).toEqual({
+    expect(await signaturesKept(VAULT)).toEqual({
       accountId: 'acc_1',
       address: VAULT,
       counter: '1',
       sentAt: null,
       proposed: [{ to, signatures: [{ index: 0, signature: { tag: 'schnorr', value: 'ab' } }] }]
     });
-    expect(JSON.stringify(await w.store.getCommitteeSignatures('acc_1', VAULT))).not.toMatch(/seat/);
+    expect(JSON.stringify(await signaturesKept(VAULT))).not.toMatch(/seat/);
     expect((await w.call('/api/accounts/acc_1/committee-change', 'ada')).body.contracts[0].signedIndexes).toEqual([0]);
   });
 
@@ -137,10 +138,10 @@ describe("A CHANGE OF WHO HOLDS THE CONTRACTS: KEPT AND HANDED BACK, AND SENT ON
     /* RED WHEN: a signature is kept only from a seat, a signer, or for the committee the service would have chosen. */
     const r = await keep('bo', { to: proposed, signatures: [sig(VAULT, '1', 0)] });
     expect(r.body.results[0]).toMatchObject({ state: 'kept', have: 1 });
-    expect((await w.store.getCommitteeSignatures('acc_1', VAULT))!.proposed.map((x) => x.to)).toEqual([proposed]);
+    expect((await signaturesKept(VAULT))!.proposed.map((x) => x.to)).toEqual([proposed]);
     /* And the same place's later signature, for another committee, replaces its earlier one. */
     await keep('ada', { to, signatures: [sig(VAULT, '1', 0, 'cd')] });
-    expect((await w.store.getCommitteeSignatures('acc_1', VAULT))!.proposed.map((x) => x.to)).toEqual([to]);
+    expect((await signaturesKept(VAULT))!.proposed.map((x) => x.to)).toEqual([to]);
   });
 
   it('HANDS BACK EVERY SIGNATURE KEPT FOR THE COMPANY, WITH THE COMMITTEE IT IS OVER, TO A MEMBER', async () => {
@@ -174,7 +175,7 @@ describe("A CHANGE OF WHO HOLDS THE CONTRACTS: KEPT AND HANDED BACK, AND SENT ON
       ]
     });
     /* RED WHEN: signatures are kept by address alone - the other company's write then replaces this one's, and moves them out of its list. */
-    expect((await w.store.getCommitteeSignatures('acc_1', VAULT))!.proposed.map((x) => x.to)).toEqual([to]);
+    expect((await signaturesKept(VAULT))!.proposed.map((x) => x.to)).toEqual([to]);
     expect((await w.call('/api/accounts/acc_1/committee-change/signatures', 'ada')).body.signatures).toEqual([
       { address: VAULT, counter: '1', index: 0, signature: { tag: 'schnorr', value: 'ab' }, to }
     ]);
@@ -199,7 +200,7 @@ describe("A CHANGE OF WHO HOLDS THE CONTRACTS: KEPT AND HANDED BACK, AND SENT ON
     );
     const moved = await keep('ada', { to, signatures: [sig(VAULT, '0')] });
     expect(moved.body.results[0].error).toMatch(/has been changed since these signatures were made/);
-    expect(await w.store.getCommitteeSignatures('acc_1', VAULT)).toBeNull();
+    expect(await signaturesKept(VAULT)).toBeNull();
     expect((await keep('ada', { to, signatures: [{ ...sig(VAULT), seat: 0 }] })).status).toBe(400);
     expect((await keep('carol', { to, signatures: [sig(VAULT)] })).status).toBe(404);
   });
@@ -478,15 +479,14 @@ describe("A CHANGE OF WHO HOLDS THE CONTRACTS: KEPT AND HANDED BACK, AND SENT ON
         })
       ).status
     ).toBe(409);
-    expect(await w.store.getCommitteeSignatures('acc_1', VAULT)).toBeNull();
+    expect(await signaturesKept(VAULT)).toBeNull();
   });
 
   it('A PLACE SIGNS FOR ONE CHANGE AT A TIME, SO CHANGES ITS SIGNERS ABANDONED NEVER STAND IN THE WAY OF ANOTHER', async () => {
     await behind();
     standIn();
     const proposed = (n: number) => ({ committee: [key(1), key(n)], threshold: 1 });
-    const kept = async (address: string) =>
-      (await w.store.getCommitteeSignatures('acc_1', address))!.proposed.map((x) => x.to);
+    const kept = async (address: string) => (await signaturesKept(address))!.proposed.map((x) => x.to);
     await keep('ada', { to: proposed(3), signatures: [sig(ACCOUNT, '2', 0)] });
     await keep('bo', { to: proposed(4), signatures: [sig(ACCOUNT, '2', 1)] });
     expect(await kept(ACCOUNT)).toEqual([proposed(3), proposed(4)]);

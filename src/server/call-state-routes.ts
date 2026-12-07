@@ -41,8 +41,8 @@ export function callStateRoutes(r: express.Router, reads: CompanyVaultReads): vo
   });
 
   /* Public state only, read at one block: the device composes its own half of a raise or an approval. */
-  r.get('/api/accounts/:id/call-state', ...guard, async (req, res) => {
-    const account = await accountOf(req);
+  r.get('/api/accounts/:id/call-state', ...guard, async (_req, res) => {
+    const account = await accountOf(res);
     const company = await deps.company(account.id);
     if (company === null) {
       res.status(409).json({

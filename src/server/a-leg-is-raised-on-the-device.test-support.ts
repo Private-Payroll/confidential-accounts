@@ -1,7 +1,6 @@
 /** What the tests of a leg raised on a signer's device share: the company over real HTTP, the chain the test keeps, and each device's doors. */
 import { AsyncLocalStorage } from 'node:async_hooks';
 
-import type express from 'express';
 import { identityFromSecret } from 'midnight-identity';
 import { type JoinCode, signJoinCode } from 'midnight-identity/profile/join-code';
 import type * as recordsKeyModule from 'midnight-identity/profile/records-key';
@@ -37,7 +36,7 @@ import { NothingWasSent } from '../core/jobs.js';
 import type { LedgerStatus } from '../core/ledger.js';
 import { newProposalId } from '../core/proposal-filing.js';
 import { openSealedRun } from '../core/run-legs.js';
-import type { Policy, StateBlinding } from '../core/types.js';
+import type { Policy, SealedProposal, StateBlinding } from '../core/types.js';
 import { MidnightCommitments } from '../midnight/commitments.js';
 import { theNetwork } from '../midnight/network.js';
 import { payKeyCommitmentOf } from '../midnight/pay-key-commitment.js';
@@ -66,6 +65,8 @@ import {
   KEY,
   LABEL,
   ORIGIN,
+  readCompany,
+  recordsUnder,
   type Seat,
   sendAs,
   store
@@ -240,17 +241,10 @@ aCompanyOfTwoSeats(
         wiring: () => 'simulated'
       })
     );
-    const ownsProposal: express.RequestHandler = async (req, res, next) => {
-      const p = await store().getProposal(String(req.params.id));
-      return p !== null && (await store().getAccount(p.accountId))?.memberUserIds.includes(req.userId!)
-        ? next()
-        : res.status(404).json({ error: 'not found' });
-    };
     app.use(
       proposalRelayRoutes({
         signedIn: deps.signedIn,
         member: deps.member,
-        ownsProposal,
         refuseSigningSecret: (_q, _r, next) => next(),
         store: store(),
         ledger,
@@ -338,15 +332,13 @@ const theChain = async (ids: readonly string[]) => {
   return read;
 };
 export const P: Parameters<typeof refuseWhatThisDeviceDidNotOpen>[0]['accountPure'] = pureCircuits;
-export const recordsOn = (
-  s: Seat
-): CompanyRecordsHere & { proposals: () => ReturnType<ReturnType<typeof store>['listProposals']> } => ({
+export const recordsOn = (s: Seat): CompanyRecordsHere & { proposals: () => Promise<SealedProposal[]> } => ({
   oneOffs: noOneOffsHere(),
   directory: withThePolicies,
   people: () => readPeopleHere(peopleOn(s)),
-  state: (id) => records.get(CO, 'state', id),
-  runs: async () => await store().listRuns(CO),
-  proposals: async () => await store().listProposals(CO),
+  state: async (id) => (await recordsUnder()).get('state', id),
+  runs: () => readCompany((r) => r.listRuns()),
+  proposals: () => readCompany((r) => r.listProposals()),
   /* Where each proposal stands, as the person's own wallet reads this file's chain: what it holds open, and one it held and no longer does withdrawn. */
   roundsOnChain: theChain,
   /* The heads of the company's records this device checked: the raiser seals its latest, an approver approves over one of them. */
@@ -490,7 +482,7 @@ export const RAISE = { viewingKey: KEY, vault: VAULT, ...WINDOW };
 /** A signer's service doors, reading the company's proposals sealed as the service stores them. */
 export const storedFor = (s: Seat) => ({
   ...governedCallServiceThrough(viewOver(api(s), CO)),
-  sealedProposals: async () => await store().listProposals(CO)
+  sealedProposals: () => readCompany((r) => r.listProposals())
 });
 /** What a device hands the service's filing door: the proposal and, for a run, the run beside it. */
 export type FiledRaise = Parameters<NonNullable<LegRaiseDoors['service']['file']>>[1];
@@ -528,8 +520,8 @@ export const errorOf = (body: unknown): string => {
   return String(body.error);
 };
 export const filedNow = async () => ({
-  runs: (await store().listRuns(CO)).map((r) => JSON.stringify(r)).join('|'),
-  proposals: (await store().listProposals(CO)).length
+  runs: (await readCompany((r) => r.listRuns())).map((r) => JSON.stringify(r)).join('|'),
+  proposals: (await readCompany((r) => r.listProposals())).length
 });
 
 export let runId = '';
@@ -585,7 +577,7 @@ export const atTime = async <T>(at: number, act: () => Promise<T>): Promise<T> =
   }
 };
 export const legOf = async (id: string) => {
-  const run = openSealedRun((await store().getRun(id))!, KEY);
+  const run = openSealedRun((await readCompany((r) => r.getRun(id)))!, KEY);
   return Object.values(run.payout!)[0]!;
 };
 /** What paying a leg is made with on a device: the contract's own circuits, and nobody yet recorded paid. */

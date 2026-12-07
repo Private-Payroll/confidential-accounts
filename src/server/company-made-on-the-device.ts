@@ -13,8 +13,11 @@ import type { Ledger } from '../core/ledger.js';
 import { isSignerRole, type SignerRole } from '../core/roles.js';
 import { foundingRosterRefusal, ROSTER_ID } from '../core/roster-record.js';
 import type { AccountOpeningRecord } from '../core/types.js';
-import type { PostgresStore } from '../db/postgres-store.js';
-import type { CompanyRecordStore, SealedCompanyRecord } from '../midnight/sealed-record-wire.js';
+import { RowTaken } from '../db/company-store/row-taken.js';
+import { CompanyAlreadyKept, type PostgresStore } from '../db/postgres-store.js';
+import { companyAccessIn, type SignedIn } from '../db/scopes.js';
+import type { CompanyRecordsFiledUnder, PostgresCompanyRecords } from '../db/vault-records.js';
+import type { SealedCompanyRecord } from '../midnight/sealed-record-wire.js';
 
 const HEX64 = /^[0-9a-f]{64}$/u;
 
@@ -138,10 +141,10 @@ const MADE_ON_THE_DEVICE = z
   .strict();
 
 export interface MadeOnTheDeviceDeps {
-  readonly store: Pick<PostgresStore, 'getAccount' | 'accountsCarrying' | 'getAccountOpening' | 'inNewCompany'>;
+  readonly store: Pick<PostgresStore, 'at' | 'makeCompany'>;
   readonly ledger: Pick<Ledger, 'wiring' | 'takesCompaniesFromTheirFoundingSigner'>;
   /** The company's signed records, where its first state is filed: the only copy of it kept. */
-  readonly records: Pick<CompanyRecordStore, 'get' | 'put'>;
+  readonly records: Pick<PostgresCompanyRecords, 'under'>;
 }
 
 type Answer = { readonly status: number; readonly body: Record<string, unknown> };
@@ -152,16 +155,16 @@ const refused = (status: number, code: string, error: string): Answer => ({ stat
  * first version is kept: it is never written over.
  */
 async function fileTheFirstVersion(
-  records: Pick<CompanyRecordStore, 'get' | 'put'>,
+  records: Pick<CompanyRecordsFiledUnder, 'get' | 'put'>,
   rec: SealedCompanyRecord
 ): Promise<boolean> {
-  const already = await records.get(rec.company, rec.kind, rec.id);
+  const already = await records.get(rec.kind, rec.id);
   if (already !== null) return canonical(already) === canonical(rec);
   try {
     await records.put(rec);
   } catch (e) {
     /* Another creation of the same company filed it between the read and the write: the same record is no refusal. */
-    const now = await records.get(rec.company, rec.kind, rec.id);
+    const now = await records.get(rec.kind, rec.id);
     if (now === null) throw e;
     return canonical(now) === canonical(rec);
   }
@@ -239,24 +242,32 @@ class AlreadyOpened extends Error {
   }
 }
 
-/** The answer to a company already kept under this id: made, when it is this one, with its roster filed if it was not. */
+/**
+ * The answer to a company already kept under this id that the person creating it is a member of: made, when it is this
+ * one, with its roster filed if it was not. Null when they are no member of a company under this id.
+ */
 async function keptAlready(
   deps: MadeOnTheDeviceDeps,
   f: CompanyFounded,
-  opening: AccountOpeningRecord
+  opening: AccountOpeningRecord,
+  signed: SignedIn
 ): Promise<Answer | null> {
-  const already = await deps.store.getAccount(f.account.id);
+  const access = companyAccessIn(signed, f.account.id);
+  if (access.seat !== 'member') return null;
+  const { already, held } = await deps.store
+    .at(access.scope)
+    .read(async (r) => ({ already: await r.getAccount(), held: await r.getAccountOpening() }));
   if (already === null) return null;
   const sameAccount = canonical({ ...already, wiring: null }) === canonical(f.account);
-  const held = await deps.store.getAccountOpening(f.account.id);
   if (!sameAccount || held === null || canonical(held) !== canonical(opening)) {
     return refused(409, 'company-taken', 'a different company is already recorded under that id. Nothing was created.');
   }
   /* A creation whose answer was lost after the company was recorded and before its roster was: the roster is filed now. */
-  if (!(await fileTheFirstVersion(deps.records, f.state))) {
+  const records = deps.records.under(access.scope);
+  if (!(await fileTheFirstVersion(records, f.state))) {
     return refused(409, 'company-taken', 'a different first state is already kept under that id. Nothing was created.');
   }
-  if (!(await fileTheFirstVersion(deps.records, f.roster))) {
+  if (!(await fileTheFirstVersion(records, f.roster))) {
     return refused(
       409,
       'company-taken',
@@ -269,16 +280,18 @@ async function keptAlready(
 /**
  * Records a company its founding signer's device made, after checking its parts fit together, the person and the label;
  * a request carrying any secret is refused before anything is read.
+ * @param signIn the sign-in check for the person creating it, run again after a creation that failed.
  */
 export async function recordTheCompanyMadeOnTheDevice(
   deps: MadeOnTheDeviceDeps,
-  userId: string,
+  signIn: () => Promise<SignedIn>,
   body: unknown
 ): Promise<Answer> {
   const read = madeOnTheDevice(body);
   if ('status' in read) return read;
   const { b, label } = read;
-  const misfit = misfitOf(b.founding, userId, label);
+  const signed = await signIn();
+  const misfit = misfitOf(b.founding, signed.person.person, label);
   if (misfit !== null) {
     return refused(
       422,
@@ -295,11 +308,8 @@ export async function recordTheCompanyMadeOnTheDevice(
     foundingLeaf: f.seat.leaf,
     companyLabel: label
   };
-  const kept = await keptAlready(deps, f, opening);
+  const kept = await keptAlready(deps, f, opening, signed);
   if (kept !== null) return kept;
-  const labelTaken = async (): Promise<boolean> => (await deps.store.accountsCarrying(label)).some((c) => c !== id);
-  if (await labelTaken())
-    return refused(409, 'company-label-taken', 'another company has that label. Nothing was created.');
   if (deps.ledger.takesCompaniesFromTheirFoundingSigner !== true) {
     return refused(
       503,
@@ -308,25 +318,23 @@ export async function recordTheCompanyMadeOnTheDevice(
     );
   }
   /* The company, its opening, its first state and its first roster are kept together or not at all. */
-  const made = await deps.store
-    .inNewCompany(id, async (ops) => {
+  try {
+    await deps.store.makeCompany(id, async (ops) => {
       await ops.createAccount({ ...f.account, wiring: deps.ledger.wiring });
       if (!(await ops.recordAccountOpening(opening))) throw new AlreadyOpened(id);
       await ops.putCompanyRecord(f.state);
       await ops.putCompanyRecord(f.roster);
-      return true;
-    })
-    .catch(async (e: unknown) => {
-      if (await labelTaken()) return 'label-taken' as const;
-      if (!(e instanceof AlreadyOpened) && (await deps.store.getAccount(id)) === null) throw e;
-      return false;
     });
-  if (made === 'label-taken') {
-    return refused(409, 'company-label-taken', 'another company has that label. Nothing was created.');
-  }
-  if (!made) {
+  } catch (e) {
+    if (e instanceof RowTaken && e.is('company_labels_pkey')) {
+      return refused(409, 'company-label-taken', 'another company has that label. Nothing was created.');
+    }
+    /* Another creation may have kept this company meanwhile: the person's membership is read afresh to see it. */
+    const again = await signIn();
+    const taken = e instanceof AlreadyOpened || e instanceof CompanyAlreadyKept;
+    if (!taken && companyAccessIn(again, id).seat !== 'member') throw e;
     return (
-      (await keptAlready(deps, f, opening)) ??
+      (await keptAlready(deps, f, opening, again)) ??
       refused(409, 'company-taken', 'a different company is already recorded under that id. Nothing was created.')
     );
   }
@@ -339,12 +347,12 @@ export async function recordTheCompanyMadeOnTheDevice(
  */
 export async function aCompanyCreatedOnTheLedger(
   deps: MadeOnTheDeviceDeps,
-  userId: string,
+  signIn: () => Promise<SignedIn>,
   body: unknown
 ): Promise<Answer | null> {
   if (deps.ledger.wiring === 'simulated') return null;
   const foundingKey = typeof body === 'object' && body !== null && 'foundingKey' in body ? body.foundingKey : undefined;
   const notHere = serverCreationRefusal(deps.ledger.wiring, foundingKey);
   if (notHere !== null) return { status: 409, body: notHere };
-  return recordTheCompanyMadeOnTheDevice(deps, userId, body);
+  return recordTheCompanyMadeOnTheDevice(deps, signIn, body);
 }

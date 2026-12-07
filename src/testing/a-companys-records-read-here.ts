@@ -9,7 +9,7 @@ import { pureCircuits } from '../../contracts/managed/contract/index.js';
 import type { AssetRegistry } from '../core/assets.js';
 import { newSigningKeypair, type Sealed } from '../core/crypto.js';
 import { signedFoundingState } from '../core/founding-state.js';
-import type { PostgresStore } from '../db/postgres-store.js';
+import type { CompanyReadsAt } from '../db/company-at.js';
 import { holdersAdopting } from './account-holders-adopting.js';
 import { accountAddressFrom } from './branded-ids.js';
 import { noOneOffsHere } from './no-one-offs.js';
@@ -60,7 +60,7 @@ export const aCompanysRecordsReadHere = async (c: {
   readonly person: string;
   readonly sealedState: Sealed;
   readonly registry: AssetRegistry;
-  readonly kept: () => Pick<PostgresStore, 'listRuns' | 'listProposals'>;
+  readonly kept: () => Pick<CompanyReadsAt, 'read'>;
   readonly openOnChain: () => Promise<readonly { readonly id: string; readonly approvals: number }[]>;
   readonly closedBy?: (chainId: string) => readonly string[];
 }): Promise<CompanyRecordsHere> => {
@@ -86,8 +86,8 @@ export const aCompanysRecordsReadHere = async (c: {
         },
         read: unread
       },
-      runs: async () => runsFiledBy(await c.kept().listRuns(c.company), c.company, founder.secret),
-      proposals: () => c.kept().listProposals(c.company),
+      runs: async () => runsFiledBy(await c.kept().read((r) => r.listRuns()), c.company, founder.secret),
+      proposals: () => c.kept().read((r) => r.listProposals()),
       roundsOnChain: roundsOnATestChain(async () => [...(await c.openOnChain())], c.closedBy),
       registry: c.registry
     },

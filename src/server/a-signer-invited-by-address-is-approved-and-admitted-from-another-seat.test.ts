@@ -31,7 +31,7 @@ import { addSignerByAddressIn, signProposalFiling } from '../core/proposal-filin
 import { openRecord, sealRecord } from '../core/sealed-records.js';
 import { MidnightCommitments } from '../midnight/commitments.js';
 import { proposalEntry } from '../midnight/record-manifest.js';
-import { keptNow, store } from './a-company-of-two-seats.test-support.js';
+import { keptNow } from './a-company-of-two-seats.test-support.js';
 import {
   aCompanyWhoseSignersChange,
   ADA,
@@ -205,7 +205,7 @@ describe('A SIGNER INVITED BY ADDRESS IS APPROVED AND ADMITTED FROM ANOTHER SEAT
     { timeout: 120_000 },
     async () => {
       const yul = await invited(YUL);
-      const rec = (await store().listProposals(CO)).find((p) => p.id === yul.proposal.id)!;
+      const rec = (await keptNow.at(CO).read((r) => r.listProposals())).find((p) => p.id === yul.proposal.id)!;
       const key = keyOf(KEY, rec.keyEpoch);
       const env = openRecord<{ sealedPayload: Sealed }>('proposals', CO, rec.sealed, key);
       const body = parseCanonical<{ invited: SignedSeatInvitation; __change?: Record<string, unknown> }>(

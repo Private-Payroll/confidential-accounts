@@ -1,16 +1,15 @@
-/**
- * **A READ OF A VAULT'S RECORDS FILES NOTHING** (`recordsReadHere`): the store the page reads a vault's private money
- * through holds no signing key, reads every version as a filing store does, and refuses to file before anything is
- * sent, so no read signs a record with the seat's secret.
- */
+/** A read of a vault's records files nothing (`recordsReadHere`): its store holds no signing key and refuses to file before anything is sent. */
 import { describe, expect, it } from 'vitest';
-import { newSigningKeypair, newWrappingKeypair, type Hex } from '../../../src/core/crypto.js';
+
+import { type Hex, newSigningKeypair, newWrappingKeypair } from '../../../src/core/crypto.js';
 import { sealPool } from '../../../src/midnight/vault-pool.js';
-import { HttpSealedPoolStore, ReadFilesNothing, type ThroughTheView } from './http-sealed-pool-store.js';
-import { recordsReadHere } from './vault-page-doors.js';
-import type { InvitationSend as WireSend } from './invitation-on-device.js';
-import { storeReachOver } from '../../../src/testing/writes-over-a-send.js';
+import { bodyField } from '../../../src/testing/answer-body.js';
 import { readRoutesOverSend } from '../../../src/testing/service-routes-in-memory.js';
+import { storeReachOver } from '../../../src/testing/writes-over-a-send.js';
+import { believeAll, NO_NOTES } from './company-view.test-support.js';
+import { HttpSealedPoolStore, ReadFilesNothing, type ThroughTheView } from './http-sealed-pool-store.js';
+import type { InvitationSend as WireSend } from './invitation-on-device.js';
+import { recordsReadHere } from './vault-page-doors.js';
 
 const VAULT = 'ab'.repeat(32);
 const SIGNING = newSigningKeypair();
@@ -23,21 +22,17 @@ describe("a read of a vault's records files nothing", () => {
     const send: WireSend = async (path, init) => {
       sent.push(`${init.method} ${path}`);
       if (init.method === 'PUT') {
-        const wire = JSON.parse(init.body!);
+        const wire: unknown = JSON.parse(init.body!);
         filed.set(path, wire);
-        return { status: 201, body: { filed: true, record: 'pool', version: wire.version, digest: wire.digest } };
+        return {
+          status: 201,
+          body: { filed: true, record: 'pool', version: bodyField(wire, 'version'), digest: bodyField(wire, 'digest') }
+        };
       }
       const newest = [...filed.values()].at(-1) ?? null;
       return { status: 200, body: { record: 'pool', filed: newest } };
     };
-    const believeAll = async () => Object.assign(() => null, {}) as never;
-    const pool = sealPool(
-      VAULT,
-      { notes: [] } as never,
-      [{ id: 'aa'.repeat(32), wrappingPublicKey: WRAPPING.publicKey }],
-      1,
-      'pool'
-    );
+    const pool = sealPool(VAULT, NO_NOTES, [{ id: 'aa'.repeat(32), wrappingPublicKey: WRAPPING.publicKey }], 1, 'pool');
     await new HttpSealedPoolStore(
       'pool',
       storeReachOver(readRoutesOverSend(send, { directory: 'empty', newest: 'none-entered' }), 'acc_reads'),
@@ -48,7 +43,8 @@ describe("a read of a vault's records files nothing", () => {
     const viewed: ThroughTheView = {
       vaultRecord: async (asked) => {
         sent.push(`read ${asked.record}`);
-        return (await send(`/api/vaults/${asked.vault}/records/${asked.record}`, { method: 'GET' })).body;
+        return (await send(`/api/accounts/acc_reads/vaults/${asked.vault}/records/${asked.record}`, { method: 'GET' }))
+          .body;
       },
       companyRecord: async () => {
         throw new Error('a read of a vault reads no company record');
@@ -73,7 +69,7 @@ describe("a read of a vault's records files nothing", () => {
     sent.length = 0;
     const again = sealPool(
       VAULT,
-      { notes: [] } as never,
+      NO_NOTES,
       [{ id: 'aa'.repeat(32), wrappingPublicKey: WRAPPING.publicKey }],
       2,
       'pool'

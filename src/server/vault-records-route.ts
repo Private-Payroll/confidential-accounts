@@ -5,47 +5,40 @@ import { z } from 'zod';
 
 import type { Hex } from '../core/crypto.js';
 import { messageOf, nameOf } from '../core/what-was-thrown.js';
+import type { CompanyWriteScopeOf } from '../db/scopes.js';
 import {
   assertWireRecord,
   assertWireVault,
   assertWireVersionNumber,
+  type FiledVaultVersions,
   fromWire,
   toWire,
+  type VaultRecordAsked,
+  type VaultRecordsUnder,
   verifiedFiler,
   type WireFiled,
   type WireRecord,
   type WireRefusal
 } from '../midnight/sealed-record-wire.js';
-import {
-  type FiledPoolVersion,
-  type PassedOverVersion,
-  sealedOf,
-  type SealedPool,
-  type SealedPoolStore
-} from '../midnight/vault-pool.js';
+import { sealedOf, type SealedPool } from '../midnight/vault-pool.js';
+import { personSignedInOf } from './authed.js';
 import { listAsked, READ_AT_ONCE, READ_BODY_LIMIT } from './read-at-once.js';
+import { companyScopeOf } from './request-scope.js';
 
 /** How large a filed record may be: a journal, sealed whole on every write and growing about half a kilobyte a line, keeps
  * about a hundred thousand lines (a one-megabyte body stopped a fifty-person payroll's journal in under two years). */
 export const VAULT_RECORD_BODY_LIMIT = '64mb';
 
-/** Whether this person may read, or file, every one of these records of this vault, answered once for the vault: a filing names
- * its record and its checked signing key; a read under a company's account names that company, allowed only for its own vault. */
+/** Whether this member of the checked company may read, or file, these records of this vault, answered once for the vault. */
 export type MayTouchVaultRecords = (
+  scope: CompanyWriteScopeOf,
   person: string,
   vault: string,
   records: readonly WireRecord[],
   act: 'read' | 'file',
-  filer?: Hex,
-  ofCompany?: string
+  filer?: Hex
 ) => Promise<boolean>;
 
-/** One vault record a list read names: the vault, the record, and whether every version is asked for or only the newest. */
-export interface VaultRecordAsked {
-  readonly vault: string;
-  readonly record: WireRecord;
-  readonly every: boolean;
-}
 const vaultRecordAsked = z.object({ vault: z.unknown(), record: z.unknown(), every: z.boolean().optional() }).strict();
 
 /** The vault records a list read names, each vault and record checked as the single routes check the path's, or why it names none. */
@@ -63,13 +56,9 @@ const vaultRecordsAsked = (body: unknown): readonly VaultRecordAsked[] | string 
   }
 };
 
-type FiledVersions = readonly (FiledPoolVersion | PassedOverVersion)[];
-
-/** Where the vaults' records are kept: each record's store, and many records read in one read of their company. */
+/** Where the vaults' records are kept: under the company the check admitted the request to. */
 export interface VaultRecordsKept {
-  of(record: WireRecord): SealedPoolStore;
-  /** Each record asked, in order, from one read of the company: its newest version alone (none if never filed), or every version. */
-  readEach(company: string, asked: readonly VaultRecordAsked[]): Promise<readonly FiledVersions[]>;
+  under(scope: CompanyWriteScopeOf): VaultRecordsUnder;
 }
 
 export const vaultRecordsRoutes = (deps: {
@@ -89,11 +78,7 @@ export const vaultRecordsRoutes = (deps: {
     act: 'read' | 'file',
     filing?: (vault: string, record: WireRecord) => Hex | null
   ) => {
-    const person = (req as { userId?: unknown }).userId;
-    if (typeof person !== 'string' || person.length === 0) {
-      res.status(401).json({ error: 'a vault\x27s records are reached only by a signed-in person' });
-      return null;
-    }
+    const person = personSignedInOf(res).person;
     let vault: string;
     let record: WireRecord;
     try {
@@ -109,9 +94,10 @@ export const vaultRecordsRoutes = (deps: {
       if (f === null) return null;
       filer = f;
     }
+    const scope = companyScopeOf(res);
     let may: boolean;
     try {
-      may = await deps.mayTouch(person, vault, [record], act, filer);
+      may = await deps.mayTouch(scope, person, vault, [record], act, filer);
     } catch (e) {
       res.status(503).json({
         error: `who may ${act} this vault\x27s records could not be decided: ${messageOf(e)}`
@@ -122,7 +108,7 @@ export const vaultRecordsRoutes = (deps: {
       res.status(403).json({ error: `this person may not ${act} this vault\x27s ${record}` });
       return null;
     }
-    return { vault, record, store: deps.records.of(record) };
+    return { vault, record, store: deps.records.under(scope).of(record) };
   };
 
   const unreadable = (res: express.Response, e: unknown) =>
@@ -132,37 +118,33 @@ export const vaultRecordsRoutes = (deps: {
     record,
     filed: sealed === null ? null : toWire(record, sealed)
   });
-  const everyOf = (record: WireRecord, versions: FiledVersions) => ({
+  const everyOf = (record: WireRecord, versions: FiledVaultVersions) => ({
     record,
     versions: versions.map((v) => toWire(record, sealedOf(v)))
   });
-  const newest = async (vault: string, record: WireRecord) =>
-    newestOf(record, await deps.records.of(record).get(vault));
-  const every = async (vault: string, record: WireRecord) =>
-    everyOf(record, await deps.records.of(record).versions(vault));
 
-  router.get('/api/vaults/:vault/records/:record', async (req, res) => {
+  router.get('/api/accounts/:id/vaults/:vault/records/:record', async (req, res) => {
     const g = await gate(req, res, 'read');
     if (!g) return;
     try {
-      res.status(200).json(await newest(g.vault, g.record));
+      res.status(200).json(newestOf(g.record, await g.store.get(g.vault)));
     } catch (e) {
       unreadable(res, e);
     }
   });
 
-  router.get('/api/vaults/:vault/records/:record/versions', async (req, res) => {
+  router.get('/api/accounts/:id/vaults/:vault/records/:record/versions', async (req, res) => {
     const g = await gate(req, res, 'read');
     if (!g) return;
     try {
-      res.status(200).json(await every(g.vault, g.record));
+      res.status(200).json(everyOf(g.record, await g.store.versions(g.vault)));
     } catch (e) {
       unreadable(res, e);
     }
   });
 
   /* One filed version, so a writer told its version is taken can read that version back without reading the whole history. */
-  router.get('/api/vaults/:vault/records/:record/:version', async (req, res) => {
+  router.get('/api/accounts/:id/vaults/:vault/records/:record/:version', async (req, res) => {
     const g = await gate(req, res, 'read');
     if (!g) return;
     let version: number;
@@ -185,11 +167,7 @@ export const vaultRecordsRoutes = (deps: {
   /* Many vault records in one request under a company's account, each answered as its single read is; who may read is asked once
      per vault named, and one vault or record this person may not read refuses the whole request, so nothing is read. */
   router.post('/api/accounts/:id/vault-records/read', express.json({ limit: READ_BODY_LIMIT }), async (req, res) => {
-    const person = (req as { userId?: unknown }).userId;
-    if (typeof person !== 'string' || person.length === 0) {
-      res.status(401).json({ error: 'a vault\x27s records are reached only by a signed-in person' });
-      return;
-    }
+    const person = personSignedInOf(res).person;
     const asked = vaultRecordsAsked(req.body);
     if (typeof asked === 'string') {
       res.status(400).json({
@@ -198,7 +176,7 @@ export const vaultRecordsRoutes = (deps: {
       });
       return;
     }
-    const company = String(req.params.id);
+    const scope = companyScopeOf(res);
     const touched = [
       ...asked.reduce(
         (byVault, a) => byVault.set(a.vault, new Set([...(byVault.get(a.vault) ?? []), a.record])),
@@ -208,7 +186,7 @@ export const vaultRecordsRoutes = (deps: {
     let may: boolean[];
     try {
       may = await Promise.all(
-        touched.map(([vault, records]) => deps.mayTouch(person, vault, [...records], 'read', undefined, company))
+        touched.map(([vault, records]) => deps.mayTouch(scope, person, vault, [...records], 'read'))
       );
     } catch (e) {
       res.status(503).json({
@@ -226,7 +204,7 @@ export const vaultRecordsRoutes = (deps: {
       return;
     }
     try {
-      const read = await deps.records.readEach(company, asked);
+      const read = await deps.records.under(scope).readEach(asked);
       res.status(200).json({
         records: asked.map((a, i) => {
           const versions = read[i] ?? [];
@@ -240,7 +218,7 @@ export const vaultRecordsRoutes = (deps: {
     }
   });
 
-  router.put('/api/vaults/:vault/records/:record/:version', async (req, res) => {
+  router.put('/api/accounts/:id/vaults/:vault/records/:record/:version', async (req, res) => {
     let version = 0;
     let sealed: ReturnType<typeof fromWire>['sealed'] | undefined;
     let digest = '';

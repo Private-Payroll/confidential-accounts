@@ -272,13 +272,13 @@ describe('APPROVING FROM THIS DEVICE', () => {
     await service.carry!('p 1', { tx: 'T', circuit: 'setThreshold', filer: 'F' });
     /* RED WHEN: a relay names a route the service no longer has, carries a secret or a signature, drops its filing key, or an id is not escaped. */
     expect(calls).toEqual([
-      'POST /api/proposals/p%201/approve {"tx":"T","filer":"F"}',
-      `POST /api/proposals/p%201/send {"tx":"T","version":${DEVICE_RAISE_VERSION},"filer":"F"}`,
+      'POST /api/accounts/acc%201/proposals/p%201/approve {"tx":"T","filer":"F"}',
+      `POST /api/accounts/acc%201/proposals/p%201/send {"tx":"T","version":${DEVICE_RAISE_VERSION},"filer":"F"}`,
       'GET /api/accounts/acc%201/call-state ',
-      'POST /api/proposals/p%201/standing {}',
-      'POST /api/proposals/p%201/cancel {"filer":"F"}',
-      'POST /api/proposals/p%201/cancel {"tx":"T","filer":"F"}',
-      'POST /api/proposals/p%201/carry {"tx":"T","circuit":"setThreshold","filer":"F"}'
+      'POST /api/accounts/acc%201/proposals/p%201/standing {}',
+      'POST /api/accounts/acc%201/proposals/p%201/cancel {"filer":"F"}',
+      'POST /api/accounts/acc%201/proposals/p%201/cancel {"tx":"T","filer":"F"}',
+      'POST /api/accounts/acc%201/proposals/p%201/carry {"tx":"T","circuit":"setThreshold","filer":"F"}'
     ]);
     expect(calls.join('\n')).not.toMatch(/viewingKey|signature|signerId/u);
   });

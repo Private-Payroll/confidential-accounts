@@ -9,7 +9,7 @@ import {
   validatePassword
 } from '@midnight-ntwrk/midnight-js-utils';
 
-import { refuseInACompanyTransaction } from '../db/company-store.js';
+import { refuseInACompanyTransaction } from '../db/postgres-store.js';
 import { feePayerFrom } from '../fee-payer/client.js';
 import { loadMaintenanceAuthority } from '../midnight/authority-file.js';
 import { coinlessCustomer } from '../midnight/coinless-customer.js';

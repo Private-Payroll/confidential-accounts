@@ -2,21 +2,31 @@
  * A proposal carried out or withdrawn by a call a signer's wallet sent straight to the chain is closed in the service's record, as the chain's history shows it closed.
  * Over real HTTP, beside one company of two seats; nothing here sends a call, so the ledger's door for a proven call refuses every one.
  */
-import type express from 'express';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Hex } from '../core/crypto.js';
 import type { LedgerStatus } from '../core/ledger.js';
 import type { SealedProposal } from '../core/types.js';
+import { type CompanyReads, CompanyReadsAt } from '../db/company-at.js';
 import { MidnightCommitments } from '../midnight/commitments.js';
 import { bodyField } from '../testing/answer-body.js';
-import { aCompanyOfTwoSeats, ADA, CO, EVE, keptNow, sendAs, store } from './a-company-of-two-seats.test-support.js';
+import {
+  aCompanyOfTwoSeats,
+  ADA,
+  CO,
+  EVE,
+  keptNow,
+  readCompany,
+  sendAs,
+  store
+} from './a-company-of-two-seats.test-support.js';
 import type { ClosedOnChain } from './proposal-closed-on-chain.js';
 import { proposalRelayRoutes } from './proposal-relays.js';
 
 const open = new Map<string, number>();
 let history: ClosedOnChain = 'carried';
 let callsSent = 0;
+const historyAskedOf: string[] = [];
 
 const ledger = {
   wiring: 'simulated' as const,
@@ -36,17 +46,10 @@ const ledger = {
 };
 
 aCompanyOfTwoSeats((app, deps) => {
-  const ownsProposal: express.RequestHandler = async (req, res, next) => {
-    const p = await store().getProposal(String(req.params.id));
-    return p !== null && (await store().getAccount(p.accountId))?.memberUserIds.includes(req.userId!)
-      ? next()
-      : res.status(404).json({ error: 'not found' });
-  };
   app.use(
     proposalRelayRoutes({
       signedIn: deps.signedIn,
       member: deps.member,
-      ownsProposal,
       refuseSigningSecret: (_req, _res, next) => next(),
       store: store(),
       ledger,
@@ -54,7 +57,10 @@ aCompanyOfTwoSeats((app, deps) => {
       directoryOf: deps.directoryOf,
       recordRefusal: () => undefined,
       proposalIdOf: (h, salt, vault) => MidnightCommitments.proposalId(h as Hex, salt as Hex, vault as Hex | undefined),
-      closedOnChain: async (_accountId, chainId) => (open.has(chainId) ? 'open' : history)
+      closedOnChain: async (accountId, chainId) => {
+        historyAskedOf.push(accountId);
+        return open.has(chainId) ? 'open' : history;
+      }
     })
   );
 });
@@ -87,7 +93,7 @@ const closed = (
   how?: string,
   filer = who === 'ada' ? ADA.statement.signingKey : EVE.statement.signingKey
 ) =>
-  sendAs(who)(`/api/proposals/${P}/closed`, {
+  sendAs(who)(`/api/accounts/${CO}/proposals/${P}/closed`, {
     method: 'POST',
     body: JSON.stringify({ filer, ...(how === undefined ? {} : { how }) })
   });
@@ -98,7 +104,7 @@ describe("A PROPOSAL CLOSED STRAIGHT ON THE CHAIN IS CLOSED IN THE SERVICE'S REC
     /* RED WHEN: a proposal carried out by a signer's own wallet stays open in the company's records. */
     expect(r.status).toBe(200);
     expect(bodyField(r.body, 'status')).toBe('executed');
-    expect((await store().getProposal(P))!.status).toBe('executed');
+    expect((await readCompany((reads) => reads.getProposal(P)))!.status).toBe('executed');
     expect(callsSent).toBe(0);
   });
 
@@ -106,10 +112,10 @@ describe("A PROPOSAL CLOSED STRAIGHT ON THE CHAIN IS CLOSED IN THE SERVICE'S REC
     history = 'withdrawn';
     /* RED WHEN: a request naming the wrong way closes the record that way - a withdrawn run marked carried out, or the reverse. */
     expect((await closed('ada', 'carried')).status).toBe(409);
-    expect((await store().getProposal(P))!.status).toBe('open');
+    expect((await readCompany((r) => r.getProposal(P)))!.status).toBe('open');
     /* RED WHEN: a proposal withdrawn by a signer's own wallet stays open in the company's records. */
     expect(bodyField((await closed('ada')).body, 'status')).toBe('cancelled');
-    expect((await store().getProposal(P))!.status).toBe('cancelled');
+    expect((await readCompany((r) => r.getProposal(P)))!.status).toBe('cancelled');
   });
 
   it('one the chain still holds open, or whose closing cannot be told from the history, is answered as it stands', async () => {
@@ -120,7 +126,7 @@ describe("A PROPOSAL CLOSED STRAIGHT ON THE CHAIN IS CLOSED IN THE SERVICE'S REC
     history = 'unknown';
     /* RED WHEN: a proposal is closed when its history could not be read or does not say how it closed. */
     expect(bodyField((await closed('ada', 'carried')).body, 'status')).toBe('open');
-    expect((await store().getProposal(P))!.status).toBe('open');
+    expect((await readCompany((r) => r.getProposal(P)))!.status).toBe('open');
   });
 
   it('one the service never saw raised is closed when the history shows it closed, and one the chain never held is not', async () => {
@@ -131,7 +137,7 @@ describe("A PROPOSAL CLOSED STRAIGHT ON THE CHAIN IS CLOSED IN THE SERVICE'S REC
     history = 'never';
     /* RED WHEN: a proposal only written down is marked closed because the chain does not hold it. */
     expect((await closed('ada')).status).toBe(409);
-    expect((await store().getProposal(P))!.status).toBe('open');
+    expect((await readCompany((r) => r.getProposal(P)))!.status).toBe('open');
   });
 
   it('only a seat of the company may close it, under its own filing key, and only as carried out or withdrawn', async () => {
@@ -140,7 +146,36 @@ describe("A PROPOSAL CLOSED STRAIGHT ON THE CHAIN IS CLOSED IN THE SERVICE'S REC
     expect((await closed('ada', undefined, 'cc'.repeat(32))).status).toBe(403);
     /* RED WHEN: a request may name a closing that is neither. */
     expect((await closed('ada', 'blocked')).status).toBe(400);
-    expect((await store().getProposal(P))!.status).toBe('open');
+    expect((await readCompany((r) => r.getProposal(P)))!.status).toBe('open');
+  });
+
+  it('THE CHAIN IS ASKED ABOUT THE COMPANY THE CHECK ADMITTED, NEVER THE ONE A PROPOSAL READ NAMES', async () => {
+    const read = CompanyReadsAt.prototype.read;
+    const namingAnother = vi.spyOn(CompanyReadsAt.prototype, 'read').mockImplementation(function <T>(
+      this: CompanyReadsAt,
+      fn: (reads: CompanyReads) => Promise<T>
+    ): Promise<T> {
+      return read.bind(this)((reads) =>
+        fn({
+          ...reads,
+          getProposal: async (id) => {
+            const p = await reads.getProposal(id);
+            return p === null ? null : { ...p, accountId: 'acc_another' };
+          }
+        })
+      );
+    });
+    historyAskedOf.length = 0;
+    try {
+      history = 'never';
+      expect((await closed('ada')).status).toBe(409);
+      history = 'unknown';
+      expect((await closed('ada')).status).toBe(200);
+    } finally {
+      namingAnother.mockRestore();
+    }
+    /* RED WHEN: a proposal route asks the chain about the company its proposal row names instead of the checked one. */
+    expect(historyAskedOf).toEqual([CO, CO]);
   });
 
   it('one already closed is answered as it stands', async () => {

@@ -104,7 +104,7 @@ import { newProposalId } from '../../src/core/proposal-filing.js';
 import { openSealedRun } from '../../src/core/run-legs.js';
 import type { SeatOpening } from '../../src/core/seat-opening.js';
 import { countedRightsOf } from '../../src/core/seat-rights.js';
-import type { PayrollRun, RosterEmployee } from '../../src/core/types.js';
+import type { PayrollRun, RosterEmployee, SealedProposal } from '../../src/core/types.js';
 import { approverRosterFrom, EVERY_RIGHT } from '../../src/core/vault-approvers.js';
 import { rosterVaultKeys, signVaultKeys } from '../../src/core/vault-keys.js';
 import { UNLOCK_PURPOSE, UNLOCK_WINDOW_MS, unlockAsk } from '../../src/core/wallet-unlock.js';
@@ -123,14 +123,19 @@ import { MemorySealedPoolStore } from '../../src/midnight/vault-pool.js';
 import { companyRecordsRoutes } from '../../src/server/company-records-route.js';
 import { companyVaultRoutes, type VaultChain } from '../../src/server/company-vaults.js';
 import { proposalRelayRoutes } from '../../src/server/proposal-relays.js';
+import { companyCheck } from '../../src/server/readers-route.js';
 import { filedAsIn, recordManifestRoutes } from '../../src/server/record-manifest-route.js';
 import { runRoutes } from '../../src/server/run-routes.js';
 import type { DirectoryChainRead } from '../../src/server/seat-directory-route.js';
 import { seatDirectoryRoutes } from '../../src/server/seat-directory-route.js';
-import { directoryOf } from '../../src/server/seat-directory-route.js';
+import { type DirectoryOf, directoryOf } from '../../src/server/seat-directory-route.js';
 import { accountVerifierKeysIn } from '../../src/server/vault-chain.js';
-import { mountVaultRecords, vaultAccountFromTheIndexer } from '../../src/server/vault-records-authority.js';
-import { readEachOf } from '../../src/server/vault-records-kept-in-memory.test-support.js';
+import {
+  companyVaultAt,
+  mountVaultRecords,
+  vaultAccountFromTheIndexer
+} from '../../src/server/vault-records-authority.js';
+import { keptInMemory } from '../../src/server/vault-records-kept-in-memory.test-support.js';
 import { aLedgerUnderneath } from '../../src/testing/a-ledger-underneath-answering-only-what-a-test-hands-it.js';
 import { accountAddressFrom } from '../../src/testing/branded-ids.js';
 import { leavesOfTheContract } from '../../src/testing/directory-seats.js';
@@ -140,7 +145,9 @@ import { noOneOffsHere } from '../../src/testing/no-one-offs.js';
 import { payeeAddressFromKeys } from '../../src/testing/payees.js';
 import { portOf } from '../../src/testing/port-of.js';
 import { anchoredOver, headsCheckedHere, onChainOf, roundsOnATestChain } from '../../src/testing/record-tree-double.js';
+import { theMembersScope } from '../../src/testing/scopes-through-their-checks.js';
 import { servedBytes } from '../../src/testing/served-state.js';
+import { signedInByTheTestHeader } from '../../src/testing/signed-in-here.js';
 import { vaultDetails } from '../../src/testing/vault-details.js';
 import { storeReachOver, viewOver } from '../../src/testing/writes-over-a-send.js';
 import { ChainLedger } from '../../src/wiring/chain.js';
@@ -398,6 +405,7 @@ describe.skipIf(!KEYS_ON_DISK)(
     let server: ReturnType<express.Express['listen']>;
     let base: string;
     let store: PostgresStore;
+    let served: Awaited<ReturnType<typeof aServedDatabase>>;
     const keptNow = keptNowIn(() => store);
     let viewingKey: Hex;
     let company: Hex;
@@ -551,7 +559,8 @@ describe.skipIf(!KEYS_ON_DISK)(
       depositor = aWalletThatPaysPrivately(NET);
       chain.apply(aTransaction(depositor.seedTransaction(TOKEN, [100_000n, 100_000n, 100_000n, 100_000n])));
       chain.applied.pop();
-      ({ store, records: companyRecords } = await aServedDatabase());
+      served = await aServedDatabase();
+      ({ store, records: companyRecords } = served);
       words = newWords().join(' ');
       /* The founding seat as the founding signer's device makes it: its leaf commits to their wallet's key for the company. */
       ({ device: founder, opening: founderOpening } = madeForTheWallet(
@@ -622,38 +631,27 @@ describe.skipIf(!KEYS_ON_DISK)(
           []
         )
       );
-      await store.recordAccountOpening({
-        accountId: ACCOUNT_ID,
-        foundingKey: made.foundingKey,
-        foundingLeaf: hex(leafOfDevice(founder)),
-        companyLabel: LABEL
-      });
-      await store.recordAccountDeploy({
-        accountId: ACCOUNT_ID,
-        address: company,
-        foundingKey: made.foundingKey,
-        recordedAt: new Date().toISOString(),
-        deploy: base64FromBytes(made.deploy.proven),
-        insert: base64FromBytes(made.insert.proven)
-      });
+      await keptNow.at(ACCOUNT_ID).write((ops) =>
+        ops.recordAccountOpening({
+          accountId: ACCOUNT_ID,
+          foundingKey: made.foundingKey,
+          foundingLeaf: hex(leafOfDevice(founder)),
+          companyLabel: LABEL
+        })
+      );
+      await keptNow.at(ACCOUNT_ID).write((ops) =>
+        ops.recordAccountDeploy({
+          accountId: ACCOUNT_ID,
+          address: company,
+          foundingKey: made.foundingKey,
+          recordedAt: new Date().toISOString(),
+          deploy: base64FromBytes(made.deploy.proven),
+          insert: base64FromBytes(made.insert.proven)
+        })
+      );
       const app = express();
-      const signedIn: express.RequestHandler = (req, res, next) => {
-        const p = req.headers['x-test-person'];
-        if (typeof p !== 'string') {
-          res.status(401).json({ error: 'not signed in' });
-          return;
-        }
-        (req as { userId?: string }).userId = p;
-        next();
-      };
-      const member: express.RequestHandler = async (req, res, next) => {
-        const a = await store.getAccount(String(req.params.id));
-        if (!a || !a.memberUserIds.includes((req as { userId?: string }).userId!)) {
-          res.status(404).json({ error: 'account not found' });
-          return;
-        }
-        next();
-      };
+      const signedIn = signedInByTheTestHeader(() => served.sql);
+      const member = companyCheck;
       /* An event as the service passes it on: its index in decimal. */
       const servedOnTheWire = (transactionHash: string, e: L.Event) => {
         const { mtIndex, ...rest } = detailsOf(e.content);
@@ -783,20 +781,12 @@ describe.skipIf(!KEYS_ON_DISK)(
       };
       app.use(seatDirectoryRoutes({ signedIn, member, store, chain: directoryChain }));
       /* The routes a run drawn and raised on a device is filed and relayed through, over this chain. */
-      const directoryNow = (id: string) => directoryOf(store, directoryChain, id);
+      const directoryNow: DirectoryOf = (scope, also) => directoryOf(store, directoryChain, scope, also);
       app.use(runRoutes({ signedIn, member, store, directoryOf: directoryNow, wiring: () => 'simulated' }));
-      const ownsProposal: express.RequestHandler = async (req, res, next) => {
-        const p = await store.getProposal(String(req.params.id));
-        return p !== null &&
-          (await store.getAccount(p.accountId))?.memberUserIds.includes((req as { userId?: string }).userId!)
-          ? next()
-          : res.status(404).json({ error: 'not found' });
-      };
       app.use(
         proposalRelayRoutes({
           signedIn,
           member,
-          ownsProposal,
           refuseSigningSecret: (_q, _r, next) => next(),
           store,
           directoryOf: directoryNow,
@@ -832,17 +822,17 @@ describe.skipIf(!KEYS_ON_DISK)(
       );
       /* The company's proposals as the service lists them, where a vault's start finds its own. */
       app.get('/api/accounts/:id/proposals', signedIn, member, async (req, res) => {
-        res.json(await store.listProposals(String(req.params.id)));
+        res.json(await keptNow.at(String(req.params.id)).read((reads) => reads.listProposals()));
       });
       app.get('/api/accounts/:id/runs', signedIn, member, async (req, res) => {
-        res.json(await store.listRuns(String(req.params.id)));
+        res.json(await keptNow.at(String(req.params.id)).read((reads) => reads.listRuns()));
       });
       app.use(
         companyRecordsRoutes({
           signedIn,
           member,
           records: companyRecords,
-          accountOf: (id) => store.getAccount(id),
+          store,
           directoryOf: directoryNow
         })
       );
@@ -873,19 +863,15 @@ describe.skipIf(!KEYS_ON_DISK)(
       serverStores = new Map(RECORDS.map((r) => [r, new MemorySealedPoolStore()]));
       mountVaultRecords(app, {
         signedIn,
-        records: { of: (r) => serverStores.get(r)!, readEach: readEachOf((r) => serverStores.get(r)!) },
+        member,
+        records: keptInMemory((r) => serverStores.get(r)!),
         accountOf: vaultAccountFromTheIndexer({
           queryContractState: async (a) => {
             const c = chain.contract(a);
             return c === null ? null : servedBytes(c.serialize());
           }
         }),
-        companies: async () =>
-          (await store.listAccounts()).map((a) => ({
-            id: a.id,
-            contractAddress: company,
-            memberUserIds: a.memberUserIds
-          })),
+        vaultOf: companyVaultAt(store),
         mayFileUnder: mayFileUnderOver(store, directoryChain)
       });
       /* The company's records: every filing entered and every header kept, as the whole server serves them. */
@@ -897,9 +883,9 @@ describe.skipIf(!KEYS_ON_DISK)(
           directoryOf: directoryNow,
           filedAs: filedAsIn({
             company: companyRecords,
-            vault: { of: (r) => serverStores.get(r)! },
-            runs: (c) => store.listRuns(c),
-            proposals: (c) => store.listProposals(c)
+            vault: keptInMemory((r) => serverStores.get(r)!),
+            runs: (scope) => store.at(scope).read((r) => r.listRuns()),
+            proposals: (scope) => store.at(scope).read((r) => r.listProposals())
           })
         })
       );
@@ -1020,7 +1006,8 @@ describe.skipIf(!KEYS_ON_DISK)(
               ...holdersRead(),
               account: accountAddressFrom(company)
             }),
-          attested: async () => attestedIn(openAccount((await store.getAccount(ACCOUNT_ID))!, viewingKey)),
+          attested: async () =>
+            attestedIn(openAccount((await keptNow.at(ACCOUNT_ID).read((reads) => reads.getAccount()))!, viewingKey)),
           anchored: anchoredOver(api, ACCOUNT_ID, () => onChainOf([], { approvals: 1, seats: [] }, deployRead())),
           leaves: leavesOfTheContract
         })
@@ -1051,7 +1038,7 @@ describe.skipIf(!KEYS_ON_DISK)(
     ): Promise<{ vault: Hex; note: { nonce: Hex; token: Hex; value: bigint } }> => {
       await keysFoldedIntoTheRoster(
         store,
-        ACCOUNT_ID,
+        await theMembersScope(served.sql, 'ada', ACCOUNT_ID),
         viewingKey,
         LABEL,
         company,
@@ -1111,7 +1098,8 @@ describe.skipIf(!KEYS_ON_DISK)(
                 account: company,
                 accountState: () => chain.contract(company),
                 deployed: () => deployed,
-                roster: async () => openAccount((await store.getAccount(ACCOUNT_ID))!, viewingKey)
+                roster: async () =>
+                  openAccount((await keptNow.at(ACCOUNT_ID).read((reads) => reads.getAccount()))!, viewingKey)
               }),
               entered: recordsEnteredFor(
                 manifestServiceOf(serviceSource(api, ACCOUNT_ID)),
@@ -1130,7 +1118,10 @@ describe.skipIf(!KEYS_ON_DISK)(
                   vault: vaultInState(vaultAddress, chain.held(v).serialize())
                 };
               },
-              roster: async () => rosterVaultKeys(openAccount((await store.getAccount(ACCOUNT_ID))!, viewingKey)),
+              roster: async () =>
+                rosterVaultKeys(
+                  openAccount((await keptNow.at(ACCOUNT_ID).read((reads) => reads.getAccount()))!, viewingKey)
+                ),
               /* Each reader's seat's opening, from the company's directory as this device believes it. */
               directory: directoryBelievedOver({
                 viewingKey,
@@ -1140,7 +1131,8 @@ describe.skipIf(!KEYS_ON_DISK)(
                 account: company,
                 accountState: () => chain.contract(company),
                 deployed: () => deployed,
-                roster: async () => openAccount((await store.getAccount(ACCOUNT_ID))!, viewingKey)
+                roster: async () =>
+                  openAccount((await keptNow.at(ACCOUNT_ID).read((reads) => reads.getAccount()))!, viewingKey)
               })
             }
           },
@@ -1233,7 +1225,7 @@ describe.skipIf(!KEYS_ON_DISK)(
     /** The company's records as the founding signer's device opens them: directory, people, first state, runs, proposals and chain. */
     const recordsHere = (
       people: readonly RosterEmployee[]
-    ): CompanyRecordsHere & { proposals: () => ReturnType<typeof store.listProposals> } => {
+    ): CompanyRecordsHere & { proposals: () => Promise<SealedProposal[]> } => {
       const registry = new StaticAssetRegistry([PAY_ROW]);
       /* One first state per company: every device reads the same blinding the founding seat signed. */
       const firstState = (firstStateKept ??= signedFoundingState(
@@ -1255,7 +1247,10 @@ describe.skipIf(!KEYS_ON_DISK)(
                   ...holdersRead(),
                   account: accountAddressFrom(company)
                 }),
-              attested: async () => attestedIn(openAccount((await store.getAccount(ACCOUNT_ID))!, viewingKey)),
+              attested: async () =>
+                attestedIn(
+                  openAccount((await keptNow.at(ACCOUNT_ID).read((reads) => reads.getAccount()))!, viewingKey)
+                ),
               leaves: leavesOfTheContract,
               /* The company's records over the service's own manifest route, after the batch the founding device anchored. */
               anchored: anchoredOver(api, ACCOUNT_ID, undefined, undefined, {
@@ -1263,7 +1258,7 @@ describe.skipIf(!KEYS_ON_DISK)(
                 signingSecret: signing.secret as Hex,
                 records: [firstState],
                 committee: [committeeKeyFor(identityFromWords(words), LABEL)],
-                directory: (await store.directoryFilingsOf(ACCOUNT_ID)).slice(0, 1),
+                directory: (await keptNow.at(ACCOUNT_ID).read((reads) => reads.directoryFilingsOf())).slice(0, 1),
                 deployed: deployRead()
               })
             },
@@ -1275,8 +1270,8 @@ describe.skipIf(!KEYS_ON_DISK)(
           notPayable: []
         }),
         state: async (id) => (id === '0' ? firstState : null),
-        runs: () => store.listRuns(ACCOUNT_ID),
-        proposals: () => store.listProposals(ACCOUNT_ID),
+        runs: () => keptNow.at(ACCOUNT_ID).read((reads) => reads.listRuns()),
+        proposals: () => keptNow.at(ACCOUNT_ID).read((reads) => reads.listProposals()),
         /* The heads of the company's records this device checked: a fixed stand-in head, since this file proves the payment. */
         checked: async () => headsCheckedHere(A_HEAD),
         roundsOnChain: (ids: readonly string[]) => watching(ids, signing.secret),
@@ -1305,7 +1300,7 @@ describe.skipIf(!KEYS_ON_DISK)(
           file: async (rec) => {
             const signed = signCompanyFiling(rec, signing.secret as Hex);
             policyRecords = [...policyRecords, signed];
-            await companyRecords.put(signed);
+            await companyRecords.under(await theMembersScope(served.sql, 'ada', ACCOUNT_ID)).put(signed);
             await enteredThrough().enter([companyRecordEntry(signed)]);
           },
           me: { signerId: hex(leafOfDevice(founder)), wrappingSecret: recordsKeypairFrom(me.companyKey).secret as Hex },
@@ -1411,7 +1406,7 @@ describe.skipIf(!KEYS_ON_DISK)(
           accountState: base64FromBytes(chain.held(company).serialize()),
           parameters: base64FromBytes(L.LedgerParameters.initialParameters().serialize())
         }),
-        sealedProposals: async () => await store.listProposals(ACCOUNT_ID)
+        sealedProposals: async () => await keptNow.at(ACCOUNT_ID).read((reads) => reads.listProposals())
       },
       builder: builder(),
       material: { signingSecret: hex(founder.secretKey), blinding: hex(founder.blinding), scope: hex(founder.scope) },
@@ -1502,7 +1497,7 @@ describe.skipIf(!KEYS_ON_DISK)(
       service: {
         ...governedCallServiceThrough(viewOver(api, ACCOUNT_ID)),
         callState: async () => ({ account: company, blockHash: '00'.repeat(32), accountState: '', parameters: '' }),
-        sealedProposals: async () => await store.listProposals(ACCOUNT_ID)
+        sealedProposals: async () => await keptNow.at(ACCOUNT_ID).read((reads) => reads.listProposals())
       },
       builder: {
         governedCall: async ({ order, opened }: { order: GovernedCallOrder; opened: OpenedRound }) => {
@@ -1566,7 +1561,7 @@ describe.skipIf(!KEYS_ON_DISK)(
         const first = await drawnAndRaised([dana], '2026-10', vault, now - 600n, now + 3_600n);
         const round = await first.round;
         const raised = openSealedRun(
-          (await store.listRuns(ACCOUNT_ID)).find((r) => r.id === first.drawn.id)!,
+          (await keptNow.at(ACCOUNT_ID).read((reads) => reads.listRuns())).find((r) => r.id === first.drawn.id)!,
           viewingKey
         );
         const leg = Object.values(raised.payout ?? {})[0]!;
@@ -1654,7 +1649,8 @@ describe.skipIf(!KEYS_ON_DISK)(
         viewingKey,
         filings: () => viewOver(api, ACCOUNT_ID).current().filings(),
         holders: async () => ({ ...holdersRead(), account: accountAddressFrom(company) }),
-        attested: async () => attestedIn(openAccount((await store.getAccount(ACCOUNT_ID))!, viewingKey)),
+        attested: async () =>
+          attestedIn(openAccount((await keptNow.at(ACCOUNT_ID).read((reads) => reads.getAccount()))!, viewingKey)),
         anchored: anchoredOver(api, ACCOUNT_ID, () => onChainOf([], { approvals: 1, seats: [] }, deployRead())),
         leaves: leavesOfTheContract
       });
@@ -1734,11 +1730,11 @@ describe.skipIf(!KEYS_ON_DISK)(
           /* the steps are not shown here */
         },
         holders: async () => ({ ...holdersRead(), account: accountAddressFrom(company) }),
-        sealed: (await store.getAccount(ACCOUNT_ID)) ?? undefined,
+        sealed: (await keptNow.at(ACCOUNT_ID).read((reads) => reads.getAccount())) ?? undefined,
         served: () => viewingKey,
         companyKeys: keys,
         roster: async () => ({
-          ...openAccount((await store.getAccount(ACCOUNT_ID))!, viewingKey),
+          ...openAccount((await keptNow.at(ACCOUNT_ID).read((reads) => reads.getAccount()))!, viewingKey),
           notBelieved: [],
           refused: []
         }),
@@ -1797,7 +1793,7 @@ describe.skipIf(!KEYS_ON_DISK)(
       });
       if (set.state !== 'done')
         throw new Error("the vault's spending policy was not set, so the one-off is not charged");
-      await companyRecords.put(firstStateKept!);
+      await companyRecords.under(await theMembersScope(served.sql, 'ada', ACCOUNT_ID)).put(firstStateKept!);
       const calls: string[] = [];
       const told: Record<string, unknown> = {};
       const reach = await theWalletsReach(here, leaf);
@@ -1877,14 +1873,16 @@ describe.skipIf(!KEYS_ON_DISK)(
         keyring: pinnedOnly(company)
       });
       const before = chain.applied.length;
-      const known = new Set((await store.listProposals(ACCOUNT_ID)).map((p) => p.id));
+      const known = new Set((await keptNow.at(ACCOUNT_ID).read((reads) => reads.listProposals())).map((p) => p.id));
       const refused = await (async () => {
         if ((await action.check(intent, HELD)) !== null) return 'checked';
         const steps = action.steps(intent);
         for (const i of [0, 2, 3, 4]) await steps[i]!.run(ctx);
         return null;
       })().catch((e: unknown) => (e instanceof StepRefused ? e.words : String(e)));
-      const proposal = (await store.listProposals(ACCOUNT_ID)).find((p) => !known.has(p.id));
+      const proposal = (await keptNow.at(ACCOUNT_ID).read((reads) => reads.listProposals())).find(
+        (p) => !known.has(p.id)
+      );
       const open = accountLedgerOf(chain.held(company)).openProposals;
       return {
         refused,
@@ -1939,7 +1937,7 @@ describe.skipIf(!KEYS_ON_DISK)(
       const here = recordsHere([]);
       const founderWallet = deviceSignerFrom(hex(leafOfDevice(founder)), toHex(me.companyKey) as Hex);
       await aFundedVault({ me: founderWallet, signers: () => readersIn(here.directory).signers() });
-      await companyRecords.put(firstStateKept!);
+      await companyRecords.under(await theMembersScope(served.sql, 'ada', ACCOUNT_ID)).put(firstStateKept!);
       const guest = privateStateFor(2);
       const beaKeys = {
         signing: signingPublicKeyOf(hex(guest.secretKey) as Hex),
@@ -2021,7 +2019,7 @@ describe.skipIf(!KEYS_ON_DISK)(
         /* The indexer is the edge: no run is open on the chain, so none has been outrun by a removal. */
         builder: { ...walletsOwn.builder, runsOutrun: async () => ({}) },
         roster: async () => {
-          const opened = openAccount((await store.getAccount(ACCOUNT_ID))!, viewingKey);
+          const opened = openAccount((await keptNow.at(ACCOUNT_ID).read((reads) => reads.getAccount()))!, viewingKey);
           return {
             ...opened,
             notBelieved: [],

@@ -28,6 +28,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { fromHex, type Hex, newSigningKeypair, newWrappingKeypair, toHex } from '../../src/core/crypto.js';
 import { UNLOCK_PURPOSE, UNLOCK_WINDOW_MS, unlockAsk } from '../../src/core/wallet-unlock.js';
+import type { CompanyWritesAt } from '../../src/db/company-at.js';
+import { partVersionsOf } from '../../src/db/postgres-store.js';
 import {
   admitToNonceSecret,
   depositNonceKeysOf,
@@ -62,16 +64,21 @@ import {
   reconcileVaultPool
 } from '../../src/midnight/vault-recovery.js';
 import { noFurtherNote } from '../../src/midnight/vault-step-notes.js';
+import { companyCheck } from '../../src/server/readers-route.js';
 import {
-  type CompanyRoster,
+  companyVaultAt,
   mountVaultRecords,
   vaultAccountFromTheIndexer
 } from '../../src/server/vault-records-authority.js';
-import { readEachOf } from '../../src/server/vault-records-kept-in-memory.test-support.js';
+import { keptInMemory } from '../../src/server/vault-records-kept-in-memory.test-support.js';
+import { aSealedAccount } from '../../src/testing/a-sealed-account-of-members.js';
 import { answeredTo, workerDepsWith } from '../../src/testing/a-worker-built-with-only-what-a-test-hands-it.js';
+import { aServedDatabase, type ServedDatabase } from '../../src/testing/fresh-store.js';
 import { portOf } from '../../src/testing/port-of.js';
+import { aCompanyMade } from '../../src/testing/scopes-through-their-checks.js';
 import { servedBytes } from '../../src/testing/served-state.js';
 import { readRoutesOverSend } from '../../src/testing/service-routes-in-memory.js';
+import { signedInByTheTestHeader } from '../../src/testing/signed-in-here.js';
 import { manifestKept, storeReachOpenedEachTime } from '../../src/testing/writes-over-a-send.js';
 import { pureCircuits } from '../managed/contract/index.js';
 import {
@@ -98,6 +105,7 @@ const TOKEN_BYTES = bytes(0x9b);
 const PAYEE = bytes(0x0a);
 const NO_INDEX_YET = 0n;
 const RECORDS: readonly WireRecord[] = ['pool', 'deposit-journal', 'payment-journal', 'nonce-secret'];
+const COMPANY_ID = 'acc_company';
 
 /** The company's label, drawn once, as its founding signer's wallet draws it. */
 const LABEL = drawCompanyLabel();
@@ -157,6 +165,8 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
     let base: string;
     let serverStores: Map<WireRecord, MemorySealedPoolStore>;
     let members: string[];
+    let served: ServedDatabase;
+    let companyAt: CompanyWritesAt;
     /** Every request body any device sent, exactly as sent. */
     let sent: string[];
     let bodyReadBeforeSignIn: boolean;
@@ -318,7 +328,7 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
         record,
         storeReachOpenedEachTime(
           readRoutesOverSend(sendAs(p), { joined: true, directory: 'empty' }),
-          'acc_company',
+          COMPANY_ID,
           manifestKept().manifest
         ),
         p.signing.secret,
@@ -361,26 +371,25 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
       /* The server, mounted the way the product mounts it. */
       serverStores = new Map(RECORDS.map((r) => [r, new MemorySealedPoolStore()]));
       const app = express();
+      served = await aServedDatabase();
+      companyAt = served.store.at(
+        await aCompanyMade(served.store, aSealedAccount(COMPANY_ID, members, { contractAddress: company }))
+      );
+      const kept = { deployedAt: 'now', deployRef: 'tx', intended: { committee: [], threshold: 1 } };
+      await companyAt.write((ops) => ops.putCompanyVault({ accountId: COMPANY_ID, vault: vaultAddr, ...kept }, 0));
+      const theSignIn = signedInByTheTestHeader(() => served.sql);
       const signedIn: express.RequestHandler = (req, res, next) => {
         if (req.body !== undefined) bodyReadBeforeSignIn = true;
-        const p = req.headers['x-test-person'];
-        if (typeof p !== 'string') {
-          res.status(401).json({ error: 'not signed in' });
-          return;
-        }
-        (req as { userId?: string }).userId = p;
-        next();
+        theSignIn(req, res, next);
       };
-      const companies = (): CompanyRoster[] => [
-        { id: 'acc_company', contractAddress: company, memberUserIds: members }
-      ];
       mountVaultRecords(app, {
         signedIn,
-        records: { of: (r) => serverStores.get(r)!, readEach: readEachOf((r) => serverStores.get(r)!) },
+        member: companyCheck,
+        records: keptInMemory((r) => serverStores.get(r)!),
         accountOf: vaultAccountFromTheIndexer({
           queryContractState: async (a) => (a === vaultAddr ? servedBytes(stateNow().serialize()) : null)
         }),
-        companies,
+        vaultOf: companyVaultAt(served.store),
         /* Each person files only under their own filing key, as the product's seat directory binds it. */
         mayFileUnder: (_company, person, filer) =>
           [ada, bo, carol].find((p) => p.name === person)?.signing.publicKey === filer
@@ -596,13 +605,17 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
       );
       await secrets.put(vaultAddr, rotated);
       members = ['ada', 'carol'];
+      await companyAt.write(async (ops) =>
+        ops.writeMembers(members, partVersionsOf((await ops.getAccount())!).members)
+      );
       poolReaders = ['ada', 'bo', 'carol'];
       await secrets.put(
         vaultAddr,
         admitToNonceSecret(rotated, vaultAddr, adasKey, [recordsReaderOf(carol.device.companyKey)])
       );
+      /* The same device's deposit into this company was taken above, so the refusal here is for the leaver alone. */
       await expect(bos.deposit(10n), 'RED WHEN: a signer who has left can still file for the vault').rejects.toThrow(
-        /403|may not read/
+        /^account not found$/u
       );
 
       /* A deposit is made only under the secret the vault holds: until the vault takes the new epoch, none is made under it. */
@@ -753,22 +766,26 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
         'RED WHEN: somebody the secret was never wrapped to opens it'
       ).toThrow(/no version filed for this vault has a copy/);
       await expect(
+        adas.records('pool').get(vaultAddr),
+        'the same read by a signer of the company'
+      ).resolves.toBeDefined();
+      await expect(
         deviceOf(stranger).records('pool').get(vaultAddr),
         "RED WHEN: a person who is not a signer of the vault's company reads its records"
-      ).rejects.toThrow(/403|may not read/);
+      ).rejects.toThrow(/^account not found$/u);
       await expect(
         startVaultNonceSecretOnThisDevice(vaultAddr, ada.device, [], adas.records, new Set()),
         'RED WHEN: a second secret can be started for a vault that has one'
       ).rejects.toThrow(/already has a nonce secret/);
       /* A large body is read only after the sign-in, and one from a signer is read whole, past the API's general limit. */
       const big = JSON.stringify({ pad: 'x'.repeat(3 * 1024 * 1024) });
-      const nobody = await fetch(`${base}/api/vaults/${vaultAddr}/records/pool/1`, {
+      const nobody = await fetch(`${base}/api/accounts/${COMPANY_ID}/vaults/${vaultAddr}/records/pool/1`, {
         method: 'PUT',
         body: big,
         headers: { 'content-type': 'application/json' }
       });
       expect(nobody.status, 'RED WHEN: somebody who is not signed in can make the server read a large body').toBe(401);
-      const fromAda = await fetch(`${base}/api/vaults/${vaultAddr}/records/pool/1`, {
+      const fromAda = await fetch(`${base}/api/accounts/${COMPANY_ID}/vaults/${vaultAddr}/records/pool/1`, {
         method: 'PUT',
         body: big,
         headers: { 'content-type': 'application/json', 'x-test-person': 'ada' }

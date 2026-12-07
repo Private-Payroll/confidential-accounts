@@ -46,6 +46,7 @@ import {
   aCompanyOfTwoSeats,
   ADA,
   BO,
+  CO,
   fromAda,
   LABEL,
   ORIGIN,
@@ -180,7 +181,7 @@ describe('A SEAT WHOSE ROLE MAY NOT FILE A PERSON OR A VENDOR FILES NEITHER', ()
     const sealing = sealingWith(ACME.viewingKey, ACME.keyEpoch);
     const boFiles: RosterEmployee = { ...here.person, title: 'Director', ...madeHere(BO.signingSecret) };
     const rec = signedWithItsEntry(sealPerson(boFiles, here.version + 1, sealing.epoch, sealing.key), BO.signingSecret);
-    const r = await sendAs(BO.person)(`/api/people/${encodeURIComponent(here.person.id)}/details`, {
+    const r = await sendAs(BO.person)(`/api/accounts/${CO}/people/${encodeURIComponent(here.person.id)}/details`, {
       method: 'POST',
       body: JSON.stringify({ person: toCompanyWire(rec) })
     });

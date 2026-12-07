@@ -547,7 +547,7 @@ const startRoutes = () => {
     const rec = { ...body.proposal, accountId: 'c1', status: 'open', approvalCount: 0 };
     proposals.push(rec);
     /* The service writes a proposal down as carried out once its own read of the chain no longer holds it open. */
-    kr.answers[`POST /api/proposals/${rec.id}/carried`] = (asked: { vault?: string; filer?: string }) => {
+    kr.answers[`POST ${ROUTE(`/proposals/${rec.id}/carried`)}`] = (asked: { vault?: string; filer?: string }) => {
       if (asked.vault !== VAULT || typeof asked.filer !== 'string')
         throw new Error("this request does not name the vault and this seat's filing key");
       if (body.vault === undefined ? kr.start.open && !kr.start.adopted : !kr.start.set)

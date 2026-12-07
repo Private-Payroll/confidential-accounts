@@ -35,10 +35,10 @@ import {
   CO,
   keptNow,
   LABEL,
+  readCompany,
   type Seat,
   seatOf,
-  sendAs,
-  store
+  sendAs
 } from './a-company-of-two-seats.test-support.js';
 
 aCompanyOfTwoSeats();
@@ -48,7 +48,7 @@ const moreSeat = (person: string, n: number): Seat => seatOf(person, n, LABEL, A
 const [CY, DEE, FAY, GUS] = [moreSeat('cy', 3), moreSeat('dee', 4), moreSeat('fay', 5), moreSeat('gus', 6)];
 beforeAll(async () => {
   const more = [CY, DEE, FAY, GUS];
-  const account = (await store().getAccount(CO))!;
+  const account = (await readCompany((r) => r.getAccount()))!;
   await keptNow.account({ ...account, memberUserIds: [...account.memberUserIds, ...more.map((s) => s.person)] });
   const held = chains.get(CO)!;
   chains.set(CO, {
@@ -60,7 +60,7 @@ beforeAll(async () => {
     }
   });
   for (const s of more) {
-    const version = (await store().directoryFilingsOf(CO)).length + 1;
+    const version = (await readCompany((r) => r.directoryFilingsOf())).length + 1;
     const r = await sendAs(s.person)(`/api/accounts/${CO}/directory/${version}`, {
       method: 'POST',
       body: JSON.stringify({ company: CO, version, change: { kind: 'claim', entry: s.entry } })
@@ -81,7 +81,7 @@ const doorsOf = (s: Seat, kept = treeKeptInMemory(), file?: AnchorDoors['fileDir
   manifest: manifestServiceOf(serviceSource(apiAs(s.person), CO)),
   tree: treeServiceOf(serviceSource(apiAs(s.person), CO)),
   directory: () => acmeDirectoryWithItsFold(),
-  directoryFilings: async () => await store().directoryFilingsOf(CO),
+  directoryFilings: () => readCompany((r) => r.directoryFilingsOf()),
   fileDirectory:
     file ??
     (async (filing) => {
@@ -98,7 +98,7 @@ const doorsOf = (s: Seat, kept = treeKeptInMemory(), file?: AnchorDoors['fileDir
       const { previous, batch, held, tag } = anchorCallOf(tx);
       acmeChain.move(previous, batch, held, tag);
     },
-    sealedProposals: async (c) => await store().listProposals(c),
+    sealedProposals: (c) => readCompany((r) => r.listProposals(), c),
     foundingRecords: foundingRecordsOver(apiAs(s.person), CO)
   },
   builder: { ...anchorFunctions, anchor: anchorSentInATest }
@@ -111,7 +111,7 @@ const signedNext = async (
   change: UnsignedQuorum,
   by: readonly Seat[]
 ): Promise<{ change: QuorumChange; version: number }> => {
-  const version = (await store().directoryFilingsOf(CO)).length + 1;
+  const version = (await readCompany((r) => r.directoryFilingsOf())).length + 1;
   const unsigned: QuorumChange = { ...change, signatures: [] };
   const message = directoryChangeMessage(CO, version, unsigned);
   return {
@@ -155,14 +155,14 @@ describe('A SIGNED CHANGE FILED FROM A DEVICE', () => {
       version
     );
     expect(dropped.version).toBe(version);
-    expect((await store().directoryFilingsOf(CO)).length).toBe(version - 1);
+    expect((await readCompany((r) => r.directoryFilingsOf())).length).toBe(version - 1);
     expect(await retiredOf(DEE)).toBeNull();
     /* RED WHEN: the device keeps nothing before it files, so a change the service drops is lost and its seats must sign it again. */
     expect(await anchoredOnTheWayIn(throughAView(doorsOf(ADA, kept)))).toMatchObject({
       filedAgain: 'directory-changes',
       anchored: expect.any(Number)
     });
-    expect((await store().directoryFilingsOf(CO))[version - 1]).toEqual({ company: CO, version, change });
+    expect((await readCompany((r) => r.directoryFilingsOf()))[version - 1]).toEqual({ company: CO, version, change });
     expect(await anchoredVersions()).toContain(version);
     expect(await retiredOf(DEE)).toEqual({});
   });
@@ -187,7 +187,7 @@ describe('A SIGNED CHANGE FILED FROM A DEVICE', () => {
       version,
       anchor: { notAnchored: expect.stringMatching(/the anchor was not sent/u) }
     });
-    expect((await store().directoryFilingsOf(CO))[version - 1]).toEqual({ company: CO, version, change });
+    expect((await readCompany((r) => r.directoryFilingsOf()))[version - 1]).toEqual({ company: CO, version, change });
     expect(await anchoredVersions()).not.toContain(version);
     /* RED WHEN: a change filed and not anchored is let go of, so a later loss of it cannot be filed again. */
     expect(await anchoredOnTheWayIn(throughAView(refusing))).toHaveProperty('notAnchored');
@@ -230,13 +230,13 @@ describe('A SIGNED CHANGE FILED FROM A DEVICE', () => {
       /have it signed again/iu
     );
     expect(await kept.changes.all(CO)).toEqual([]);
-    expect((await store().directoryFilingsOf(CO)).length).toBe(version - 1);
+    expect((await readCompany((r) => r.directoryFilingsOf())).length).toBe(version - 1);
   });
 });
 
 /** A change of the company's key, signed by Ada's filing key for the directory's next version. */
 const rotationNext = async (): Promise<{ change: RotateChange; version: number }> => {
-  const version = (await store().directoryFilingsOf(CO)).length + 1;
+  const version = (await readCompany((r) => r.directoryFilingsOf())).length + 1;
   const key = newSymmetricKey();
   const filer = ADA.statement.signingKey as Hex;
   /* The message leaves the signatures out, so this one signature, empty, is never signed over. */
@@ -271,7 +271,7 @@ describe("A CHANGE OF THE COMPANY'S KEY IS NEVER KEPT ON THE DEVICE OR FILED AGA
     await directoryChangeFiledHere(throughAView(doorsOf(ADA, kept, async () => undefined)), change, version);
     /* RED WHEN: a change of key is kept before it is filed, so a lost one is filed again under its old signatures. */
     expect(await kept.changes.all(CO)).toEqual([]);
-    expect((await store().directoryFilingsOf(CO)).length).toBe(version - 1);
+    expect((await readCompany((r) => r.directoryFilingsOf())).length).toBe(version - 1);
   });
 
   it("a change of key a device's store hands back is never filed again on the way in", async () => {
@@ -306,7 +306,7 @@ describe("A CHANGE OF THE COMPANY'S KEY IS NEVER KEPT ON THE DEVICE OR FILED AGA
 
 describe('WHO THE SUPER ADMINS ARE IS NEVER FILED IN THE DIRECTORY', () => {
   it('a record naming seats beside the keys of a new committee is refused by the service and stored nowhere', async () => {
-    const before = (await store().directoryFilingsOf(CO)).length;
+    const before = (await readCompany((r) => r.directoryFilingsOf())).length;
     const version = before + 1;
     const record = {
       company: CO,
@@ -327,6 +327,6 @@ describe('WHO THE SUPER ADMINS ARE IS NEVER FILED IN THE DIRECTORY', () => {
     });
     /* RED WHEN: the service keeps a record that puts a seat beside a committee key, or any record of who the super admins are. */
     expect([r.status, bodyField(r.body, 'refused')]).toEqual([422, 'not-a-change']);
-    expect((await store().directoryFilingsOf(CO)).length).toBe(before);
+    expect((await readCompany((reads) => reads.directoryFilingsOf())).length).toBe(before);
   });
 });

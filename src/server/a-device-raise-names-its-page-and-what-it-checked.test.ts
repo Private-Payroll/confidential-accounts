@@ -95,18 +95,15 @@ const WINDOW = { opensAt: String(now - 60), closesAt: String(now + 3_600) };
 const seats = directorySeats();
 const { store } = database;
 const seeded = await (async () => {
-  await store.putUser(
-    {
-      id: USER,
-      email: 'ada@northwind.example',
-      name: 'ada',
-      keyBundle: null,
-      keyBundleVersion: 0,
-      walletKey: walletKeyOf(addressOfSlot(SLOT, NETWORK)),
-      createdAt: '2026-09-23T00:00:00.000Z'
-    },
-    0
-  );
+  await store.makePerson({
+    id: USER,
+    email: 'ada@northwind.example',
+    name: 'ada',
+    keyBundle: null,
+    keyBundleVersion: 0,
+    walletKey: walletKeyOf(addressOfSlot(SLOT, NETWORK)),
+    createdAt: '2026-09-23T00:00:00.000Z'
+  });
   const accounts = new AccountService(store, ledger, MidnightCommitments);
   const aCompany = async (name: string, writtenDown: boolean) => {
     const created = await accounts.create(
@@ -118,10 +115,15 @@ const seeded = await (async () => {
     );
     const { viewingKey } = created;
     const account = created.account.id;
-    const rec = (await store.getAccount(account))!;
-    for (const s of openAccount(rec, viewingKey, await store.newestRoster(account)).signers)
+    const company = store.at(created.scope);
+    const { kept, roster } = await company.read(async (r) => ({
+      kept: await r.getAccount(),
+      roster: await r.newestRoster()
+    }));
+    const rec = kept!;
+    for (const s of openAccount(rec, viewingKey, roster).signers)
       if (typeof s.leafCommitment === 'string') leaves.set(`${account} ${s.id}`, s.leafCommitment);
-    await seats.claimOn(store, account, USER, created.secrets[0]!.signingSecret, 0x61);
+    await seats.claimOn(company, account, USER, created.secrets[0]!.signingSecret, 0x61);
     const sealedState = (await ledger.fetch(account, 0))!.sealedState;
     const here = {
       accountId: account,
@@ -143,11 +145,11 @@ const seeded = await (async () => {
       })
     );
     const companyAddress = rec.contractAddress ?? null;
-    const runId = await aRunDrawnHere(store, here, '2026-08', people, companyAddress);
+    const runId = await aRunDrawnHere(company, here, '2026-08', people, companyAddress);
     const seat = created.secrets[0]!;
     const proposalId = writtenDown
       ? (
-          await aLegWrittenDownHere(store, here, runId, people, {
+          await aLegWrittenDownHere(company, here, runId, people, {
             opensAt: BigInt(WINDOW.opensAt),
             closesAt: BigInt(WINDOW.closesAt),
             vault: VAULT,
@@ -161,6 +163,7 @@ const seeded = await (async () => {
     const filer = signingPublicKeyOf(seat.signingSecret as Hex);
     return {
       account,
+      scope: created.scope,
       viewingKey,
       runId,
       signer: seat.signerId,
@@ -215,7 +218,7 @@ const recordsHere = (c: Seeded) =>
     person: USER,
     sealedState: c.sealedState,
     registry: productAssets,
-    kept: () => store,
+    kept: () => store.at(c.scope),
     openOnChain: async () => (await ledger.status(c.account))?.openProposals ?? []
   });
 const onTheDevice = async (c: Seeded) => legPaymentsHere(await recordsHere(c), c.account, c.runId, c.viewingKey as Hex);
@@ -239,7 +242,7 @@ beforeAll(async () => {
   const w = seeded.withdrawn;
   const order = await writtenDown(w);
   const raise = Buffer.from(JSON.stringify({ signer: w.signer, order: order.order })).toString('base64');
-  const sentOnce = await post(`/api/proposals/${w.proposalId!}/send`, {
+  const sentOnce = await post(`/api/accounts/${w.account}/proposals/${w.proposalId!}/send`, {
     tx: raise,
     version: DEVICE_RAISE_VERSION,
     filer: w.filer
@@ -248,7 +251,10 @@ beforeAll(async () => {
   const cancel = Buffer.from(
     JSON.stringify({ signer: w.signer, order: { circuit: 'cancel', proposal: order.chainId } })
   ).toString('base64');
-  const withdrawn = await post(`/api/proposals/${w.proposalId!}/cancel`, { tx: cancel, filer: w.filer });
+  const withdrawn = await post(`/api/accounts/${w.account}/proposals/${w.proposalId!}/cancel`, {
+    tx: cancel,
+    filer: w.filer
+  });
   expect(withdrawn.status, JSON.stringify(withdrawn.body)).toBe(200);
   expect(bodyField(withdrawn.body, 'status')).toBe('cancelled');
 });
@@ -261,7 +267,7 @@ beforeEach(() => {
 
 describe('A SEND FROM A DEVICE NAMES ITS PAGE, AND CARRIES ONLY THE CALL IT PROVED', () => {
   const send = async (c: Seeded, more: Record<string, unknown>) =>
-    post(`/api/proposals/${(await writtenDown(c)).proposalId}/send`, {
+    post(`/api/accounts/${c.account}/proposals/${(await writtenDown(c)).proposalId}/send`, {
       tx: Buffer.from('{}').toString('base64'),
       filer: c.filer,
       ...more
@@ -312,7 +318,7 @@ describe('A SEND FROM A DEVICE NAMES ITS PAGE, AND CARRIES ONLY THE CALL IT PROV
       )
     );
     const built = Buffer.from(JSON.stringify({ signer: c.signer, order: order.order })).toString('base64');
-    const ok = await post(`/api/proposals/${order.proposalId}/send`, {
+    const ok = await post(`/api/accounts/${c.account}/proposals/${order.proposalId}/send`, {
       tx: built,
       version: DEVICE_RAISE_VERSION,
       filer: c.filer
@@ -324,7 +330,7 @@ describe('A SEND FROM A DEVICE NAMES ITS PAGE, AND CARRIES ONLY THE CALL IT PROV
   it('A SEND OF A WITHDRAWN PROPOSAL IS REFUSED AS WITHDRAWN', async () => {
     const c = seeded.withdrawn;
     const id = c.proposalId!;
-    const r = await post(`/api/proposals/${id}/send`, {
+    const r = await post(`/api/accounts/${c.account}/proposals/${id}/send`, {
       tx: Buffer.from('{}').toString('base64'),
       version: DEVICE_RAISE_VERSION,
       filer: c.filer

@@ -7,7 +7,7 @@ import { spendingPolicyKeysOf } from '../../../../packages/web-shared/src/govern
 import { anchorTheRecordsHere } from '../../../../packages/web-shared/src/records-anchored-here.js';
 import { assetIdHex, NIGHT } from '../../../../src/core/assets.js';
 import { newBlinding } from '../../../../src/core/crypto.js';
-import { peopleRecords, vaultRecords } from '../../../../src/server/a-company-of-two-seats.test-support.js';
+import { recordsUnder, vaultStoreOf } from '../../../../src/server/a-company-of-two-seats.test-support.js';
 import {
   ADA,
   ADDRESS,
@@ -17,7 +17,6 @@ import {
   keptNow,
   LABEL,
   rolesOnTheChain,
-  store,
   takenFromTheOwnWallet
 } from '../../../../src/server/a-company-whose-signers-change-on-the-chain.test-support.js';
 import { throughAView } from '../../../../src/testing/anchor-doors-through-a-view.js';
@@ -40,7 +39,7 @@ const company = aCompanyOf({ people: 3, vendors: 2, vaults: 2, proposals: 1 });
 const PROVES = { timeout: 120_000 };
 
 const invitedOf = async (kind: string): Promise<number> =>
-  (await store().listInvites(CO)).filter((i) => i.kind === kind).length;
+  (await keptNow.at(CO).read((reads) => reads.listInvites())).filter((i) => i.kind === kind).length;
 const holds = async (
   c: Company
 ): Promise<{
@@ -53,9 +52,10 @@ const holds = async (
 }> => ({
   people: await invitedOf('employee'),
   vendors: await invitedOf('vendor'),
-  named: (await Promise.all(c.vaults().map((v) => peopleRecords().get(CO, 'vault-info', v)))).filter((r) => r !== null)
-    .length,
-  secrets: (await Promise.all(c.vaults().map((v) => vaultRecords.of('nonce-secret').get(v)))).filter((r) => r !== null)
+  named: (await Promise.all(c.vaults().map(async (v) => (await recordsUnder()).get('vault-info', v)))).filter(
+    (r) => r !== null
+  ).length,
+  secrets: (await Promise.all(c.vaults().map((v) => vaultStoreOf('nonce-secret').get(v)))).filter((r) => r !== null)
     .length,
   proposals: await c.openProposals(),
   unanchored: (await anchorTheRecordsHere(throughAView(anchorDoorsOf(ADA)))).anchored

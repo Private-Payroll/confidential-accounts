@@ -1,5 +1,4 @@
 /** Every statement that reads or files a company's and its vaults' sealed records, one writer per version, in order. */
-import type { Sql } from 'postgres';
 import { z } from 'zod';
 
 import type { CompanyRecordAsked, CompanyRecordKind, SealedCompanyRecord } from '../../midnight/sealed-record-wire.js';
@@ -28,7 +27,6 @@ export interface RecordRow extends FiledRow {
 const row = { version: z.number().int().positive(), body: z.string(), digest: z.instanceof(Uint8Array) };
 const filedRows = z.array(z.object(row));
 const personRows = z.array(z.object({ ...row, record_id: z.string() }));
-const companies = z.array(z.object({ company: z.string() }));
 const newestRows = z.array(z.object({ v: z.number().nullable() }));
 
 const refuseTheVersion = (id: string, newest: number | null, version: number): never => {
@@ -41,12 +39,6 @@ const refuseTheVersion = (id: string, newest: number | null, version: number): n
   // The newest moved to the one before this while it was being filed.
   throw new OwnRefusal(new VaultPoolVersionAlreadyFiled(id, version));
 };
-
-/** The company that owns a vault, read from the address lookup; null when no company holds it. */
-export const companyOfVault = async (sql: Sql, vault: string): Promise<string | null> =>
-  companies.parse(
-    await sql`SELECT company FROM company_addresses WHERE address = ${vault.toLowerCase()} AND kind = 'vault'`
-  )[0]?.company ?? null;
 
 /** A vault's rows of one record in its company's scope: the newest, one version, or every version in order. */
 export const vaultRows = async (s: CompanyScope, key: Buffer, record: string, which: Which): Promise<FiledRow[]> => {
@@ -175,15 +167,8 @@ export const peopleRows = async (s: CompanyScope): Promise<(FiledRow & { readonl
     ORDER BY record_id ASC, version DESC`
   );
 
-/** The company holding a person, by the person's id alone. */
-export const companyOfPerson = async (sql: Sql, id: string): Promise<string | null> =>
-  companies.parse(
-    await sql`SELECT company FROM company_sealed_records WHERE kind = 'person' AND record_id = ${id} LIMIT 1`
-  )[0]?.company ?? null;
-
 /**
  * Files the next version of a company's record; refused by name when it is not the next one.
- * A person another company holds is refused by the database's index, which the caller names outside the scope.
  */
 export const fileCompanyRecord = async (
   s: CompanyWrite,

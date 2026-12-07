@@ -1,45 +1,36 @@
-/**
- * Applies the migrations. Run by `DB.command`, or `npm run migrate`.
- *
- * Takes the connection string from `DATABASE_URL`, or from `--test` to use
- * `TEST_DATABASE_URL` instead. Prints the host and database it is talking to,
- * never the password.
- */
+// Applies the migrations as the schema's owner, whose url the service never holds; prints the host and database, never the password.
+import { basename } from 'node:path';
+
 import postgres from 'postgres';
+
+import { messageOf } from '../src/core/what-was-thrown.js';
+import { describeDb, loadEnvFile, migrationEnvFile } from '../src/db/connect.js';
 import { migrate } from '../src/db/migrate.js';
-import { loadEnvFile, describeDb } from '../src/db/connect.js';
 
-loadEnvFile();
+loadEnvFile(migrationEnvFile());
 
-const useTest = process.argv.includes('--test');
-const key = useTest ? 'TEST_DATABASE_URL' : 'DATABASE_URL';
-const url = process.env[key];
+const url = process.env.MIGRATION_DATABASE_URL;
 
-if (!url) {
+if (url === undefined || url === '') {
   console.error(
-    `\n  ${key} is not set. Put it in .env — never on the command line,\n` + `  where it lands in your shell history.\n`
+    `\n  MIGRATION_DATABASE_URL is not set, so nothing was applied. Put the schema owner's url in ${basename(migrationEnvFile())}, never in .env\n` +
+      '  (the service refuses to start holding it) and never on the command line, where it lands in your shell history.\n'
   );
   process.exit(1);
 }
 
-const sql = postgres(url, { onnotice: () => {} });
+const sql = postgres(url, { onnotice: () => undefined });
 
 try {
   console.log(`  database   ${describeDb(url)}`);
-  const r = await migrate(sql as any, { log: (m) => console.log(`  ${m}`) });
-
-  if (r.applied.length === 0) {
-    console.log(`  up to date (${r.alreadyApplied.length} already applied)`);
-  } else {
-    console.log(`  applied ${r.applied.length}: ${r.applied.join(', ')}`);
-  }
-} catch (e: any) {
-  console.error(`\n  MIGRATION FAILED\n`);
-  console.error(
-    `  ${String(e?.message ?? e)
-      .split('\n')
-      .join('\n  ')}\n`
+  const r = await migrate(sql, { log: (m) => console.log(`  ${m}`) });
+  console.log(
+    r.applied.length === 0
+      ? `  up to date (${r.alreadyApplied.length} already applied)`
+      : `  applied ${r.applied.length}: ${r.applied.join(', ')}`
   );
+} catch (e: unknown) {
+  console.error(`\n  MIGRATION FAILED\n\n  ${messageOf(e).split('\n').join('\n  ')}\n`);
   process.exitCode = 1;
 } finally {
   await sql.end();

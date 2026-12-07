@@ -1,21 +1,19 @@
 // @vitest-environment jsdom
 // @vitest-environment-options {"url":"https://identity.payroll.example/"}
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { useEffect } from 'react';
-import { cleanup, fireEvent, render, waitFor } from '../testing/render.js';
 import { IDBFactory } from 'fake-indexeddb';
+import type * as MidnightIdentity from 'midnight-identity';
+import type * as ActIntents from 'midnight-identity/profile/act-intents';
+import { useEffect } from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-/* Every wait gets the same five seconds, so a slow batch cannot fail the file and a real hang still does. */
-const until = (check: () => void): Promise<void> => waitFor(check, { timeout: 5000 });
+import { cleanup, fireEvent, render, waitFor } from '../testing/render.js';
+
+/* Every wait gets the same fifteen seconds, so a slow batch cannot fail the file and a real hang still does. */
+const until = (check: () => void): Promise<void> => waitFor(check, { timeout: 15_000 });
 
 /*
- * **AN ACTION RUNS WHOLE IN ONE WINDOW, ON ONE PASSKEY.** The whole wallet is mounted - session, routes, the locked
- * window, the runner - over real storage, in a window opened by a page that re-sends its ask whenever the wallet says
- * it is listening and answers each transaction the wallet hands it as the test tells it to. Only the browser's passkey
- * and its verification are stood in for, and the action is one of three steps defined here, each handing over one
- * transaction: it stands in for the actions later added to the list, and runs through exactly the same runner. Three
- * more stand in for an action whose approval is about what only the seat's keys open: one reads it and asks for the
- * window's Confirm before it hands anything over, one fails its read, and one asks for the Confirm too late.
+ * Mounts the whole wallet over real storage, opened by a stand-in page that answers each transaction as the test says;
+ * only the passkey and its verification are faked, and the actions are stand-ins that run through the real runner.
  */
 
 vi.hoisted(() => {
@@ -23,19 +21,19 @@ vi.hoisted(() => {
 });
 
 vi.mock('midnight-identity/browser', () => ({
-  ensureBuffer: (): void => {},
+  ensureBuffer: vi.fn(),
   passkeysAvailable: (): boolean => true,
   createPasskey: vi.fn(),
   usePasskey: vi.fn()
 }));
 
 vi.mock('midnight-identity', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('midnight-identity')>();
+  const actual = await importOriginal<typeof MidnightIdentity>();
   return { ...actual, verifyRegistration: vi.fn(), verifyAssertion: vi.fn() };
 });
 
 vi.mock('midnight-identity/profile/act-intents', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('midnight-identity/profile/act-intents')>()),
+  ...(await importOriginal<typeof ActIntents>()),
   ACT_INTENTS: Object.freeze({
     'three-transfers': { fields: { vault: 'vault' } },
     /* The same action as one whose calls go through the page, so its act may name which way they go. */
@@ -57,7 +55,7 @@ vi.mock('midnight-identity/profile/act-intents', async (importOriginal) => ({
 
 /* What the second step waits on before it builds, so a press can land between two steps. */
 const gate = vi.hoisted(() => ({
-  open: (): void => {},
+  open: vi.fn(),
   wait: Promise.resolve() as Promise<void>,
   built: [] as number[]
 }));
@@ -166,35 +164,36 @@ import { Buffer as PolyfillBuffer } from 'buffer/';
 
 (globalThis as { Buffer?: unknown }).Buffer = PolyfillBuffer;
 
-import { usePasskey } from 'midnight-identity/browser';
 import { verifyAssertion } from 'midnight-identity';
-import type { Passkey } from 'midnight-identity/passkey/verify';
+import { usePasskey } from 'midnight-identity/browser';
 import { newSecret } from 'midnight-identity/keys/derivation';
+import { identityFromSecret } from 'midnight-identity/keys/derivation';
+import type { Passkey } from 'midnight-identity/passkey/verify';
+import type { ActStop, ChannelWindow } from 'midnight-identity/profile/channel';
 import {
-  ACT_CALLED_SCHEMA,
   ACT_CALL_SCHEMA,
+  ACT_CALLED_SCHEMA,
   ACT_ENDED_SCHEMA,
-  ACT_RELAYED_SCHEMA,
   ACT_RELAY_SCHEMA,
+  ACT_RELAYED_SCHEMA,
   ACT_STOPS,
   PROGRESS_SCHEMA,
   READY_PING
 } from 'midnight-identity/profile/channel';
-import type { ChannelWindow } from 'midnight-identity/profile/channel';
-import { act } from '../testing/render.js';
-import { Approve } from '../screens/approve.js';
-import { watchedStore } from '../testing/settled-store.js';
-import { settled } from '../testing/settled-channel.js';
-import { DWELL_MS } from '../framing.js';
-import { identityFromSecret } from 'midnight-identity/keys/derivation';
-import en from '../locales/en.json';
-import { App } from '../app.js';
-import { SessionProvider, useSession } from '../session.js';
-import { forgetApprovalBeforeThePasskey } from '../framing.js';
-import { forgetOpenWallet } from '../accounts/wallets-held.js';
+
 import { savePasskey, saveSecret, saveWalletName } from '../accounts/storage.js';
-import { forgetTheEnd } from './ended-here.js';
+import { forgetOpenWallet } from '../accounts/wallets-held.js';
+import { App } from '../app.js';
+import { DWELL_MS } from '../framing.js';
+import { forgetApprovalBeforeThePasskey } from '../framing.js';
+import en from '../locales/en.json';
+import { Approve } from '../screens/approve.js';
 import { ActOver } from '../screens/ask-over.js';
+import { SessionProvider, useSession } from '../session.js';
+import { act } from '../testing/render.js';
+import { settled } from '../testing/settled-channel.js';
+import { watchedStore } from '../testing/settled-store.js';
+import { type EndedHere, forgetTheEnd } from './ended-here.js';
 
 const ASKER = 'https://app.payroll.example';
 const VAULT = 'c'.repeat(64);
@@ -220,8 +219,14 @@ const passkeyAnswers = (credentialId: string): void => {
     authenticatorData: new Uint8Array(),
     signature: new Uint8Array(),
     userHandle: 'cGVyc29uLTE'
-  } as never);
-  mockVerifyAssertion.mockResolvedValueOnce({ passkey: passkeyFixture(credentialId) } as never);
+  });
+  mockVerifyAssertion.mockResolvedValueOnce({
+    personHandle: 'person-1',
+    signCount: 0,
+    userVerified: false,
+    backedUpNow: false,
+    passkey: passkeyFixture(credentialId)
+  });
 };
 const putWallet = async (): Promise<void> => {
   const secret = newSecret();
@@ -246,24 +251,23 @@ const actAsk = (): Record<string, unknown> => ({
 let posted: Record<string, unknown>[] = [];
 let asking: Record<string, unknown> | null = null;
 let answer: (n: number) => 'relayed' | 'refused' | 'hold' = () => 'relayed';
-const held: Array<() => void> = [];
-const send = (data: unknown): void => {
+const held: (() => void)[] = [];
+const send = (data: unknown, source: unknown): void => {
   const event = new Event('message');
-  Object.defineProperties(event, { data: { value: data }, origin: { value: ASKER }, source: { value: page } });
+  Object.defineProperties(event, { data: { value: data }, origin: { value: ASKER }, source: { value: source } });
   window.dispatchEvent(event);
 };
 const page = {
-  postMessage: (message: unknown) => {
-    const m = message as Record<string, unknown>;
+  postMessage: (m: Record<string, unknown>) => {
     posted.push(m);
     if (m['schema'] === READY_PING && asking !== null) {
       const sending = asking;
-      setTimeout(() => send(sending), 0);
+      setTimeout(() => send(sending, page), 0);
     }
     if (m['schema'] === ACT_RELAY_SCHEMA) {
-      const n = m['n'] as number;
+      const n = Number(m['n']);
       const reply = (outcome: 'relayed' | 'refused') =>
-        send({ schema: ACT_RELAYED_SCHEMA, nonce: m['nonce'], n, outcome });
+        send({ schema: ACT_RELAYED_SCHEMA, nonce: m['nonce'], n, outcome }, page);
       const doing = answer(n);
       if (doing === 'hold') held.push(() => reply('relayed'));
       else setTimeout(() => reply(doing), 0);
@@ -277,7 +281,7 @@ const page = {
         status: 200,
         body: {}
       };
-      setTimeout(() => send(sending), 0);
+      setTimeout(() => send(sending, page), 0);
     }
   }
 };
@@ -288,8 +292,8 @@ let phaseNow = '';
 const phases: string[] = [];
 function Phase(): null {
   const name = useSession().phase.name;
-  phaseNow = name;
   useEffect(() => {
+    phaseNow = name;
     phases.push(name);
   }, [name]);
   return null;
@@ -313,7 +317,7 @@ const runFromTheWindow = async (name?: string): Promise<void> => {
   await until(() => expect(document.querySelector('[data-ask-window="act"]')).not.toBeNull());
   await until(() => expect(document.querySelector('[data-act-shown]')).not.toBeNull());
   passkeyAnswers('cred-a');
-  fireEvent.click(document.querySelector('[data-approve-window]') as HTMLElement);
+  fireEvent.click(document.querySelector<HTMLElement>('[data-approve-window]')!);
 };
 
 beforeEach(async () => {
@@ -404,7 +408,7 @@ describe('an action runs whole in one window, on one passkey', () => {
     await runFromTheWindow();
     await until(() => expect(of(ACT_RELAY_SCHEMA)).toHaveLength(1));
     await until(() => expect(document.querySelector('[data-act-stop]')).not.toBeNull());
-    fireEvent.click(document.querySelector('[data-act-stop]') as HTMLElement);
+    fireEvent.click(document.querySelector<HTMLElement>('[data-act-stop]')!);
     /* The page now says what it did with the first transaction: it was handed over before Stop. */
     held.shift()!();
     await until(() => expect(of(ACT_ENDED_SCHEMA)).toHaveLength(1));
@@ -459,7 +463,7 @@ describe('an action runs whole in one window, on one passkey', () => {
     expect(of(ACT_RELAY_SCHEMA)).toEqual([]);
     expect(gate.built).toEqual([0]);
     expect(phaseNow).toBe('unlocked');
-    fireEvent.click(document.querySelector('[data-act-confirm-button]') as HTMLElement);
+    fireEvent.click(document.querySelector<HTMLElement>('[data-act-confirm-button]')!);
     await until(() => expect(of(ACT_ENDED_SCHEMA)).toHaveLength(1));
     expect(of(ACT_ENDED_SCHEMA)[0]).toMatchObject({
       ended: 'done',
@@ -482,7 +486,7 @@ describe('an action runs whole in one window, on one passkey', () => {
     expect(document.querySelector('[data-act-confirm]')?.textContent).toBe(words['act.confirm.fee-title']);
     expect(document.querySelector('[data-act-confirm-lede]')?.textContent).not.toContain('sent to the network yet');
     expect(document.querySelector('[data-act-confirm-button]')?.textContent).toBe(words['act.confirm.fee-button']);
-    fireEvent.click(document.querySelector('[data-act-confirm-button]') as HTMLElement);
+    fireEvent.click(document.querySelector<HTMLElement>('[data-act-confirm-button]')!);
     await until(() => expect(of(ACT_ENDED_SCHEMA)).toHaveLength(1));
     expect(gate.built).toEqual([1]);
   });
@@ -491,7 +495,7 @@ describe('an action runs whole in one window, on one passkey', () => {
   it('Stop at the Confirm signs nothing and hands nothing to the page', async () => {
     await runFromTheWindow('read-then-sign');
     await until(() => expect(document.querySelector('[data-act-confirm]')).not.toBeNull());
-    fireEvent.click(document.querySelector('[data-act-stop]') as HTMLElement);
+    fireEvent.click(document.querySelector<HTMLElement>('[data-act-stop]')!);
     await until(() => expect(of(ACT_ENDED_SCHEMA)).toHaveLength(1));
     expect(of(ACT_ENDED_SCHEMA)[0]).toMatchObject({
       ended: 'stopped',
@@ -545,7 +549,7 @@ describe('an action runs whole in one window, on one passkey', () => {
   it('a second Confirm in one action stops it', async () => {
     await runFromTheWindow('confirms-twice');
     await until(() => expect(document.querySelector('[data-act-confirm-button]')).not.toBeNull());
-    fireEvent.click(document.querySelector('[data-act-confirm-button]') as HTMLElement);
+    fireEvent.click(document.querySelector<HTMLElement>('[data-act-confirm-button]')!);
     await until(() => expect(of(ACT_ENDED_SCHEMA)).toHaveLength(1));
     expect(of(ACT_ENDED_SCHEMA)[0]).toMatchObject({ ended: 'stopped', why: 'step-failed', step: 1, relayed: 0 });
     expect(gate.built).toEqual([1]);
@@ -553,9 +557,8 @@ describe('an action runs whole in one window, on one passkey', () => {
   });
 
   /*
-   * RED WHEN: the Confirm stands where the running window's Stop stood, so a press meant for Stop confirms; focus lands
-   * on a button, so a key pressed as the question appears answers it; the question does not say it is the same action
-   * and a button, not another passkey; or a long address in what was read cannot wrap.
+   * RED WHEN: the Confirm takes Stop's place, focus lands on a button, the question omits that Confirm is a button and
+   * not a passkey, or a long address in what was read cannot wrap.
    */
   it('the Confirm window keeps Stop where it was, puts focus on its heading, and says Confirm is a button, not a passkey', async () => {
     await runFromTheWindow('read-then-sign');
@@ -570,7 +573,7 @@ describe('an action runs whole in one window, on one passkey', () => {
       'Nothing has been approved, signed or sent to the network yet'
     );
     for (const li of document.querySelectorAll('[data-act-read] li')) expect(li.className).toContain('break-all');
-    fireEvent.click(document.querySelector('[data-act-stop]') as HTMLElement);
+    fireEvent.click(document.querySelector<HTMLElement>('[data-act-stop]')!);
     await until(() => expect(of(ACT_ENDED_SCHEMA)).toHaveLength(1));
     await until(() => expect(phaseNow).toBe('locked'));
   });
@@ -630,22 +633,21 @@ describe('the window before the passkey shows only what is being approved, never
 
 describe('the stopped window says truly what had left the wallet, and what pressing again does', () => {
   const words = en as Record<string, string>;
-  const stopped = (intent: string, why: string, relayed: number, unconfirmed: number) =>
-    ({
-      ended: {
-        schema: ACT_ENDED_SCHEMA,
-        nonce: 'n',
-        intent,
-        ended: 'stopped',
-        step: 3,
-        steps: 4,
-        relayed,
-        unconfirmed,
-        why
-      },
-      says: { key: 'act.private-deposit.why.not-yet-seen' },
-      abandoned: false
-    }) as never;
+  const stopped = (intent: string, why: ActStop, relayed: number, unconfirmed: number): EndedHere => ({
+    ended: {
+      schema: ACT_ENDED_SCHEMA,
+      nonce: 'n',
+      intent,
+      ended: 'stopped',
+      step: 3,
+      steps: 4,
+      relayed,
+      unconfirmed,
+      why
+    },
+    says: { key: 'act.private-deposit.why.not-yet-seen' },
+    abandoned: false
+  });
   const title = (): string => document.querySelector('[data-slot="alert-title"]')?.textContent ?? '';
 
   it('has words for every way an action can stop', () => {
@@ -697,22 +699,21 @@ describe('the stopped window says truly what had left the wallet, and what press
   });
 
   it('a one-off payment that ends awaiting approvals is not told as done with every step run', () => {
-    const ended = (outcome: Record<string, string | number>) =>
-      ({
-        ended: {
-          schema: ACT_ENDED_SCHEMA,
-          nonce: 'n',
-          intent: 'one-off-payment',
-          ended: 'done',
-          step: 6,
-          steps: 6,
-          relayed: 2,
-          unconfirmed: 0,
-          outcome
-        },
-        says: null,
-        abandoned: false
-      }) as never;
+    const ended = (outcome: Record<string, string | number>): EndedHere => ({
+      ended: {
+        schema: ACT_ENDED_SCHEMA,
+        nonce: 'n',
+        intent: 'one-off-payment',
+        ended: 'done',
+        step: 6,
+        steps: 6,
+        relayed: 2,
+        unconfirmed: 0,
+        outcome
+      },
+      says: null,
+      abandoned: false
+    });
     render(<ActOver end={ended({ state: 'awaiting-approvals', approvals: 1, needed: 2 })} framed={false} />);
     /* RED WHEN: a payment still short of its approvals ends titled Done, saying all its steps ran. */
     expect(document.querySelector('[data-ask-over]')?.textContent).toBe(
@@ -729,7 +730,7 @@ describe('the stopped window says truly what had left the wallet, and what press
   });
 
   it('a done action shows every set of words its steps gave, in order', () => {
-    const end = {
+    const end: EndedHere = {
       ended: {
         schema: ACT_ENDED_SCHEMA,
         nonce: 'n',
@@ -744,7 +745,7 @@ describe('the stopped window says truly what had left the wallet, and what press
       says: { key: 'act.invite.over.link', values: { name: 'Dee', link: 'https://app.example/join/a#b' } },
       more: [{ key: 'act.upkeep.left.seat-rights-unread', values: { seats: 's1' } }],
       abandoned: false
-    } as never;
+    };
     render(<ActOver end={end} framed={false} />);
     /* RED WHEN: an invitation's link, or a warning shown after it, is not on the window once the action is done. */
     expect([...document.querySelectorAll('[data-act-shown-at-the-end]')].map((p) => p.textContent)).toEqual([
@@ -759,7 +760,7 @@ describe('the running window lists a passed step that had nothing to do as not n
     const { stepStateOf } = await import('./runner-screen.js');
     const step = {
       title: { key: 'k' },
-      run: async () => {},
+      run: async () => undefined,
       notNeeded: (told: Readonly<Record<string, string | number>>) => told['state'] === 'awaiting-approvals'
     };
     const at = (n: number, told?: Record<string, string | number>) => ({
@@ -773,7 +774,7 @@ describe('the running window lists a passed step that had nothing to do as not n
     expect(stepStateOf(step, 4, at(6, { state: 'awaiting-approvals' }))).toBe('not-needed');
     /* RED WHEN: a step that ran is listed as not needed. */
     expect(stepStateOf(step, 4, at(6, { state: 'paid' }))).toBe('done');
-    expect(stepStateOf({ title: { key: 'k' }, run: async () => {} }, 4, at(6))).toBe('done');
+    expect(stepStateOf({ title: { key: 'k' }, run: async () => undefined }, 4, at(6))).toBe('done');
     expect(stepStateOf(step, 6, at(6))).toBe('running');
     expect(stepStateOf(step, 6, at(5))).toBe('waiting');
   });
@@ -782,37 +783,42 @@ describe('the running window lists a passed step that had nothing to do as not n
 describe("a framed wallet's Confirm is held like its Approve, from the moment it appears", () => {
   const identity = identityFromSecret(newSecret());
   const SECRET = newSecret();
+  const messageFrom = (source: unknown, data: unknown): MessageEvent => {
+    const event = new MessageEvent('message', { data, origin: ASKER });
+    Object.defineProperty(event, 'source', { value: source });
+    return event;
+  };
   const framedPage = () => {
-    const handlers: Array<(e: MessageEvent) => void> = [];
+    const handlers: ((e: MessageEvent) => void)[] = [];
     /* The page around the frame: it hands each transaction on and says so. */
     const parent = {
-      postMessage: (message: unknown) => {
-        const m = message as Record<string, unknown>;
+      postMessage: (m: Record<string, unknown>) => {
         posted.push(m);
         if (m['schema'] === ACT_RELAY_SCHEMA) {
           const data = { schema: ACT_RELAYED_SCHEMA, nonce: m['nonce'], n: m['n'], outcome: 'relayed' };
           setTimeout(() => {
-            for (const h of handlers) h({ source: parent, origin: ASKER, data } as unknown as MessageEvent);
+            for (const h of handlers) h(messageFrom(parent, data));
           }, 0);
         }
       }
     };
-    const view = {
+    const view: ChannelWindow = {
       opener: null,
       parent,
-      self: undefined as unknown,
+      get self() {
+        return view;
+      },
       location: { ancestorOrigins: [ASKER] },
       addEventListener: (_t: 'message', h: (e: MessageEvent) => void) => {
         handlers.push(h);
       },
-      removeEventListener: () => {}
+      removeEventListener: vi.fn()
     };
-    view.self = view;
     const ask = (data: unknown) =>
       act(() => {
-        for (const h of handlers) h({ source: parent, origin: ASKER, data } as unknown as MessageEvent);
+        for (const h of handlers) h(messageFrom(parent, data));
       });
-    return { view: view as unknown as ChannelWindow, ask };
+    return { view, ask };
   };
   const pause = (ms: number) =>
     act(
@@ -840,9 +846,9 @@ describe("a framed wallet's Confirm is held like its Approve, from the moment it
     ask({ ...actAsk(), intent: { name: 'read-then-sign', vault: VAULT } });
     await settled();
     /* The wallet was open when the ask came, so the account that pays any fee is picked here first. */
-    fireEvent.click(document.querySelector('[data-pay-from-open]') as HTMLElement);
+    fireEvent.click(document.querySelector<HTMLElement>('[data-pay-from-open]')!);
     await pause(DWELL_MS + 100);
-    fireEvent.click(document.querySelector('[data-approve]') as HTMLElement);
+    fireEvent.click(document.querySelector<HTMLElement>('[data-approve]')!);
     await until(() => expect(document.querySelector('[data-act-confirm-button]')).not.toBeNull());
     return document.querySelector<HTMLButtonElement>('[data-act-confirm-button]')!;
   };

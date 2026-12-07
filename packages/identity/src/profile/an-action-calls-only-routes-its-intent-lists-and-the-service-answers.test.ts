@@ -1,29 +1,14 @@
 /**
- * What an action may ask the service for is a list the wallet enforces (`ACT_INTENTS`, each intent's `calls`), and a
- * `sends: true` mark is what makes a call count as a transaction handed over. This reads the wallet's action files and
- * the service's route files as text, with comments blanked, and holds the lists to both: an action asks for exactly
- * what its intent lists, every listed route is answered by the service and its router is mounted, and a listed route is
- * marked `sends` exactly when its handler hands a transaction to the chain.
- *
- * An action asks the service in its own file in two ways: a call written there (`ctx.call('POST', `...`)`), or a named
- * ask the runner hands the step over its call (`ctx.invitations.offer(...)`, `ctx.creation.payKey(...)`). The route of
- * a named ask is never read from its text: each ask is run here against a stand-in that records the one route it
- * sends, so an ask whose route changes is held to the list with it. A proposal kind's file is held to the list of the
- * action that runs it.
- *
- * What it does not cover, on purpose. Only four actions ask for everything in the action file; the others reach the
- * service through shared page code too, so for them it checks only that every route asked in the file is listed, and
- * that every `/api/` path an action file names is listed (the one path ending in a variable vault step is checked up to
- * that step). Whether a handler hands a transaction to the
- * chain is read by the name of the helper it calls: a helper renamed to something this list does not hold makes a
- * `sends` route read as not sending, so that direction is weaker than the other. And that a listed route answers
- * something other than "not found" needs the running service, which is not built here.
+ * Holds each action's intent `calls` list to the wallet's action files and the service's route files, read as text: an
+ * action asks for exactly what it lists, every listed route is answered by a mounted router, and `sends` marks a route.
  */
-import { readFileSync, readdirSync } from 'node:fs';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
 import { beforeAll, describe, expect, it } from 'vitest';
-import { ACT_INTENTS, FINISH_COMPANY_RELAYS, type CallRoute } from './act-intents.js';
+
+import { ACT_INTENTS, type CallRoute, FINISH_COMPANY_RELAYS } from './act-intents.js';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..');
 const ACTIONS = path.join(REPO, 'apps', 'wallet', 'src', 'actions');
@@ -139,7 +124,7 @@ interface Intent {
   readonly calls?: readonly CallRoute[];
   readonly relays?: readonly string[];
 }
-const INTENTS = ACT_INTENTS as unknown as Readonly<Record<string, Intent>>;
+const INTENTS: Readonly<Record<string, Intent>> = ACT_INTENTS;
 const NAMES = Object.keys(INTENTS);
 
 const key = (method: string, shape: string): string => `${method} ${shape}`;
@@ -168,8 +153,17 @@ const sampled = (method: string, sent: string): string =>
   );
 
 /* The shared files an action's named asks live in, loaded as the wallet loads them (outside this package's sources). */
-const shared = (file: string): Promise<Record<string, any>> =>
-  import(pathToFileURL(path.join(REPO, 'packages', 'web-shared', 'src', file)).href) as Promise<Record<string, any>>;
+type NamedAsks = Record<string, (id: string, body: unknown) => Promise<unknown>>;
+interface RecordsSourceFile {
+  readonly invitationSource: (call: ReturnType<typeof recorder>) => NamedAsks;
+  readonly creationSource: (call: ReturnType<typeof recorder>) => NamedAsks;
+  readonly serviceSource: (
+    call: (sent: string, init?: { method?: string }) => Promise<unknown>,
+    company: string
+  ) => Record<string, (...args: unknown[]) => Promise<unknown>>;
+}
+const shared = (file: string): Promise<RecordsSourceFile> =>
+  import(pathToFileURL(path.join(REPO, 'packages', 'web-shared', 'src', file)).href);
 const { invitationSource, creationSource, serviceSource } = await shared('records-source.ts');
 const RECORDS_SOURCE = readFileSync(path.join(REPO, 'packages', 'web-shared', 'src', 'records-source.ts'), 'utf8');
 
@@ -187,9 +181,9 @@ const recorder = (seen: string[]) => (method: string, sent: string) => {
   return Promise.resolve({ status: 200, body: {} });
 };
 const invitationAsk = (name: string): Promise<string> =>
-  routeOfAsk(`invitationSource().${name}`, (seen) => invitationSource(recorder(seen))[name](SAMPLE, {}));
+  routeOfAsk(`invitationSource().${name}`, (seen) => invitationSource(recorder(seen))[name]!(SAMPLE, {}));
 const creationAsk = (name: string): Promise<string> =>
-  routeOfAsk(`creationSource().${name}`, (seen) => creationSource(recorder(seen))[name](SAMPLE, {}));
+  routeOfAsk(`creationSource().${name}`, (seen) => creationSource(recorder(seen))[name]!(SAMPLE, {}));
 
 /* Every ask an action makes over the step's call, by its name: a call written there, or a named ask the runner handed it (an invitation's call to take a seat names the send to the gate, and asks nothing). */
 /* Every form an action asks through: the call itself, a named ask, a record source or its call adapter, and the invitation asks handed on whole. */
@@ -289,7 +283,7 @@ const sourceRoutes = async (): Promise<{ readonly routes: string[]; readonly wri
   const source = serviceSource((sent: string, init?: { method?: string }) => {
     seen.push(sampledAny(String(init?.method ?? 'GET').toUpperCase(), sent));
     return Promise.resolve({});
-  }, SAMPLE) as Record<string, (...args: unknown[]) => Promise<unknown>>;
+  }, SAMPLE);
   const writes = WRITES();
   const runs: (() => Promise<unknown>)[] = [];
   for (const name of Object.keys(source).filter((n) => typeof source[n] === 'function' && n !== 'write')) {
@@ -361,22 +355,22 @@ const SOURCE_ROUTES: Readonly<Record<string, string>> = Object.freeze({
   'POST /api/accounts/:/vaults/:/start/copy': 'the copy step of starting a vault, sent',
   'POST /api/accounts/:/vaults/:/start/secret': 'the secret step of starting a vault, sent',
   'POST /api/accounts/:/vendors/:/admit': "a vendor's admission, filed",
-  'POST /api/employees/:/admit': "an employee's admission, filed",
-  'POST /api/people/:/details': "a person's details, filed",
-  'POST /api/people/:/status': "a person's status, filed",
-  'POST /api/proposals/:/approve': "a seat's approval of a proposal, sent",
-  'POST /api/proposals/:/cancel': "a proposal's withdrawal, sent",
-  'POST /api/proposals/:/carried': 'a proposal carried out, reported',
-  'POST /api/proposals/:/carry': 'a proposal carried out, sent',
-  'POST /api/proposals/:/charge': "a run's charge, sent",
-  'POST /api/proposals/:/closed': 'a proposal closed, reported',
-  'POST /api/proposals/:/retirement': "a vault's retirement, sent",
-  'POST /api/proposals/:/send': "a proposal's raise, sent",
-  'POST /api/proposals/:/standing': 'where a proposal stands, read',
+  'POST /api/accounts/:/employees/:/admit': "an employee's admission, filed",
+  'POST /api/accounts/:/people/:/details': "a person's details, filed",
+  'POST /api/accounts/:/people/:/status': "a person's status, filed",
+  'POST /api/accounts/:/proposals/:/approve': "a seat's approval of a proposal, sent",
+  'POST /api/accounts/:/proposals/:/cancel': "a proposal's withdrawal, sent",
+  'POST /api/accounts/:/proposals/:/carried': 'a proposal carried out, reported',
+  'POST /api/accounts/:/proposals/:/carry': 'a proposal carried out, sent',
+  'POST /api/accounts/:/proposals/:/charge': "a run's charge, sent",
+  'POST /api/accounts/:/proposals/:/closed': 'a proposal closed, reported',
+  'POST /api/accounts/:/proposals/:/retirement': "a vault's retirement, sent",
+  'POST /api/accounts/:/proposals/:/send': "a proposal's raise, sent",
+  'POST /api/accounts/:/proposals/:/standing': 'where a proposal stands, read',
   'PUT /api/accounts/:/directory/:': "a version of the company's directory, filed",
   'PUT /api/accounts/:/records/:/:/:': 'a version of a company record, filed',
   'PUT /api/accounts/:/vault-keys': 'the vault keys given to a seat, filed',
-  'PUT /api/vaults/:/records/:/:': "a version of a vault's record, filed"
+  'PUT /api/accounts/:/vaults/:/records/:/:': "a version of a vault's record, filed"
 });
 
 /** The routes a file hands its invitation asks on to: those the file that asks through them names. */
@@ -492,11 +486,11 @@ describe('an action asks the service only for the routes its intent lists', () =
       [...written.matchAll(/^ {4}case '([a-z-]+)':/gmu)].map((m) => m[1]!).filter((c) => !covered.has(c)),
       'a write of the record source this check does not run'
     ).toEqual([]);
-    const asked = new Set(routes);
-    expect([...asked].filter((r) => !Object.hasOwn(SOURCE_ROUTES, r)).sort()).toEqual([]);
+    const askedRoutes = new Set(routes);
+    expect([...askedRoutes].filter((r) => !Object.hasOwn(SOURCE_ROUTES, r)).sort()).toEqual([]);
     expect(
       Object.keys(SOURCE_ROUTES)
-        .filter((r) => !asked.has(r))
+        .filter((r) => !askedRoutes.has(r))
         .sort()
     ).toEqual([]);
     expect(Object.values(SOURCE_ROUTES).filter((why) => why.trim() === '')).toEqual([]);
@@ -674,6 +668,7 @@ describe('every route an action may ask for is answered by the service and its r
 
   it('a listed route is marked as sending exactly when its handler hands a transaction to the chain', () => {
     /* RED WHEN: a route that sends a transaction is listed without `sends` (its sending goes uncounted), or one that does not send is marked as sending. */
+    /* A helper renamed to a name outside this list makes a `sends` route read as not sending. */
     const HANDS_ON = /\brelay\(|\bsubmitProven\w*\(|\bawait send\(|\bsendStep\(|\bsendTheRaise\(/u;
     const wrong: string[] = [];
     for (const [k, v] of listed) {

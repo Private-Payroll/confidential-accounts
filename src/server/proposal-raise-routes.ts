@@ -15,6 +15,7 @@ import {
 import { runFilingMessage, runFilingRefusal, type SignedRunFiling } from '../core/run-filing.js';
 import type { SealedProposal, SealedRun } from '../core/types.js';
 import { type CompanyOps, versionOf } from '../db/postgres-store.js';
+import type { CompanyWriteScopeOf } from '../db/scopes.js';
 import { isProposalFiling, isRunFiling } from './filings-checked.js';
 import {
   answerASend,
@@ -30,14 +31,15 @@ import {
 export function raiseRoutes(router: express.Router, deps: ProposalRelayDeps, steps: RelaySteps): void {
   const { json, requireProposal, proposalIn, actingSeat, onTheNewest, held, parsed, relay, readTheChain, written } =
     steps;
+  const gate = steps.proposalGate;
 
   /* Sent only for a proposal written down, open and not seen on the chain; one a device already sent goes again only when the chain does not hold it. */
   /** A proposal's raise, sent once the person is known to act for its company. */
-  const sendTheRaise = async (id: string, tx: string): Promise<ProposalStanding> => {
-    const { checked: proposal, ...claim } = await beforeSending(async () => {
-      const p = await requireProposal(id);
+  const sendTheRaise = async (scope: CompanyWriteScopeOf, id: string, tx: string): Promise<ProposalStanding> => {
+    const claim = await beforeSending(async () => {
+      const p = await requireProposal(scope, id);
       if (p.status !== 'open') throw new NothingWasSent(notSentBecauseItIs(p.status));
-      const h = p.raisedAt ? 'present' : p.txRef ? chainHoldsIt(p, await readTheChain(p.accountId)) : 'absent';
+      const h = p.raisedAt ? 'present' : p.txRef ? chainHoldsIt(p, await readTheChain(scope)) : 'absent';
       if (h === 'present') throw new NothingWasSent(THE_CHAIN_ALREADY_HOLDS_IT);
       if (h === 'unknown') {
         throw new NothingWasSent(
@@ -46,7 +48,7 @@ export function raiseRoutes(router: express.Router, deps: ProposalRelayDeps, ste
         );
       }
       /* The last look, in the transaction the send is claimed in. */
-      return held(p.accountId, `send ${id}`, 'this proposal', async (ops) => {
+      return held(scope, `send ${id}`, 'this proposal', async (ops) => {
         const now2 = await proposalIn(ops, id);
         if (now2.status !== 'open' || now2.raisedAt || now2.txRef !== p.txRef) {
           throw new NothingWasSent(
@@ -58,15 +60,15 @@ export function raiseRoutes(router: express.Router, deps: ProposalRelayDeps, ste
       });
     });
     try {
-      const sent = await relay(proposal.accountId, tx, 'propose', 'this proposal', claim.renewed);
-      await onTheNewest(id, (fresh) => ({ ...fresh, txRef: sent.ref }));
+      const sent = await relay(scope.company, tx, 'propose', 'this proposal', claim.renewed);
+      await onTheNewest(scope, id, (fresh) => ({ ...fresh, txRef: sent.ref }));
     } finally {
       await claim.release();
     }
-    return standingOf(await written(id, await readTheChain(proposal.accountId)));
+    return standingOf(await written(scope, id, await readTheChain(scope)));
   };
 
-  router.post('/api/proposals/:id/send', deps.signedIn, json, deps.ownsProposal, async (req, res) => {
+  router.post('/api/accounts/:id/proposals/:proposal/send', deps.signedIn, json, ...gate, async (req, res) => {
     const b = parsed(
       res,
       z.object({ tx: TX, version: z.unknown().optional(), filer: FILER }).strict(),
@@ -78,13 +80,15 @@ export function raiseRoutes(router: express.Router, deps: ProposalRelayDeps, ste
       req,
       res,
       async () => {
-        const id = String(req.params.id);
+        const asked = steps.proposalAsked(req, res);
+        const { id, scope } = asked;
         await beforeSending(async () => {
           if (b.version !== DEVICE_RAISE_VERSION)
             throw new NothingWasSent(reloadThePage(b.version, 'Nothing was sent.'));
-          await actingSeat((await requireProposal(id)).accountId, (req as { userId?: unknown }).userId, b.filer);
+          await requireProposal(scope, id);
+          await actingSeat(asked, b.filer);
         });
-        return sendTheRaise(id, b.tx);
+        return sendTheRaise(scope, id, b.tx);
       },
       deps.recordRefusal
     );
@@ -297,7 +301,9 @@ export function raiseRoutes(router: express.Router, deps: ProposalRelayDeps, ste
       req,
       res,
       async () => {
-        const company = String(req.params.id);
+        const checked = steps.checkedOf(res);
+        const { scope } = checked;
+        const { company } = scope;
         const id = await beforeSending(async () => {
           if (b.tx !== undefined && b.version !== DEVICE_RAISE_VERSION)
             throw new NothingWasSent(reloadThePage(b.version, 'Nothing was sent.'));
@@ -309,18 +315,17 @@ export function raiseRoutes(router: express.Router, deps: ProposalRelayDeps, ste
           const filing = b.proposal;
           /* The seat whose filing key signed the proposal, among every entry the signed-in person filed. */
           await actingSeat(
-            company,
-            (req as { userId?: unknown }).userId,
+            checked,
             filing.filedBy.publicKey,
             "this proposal is signed by a key that is not your seat's in the company's directory. Nothing was written down or sent."
           );
-          if ((await deps.store.getAccount(company)) === null) {
+          if ((await deps.store.at(scope).read((r) => r.getAccount())) === null) {
             throw new NothingWasSent('this service holds no company by that name. Nothing was written down or sent.');
           }
-          return deps.store.inCompany(company, (ops) => fileTheRaise(ops, company, filing, b));
+          return deps.store.at(scope).write((ops) => fileTheRaise(ops, company, filing, b));
         });
-        if (b.tx === undefined) return standingOf(await requireProposal(id));
-        return sendTheRaise(id, b.tx);
+        if (b.tx === undefined) return standingOf(await requireProposal(scope, id));
+        return sendTheRaise(scope, id, b.tx);
       },
       deps.recordRefusal
     );

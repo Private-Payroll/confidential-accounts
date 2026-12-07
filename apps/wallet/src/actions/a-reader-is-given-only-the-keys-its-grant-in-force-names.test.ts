@@ -36,9 +36,9 @@ import {
   companyKeyDoorsOf,
   deviceOf,
   grantsKept,
+  keptNow,
   LABEL,
-  sendAs,
-  store
+  sendAs
 } from '../../../../src/server/a-company-whose-signers-change-on-the-chain.test-support.js';
 import { grantsDoorsOf } from '../../../../src/server/a-read-grant.test-support.js';
 import WORDS from '../locales/en.json' with { type: 'json' };
@@ -184,7 +184,7 @@ describe("A READER'S WALLET HANDS ITS PAGE THE READ KEYS OF ONE COMPANY", () => 
     /* RED WHEN: a limited reader's page is handed a key for what its role does not read. */
     expect([...held.byEpoch.get(0)!.keys()].sort()).toEqual(['policy', 'proposals', 'roster']);
     expect(
-      openRoster((await store().newestRoster(CO))!, keysByPurpose(held).at(0))
+      openRoster((await keptNow.at(CO).read((r) => r.newestRoster()))!, keysByPurpose(held).at(0))
         .signers.map((s) => s.name)
         .sort()
     ).toEqual(['ada', 'bo', 'cy']);

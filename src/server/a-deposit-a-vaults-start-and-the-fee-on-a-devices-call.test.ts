@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { ANOTHER_REQUEST_HOLDS_IT } from '../core/another-request-holds-it.js';
 import { NothingWasSent } from '../core/jobs.js';
 import { FeeNotPaid, NetworkRefused, WalletFeeSponsor } from '../midnight/sponsor.js';
+import { theMembersScope } from '../testing/scopes-through-their-checks.js';
 import {
   aLaneThrough,
   anAccountNotBornHeld,
@@ -44,24 +45,28 @@ describe('WHO HOLDS A CONTRACT IS NOT ASKED BEFORE MONEY GOES IN; HOW IT WAS CRE
     }
     /* A second company's deploy at this address, or a second deploy for this company, is never recorded over the first. */
     expect(
-      await w.store.recordAccountDeploy({
-        accountId: 'acc_2',
-        address: hex(0xc0),
-        foundingKey: key(1),
-        deploy: '',
-        insert: '',
-        recordedAt: ''
-      })
+      await w.keep.at('acc_2').write((ops) =>
+        ops.recordAccountDeploy({
+          accountId: 'acc_2',
+          address: hex(0xc0),
+          foundingKey: key(1),
+          deploy: '',
+          insert: '',
+          recordedAt: ''
+        })
+      )
     ).toBe(false);
     expect(
-      await w.store.recordAccountDeploy({
-        accountId: 'acc_1',
-        address: hex(0xc9),
-        foundingKey: key(1),
-        deploy: '',
-        insert: '',
-        recordedAt: ''
-      })
+      await w.keep.at('acc_1').write((ops) =>
+        ops.recordAccountDeploy({
+          accountId: 'acc_1',
+          address: hex(0xc9),
+          foundingKey: key(1),
+          deploy: '',
+          insert: '',
+          recordedAt: ''
+        })
+      )
     ).toBe(false);
     /* And the account: with no record of it created from its founding signer's browser, every vault is refused. */
     await w.keep.companyVault({
@@ -94,14 +99,16 @@ describe('WHO HOLDS A CONTRACT IS NOT ASKED BEFORE MONEY GOES IN; HOW IT WAS CRE
         /the rules of this company's account, which every vault pays out on, were not read by this service at their creation/
       );
       /* RED WHEN: a record of some other address stands for the account the chain names. */
-      await w.store.recordAccountDeploy({
-        accountId: 'acc_1',
-        address: hex(0xc9),
-        foundingKey: key(1),
-        deploy: '',
-        insert: '',
-        recordedAt: ''
-      });
+      await w.keep.at('acc_1').write((ops) =>
+        ops.recordAccountDeploy({
+          accountId: 'acc_1',
+          address: hex(0xc9),
+          foundingKey: key(1),
+          deploy: '',
+          insert: '',
+          recordedAt: ''
+        })
+      );
       expect((await rows()).why).toMatch(
         /which every vault pays out on, were not read by this service at their creation/
       );
@@ -165,14 +172,16 @@ describe("A PUBLIC DEPOSIT'S ROUTE", () => {
       w.startedNow = true;
       expect(await publicDeposit()).toMatchObject({ status: 409, body: { nothingWasSent: true } });
       expect(w.sent).toEqual([]);
-      await w.store.recordAccountDeploy({
-        accountId: 'acc_1',
-        address: hex(0xc0),
-        foundingKey: key(1),
-        deploy: 'ZA==',
-        insert: 'aQ==',
-        recordedAt: 'then'
-      });
+      await w.keep.at('acc_1').write((ops) =>
+        ops.recordAccountDeploy({
+          accountId: 'acc_1',
+          address: hex(0xc0),
+          foundingKey: key(1),
+          deploy: 'ZA==',
+          insert: 'aQ==',
+          recordedAt: 'then'
+        })
+      );
       /* Held by keys the account does not have: a payment goes ahead all the same. */
       expect(await publicDeposit()).toMatchObject({ status: 200, body: { txRef: 'r', transactionHash: 'h' } });
       expect(w.sent).toEqual(['a public deposit into a vault']);
@@ -393,7 +402,7 @@ describe("A VAULT'S START", () => {
   /* RED WHEN: a deploy kept on an older record is served back, though nothing reads it. */
   it('THE CHAIN VIEW OF A VAULT DOES NOT SERVE ITS DEPLOY', async () => {
     await heldVault();
-    await w.keep.companyVault({ ...(await w.store.getCompanyVault(VAULT))!, deploy: 'AAAA' });
+    await w.keep.companyVault({ ...(await w.keep.at('acc_1').read((r) => r.getCompanyVault(VAULT)))!, deploy: 'AAAA' });
     expect((await w.call(`/api/accounts/acc_1/vaults/${VAULT}/chain`, 'ada')).body).not.toHaveProperty('deployed');
   });
 
@@ -504,6 +513,26 @@ describe("ONLY THE FEE, ADDED TO A DEVICE'S CALL AND HANDED BACK", () => {
         circuit: 'payout'
       })
     ).toMatchObject({ status: 404, body: { nothingWasSent: true } });
+    expect(w.sent).toEqual([]);
+  });
+
+  /* RED WHEN: a payment out of this company's funded vault is stopped at the funding gate, read as some other company's. */
+  it("a payment out of the company's funded vault passes the funding gate and is held to its call's own check", async () => {
+    await w.keep.companyVault({
+      accountId: 'acc_1',
+      vault: VAULT,
+      deployedAt: '',
+      deployRef: 'r',
+      intended: { committee: [key(1), key(2)], threshold: 2 },
+      bornHeld: true
+    });
+    const paid = await w.call('/api/accounts/acc_1/fee', 'ada', 'POST', {
+      tx: '3Q==',
+      kind: 'payout',
+      contract: VAULT,
+      circuit: 'payout'
+    });
+    expect(paid).toMatchObject({ status: 422, body: { nothingWasSent: true, callRefused: true } });
     expect(w.sent).toEqual([]);
   });
 
@@ -660,6 +689,18 @@ describe("A VAULT'S START IS PAID FOR ON ITS FEE ALONE ONLY WHEN ITS OWN ROUTE W
     expect(await w.call('/api/accounts/acc_1/fee', 'ada', 'POST', secret)).toMatchObject({
       status: 409,
       body: { error: expect.stringMatching(/already holds a secret/u) }
+    });
+    expect(w.sent).toEqual([]);
+  });
+
+  /* RED WHEN: a first secret is paid for while the company's own start of it is still on its way. */
+  it('a first secret already on its way is refused before any fee', async () => {
+    await heldVault();
+    const scope = await theMembersScope(w.sql, 'ada', 'acc_1');
+    await w.store.at(scope).write((ops) => ops.takeClaim(`vault-start ${VAULT}:secret`, 60_000));
+    expect(await w.call('/api/accounts/acc_1/fee', 'ada', 'POST', secret)).toMatchObject({
+      status: 409,
+      body: { error: expect.stringMatching(/one is on its way/u) }
     });
     expect(w.sent).toEqual([]);
   });

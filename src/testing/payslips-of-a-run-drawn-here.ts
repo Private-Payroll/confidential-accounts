@@ -19,7 +19,8 @@ import {
 } from '../core/run-legs.js';
 import { receiptsOf } from '../core/run-raising.js';
 import type { PayrollRun, RosterEmployee } from '../core/types.js';
-import { type PostgresStore, versionOf } from '../db/postgres-store.js';
+import type { CompanyWritesAt } from '../db/company-at.js';
+import { versionOf } from '../db/postgres-store.js';
 import type { Payee } from '../midnight/payee-address.js';
 import { buildRun, type PayoutTree } from '../midnight/payout-tree.js';
 import { currentPayoutSeed, type PayoutSeed } from '../midnight/run-keys.js';
@@ -82,9 +83,9 @@ export const payeeHere = (
   address: p.address
 });
 
-/** A run for `period` over `people`, drawn as the device draws one, kept in `store`; its id. */
+/** A run for `period` over `people`, drawn as the device draws one, kept in the company `at`; its id. */
 export const aRunDrawnHere = async (
-  store: Pick<PostgresStore, 'putRun'>,
+  at: Pick<CompanyWritesAt, 'write'>,
   c: CompanyHere,
   period: string,
   people: readonly RosterEmployee[],
@@ -99,9 +100,11 @@ export const aRunDrawnHere = async (
     assets: c.registry,
     company: { account, label: c.label }
   });
-  await store.putRun(
-    sealedRunOf(assembledRun({ runId, accountId: c.accountId, period, employees, payslips }), c.viewingKey, 0),
-    0
+  await at.write((ops) =>
+    ops.putRun(
+      sealedRunOf(assembledRun({ runId, accountId: c.accountId, period, employees, payslips }), c.viewingKey, 0),
+      0
+    )
   );
   return runId;
 };
@@ -111,7 +114,7 @@ export const aRunDrawnHere = async (
  * @returns the leg's payout tree.
  */
 export const aLegRaisedHere = async (
-  store: Pick<PostgresStore, 'getRun' | 'putRun'>,
+  at: Pick<CompanyWritesAt, 'read' | 'write'>,
   c: CompanyHere,
   runId: string,
   people: readonly RosterEmployee[],
@@ -124,7 +127,7 @@ export const aLegRaisedHere = async (
     readonly proposalId?: string;
   }
 ): Promise<PayoutTree> => {
-  const kept = await store.getRun(runId);
+  const kept = await at.read((r) => r.getRun(runId));
   if (kept === null) throw new Error(`no run ${runId} is kept`);
   const run = openSealedRun(kept, c.viewingKey);
   const leg = legOf(run, legChoiceOf(o.asset === undefined ? {} : { asset: o.asset }), c.registry);
@@ -163,6 +166,8 @@ export const aLegRaisedHere = async (
     status: 'proposed',
     proposalIds: { ...run.proposalIds, [leg]: o.proposalId ?? newProposalId() }
   };
-  await store.putRun({ ...kept, ...sealedRunOf(raised, c.viewingKey, kept.keyEpoch) }, versionOf(kept));
+  await at.write((ops) =>
+    ops.putRun({ ...kept, ...sealedRunOf(raised, c.viewingKey, kept.keyEpoch) }, versionOf(kept))
+  );
   return tree;
 };

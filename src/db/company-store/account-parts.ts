@@ -1,10 +1,11 @@
 /** The account, kept as six parts by who writes them, and read back whole. */
-import type { Sql } from 'postgres';
+import type { TransactionSql } from 'postgres';
 import { z } from 'zod';
 
 import type { SealedAccount } from '../../core/types.js';
-import type { CompanyScope, CompanyWrite } from '../company-store.js';
-import { bodyOf, writeVersioned } from './versioned.js';
+import type { CompanyScope, CompanyWrite, PersonScope } from '../company-store.js';
+import { labelTaken } from './row-taken.js';
+import { bodyOf, claimFor, writeVersioned } from './versioned.js';
 
 export type AccountPart = 'members' | 'pendingSigners' | 'readers' | 'deploy' | 'keys' | 'profile';
 
@@ -105,14 +106,7 @@ const isPart = (k: string): k is AccountPart => k in TABLES;
 const keepTheLabel = async (s: CompanyWrite, label: unknown): Promise<void> => {
   await s.sql`DELETE FROM company_labels WHERE company = ${s.company}`;
   if (typeof label !== 'string' || label !== label.toLowerCase()) return;
-  const [held] = companyRows.parse(
-    await s.sql`
-    INSERT INTO company_labels (label, company) VALUES (${label}, ${s.company})
-    ON CONFLICT (label) DO UPDATE SET label = EXCLUDED.label RETURNING company`
-  );
-  if (held?.company !== s.company) {
-    throw new Error(`the company label ${label} is another company's, so this company was not written.`);
-  }
+  if (!(await claimFor(s, 'company_labels', { label }))) throw labelTaken();
 };
 
 /**
@@ -199,28 +193,112 @@ export const getAccount = async (s: CompanyScope): Promise<SealedAccount | null>
   return Object.defineProperty(account, PARTS, { value: versions, enumerable: false });
 };
 
-/** The companies whose account names the person as a member or a pending signer, oldest first. */
-export const companiesOfPerson = async (sql: Sql, userId: string): Promise<string[]> =>
-  companyRows
+/** The companies carrying a label, as the label is kept. */
+export const companiesCarrying = async (sql: TransactionSql, label: string): Promise<string[]> =>
+  companyRows.parse(await sql`SELECT company FROM company_labels WHERE label = ${label}`).map((r) => r.company);
+
+/** Where a person sits in one company: a member, a pending signer, or a reader with the kinds its grant reads. */
+export interface Membership {
+  readonly company: string;
+  readonly seat: 'member' | 'pending' | 'reader';
+  readonly kinds: readonly string[];
+}
+
+const membershipRows = z.array(
+  z.object({
+    company: z.string(),
+    seat: z.enum(['member', 'pending', 'reader']),
+    kinds: z.array(z.string()).nullable()
+  })
+);
+
+/** The person's own rows of every company's members, pending signers and readers, oldest company first. */
+export const membershipOf = async (s: PersonScope): Promise<Membership[]> =>
+  membershipRows
     .parse(
-      await sql`
-      SELECT c.company FROM companies c
-      WHERE EXISTS (SELECT 1 FROM company_members m WHERE m.company = c.company AND m.body @> ${sql.json([userId])})
-         OR EXISTS (SELECT 1 FROM company_pending_signers p WHERE p.company = c.company AND p.body @> ${sql.json([{ userId }])})
+      await s.sql`
+      SELECT m.company, m.seat, m.kinds FROM (
+        SELECT company, 'member' AS seat, NULL::jsonb AS kinds FROM company_members WHERE body @> ${s.sql.json([s.person])}
+        UNION ALL
+        SELECT company, 'pending', NULL FROM company_pending_signers WHERE body @> ${s.sql.json([{ userId: s.person }])}
+        UNION ALL
+        SELECT company, 'reader', body -> 'readers' -> 'kinds' -> ${s.person}::text FROM company_readers
+        WHERE body @> ${s.sql.json({ readers: { userIds: [s.person] } })}
+      ) m JOIN companies c ON c.company = m.company
       ORDER BY c.created_at, c.company`
     )
-    .map((r) => r.company);
+    .map((r) => ({ company: r.company, seat: r.seat, kinds: r.kinds ?? [] }));
 
-/** Every company that holds an account, oldest first. */
-export const companiesWithAnAccount = async (sql: Sql): Promise<string[]> =>
-  companyRows
-    .parse(
-      await sql`SELECT c.company FROM companies c JOIN company_profile f USING (company) ORDER BY c.created_at, c.company`
-    )
-    .map((r) => r.company);
+const deployRow = z.array(
+  z.object({ body: z.object({ contractAddress: z.string().nullish(), addressSource: z.string().nullish() }) })
+);
 
-/** The companies carrying a label, as the label is kept. */
-export const companiesCarrying = async (sql: Sql, label: string): Promise<string[]> =>
-  companyRows
-    .parse(await sql`SELECT company FROM company_labels WHERE label = ${label.toLowerCase()}`)
-    .map((r) => r.company);
+/** The company's account address as its deploy part records it, with where that address came from. */
+export const deployOf = async (
+  s: CompanyScope
+): Promise<{ readonly contractAddress: string | null; readonly addressSource: string | null } | null> => {
+  const [row] = deployRow.parse(await s.sql`SELECT body FROM company_deploy WHERE company = ${s.company}`);
+  return row === undefined
+    ? null
+    : { contractAddress: row.body.contractAddress ?? null, addressSource: row.body.addressSource ?? null };
+};
+
+const namedRow = z.array(
+  z.object({ label: z.string().nullable(), address: z.string().nullable(), keyEpoch: z.number().nullable() })
+);
+
+/** How a link names the company: its label and account address, with the key epoch its keys are at. */
+export const namedBy = async (
+  s: CompanyScope
+): Promise<{
+  readonly companyLabel: string | null;
+  readonly contractAddress: string | null;
+  readonly keyEpoch: number;
+} | null> => {
+  const [row] = namedRow.parse(
+    await s.sql`
+    SELECT f.body ->> 'companyLabel' AS label, d.body ->> 'contractAddress' AS address,
+           (k.body ->> 'keyEpoch')::int AS "keyEpoch"
+    FROM company_profile f JOIN company_deploy d USING (company) JOIN company_keys k USING (company)
+    WHERE company = ${s.company}`
+  );
+  return row === undefined
+    ? null
+    : { companyLabel: row.label, contractAddress: row.address, keyEpoch: row.keyEpoch ?? 0 };
+};
+
+/** Whether the company holds a seat request of this id waiting for this person. */
+export const waitsAsPendingSigner = async (s: CompanyScope, id: string, person: string): Promise<boolean> =>
+  (
+    await s.sql`SELECT 1 FROM company_pending_signers
+    WHERE company = ${s.company} AND body @> ${s.sql.json([{ id, userId: person }])}`
+  ).length === 1;
+
+const seatsRow = z.array(
+  z.object({
+    members: z.array(z.string()),
+    pending: bodyOf<SealedAccount['pendingSigners']>(
+      'pending signers',
+      z.array(z.object({ id: z.string(), userId: z.string() }))
+    ),
+    version: versionCol
+  })
+);
+
+/** Who is on the company or waiting for a seat on it, with the version of the waiting list read. */
+export const seatsOf = async (
+  s: CompanyScope
+): Promise<{
+  readonly memberUserIds: readonly string[];
+  readonly pendingSigners: SealedAccount['pendingSigners'];
+  readonly pendingVersion: number;
+} | null> => {
+  const [row] = seatsRow.parse(
+    await s.sql`
+    SELECT m.body AS members, p.body AS pending, p.version
+    FROM company_members m JOIN company_pending_signers p USING (company) WHERE company = ${s.company}`
+  );
+  return row === undefined
+    ? null
+    : { memberUserIds: row.members, pendingSigners: row.pending, pendingVersion: row.version };
+};

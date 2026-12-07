@@ -48,12 +48,12 @@ import {
   events,
   KEY,
   LABEL,
+  readCompany,
   recordsReadBy,
   rosterDoorsOf,
   type Seat,
   seatsOnTheChain,
   sendAs,
-  store,
   theInviteeTakesTheSeatHere,
   walletOf
 } from './a-company-whose-signers-change-on-the-chain.test-support.js';
@@ -107,7 +107,7 @@ describe("A PERSON INVITED AND SEATED FROM THE SIGNERS' OWN DEVICES, TRACED TO T
     const signerId = accepted.signerId!;
 
     /* Probe: the same request with the opening of another wallet's leaf, as a link holder who is not Dee could seal it. */
-    const sealed = (await store().getAccount(CO))!;
+    const sealed = (await readCompany((r) => r.getAccount()))!;
     const box = sealed.pendingSigners.find((p) => p.id === signerId)!;
     const payload = openFromInbox<PendingSignerPayload>(box.sealed, CO, KEY);
     const seating = seatingOf(await rosterHere(rosterDoorsOf(ADA)), { leaves: leavesOfTheContract });
@@ -137,7 +137,7 @@ describe("A PERSON INVITED AND SEATED FROM THE SIGNERS' OWN DEVICES, TRACED TO T
      * RED WHEN: the proposal Bo approves is raised under a salt that does not commit to the invitation it carries, so the
      * approvers would agree to an address and rights and never to the role Dee was invited at.
      */
-    const raisedUnder = seatInvitationIn(await store().listProposals(CO), CO, KEY, leaf)!;
+    const raisedUnder = seatInvitationIn(await readCompany((r) => r.listProposals()), CO, KEY, leaf)!;
     expect([raisedUnder.terms.role, raisedUnder.terms.proposal, proposalMadeByHere(raisedUnder)]).toEqual([
       'approver',
       raised.round!.chainId.toLowerCase(),
@@ -192,7 +192,7 @@ describe("A PERSON INVITED AND SEATED FROM THE SIGNERS' OWN DEVICES, TRACED TO T
       viewingKey: KEY,
       invited: forSomebodyElse
     });
-    const probe = (await store().directoryFilingsOf(CO)).length + 1;
+    const probe = (await readCompany((r) => r.directoryFilingsOf())).length + 1;
     expect(
       (
         await sendAs('dee')(`/api/accounts/${CO}/directory/${probe}`, {
@@ -223,7 +223,7 @@ describe("A PERSON INVITED AND SEATED FROM THE SIGNERS' OWN DEVICES, TRACED TO T
     );
     /* RED WHEN: the proposal that seated her does not carry her invitation with her leaf, so her entry waits for it for good. */
     expect(filed).toBe('filed');
-    const own = (await store().directoryFilingsOf(CO)).length;
+    const own = (await readCompany((r) => r.directoryFilingsOf())).length;
     expect(own).toBe(probe + 1);
 
     /* Every member's device believes her own entry at the invitation's role, and no device believes the probe's. */

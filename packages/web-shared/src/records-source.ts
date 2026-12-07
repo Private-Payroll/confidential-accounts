@@ -8,6 +8,7 @@ import type { WalletIndexer } from 'midnight-identity/profile/unlock';
 import { ANOTHER_REQUEST_HOLDS_IT } from '../../../src/core/another-request-holds-it.js';
 import { WRITE_OVERDUE_AFTER_MS } from '../../../src/core/chain-write-bound.js';
 import type { Hex } from '../../../src/core/crypto.js';
+import { accountPath, readPaths } from '../../../src/midnight/account-paths.js';
 import { type ManifestEntry, manifestPaths } from '../../../src/midnight/record-manifest.js';
 import {
   type HeadersPage,
@@ -292,7 +293,11 @@ const LIST_PATHS: Readonly<Record<ListKind, string>> = Object.freeze({
   'vault-key-offers': '/vault-keys/offers'
 });
 
-const accountPath = (company: string, rest = ''): string => `/api/accounts/${encodeURIComponent(company)}${rest}`;
+const personPath = (company: string, id: string, act: string): string =>
+  accountPath(company, `/${act === 'admit' ? 'employees' : 'people'}/${encodeURIComponent(id)}/${act}`);
+
+const proposalPath = (company: string, id: string, act: string): string =>
+  accountPath(company, `/proposals/${encodeURIComponent(id)}/${act}`);
 
 /* A filing as served: an object naming its version; what it changes is the directory's own check to make. */
 const isAFiling = (filing: unknown): filing is DirectoryFiling =>
@@ -394,7 +399,7 @@ const written = (call: ServiceCall, company: string, w: RecordWrite): Promise<un
     case 'record':
       return send(companyWirePaths.one(company, w.kind, w.id, w.version), 'PUT', w.body);
     case 'vault-record':
-      return send(wirePaths.file(w.vault, w.record, w.version), 'PUT', w.body);
+      return send(wirePaths.one(company, w.vault, w.record, w.version), 'PUT', w.body);
     case 'roster':
       return send(accountPath(company, '/roster'), 'POST', w.body);
     case 'vault-keys':
@@ -406,19 +411,13 @@ const written = (call: ServiceCall, company: string, w: RecordWrite): Promise<un
     case 'proposal-filed':
       return send(accountPath(company, '/proposals'), 'POST', w.body);
     case 'proposal':
-      return send(`/api/proposals/${encodeURIComponent(w.id)}/${w.act}`, 'POST', w.body);
+      return send(proposalPath(company, w.id, w.act), 'POST', w.body);
     case 'invitation':
       return send(accountPath(company, '/invites'), 'POST', w.body);
     case 'signer-withdrawn':
       return send(accountPath(company, `/signers/${encodeURIComponent(w.signer)}/withdraw`), 'POST', w.body);
     case 'person':
-      return send(
-        w.act === 'admit'
-          ? `/api/employees/${encodeURIComponent(w.id)}/admit`
-          : `/api/people/${encodeURIComponent(w.id)}/${w.act}`,
-        'POST',
-        w.body
-      );
+      return send(personPath(company, w.id, w.act), 'POST', w.body);
     case 'vendor-admitted':
       return send(accountPath(company, `/vendors/${encodeURIComponent(w.id)}/admit`), 'POST', w.body);
     case 'fee':
@@ -430,7 +429,7 @@ const written = (call: ServiceCall, company: string, w: RecordWrite): Promise<un
     case 'run':
       return send(accountPath(company, '/runs'), 'POST', w.body);
     case 'carried':
-      return send(`/api/proposals/${encodeURIComponent(w.id)}/carried`, 'POST', w.body);
+      return send(proposalPath(company, w.id, 'carried'), 'POST', w.body);
     case 'proven':
       return send(accountPath(company, '/proven'), 'POST', { tx: w.tx });
     case 'committee-change':
@@ -464,7 +463,7 @@ export const serviceSource = (call: ServiceCall, company: string): RecordSource 
   Object.freeze<RecordSource>({
     company,
     account: () => call(accountPath(company)),
-    filings: async () => filingsIn(await call(accountPath(company, '/directory'))),
+    filings: async () => filingsIn(await call(readPaths.directory(company))),
     newest: async (names) => {
       if (atMost('records', names).length === 0) return [];
       const m = await call(manifestPaths.newest(company), readPost({ records: names }));
@@ -506,34 +505,34 @@ export const serviceSource = (call: ServiceCall, company: string): RecordSource 
     },
     records: async (asked) =>
       listOf(
-        await call(accountPath(company, '/records/read'), readPost({ records: atMost('records', asked) })),
+        await call(readPaths.records(company), readPost({ records: atMost('records', asked) })),
         'records',
         'the records asked',
         asked.length
       ),
     vaultRecords: async (asked) =>
       listOf(
-        await call(accountPath(company, '/vault-records/read'), readPost({ records: atMost('vault records', asked) })),
+        await call(readPaths.vaultRecords(company), readPost({ records: atMost('vault records', asked) })),
         'records',
         'the vault records asked',
         asked.length
       ),
     handovers: async (people) =>
       listOf(
-        await call(accountPath(company, '/handovers'), readPost({ people: atMost('people', people) })),
+        await call(readPaths.handovers(company), readPost({ people: atMost('people', people) })),
         'handovers',
         'what each person handed over',
         people.length
       ),
     vendorHandovers: async (vendors) =>
       listOf(
-        await call(accountPath(company, '/handovers'), readPost({ vendors: atMost('vendors', vendors) })),
+        await call(readPaths.handovers(company), readPost({ vendors: atMost('vendors', vendors) })),
         'handovers',
         'what each vendor handed over',
         vendors.length
       ),
     list: (kind) => call(accountPath(company, LIST_PATHS[kind])),
-    standing: (proposal) => call(`/api/proposals/${encodeURIComponent(proposal)}/standing`, readPost({})),
+    standing: (proposal) => call(proposalPath(company, proposal, 'standing'), readPost({})),
     callState: () => call(accountPath(company, '/call-state')),
     vaultChain: (vault) => call(accountPath(company, `/vaults/${encodeURIComponent(vault)}/chain`)),
     payoutState: (vault) => call(accountPath(company, `/vaults/${encodeURIComponent(vault)}/payout-state`)),
@@ -663,7 +662,7 @@ export const invitationSource = (call: AnsweredCall): InvitationSource => {
     seatsNamed: (invitation, body) => post(invitation, 'seats-named', body),
     filedTo: (invitation, body) => post(invitation, 'filed-to', body),
     filings: async (company) => {
-      const answer = await call('GET', accountPath(company, '/directory'));
+      const answer = await call('GET', readPaths.directory(company));
       if (answer.status < 200 || answer.status >= 300)
         throw new Error(
           `the company's directory could not be read (the service answered ${answer.status}), so no filing is believed.`
@@ -685,7 +684,7 @@ export interface CreationAsks<R> {
   isItsOwn(company: string, path: string): boolean;
 }
 
-const creationPath = (company: string): string => `/api/accounts/${company}/creation`;
+const creationPath = (company: string): string => accountPath(company, '/creation');
 
 /** A company's creation, asked through `call`. */
 export const creationAsks = <R>(call: PathAsk<R>): CreationAsks<R> =>
@@ -720,9 +719,8 @@ export interface CreationSource {
 /** The creation of a company asked through `call`. */
 export const creationSource = (call: AnsweredCall): CreationSource =>
   Object.freeze<CreationSource>({
-    payKey: (company, body) => call('POST', accountPath(company, '/creation/pay-key'), JSON.stringify(body)),
-    payKeyProposal: (company, body) =>
-      call('POST', accountPath(company, '/creation/pay-key/proposal'), JSON.stringify(body))
+    payKey: (company, body) => call('POST', `${creationPath(company)}/pay-key`, JSON.stringify(body)),
+    payKeyProposal: (company, body) => call('POST', `${creationPath(company)}/pay-key/proposal`, JSON.stringify(body))
   });
 
 /** The fee our service pays for one call a device proved, and that call's booking told done, for the company named. */

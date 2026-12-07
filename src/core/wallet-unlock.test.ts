@@ -19,12 +19,15 @@ import {
 } from 'vaults-web-shared/wallet-unlock.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { partVersionsOf } from '../db/postgres-store.js';
+import { partVersionsOf, PostgresStore } from '../db/postgres-store.js';
+import { companyAccessIn } from '../db/scopes.js';
+import { contractsKept } from '../db/system-views.js';
 import { keyringAsTheWalletAnswers, savedKeysSealKey } from '../testing/a-wallet-founds-a-company.js';
 import { accountAddressFrom, companyLabelFrom } from '../testing/branded-ids.js';
-import { freshStore } from '../testing/fresh-store.js';
+import { freshDatabase } from '../testing/fresh-store.js';
+import { aPersonSignedIn } from '../testing/scopes-through-their-checks.js';
 import { AccountService, CompanyLabelTaken, NotACompanyLabel, openAccount, sealAccount } from './account.js';
-import { companyForSession, NoCompanyAddress } from './company-address.js';
+import { companyForSession, NoCompanyAddress, StoredLabelUnreadable } from './company-address.js';
 import { seal, toHex, unseal } from './crypto.js';
 import { SimulatedCommitments, SimulatedLedger } from './ledger.js';
 import {
@@ -306,9 +309,12 @@ describe('the company comes from the signed-in person, never from the request', 
   });
 
   const world = async () => {
-    const store = await freshStore();
+    const { sql, owner } = await freshDatabase();
+    const store = await PostgresStore.open(sql);
     const ledger = new SimulatedLedger(SimulatedCommitments);
     return {
+      sql,
+      owner,
       store,
       ledger,
       accounts: new AccountService(store, ledger, SimulatedCommitments)
@@ -323,7 +329,7 @@ describe('the company comes from the signed-in person, never from the request', 
     expect(made.account.contractAddress).toBe((await ledger.address(made.account.id))?.value);
     expect(made.account.contractAddress).toMatch(/^[0-9a-f]{64}$/);
     /* RED WHEN: the sign-in names the company by anything but the label it was created with. */
-    expect(await companyForSession(store, 'usr_1', made.account.id)).toEqual({
+    expect(await companyForSession(store, made.scope)).toEqual({
       label: ACME,
       account: made.account.contractAddress
     });
@@ -332,9 +338,9 @@ describe('the company comes from the signed-in person, never from the request', 
 
   it('A LABEL ANOTHER COMPANY HAS IS REFUSED BEFORE ANYTHING IS CREATED, AND SO IS ONE THAT IS NOT A LABEL', async () => {
     // Nothing on the chain stops two accounts carrying one label. RED WHEN a second company is created with a recorded label, or an address is taken for a label.
-    const { store, ledger, accounts } = await world();
+    const { sql, ledger, accounts } = await world();
     await accounts.create('Acme', [{ name: 'Ada', role: 'admin', userId: 'usr_1' }], 1, undefined, ACME);
-    const before = (await store.listAccounts()).length;
+    const before = (await contractsKept(sql)).length;
     /* RED WHEN the label is checked only after the deploy: an account would be deployed for the copy. */
     const deployed = vi.spyOn(ledger, 'open');
     await expect(
@@ -350,20 +356,33 @@ describe('the company comes from the signed-in person, never from the request', 
         JSON.parse(JSON.stringify(ACME_ACCOUNT))
       )
     ).rejects.toBeInstanceOf(NotACompanyLabel);
-    expect((await store.listAccounts()).length).toBe(before);
+    expect((await contractsKept(sql)).length).toBe(before);
+    expect(deployed).not.toHaveBeenCalled();
+  });
+
+  it('A LABEL HELD BY A COMPANY THAT RECORDS NO DEPLOY IS STILL TAKEN, BEFORE ANYTHING IS DEPLOYED', async () => {
+    // RED WHEN: whether a label is taken is read from the company's deploy rather than from the label itself.
+    const { owner, ledger, accounts } = await world();
+    const made = await accounts.create('Acme', [{ name: 'Ada', role: 'admin', userId: 'usr_1' }], 1, undefined, ACME);
+    await owner`DELETE FROM company_deploy WHERE company = ${made.account.id}`;
+    const deployed = vi.spyOn(ledger, 'open');
+    await expect(
+      accounts.create('Copycat', [{ name: 'Eve', role: 'admin', userId: 'usr_2' }], 1, undefined, ACME)
+    ).rejects.toBeInstanceOf(CompanyLabelTaken);
     expect(deployed).not.toHaveBeenCalled();
   });
 
   it('TWO CREATIONS WITH ONE LABEL AT ONCE: ONE COMPANY IS RECORDED, AND THE OTHER IS REFUSED', async () => {
     /* Both pass the first check before either is written. RED WHEN the label is not checked again after the deploy. */
-    const { store, accounts } = await world();
+    const { sql, store, accounts } = await world();
     const both = await Promise.allSettled([
       accounts.create('Acme', [{ name: 'Ada', role: 'admin', userId: 'usr_1' }], 1, undefined, ACME),
       accounts.create('Copycat', [{ name: 'Eve', role: 'admin', userId: 'usr_2' }], 1, undefined, ACME)
     ]);
     expect(both.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
     expect(both.flatMap((r) => (r.status === 'rejected' ? [r.reason] : []))[0]).toBeInstanceOf(CompanyLabelTaken);
-    expect((await store.listAccounts()).filter((a) => a.companyLabel === ACME)).toHaveLength(1);
+    expect(await contractsKept(sql)).toHaveLength(1);
+    expect(await store.accountUnderLabel(ACME)).not.toBeNull();
   });
 
   it('A COMPANY WITH NO LABEL CANNOT BE OPENED WITH A WALLET, AND NOTHING IS SUBSTITUTED FOR ONE', async () => {
@@ -371,16 +390,27 @@ describe('the company comes from the signed-in person, never from the request', 
     const { store, accounts } = await world();
     const made = await accounts.create('Acme', [{ name: 'Ada', role: 'admin', userId: 'usr_1' }], 1);
     try {
-      await companyForSession(store, 'usr_1', made.account.id);
+      await companyForSession(store, made.scope);
       throw new Error('should have refused');
     } catch (e) {
       expect(e instanceof NoCompanyAddress && e.code).toBe('company-has-no-label');
     }
   });
 
-  it("SOMEBODY ELSE'S COMPANY IS NOT FOUND, AND SO IS A COMPANY THAT DOES NOT EXIST", async () => {
-    const { store, accounts } = await world();
+  it('A STORED LABEL THAT IS NOT A LABEL IS A FAULT OF THE RECORD, NEVER A COMPANY CREATED WITHOUT ONE', async () => {
+    // RED WHEN: a corrupt stored label is answered as a company created without a label, not as a fault of the record.
+    const { owner, store, accounts } = await world();
+    const made = await accounts.create('Acme', [{ name: 'Ada', role: 'admin', userId: 'usr_1' }], 1, undefined, ACME);
+    await owner`UPDATE company_profile SET body = jsonb_set(body, '{companyLabel}', '"co_not_a_label"')
+      WHERE company = ${made.account.id}`;
+    await expect(companyForSession(store, made.scope)).rejects.toBeInstanceOf(StoredLabelUnreadable);
+  });
+
+  it("SOMEBODY ELSE'S COMPANY IS NOT FOUND, AND SO IS A COMPANY THAT KEEPS NO ACCOUNT", async () => {
+    /* RED WHEN the company check admits a person with no seat, or a company with no account names anything. */
+    const { sql, store, accounts } = await world();
     const made = await accounts.create('Acme', [{ name: 'Ada', role: 'admin', userId: 'usr_1' }], 1);
+    const { scope: empty } = await store.makeCompany('acc_keeps_nothing', async () => undefined);
 
     const refused = async (run: () => Promise<unknown>): Promise<string> => {
       try {
@@ -392,12 +422,12 @@ describe('the company comes from the signed-in person, never from the request', 
       }
       throw new Error('should have refused');
     };
-    /* The same answer for both, or this route enumerates account ids. */
-    expect(await refused(() => companyForSession(store, 'usr_2', made.account.id))).toBe('company-not-yours');
-    expect(await refused(() => companyForSession(store, 'usr_1', 'acc_nope'))).toBe('company-not-yours');
-    expect(String(await refused(() => companyForSession(store, 'usr_2', made.account.id)))).not.toContain(
-      made.account.contractAddress
+    expect(companyAccessIn(await aPersonSignedIn(sql, 'usr_2'), made.account.id).seat).toBe('none');
+    const ada = companyAccessIn(await aPersonSignedIn(sql, 'usr_1'), made.account.id);
+    expect(ada.seat === 'member' && (await refused(() => companyForSession(store, ada.scope)))).toBe(
+      'company-has-no-label'
     );
+    expect(await refused(() => companyForSession(store, empty))).toBe('company-not-yours');
   });
 
   it('A COMPANY WITH A LABEL AND NO ADDRESS IS UNLOCKABLE, AND EVERY CHAIN ACTION IS REFUSED BY NAME', async () => {
@@ -405,14 +435,11 @@ describe('the company comes from the signed-in person, never from the request', 
     // RED WHEN unlocking needs an address, or a company with none names one to a wallet.
     const { store, accounts } = await world();
     const made = await accounts.create('Acme', [{ name: 'Ada', role: 'admin', userId: 'usr_1' }], 1, undefined, ACME);
-    const held = (await store.getAccount(made.account.id))!;
-    await store.writeDeploy(
-      made.account.id,
-      { contractAddress: null, addressSource: held.addressSource },
-      partVersionsOf(held).deploy
-    );
+    const held = await accounts.require(made.scope);
+    const deploy = { contractAddress: null, addressSource: held.addressSource };
+    await store.at(made.scope).write((ops) => ops.writeDeploy(deploy, partVersionsOf(held).deploy));
 
-    expect(await companyForSession(store, 'usr_1', made.account.id)).toEqual({ label: ACME, account: null });
+    expect(await companyForSession(store, made.scope)).toEqual({ label: ACME, account: null });
   });
 
   it('THE ADDRESS SURVIVES A RE-SEAL — losing it would be losing the data', async () => {
@@ -422,7 +449,8 @@ describe('the company comes from the signed-in person, never from the request', 
 
     // Put there independently of the write path, so a line that writes nothing cannot agree with itself.
     const known = 'de'.repeat(32);
-    const held = (await store.getAccount(made.account.id))!;
+    const at = store.at(made.scope);
+    const held = (await at.read((r) => r.getAccount()))!;
     const read = partVersionsOf(held);
     const {
       memberUserIds: _members,
@@ -434,9 +462,9 @@ describe('the company comes from the signed-in person, never from the request', 
       keyEpoch: _epoch,
       ...profile
     } = held;
-    await store.writeDeploy(made.account.id, { contractAddress: known, addressSource }, read.deploy);
-    await store.writeProfile(made.account.id, { ...profile, companyLabel: OTHER }, read.profile);
-    const rec = (await store.getAccount(made.account.id))!;
+    await at.write((ops) => ops.writeDeploy({ contractAddress: known, addressSource }, read.deploy));
+    await at.write((ops) => ops.writeProfile({ ...profile, companyLabel: OTHER }, read.profile));
+    const rec = (await at.read((r) => r.getAccount()))!;
 
     const round = sealAccount(openAccount(rec, made.viewingKey), made.viewingKey, rec.pendingSigners, rec.keyEpoch);
     expect(round.contractAddress).toBe(known);
@@ -485,7 +513,7 @@ describe('§3 — THE KEY IS IN NO LOG, NO URL AND NO STORED FIELD', () => {
     const asks = sourceOf('../../packages/web-shared/src/person-asks.ts');
     // The one request the unlock path adds, asked by the account id alone, with no body.
     expect(keyring).toContain('await personOnPage.companyNamed(accountId)');
-    expect(asks).toContain('companyNamed: (company) => call(`/api/accounts/${company}/unlock`, posted())');
+    expect(asks).toContain("companyNamed: (company) => call(accountPath(company, '/unlock'), posted())");
     expect(keyring).not.toMatch(/\$\{ek\}/);
     expect(asks).not.toMatch(/\$\{ek\}/);
   });

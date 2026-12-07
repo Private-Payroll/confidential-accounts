@@ -3,8 +3,11 @@ import { describe, expect, it } from 'vitest';
 
 import type { PendingSigner, SealedAccount } from '../../core/types.js';
 import { companyLabelFrom } from '../../testing/branded-ids.js';
-import { freshStore } from '../../testing/fresh-store.js';
-import { partVersionsOf, VersionMoved, versionOf } from '../postgres-store.js';
+import { freshDatabase } from '../../testing/fresh-store.js';
+import { aCompanyMade, theCompaniesAPersonIsOn } from '../../testing/scopes-through-their-checks.js';
+import { CompanyAlreadyKept, CompanyStore } from '../company-store.js';
+import { partVersionsOf, PostgresStore, VersionMoved, versionOf } from '../postgres-store.js';
+import { contractOf, contractsKept } from '../system-views.js';
 
 const SEALED = { iv: '00', tag: '11', body: '22' };
 const ACME = companyLabelFrom(`co_${'ac'.repeat(32)}`);
@@ -29,10 +32,15 @@ const account = (id: string, extra: Partial<SealedAccount> & { readers?: object 
   ...extra
 });
 
+const aStoreHere = async () => {
+  const { sql, owner } = await freshDatabase();
+  return { sql, owner, store: await PostgresStore.open(sql), companies: await CompanyStore.open(sql) };
+};
+
 describe('an account in six parts', () => {
   it('READS BACK EVERY ACCOUNT AS IT WAS WRITTEN, READERS AND DEPLOY INCLUDED', async () => {
     // RED WHEN: an account read from its parts differs from the account written.
-    const store = await freshStore();
+    const { sql, owner, store, companies } = await aStoreHere();
     const all = [
       account('c1'),
       account('c2', {
@@ -46,29 +54,47 @@ describe('an account in six parts', () => {
         sealedRoster: SEALED
       })
     ];
-    for (const a of all) await store.createAccount(a);
-    for (const a of all) expect(await store.getAccount(a.id)).toEqual(a);
-    expect(await store.getAccount('nobody')).toBeNull();
-    expect(await store.listAccounts()).toEqual(all);
-    expect(await store.accountsForUser('usr_p')).toEqual([all[2]]);
-    expect(await store.accountsForUser('usr_a')).toEqual(all);
-    expect(await store.accountsCarrying(ACME)).toEqual(['c2']);
-    expect(await store.accountsCarrying(ACME.toUpperCase())).toEqual(['c2']);
+    const scopes = new Map<string, Awaited<ReturnType<typeof aCompanyMade>>>();
+    for (const a of all) scopes.set(a.id, await aCompanyMade(store, a));
+    for (const a of all) expect(await store.at(scopes.get(a.id)!).read((reads) => reads.getAccount())).toEqual(a);
+    const { scope: nobody } = await store.makeCompany('nobody', async () => undefined);
+    await owner`DELETE FROM companies WHERE company = 'nobody'`;
+    expect(await store.at(nobody).read((reads) => reads.getAccount())).toBeNull();
+    expect((await contractsKept(sql)).map((c) => c.company)).toEqual(all.map((a) => a.id));
+    expect(await theCompaniesAPersonIsOn(sql, 'usr_p', ['member', 'pending'])).toEqual(['c3']);
+    expect(await theCompaniesAPersonIsOn(sql, 'usr_a', ['member', 'pending'])).toEqual(['c1', 'c2', 'c3']);
+    expect(await companies.companyOfLabel(ACME)).toBe('c2');
+    expect(await companies.companyOfLabel(ACME.toUpperCase())).toBe('c2');
+  });
+
+  it("READS EACH COMPANY'S RECORDED CONTRACT THROUGH THE VIEW, WITH THE TWO FACTS THAT VOUCH FOR IT, NULL WHERE NONE", async () => {
+    // RED WHEN: a contract is read without its source and the ledger that vouch for it, or a missing one is invented.
+    const { sql, store } = await aStoreHere();
+    await aCompanyMade(store, account('c1'));
+    const address = 'ab'.repeat(32);
+    await aCompanyMade(store, account('c2', { contractAddress: address, addressSource: 'chain', wiring: 'chain' }));
+    expect(await contractOf(sql, 'c1')).toStrictEqual({ address: null, source: null, wiring: null });
+    expect(await contractOf(sql, 'c2')).toStrictEqual({ address, source: 'chain', wiring: 'chain' });
+    expect(await contractOf(sql, 'nobody')).toBeNull();
   });
 
   it('WRITES ONE PART ON THE VERSION READ, LEAVES THE OTHERS AS THEY WERE, AND REFUSES A STALE PART', async () => {
     // RED WHEN: a part's write moves another part, or a write on a part's old version is kept.
-    const store = await freshStore();
-    await store.createAccount(account('c1'));
-    const read = (await store.getAccount('c1'))!;
+    const { store } = await aStoreHere();
+    const at = store.at(await aCompanyMade(store, account('c1')));
+    const read = (await at.read((reads) => reads.getAccount()))!;
     expect(partVersionsOf(read)).toEqual({ members: 1, pendingSigners: 1, readers: 1, deploy: 1, keys: 1, profile: 1 });
-    expect(await store.writeMembers('c1', ['usr_a', 'usr_b'], partVersionsOf(read).members)).toBe(2);
-    await store.writeKeys('c1', { wrappedKeys: [], inboxPublicKey: 'bb', keyEpoch: 1 }, partVersionsOf(read).keys);
+    expect(await at.write((ops) => ops.writeMembers(['usr_a', 'usr_b'], partVersionsOf(read).members))).toBe(2);
+    await at.write((ops) =>
+      ops.writeKeys({ wrappedKeys: [], inboxPublicKey: 'bb', keyEpoch: 1 }, partVersionsOf(read).keys)
+    );
     await expect(
-      store.writeKeys('c1', { wrappedKeys: [], inboxPublicKey: 'cc', keyEpoch: 2 }, partVersionsOf(read).keys)
+      at.write((ops) =>
+        ops.writeKeys({ wrappedKeys: [], inboxPublicKey: 'cc', keyEpoch: 2 }, partVersionsOf(read).keys)
+      )
     ).rejects.toBeInstanceOf(VersionMoved);
-    await store.writeMembers('c1', ['usr_a', 'usr_b'], 2);
-    const now = (await store.getAccount('c1'))!;
+    await at.write((ops) => ops.writeMembers(['usr_a', 'usr_b'], 2));
+    const now = (await at.read((reads) => reads.getAccount()))!;
     expect(partVersionsOf(now)).toEqual({ members: 3, pendingSigners: 1, readers: 1, deploy: 1, keys: 2, profile: 1 });
     expect(now).toEqual({
       ...account('c1'),
@@ -82,46 +108,46 @@ describe('an account in six parts', () => {
 
   it('WRITES THE DEPLOY, THE PENDING SIGNERS AND THE READERS EACH ON ITS OWN VERSION', async () => {
     // RED WHEN: one of these part writers writes another part, or keeps a write on its part's old version.
-    const store = await freshStore();
-    await store.createAccount(account('c1'));
+    const { store } = await aStoreHere();
+    const at = store.at(await aCompanyMade(store, account('c1')));
     const pending = [PENDING];
     const readers = { sequence: 1, userIds: ['usr_b'] };
     const deploy = { contractAddress: 'cd'.repeat(32), addressSource: 'chain' as const };
-    expect(await store.writeDeploy('c1', deploy, 1)).toBe(2);
-    expect(await store.writePendingSigners('c1', pending, 1)).toBe(2);
-    expect(await store.writeReaders('c1', readers, 1)).toBe(2);
-    await expect(store.writeReaders('c1', { ...readers, sequence: 2 }, 1)).rejects.toBeInstanceOf(VersionMoved);
-    const now = (await store.getAccount('c1'))!;
+    expect(await at.write((ops) => ops.writeDeploy(deploy, 1))).toBe(2);
+    expect(await at.write((ops) => ops.writePendingSigners(pending, 1))).toBe(2);
+    expect(await at.write((ops) => ops.writeReaders(readers, 1))).toBe(2);
+    await expect(at.write((ops) => ops.writeReaders({ ...readers, sequence: 2 }, 1))).rejects.toBeInstanceOf(
+      VersionMoved
+    );
+    const now = (await at.read((reads) => reads.getAccount()))!;
     expect(partVersionsOf(now)).toEqual({ members: 1, pendingSigners: 2, readers: 2, deploy: 2, keys: 1, profile: 1 });
     expect(now).toEqual({ ...account('c1'), ...deploy, pendingSigners: pending, readers });
   });
 
   it('WRITES A WHOLE ACCOUNT PART BY PART ON THE VERSIONS READ, ITS READERS IN THEIR OWN PART AND NEVER IN ITS PROFILE', async () => {
-    const store = await freshStore();
-    await store.createAccount(account('c1'));
+    const { store } = await aStoreHere();
+    const at = store.at(await aCompanyMade(store, account('c1')));
     const readers = { sequence: 1, userIds: ['usr_b'] };
-    expect(await store.writeReaders('c1', readers, 1)).toBe(2);
-    const read = (await store.getAccount('c1'))!;
-    await store.inCompany('c1', (ops) => ops.writeEveryPart({ ...read, signerCount: 3 }, partVersionsOf(read)));
-    const now = (await store.getAccount('c1'))!;
+    expect(await at.write((ops) => ops.writeReaders(readers, 1))).toBe(2);
+    const read = (await at.read((reads) => reads.getAccount()))!;
+    await at.write((ops) => ops.writeEveryPart({ ...read, signerCount: 3 }, partVersionsOf(read)));
+    const now = (await at.read((reads) => reads.getAccount()))!;
     // RED WHEN: a whole account is written into the wrong parts, so its readers land in its profile or are lost.
     expect(now).toEqual({ ...account('c1'), signerCount: 3, readers });
     expect(partVersionsOf(now)).toEqual({ members: 2, pendingSigners: 2, readers: 3, deploy: 2, keys: 2, profile: 2 });
-    await store.inCompany('c1', (ops) => ops.writeEveryPart({ ...account('c1'), signerCount: 3 }, partVersionsOf(now)));
-    expect(await store.getAccount('c1')).toMatchObject({ readers });
-    await expect(store.inCompany('c1', (ops) => ops.writeEveryPart(now, partVersionsOf(read)))).rejects.toBeInstanceOf(
-      VersionMoved
-    );
+    await at.write((ops) => ops.writeEveryPart({ ...account('c1'), signerCount: 3 }, partVersionsOf(now)));
+    expect(await at.read((reads) => reads.getAccount())).toMatchObject({ readers });
+    await expect(at.write((ops) => ops.writeEveryPart(now, partVersionsOf(read)))).rejects.toBeInstanceOf(VersionMoved);
   });
 
-  it('ANSWERS A RETRIED FOUNDING AS THE FIRST, AND KEEPS A LABEL TO ONE COMPANY', async () => {
-    // RED WHEN: a retried founding is refused or applied twice, or two companies hold one label.
-    const store = await freshStore();
-    await store.createAccount(account('c1', { companyLabel: ACME }));
-    await store.createAccount(account('c1', { companyLabel: ACME }));
-    await expect(store.createAccount(account('c1', { signerCount: 3 }))).rejects.toBeInstanceOf(VersionMoved);
-    await expect(store.createAccount(account('c2', { companyLabel: ACME }))).rejects.toThrow(/another company's/);
-    const read = (await store.getAccount('c1'))!;
+  it('REFUSES A SECOND FOUNDING OF A COMPANY BY NAME, AND KEEPS A LABEL TO ONE COMPANY', async () => {
+    // RED WHEN: a second founding of a kept company is applied, or two companies hold one label.
+    const { store, companies } = await aStoreHere();
+    const at = store.at(await aCompanyMade(store, account('c1', { companyLabel: ACME })));
+    await expect(aCompanyMade(store, account('c1', { companyLabel: ACME }))).rejects.toBeInstanceOf(CompanyAlreadyKept);
+    await expect(aCompanyMade(store, account('c1', { signerCount: 3 }))).rejects.toBeInstanceOf(CompanyAlreadyKept);
+    await expect(aCompanyMade(store, account('c2', { companyLabel: ACME }))).rejects.toThrow(/another company's/);
+    const read = (await at.read((reads) => reads.getAccount()))!;
     const {
       memberUserIds: _m,
       pendingSigners: _p,
@@ -130,9 +156,9 @@ describe('an account in six parts', () => {
       keyEpoch: _k,
       ...profile
     } = account('c1');
-    await store.writeProfile('c1', { ...profile, companyLabel: RENAMED }, partVersionsOf(read).profile);
-    expect(await store.getAccount('c1')).toEqual({ ...account('c1'), companyLabel: RENAMED });
-    expect(await store.accountsCarrying(ACME)).toEqual([]);
-    expect(await store.accountsCarrying(RENAMED)).toEqual(['c1']);
+    await at.write((ops) => ops.writeProfile({ ...profile, companyLabel: RENAMED }, partVersionsOf(read).profile));
+    expect(await at.read((reads) => reads.getAccount())).toEqual({ ...account('c1'), companyLabel: RENAMED });
+    expect(await companies.companyOfLabel(ACME)).toBeNull();
+    expect(await companies.companyOfLabel(RENAMED)).toBe('c1');
   });
 });

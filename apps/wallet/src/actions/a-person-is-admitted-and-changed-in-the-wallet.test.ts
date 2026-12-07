@@ -833,15 +833,15 @@ describe('EACH ACTION CALLS ONLY THE ROUTES ITS INTENT LISTS, AND HAS ITS WORDS'
     const admit = intentShapeOf('admit-person')!;
     const change = intentShapeOf('change-person')!;
     for (const [shape, m, p] of [
-      [admit, 'GET', '/api/employees/emp_ada/handover'],
-      [admit, 'POST', '/api/employees/emp_ada/admit'],
+      [admit, 'GET', '/api/accounts/acc_1/employees/emp_ada/handover'],
+      [admit, 'POST', '/api/accounts/acc_1/employees/emp_ada/admit'],
       [admit, 'GET', '/api/accounts/acc_1/invites'],
       [admit, 'GET', '/api/accounts/acc_1/vendors/ven_acme/handover'],
       [admit, 'POST', '/api/accounts/acc_1/vendors/ven_acme/admit'],
       [admit, 'GET', '/api/accounts/acc_1/people'],
       [admit, 'GET', '/api/accounts/acc_1/records/person/emp_ada/1'],
-      [change, 'POST', '/api/people/emp_ada/status'],
-      [change, 'POST', '/api/people/emp_ada/details'],
+      [change, 'POST', '/api/accounts/acc_1/people/emp_ada/status'],
+      [change, 'POST', '/api/accounts/acc_1/people/emp_ada/details'],
       [change, 'GET', '/api/accounts/acc_1/runs'],
       [change, 'PUT', '/api/accounts/acc_1/records/vendor/ven_acme/2'],
       [change, 'GET', '/api/accounts/acc_1/proposals']
@@ -858,7 +858,7 @@ describe('EACH ACTION CALLS ONLY THE ROUTES ITS INTENT LISTS, AND HAS ITS WORDS'
       ).toEqual([]);
       expect(routeOf(shape, 'POST', '/api/accounts/acc_1/proposals')).toBeNull();
     }
-    expect(routeOf(admit, 'POST', '/api/people/emp_ada/details')).toBeNull();
+    expect(routeOf(admit, 'POST', '/api/accounts/acc_1/people/emp_ada/details')).toBeNull();
     const keys = new Set<string>();
     for (const [name, a, i] of [
       [

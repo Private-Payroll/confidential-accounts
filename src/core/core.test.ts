@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import { type Harness, harness, present, THREE_SIGNERS } from '../testing/an-account-harness.js';
 import { TEST_TOKEN } from '../testing/assets.js';
+import { theCompaniesAPersonIsOn } from '../testing/scopes-through-their-checks.js';
 import { AccountService, CompanyLabelTaken } from './account.js';
 import { newSymmetricKey, seal, unseal } from './crypto.js';
 import { IdentityService, KeyBundleVersionRequired, StaleKeyBundle } from './identity.js';
@@ -50,13 +51,13 @@ describe('account layer', () => {
     );
   });
 
-  /** The account service over the test's store, with each of the three operations it uses open to a stand-in. */
-  const over = (stand: Partial<Pick<Harness['store'], 'accountsCarrying' | 'createAccount' | 'getAccount'>>) =>
+  /** The account service over the test's store, with its label check and its creation open to a stand-in. */
+  const over = (stand: Partial<Pick<Harness['store'], 'companyOfLabel' | 'makeCompany'>>) =>
     new AccountService(
       {
-        accountsCarrying: stand.accountsCarrying ?? ((l) => h.store.accountsCarrying(l)),
-        createAccount: stand.createAccount ?? ((a) => h.store.createAccount(a)),
-        getAccount: stand.getAccount ?? ((id) => h.store.getAccount(id))
+        companyOfLabel: stand.companyOfLabel ?? ((l) => h.store.companyOfLabel(l)),
+        makeCompany: stand.makeCompany ?? ((id, fn) => h.store.makeCompany(id, fn)),
+        at: h.store.at.bind(h.store)
       },
       h.ledger,
       SimulatedCommitments
@@ -68,10 +69,10 @@ describe('account layer', () => {
     let writes = 0;
     const blind = over({
       /* Blind until both writes are under way, so each create's own checks pass and only the write can refuse. */
-      accountsCarrying: async (l) => (writes < 2 ? [] : h.store.accountsCarrying(l)),
-      createAccount: (a) => {
+      companyOfLabel: async (l) => (writes < 2 ? null : h.store.companyOfLabel(l)),
+      makeCompany: (id, fn) => {
         writes += 1;
-        return h.store.createAccount(a);
+        return h.store.makeCompany(id, fn);
       }
     });
     const both = await Promise.allSettled([
@@ -83,13 +84,13 @@ describe('account layer', () => {
     expect(refused).toBeInstanceOf(CompanyLabelTaken);
     expect(refused instanceof Error && refused.message).toMatch(/An empty account was put on the chain/);
     expect(writes).toBe(2);
-    expect(await h.store.accountsCarrying(label)).toHaveLength(1);
+    expect(await h.store.accountUnderLabel(label)).not.toBeNull();
   });
 
   it('A CREATE THE STORE REFUSES FOR ANOTHER REASON IS NOT TOLD THE LABEL IS TAKEN', async () => {
     // RED WHEN every refusal of the write is answered as the label taken.
     const down = over({
-      createAccount: async () => {
+      makeCompany: async () => {
         throw new Error('the store could not be reached');
       }
     });
@@ -98,18 +99,17 @@ describe('account layer', () => {
     );
   });
 
-  it('A CREATE THAT WAS KEPT AND LOST ITS ANSWER IS ANSWERED AS MADE, WITH ITS SECRETS', async () => {
-    // RED WHEN the company's own kept label is read as another company's, and its signers' secrets are dropped.
-    const label = drawCompanyLabel();
+  it('A CREATE WHOSE ANSWER WAS LOST IS REFUSED AS IT WAS, NOT ANSWERED AS MADE OR AS THE LABEL TAKEN', async () => {
+    // RED WHEN the creation's refusal is swallowed, or answered as anything but itself.
     const lost = over({
-      createAccount: async (a) => {
-        await h.store.createAccount(a);
+      makeCompany: async (id, fn) => {
+        await h.store.makeCompany(id, fn);
         throw new Error('the connection closed before the answer');
       }
     });
-    const made = await lost.create('Acme', THREE_SIGNERS, 2, undefined, label);
-    expect(made.secrets).toHaveLength(3);
-    expect(await h.store.accountsCarrying(label)).toEqual([made.account.id]);
+    await expect(lost.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel())).rejects.toThrow(
+      'the connection closed before the answer'
+    );
   });
 });
 
@@ -121,34 +121,51 @@ describe('onboarding', () => {
 
   it('TWO WITHDRAWALS OF ONE INVITATION AT ONCE BOTH ANSWER THE ONE MOMENT KEPT', async () => {
     // RED WHEN the withdrawal writes without naming the version it read, and the second moment replaces the first.
-    const { account } = await h.accounts.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
-    await h.store.putInvite(
-      {
-        token: inviteKeyOf('the token handed to Dana'),
-        accountId: account.id,
-        kind: 'employee',
-        subjectId: 'emp_dana',
-        createdAt: new Date().toISOString(),
-        createdBy: 'usr_operator'
-      },
-      0
-    );
+    const { account, scope } = await h.accounts.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
+    const dana = {
+      token: inviteKeyOf('the token handed to Dana'),
+      accountId: account.id,
+      kind: 'employee' as const,
+      subjectId: 'emp_dana',
+      createdAt: new Date().toISOString(),
+      createdBy: 'usr_operator'
+    };
+    await h.store.at(scope).write((ops) => ops.putInvite(dana, 0));
     const { waited, first } = oneReadsThenTheOtherWrites();
     const payroll = new PayrollService({
-      listInvites: async (id: string) => waited(await h.store.listInvites(id)),
-      putInvite: (i, builtOn) => h.store.putInvite(i, builtOn),
-      runsOfLabelFor: (l, p) => h.store.runsOfLabelFor(l, p),
-      accountsCarrying: (l) => h.store.accountsCarrying(l),
-      getAccount: (id) => h.store.getAccount(id)
+      at: (s) => ({
+        read: async (fn) => waited(await h.store.at(s).read(fn)),
+        write: (fn) => h.store.at(s).write(fn)
+      }),
+      runsUnderLabel: (l, p) => h.store.runsUnderLabel(l, p),
+      accountUnderLabel: (l) => h.store.accountUnderLabel(l)
     });
     const both = await Promise.allSettled([
-      first(payroll.revokeInvite(account.id, 'emp_dana')),
-      payroll.revokeInvite(account.id, 'emp_dana')
+      first(payroll.revokeInvite(scope, 'emp_dana')),
+      payroll.revokeInvite(scope, 'emp_dana')
     ]);
     expect(both.map((r) => r.status)).toEqual(['fulfilled', 'fulfilled']);
     const told = both.flatMap((r) => (r.status === 'fulfilled' ? [r.value.revokedAt] : []));
     expect(new Set(told).size).toBe(1);
-    expect((await h.store.listInvites(account.id))[0]?.revokedAt).toBe(told[0]);
+    expect((await h.store.at(scope).read((r) => r.listInvites()))[0]?.revokedAt).toBe(told[0]);
+  });
+
+  it("A WITHDRAWAL IN ANOTHER COMPANY'S SCOPE FINDS NOTHING OF THIS ONE'S INVITATIONS", async () => {
+    // RED WHEN the withdrawal reads invitations from anything but the scope it is handed.
+    const { account, scope } = await h.accounts.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
+    const other = await h.accounts.create('Globex', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
+    const dana = {
+      token: inviteKeyOf('the token handed to Dana'),
+      accountId: account.id,
+      kind: 'employee' as const,
+      subjectId: 'emp_dana',
+      createdAt: new Date().toISOString(),
+      createdBy: 'usr_operator'
+    };
+    await h.store.at(scope).write((ops) => ops.putInvite(dana, 0));
+    const payroll = new PayrollService(h.store);
+    expect((await payroll.revokeInvite(scope, 'emp_dana')).revokedAt).toBeDefined();
+    await expect(payroll.revokeInvite(other.scope, 'emp_dana')).rejects.toThrow(/no invitation on record for emp_dana/);
   });
 });
 
@@ -172,112 +189,134 @@ describe('identity', () => {
       walletKey: 'wk_' + people,
       createdAt: '2026-08-25T00:00:00.000Z'
     };
-    await h.store.putUser(user, 0);
-    return { user, session: await h.identity.issue(user.id), encKey };
+    const person = await h.store.makePerson(user);
+    return { user, person, session: await h.sessionStore.issue(person), encKey };
   };
 
   // RED WHEN two devices signed in at once can overwrite each other's bundle silently.
   it('A CLIENT CAN WRITE THE BUNDLE IT JUST READ — written back and read again', async () => {
     // The count a client presents is whatever the row already says, read rather than assumed.
-    const { user, encKey } = await enrol('ada@acme.co');
+    const { person, encKey } = await enrol('ada@acme.co');
 
-    const onTheRow = (await h.store.getUser(user.id))!.keyBundleVersion!;
-    await expect(h.identity.updateKeyBundle(user.id, seal('{"a":1}', encKey), onTheRow)).resolves.toBeDefined();
+    const onTheRow = (await h.store.userOf(person))!.keyBundleVersion!;
+    await expect(h.identity.updateKeyBundle(person, seal('{"a":1}', encKey), onTheRow)).resolves.toBeDefined();
 
     // What a fresh tab is handed is the version it must present next.
-    const served = (await h.identity.user(user.id)).keyBundleVersion ?? 0;
+    const served = (await h.identity.user(person)).keyBundleVersion ?? 0;
     expect(served).toBe(onTheRow + 1);
-    await expect(h.identity.updateKeyBundle(user.id, seal('{"a":2}', encKey), served)).resolves.toBeDefined();
+    await expect(h.identity.updateKeyBundle(person, seal('{"a":2}', encKey), served)).resolves.toBeDefined();
   });
 
   it('A KEY BUNDLE WRITE THAT DID NOT SEE THE LAST ONE IS REFUSED', async () => {
-    const { user, encKey } = await enrol('ada@acme.co');
+    const { person, encKey } = await enrol('ada@acme.co');
     const seal1 = seal(JSON.stringify({ from: 'laptop' }), encKey);
     const seal2 = seal(JSON.stringify({ from: 'phone' }), encKey);
 
     // RED WHEN the row does not arrive at version one, so every first bundle write is refused as stale.
-    expect((await h.store.getUser(user.id))!.keyBundleVersion).toBe(1);
+    expect((await h.store.userOf(person))!.keyBundleVersion).toBe(1);
 
     /* Both devices read version 1. The laptop writes first and wins. */
-    await h.identity.updateKeyBundle(user.id, seal1, 1);
-    expect((await h.store.getUser(user.id))!.keyBundleVersion).toBe(2);
+    await h.identity.updateKeyBundle(person, seal1, 1);
+    expect((await h.store.userOf(person))!.keyBundleVersion).toBe(2);
 
     /* The phone still thinks it is at 1. Its write would erase the laptop's. */
-    await expect(h.identity.updateKeyBundle(user.id, seal2, 1)).rejects.toThrow(/changed somewhere else/);
-    expect(unseal((await h.store.getUser(user.id))!.keyBundle!, encKey)).toContain('laptop');
+    await expect(h.identity.updateKeyBundle(person, seal2, 1)).rejects.toThrow(/changed somewhere else/);
+    expect(unseal((await h.store.userOf(person))!.keyBundle!, encKey)).toContain('laptop');
 
     /* Re-reading, it writes cleanly. */
-    await h.identity.updateKeyBundle(user.id, seal2, 2);
-    expect(unseal((await h.store.getUser(user.id))!.keyBundle!, encKey)).toContain('phone');
-    expect((await h.store.getUser(user.id))!.keyBundleVersion).toBe(3);
+    await h.identity.updateKeyBundle(person, seal2, 2);
+    expect(unseal((await h.store.userOf(person))!.keyBundle!, encKey)).toContain('phone');
+    expect((await h.store.userOf(person))!.keyBundleVersion).toBe(3);
   });
 
   it('TWO DEVICES WRITING ON ONE READ: ONE IS REFUSED, AND NEITHER ERASES THE OTHER', async () => {
     // RED WHEN the bundle write does not name the version of the row it read.
-    const { user, encKey } = await enrol('ada@acme.co');
+    const { person, encKey } = await enrol('ada@acme.co');
     const { waited, first } = oneReadsThenTheOtherWrites();
     const racing = new IdentityService(
       {
-        getUser: async (id) => waited(await h.store.getUser(id)),
-        putUser: (u, builtOn) => h.store.putUser(u, builtOn)
+        userOf: async (p) => waited(await h.store.userOf(p)),
+        putUserOf: (p, u, builtOn) => h.store.putUserOf(p, u, builtOn),
+        signedIn: (token) => h.store.signedIn(token)
       },
       h.sessionStore
     );
     const both = await Promise.allSettled([
-      first(racing.updateKeyBundle(user.id, seal(JSON.stringify({ from: 'laptop' }), encKey), 1)),
-      racing.updateKeyBundle(user.id, seal(JSON.stringify({ from: 'phone' }), encKey), 1)
+      first(racing.updateKeyBundle(person, seal(JSON.stringify({ from: 'laptop' }), encKey), 1)),
+      racing.updateKeyBundle(person, seal(JSON.stringify({ from: 'phone' }), encKey), 1)
     ]);
     expect(both.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
     const refused: unknown = both.flatMap((r) => (r.status === 'rejected' ? [r.reason] : []))[0];
     expect(refused).toBeInstanceOf(StaleKeyBundle);
     expect(refused instanceof StaleKeyBundle && refused.currentVersion).toBe(2);
-    expect((await h.store.getUser(user.id))!.keyBundleVersion).toBe(2);
+    expect((await h.store.userOf(person))!.keyBundleVersion).toBe(2);
   });
 
   it('A CALLER THAT SENDS NO VERSION WRITES ONLY THE FIRST BUNDLE', async () => {
     // RED WHEN a write naming no version goes over a bundle already kept.
     const { user, encKey } = await enrol('bob@acme.co');
-    await h.store.putUser({ ...user, id: 'usr_bare', walletKey: 'wk_bare', keyBundle: null, keyBundleVersion: 0 }, 0);
-    await h.identity.updateKeyBundle('usr_bare', seal(JSON.stringify({ a: 1 }), encKey));
-    await expect(h.identity.updateKeyBundle('usr_bare', seal(JSON.stringify({ a: 2 }), encKey))).rejects.toBeInstanceOf(
+    const bare = await h.store.makePerson({
+      ...user,
+      id: 'usr_bare',
+      walletKey: 'wk_bare',
+      keyBundle: null,
+      keyBundleVersion: 0
+    });
+    await h.identity.updateKeyBundle(bare, seal(JSON.stringify({ a: 1 }), encKey));
+    await expect(h.identity.updateKeyBundle(bare, seal(JSON.stringify({ a: 2 }), encKey))).rejects.toBeInstanceOf(
       KeyBundleVersionRequired
     );
-    expect(unseal((await h.store.getUser('usr_bare'))!.keyBundle!, encKey)).toContain('"a":1');
+    expect(unseal((await h.store.userOf(bare))!.keyBundle!, encKey)).toContain('"a":1');
   });
 
   it('TWO FIRST SAVES NAMING NO VERSION: ONE IS REFUSED, AND THE FIRST IS NOT ERASED', async () => {
     // RED WHEN the check that a bundle is already kept reads apart from the write's own read.
     const { encKey } = await enrol('cy@acme.co');
-    await h.store.putUser(
-      { id: 'usr_cy', email: null, name: '', keyBundle: null, walletKey: 'wk_cy', createdAt: 'x' },
-      0
-    );
+    const cy = await h.store.makePerson({
+      id: 'usr_cy',
+      email: null,
+      name: '',
+      keyBundle: null,
+      walletKey: 'wk_cy',
+      createdAt: 'x'
+    });
     let reads = 0;
     let firstDone: Promise<unknown> = Promise.resolve();
     const racing = new IdentityService(
       {
-        getUser: async (id) => {
+        userOf: async (p) => {
           if (++reads === 2) await firstDone;
-          return h.store.getUser(id);
+          return h.store.userOf(p);
         },
-        putUser: (u, builtOn) => h.store.putUser(u, builtOn)
+        putUserOf: (p, u, builtOn) => h.store.putUserOf(p, u, builtOn),
+        signedIn: (token) => h.store.signedIn(token)
       },
       h.sessionStore
     );
-    const laptop = racing.updateKeyBundle('usr_cy', seal(JSON.stringify({ from: 'laptop' }), encKey));
+    const laptop = racing.updateKeyBundle(cy, seal(JSON.stringify({ from: 'laptop' }), encKey));
     firstDone = laptop.catch(() => undefined);
     const both = await Promise.allSettled([
       laptop,
-      racing.updateKeyBundle('usr_cy', seal(JSON.stringify({ from: 'phone' }), encKey))
+      racing.updateKeyBundle(cy, seal(JSON.stringify({ from: 'phone' }), encKey))
     ]);
     expect(both.map((r) => r.status)).toEqual(['fulfilled', 'rejected']);
-    expect(unseal((await h.store.getUser('usr_cy'))!.keyBundle!, encKey)).toContain('laptop');
+    expect(unseal((await h.store.userOf(cy))!.keyBundle!, encKey)).toContain('laptop');
+  });
+
+  it("EACH PERSON'S SCOPE READS AND WRITES ONLY THEIR OWN ROW", async () => {
+    // RED WHEN a person's row is read or written from anything but the scope handed in.
+    const ada = await enrol('ada@acme.co');
+    const raj = await enrol('raj@globex.co');
+    await h.identity.updateKeyBundle(ada.person, seal('{"ada":1}', ada.encKey), 1);
+    await h.identity.updateKeyBundle(raj.person, seal('{"raj":1}', raj.encKey), 1);
+    expect(unseal((await h.identity.user(ada.person)).keyBundle!, ada.encKey)).toContain('ada');
+    expect((await h.identity.user(raj.person)).id).toBe(raj.user.id);
   });
 
   it('THE SERVER HOLDS NOTHING THAT DECRYPTS, and that did not depend on a password', async () => {
     // RED WHEN the row holds anything that opens the bundle: the wallet holds the only secret, off this machine.
-    const { user, encKey } = await enrol('ada@acme.co');
-    const stored = (await h.store.getUser(user.id))!;
+    const { person, encKey } = await enrol('ada@acme.co');
+    const stored = (await h.store.userOf(person))!;
 
     expect(JSON.stringify(stored)).not.toContain(encKey);
     expect(JSON.stringify(stored)).not.toContain('aa'.repeat(32));
@@ -290,59 +329,63 @@ describe('identity', () => {
 
   it('signing out ends the sign-in on the server', async () => {
     const { user, session } = await enrol('ada@acme.co');
-    expect(await h.identity.verify(session.token)).toBe(user.id);
+    expect((await h.identity.signIn(session.token)).person.person).toBe(user.id);
 
     await h.identity.signOut(session.token);
-    await expect(h.identity.verify(session.token)).rejects.toThrow(/not signed in/);
+    await expect(h.identity.signIn(session.token)).rejects.toThrow(/not signed in/);
   });
 
   it('signs out the other devices and keeps the one asking', async () => {
-    const { user } = await enrol('ada@acme.co');
-    const laptop = await h.identity.issue(user.id);
-    const phone = await h.identity.issue(user.id);
+    const { user, person: ada } = await enrol('ada@acme.co');
+    const laptop = await h.sessionStore.issue(ada);
+    const phone = await h.sessionStore.issue(ada);
 
-    await h.identity.signOutEverywhere(user.id, laptop.token);
-    expect(await h.identity.verify(laptop.token)).toBe(user.id);
-    await expect(h.identity.verify(phone.token)).rejects.toThrow(/not signed in/);
+    await h.identity.signOutEverywhere((await h.identity.signIn(laptop.token)).person, laptop.token);
+    expect((await h.identity.signIn(laptop.token)).person.person).toBe(user.id);
+    await expect(h.identity.signIn(phone.token)).rejects.toThrow(/not signed in/);
   });
 
   it('shows a person their sessions without showing a token, and ends one by id', async () => {
-    const { user } = await enrol('ada@acme.co');
-    const here = await h.identity.issue(user.id, { userAgent: 'the laptop' });
-    const phone = await h.identity.issue(user.id, { userAgent: 'the phone' });
+    const { user, person: ada } = await enrol('ada@acme.co');
+    const here = await h.sessionStore.issue(ada, { userAgent: 'the laptop' });
+    const phone = await h.sessionStore.issue(ada, { userAgent: 'the phone' });
 
-    const live = await h.identity.listSessions(user.id, here.token);
+    const person = (await h.identity.signIn(here.token)).person;
+    const live = await h.identity.listSessions(person, here.token);
     expect(JSON.stringify(live)).not.toContain(phone.token);
     expect(live.find((s) => s.userAgent === 'the laptop')!.current).toBe(true);
 
     const id = live.find((s) => s.userAgent === 'the phone')!.id;
-    expect(await h.identity.endSession(user.id, id)).toBe(true);
-    await expect(h.identity.verify(phone.token)).rejects.toThrow(/not signed in/);
-    expect(await h.identity.verify(here.token)).toBe(user.id);
+    expect(await h.identity.endSession(person, id)).toBe(true);
+    await expect(h.identity.signIn(phone.token)).rejects.toThrow(/not signed in/);
+    expect((await h.identity.signIn(here.token)).person.person).toBe(user.id);
   });
 
   it("a sign-in id is not a licence to end a stranger's sign-in, through the service", async () => {
     // A token is 32 random bytes and its own authority; an id is a short hash shown on a screen, not a credential.
-    const { user: ada } = await enrol('ada@acme.co');
+    const { session: ada } = await enrol('ada@acme.co');
     const { user: mal, session: malSession } = await enrol('mal@evil.co');
-    const adaSession = (await h.identity.listSessions(ada.id))[0];
+    const adas = (await h.identity.signIn(ada.token)).person;
+    const adaSession = (await h.identity.listSessions(adas, ada.token))[0];
 
-    expect(await h.identity.endSession(mal.id, present(adaSession).id)).toBe(false);
-    expect(await h.identity.listSessions(ada.id)).toHaveLength(1);
-    expect(await h.identity.verify(malSession.token)).toBe(mal.id);
+    expect(
+      await h.identity.endSession((await h.identity.signIn(malSession.token)).person, present(adaSession).id)
+    ).toBe(false);
+    expect(await h.identity.listSessions(adas, ada.token)).toHaveLength(1);
+    expect((await h.identity.signIn(malSession.token)).person.person).toBe(mal.id);
   });
 
   it('one answer for a token that is unknown, expired, revoked or malformed', async () => {
     // RED WHEN the refusals differ: a different message for each would turn a stolen token into a question.
-    const { user, session } = await enrol('ada@acme.co');
-    const revoked = await h.identity.issue(user.id);
+    const { user, person, session } = await enrol('ada@acme.co');
+    const revoked = await h.sessionStore.issue(person);
     await h.identity.signOut(revoked.token);
-    const expired = await h.identity.issue(user.id, { ttlHours: -1 });
+    const expired = await h.sessionStore.issue(person, { ttlHours: -1 });
 
     for (const t of ['', 'garbage', 'a'.repeat(64), revoked.token, expired.token]) {
-      await expect(h.identity.verify(t)).rejects.toThrow(/^not signed in$/);
+      await expect(h.identity.signIn(t)).rejects.toThrow(/^not signed in$/);
     }
-    expect(await h.identity.verify(session.token)).toBe(user.id);
+    expect((await h.identity.signIn(session.token)).person.person).toBe(user.id);
   });
 
   it('a second instance sharing the store honours the same sessions', async () => {
@@ -351,18 +394,18 @@ describe('identity', () => {
     const { user, session } = await enrol('ada@acme.co');
     const other = new IdentityService(h.store, h.sessionStore);
 
-    expect(await other.verify(session.token)).toBe(user.id);
+    expect((await other.signIn(session.token)).person.person).toBe(user.id);
     await other.signOut(session.token);
-    await expect(h.identity.verify(session.token)).rejects.toThrow(/not signed in/);
+    await expect(h.identity.signIn(session.token)).rejects.toThrow(/not signed in/);
   });
 
   it('A SIGN-IN OUTLIVES NOTHING — a token for a row that is gone is not signed in', async () => {
     // RED WHEN a sign-in outliving its user still resolves.
     const { user, session } = await enrol('ada@acme.co');
-    expect(await h.identity.verify(session.token)).toBe(user.id);
+    expect((await h.identity.signIn(session.token)).person.person).toBe(user.id);
 
-    await h.sql`DELETE FROM users WHERE id = ${user.id}`;
-    await expect(h.identity.verify(session.token)).rejects.toThrow(/not signed in/);
+    await h.owner`DELETE FROM users WHERE id = ${user.id}`;
+    await expect(h.identity.signIn(session.token)).rejects.toThrow(/not signed in/);
   });
 });
 
@@ -384,7 +427,7 @@ describe('multi-tenancy', () => {
       walletKey: 'wk_tenant_' + people,
       createdAt: '2026-08-25T00:00:00.000Z'
     };
-    await h.store.putUser(user, 0);
+    await h.store.makePerson(user);
     return user;
   };
 
@@ -409,24 +452,18 @@ describe('multi-tenancy', () => {
     return { ada, raj, acme, globex };
   };
 
-  it('reports a foreign account and a missing account identically', async () => {
-    const { ada, globex } = await twoTenants();
-    const answerOf = async (id: string) => {
-      try {
-        return await h.accounts.membership(id, ada.id);
-      } catch (e) {
-        return e instanceof Error ? e.message : String(e);
-      }
-    };
-    // Otherwise the answer is an oracle for which account ids exist.
-    expect(await answerOf(globex.account.id)).toBe(await answerOf('acc_doesnotexist'));
+  it("each company's scope reads that company's account and no other", async () => {
+    // RED WHEN the account is read from anything but the scope it is handed.
+    const { acme, globex } = await twoTenants();
+    expect((await h.accounts.require(acme.scope)).id).toBe(acme.account.id);
+    expect((await h.accounts.require(globex.scope)).id).toBe(globex.account.id);
   });
 
   it('lists only the accounts a user is actually on', async () => {
     const { ada, raj, acme, globex } = await twoTenants();
-    expect((await h.store.accountsForUser(ada.id)).map((a) => a.id)).toEqual([acme.account.id]);
-    expect((await h.store.accountsForUser(raj.id)).map((a) => a.id)).toEqual([globex.account.id]);
-    expect(await h.store.accountsForUser('usr_nobody')).toEqual([]);
+    expect(await theCompaniesAPersonIsOn(h.sql, ada.id)).toEqual([acme.account.id]);
+    expect(await theCompaniesAPersonIsOn(h.sql, raj.id)).toEqual([globex.account.id]);
+    expect(await theCompaniesAPersonIsOn(h.sql, 'usr_nobody')).toEqual([]);
   });
 });
 

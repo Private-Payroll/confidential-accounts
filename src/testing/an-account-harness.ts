@@ -4,9 +4,10 @@ import type { Sql } from 'postgres';
 import { AccountService, openAccount, sealAccount } from '../core/account.js';
 import { IdentityService } from '../core/identity.js';
 import { SimulatedCommitments, SimulatedLedger } from '../core/ledger.js';
-import { PostgresSessionStore } from '../core/sessions.js';
-import type { Account } from '../core/types.js';
+import type { Account, SealedAccount } from '../core/types.js';
+import { PostgresSessionStore } from '../db/postgres-sessions.js';
 import { partVersionsOf, PostgresStore } from '../db/postgres-store.js';
+import type { CompanyWriteScopeOf } from '../db/scopes.js';
 import { freshDatabase } from './fresh-store.js';
 
 /** The value, or a failure that says one was missing: an index that finds nothing is a broken test, not a value to carry on with. */
@@ -17,7 +18,7 @@ export function present<T>(value: T | undefined): T {
 
 /** A store on its own database, a simulated ledger and the account and identity services over them, fresh for one test. */
 export async function harness() {
-  const { sql } = await freshDatabase();
+  const { sql, owner } = await freshDatabase();
   const store = await PostgresStore.open(sql);
   const ledger = new SimulatedLedger(SimulatedCommitments);
   const accounts = new AccountService(store, ledger, SimulatedCommitments);
@@ -26,6 +27,7 @@ export async function harness() {
   return {
     store,
     sql,
+    owner,
     ledger,
     accounts,
     identity,
@@ -36,24 +38,40 @@ export async function harness() {
 export type Harness = Awaited<ReturnType<typeof harness>>;
 
 /** Every row the test's database holds, as text, for a test that asserts what the store keeps. */
-export async function everyRowOf(sql: Sql): Promise<string> {
-  const tables = await sql<{ name: string }[]>`SELECT tablename AS name FROM pg_tables WHERE schemaname = 'public'`;
+export async function everyRowOf(owner: Sql): Promise<string> {
+  const tables = await owner<{ name: string }[]>`SELECT tablename AS name FROM pg_tables WHERE schemaname = 'public'`;
   const rows: string[] = [];
   for (const t of tables) {
-    const [held] = await sql<{ rows: string | null }[]>`SELECT json_agg(x)::text AS rows FROM ${sql(t.name)} x`;
+    const [held] = await owner<{ rows: string | null }[]>`SELECT json_agg(x)::text AS rows FROM ${owner(t.name)} x`;
     rows.push(held?.rows ?? '');
   }
   return rows.join('\n');
 }
 
+/** Writes where the company's account is, as its deploy writes it. */
+export async function deployedAt(
+  h: Pick<Harness, 'accounts' | 'store'>,
+  scope: CompanyWriteScopeOf,
+  at: Partial<Pick<SealedAccount, 'contractAddress' | 'addressSource'>>
+) {
+  const kept = await h.accounts.require(scope);
+  const deploy = { contractAddress: kept.contractAddress, addressSource: kept.addressSource, ...at };
+  await h.store.at(scope).write((ops) => ops.writeDeploy(deploy, partVersionsOf(kept).deploy));
+}
+
 /** Edits an account as a signer holding its key would: opened, changed and sealed again, each part on the version read. */
-export async function editAccount(h: Harness, accountId: string, viewingKey: string, edit: (a: Account) => void) {
-  const rec = await h.accounts.require(accountId);
+export async function editAccount(
+  h: Harness,
+  scope: CompanyWriteScopeOf,
+  viewingKey: string,
+  edit: (a: Account) => void
+) {
+  const rec = await h.accounts.require(scope);
   const read = partVersionsOf(rec);
   const account = openAccount(rec, viewingKey);
   edit(account);
   const sealed = sealAccount(account, viewingKey, rec.pendingSigners, rec.keyEpoch);
-  await h.store.inCompany(accountId, (ops) => ops.writeEveryPart(sealed, read));
+  await h.store.at(scope).write((ops) => ops.writeEveryPart(sealed, read));
   return account;
 }
 

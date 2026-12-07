@@ -2,7 +2,12 @@
 import type { ActIntent } from 'midnight-identity/profile/request';
 import { describe, expect, it } from 'vitest';
 
-import { ADA, BO, CO, store } from '../../../../src/server/a-company-whose-signers-change-on-the-chain.test-support.js';
+import {
+  ADA,
+  BO,
+  CO,
+  keptNow
+} from '../../../../src/server/a-company-whose-signers-change-on-the-chain.test-support.js';
 import { setUpRunsOn } from './actions-set-up-first.test-support.js';
 import { aCompanyOf, runIntent } from './company-harness.test-support.js';
 
@@ -11,7 +16,7 @@ describe('A CHANGE TO WHO IS SEATED IS RAISED WHILE A RUN OR A ONE-OFF PAYMENT I
   it('raises and carries out a change of the approvals the company needs with a payroll run open, and leaves the run open', async () => {
     await setUpRunsOn(company)['raise-run']!(0);
     const open = async () =>
-      (await store().listProposals(CO))
+      (await keptNow.at(CO).read((reads) => reads.listProposals()))
         .filter((p) => (p as { readonly status?: string }).status === 'open')
         .map((p) => p.id);
     const before = await open();
@@ -29,7 +34,7 @@ describe('A CHANGE TO WHO IS SEATED IS RAISED WHILE A RUN OR A ONE-OFF PAYMENT I
 
   it('raises a change of the approvals the company needs with a one-off payment open, carries it out from the second seat, and leaves the payment open', async () => {
     const open = async () =>
-      (await store().listProposals(CO))
+      (await keptNow.at(CO).read((reads) => reads.listProposals()))
         .filter((p) => (p as { readonly status?: string }).status === 'open')
         .map((p) => p.id);
     const threshold = (to: string): ActIntent => ({

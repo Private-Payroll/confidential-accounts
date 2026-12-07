@@ -728,7 +728,9 @@ describe('EACH ACTION CALLS ONLY THE ROUTES ITS INTENT LISTS, AND HAS ITS WORDS'
     );
     /* RED WHEN: an approval of a kind other than a removal files, raises or sends a proposal. */
     expect(
-      t.called.filter((c) => /^POST \/api\/accounts\/[^/]+\/proposals$|^POST \/api\/proposals\/[^/]+\/send$/u.test(c))
+      t.called.filter((c) =>
+        /^POST \/api\/accounts\/[^/]+\/proposals$|^POST \/api\/accounts\/[^/]+\/proposals\/[^/]+\/send$/u.test(c)
+      )
     ).toEqual([]);
     /* The doors the approval is handed are the action's own: the routes they reach are read by calling the ones an approval goes through. */
     const [doors] = asked[0]!;
@@ -740,7 +742,7 @@ describe('EACH ACTION CALLS ONLY THE ROUTES ITS INTENT LISTS, AND HAS ITS WORDS'
     await run(admitSignerAction(reach()), intent('admit-signer', ADMIT), ctxOf(intent('admit-signer', ADMIT)).ctx);
     const admitted = t.called.slice();
     /* RED WHEN: the approving wallet reaches the service by a route its intent does not list, which the wallet refuses only when it runs. */
-    expect(approved).toContain(`POST /api/proposals/${APPROVE.proposal}/approve`);
+    expect(approved).toContain(`POST /api/accounts/acc_1/proposals/${APPROVE.proposal}/approve`);
     for (const [shape, called] of [
       [intentShapeOf('approve-proposal')!, approved],
       [intentShapeOf('admit-signer')!, admitted]
@@ -752,8 +754,8 @@ describe('EACH ACTION CALLS ONLY THE ROUTES ITS INTENT LISTS, AND HAS ITS WORDS'
   it('the routes each intent lists are the ones the shared code uses, an approval lists the raise only for the vault secrets after a removal, and every stop and line has its words', async () => {
     const approve = intentShapeOf('approve-proposal')!;
     for (const [m, p] of [
-      ['POST', '/api/proposals/prp_abcdefghijkl/approve'],
-      ['POST', '/api/proposals/prp_abcdefghijkl/standing'],
+      ['POST', '/api/accounts/acc_1/proposals/prp_abcdefghijkl/approve'],
+      ['POST', '/api/accounts/acc_1/proposals/prp_abcdefghijkl/standing'],
       ['GET', '/api/accounts/acc_1/proposals'],
       ['POST', '/api/accounts/acc_1/manifest/entries']
     ] as const) {
@@ -761,7 +763,7 @@ describe('EACH ACTION CALLS ONLY THE ROUTES ITS INTENT LISTS, AND HAS ITS WORDS'
     }
     /* The raise routes are listed only for a removal's hook, which raises each vault's secret run once this press carried the removal out. */
     expect(routeOf(approve, 'POST', '/api/accounts/acc_1/proposals')).not.toBeNull();
-    expect(routeOf(approve, 'POST', '/api/proposals/prp_abcdefghijkl/send')).not.toBeNull();
+    expect(routeOf(approve, 'POST', '/api/accounts/acc_1/proposals/prp_abcdefghijkl/send')).not.toBeNull();
     expect(routeOf(intentShapeOf('admit-signer')!, 'POST', '/api/accounts/acc_1/signers/sig_eve/admit')).not.toBeNull();
     const keys = new Set<string>();
     for (const [name, a, i] of [

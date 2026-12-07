@@ -92,7 +92,7 @@ describe('the door, the refusal, and the record', () => {
   });
 
   it('§3 A TRANSFER NEVER APPEARS IN PAYROLL HISTORY', async () => {
-    const { account, viewingKey } = await company();
+    const { account, viewingKey, scope } = await company();
     const run = assembledRun({
       runId: 'run_august',
       accountId: account.id,
@@ -100,11 +100,11 @@ describe('the door, the refusal, and the record', () => {
       employees: [],
       payslips: []
     });
-    await h.store.putRun(sealedRunOf(run, viewingKey, 0), 0);
+    await h.store.at(scope).write((ops) => ops.putRun(sealedRunOf(run, viewingKey, 0), 0));
     publicTransfer();
 
     /* Payroll history is runs. A transfer is not one, and cannot become one. */
-    const runs = await h.store.listRuns(account.id);
+    const runs = await h.store.at(scope).read((r) => r.listRuns());
     expect(runs).toHaveLength(1);
     expect(runs.map((r) => r.id).some((id) => id.startsWith('trf_'))).toBe(false);
   });

@@ -86,7 +86,7 @@ import {
   danasCode,
   EVE,
   everyRowHeld,
-  fileDatabase,
+  fileDatabaseOwner,
   fromAda,
   keptNow,
   KEY,
@@ -97,6 +97,7 @@ import {
   OTHER_ADDRESS,
   OTHER_LABEL,
   personVersions,
+  readCompany,
   refusals,
   type Seat,
   sendAs,
@@ -117,7 +118,7 @@ describe("A PAYEE IS INVITED FROM A SIGNER'S DEVICE", () => {
     /* The person is the person record filed, kept with the company's records. */
     expect((await personVersions(made.person!)).map((r) => [r.version, r.facts!.status])).toEqual([[1, 'pending']]);
     expect(openPerson((await personVersions(made.person!))[0]!, KEY).name).toBe('Dana Whitfield');
-    const kept = (await store().invitationById(made.id))!;
+    const kept = (await readCompany((reads) => reads.invitationById(made.id)))!;
     expect(kept).toMatchObject({
       kind: 'employee',
       accountId: CO,
@@ -180,13 +181,13 @@ describe("A PAYEE IS INVITED FROM A SIGNER'S DEVICE", () => {
     try {
       const unseated = await filingFrom(ADA);
       expect((await post('ada', unseated)).body).toMatchObject({ refused: 'seat-not-seated' });
-      expect(await store().invitationById(unseated.invitation.id)).toBeNull();
+      expect(await readCompany((reads) => reads.invitationById(unseated.invitation.id))).toBeNull();
       /* A signer's invitation files no person beside it, so its own check is the only one. */
-      const before = (await store().listInvites(CO)).length;
+      const before = (await readCompany((reads) => reads.listInvites())).length;
       await expect(
         inviteHere(ACME, ADA, 'signer', { name: 'Zed', role: 'admin', person: 'zed' }, ORIGIN, writesOver(fromAda))
       ).rejects.toMatchObject({ refused: 'seat-not-seated', status: 403 });
-      expect((await store().listInvites(CO)).length).toBe(before);
+      expect((await readCompany((reads) => reads.listInvites())).length).toBe(before);
     } finally {
       chains.set(CO, now);
     }
@@ -218,7 +219,7 @@ describe("A PAYEE IS INVITED FROM A SIGNER'S DEVICE", () => {
     /* RED WHEN: an invitation is kept although the person filed with it was refused. */
     const tampered = { ...(typeof good.person === 'object' ? good.person : {}), digest: '0'.repeat(64) };
     expect((await post('ada', { person: tampered, invitation: good.invitation })).status).toBe(400);
-    expect(await store().invitationById(good.invitation.id)).toBeNull();
+    expect(await readCompany((reads) => reads.invitationById(good.invitation.id))).toBeNull();
     expect((await post('ada', good)).status).toBe(201);
     /* RED WHEN: a second invitation is filed under a lookup id already taken. */
     const fresh = await filingFrom(ADA);
@@ -230,6 +231,24 @@ describe("A PAYEE IS INVITED FROM A SIGNER'S DEVICE", () => {
     expect((await post('ada', again)).body).toMatchObject({ refused: 'invitation-taken' });
     /* RED WHEN: an invitation refused after its person was checked still files the person. */
     expect(await personVersions(String(fresh.invitation.person))).toEqual([]);
+    /* RED WHEN: a lookup id another company's invitation holds is answered as anything but taken. */
+    const elsewhere: InvitationFiling[] = [];
+    await inviteHere(
+      { ...ACME, id: OTHER, label: OTHER_LABEL, account: OTHER_ADDRESS },
+      EVE,
+      'signer',
+      { name: 'Zed', role: 'admin', person: 'zed' },
+      ORIGIN,
+      writesOver(async (_p, init) => {
+        elsewhere.push(JSON.parse(init.body!).invitation);
+        return { status: 201, body: {} };
+      }, NOTHING_FILED)
+    );
+    const { filedBy: _f3, ...unsignedElsewhere } = elsewhere[0]!;
+    const takenElsewhere = signInvitationFiling({ ...unsignedElsewhere, id: good.invitation.id }, EVE.signingSecret);
+    expect((await post('eve', { invitation: takenElsewhere }, OTHER)).body).toMatchObject({
+      refused: 'invitation-taken'
+    });
   });
 });
 
@@ -249,11 +268,11 @@ describe('THE INVITEE OPENS THE OFFER WITH THE LINK, AND ACCEPTS WITH WHAT ONLY 
       }, NOTHING_FILED)
     );
     const filing = caught!;
-    await store().putInvite({ token: filing.invitation.id, accountId: CO, kind: 'employee', createdAt: '' }, 0);
+    await keptNow.invite({ token: filing.invitation.id, accountId: CO, kind: 'employee', createdAt: '' });
     const post = () => fromAda(`/api/accounts/${CO}/invites`, { method: 'POST', body: JSON.stringify(filing) });
     expect((await post()).body).toMatchObject({ refused: 'invitation-taken' });
     expect(await personVersions(filing.person.id)).toEqual([]);
-    await fileDatabase()`DELETE FROM invites WHERE company = ${CO} AND token = ${filing.invitation.id}`;
+    await fileDatabaseOwner()`DELETE FROM invites WHERE company = ${CO} AND token = ${filing.invitation.id}`;
     expect((await post()).status).toBe(201);
     expect((await personVersions(filing.person.id)).map((r) => r.version)).toEqual([1]);
   });
@@ -455,9 +474,13 @@ describe('THE INVITEE OPENS THE OFFER WITH THE LINK, AND ACCEPTS WITH WHAT ONLY 
     /* RED WHEN: the payee is shown a fingerprint of anything but the address they are paid at. */
     expect(accepted.fingerprint).toBe(payeeCodeFingerprint(aPayeesCode(danasCode())));
     /* What was handed over waits on the invitation, for an admitting device to open: the code her wallet signed. */
-    expect(openFromInbox<JoinCode>((await store().handoversFor(CO, [made.person!], 'employee'))[0]!, CO, KEY)).toEqual(
-      code
-    );
+    expect(
+      openFromInbox<JoinCode>(
+        (await readCompany((reads) => reads.handoversFor([made.person!], 'employee')))[0]!,
+        CO,
+        KEY
+      )
+    ).toEqual(code);
     /* RED WHEN: an invitation is accepted twice. */
     await expect(acceptAsPayeeHere(opened, code, sendAs('mallory'))).rejects.toMatchObject({ refused: 'used' });
     /* RED WHEN: an accepted invitation's offer is still served. */
@@ -468,7 +491,7 @@ describe('THE INVITEE OPENS THE OFFER WITH THE LINK, AND ACCEPTS WITH WHAT ONLY 
     for (const close of ['withdrawn', 'expired'] as const) {
       const made = await inviteHere(ACME, ADA, 'employee', DANA, ORIGIN, writesOver(fromAda));
       const opened = await openInvitationHere(made.link, sendAs(null));
-      const row = (await store().invitationById(made.id))!;
+      const row = (await readCompany((reads) => reads.invitationById(made.id)))!;
       await keptNow.invite(
         close === 'withdrawn'
           ? { ...row, revokedAt: new Date().toISOString() }
@@ -480,7 +503,7 @@ describe('THE INVITEE OPENS THE OFFER WITH THE LINK, AND ACCEPTS WITH WHAT ONLY 
       await expect(acceptAsPayeeHere(opened, danasCode(), sendAs('dana')), close).rejects.toMatchObject({
         refused: close
       });
-      expect((await store().handoversFor(CO, [made.person!], 'employee'))[0]).toBeNull();
+      expect((await readCompany((reads) => reads.handoversFor([made.person!], 'employee')))[0]).toBeNull();
     }
   });
 });
@@ -496,7 +519,7 @@ describe('A SIGNER IS INVITED AND ACCEPTS THROUGH THE ONE SEAT PATH', () => {
       writesOver(fromAda)
     );
     const opened = await openInvitationHere(made.link, sendAs(null));
-    const before = (await store().getAccount(CO))!.pendingSigners.length;
+    const before = (await readCompany((reads) => reads.getAccount()))!.pendingSigners.length;
     /* The person invited, accepting from two devices at once, each with a wallet of its own. */
     const accept = (who: string, n: number) => {
       const wallet = aJoinersWallet(aWalletSecret(), n, SimulatedCommitments);
@@ -516,10 +539,10 @@ describe('A SIGNER IS INVITED AND ACCEPTS THROUGH THE ONE SEAT PATH', () => {
     };
     const both = await Promise.allSettled([accept('finn', 61), accept('finn', 62)]);
     /* RED WHEN: two acceptances read the invitation open at once and each files a seat request, so one invitation seats two signers. */
-    expect((await store().getAccount(CO))!.pendingSigners).toHaveLength(before + 1);
+    expect((await readCompany((reads) => reads.getAccount()))!.pendingSigners).toHaveLength(before + 1);
     const won = both.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
     expect(won).toHaveLength(1);
-    expect((await store().invitationById(made.id))!.subjectId).toBe(won[0]!.signerId);
+    expect((await readCompany((reads) => reads.invitationById(made.id)))!.subjectId).toBe(won[0]!.signerId);
   });
 
   it("THE SEAT REQUEST IS SEALED ON THE INVITEE'S DEVICE WITH THE NAME AND ROLE THE OFFER GAVE, AND ITS KEYS ARE PROVED", async () => {
@@ -545,14 +568,17 @@ describe('A SIGNER IS INVITED AND ACCEPTS THROUGH THE ONE SEAT PATH', () => {
      * RED WHEN: the invitee's device makes a seat, or asks its wallet, for an offer naming another account or label, or
      * another company, than the one its seat request is filed to: the leaf would commit to a key for that other company.
      */
-    const invitation = (await store().invitationById(made.id))!;
-    const acme = (await store().getAccount(CO))!;
+    const acme = (await readCompany((reads) => reads.getAccount()))!;
     for (const [what, elsewhere] of [
       /* An invitation's row is its company's, so the service is made to answer it as another company's. */
       [
         'another company',
         async () => {
-          vi.spyOn(store(), 'invitationById').mockResolvedValue({ ...invitation, accountId: OTHER });
+          const open = store().openInvitation.bind(store());
+          vi.spyOn(store(), 'openInvitation').mockImplementation(async (token) => {
+            const o = await open(token);
+            return o === null ? null : { ...o, invite: { ...o.invite, accountId: OTHER } };
+          });
         }
       ],
       ['another account', () => keptNow.account({ ...acme, contractAddress: 'ff'.repeat(32) })],
@@ -590,7 +616,7 @@ describe('A SIGNER IS INVITED AND ACCEPTS THROUGH THE ONE SEAT PATH', () => {
         await keptNow.account(acme);
       }
     }
-    expect((await store().invitationById(made.id))!.acceptedAt).toBeUndefined();
+    expect((await readCompany((reads) => reads.invitationById(made.id)))!.acceptedAt).toBeUndefined();
     const kept: PendingSeat[] = [];
     const askedFor: unknown[] = [];
     const seat = await acceptAsSignerHere(
@@ -629,7 +655,9 @@ describe('A SIGNER IS INVITED AND ACCEPTS THROUGH THE ONE SEAT PATH', () => {
         SimulatedCommitments.signerLeaf(o.publicKey as Hex, o.blinding as Hex, o.scope as Hex)
       )
     ).toEqual(CLEOS_KEY);
-    const pending = (await store().getAccount(CO))!.pendingSigners.find((p) => p.id === seat.signerId)!;
+    const pending = (await readCompany((reads) => reads.getAccount()))!.pendingSigners.find(
+      (p) => p.id === seat.signerId
+    )!;
     expect(pending.userId).toBe('cleo');
     /* The company's devices open it, and the proof of the keys holds for the name and role the offer gave. */
     const waiting = openFromInbox<PendingSignerPayload>(pending.sealed, CO, KEY);
@@ -643,7 +671,7 @@ describe('A SIGNER IS INVITED AND ACCEPTS THROUGH THE ONE SEAT PATH', () => {
     const sent = wire.join('\n');
     for (const secret of [opened.token, signerOfferOf(opened.signed.offer.for).seat.secret, 'Cleo'])
       expect(sent).not.toContain(secret);
-    expect(await store().invitationById(made.id)).toMatchObject({
+    expect(await readCompany((reads) => reads.invitationById(made.id))).toMatchObject({
       acceptedAt: expect.any(String),
       subjectId: seat.signerId
     });
@@ -735,7 +763,7 @@ describe('A SIGNER IS INVITED AND ACCEPTS THROUGH THE ONE SEAT PATH', () => {
       )
     ).rejects.toThrow(/for somebody else/);
     expect([madeHere, asked]).toEqual([[], []]);
-    expect((await store().invitationById(made.id))!.acceptedAt).toBeUndefined();
+    expect((await readCompany((reads) => reads.invitationById(made.id)))!.acceptedAt).toBeUndefined();
   });
 
   it("A SIGNER'S INVITATION IS KEPT FOR THE INVITING PERSON'S OWN SEAT, WHATEVER ITS ROLE, AND A REFUSAL IS SAID IN THE SERVICE'S WORDS", async () => {
@@ -912,7 +940,7 @@ describe('ONE INVITATION SYSTEM FOR FOUR KINDS: AN EMPLOYEE, A VENDOR, A SIGNER 
         kind === 'vendor' ? NO_VENDOR_HELD : undefined
       );
       /* RED WHEN: a kind is kept as another kind, or not kept. */
-      expect(await store().invitationById(made.id), kind).toMatchObject({ kind, accountId: CO });
+      expect(await readCompany((reads) => reads.invitationById(made.id)), kind).toMatchObject({ kind, accountId: CO });
       const opened = await openInvitationHere(made.link, sendAs(null));
       /* RED WHEN: the invitee's device is not told which kind it opened. */
       expect(opened.kind, kind).toBe(kind);
@@ -922,7 +950,7 @@ describe('ONE INVITATION SYSTEM FOR FOUR KINDS: AN EMPLOYEE, A VENDOR, A SIGNER 
       if (kind === 'vendor') {
         /* RED WHEN: a vendor entry's id is not drawn like an employee's, or the service is not told which entry it is for. */
         expect(made.person).toMatch(/^ven_[0-9a-f]{20}$/u);
-        expect((await store().invitationById(made.id))!.subjectId).toBe(made.person);
+        expect((await readCompany((reads) => reads.invitationById(made.id)))!.subjectId).toBe(made.person);
         expect(opened.signed.offer.for).toMatchObject({ kind: 'vendor', person: made.person, ...VERA });
         /* RED WHEN: a vendor's payment terms travel in the offer the vendor opens, beside what they are invited as. */
         expect(Object.keys(opened.signed.offer.for)).not.toContain('terms');
@@ -971,7 +999,7 @@ describe('ONE INVITATION SYSTEM FOR FOUR KINDS: AN EMPLOYEE, A VENDOR, A SIGNER 
       refused: 'super-admin-by-the-committee',
       error: expect.stringMatching(/under the committee's own rules/u)
     });
-    expect(await store().invitationById(asSuperAdmin.id)).toBeNull();
+    expect(await readCompany((reads) => reads.invitationById(asSuperAdmin.id))).toBeNull();
   });
 
   it('a seat whose role may not invite invites nobody of any kind, refused on its device before anything is signed or sent', async () => {
@@ -1061,8 +1089,8 @@ describe('ONE INVITATION SYSTEM FOR FOUR KINDS: AN EMPLOYEE, A VENDOR, A SIGNER 
     expect(asEmployee).toMatchObject({ status: 404, body: { refused: 'not-found' } });
     await acceptAsPayeeHere(opened, danasCode(), sendAs('dana'));
     /* RED WHEN: a vendor's hand-over is read as an employee's. */
-    expect((await store().handoversFor(CO, [vendor.person!], 'vendor'))[0]).not.toBeNull();
-    expect((await store().handoversFor(CO, [vendor.person!], 'employee'))[0]).toBeNull();
+    expect((await readCompany((reads) => reads.handoversFor([vendor.person!], 'vendor')))[0]).not.toBeNull();
+    expect((await readCompany((reads) => reads.handoversFor([vendor.person!], 'employee')))[0]).toBeNull();
   });
 
   it('the service is told the kind and nothing of the person: no name, date, address or classification crosses in the clear', async () => {
@@ -1271,7 +1299,7 @@ describe('ONE INVITATION SYSTEM FOR FOUR KINDS: AN EMPLOYEE, A VENDOR, A SIGNER 
     await expect(
       acceptAsPayeeHere(await openInvitationHere(vendor.link, sendAs(null)), danasCode(), sendAs('dana'))
     ).resolves.toMatchObject({ fingerprint: expect.any(String) });
-    expect(await store().invitationById(vendor.id)).toMatchObject({
+    expect(await readCompany((reads) => reads.invitationById(vendor.id))).toMatchObject({
       kind: 'vendor',
       subjectId: vendor.person,
       acceptedAt: expect.any(String)

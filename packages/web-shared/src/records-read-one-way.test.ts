@@ -35,6 +35,7 @@ const FOUNDATION = new Set([
   'packages/web-shared/src/person-asks.ts',
   'packages/web-shared/src/person-on-page.ts',
   /* The wire's own definitions of the records' paths, which every device and the service name them by. */
+  'src/midnight/account-paths.ts',
   'src/midnight/record-manifest.ts',
   'src/midnight/sealed-record-wire.ts'
 ]);

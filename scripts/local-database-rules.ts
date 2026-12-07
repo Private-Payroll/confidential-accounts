@@ -120,8 +120,21 @@ export function stepsForTheFolder(found: { readonly initialised: boolean; readon
   return { stopFirst: found.leftRunning, initialise: !found.initialised };
 }
 
-/** The file the database's password is kept in: beside its data folder, which initialising requires to be empty. */
-export const passwordFileFor = (dir: string): string => `${dir}.password`;
+/** The superuser every embedded server, local or under test, is made with. */
+export const SERVER_USER = 'postgres';
+
+/** The url a login reaches a database on a server with. */
+export const urlOf = (
+  s: { readonly host: string; readonly port: number; readonly user: string; readonly password: string },
+  database: string
+): string => `postgres://${s.user}:${encodeURIComponent(s.password)}@${s.host}:${s.port}/${database}`;
+
+/** The service and backup logins every local database is provisioned with. */
+export const LOCAL_LOGINS = { service: 'payroll_service', backup: 'payroll_backup' } as const;
+
+/** The file a login's password is kept in (the server's own by default): beside the data folder, which initialising requires to be empty. */
+export const passwordFileFor = (dir: string, login?: keyof typeof LOCAL_LOGINS): string =>
+  login === undefined ? `${dir}.password` : `${dir}.${login}.password`;
 
 /** Made with the folder and read from its file on every later start; a refusal when a folder already made has no file. */
 export function passwordStep(found: {

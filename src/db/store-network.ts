@@ -12,9 +12,7 @@ export type StampSql = (
 
 /** Whether the store already holds what a network's run keeps: a company, a person, a sign-in, or a sealed record. */
 export async function storeHoldsRecords(sql: StampSql): Promise<boolean> {
-  const rows = await sql`SELECT (EXISTS (SELECT 1 FROM companies) OR EXISTS (SELECT 1 FROM users)
-    OR EXISTS (SELECT 1 FROM sessions) OR EXISTS (SELECT 1 FROM company_sealed_records)
-    OR EXISTS (SELECT 1 FROM vault_sealed_records)) AS held`;
+  const rows = await sql`SELECT held FROM store_records_held`;
   return rows[0]?.held === true;
 }
 

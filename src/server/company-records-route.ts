@@ -7,24 +7,32 @@ import { z } from 'zod';
 
 import type { SealedAccount } from '../core/types.js';
 import { messageOf } from '../core/what-was-thrown.js';
+import type { CompanyOps, PostgresStore } from '../db/postgres-store.js';
+import type { CompanyRecordsFiledUnder, PostgresCompanyRecords } from '../db/vault-records.js';
 import { carriedEntryRefusal } from '../midnight/carried-entry.js';
 import {
   assertCompanyRecordId,
   assertCompanyRecordKind,
   assertWireVersionNumber,
   type CompanyRecordAsked,
-  CompanyRecordIdTaken,
   type CompanyRecordKind,
-  type CompanyRecordStore,
   fromCompanyWire,
   type SealedCompanyRecord,
   toCompanyWire,
   verifiedCompanyFiler
 } from '../midnight/sealed-record-wire.js';
 import { FILING_REFUSAL } from '../midnight/seat-directory.js';
+import { personSignedInOf } from './authed.js';
 import { listAsked, READ_AT_ONCE, READ_BODY_LIMIT } from './read-at-once.js';
 import { readerAskedBeyondItsKinds } from './readers-route.js';
-import { CHAIN_UNREAD, type DirectoryNow, filerSeatNow } from './seat-directory-route.js';
+import { companyScopeOf, scopeHere } from './request-scope.js';
+import {
+  CHAIN_UNREAD,
+  DirectoryChainUnread,
+  type DirectoryNow,
+  type DirectoryOf,
+  filerSeatNow
+} from './seat-directory-route.js';
 
 /** The largest body one company record may be. */
 export const COMPANY_RECORD_BODY_LIMIT = '16mb';
@@ -37,10 +45,12 @@ export interface FilingAnswer {
 
 /** What filing a company record needs of the service. */
 export interface FilingDeps {
-  readonly records: CompanyRecordStore;
+  readonly records: Pick<CompanyRecordsFiledUnder, 'get' | 'put'>;
+  /** What is written beside the record, in the transaction that files it. */
+  readonly also?: (ops: CompanyOps) => Promise<void>;
   readonly accountOf: (accountId: string) => SealedAccount | null | Promise<SealedAccount | null>;
-  /** The company's seat directory against the chain now (`seat-directory-route.ts` `directoryOf`). */
-  readonly directoryOf: (accountId: string) => Promise<DirectoryNow>;
+  /** The seat directory, against the chain now, of the company the record is filed under. */
+  readonly directoryNow: () => Promise<DirectoryNow>;
 }
 
 /** The version a checked record is filed at: the next one, or refused with why. */
@@ -56,7 +66,7 @@ const fileTheNextVersion = async (
   });
   let next: number;
   try {
-    next = ((await deps.records.get(n.company, n.kind, n.id))?.version ?? 0) + 1;
+    next = ((await deps.records.get(n.kind, n.id))?.version ?? 0) + 1;
   } catch (e) {
     return unreadable(e);
   }
@@ -79,19 +89,8 @@ const fileTheNextVersion = async (
     };
   }
   try {
-    await deps.records.put(rec);
+    await deps.records.put(rec, deps.also);
   } catch (e) {
-    if (e instanceof CompanyRecordIdTaken) {
-      return {
-        status: 409,
-        body: {
-          refused: 'another-companys-record',
-          kind: n.kind,
-          id: n.id,
-          error: `${e.message}. Choose another id for a new ${n.kind}.`
-        }
-      };
-    }
     if (e instanceof Error && e.name === 'VaultPoolVersionAlreadyFiled') {
       return {
         status: 409,
@@ -150,8 +149,9 @@ export const fileCompanyRecord = async (
   }
   let now: DirectoryNow;
   try {
-    now = await deps.directoryOf(n.company);
+    now = await deps.directoryNow();
   } catch (e) {
+    if (!(e instanceof DirectoryChainUnread)) throw e;
     return { status: 503, body: { error: CHAIN_UNREAD(e) } };
   }
   const seat = filerSeatNow(now, person, filer);
@@ -191,10 +191,10 @@ const recordsAsked = (body: unknown): readonly CompanyRecordAsked[] | string => 
 export const companyRecordsRoutes = (deps: {
   readonly signedIn: express.RequestHandler;
   readonly member: express.RequestHandler;
-  readonly records: CompanyRecordStore;
-  readonly accountOf: (accountId: string) => SealedAccount | null | Promise<SealedAccount | null>;
+  readonly records: Pick<PostgresCompanyRecords, 'under' | 'readsUnder'>;
+  readonly store: Pick<PostgresStore, 'at'>;
   /** The company's seat directory, as every filing this server holds makes it against the chain now. */
-  readonly directoryOf: (accountId: string) => Promise<DirectoryNow>;
+  readonly directoryOf: DirectoryOf;
 }): express.Router => {
   const router = express.Router();
   const base = '/api/accounts/:id/records/:kind/:rid';
@@ -225,8 +225,6 @@ export const companyRecordsRoutes = (deps: {
     id,
     versions: versions.map(toCompanyWire)
   });
-  const newest = async (company: string, kind: CompanyRecordKind, id: string) =>
-    newestOf(kind, id, await deps.records.get(company, kind, id));
   const unreadable = (res: express.Response, e: unknown) =>
     res.status(502).json({ error: `the record could not be read: ${messageOf(e)}` });
 
@@ -234,7 +232,7 @@ export const companyRecordsRoutes = (deps: {
     const n = named(req, res);
     if (!n) return;
     try {
-      res.status(200).json(await newest(n.company, n.kind, n.id));
+      res.status(200).json(newestOf(n.kind, n.id, await deps.records.readsUnder(scopeHere(res)).get(n.kind, n.id)));
     } catch (e) {
       unreadable(res, e);
     }
@@ -244,7 +242,7 @@ export const companyRecordsRoutes = (deps: {
     const n = named(req, res);
     if (!n) return;
     try {
-      res.status(200).json(everyOf(n.kind, n.id, await deps.records.versions(n.company, n.kind, n.id)));
+      res.status(200).json(everyOf(n.kind, n.id, await deps.records.readsUnder(scopeHere(res)).versions(n.kind, n.id)));
     } catch (e) {
       unreadable(res, e);
     }
@@ -265,7 +263,7 @@ export const companyRecordsRoutes = (deps: {
         kind: n.kind,
         id: n.id,
         version,
-        filed: wireOrNone(await deps.records.at(n.company, n.kind, n.id, version))
+        filed: wireOrNone(await deps.records.readsUnder(scopeHere(res)).at(n.kind, n.id, version))
       });
     } catch (e) {
       unreadable(res, e);
@@ -282,7 +280,6 @@ export const companyRecordsRoutes = (deps: {
     deps.member,
     express.json({ limit: READ_BODY_LIMIT }),
     async (req, res) => {
-      const company = String(req.params.id);
       const asked = recordsAsked(req.body);
       if (typeof asked === 'string') {
         res.status(400).json({
@@ -300,7 +297,7 @@ export const companyRecordsRoutes = (deps: {
       )
         return;
       try {
-        const read = await deps.records.readEach(company, asked);
+        const read = await deps.records.readsUnder(scopeHere(res)).readEach(asked);
         res.status(200).json({
           records: asked.map((r, i) =>
             r.every ? everyOf(r.kind, r.id, read[i] ?? []) : newestOf(r.kind, r.id, read[i]?.[0] ?? null)
@@ -338,9 +335,14 @@ export const companyRecordsRoutes = (deps: {
         });
         return;
       }
+      const scope = companyScopeOf(res);
       const answer = await fileCompanyRecord(
-        deps,
-        (req as { userId?: unknown }).userId,
+        {
+          records: deps.records.under(scope),
+          accountOf: () => deps.store.at(scope).read((r) => r.getAccount()),
+          directoryNow: () => deps.directoryOf(scope)
+        },
+        personSignedInOf(res).person,
         n,
         req.params.version,
         req.body

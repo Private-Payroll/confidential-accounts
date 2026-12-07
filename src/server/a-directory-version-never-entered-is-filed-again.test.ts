@@ -29,10 +29,10 @@ import {
   headersHeld,
   keptNow,
   LABEL,
+  readCompany,
   type Seat,
   seatOf,
-  sendAs,
-  store
+  sendAs
 } from './a-company-of-two-seats.test-support.js';
 
 aCompanyOfTwoSeats();
@@ -53,7 +53,7 @@ const doorsOf = (
   manifest: manifestServiceOf(serviceSource(apiAs(s.person), CO)),
   tree: treeServiceOf(serviceSource(apiAs(s.person), CO)),
   directory: () => acmeDirectoryWithItsFold(),
-  directoryFilings: async () => filings(await store().directoryFilingsOf(CO)),
+  directoryFilings: async () => filings(await readCompany((r) => r.directoryFilingsOf())),
   fileDirectory: async (filing) => {
     const r = await sendAs(s.person)(`/api/accounts/${CO}/directory/${filing.version}`, {
       method: 'POST',
@@ -68,7 +68,7 @@ const doorsOf = (
       const { previous, batch, held, tag } = anchorCallOf(tx);
       acmeChain.move(previous, batch, held, tag);
     },
-    sealedProposals: async (c) => await store().listProposals(c),
+    sealedProposals: (c) => readCompany((r) => r.listProposals(), c),
     foundingRecords: foundingRecordsOver(apiAs(s.person), CO)
   },
   builder: { ...anchorFunctions, anchor: anchorSentInATest }
@@ -76,7 +76,7 @@ const doorsOf = (
 
 /** `seat` retired by Ada's quorum of one, the account's approvals, keeping its versions up to `upTo` of one record, as the directory's next version. */
 const retiredBy = async (seat: Seat, upTo = 0): Promise<number> => {
-  const version = (await store().directoryFilingsOf(CO)).length + 1;
+  const version = (await readCompany((r) => r.directoryFilingsOf())).length + 1;
   const unsigned: DirectoryChange = {
     kind: 'retire',
     seat: seat.seat,
@@ -99,7 +99,7 @@ const retiredBy = async (seat: Seat, upTo = 0): Promise<number> => {
 };
 /** Another entry for Ada's seat under a new filing key: a version the service keeps and every device passes over, resting on nothing. */
 const adaAgain = async (): Promise<number> => {
-  const version = (await store().directoryFilingsOf(CO)).length + 1;
+  const version = (await readCompany((r) => r.directoryFilingsOf())).length + 1;
   const r = await sendAs('ada')(`/api/accounts/${CO}/directory/${version}`, {
     method: 'POST',
     body: JSON.stringify({ company: CO, version, change: { kind: 'claim', entry: seatOf('ada', 1).entry } })
@@ -110,14 +110,14 @@ const adaAgain = async (): Promise<number> => {
 /** A seat Ada's seat invited, entered now and held by the account from now on. */
 const seatedNow = async (person: string, n: number): Promise<Seat> => {
   const s = seatOf(person, n, LABEL, ADDRESS, CO, ADA);
-  const account = (await store().getAccount(CO))!;
+  const account = (await readCompany((r) => r.getAccount()))!;
   await keptNow.account({ ...account, memberUserIds: [...account.memberUserIds, person] });
   const held = chains.get(CO)!;
   chains.set(CO, {
     ...held,
     seats: { ...held.seats, committee: [...held.seats.committee, s.committeeKey], seats: [...held.seats.seats, s.seat] }
   });
-  const version = (await store().directoryFilingsOf(CO)).length + 1;
+  const version = (await readCompany((r) => r.directoryFilingsOf())).length + 1;
   const r = await sendAs(person)(`/api/accounts/${CO}/directory/${version}`, {
     method: 'POST',
     body: JSON.stringify({ company: CO, version, change: { kind: 'claim', entry: s.entry } })
@@ -151,11 +151,11 @@ describe('A DIRECTORY VERSION NEVER ENTERED', () => {
   });
 
   it("IS FILED AGAIN AS A NEW VERSION BY ITS OWN SEAT'S DEVICE ON THE WAY IN, AND ANCHORED, SO ITS SEAT IS BELIEVED", async () => {
-    const before = (await store().directoryFilingsOf(CO)).length;
+    const before = (await readCompany((r) => r.directoryFilingsOf())).length;
     /* RED WHEN: the seat's device does not file its own passed-over entry again, or the service refuses it as a seat taken. */
     /* RED WHEN: the entry filed again waits for a later anchor, so a change of who holds the account can lose it first. */
     expect(await anchoredOnTheWayIn(throughAView(doorsOf(BO)))).toMatchObject({ filedAgain: 'own-entry', anchored: 1 });
-    const again = await store().directoryFilingsOf(CO);
+    const again = await readCompany((r) => r.directoryFilingsOf());
     expect(again.length).toBe(before + 1);
     expect(again.at(-1)!.change).toEqual(again[1]!.change);
     /* Anchored by the next anchor, like any other version. */
@@ -172,7 +172,7 @@ describe('A DIRECTORY VERSION NEVER ENTERED', () => {
 
   it("A QUORUM'S CHANGE PASSED OVER IS FILED AGAIN UNDER ITS OWN SIGNATURES BY A DEVICE THAT MAY ANCHOR, KEPT THERE UNTIL ANCHORED, AND APPLIED", async () => {
     /* Bo's retirement (version 3) rested on his entry, passed over with it. His entry filed again, his seat may anchor: his device filed the retirement again on its last way in. */
-    const filings = await store().directoryFilingsOf(CO);
+    const filings = await readCompany((r) => r.directoryFilingsOf());
     const at = filings.length;
     /* RED WHEN: no device files a quorum's change passed over again - the change is lost for good. */
     /* RED WHEN: the change is filed again under other signatures, or without the version they were made for. */
@@ -220,7 +220,10 @@ describe('A DIRECTORY VERSION NEVER ENTERED', () => {
     };
     /* RED WHEN: a change filed again from what the device kept is not anchored at once by that device. */
     expect(await anchoredOnTheWayIn(throughAView(servedNone))).toMatchObject({ filedAgain: 'directory-changes' });
-    expect((await store().directoryFilingsOf(CO)).at(-1)).toMatchObject({ change: filings[2]!.change, signedAt: 3 });
+    expect((await readCompany((r) => r.directoryFilingsOf())).at(-1)).toMatchObject({
+      change: filings[2]!.change,
+      signedAt: 3
+    });
     /* Not yet anchored, Bo's seat leaves the chain: a retirement filed again is believed with its seat on the chain or off it. */
     /* RED WHEN: a retirement filed again is refused once the chain has removed its seat, which it may do before or after the retirement is filed. */
     expect((await withoutBo(() => acmeDirectory())).refiledRefused).toEqual([]);
@@ -263,10 +266,10 @@ describe('A DIRECTORY VERSION NEVER ENTERED', () => {
     await anchorTheRecordsHere(throughAView(doorsOf(ADA, (all) => all.filter((f) => f.version !== first))));
     await retiredBy(DEE, 2);
     await anchorTheRecordsHere(throughAView(doorsOf(ADA)));
-    const filings = await store().directoryFilingsOf(CO);
+    const filings = await readCompany((r) => r.directoryFilingsOf());
     /* RED WHEN: a device files again a change that would reverse a later one. */
     expect(await anchoredOnTheWayIn(throughAView(doorsOf(ADA)))).not.toHaveProperty('filedAgain');
-    expect((await store().directoryFilingsOf(CO)).length).toBe(filings.length);
+    expect((await readCompany((r) => r.directoryFilingsOf())).length).toBe(filings.length);
     /* RED WHEN: the service files it anyway: one rule for the service and every device. */
     const r = await sendAs('ada')(`/api/accounts/${CO}/directory/${filings.length + 1}`, {
       method: 'POST',

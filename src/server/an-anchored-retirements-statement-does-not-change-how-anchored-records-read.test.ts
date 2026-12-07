@@ -7,19 +7,17 @@ import type { Hex } from '../core/crypto.js';
 import type { RecordsAsked } from '../midnight/records-held.js';
 import { companyRecordKey } from '../midnight/seat-directory.js';
 import { throughAView } from '../testing/anchor-doors-through-a-view.js';
-import { aRecordFiledBy } from './a-company-of-two-seats.test-support.js';
+import { aRecordFiledBy, readCompany } from './a-company-of-two-seats.test-support.js';
 import {
   aCompanyWhoseSignersChange,
   ADA,
   anchorDoorsOf,
   aPolicyFiledBy,
   BO,
-  CO,
   CY,
   deviceOf,
   directoryOf,
-  KEY,
-  store
+  KEY
 } from './a-company-whose-signers-change-on-the-chain.test-support.js';
 
 /**
@@ -56,7 +54,7 @@ describe("A RETIREMENT'S RECORDS-KEY STATEMENT IS READ FOR VERSIONS NOT YET ANCH
       state: 'done'
     });
 
-    const retirement = (await store().directoryFilingsOf(CO)).at(-1)!;
+    const retirement = (await readCompany((reads) => reads.directoryFilingsOf())).at(-1)!;
     expect(retirement.change).toMatchObject({ kind: 'retire', seat: CY.seat });
     /* RED WHEN: a removal carries a statement the leaver's wallet did not sign, so this file no longer tests a seat retired with none. */
     expect(retirement.change.kind === 'retire' ? retirement.change.statement : 'not a retirement').toBeUndefined();

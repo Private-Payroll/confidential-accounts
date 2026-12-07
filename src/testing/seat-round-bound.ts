@@ -10,10 +10,15 @@ import {
 import { sealGovernanceProposal, signProposalFiling } from '../core/proposal-filing.js';
 import { openRecord } from '../core/sealed-records.js';
 import type { SealedProposal } from '../core/types.js';
-import type { PostgresStore } from '../db/postgres-store.js';
+import type { CompanyOps } from '../db/company-store/operations.js';
 
 const { identityOfAChange } = await import('vaults-web-shared/governed-call-builder.js');
 const { pureCircuits } = await import('../../contracts/managed/contract/index.js');
+
+/** A company where only a proposal is written: a company's writes at a scope, or a catcher of the one proposal a raise writes. */
+export interface ProposalWrittenAt {
+  write<T>(fn: (ops: Pick<CompanyOps, 'putProposal'>) => Promise<T>): Promise<T>;
+}
 
 /**
  * The proposal `rec` bound to its invitation: the same id, its invitation and filing signed again by `signingSecret`, the seat that signed them.
@@ -72,12 +77,12 @@ export const seatRoundBound = (
 };
 
 /**
- * Raises a seat proposal through `raise`, catching it on its way, and files it in `store` only once bound, as a filing never changes.
+ * Raises a seat proposal through `raise`, catching it on its way, and files it in the company only once bound, as a filing never changes.
  * @returns what `raise` answered under the bound identity, the proposal as raised, and the bound proposal the service serves.
  */
 export const aSeatRoundFiledBound = async <T extends { readonly chainId: string; readonly digest: string }>(
-  store: Pick<PostgresStore, 'putProposal'>,
-  raise: (into: Pick<PostgresStore, 'putProposal'>) => Promise<T>,
+  at: ProposalWrittenAt,
+  raise: (into: ProposalWrittenAt) => Promise<T>,
   accountId: string,
   viewingKey: Hex,
   signingSecret: Hex
@@ -85,15 +90,18 @@ export const aSeatRoundFiledBound = async <T extends { readonly chainId: string;
   const raisedAs: SealedProposal[] = [];
   const raised = await raise({
     /* Answered with the version a new row is written at, though the raise as caught is never written. */
-    putProposal: (p) => {
-      raisedAs.push(p);
-      return Promise.resolve(1);
-    }
+    write: (fn) =>
+      fn({
+        putProposal: (p) => {
+          raisedAs.push(p);
+          return Promise.resolve(1);
+        }
+      })
   });
   const [unbound] = raisedAs;
   if (unbound === undefined || raisedAs.length !== 1)
     throw new Error('the raise did not write down exactly one proposal');
   const bound = seatRoundBound(unbound, accountId, viewingKey, signingSecret);
-  await store.putProposal(bound, 0);
+  await at.write((ops) => ops.putProposal(bound, 0));
   return { round: { ...raised, chainId: bound.chainId, digest: bound.digest }, unbound, bound };
 };

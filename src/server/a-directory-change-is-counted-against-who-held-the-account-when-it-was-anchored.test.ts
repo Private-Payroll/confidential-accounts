@@ -47,10 +47,11 @@ import {
   headersHeld,
   keptNow,
   LABEL,
+  readCompany,
   type Seat,
   seatOf,
   sendAs,
-  store
+  writeCompany
 } from './a-company-of-two-seats.test-support.js';
 import { isManifestEntry } from './filings-checked.js';
 
@@ -82,7 +83,7 @@ const doorsOf = (s: Seat): AnchorDoorsBare => ({
   manifest: manifestServiceOf(serviceSource(apiAs(s.person), CO)),
   tree: treeServiceOf(serviceSource(apiAs(s.person), CO)),
   directory: () => acmeDirectoryWithItsFold(),
-  directoryFilings: async () => await store().directoryFilingsOf(CO),
+  directoryFilings: () => readCompany((r) => r.directoryFilingsOf()),
   onChain: acmeChain.onChain,
   service: {
     callState: async () => ({ account: ADDRESS, accountState: acmeChain.head(), parameters: '', blockHash: 'b' }),
@@ -98,7 +99,7 @@ const doorsOf = (s: Seat): AnchorDoorsBare => ({
         throw e;
       }
     },
-    sealedProposals: async (company) => await store().listProposals(company),
+    sealedProposals: (company) => readCompany((r) => r.listProposals(), company),
     foundingRecords: foundingRecordsOver(apiAs(s.person), CO)
   },
   builder: { ...anchorFunctions, anchor: anchorSentInATest }
@@ -114,11 +115,11 @@ const heldBy = (seats: readonly Seat[]) => {
   });
 };
 beforeAll(async () => {
-  const account = (await store().getAccount(CO))!;
+  const account = (await readCompany((r) => r.getAccount()))!;
   await keptNow.account({ ...account, memberUserIds: [...account.memberUserIds, ...MORE.map((s) => s.person)] });
   heldBy([ADA, BO]);
   for (const s of MORE) {
-    const version = (await store().directoryFilingsOf(CO)).length + 1;
+    const version = (await readCompany((r) => r.directoryFilingsOf())).length + 1;
     const r = await sendAs(s.person)(`/api/accounts/${CO}/directory/${version}`, {
       method: 'POST',
       body: JSON.stringify({ company: CO, version, change: { kind: 'claim', entry: s.entry } })
@@ -129,7 +130,7 @@ beforeAll(async () => {
 
 /** The next directory version: `seat` retired, keeping nothing it filed, signed by `by` as a quorum of one, the account's approvals. */
 const retiredBy = async (seat: Seat, by: Seat) => {
-  const version = (await store().directoryFilingsOf(CO)).length + 1;
+  const version = (await readCompany((r) => r.directoryFilingsOf())).length + 1;
   const unsigned: QuorumChange = {
     kind: 'retire',
     seat: seat.seat,
@@ -181,7 +182,7 @@ const handMade = async (s: Seat, entries: readonly ManifestEntry[], held: BatchH
     reached,
     entries
   ))!;
-  expect(await store().fileTreeHeader(CO, made.header)).toBeNull();
+  expect(await writeCompany((ops) => ops.fileTreeHeader(made.header))).toBeNull();
   return made.header;
 };
 
@@ -227,7 +228,7 @@ describe('A CHANGE IS COUNTED AGAINST WHO HELD THE ACCOUNT WHEN IT WAS ANCHORED,
 
   it('NO LATER HEADER NAMES AN ANCHORED VERSION AGAIN: THE CALL THAT FIRST ANCHORED IT IS WHAT IT IS COUNTED AGAINST', async () => {
     /* Bo, still on the account now that Ada has left it, makes a header naming every directory version again. */
-    const named = (await store().directoryFilingsOf(CO)).map((f) =>
+    const named = (await readCompany((r) => r.directoryFilingsOf())).map((f) =>
       signManifestEntry(CO, directoryEntry(f), BO.signingSecret as Hex)
     );
     const tree = treeServiceOf(serviceSource(apiAs('bo'), CO));
@@ -303,7 +304,7 @@ describe('A CHANGE IS COUNTED AGAINST WHO HELD THE ACCOUNT WHEN IT WAS ANCHORED,
     /* Ada's device witnesses the new directory version, as an anchoring device does. */
     const v = signManifestEntry(
       CO,
-      directoryEntry((await store().directoryFilingsOf(CO)).at(-1)!),
+      directoryEntry((await readCompany((r) => r.directoryFilingsOf())).at(-1)!),
       ADA.signingSecret as Hex
     );
     await manifestServiceOf(serviceSource(apiAs('ada'), CO)).enter(CO, [v]);
@@ -322,7 +323,7 @@ describe('A CHANGE IS COUNTED AGAINST WHO HELD THE ACCOUNT WHEN IT WAS ANCHORED,
     /* Ada retires Jo and her device anchors the retirement. */
     await retiredBy(JO, ADA);
     await anchorTheRecordsHere(throughAView(doorsOf(ADA)));
-    const version = (await store().directoryFilingsOf(CO)).length;
+    const version = (await readCompany((r) => r.directoryFilingsOf())).length;
     const header = (await headersHeld(CO)).at(-1)!;
     const retirement = header.changes.find((c) => c.leaf.store === 'directory' && c.leaf.version === version)?.leaf;
     expect(retirement).toBeDefined();

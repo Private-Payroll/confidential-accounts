@@ -12,16 +12,17 @@ import type { Ledger } from '../core/ledger.js';
 import { accountDeployDigest } from '../core/stored-keys.js';
 import type { AccountDeploy, AccountOpeningRecord, SealedAccount } from '../core/types.js';
 import { messageOf } from '../core/what-was-thrown.js';
+import type { CompanyWritesAt } from '../db/company-at.js';
 import { partVersionsOf, type PostgresStore, VersionMoved, versionOf } from '../db/postgres-store.js';
 import { DEPLOYED_CIRCUITS } from '../midnight/deferral.js';
 import { A_STEP_MAY_BE_REPLACED_BELOW_MS, A_STEP_NEEDS_LEFT_MS } from '../midnight/intent-lifetime.js';
 import { readContractAuthority } from '../midnight/ledger.js';
-import type { CompanyRecordStore } from '../midnight/sealed-record-wire.js';
 import { feeAnswerCodeOf } from '../midnight/sponsor.js';
 import type { CommitteeKey } from '../midnight/vault-committee.js';
 import { circuitsRefusal } from '../wiring/vault-submission.js';
 import { creationChecks, fold } from './account-creation-checks.js';
-import { payKeyRoutes } from './company-pay-key-routes.js';
+import { type PayKeyDeps, payKeyRoutes } from './company-pay-key-routes.js';
+import { companyScopeOf } from './request-scope.js';
 import { type Answer, answerHeld, answerOnceReleased, type Claim, claimed } from './send-claims.js';
 
 const HEX64 = /^[0-9a-f]{64}$/u;
@@ -37,24 +38,10 @@ const EXPIRY_MARGIN_MS = 5 * 60_000;
 export interface AccountCreationDeps {
   readonly signedIn: express.RequestHandler;
   readonly member: express.RequestHandler;
-  readonly store: Pick<
-    PostgresStore,
-    | 'getAccount'
-    | 'getAccountOpening'
-    | 'getAccountDeploy'
-    | 'replaceAccountDeploy'
-    | 'keepOnlyAccountDeployDigests'
-    | 'inCompany'
-    | 'getProposal'
-    | 'putProposal'
-    | 'listProposals'
-    | 'takeClaim'
-    | 'renewClaim'
-    | 'releaseClaim'
-  >;
+  readonly store: Pick<PostgresStore, 'at'>;
   readonly ledger: Pick<Ledger, 'sendVault' | 'wiring'>;
   /** The company's sealed records: the founding seat is read from the signature on the company's first state. */
-  readonly records: Pick<CompanyRecordStore, 'get'>;
+  readonly records: PayKeyDeps['records'];
   /** A proposal's identity on the chain, from its payload and its salt, for no vault (the account's own `proposalIdOf`). */
   readonly proposalIdOf: (payload: Hex, salt: Hex) => Hex;
   /** The account's contract state as the indexer serves it, or null when there is none. */
@@ -85,8 +72,8 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
   const now = deps.now ?? (() => new Date());
   const guard = [deps.signedIn, express.json({ limit: '4mb' }), deps.member];
 
-  const accountOf = async (req: express.Request): Promise<SealedAccount> => {
-    const a = await deps.store.getAccount(String(req.params.id));
+  const accountOf = async (company: CompanyWritesAt): Promise<SealedAccount> => {
+    const a = await company.read((rows) => rows.getAccount());
     if (!a) throw new Error('account not found');
     return a;
   };
@@ -166,7 +153,7 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
   };
 
   /* Where a creation stands, from its record and the chain: finished only when every circuit has this build's key and the pay-record key is committed. */
-  const standingOf = async (record: AccountDeploy | null): Promise<CompanyCreationState> => {
+  const standingOf = async (company: CompanyWritesAt, record: AccountDeploy | null): Promise<CompanyCreationState> => {
     if (record === null) return 'not-created';
     let state: unknown;
     try {
@@ -200,7 +187,7 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
     /* Nothing is sent from a finished account's bytes again: only their digests are kept. */
     if (record.deployDigest === undefined) {
       try {
-        await deps.store.keepOnlyAccountDeployDigests(record.accountId, versionOf(record));
+        await company.write((ops) => ops.keepOnlyAccountDeployDigests(versionOf(record)));
       } catch (e) {
         /* A write since this read stands; the next read of the finished deploy trims what it holds. */
         if (!(e instanceof VersionMoved)) throw e;
@@ -211,16 +198,22 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
 
   /** Whether a device's deploy and second step are the ones recorded, by their bytes or, once finished, their digests. */
   /** Replaces the recorded deploy on the version read, or answers why it was not; true when replaced. */
-  const replacedOn = async (answer: Answer, d: AccountDeploy, builtOn: number, what: string): Promise<boolean> => {
+  const replacedOn = async (
+    company: CompanyWritesAt,
+    answer: Answer,
+    d: AccountDeploy,
+    builtOn: number,
+    what: string
+  ): Promise<boolean> => {
     let done: boolean;
     try {
-      done = await deps.store.replaceAccountDeploy(d, builtOn);
+      done = await company.write((ops) => ops.replaceAccountDeploy(d, builtOn));
     } catch (e) {
       if (!(e instanceof VersionMoved)) throw e;
-      const kept = await deps.store.getAccountDeploy(d.accountId);
+      const kept = await company.read((rows) => rows.getAccountDeploy());
       await answer(409, {
         nothingWasSent: true,
-        state: await standingOf(kept),
+        state: await standingOf(company, kept),
         account: kept?.address ?? null,
         error: `the deploy recorded for this company changed while this request was checked, so ${what} was not replaced. Nothing was sent; look again.`
       });
@@ -282,16 +275,16 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
    */
   const oneSendAtATime =
     (
-      step: (req: express.Request, answer: Answer, renewed: Claim['renewed']) => Promise<void>
+      step: (req: express.Request, company: CompanyWritesAt, answer: Answer, renewed: Claim['renewed']) => Promise<void>
     ): express.RequestHandler =>
     async (req, res) => {
-      const key = String(req.params.id);
-      const claim = await claimed(deps.store, key, 'creation');
+      const company = deps.store.at(companyScopeOf(res));
+      const claim = await claimed(company, 'creation');
       if (claim === null) {
-        const record = await deps.store.getAccountDeploy(key);
+        const record = await company.read((rows) => rows.getAccountDeploy());
         let state: CompanyCreationState = 'unknown';
         try {
-          state = await standingOf(record);
+          state = await standingOf(company, record);
         } catch {
           /* The chain could not be asked: unknown says so. */
         }
@@ -303,16 +296,17 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
         return;
       }
       try {
-        await step(req, answerOnceReleased(res, claim), claim.renewed);
+        await step(req, company, answerOnceReleased(res, claim), claim.renewed);
       } finally {
         await claim.release();
       }
     };
 
   r.get('/api/accounts/:id/creation', ...guard, async (req, res) => {
-    const account = await accountOf(req);
-    const record = await deps.store.getAccountDeploy(account.id);
-    const state = await standingOf(record);
+    const company = deps.store.at(companyScopeOf(res));
+    await accountOf(company);
+    const record = await company.read((rows) => rows.getAccountDeploy());
+    const state = await standingOf(company, record);
     /* `replaceable` is the service's own reading of the recorded step's time to live; `now` is its clock, for a device whose own is wrong. */
     res.json({
       state,
@@ -327,12 +321,13 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
    * address is another company's, or the account as it stands now when it changed since it was read.
    */
   const recordTheDeploy = (
+    company: CompanyWritesAt,
     account: SealedAccount,
     opening: AccountOpeningRecord,
     address: Hex,
     sent: { readonly deploy: string; readonly insert: string }
   ): Promise<boolean | SealedAccount | null> =>
-    deps.store.inCompany(account.id, async (ops) => {
+    company.write(async (ops) => {
       const held = await ops.getAccount();
       if (held === null || partVersionsOf(held).deploy !== partVersionsOf(account).deploy) return held;
       const deploy = { ...sent, accountId: account.id, address, foundingKey: opening.foundingKey };
@@ -342,6 +337,7 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
     });
 
   const sendTheRecordedDeployAgain = async (
+    company: CompanyWritesAt,
     answer: Answer,
     account: SealedAccount,
     opening: AccountOpeningRecord,
@@ -358,8 +354,8 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
       });
       return;
     }
-    if ((await standingOf(recorded)) !== 'deploy-sent') {
-      await answer(200, { account: recorded.address, state: await standingOf(recorded) });
+    if ((await standingOf(company, recorded)) !== 'deploy-sent') {
+      await answer(200, { account: recorded.address, state: await standingOf(company, recorded) });
       return;
     }
     if (await cannotBeSent(recorded.deploy)) {
@@ -390,11 +386,11 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
   r.post(
     '/api/accounts/:id/creation',
     ...guard,
-    oneSendAtATime(async (req, answer, renewed) => {
+    oneSendAtATime(async (req, company, answer, renewed) => {
       const body = await deployAndInsertOf(req, answer);
       if (body === null) return;
-      const account = await accountOf(req);
-      const opening = await deps.store.getAccountOpening(account.id);
+      const account = await accountOf(company);
+      const opening = await company.read((rows) => rows.getAccountOpening());
       if (opening === null) {
         await answer(409, {
           nothingWasSent: true,
@@ -403,10 +399,10 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
         });
         return;
       }
-      const recorded = await deps.store.getAccountDeploy(account.id);
+      const recorded = await company.read((rows) => rows.getAccountDeploy());
       /* A retry sends what was recorded the first time, whatever it carries now. */
       if (recorded !== null) {
-        await sendTheRecordedDeployAgain(answer, account, opening, recorded, body, renewed);
+        await sendTheRecordedDeployAgain(company, answer, account, opening, recorded, body, renewed);
         return;
       }
       /* Both read before either is recorded or sent: nothing is paid for until both are exactly what they must be. */
@@ -417,7 +413,7 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
       }
       if (!(await bothCanBeSent(answer, body.data.deploy, body.data.insert))) return;
       const address = read.address;
-      const kept = HEX64.test(address) && (await recordTheDeploy(account, opening, address as Hex, body.data));
+      const kept = HEX64.test(address) && (await recordTheDeploy(company, account, opening, address as Hex, body.data));
       if (kept !== true) {
         await answer(409, {
           nothingWasSent: true,
@@ -451,12 +447,12 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
   r.post(
     '/api/accounts/:id/creation/again',
     ...guard,
-    oneSendAtATime(async (req, answer, renewed) => {
+    oneSendAtATime(async (req, company, answer, renewed) => {
       const body = await deployAndInsertOf(req, answer);
       if (body === null) return;
-      const account = await accountOf(req);
-      const opening = await deps.store.getAccountOpening(account.id);
-      const recorded = await deps.store.getAccountDeploy(account.id);
+      const account = await accountOf(company);
+      const opening = await company.read((rows) => rows.getAccountOpening());
+      const recorded = await company.read((rows) => rows.getAccountDeploy());
       if (opening === null || recorded === null) {
         await answer(409, {
           nothingWasSent: true,
@@ -464,7 +460,7 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
         });
         return;
       }
-      const standing = await standingOf(recorded);
+      const standing = await standingOf(company, recorded);
       /* Replaced once it has run out, and once it has too little life left to be sent: nobody sends it from here. */
       if (standing !== 'deploy-expired' && !(standing === 'deploy-sent' && (await mayBeReplaced(recorded.deploy)))) {
         await answer(409, {
@@ -495,7 +491,7 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
         insert: body.data.insert,
         recordedAt: now().toISOString()
       };
-      if (!(await replacedOn(answer, again, versionOf(recorded), 'the deploy'))) return;
+      if (!(await replacedOn(company, answer, again, versionOf(recorded), 'the deploy'))) return;
       const sent = await send(
         answer,
         account.id,
@@ -550,6 +546,7 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
 
   /** Reads and records a second step carried again in the place of the recorded one; undefined once refused. */
   const secondStepCarriedAgain = async (
+    company: CompanyWritesAt,
     answer: Answer,
     opening: AccountOpeningRecord,
     recorded: AccountDeploy,
@@ -581,13 +578,13 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
       return;
     }
     const replaced = { ...recorded, insert: body.data.insert, recordedAt: now().toISOString() };
-    return (await replacedOn(answer, replaced, versionOf(recorded), 'the second step')) ? replaced : undefined;
+    return (await replacedOn(company, answer, replaced, versionOf(recorded), 'the second step')) ? replaced : undefined;
   };
 
   r.post(
     '/api/accounts/:id/creation/finish',
     ...guard,
-    oneSendAtATime(async (req, answer, renewed) => {
+    oneSendAtATime(async (req, company, answer, renewed) => {
       const body = z
         .object({ insert: z.string().min(1).max(TX_LIMIT).optional() })
         .strict()
@@ -599,9 +596,9 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
         });
         return;
       }
-      const account = await accountOf(req);
-      const opening = await deps.store.getAccountOpening(account.id);
-      let recorded = await deps.store.getAccountDeploy(account.id);
+      const account = await accountOf(company);
+      const opening = await company.read((rows) => rows.getAccountOpening());
+      let recorded = await company.read((rows) => rows.getAccountDeploy());
       if (opening === null || recorded === null) {
         await answer(409, {
           nothingWasSent: true,
@@ -610,7 +607,7 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
         });
         return;
       }
-      let standing = await standingOf(recorded);
+      let standing = await standingOf(company, recorded);
       if (standing === 'finished' || standing === 'pay-key-owed') {
         await answer(200, { account: recorded.address, state: standing });
         return;
@@ -643,6 +640,7 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
       if (body.data.insert !== undefined && body.data.insert !== recorded.insert) {
         /* The same signed step, carried again: read as the first was, and recorded in its place before it is sent. */
         const replaced = await secondStepCarriedAgain(
+          company,
           answer,
           opening,
           recorded,

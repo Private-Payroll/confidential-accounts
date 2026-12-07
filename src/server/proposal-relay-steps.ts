@@ -14,27 +14,18 @@ import type { WiringName } from '../core/provenance.js';
 import type { SealedProposal } from '../core/types.js';
 import { messageOf, nameOf } from '../core/what-was-thrown.js';
 import { type CompanyOps, type PostgresStore, VersionMoved, versionOf } from '../db/postgres-store.js';
+import type { CompanyWriteScopeOf, PersonScopeOf } from '../db/scopes.js';
 import { ACTING_REFUSAL, actingSeatOf, type DirectorySeat } from '../midnight/seat-directory.js';
 import { feeAnswerCodeOf } from '../midnight/sponsor.js';
 import type { FirstSecretRunParts } from '../midnight/vault-start.js';
+import { personSignedInOf } from './authed.js';
 import type { ClosedOnChain } from './proposal-closed-on-chain.js';
-import { CHAIN_UNREAD, type DirectoryNow } from './seat-directory-route.js';
+import { companyScopeOf } from './request-scope.js';
+import { CHAIN_UNREAD, DirectoryChainUnread, type DirectoryNow, type DirectoryOf } from './seat-directory-route.js';
 import { AnotherRequestHoldsIt, answerHeld, type Claim, claimAt } from './send-claims.js';
 
 /** What these routes need of the service's store: the plain half of each proposal, and nothing sealed is read. */
-export type RelayStore = Pick<
-  PostgresStore,
-  | 'getProposal'
-  | 'putProposal'
-  | 'listProposals'
-  | 'getAccount'
-  | 'getRun'
-  | 'invitationById'
-  | 'inCompany'
-  | 'claimHeld'
-  | 'renewClaim'
-  | 'releaseClaim'
->;
+export type RelayStore = Pick<PostgresStore, 'at' | 'openInvitation' | 'invitation'>;
 
 /** What these routes need of the ledger: one read of the account, and the one door for a call a device proved. */
 export type RelayLedger = Pick<Ledger, 'status' | 'wiring'> & Partial<Pick<Ledger, 'submitProvenCall'>>;
@@ -43,13 +34,11 @@ export interface ProposalRelayDeps {
   readonly signedIn: express.RequestHandler;
   /** The company named in the path has the signed-in person as a member. */
   readonly member: express.RequestHandler;
-  /** The proposal named in the path is the company's of a member signed in. */
-  readonly ownsProposal: express.RequestHandler;
   /** Refuses, by name, a body that still carries a signing secret. */
   readonly refuseSigningSecret: express.RequestHandler;
   readonly store: RelayStore;
   readonly ledger: RelayLedger;
-  readonly directoryOf: (accountId: string) => Promise<DirectoryNow>;
+  readonly directoryOf: DirectoryOf;
   readonly recordRefusal: (method: string, path: string, status: number, kind: string, reason: string) => void;
   readonly now?: () => string;
   /** The wiring a run filed with a raise is kept under. */
@@ -131,24 +120,44 @@ export function relaySteps(deps: ProposalRelayDeps) {
     if (p === null) throw new NothingWasSent('this company holds no proposal by that name. Nothing was sent.');
     return p;
   };
-  const requireProposal = async (id: string): Promise<SealedProposal> => found(await deps.store.getProposal(id));
+  const requireProposal = async (scope: CompanyWriteScopeOf, id: string): Promise<SealedProposal> =>
+    found(await deps.store.at(scope).read((r) => r.getProposal(id)));
+  /** Lets the request on only when the proposal its path names is the checked company's; any other is not found. */
+  const proposalOfTheCompany: express.RequestHandler = (req, res, next) => {
+    deps.store
+      .at(companyScopeOf(res))
+      .read((r) => r.getProposal(String(req.params.proposal)))
+      .then(
+        (p) => (p === null ? res.status(404).json({ error: 'not found' }) : next()),
+        (e: unknown) => next(e)
+      );
+  };
+  /** The scope the company check made for this request, and the person the sign-in check admitted. */
+  const checkedOf = (res: express.Response) => ({ scope: companyScopeOf(res), person: personSignedInOf(res) });
+  /** The proposal a route's path names, with the scope and the person the checks made for it. */
+  const proposalAsked = (req: express.Request, res: express.Response) => ({
+    id: String(req.params.proposal),
+    ...checkedOf(res)
+  });
+  /** The company check, then the proposal's: every route on one proposal of a company passes both. */
+  const proposalGate: express.RequestHandler[] = [deps.member, proposalOfTheCompany];
   /** The proposal as the company's open transaction reads it. */
   const proposalIn = async (ops: CompanyOps, id: string): Promise<SealedProposal> => found(await ops.getProposal(id));
 
   /* The seat the signed-in person acts from now, by the filing key their device sent, or a refusal that sent nothing. */
   const actingSeat = async (
-    accountId: string,
-    person: unknown,
+    { scope, person }: { readonly scope: CompanyWriteScopeOf; readonly person: PersonScopeOf },
     filer: string,
     noEntry?: string
   ): Promise<DirectorySeat> => {
     let held: DirectoryNow;
     try {
-      held = await deps.directoryOf(accountId);
+      held = await deps.directoryOf(scope);
     } catch (e) {
+      if (!(e instanceof DirectoryChainUnread)) throw e;
       throw new NothingWasSent(`${CHAIN_UNREAD(e)}. Nothing was sent.`);
     }
-    const seat = actingSeatOf(held.dir, held.chain?.seats ?? null, String(person), filer as Hex);
+    const seat = actingSeatOf(held.dir, held.chain?.seats ?? null, person.person, filer as Hex);
     if (seat === 'no-entry' && noEntry !== undefined) throw new NothingWasSent(noEntry);
     if (typeof seat === 'string') throw new NothingWasSent(`${ACTING_REFUSAL[seat]}. Nothing was sent.`);
     return seat;
@@ -159,45 +168,46 @@ export function relaySteps(deps: ProposalRelayDeps) {
    * send, so when another write lands first it is made again on the newest. A change that returns its input writes nothing.
    */
   const onTheNewest = async (
+    scope: CompanyWriteScopeOf,
     id: string,
     change: (p: SealedProposal) => SealedProposal,
     read?: SealedProposal
   ): Promise<SealedProposal> => {
-    let latest = read ?? (await requireProposal(id));
+    let latest = read ?? (await requireProposal(scope, id));
     for (;;) {
       const next = change(latest);
       if (next === latest) return latest;
       try {
-        await deps.store.putProposal(next, versionOf(latest));
+        await deps.store.at(scope).write((ops) => ops.putProposal(next, versionOf(latest)));
         return next;
       } catch (e) {
         if (!(e instanceof VersionMoved)) throw e;
-        latest = await requireProposal(id);
+        latest = await requireProposal(scope, id);
       }
     }
   };
 
   /** The proposal as it is now with what `status` says of it, written down when that is news. */
-  const written = (id: string, status: LedgerStatus | null): Promise<SealedProposal> =>
-    onTheNewest(id, (p) => withTheChainsCount(p, status, now()));
+  const written = (scope: CompanyWriteScopeOf, id: string, status: LedgerStatus | null): Promise<SealedProposal> =>
+    onTheNewest(scope, id, (p) => withTheChainsCount(p, status, now()));
 
   /** The chain read once, a failure of it reading as no answer. */
-  const readTheChain = async (accountId: string): Promise<LedgerStatus | null> => {
+  const readTheChain = async (scope: CompanyWriteScopeOf): Promise<LedgerStatus | null> => {
     try {
-      return await deps.ledger.status(accountId);
+      return await deps.ledger.status(scope.company);
     } catch {
       return null;
     }
   };
 
   /** The one door for a call a device proved; a deployment without it sent nothing. */
-  const relay = async (accountId: string, tx: string, circuit: string, what: string, renewed: Claim['renewed']) => {
+  const relay = async (company: string, tx: string, circuit: string, what: string, renewed: Claim['renewed']) => {
     if (typeof deps.ledger.submitProvenCall !== 'function') {
       throw new NothingWasSent(
         `this deployment does not send transactions proved on a device, so ${what} was not sent. Nothing was sent.`
       );
     }
-    return deps.ledger.submitProvenCall(accountId, new Uint8Array(Buffer.from(tx, 'base64')), circuit, {
+    return deps.ledger.submitProvenCall(company, new Uint8Array(Buffer.from(tx, 'base64')), circuit, {
       started: renewed
     });
   };
@@ -205,12 +215,13 @@ export function relaySteps(deps: ProposalRelayDeps) {
   /* Runs `check` and claims `key` in one of the company's transactions, so a second request for the same send, on any */
   /* instance, is refused rather than sent beside it; released once the send's outcome is written down. */
   const held = async <T>(
-    accountId: string,
+    scope: CompanyWriteScopeOf,
     key: string,
     what: string,
     check: (ops: CompanyOps) => Promise<T>
   ): Promise<{ readonly checked: T } & Claim> => {
-    const { checked, at } = await deps.store.inCompany(accountId, async (ops) => {
+    const company = deps.store.at(scope);
+    const { checked, at } = await company.write(async (ops) => {
       const value = await check(ops);
       const position = await ops.takeClaim(key, WRITE_OVERDUE_AFTER_MS);
       if (position === null) {
@@ -220,13 +231,13 @@ export function relaySteps(deps: ProposalRelayDeps) {
       }
       return { checked: value, at: position };
     });
-    return { checked, ...claimAt(deps.store, accountId, key, at) };
+    return { checked, ...claimAt(company, key, at) };
   };
 
   /** Whether a send of `key` is claimed now, by a claim that has not lapsed: read in `ops`'s transaction when given. */
-  const sendClaimed = (accountId: string, key: string, ops?: CompanyOps): Promise<boolean> =>
+  const sendClaimed = (scope: CompanyWriteScopeOf, key: string, ops?: CompanyOps): Promise<boolean> =>
     ops === undefined
-      ? deps.store.claimHeld(accountId, key, WRITE_OVERDUE_AFTER_MS)
+      ? deps.store.at(scope).read((r) => r.claimHeld(key, WRITE_OVERDUE_AFTER_MS))
       : ops.claimHeld(key, WRITE_OVERDUE_AFTER_MS);
 
   /** A body that is not the one shape a route takes is refused as sending nothing. */
@@ -243,6 +254,9 @@ export function relaySteps(deps: ProposalRelayDeps) {
     json,
     now,
     requireProposal,
+    proposalGate,
+    checkedOf,
+    proposalAsked,
     proposalIn,
     actingSeat,
     onTheNewest,

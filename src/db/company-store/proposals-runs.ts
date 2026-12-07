@@ -1,7 +1,6 @@
 /** Proposals and runs: each signed filing kept as it was sent, with the columns a guard reads and the service's fields. */
 import { createHash } from 'node:crypto';
 
-import type { Sql } from 'postgres';
 import { z } from 'zod';
 
 import { canonical } from '../../core/crypto.js';
@@ -66,27 +65,28 @@ const file = async (s: CompanyWrite, table: Filings, id: string, version: number
 
 /**
  * Writes a proposal on the version read (0 for a new one); its signed filing is kept once and never changes.
- * @throws VersionMoved when the proposal moved; RowTaken when another proposal holds its id or its live change.
+ * @throws VersionMoved when the proposal moved or its id is kept; RowTaken when another live proposal carries its change.
  */
 export const putProposal = async (s: CompanyWrite, p: SealedProposal, builtOn: number): Promise<number> => {
   const { filing, service } = proposalParts(p);
   const text = canonical(filing);
-  const held = await newestFiling(s, 'proposal_filings', p.id);
-  if (held !== undefined && held.body !== text)
-    throw new Error(`proposal ${p.id} was filed signed, and its filing never changes. Nothing was written.`);
+  /* Written first so a new proposal under a kept id is refused by its key, as VersionMoved. */
   const written = await writeVersioned(
     s,
     { table: 'proposals', keys: { id: p.id }, columns: { status: p.status, digest: p.digest }, born: true },
     { ...service, record: digestOf(text) },
     builtOn
   );
+  const held = await newestFiling(s, 'proposal_filings', p.id);
+  if (held !== undefined && held.body !== text)
+    throw new Error(`proposal ${p.id} was filed signed, and its filing never changes. Nothing was written.`);
   if (held === undefined) await file(s, 'proposal_filings', p.id, 1, text);
   return written;
 };
 
 /**
  * Writes a run on the version read (0 for a new one); a changed filing is kept as the filing's next version.
- * @throws VersionMoved when the run moved; RowTaken when another company holds its id.
+ * @throws VersionMoved when the run moved or, for a new run, when its id is kept with another body.
  */
 export const putRun = async (s: CompanyWrite, r: SealedRun, builtOn: number): Promise<number> => {
   const { filing, service } = runParts(r);
@@ -195,8 +195,3 @@ export const listRuns = (s: CompanyScope): Promise<SealedRun[]> => runsWhere(s, 
 
 /** The company's runs of one period. */
 export const runsOfPeriod = (s: CompanyScope, period: string): Promise<SealedRun[]> => runsWhere(s, null, period);
-
-/** The company a proposal or run id belongs to, while a bare id is unique. */
-export const companyOfId = async (sql: Sql, table: 'proposals' | 'runs', id: string): Promise<string | null> =>
-  z.array(z.object({ company: z.string() })).parse(await sql`SELECT company FROM ${sql(table)} WHERE id = ${id}`)[0]
-    ?.company ?? null;
