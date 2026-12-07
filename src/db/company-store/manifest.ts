@@ -1,4 +1,4 @@
-/** A company's manifest: the rule that admits entries, over five indexed questions, and the statements that enter them. */
+/** A company's manifest: the rule that admits entries, over a few indexed reads, and the statements that enter them. */
 import { z } from 'zod';
 
 import type { ManifestEntry } from '../../midnight/record-manifest.js';
@@ -8,8 +8,6 @@ import { FOUNDING_RECORDS } from '../../midnight/records-held.js';
 import type { CompanyScope, CompanyWrite } from '../company-store.js';
 import { asJson, insertRows } from './versioned.js';
 
-const newestRow = z.array(z.object({ v: z.number().nullable() }));
-
 /** What the rule asks of a company's manifest as it stands. */
 export interface ManifestReads {
   /** The newest version of a record entered, or 0 when none is. */
@@ -18,8 +16,8 @@ export interface ManifestReads {
   held(key: string, version: number, digest: string): Promise<boolean>;
   /** Whether any version of this record is entered with this digest. */
   named(key: string, digest: string): Promise<boolean>;
-  /** Whether this version of this record is entered. */
-  versionHeld(key: string, version: number): Promise<boolean>;
+  /** Whether the first version of this record is entered. */
+  firstHeld(key: string): Promise<boolean>;
   /** Whether the company has filed any tree header. */
   anyHeader(): Promise<boolean>;
 }
@@ -35,10 +33,12 @@ const FOUNDING_KEYS: ReadonlySet<string> = new Set(FOUNDING_RECORDS.map(recordKe
 /**
  * Which of `entries` are new, or the first refused; an exact repeat is skipped, so a retried filing changes nothing.
  * A founding record's first version may arrive after a later one until the company files its first tree header.
+ * @param aRepeatIsRefused refuse a version already held, for entries that must be entered under their own id.
  */
 export const admitted = async (
   entries: readonly ManifestEntry[],
-  kept: ManifestReads
+  kept: ManifestReads,
+  aRepeatIsRefused = false
 ): Promise<{ readonly fresh: ManifestEntry[] } | { readonly refused: ManifestRefusal }> => {
   const beforeTheFirstHeader = !(await kept.anyHeader());
   const newest = new Map<string, number>();
@@ -46,14 +46,14 @@ export const admitted = async (
   const fresh: ManifestEntry[] = [];
   for (const e of entries) {
     const key = recordKeyOf(e);
-    if (await kept.held(key, e.version, e.digest)) continue;
+    if (!aRepeatIsRefused && (await kept.held(key, e.version, e.digest))) continue;
     const above = newest.get(key) ?? (await kept.newest(key));
     const foundingLate =
       beforeTheFirstHeader &&
       e.version === 1 &&
       FOUNDING_KEYS.has(key) &&
       !named.has(`${key}@1`) &&
-      !(await kept.versionHeld(key, 1));
+      !(await kept.firstHeld(key));
     if (e.version < above && !foundingLate) return { refused: { entry: e, why: 'superseded', newest: above } };
     if (e.version === above) return { refused: { entry: e, why: 'not-newer', newest: above } };
     if (named.has(`${key}@${e.digest}`) || (await kept.named(key, e.digest)))
@@ -66,35 +66,53 @@ export const admitted = async (
   return { fresh };
 };
 
-/** The five questions, each one indexed query in the company's scope. */
-export const manifestReadsOf = (s: CompanyScope): ManifestReads => ({
-  newest: async (key) => {
-    const [row] = newestRow.parse(
-      await s.sql`SELECT max(version) AS v FROM manifest_entries WHERE company = ${s.company} AND record_key = ${key}`
-    );
-    return row?.v ?? 0;
-  },
-  held: async (key, version, digest) =>
-    (
-      await s.sql`
-      SELECT 1 FROM manifest_entries
-      WHERE company = ${s.company} AND record_key = ${key} AND version = ${version} AND digest = ${digest}`
-    ).length > 0,
-  named: async (key, digest) =>
-    (
-      await s.sql`
-      SELECT 1 FROM manifest_entries WHERE company = ${s.company} AND record_key = ${key} AND digest = ${digest} LIMIT 1`
-    ).length > 0,
-  versionHeld: async (key, version) =>
-    (
-      await s.sql`
-      SELECT 1 FROM manifest_entries WHERE company = ${s.company} AND record_key = ${key} AND version = ${version}`
-    ).length > 0,
-  anyHeader: async () => (await s.sql`SELECT 1 FROM tree_headers WHERE company = ${s.company} LIMIT 1`).length > 0
-});
+const keptRows = z.array(z.object({ record_key: z.string(), version: z.number(), digest: z.string() }));
+const newestRows = z.array(z.object({ record_key: z.string(), version: z.number() }));
+const firstRows = z.array(z.object({ record_key: z.string() }));
+
+/** The rule's questions about `entries`, read in four indexed statements however many entries there are. */
+export const manifestReadsAbout = async (
+  s: CompanyScope,
+  entries: readonly ManifestEntry[]
+): Promise<ManifestReads> => {
+  const keys = [...new Set(entries.map(recordKeyOf))];
+  const newest = newestRows.parse(
+    await s.sql`
+      SELECT DISTINCT ON (record_key) record_key, version FROM manifest_entries
+      WHERE company = ${s.company} AND record_key = ANY(${keys}) ORDER BY record_key, version DESC`
+  );
+  const named = keptRows.parse(
+    await s.sql`
+      SELECT record_key, version, digest FROM manifest_entries
+      WHERE company = ${s.company} AND (record_key, digest) IN (
+        SELECT * FROM unnest(${entries.map(recordKeyOf)}::text[], ${entries.map((e) => e.digest)}::text[]))`
+  );
+  const first = new Set(
+    firstRows
+      .parse(
+        await s.sql`
+        SELECT record_key FROM manifest_entries WHERE company = ${s.company} AND version = 1 AND record_key = ANY(${keys})`
+      )
+      .map((r) => r.record_key)
+  );
+  const anyHeader = (await s.sql`SELECT 1 FROM tree_headers WHERE company = ${s.company} LIMIT 1`).length > 0;
+  const asked = (key: string): string => {
+    if (!keys.includes(key)) throw new Error(`the manifest was not read for ${key}, so nothing is answered of it.`);
+    return key;
+  };
+  const namedAs = (key: string, digest: string) =>
+    named.filter((r) => r.record_key === asked(key) && r.digest === digest);
+  return {
+    newest: async (key) => newest.find((r) => r.record_key === asked(key))?.version ?? 0,
+    held: async (key, version, digest) => namedAs(key, digest).some((r) => r.version === version),
+    named: async (key, digest) => namedAs(key, digest).length > 0,
+    firstHeld: async (key) => first.has(asked(key)),
+    anyHeader: async () => anyHeader
+  };
+};
 
 /** Enters entries the rule did not check (a tree header's own), in order, in one statement. */
-export const enterEntries = (s: CompanyWrite, entries: readonly ManifestEntry[]): Promise<void> =>
+const enterEntries = (s: CompanyWrite, entries: readonly ManifestEntry[]): Promise<void> =>
   insertRows(
     s,
     'manifest_entries',
@@ -112,12 +130,16 @@ export const enterEntries = (s: CompanyWrite, entries: readonly ManifestEntry[])
     'refuse'
   );
 
-/** Admits entries by the rule and enters the ones it admits; the first refusal, or null. */
+/**
+ * Admits entries by the rule and enters the ones it admits; the first refusal, or null.
+ * @param aRepeatIsRefused refuse a version already held, as a tree header's own entries must be entered under their id.
+ */
 export const enterInManifest = async (
   s: CompanyWrite,
-  entries: readonly ManifestEntry[]
+  entries: readonly ManifestEntry[],
+  aRepeatIsRefused = false
 ): Promise<ManifestRefusal | null> => {
-  const ruled = await admitted(entries, manifestReadsOf(s));
+  const ruled = await admitted(entries, await manifestReadsAbout(s, entries), aRepeatIsRefused);
   if ('refused' in ruled) return ruled.refused;
   await enterEntries(s, ruled.fresh);
   return null;

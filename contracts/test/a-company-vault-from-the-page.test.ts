@@ -69,17 +69,24 @@ import { ACCOUNT_CIRCUITS_SERVED_TO_A_DEVICE, VAULT_CIRCUITS } from '../../src/m
 import { MemorySealedPoolStore, SealedNotePool } from '../../src/midnight/vault-pool.js';
 import { companyVaultRoutes, type VaultChain } from '../../src/server/company-vaults.js';
 import { proposalRelayRoutes } from '../../src/server/proposal-relays.js';
+import { companyCheck } from '../../src/server/readers-route.js';
 import { filedAsIn, recordManifestRoutes } from '../../src/server/record-manifest-route.js';
 import { directoryOf, seatDirectoryRoutes } from '../../src/server/seat-directory-route.js';
 import { accountVerifierKeysIn } from '../../src/server/vault-chain.js';
-import { mountVaultRecords, vaultAccountFromTheIndexer } from '../../src/server/vault-records-authority.js';
-import { readEachOf } from '../../src/server/vault-records-kept-in-memory.test-support.js';
+import {
+  companyVaultAt,
+  mountVaultRecords,
+  vaultAccountFromTheIndexer
+} from '../../src/server/vault-records-authority.js';
+import { keptInMemory } from '../../src/server/vault-records-kept-in-memory.test-support.js';
 import { aLedgerUnderneath } from '../../src/testing/a-ledger-underneath-answering-only-what-a-test-hands-it.js';
 import { accountAddressFrom } from '../../src/testing/branded-ids.js';
 import { aServedDatabase } from '../../src/testing/fresh-store.js';
 import { keptNowIn } from '../../src/testing/kept-now.js';
 import { portOf } from '../../src/testing/port-of.js';
+import { theMembersScope } from '../../src/testing/scopes-through-their-checks.js';
 import { servedBytes } from '../../src/testing/served-state.js';
+import { signedInByTheTestHeader } from '../../src/testing/signed-in-here.js';
 import { storeReachOver, viewOver } from '../../src/testing/writes-over-a-send.js';
 import { ChainLedger } from '../../src/wiring/chain.js';
 import {
@@ -289,6 +296,7 @@ describe.skipIf(!KEYS_ON_DISK)(
     let server: ReturnType<express.Express['listen']>;
     let base: string;
     let store: PostgresStore;
+    let served: Awaited<ReturnType<typeof aServedDatabase>>;
     let companyRecords: PostgresCompanyRecords;
     const keptNow = keptNowIn(() => store);
     let viewingKey: Hex;
@@ -459,7 +467,8 @@ describe.skipIf(!KEYS_ON_DISK)(
       /* The depositor's wallet holds its own private coins before anything else is on the chain. */
       depositor = aWalletThatPaysPrivately(NET);
       chain.seed(aTransaction(depositor.seedTransaction(TOKEN_HEX, [100_000n, 100_000n, 100_000n, 100_000n])));
-      ({ store, records: companyRecords } = await aServedDatabase());
+      served = await aServedDatabase();
+      ({ store, records: companyRecords } = served);
       label = drawCompanyLabel();
       words = newWords().join(' ');
       /* The founding seat as the founding signer's device makes it: its leaf commits to their wallet's key for the company. */
@@ -527,39 +536,28 @@ describe.skipIf(!KEYS_ON_DISK)(
           []
         )
       );
-      await store.recordAccountOpening({
-        accountId: ACCOUNT_ID,
-        foundingKey: made.foundingKey,
-        foundingLeaf: hex(leafOfDevice(founder)),
-        companyLabel: label
-      });
-      await store.recordAccountDeploy({
-        accountId: ACCOUNT_ID,
-        address: company,
-        foundingKey: made.foundingKey,
-        recordedAt: new Date().toISOString(),
-        deploy: base64FromBytes(made.deploy.proven),
-        insert: base64FromBytes(made.insert.proven)
-      });
+      await keptNow.at(ACCOUNT_ID).write((ops) =>
+        ops.recordAccountOpening({
+          accountId: ACCOUNT_ID,
+          foundingKey: made.foundingKey,
+          foundingLeaf: hex(leafOfDevice(founder)),
+          companyLabel: label
+        })
+      );
+      await keptNow.at(ACCOUNT_ID).write((ops) =>
+        ops.recordAccountDeploy({
+          accountId: ACCOUNT_ID,
+          address: company,
+          foundingKey: made.foundingKey,
+          recordedAt: new Date().toISOString(),
+          deploy: base64FromBytes(made.deploy.proven),
+          insert: base64FromBytes(made.insert.proven)
+        })
+      );
 
       const app = express();
-      const signedIn: express.RequestHandler = (req, res, next) => {
-        const p = req.headers['x-test-person'];
-        if (typeof p !== 'string') {
-          res.status(401).json({ error: 'not signed in' });
-          return;
-        }
-        (req as { userId?: string }).userId = p;
-        next();
-      };
-      const member: express.RequestHandler = async (req, res, next) => {
-        const a = await store.getAccount(String(req.params.id));
-        if (!a || !a.memberUserIds.includes((req as { userId?: string }).userId!)) {
-          res.status(404).json({ error: 'account not found' });
-          return;
-        }
-        next();
-      };
+      const signedIn = signedInByTheTestHeader(() => served.sql);
+      const member = companyCheck;
       /* An event as the service passes it on: its index in decimal. */
       const servedOnTheWire = (transactionHash: string, e: L.Event) => {
         const { mtIndex, ...rest } = detailsOf(e.content);
@@ -677,7 +675,7 @@ describe.skipIf(!KEYS_ON_DISK)(
        * with them, through the same sending the service's ledger does for a vault's start, read by the same reader.
        */
       app.get('/api/accounts/:id/proposals', signedIn, member, async (req, res) => {
-        res.json(await store.listProposals(String(req.params.id)));
+        res.json(await keptNow.at(String(req.params.id)).read((r) => r.listProposals()));
       });
       app.use(
         proposalRelayRoutes({
@@ -685,15 +683,11 @@ describe.skipIf(!KEYS_ON_DISK)(
           member,
           store,
           refuseSigningSecret: (_q, _r, next) => next(),
-          ownsProposal: async (req, res, next) =>
-            (await store.getProposal(String(req.params.id))) === null
-              ? res.status(404).json({ error: 'not found' })
-              : next(),
-          directoryOf: (id) =>
+          directoryOf: (scope) =>
             directoryOf(
               store,
               directoryChainOver(() => chain.contract(company)),
-              id
+              scope
             ),
           wiring: () => 'simulated',
           ledger: {
@@ -740,19 +734,15 @@ describe.skipIf(!KEYS_ON_DISK)(
       serverStores = new Map(RECORDS.map((r) => [r, new MemorySealedPoolStore()]));
       mountVaultRecords(app, {
         signedIn,
-        records: { of: (r) => serverStores.get(r)!, readEach: readEachOf((r) => serverStores.get(r)!) },
+        member,
+        records: keptInMemory((r) => serverStores.get(r)!),
         accountOf: vaultAccountFromTheIndexer({
           queryContractState: async (a) => {
             const c = chain.contract(a);
             return c === null ? null : servedBytes(c.serialize());
           }
         }),
-        companies: async () =>
-          (await store.listAccounts()).map((a) => ({
-            id: a.id,
-            contractAddress: company,
-            memberUserIds: a.memberUserIds
-          })),
+        vaultOf: companyVaultAt(store),
         mayFileUnder: mayFileUnderOver(
           store,
           directoryChainOver(() => chain.contract(company))
@@ -764,17 +754,17 @@ describe.skipIf(!KEYS_ON_DISK)(
           signedIn,
           member,
           store,
-          directoryOf: (id) =>
+          directoryOf: (scope) =>
             directoryOf(
               store,
               directoryChainOver(() => chain.contract(company)),
-              id
+              scope
             ),
           filedAs: filedAsIn({
             company: companyRecords,
-            vault: { of: (r) => serverStores.get(r)! },
-            runs: (c) => store.listRuns(c),
-            proposals: (c) => store.listProposals(c)
+            vault: keptInMemory((r) => serverStores.get(r)!),
+            runs: (scope) => store.at(scope).read((r) => r.listRuns()),
+            proposals: (scope) => store.at(scope).read((r) => r.listProposals())
           })
         })
       );
@@ -888,7 +878,7 @@ describe.skipIf(!KEYS_ON_DISK)(
         account: company,
         accountState: () => chain.contract(company),
         deployed: () => deployed,
-        roster: async () => openAccount((await store.getAccount(ACCOUNT_ID))!, viewingKey)
+        roster: async () => openAccount((await keptNow.at(ACCOUNT_ID).read((r) => r.getAccount()))!, viewingKey)
       });
     const records =
       (secret = signing.secret) =>
@@ -928,7 +918,7 @@ describe.skipIf(!KEYS_ON_DISK)(
         account: company,
         accountState: () => chain.contract(company),
         deployed: () => deployed,
-        roster: async () => openAccount((await store.getAccount(ACCOUNT_ID))!, viewingKey)
+        roster: async () => openAccount((await keptNow.at(ACCOUNT_ID).read((r) => r.getAccount()))!, viewingKey)
       });
     /* Who holds the company and which vaults it adopted, as the signer's own wallet reads them off the chain for each step. */
     const walletReads = walletReadsOver(() => chain.contract(company), { state: () => deployed, label: () => label });
@@ -964,7 +954,8 @@ describe.skipIf(!KEYS_ON_DISK)(
             vault: vaultInState(vaultAddress, chain.held(v).serialize())
           };
         },
-        roster: async () => rosterVaultKeys(openAccount((await store.getAccount(ACCOUNT_ID))!, viewingKey)),
+        roster: async () =>
+          rosterVaultKeys(openAccount((await keptNow.at(ACCOUNT_ID).read((r) => r.getAccount()))!, viewingKey)),
         /* Each reader's seat's opening, from the company's directory as this device believes it. */
         directory: directoryBelievedOver({
           viewingKey,
@@ -974,14 +965,14 @@ describe.skipIf(!KEYS_ON_DISK)(
           account: company,
           accountState: () => chain.contract(company),
           deployed: () => deployed,
-          roster: async () => openAccount((await store.getAccount(ACCOUNT_ID))!, viewingKey)
+          roster: async () => openAccount((await keptNow.at(ACCOUNT_ID).read((r) => r.getAccount()))!, viewingKey)
         })
       }
     });
-    const giveKeys = () =>
+    const giveKeys = async () =>
       keysFoldedIntoTheRoster(
         store,
-        ACCOUNT_ID,
+        await theMembersScope(served.sql, 'ada', ACCOUNT_ID),
         viewingKey,
         label,
         company,
@@ -1070,7 +1061,7 @@ describe.skipIf(!KEYS_ON_DISK)(
       expect(held.committee.map((k: { value: string }) => k.value)).toEqual([committee.value]);
       expect(held.threshold).toBe(1);
       expect(held.counter).toBe(0n);
-      expect(await store.getCompanyVault(vault)).toMatchObject({
+      expect(await keptNow.at(ACCOUNT_ID).read((r) => r.getCompanyVault(vault))).toMatchObject({
         bornHeld: true,
         intended: { committee: [committee], threshold: 1 }
       });
@@ -1104,7 +1095,7 @@ describe.skipIf(!KEYS_ON_DISK)(
       const listed = listedHere(
         await directoryHereNow()(kindAsked('proposal')),
         'proposal',
-        await store.listProposals(ACCOUNT_ID),
+        await keptNow.at(ACCOUNT_ID).read((r) => r.listProposals()),
         'proposal'
       );
       const kinds = listed.map((p) => {

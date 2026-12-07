@@ -60,9 +60,9 @@ import {
   ORIGIN,
   OTHER,
   OTHER_LABEL,
-  peopleRecords,
-  sendAs,
-  store
+  readCompany,
+  recordsUnder,
+  sendAs
 } from './a-company-of-two-seats.test-support.js';
 
 aCompanyOfTwoSeats();
@@ -80,7 +80,8 @@ describe('A CODE ENDS WHERE A LINK DOES: THE SAME PACKAGE, THE SAME SEAT REQUEST
       signJoinCode(identityFromSecret(new Uint8Array(32).fill(n)), label, person, parts);
   const opened = (pending: { sealed: { ephemeral: string; iv: string; tag: string; body: string } }) =>
     openFromInbox<PendingSignerPayload>(pending.sealed, CO, KEY);
-  const pendingOf = async (id: string) => (await store().getAccount(CO))!.pendingSigners.find((p) => p.id === id)!;
+  const pendingOf = async (id: string) =>
+    (await readCompany((r) => r.getAccount()))!.pendingSigners.find((p) => p.id === id)!;
 
   it("A SIGNER'S CODE AND A SIGNER'S LINK END IN THE SAME SEAT REQUEST, EACH WITH ITS OWN SPENT INVITATION", async () => {
     /* One wallet's keys, used both ways in at the one role a code can be added at, so the leaf's opening is the same in both requests. */
@@ -124,7 +125,7 @@ describe('A CODE ENDS WHERE A LINK DOES: THE SAME PACKAGE, THE SAME SEAT REQUEST
     );
     /* RED WHEN: the keys of a code are not made and kept on the joiner's own device. */
     expect(sealedForCode).toHaveLength(1);
-    const listedBefore = (await store().listInvites(CO)).length;
+    const listedBefore = (await readCompany((r) => r.listInvites())).length;
     const added = await addSignerFromCodeHere(
       ACME,
       ADA,
@@ -166,8 +167,8 @@ describe('A CODE ENDS WHERE A LINK DOES: THE SAME PACKAGE, THE SAME SEAT REQUEST
     /* RED WHEN: a code's seat request is filed under anybody but the sign-in its code names. */
     expect((await pendingOf(added.id)).userId).toBe('fen');
     /* RED WHEN: a code's seat has no invitation behind it, or one still open after the seat request spent it. */
-    expect((await store().listInvites(CO)).length).toBe(listedBefore + 1);
-    expect((await store().listInvites(CO)).find((i) => i.subjectId === added.id)).toMatchObject({
+    expect((await readCompany((r) => r.listInvites())).length).toBe(listedBefore + 1);
+    expect((await readCompany((r) => r.listInvites())).find((i) => i.subjectId === added.id)).toMatchObject({
       kind: 'signer',
       acceptedAt: expect.any(String),
       createdBy: 'ada'
@@ -228,7 +229,7 @@ describe('A CODE ENDS WHERE A LINK DOES: THE SAME PACKAGE, THE SAME SEAT REQUEST
       leafCommitment: '7c'.repeat(32)
     });
     if (code.parts.kind !== 'signer') throw new Error('the wallet signed a code for another kind');
-    const before = (await store().listInvites(CO)).length;
+    const before = (await readCompany((r) => r.listInvites())).length;
     /* RED WHEN: a code whose keys were changed after the wallet signed it is taken. */
     await expect(
       addSignerFromCodeHere(
@@ -274,7 +275,7 @@ describe('A CODE ENDS WHERE A LINK DOES: THE SAME PACKAGE, THE SAME SEAT REQUEST
       )
     ).rejects.toBeInstanceOf(CodeNotTaken);
     /* RED WHEN: a refused code still files an invitation. */
-    expect((await store().listInvites(CO)).length).toBe(before);
+    expect((await readCompany((r) => r.listInvites())).length).toBe(before);
   });
 
   it('A CODE IS TAKEN ONLY WITH THE OPENING THAT MAKES ITS LEAF FOR THE WALLET THAT SIGNED IT', async () => {
@@ -299,7 +300,7 @@ describe('A CODE ENDS WHERE A LINK DOES: THE SAME PACKAGE, THE SAME SEAT REQUEST
       if (typeof read === 'string') throw new Error(`the code is refused: ${read}`);
       return read;
     };
-    const before = (await store().listInvites(CO)).length;
+    const before = (await readCompany((r) => r.listInvites())).length;
     const { opening: _none, seatAddress: _noAddress, ...bare } = code(mo.code);
     /* RED WHEN: a code with no opening is taken, so no approving device could see whose wallet its leaf is made for. */
     await expect(
@@ -385,7 +386,7 @@ describe('A CODE ENDS WHERE A LINK DOES: THE SAME PACKAGE, THE SAME SEAT REQUEST
       )
     ).rejects.toThrow(/does not show that its seat is made for the wallet that signed it/);
     /* RED WHEN: a refused code still files an invitation. */
-    expect((await store().listInvites(CO)).length).toBe(before);
+    expect((await readCompany((r) => r.listInvites())).length).toBe(before);
     /* RED WHEN: a payee's code carrying an opening is read as a code at all. */
     expect(readJoinCode(writeJoinCode({ ...danasCode(), opening: code(mo.code).opening }), LABEL)).toBe('not-a-code');
   });
@@ -414,14 +415,14 @@ describe('A CODE ENDS WHERE A LINK DOES: THE SAME PACKAGE, THE SAME SEAT REQUEST
     expect(
       (await fromAda(`/api/invites/${made.id}/accept-signer`, { method: 'POST', body: body('bo') })).body
     ).toMatchObject({ refused: 'already-on-this-account' });
-    expect((await store().invitationById(made.id))!.acceptedAt).toBeUndefined();
+    expect((await readCompany((r) => r.invitationById(made.id)))!.acceptedAt).toBeUndefined();
     /* RED WHEN: a seat that may invite files a seat request for somebody else on an invitation another seat made. */
-    await keptNow.invite({ ...(await store().invitationById(made.id))!, createdBy: 'bo' });
+    await keptNow.invite({ ...(await readCompany((r) => r.invitationById(made.id)))!, createdBy: 'bo' });
     expect(
       (await fromAda(`/api/invites/${made.id}/accept-signer`, { method: 'POST', body: body('jo') })).body
     ).toMatchObject({ refused: 'not-yours-to-accept-for' });
     /* RED WHEN: the seat that made it files for somebody else while the chain no longer holds its seat, read against the chain now. */
-    await keptNow.invite({ ...(await store().invitationById(made.id))!, createdBy: 'ada' });
+    await keptNow.invite({ ...(await readCompany((r) => r.invitationById(made.id)))!, createdBy: 'ada' });
     const now = chains.get(CO)!;
     chains.set(CO, { ...now, seats: { ...now.seats, seats: now.seats.seats.filter((x) => x !== ADA.seat) } });
     try {
@@ -432,11 +433,14 @@ describe('A CODE ENDS WHERE A LINK DOES: THE SAME PACKAGE, THE SAME SEAT REQUEST
       chains.set(CO, now);
     }
     /* RED WHEN: the seat that made it is found by its person alone, not by the filing key it made the invitation under. */
-    await keptNow.invite({ ...(await store().invitationById(made.id))!, createdByKey: 'ab'.repeat(32) as Hex });
+    await keptNow.invite({
+      ...(await readCompany((r) => r.invitationById(made.id)))!,
+      createdByKey: 'ab'.repeat(32) as Hex
+    });
     expect(
       (await fromAda(`/api/invites/${made.id}/accept-signer`, { method: 'POST', body: body('jo') })).body
     ).toMatchObject({ refused: 'not-yours-to-accept-for' });
-    expect((await store().invitationById(made.id))!.acceptedAt).toBeUndefined();
+    expect((await readCompany((r) => r.invitationById(made.id)))!.acceptedAt).toBeUndefined();
   });
 
   it("A PAYEE'S CODE AND A PAYEE'S LINK HAND OVER THE SAME PACKAGE", async () => {
@@ -447,13 +451,21 @@ describe('A CODE ENDS WHERE A LINK DOES: THE SAME PACKAGE, THE SAME SEAT REQUEST
     const made = await inviteHere(ACME, ADA, 'employee', DANA, ORIGIN, writesOver(fromAda));
     const linked = await acceptAsPayeeHere(await openInvitationHere(made.link, sendAs(null)), code, sendAs('dana'));
     /* RED WHEN: the two ways hand over different packages. */
-    const byCode = openFromInbox<JoinCode>((await store().handoversFor(CO, [added.person], 'employee'))[0]!, CO, KEY);
-    const byLink = openFromInbox<JoinCode>((await store().handoversFor(CO, [made.person!], 'employee'))[0]!, CO, KEY);
+    const byCode = openFromInbox<JoinCode>(
+      (await readCompany((r) => r.handoversFor([added.person], 'employee')))[0]!,
+      CO,
+      KEY
+    );
+    const byLink = openFromInbox<JoinCode>(
+      (await readCompany((r) => r.handoversFor([made.person!], 'employee')))[0]!,
+      CO,
+      KEY
+    );
     expect(byCode).toEqual(code);
     expect(byLink).toEqual(code);
     expect(added.fingerprint).toBe(linked.fingerprint);
     /* RED WHEN: a payee added from a code is not on the payroll as a person record, waiting to be admitted. */
-    expect(await peopleRecords().companyOfPerson(added.person)).toBe(CO);
+    expect((await (await recordsUnder()).peopleOf()).map((r) => r.id)).toContain(added.person);
     expect((await newestPerson(added.person))!.facts!.status).toBe('pending');
   });
 });

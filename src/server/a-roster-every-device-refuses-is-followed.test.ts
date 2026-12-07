@@ -61,11 +61,14 @@ aCompanyOfTwoSeats(
   (app, deps) => {
     app.get('/api/accounts/:id', deps.signedIn, deps.member, async (req, res) => {
       const id = String(req.params.id);
-      res.json({ ...(await store().getAccount(id)), roster: await store().newestRoster(id) });
+      res.json({
+        ...(await keptNow.at(id).read((r) => r.getAccount())),
+        roster: await keptNow.at(id).read((reads) => reads.newestRoster())
+      });
     });
     /* The company's proposals, as the whole server serves them: what a device reads for who waits for a seat the roster leaves out. */
     app.get('/api/accounts/:id/proposals', deps.signedIn, deps.member, async (req, res) => {
-      res.json(await store().listProposals(String(req.params.id)));
+      res.json(await keptNow.at(String(req.params.id)).read((r) => r.listProposals()));
     });
     app.use(
       signerRoutes({
@@ -169,10 +172,10 @@ const files = async (by: Seat, next: RosterSecrets) => {
 };
 /** The newest version as the service keeps it, opened. */
 const newest = async () => {
-  const rec = (await store().newestRoster(CO))!;
+  const rec = (await keptNow.at(CO).read((reads) => reads.newestRoster()))!;
   return {
     version: rec.version,
-    signers: openAccount({ ...(await store().getAccount(CO))!, roster: rec }, KEY, rec).signers
+    signers: openAccount({ ...(await keptNow.at(CO).read((r) => r.getAccount()))!, roster: rec }, KEY, rec).signers
   };
 };
 const shown = (a: Account) => a.signers.map((x) => x.id).sort();
@@ -183,11 +186,13 @@ beforeAll(async () => {
   await keptNow.account(sealAccount(account, KEY, [], 0));
   /* Cy was admitted and his own device filed his entry: every device believes him. */
   expect(
-    await store().fileDirectory(CO, {
-      company: CO,
-      version: (await store().directoryFilingsOf(CO)).length + 1,
-      change: { kind: 'claim', entry: CY.entry }
-    })
+    await keptNow.at(CO).write(async (ops) =>
+      ops.fileDirectory({
+        company: CO,
+        version: (await ops.directoryFilingsOf()).length + 1,
+        change: { kind: 'claim', entry: CY.entry }
+      })
+    )
   ).toBe(true);
   onChain(ADA, BO, CY);
 });
@@ -222,7 +227,7 @@ describe('A VERSION EVERY DEVICE REFUSES IS FOLLOWED', () => {
       await expect(readOn(s), s.person).rejects.toThrow(/does not believe the company's roster/u);
     /* RED WHEN: a seat whose role files no roster files the version that follows, which every device refuses in turn. */
     expect(await fileTheRosterFollowedHere(doorsOf(BO))).toBeNull();
-    expect((await store().newestRoster(CO))!.version).toBe(bos);
+    expect((await keptNow.at(CO).read((reads) => reads.newestRoster()))!.version).toBe(bos);
     /* RED WHEN: a version refused for who filed it is not followed by a seat that may file one. */
     expect(await fileTheRosterFollowedHere(doorsOf(ADA))).toBe(bos + 1);
     for (const s of [ADA, BO, CY])
@@ -282,10 +287,10 @@ describe('THE VERSION FILED NEXT DROPS ONLY ENTRIES REFUSED FOR GOOD', () => {
       },
       viewOver(apiAs('bo'), CO)
     );
-    const before = (await store().newestRoster(CO))!.version;
+    const before = (await keptNow.at(CO).read((reads) => reads.newestRoster()))!.version;
     /* RED WHEN: a seat whose role files no roster folds an offer into a version every device then refuses for who filed it. */
     await expect(foldOffersHere(doorsOf(BO))).rejects.toThrow(/may not file the company's roster.*Nothing was filed/su);
-    expect((await store().newestRoster(CO))!.version).toBe(before);
+    expect((await keptNow.at(CO).read((reads) => reads.newestRoster()))!.version).toBe(before);
     expect((await foldOffersHere(doorsOf(ADA))).folded).toEqual([BO.seat]);
     /* RED WHEN: a version a device files carries a role in an entry, a second place a seat's role is held beside the directory. */
     expect((await newest()).signers.filter((x) => 'role' in x).map((x) => x.id)).toEqual([]);
@@ -313,7 +318,7 @@ describe('THE VERSION FILED NEXT DROPS ONLY ENTRIES REFUSED FOR GOOD', () => {
 
 describe('A VERSION THE SERVICE SERVES SHORT, OR AS OTHER BYTES, IS NEVER FOLLOWED', () => {
   it('IS REFUSED, AND NOTHING IS FILED OVER IT', async () => {
-    const versions = await store().rosterVersions(CO);
+    const versions = await keptNow.at(CO).read((reads) => reads.rosterVersions());
     const top = versions.at(-1)!;
     const older = versions.at(-2)!;
     const otherBytes = signCompanyFiling(
@@ -331,7 +336,7 @@ describe('A VERSION THE SERVICE SERVES SHORT, OR AS OTHER BYTES, IS NEVER FOLLOW
       /* RED WHEN: a version the company's records show withheld or changed is followed, hiding what the service did. */
       await expect(rosterHere(doorsOf(ADA, serving)), what).rejects.toThrow(/Nothing was filed/u);
       await expect(fileTheRosterFollowedHere(doorsOf(ADA, serving)), what).rejects.toThrow(/Nothing was filed/u);
-      expect((await store().newestRoster(CO))!.version, what).toBe(top.version);
+      expect((await keptNow.at(CO).read((reads) => reads.newestRoster()))!.version, what).toBe(top.version);
     }
   });
 });
@@ -373,7 +378,7 @@ describe("A VERSION FOLLOWED AFTER THE COMPANY'S KEY CHANGES", () => {
     await expect(fileTheRosterFollowedHere({ ...doorsOf(ADA), viewingKey: paused })).rejects.toThrow(
       CompanyKeyBeingChanged
     );
-    expect((await store().newestRoster(CO))!.version).toBe(refused);
+    expect((await keptNow.at(CO).read((reads) => reads.newestRoster()))!.version).toBe(refused);
   });
 
   it("IS SEALED UNDER THE KEY IN FORCE, AND EVERY OLDER VERSION IS STILL READ UNDER ITS OWN EPOCH'S KEY", async () => {
@@ -394,10 +399,10 @@ describe("A VERSION FOLLOWED AFTER THE COMPANY'S KEY CHANGES", () => {
     const refused = await files(ADA, { name: 'Acme', signers: [entryOf(ADA), entryOf(CY)] });
     /* RED WHEN: a version sealed before the change is not read under the founding key it was sealed with, so nothing can follow it. */
     expect(await fileTheRosterFollowedHere({ ...doorsOf(ADA), viewingKey: after })).toBe(refused + 1);
-    const rec = (await store().newestRoster(CO))!;
+    const rec = (await keptNow.at(CO).read((reads) => reads.newestRoster()))!;
     /* RED WHEN: the version followed after the change is sealed at the epoch of a key the signer who left still holds. */
     expect(rec.keyEpoch).toBe(1);
-    const account = (await store().getAccount(CO))!;
+    const account = (await keptNow.at(CO).read((r) => r.getAccount()))!;
     expect(() => openAccount({ ...account, roster: rec }, KEY, rec)).toThrow();
     /* RED WHEN: a device holding the company's keys does not read the new version under the key of its own epoch. */
     const read = await rosterBelievedHere(await served(), after, {

@@ -6,11 +6,14 @@ import type { Hex } from '../core/crypto.js';
 import type { Ledger } from '../core/ledger.js';
 import { proposalFilingRefusal, type SignedProposalFiling } from '../core/proposal-filing.js';
 import type { AccountDeploy, SealedAccount, SealedProposal } from '../core/types.js';
-import type { PostgresStore } from '../db/postgres-store.js';
-import type { CompanyRecordStore } from '../midnight/sealed-record-wire.js';
+import type { CompanyWritesAt } from '../db/company-at.js';
+import { type PostgresStore, VersionMoved } from '../db/postgres-store.js';
+import type { CompanyWriteScopeOf } from '../db/scopes.js';
+import type { CompanyRecordsUnder } from '../midnight/sealed-record-wire.js';
 import { refusalForPayKeyCall } from '../wiring/vault-submission.js';
 import { HEX_64, secretCarried } from './company-made-on-the-device.js';
 import { isProposalFiling } from './filings-checked.js';
+import { companyScopeOf } from './request-scope.js';
 import { type Answer, answerHeld, answerOnceReleased, type Claim, claimed } from './send-claims.js';
 
 const HEX64 = /^[0-9a-f]{64}$/u;
@@ -18,13 +21,10 @@ const TX_LIMIT = 1_000_000;
 
 /** What the pay-record key's routes read of the service: the company's recorded deploy, its proposals and its first state. */
 export interface PayKeyDeps {
-  readonly store: Pick<
-    PostgresStore,
-    'getAccountDeploy' | 'getProposal' | 'putProposal' | 'listProposals' | 'takeClaim' | 'renewClaim' | 'releaseClaim'
-  >;
+  readonly store: Pick<PostgresStore, 'at'>;
   readonly ledger: Pick<Ledger, 'wiring'>;
   /** The company's sealed records: the founding seat is read from the signature on the company's first state. */
-  readonly records: Pick<CompanyRecordStore, 'get'>;
+  readonly records: { under(scope: CompanyWriteScopeOf): Pick<CompanyRecordsUnder, 'get'> };
   /** A proposal's identity on the chain, from its payload and its salt, for no vault. */
   readonly proposalIdOf: (payload: Hex, salt: Hex) => Hex;
 }
@@ -32,8 +32,8 @@ export interface PayKeyDeps {
 /** What the creation routes share with the pay-record key's: their gate, the company named in the path, where its creation stands, and the one send. */
 export interface CreationSteps {
   readonly guard: express.RequestHandler[];
-  readonly accountOf: (req: express.Request) => Promise<SealedAccount>;
-  readonly standingOf: (record: AccountDeploy | null) => Promise<CompanyCreationState>;
+  readonly accountOf: (company: CompanyWritesAt) => Promise<SealedAccount>;
+  readonly standingOf: (company: CompanyWritesAt, record: AccountDeploy | null) => Promise<CompanyCreationState>;
   readonly send: (
     answer: Answer,
     accountId: string,
@@ -58,8 +58,9 @@ export function payKeyRoutes(r: express.Router, deps: PayKeyDeps, steps: Creatio
     account: SealedAccount,
     nothing: string
   ): Promise<AccountDeploy | null> => {
-    const recorded = await deps.store.getAccountDeploy(account.id);
-    const standing = await standingOf(recorded);
+    const company = deps.store.at(companyScopeOf(res));
+    const recorded = await company.read((rows) => rows.getAccountDeploy());
+    const standing = await standingOf(company, recorded);
     if (recorded === null || standing !== 'pay-key-owed') {
       res.status(409).json({
         nothingWasSent: true,
@@ -91,7 +92,7 @@ export function payKeyRoutes(r: express.Router, deps: PayKeyDeps, steps: Creatio
     nothing: string,
     within?: Pick<Claim, 'release'>
   ): Promise<{ ref: string } | null> => {
-    const claim = await claimed(deps.store, account, `pay-key ${call}`);
+    const claim = await claimed(deps.store.at(companyScopeOf(res)), `pay-key ${call}`);
     if (claim === null) {
       await within?.release();
       answerHeld(res, `this step is being sent right now by another request. ${nothing}`);
@@ -117,8 +118,8 @@ export function payKeyRoutes(r: express.Router, deps: PayKeyDeps, steps: Creatio
     }
   };
   /** The founding seat's signing public key, read from the company's first state as filed; null when this service holds none. */
-  const foundingSignerKeyOf = async (accountId: string): Promise<string | null> => {
-    const state = await deps.records.get(accountId, 'state', '0');
+  const foundingSignerKeyOf = async (res: express.Response): Promise<string | null> => {
+    const state = await deps.records.under(companyScopeOf(res)).get('state', '0');
     const key = state?.filedBy?.publicKey;
     return typeof key === 'string' && HEX64.test(key.toLowerCase()) ? key.toLowerCase() : null;
   };
@@ -138,6 +139,7 @@ export function payKeyRoutes(r: express.Router, deps: PayKeyDeps, steps: Creatio
 
   /** Keeps the proposal's record once per identity: its name, and the record held before, or undefined once answered. */
   const keepTheRecord = async (
+    company: CompanyWritesAt,
     answer: Answer,
     account: SealedAccount,
     filing: SignedProposalFiling,
@@ -146,7 +148,9 @@ export function payKeyRoutes(r: express.Router, deps: PayKeyDeps, steps: Creatio
     NOTHING: string
   ): Promise<{ id: string; already: SealedProposal | undefined } | undefined> => {
     const chainId = filing.chainId.toLowerCase();
-    const already = (await deps.store.listProposals(account.id)).find((p) => p.chainId.toLowerCase() === chainId);
+    const already = (await company.read((rows) => rows.listProposals())).find(
+      (p) => p.chainId.toLowerCase() === chainId
+    );
     let id: string;
     if (already !== undefined) {
       if (
@@ -182,29 +186,39 @@ export function payKeyRoutes(r: express.Router, deps: PayKeyDeps, steps: Creatio
       }
       id = already.id;
     } else {
-      if ((await deps.store.getProposal(filing.id)) !== null) {
+      const kept = await company
+        .write((ops) =>
+          ops.putProposal(
+            {
+              id: filing.id,
+              accountId: account.id,
+              status: 'open',
+              createdAt: filing.createdAt,
+              digest: filing.digest,
+              chainId: filing.chainId,
+              approvalCount: 0,
+              keyEpoch: filing.keyEpoch,
+              sealed: filing.sealed,
+              filedBy: { publicKey: filing.filedBy.publicKey, signature: filing.filedBy.signature },
+              wiring: deps.ledger.wiring
+            },
+            0
+          )
+        )
+        .then(
+          () => true,
+          (e: unknown) => {
+            if (e instanceof VersionMoved) return false;
+            throw e;
+          }
+        );
+      if (!kept) {
         await answer(409, {
           nothingWasSent: true,
           error: `a proposal by this name is already written down. ${NOTHING}`
         });
         return;
       }
-      await deps.store.putProposal(
-        {
-          id: filing.id,
-          accountId: account.id,
-          status: 'open',
-          createdAt: filing.createdAt,
-          digest: filing.digest,
-          chainId: filing.chainId,
-          approvalCount: 0,
-          keyEpoch: filing.keyEpoch,
-          sealed: filing.sealed,
-          filedBy: { publicKey: filing.filedBy.publicKey, signature: filing.filedBy.signature },
-          wiring: deps.ledger.wiring
-        },
-        0
-      );
       id = filing.id;
     }
     return { id, already };
@@ -235,11 +249,12 @@ export function payKeyRoutes(r: express.Router, deps: PayKeyDeps, steps: Creatio
         .json({ nothingWasSent: true, error: `this is not the pay-record key's proposal to write down. ${NOTHING}` });
       return;
     }
-    const account = await accountOf(req);
+    const company = deps.store.at(companyScopeOf(res));
+    const account = await accountOf(company);
     const recorded = await payKeyOwed(res, account, NOTHING);
     if (recorded === null) return;
     const filing = body.data.proposal;
-    const founding = await foundingSignerKeyOf(account.id);
+    const founding = await foundingSignerKeyOf(res);
     if (!isProposalFiling(account.id, filing)) {
       res.status(422).json({
         nothingWasSent: true,
@@ -252,7 +267,7 @@ export function payKeyRoutes(r: express.Router, deps: PayKeyDeps, steps: Creatio
       res.status(422).json({ nothingWasSent: true, error: `${refusal}. ${NOTHING}` });
       return;
     }
-    const claim = await claimed(deps.store, account.id, 'pay-key proposal');
+    const claim = await claimed(company, 'pay-key proposal');
     if (claim === null) {
       answerHeld(
         res,
@@ -262,7 +277,7 @@ export function payKeyRoutes(r: express.Router, deps: PayKeyDeps, steps: Creatio
     }
     const answer = answerOnceReleased(res, claim);
     try {
-      const kept = await keepTheRecord(answer, account, filing, founding, body, NOTHING);
+      const kept = await keepTheRecord(company, answer, account, filing, founding, body, NOTHING);
       if (kept === undefined) return;
       const { id, already } = kept;
       const status = already === undefined ? 201 : 200;
@@ -313,7 +328,7 @@ export function payKeyRoutes(r: express.Router, deps: PayKeyDeps, steps: Creatio
       });
       return;
     }
-    const account = await accountOf(req);
+    const account = await accountOf(deps.store.at(companyScopeOf(res)));
     const recorded = await payKeyOwed(res, account, 'Nothing was sent.');
     if (recorded === null) return;
     const sent = await sendStep(res, account.id, recorded, body.data.call, body.data.tx, 'Nothing was sent.');

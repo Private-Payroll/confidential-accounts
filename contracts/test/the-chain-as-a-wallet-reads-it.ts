@@ -22,13 +22,8 @@ import { foundingInDeployState, holdersInAccountState } from '../../apps/wallet/
 import type { Hex } from '../../src/core/crypto.js';
 import { seatBlinding, type SeatOpening } from '../../src/core/seat-opening.js';
 import type { Account } from '../../src/core/types.js';
-import {
-  type DirectoryChainRead,
-  directoryOf,
-  type DirectoryStore,
-  filerSeatNow
-} from '../../src/server/seat-directory-route.js';
-import type { MayFileUnder } from '../../src/server/vault-records-authority.js';
+import { type DirectoryChainRead, directoryOf, type DirectoryStore } from '../../src/server/seat-directory-route.js';
+import { type MayFileUnder, mayFileUnderTheirSeat } from '../../src/server/vault-records-authority.js';
 import { leavesOfTheContract } from '../../src/testing/directory-seats.js';
 import { anchoredOver } from '../../src/testing/record-tree-double.js';
 import { viewOver } from '../../src/testing/writes-over-a-send.js';
@@ -107,10 +102,8 @@ export const directoryChainOver =
   };
 
 /** The server's check of the filing seat over its own directory against its own read of the chain, as `src/server/index.ts` makes it. */
-export const mayFileUnderOver =
-  (store: DirectoryStore, chain: DirectoryChainRead): MayFileUnder =>
-  async (companyId, person, filer) =>
-    typeof filerSeatNow(await directoryOf(store, chain, companyId), person, filer) !== 'string';
+export const mayFileUnderOver = (store: DirectoryStore, chain: DirectoryChainRead): MayFileUnder =>
+  mayFileUnderTheirSeat((scope) => directoryOf(store, chain, scope));
 
 type DeviceReads = {
   /** The company's viewing key, which this device opens every directory entry's proof with. */

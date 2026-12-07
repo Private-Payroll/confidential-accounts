@@ -58,7 +58,7 @@ import { aWorkerAnswering } from '../testing/a-worker-that-answers-only-what-a-t
 import { bodyString } from '../testing/answer-body.js';
 import { invitedLeafOfTheTestChain } from '../testing/invitation-approved.js';
 import { writesOver } from '../testing/writes-over-a-send.js';
-import { ACME, acmeReads, fromAda, ORIGIN, store } from './a-company-of-two-seats.test-support.js';
+import { ACME, acmeReads, fromAda, keptNow, ORIGIN } from './a-company-of-two-seats.test-support.js';
 import {
   ADA,
   api,
@@ -190,7 +190,7 @@ export const servedWithInvitation = async (
   terms: Partial<SeatInvitationTerms>,
   signer: Hex
 ) => {
-  const rec = (await store().listProposals(CO)).find((p) => p.id === i.proposal.id)!;
+  const rec = (await keptNow.at(CO).read((r) => r.listProposals())).find((p) => p.id === i.proposal.id)!;
   const key = keyOf(KEY, rec.keyEpoch);
   const env = openRecord<{ sealedPayload: Sealed }>('proposals', CO, rec.sealed, key);
   const body = parseCanonical<{ invited: SignedSeatInvitation }>(unseal(env.sealedPayload, key));
@@ -223,7 +223,7 @@ export const invited = async (who: { name: string; fill: number }, o: { unchecke
   );
   const opened = await openInvitationHere(made.link, sendAs(null));
   const offer = signerOfferOf(opened.signed.offer.for);
-  const proposal = (await store().listProposals(CO)).find(
+  const proposal = (await keptNow.at(CO).read((r) => r.listProposals())).find(
     (p) => String(p.chainId).toLowerCase() === offer.invited.terms.proposal!.toLowerCase()
   )!;
   const shown: SeatInvitationShown = {
@@ -321,7 +321,7 @@ export const secondRecordFor = async (
   id: string,
   o: { signedAgain?: boolean } = {}
 ) => {
-  const rec = (await store().listProposals(CO)).find((p) => p.id === i.proposal.id)!;
+  const rec = (await keptNow.at(CO).read((r) => r.listProposals())).find((p) => p.id === i.proposal.id)!;
   const key = keyOf(KEY, rec.keyEpoch);
   const env = openRecord<{ sealedPayload: Sealed }>('proposals', CO, rec.sealed, key);
   const body = parseCanonical<{ invited: SignedSeatInvitation; __change?: Record<string, unknown> }>(

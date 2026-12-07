@@ -13,7 +13,7 @@ import {
 import type { SignedProposalFiling } from '../core/proposal-filing.js';
 import { scopeOfRole } from '../core/seat-rights.js';
 import { proposalEntry } from '../midnight/record-manifest.js';
-import { fromAda, served, store } from './a-company-of-two-seats.test-support.js';
+import { fromAda, readCompany, served } from './a-company-of-two-seats.test-support.js';
 import {
   aCompanyWhoseSignersChange,
   ADA,
@@ -98,7 +98,7 @@ describe('A SEAT TAKEN BY ADDRESS IS ADMITTED ONLY ON THE INVITATION ITS PROPOSA
           })
         ).status
       ).toBe(200);
-      const held = (await store().listProposals(CO)).find((p) => p.id === first.id)!;
+      const held = (await readCompany((reads) => reads.listProposals())).find((p) => p.id === first.id)!;
       /* Another seat's filing of its own invitation for the same address and rights, naming another person, is served beside Ada's, never raised. */
       const bos = await made(BO, 'mallory', 0x72);
       const other = await filedNotRaised(BO, bos);

@@ -1,28 +1,49 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type * as VaultSecretRotatedHereModule from '../../../../packages/web-shared/src/vault-secret-rotated-here.js';
+import type * as UpkeepModule from './upkeep.js';
+import type * as VaultDoorsHereModule from './vault-doors-here.js';
+
 /* The registry the removal's hook is read from reads the page's address when it loads. */
 vi.hoisted(() => {
   Object.assign(globalThis, {
     window: {
       location: { hostname: 'localhost', origin: 'http://localhost', protocol: 'http:', href: 'http://localhost/' },
-      addEventListener: () => {},
-      removeEventListener: () => {}
+      addEventListener: () => {
+        /* listens to nothing */
+      },
+      removeEventListener: () => {
+        /* listens to nothing */
+      }
     }
   });
 });
 import { readFileSync } from 'node:fs';
+
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
-import { intentShapeOf, routeOf, type ActIntent } from 'midnight-identity/profile/request';
-import { StepRefused, type StepContext } from './definition.js';
-import { NO_VIEW_OPENED } from './step-views.test-support.js';
+import { type ActIntent, intentShapeOf, routeOf } from 'midnight-identity/profile/request';
+
+import { aWorkerAnswering } from '../../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
+import { holdersAdopting } from '../../../../src/testing/account-holders-adopting.js';
+import {
+  ACCOUNT,
+  aChainServing,
+  aCompanyKeyHere,
+  aCompanyReachServing,
+  aDirectoryWith,
+  aStepContext,
+  aSuperAdminWorkerListing,
+  HELD,
+  judgesServing,
+  nothingElse,
+  WORDS
+} from './a-company-reach.test-support.js';
+import { StepRefused } from './definition.js';
 import { pinnedIn } from './seats-the-words-make.test-support.js';
 
-/*
- * **A COMPANY'S VAULT SECRETS ARE CHANGED FROM THE WALLET: BY THE HOOK ONCE A REMOVAL IS CARRIED OUT, AND BY A SIGNER WHO
- * STAYS PRESSING FOR AN OWED CHANGE.** The one rotation is stood in here, so what each caller hands it can be tried: the
- * vaults it is run for, whether it may raise, the seat that left, and the company key's reads of who is leaving and who
- * was admitted; and what the page is told back, which is counts and never which vault. The rotation itself is run for
- * real in a-vaults-secret-change-runs-for-real-in-the-wallet.test.ts.
+/**
+ * Vault secrets are changed from the wallet by the removal hook or by a signer pressing for an owed change; the
+ * rotation is stood in here (run for real in a-vaults-secret-change-runs-for-real-in-the-wallet.test.ts).
  */
 
 const t = vi.hoisted(() => ({
@@ -33,7 +54,7 @@ const t = vi.hoisted(() => ({
   admitted: async () => new Set<string>(['admitted'])
 }));
 vi.mock('../../../../packages/web-shared/src/vault-secret-rotated-here.js', async (real) => ({
-  ...(await real<typeof import('../../../../packages/web-shared/src/vault-secret-rotated-here.js')>()),
+  ...(await real<typeof VaultSecretRotatedHereModule>()),
   vaultSecretsRotatedHere: async (
     doors: Record<string, unknown>,
     vaults: readonly string[],
@@ -46,11 +67,11 @@ vi.mock('../../../../packages/web-shared/src/vault-secret-rotated-here.js', asyn
   }
 }));
 vi.mock('./vault-doors-here.js', async (real) => ({
-  ...(await real<typeof import('./vault-doors-here.js')>()),
+  ...(await real<typeof VaultDoorsHereModule>()),
   vaultDoorsFor: () => ({ startedOn: 'the vault doors' })
 }));
 vi.mock('./upkeep.js', async (real) => ({
-  ...(await real<typeof import('./upkeep.js')>()),
+  ...(await real<typeof UpkeepModule>()),
   rotationDoorsIn: async () => ({ leaving: t.leaving, admitted: t.admitted }),
   upkeepSteps: () => ({
     first: {
@@ -72,54 +93,57 @@ const { afterARemoval } = await import('./registry.js');
 const { rotateVaultSecretsAction } = await import('./rotate-vault-secrets.js');
 
 const LABEL = drawCompanyLabel();
-const ACCOUNT = 'c0'.repeat(32);
 const LEAVER = 'a4'.repeat(32);
 const VAULTS = ['AB'.repeat(32), 'cd'.repeat(32)];
-const WORDS = JSON.parse(readFileSync(new URL('../locales/en.json', import.meta.url), 'utf8')) as Record<
-  string,
-  string
->;
 const BASE = { record: 'acc_1', company: LABEL, account: ACCOUNT };
-const intent = (fields: Record<string, string>): ActIntent => ({ name: 'rotate-vault-secrets', fields }) as ActIntent;
+const intent = (fields: Record<string, string>): ActIntent => ({ name: 'rotate-vault-secrets', fields });
 
 let adopted: string[] = VAULTS;
-const companyRead = () => ({
-  accountId: 'acc_1',
-  label: LABEL,
-  account: ACCOUNT,
-  stepView: NO_VIEW_OPENED,
-  api: async () => {
-    throw new Error('the change of the vault secrets calls nothing outside the rotation');
-  },
-  holders: async () => ({ seats: [], adoptedVaults: adopted }),
-  chain: { indexer: { indexerUri: 'https://indexer.example', indexerWsUri: 'wss://indexer.example' } },
-  /* The account lists no vault it retired, so only the vaults it adopted are changed here. */
-  builder: {
-    superAdmins: { reads: () => ({ accountAt: async () => ({ authority: {}, vaults: { adopted, retired: [] } }) }) }
-  },
-  judges: { directoryHereFor: () => async () => ({ dir: { seats: [] } }) },
-  companyKeys: {},
-  roster: async () => null
-});
+const companyRead = () =>
+  aCompanyReachServing({
+    accountId: 'acc_1',
+    label: LABEL,
+    account: ACCOUNT,
+    seat: {
+      signerId: 's1',
+      signingSecret: '01'.repeat(32),
+      wrappingSecret: '02'.repeat(32),
+      blinding: '03'.repeat(32),
+      scope: 'cc'.repeat(32)
+    },
+    leaf: 'a1'.repeat(32),
+    companyKey: '11'.repeat(32),
+    companyKeys: aCompanyKeyHere(),
+    holders: async () => ({ ...holdersAdopting(adopted), account: ACCOUNT }),
+    chain: aChainServing({ indexer: { indexerUri: 'https://indexer.example', indexerWsUri: 'wss://indexer.example' } }),
+    /* The account lists no vault it retired, so only the vaults it adopted are changed here. */
+    builder: aWorkerAnswering({ superAdmins: aSuperAdminWorkerListing(() => ({ adopted, retired: [] })) }),
+    judges: judgesServing({ directoryHereFor: () => async () => aDirectoryWith('acc_1', []) })
+  });
 const ctxOf = (i: ActIntent = intent(BASE)) => {
   const told: Record<string, unknown>[] = [];
-  const ctx = {
+  const ctx = aStepContext({
     intent: i,
-    person: 'usr_a',
-    signal: new AbortController().signal,
-    tell: (x: Record<string, unknown>) => {
+    steps: 3,
+    keys: pinnedIn({ accounts: {} }, LABEL, ACCOUNT),
+    tell: (x) => {
       told.push(x);
-    },
-    keyring: { open: () => ({ read: () => pinnedIn({ accounts: {} }, LABEL, ACCOUNT) }), keep: async () => {} }
-  } as unknown as StepContext;
+    }
+  });
   return { ctx, told };
 };
-const vaultReach = { secrets: () => ({}) as never, pause: async () => {}, indexerHttp: 'https://indexer.example' };
+const vaultReach = {
+  secrets: nothingElse("keeping a vault's secret"),
+  pause: async () => {
+    /* waits for nothing */
+  },
+  indexerHttp: 'https://indexer.example'
+};
 const pressReach = () => ({
   ...vaultReach,
-  chain: () => ({}) as never,
-  builder: () => ({}) as never,
-  reachFor: async () => companyRead() as never
+  chain: () => aChainServing({}),
+  builder: () => aWorkerAnswering({}),
+  reachFor: async () => companyRead()
 });
 const run = async (i: ActIntent): Promise<Record<string, unknown>[]> => {
   const { ctx, told } = ctxOf(i);
@@ -140,11 +164,10 @@ describe('ONCE A REMOVAL IS CARRIED OUT, THE WALLET CHANGES THE SECRET OF EVERY 
       (state) => ({ vault: VAULTS[1]!, state })
     );
     const { ctx } = ctxOf();
-    const told = await afterARemoval(vaultReach).afterCarried!(
-      ctx,
-      companyRead() as never,
-      { leaf: LEAVER, round: { id: 'prp_1', chainId: 'dd' } } as never
-    );
+    const told = await afterARemoval(vaultReach).afterCarried!(ctx, companyRead(), {
+      leaf: LEAVER,
+      round: { id: 'prp_1', chainId: 'dd' }
+    });
     const asked = t.asked[0]!;
     /* RED WHEN: the change after a removal raises nothing, so no vault is ever changed until a signer presses. */
     expect(asked.may).toBe('raise');
@@ -164,11 +187,10 @@ describe('ONCE A REMOVAL IS CARRIED OUT, THE WALLET CHANGES THE SECRET OF EVERY 
   it('a company whose account adopted no vault changes nothing and counts nothing', async () => {
     adopted = [];
     const { ctx } = ctxOf();
-    const told = await afterARemoval(vaultReach).afterCarried!(
-      ctx,
-      companyRead() as never,
-      { leaf: LEAVER, round: { id: 'prp_1', chainId: 'dd' } } as never
-    );
+    const told = await afterARemoval(vaultReach).afterCarried!(ctx, companyRead(), {
+      leaf: LEAVER,
+      round: { id: 'prp_1', chainId: 'dd' }
+    });
     /* RED WHEN: a company with no vault still runs the change, reading the company's key and directory for nothing. */
     expect(t.asked).toEqual([]);
     expect(told).toEqual({ vaultsRotated: 0, vaultsAwaiting: 0, vaultsOwed: 0, vaultsWaiting: 0, vaultsNotChanged: 0 });
@@ -239,14 +261,14 @@ describe('A SIGNER WHO STAYS PRESSES TO CHANGE AN OWED VAULT SECRET', () => {
   it('refuses at its check a vault the page names that is not one, and a page that names no company, before anything is read', async () => {
     const act = rotateVaultSecretsAction(pressReach());
     /* RED WHEN: a vault that does not read as one passes the check, and the press runs on what the page made up. */
-    expect(await act.check(intent({ ...BASE, vault: 'not-a-vault' }), {} as never)).toEqual({
+    expect(await act.check(intent({ ...BASE, vault: 'not-a-vault' }), HELD)).toEqual({
       key: 'act.rotate-vault-secrets.why.not-a-vault'
     });
-    expect(await act.check(intent({ company: LABEL, account: ACCOUNT }), {} as never)).toEqual({
+    expect(await act.check(intent({ company: LABEL, account: ACCOUNT }), HELD)).toEqual({
       key: 'act.rotate-vault-secrets.why.not-a-company'
     });
-    expect(await act.check(intent(BASE), {} as never)).toBeNull();
-    expect(await act.check(intent({ ...BASE, vault: VAULTS[0]! }), {} as never)).toBeNull();
+    expect(await act.check(intent(BASE), HELD)).toBeNull();
+    expect(await act.check(intent({ ...BASE, vault: VAULTS[0]! }), HELD)).toBeNull();
     const refused = await run(intent({ ...BASE, vault: 'not-a-vault' })).then(
       () => null,
       (e: unknown) => e
@@ -260,14 +282,14 @@ describe('A SIGNER WHO STAYS PRESSES TO CHANGE AN OWED VAULT SECRET', () => {
     const shape = intentShapeOf('rotate-vault-secrets')!;
     const calls: [string, string][] = [
       ['POST', '/api/accounts/acc_1/proposals'],
-      ['POST', '/api/proposals/prp_1/send'],
-      ['POST', '/api/proposals/prp_1/approve'],
-      ['POST', '/api/proposals/prp_1/standing'],
-      ['POST', '/api/proposals/prp_1/carried'],
+      ['POST', '/api/accounts/acc_1/proposals/prp_1/send'],
+      ['POST', '/api/accounts/acc_1/proposals/prp_1/approve'],
+      ['POST', '/api/accounts/acc_1/proposals/prp_1/standing'],
+      ['POST', '/api/accounts/acc_1/proposals/prp_1/carried'],
       ['POST', `/api/accounts/acc_1/vaults/${VAULTS[1]}/start/secret`],
       ['POST', `/api/accounts/acc_1/vaults/${VAULTS[1]}/start/copy`],
-      ['GET', `/api/vaults/${VAULTS[1]}/records/pool/versions`],
-      ['PUT', `/api/vaults/${VAULTS[1]}/records/pool/2`],
+      ['GET', `/api/accounts/acc_1/vaults/${VAULTS[1]}/records/pool/versions`],
+      ['PUT', `/api/accounts/acc_1/vaults/${VAULTS[1]}/records/pool/2`],
       ['POST', '/api/accounts/acc_1/proven'],
       ['PUT', '/api/accounts/acc_1/directory/3']
     ];

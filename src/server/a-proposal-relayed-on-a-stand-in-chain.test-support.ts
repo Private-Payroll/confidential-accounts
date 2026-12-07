@@ -86,12 +86,6 @@ export const ledger = {
 };
 
 aCompanyOfTwoSeats((app, deps) => {
-  const ownsProposal: express.RequestHandler = async (req, res, next) => {
-    const p = await store().getProposal(String(req.params.id));
-    return p !== null && (await store().getAccount(p.accountId))?.memberUserIds.includes(req.userId!)
-      ? next()
-      : res.status(404).json({ error: 'not found' });
-  };
   const refuseSigningSecret: express.RequestHandler = (req, res, next) =>
     req.body && typeof req.body === 'object' && 'signingSecret' in req.body
       ? res.status(400).json({ code: 'signing-secret-refused' })
@@ -100,7 +94,6 @@ aCompanyOfTwoSeats((app, deps) => {
     proposalRelayRoutes({
       signedIn: deps.signedIn,
       member: deps.member,
-      ownsProposal,
       refuseSigningSecret,
       store: store(),
       ledger,
@@ -131,7 +124,7 @@ aCompanyOfTwoSeats((app, deps) => {
 
 beforeAll(async () => {
   /* Cy is a member of Ada's company and holds no seat on it. */
-  const acme = (await store().getAccount(CO))!;
+  const acme = (await keptNow.at(CO).read((r) => r.getAccount()))!;
   await keptNow.account({ ...acme, memberUserIds: [...acme.memberUserIds, 'cy'] });
 });
 

@@ -3,6 +3,7 @@ import postgres, { type JSONValue, type ParameterOrJSON, type TransactionSql } f
 import { z } from 'zod';
 
 import type { CompanyScope, CompanyWrite } from '../company-store.js';
+import { RowTaken } from './row-taken.js';
 
 const VERSION = Symbol('the version this row was read at');
 
@@ -37,24 +38,6 @@ export class VersionMoved extends Error {
         : `this ${table} row is at version ${newest}, not ${builtOn}, so a write building on version ${builtOn} was refused. Read it again and write on what is there now. Nothing was written.`
     );
     this.name = 'VersionMoved';
-  }
-}
-
-const TAKEN: Readonly<Record<string, string>> = {
-  proposals_one_live_per_change: 'another live proposal of this company carries the same change',
-  proposals_one_per_id: 'this proposal id is already taken',
-  runs_one_per_id: 'this run id is already taken',
-  users_wallet_key_key: "this wallet key is already another person's"
-};
-
-/** A write refused by another unique rule of its table, naming what already holds the place. */
-export class RowTaken extends Error {
-  constructor(
-    readonly table: string,
-    readonly rule: string
-  ) {
-    super(`${TAKEN[rule] ?? `the ${table} rule ${rule} refuses this row`}, so nothing was written.`);
-    this.name = 'RowTaken';
   }
 }
 
@@ -115,10 +98,52 @@ const whereOf = (sql: TransactionSql, keys: Keys) =>
 
 const sameRow = z.array(z.object({ version: z.number().int().positive(), same: z.boolean() }));
 
+/** `e` as the `RowTaken` of `table` when a unique rule refused the row, otherwise `e` itself. */
 const named = (table: string, e: unknown): unknown =>
   e instanceof postgres.PostgresError && e.code === '23505' && typeof e.constraint_name === 'string'
     ? new RowTaken(table, e.constraint_name)
     : e;
+
+const heldBy = z.array(z.object({ company: z.string() }));
+
+/** Claims a lookup's key for this write's company: true when the key is this company's, false when another's. */
+export const claimFor = async (
+  s: CompanyWrite,
+  table: string,
+  key: Readonly<Record<string, string>>,
+  set: Readonly<Record<string, string>> = {}
+): Promise<boolean> => {
+  const entries = Object.entries(key);
+  const [entry] = entries;
+  if (entry === undefined || entries.length !== 1)
+    throw new Error('a claim names exactly one key, so nothing was written.');
+  const [column, value] = entry;
+  await s.sql`
+    INSERT INTO ${s.sql(table)} ${s.sql({ ...key, ...set, company: s.company })} ON CONFLICT (${s.sql(column)}) DO NOTHING`;
+  const [held] = heldBy.parse(await s.sql`SELECT company FROM ${s.sql(table)} WHERE ${s.sql(column)} = ${value}`);
+  return held?.company === s.company;
+};
+
+/**
+ * Inserts a row at version 1 and answers whether this insert made it; a row already kept under its keys is left as it is.
+ * @throws RowTaken when another unique rule holds the place.
+ */
+export const insertRow = async (
+  sql: TransactionSql,
+  table: string,
+  keys: Keys,
+  set: Columns,
+  body: object
+): Promise<boolean> => {
+  const row = { ...keys, ...set, version: 1, body: sql.json(asJson(body)) };
+  try {
+    const done = await sql`
+      INSERT INTO ${sql(table)} ${sql(row)} ON CONFLICT (${sql(Object.keys(keys))}) DO NOTHING RETURNING version`;
+    return done.count === 1;
+  } catch (e) {
+    throw named(table, e);
+  }
+};
 
 /**
  * Writes a row on the version read (0 for a row that does not exist yet) and returns the version written.
@@ -135,13 +160,9 @@ export const writeRow = async (
   builtOn: number
 ): Promise<number> => {
   const json = sql.json(asJson(body));
+  if (builtOn === 0 && (await insertRow(sql, table, keys, { ...set, ...made }, body))) return 1;
   try {
-    if (builtOn === 0) {
-      const row = { ...keys, ...set, ...made, version: 1, body: json };
-      const done = await sql`
-        INSERT INTO ${sql(table)} ${sql(row)} ON CONFLICT (${sql(Object.keys(keys))}) DO NOTHING RETURNING version`;
-      if (done.count === 1) return 1;
-    } else {
+    if (builtOn !== 0) {
       const done = await sql`
         UPDATE ${sql(table)} SET ${sql({ ...set, body: json })}, version = version + 1
         WHERE ${whereOf(sql, keys)} AND version = ${builtOn} RETURNING version`;

@@ -2,12 +2,12 @@
 import { keyOf } from '../../../../src/core/company-key.js';
 import { openRecord } from '../../../../src/core/sealed-records.js';
 import type { SealedProposal } from '../../../../src/core/types.js';
-import { entriesHeld, peopleRecords } from '../../../../src/server/a-company-of-two-seats.test-support.js';
+import { entriesHeld, recordsUnder } from '../../../../src/server/a-company-of-two-seats.test-support.js';
 import {
   CO,
+  keptNow,
   openOnTheChain,
   policiesSetOnTheChain,
-  store,
   vaultsAdoptedOnTheChain
 } from '../../../../src/server/a-company-whose-signers-change-on-the-chain.test-support.js';
 import type { Company, IntentCount } from './company-harness.test-support.js';
@@ -52,8 +52,8 @@ export const policiesHeld = async (): Promise<number> =>
 
 /** What the company holds when a run ends, the run's set-up included: its vaults and adopted vaults, person records, proposals open by kind, runs, and vaults with a spending policy. */
 export const heldBy = async (company: Company): Promise<CompanyHeld> => {
-  const people = await peopleRecords().peopleOf(CO);
-  const proposals = await store().listProposals(CO);
+  const people = await (await recordsUnder()).peopleOf();
+  const proposals = await keptNow.at(CO).read((reads) => reads.listProposals());
   const onTheChain = new Set(openOnTheChain().map((o) => o.id));
   const open = proposals
     .filter((p) => onTheChain.has(String(p.chainId).toLowerCase()))
@@ -64,7 +64,7 @@ export const heldBy = async (company: Company): Promise<CompanyHeld> => {
     people: people.length,
     'people changed': people.filter((p) => p.version > 1).length,
     proposals: proposals.length,
-    runs: (await store().listRuns(CO)).length,
+    runs: (await keptNow.at(CO).read((reads) => reads.listRuns())).length,
     policies: policiesSetOnTheChain(),
     'open add-signer': openOf('add-signer'),
     'open remove-signer': openOf('remove-signer'),

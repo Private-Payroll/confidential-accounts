@@ -22,8 +22,9 @@ import {
 import type { InvitationSend as WireSend } from 'vaults-web-shared/invitation-on-device.js';
 import { type OwedDirectoryEntry } from 'vaults-web-shared/keyring-blob.js';
 import { type DirectoryBelieved, directoryJudge } from 'vaults-web-shared/vault-page-doors.js';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { StoredLabelUnreadable } from '../core/company-address.js';
 import { keyCheckOf, sealedPrevious, sealedSeed, wrapsFor } from '../core/company-key.js';
 import {
   type Hex,
@@ -42,7 +43,8 @@ import { ROSTER_ID } from '../core/roster-record.js';
 import { openSeatProof, type SeatOpening } from '../core/seat-opening.js';
 import { scopeOfRole } from '../core/seat-rights.js';
 import type { SealedAccount } from '../core/types.js';
-import type { PostgresStore } from '../db/postgres-store.js';
+import { CompanyReadsAt } from '../db/company-at.js';
+import { partVersionsOf, type PostgresStore } from '../db/postgres-store.js';
 import type { PostgresCompanyRecords } from '../db/vault-records.js';
 import { companyRecordEntry } from '../midnight/record-manifest.js';
 import {
@@ -81,9 +83,12 @@ import {
 import { keptNowIn } from '../testing/kept-now.js';
 import { portOf } from '../testing/port-of.js';
 import { heldFiledBy } from '../testing/record-tree-double.js';
+import { theMembersScope } from '../testing/scopes-through-their-checks.js';
 import { readRoutesOver, readRoutesOverSend } from '../testing/service-routes-in-memory.js';
+import { signedInByTheTestHeader } from '../testing/signed-in-here.js';
 import { storeReachOver, viewOver } from '../testing/writes-over-a-send.js';
 import { companyRecordsRoutes } from './company-records-route.js';
+import { companyCheck } from './readers-route.js';
 import { type DirectoryChainRead, directoryOf, seatDirectoryRoutes } from './seat-directory-route.js';
 
 const CO = 'acc_route';
@@ -193,13 +198,24 @@ let server: ReturnType<express.Express['listen']>;
 const db = aDatabaseForThisFile();
 const store = (): PostgresStore => db().store;
 const keptNow = keptNowIn(store);
+/** Ada's scope of `company`, as the company check makes it for her request. */
+const adasScope = (company = CO) => theMembersScope(db().sql, 'ada', company);
 /** The company's records as the service keeps them, on this file's database. */
 const records = (): PostgresCompanyRecords => db().records;
+/** The records of `company`, read and filed under Ada's scope of it. */
+const recordsUnderAda = async (company = CO) => records().under(await adasScope(company));
+/** The directory filings `company` holds, read in Ada's scope of it. */
+const filingsOf = async (company = CO) =>
+  store()
+    .at(await adasScope(company))
+    .read((reads) => reads.directoryFilingsOf());
 /** Every version of the proposals the device reads here, entered by the seat that filed it: nothing anchored yet, each judged by the directory the device reads. */
 const filedHere = async (directory: DirectoryBelieved) =>
   heldFiledBy(
     CO,
-    (await Promise.all(['p1', 'p3', 'p4', 'p9'].map((id) => records().versions(CO, 'proposal', id)))).flat(),
+    (
+      await Promise.all(['p1', 'p3', 'p4', 'p9'].map(async (id) => (await recordsUnderAda()).versions('proposal', id)))
+    ).flat(),
     [ADA, BO, CY].map((s) => s.signing.secret),
     undefined,
     directory
@@ -221,17 +237,8 @@ beforeAll(async () => {
   await keptNow.account(accountOf(OTHER, ['eve'], 0, `co_${'e1'.repeat(32)}`));
   await keptNow.account(accountOf(SQUAT, ['ada', 'mal'], 0, `co_${'e2'.repeat(32)}`));
   const app = express();
-  app.use((req, _res, next) => {
-    const p = req.headers['x-test-person'];
-    if (typeof p === 'string') req.userId = p;
-    next();
-  });
-  const signedIn: express.RequestHandler = (req, res, next) =>
-    req.userId ? next() : res.status(401).json({ error: 'sign in' });
-  const member: express.RequestHandler = async (req, res, next) =>
-    (await store().getAccount(String(req.params.id)))?.memberUserIds.includes(req.userId!)
-      ? next()
-      : res.status(404).json({ error: 'account not found' });
+  const signedIn = signedInByTheTestHeader(() => db().sql);
+  const member = companyCheck;
   app.use(
     seatDirectoryRoutes({
       signedIn,
@@ -245,8 +252,8 @@ beforeAll(async () => {
       signedIn,
       member,
       records: records(),
-      accountOf: async (id) => await store().getAccount(id),
-      directoryOf: (id) => directoryOf(store(), chainRead, id)
+      store: store(),
+      directoryOf: (scope) => directoryOf(store(), chainRead, scope)
     })
   );
   await new Promise<void>((resolve) => {
@@ -296,7 +303,7 @@ describe('THE SEAT DIRECTORY ROUTE', () => {
     /* RED WHEN: a person whose account the chain could not be read for just now is told to throw the company away. */
     expect(String(bodyField(none.body, 'error'))).toMatch(/Try again in a minute/);
     expect(String(bodyField(none.body, 'error'))).not.toMatch(/Create a new company/);
-    expect(await store().directoryFilingsOf(CO)).toEqual([]);
+    expect(await filingsOf()).toEqual([]);
     await keptNow.account({
       ...accountOf(NONE, ['ada'], 0, `co_${'e3'.repeat(32)}`),
       contractAddress: null
@@ -307,6 +314,35 @@ describe('THE SEAT DIRECTORY ROUTE', () => {
       refused: 'no-account',
       error: expect.stringMatching(/has no account on the chain.*Create a new company/)
     });
+  });
+
+  it('A COMPANY WHOSE STORED LABEL IS NOT A LABEL IS REFUSED AS A SERVER ERROR, NEVER READ AS AN EMPTY DIRECTORY', async () => {
+    chain = seated([ADA]);
+    const broken = 'acc_broken_label';
+    await keptNow.account(accountOf(broken, ['ada'], 0, `co_${'e9'.repeat(32)}`));
+    await db().owner`UPDATE company_profile SET body = jsonb_set(body, '{companyLabel}', '"co_not_a_label"')
+      WHERE company = ${broken}`;
+    /* RED WHEN: a stored label that does not parse reads as no label, so the directory answers empty. */
+    await expect(directoryOf(store(), chainRead, await adasScope(broken))).rejects.toBeInstanceOf(
+      StoredLabelUnreadable
+    );
+    /* RED WHEN: the route answers the broken record as a chain it could not read, or as a company with no account. */
+    expect((await file('ada', claimOf(ADA, 1, broken))).status).toBe(500);
+  });
+
+  it('A FILING IS JUDGED FROM ONE READ OF THE COMPANY, SO ITS FACTS COME FROM ONE VERSION OF THE ACCOUNT', async () => {
+    // RED WHEN: the directory PUT reads the company in more than one read, so a change between them mixes two versions.
+    chain = seated([ADA]);
+    const once = 'acc_one_read';
+    await keptNow.account(accountOf(once, ['ada'], 0, `co_${'e7'.repeat(32)}`));
+    const reads = vi.spyOn(CompanyReadsAt.prototype, 'read');
+    try {
+      /* Ada's entry was signed for another company's label, so the filing is judged in full and then refused. */
+      expect((await file('ada', claimOf(ADA, 1, once))).status).toBe(422);
+      expect(reads).toHaveBeenCalledTimes(1);
+    } finally {
+      reads.mockRestore();
+    }
   });
 
   it("THE SERVER KEEPS EVERY CLAIM ON A SEAT WITHOUT OPENING ONE: A SQUATTER FILED FIRST KEEPS NOBODY OUT, AND A MEMBER'S DEVICE BELIEVES THE TRUE HOLDER", async () => {
@@ -355,10 +391,7 @@ describe('THE SEAT DIRECTORY ROUTE', () => {
       proposalMadeByHere
     );
     expect(
-      believedDirectory(SQUAT, await store().directoryFilingsOf(SQUAT), LABEL, ADDRESS, member).seats.map((x) => [
-        x.seat,
-        x.person
-      ])
+      believedDirectory(SQUAT, await filingsOf(SQUAT), LABEL, ADDRESS, member).seats.map((x) => [x.seat, x.person])
     ).toEqual([[ADA.seat, 'ada']]);
   });
 
@@ -383,6 +416,26 @@ describe('THE SEAT DIRECTORY ROUTE', () => {
     expect((await sendAs('eve')(`/api/accounts/${CO}/directory`, { method: 'GET' })).status).toBe(404);
     const served = await sendAs('bo')(`/api/accounts/${CO}/directory`, { method: 'GET' });
     expect(bodyList(served.body, 'filings').map((f) => bodyField(f, 'version'))).toEqual([1, 2]);
+  });
+
+  it("A READER THE SIGNERS GRANTED READS THE COMPANY'S DIRECTORY UNDER ITS GRANT, AND NO OTHER COMPANY'S", async () => {
+    const scope = await adasScope();
+    const kept = await store()
+      .at(scope)
+      .read((r) => r.getAccount());
+    await store()
+      .at(scope)
+      .write((ops) =>
+        ops.writeReaders({ sequence: 1, userIds: ['quill'], kinds: { quill: [] } }, partVersionsOf(kept!).readers)
+      );
+    const versions = async (person: string) =>
+      bodyList((await sendAs(person)(`/api/accounts/${CO}/directory`, { method: 'GET' })).body, 'filings').map((f) =>
+        bodyField(f, 'version')
+      );
+    expect(await versions('ada')).not.toEqual([]);
+    /* RED WHEN: the reader's directory is read under another company's scope than the one its grant names. */
+    expect(await versions('quill')).toEqual(await versions('ada'));
+    expect((await sendAs('quill')(`/api/accounts/${OTHER}/directory`, { method: 'GET' })).status).toBe(404);
   });
 
   it("THE SERVER FILES A CHANGE AT THE CHAIN'S THRESHOLD WITHOUT COUNTING ITS SIGNERS; A MEMBER'S DEVICE BELIEVES IT ONLY WHEN ENOUGH SEATS SIGNED", async () => {
@@ -422,16 +475,15 @@ describe('THE SEAT DIRECTORY ROUTE', () => {
     const now = { approvals: 2, seatBar: 2, seats: [ADA.seat, BO.seat], committee: [ADA.committeeKey] };
     /* RED WHEN: a member's device believes one seat's change where the chain requires two. */
     expect(
-      believedDirectory(CO, await store().directoryFilingsOf(CO), LABEL, ADDRESS, member, now).seats.find(
-        (s) => s.seat === BO.seat
-      )!.retired
+      believedDirectory(CO, await filingsOf(), LABEL, ADDRESS, member, now).seats.find((s) => s.seat === BO.seat)!
+        .retired
     ).toBeNull();
   });
 
   it('THE SERVER FILES A RETIREMENT ONLY AT LEAST AT THE SEAT BAR ITS OWN READ OF THE CHAIN GIVES, ABOVE THE THRESHOLD WHERE A POLICY BAR IS STORED', async () => {
     /* One approval is the account's threshold; the policy bar it stores makes a change of who is seated need two. */
     chain = seated([ADA, BO], 1, 2);
-    const version = (await store().directoryFilingsOf(CO)).length + 1;
+    const version = (await filingsOf()).length + 1;
     /* Bo retired again, which no device believes twice: nothing a later case reads changes. */
     const retirement2 = (threshold: number, signers: Seat[]): DirectoryFiling => {
       const unsigned: QuorumChange = {
@@ -570,7 +622,7 @@ describe('THE SEAT DIRECTORY ROUTE', () => {
     /* RED WHEN: the server has no branch for a change of key, or judges its epoch or the retirement it follows. */
     const kept = await file('bo', rotate([BO]));
     expect(kept.status).toBe(201);
-    expect((await store().directoryFilingsOf(ROT)).map((f) => f.change.kind)).toEqual(['claim', 'claim', 'rotate']);
+    expect((await filingsOf(ROT)).map((f) => f.change.kind)).toEqual(['claim', 'claim', 'rotate']);
     /* RED WHEN: a change of key is filed again under the signatures of an earlier version. */
     const again = { ...rotate([ADA]), version: 4, signedAt: 3 };
     expect((await file('ada', again)).body).toMatchObject({ refused: 'not-a-change' });
@@ -656,7 +708,7 @@ describe("A COMPANY'S OWN RECORDS, FILED BY ITS SEATS", () => {
       const r = await put('ada', record({ kind: 'roster', id }), ADA.signing.secret);
       /* RED WHEN: a member files a roster through the general record route, past the checks of the roster's own routes. */
       expect([r.status, bodyField(r.body, 'refused')]).toEqual([405, 'not-this-route']);
-      expect(await records().versions(CO, 'roster', id)).toEqual([]);
+      expect(await (await recordsUnderAda()).versions('roster', id)).toEqual([]);
     }
   });
 
@@ -683,7 +735,7 @@ describe("A COMPANY'S OWN RECORDS, FILED BY ITS SEATS", () => {
       viewingKey: VIEWING,
       holders,
       attested: everySeatAttested,
-      filings: async () => await store().directoryFilingsOf(CO),
+      filings: async () => await filingsOf(),
       anchored: filedHere,
       leaves: leavesOfTheContract,
       proposalIdentity: proposalIdentityOfTheContract,
@@ -695,7 +747,7 @@ describe("A COMPANY'S OWN RECORDS, FILED BY ITS SEATS", () => {
     /* RED WHEN: one read's view of who holds the company is kept for the next. */
     expect(reads).toBe(2);
     /* A store that hands back a version filed by nobody the directory names is not believed. */
-    await records().put(signCompanyFiling(record({ id: 'p9' }), newSigningKeypair().secret));
+    await (await recordsUnderAda()).put(signCompanyFiling(record({ id: 'p9' }), newSigningKeypair().secret));
     /* RED WHEN: a record a seat did not sign is believed because the server served it. */
     await expect(device.get('proposal', 'p9')).rejects.toBeInstanceOf(FilingNotBelieved);
     /* RED WHEN: a version is believed from a seat whose own wallet has not attested the records key its entry names. */
@@ -705,7 +757,7 @@ describe("A COMPANY'S OWN RECORDS, FILED BY ITS SEATS", () => {
       viewingKey: VIEWING,
       holders,
       attested: async () => (await everySeatAttested()).filter((x) => x.statement.seat !== BO.seat),
-      filings: async () => await store().directoryFilingsOf(CO),
+      filings: async () => await filingsOf(),
       anchored: filedHere,
       leaves: leavesOfTheContract,
       proposalIdentity: proposalIdentityOfTheContract,
@@ -732,7 +784,7 @@ describe("A COMPANY'S OWN RECORDS, FILED BY ITS SEATS", () => {
         throw new Error('the wallet did not answer');
       },
       attested: everySeatAttested,
-      filings: async () => await store().directoryFilingsOf(CO),
+      filings: async () => await filingsOf(),
       anchored: filedHere,
       leaves: leavesOfTheContract,
       proposalIdentity: proposalIdentityOfTheContract,
@@ -746,7 +798,7 @@ describe("A COMPANY'S OWN RECORDS, FILED BY ITS SEATS", () => {
     ).rejects.toThrow(/could not be checked/);
     /* RED WHEN: bytes changed after filing are believed. */
     const tampered: WireSend = async () => {
-      const w = toCompanyWire((await records().get(CO, 'proposal', 'p1'))!);
+      const w = toCompanyWire((await (await recordsUnderAda()).get('proposal', 'p1'))!);
       return {
         status: 200,
         body: { kind: 'proposal', id: 'p1', filed: { ...w, body: w.body.replace('"version":1', '"version":1 ') } }
@@ -783,7 +835,7 @@ describe("A COMPANY'S OWN RECORDS, FILED BY ITS SEATS", () => {
       viewingKey: VIEWING,
       holders,
       attested: everySeatAttested,
-      filings: async () => await store().directoryFilingsOf(CO),
+      filings: async () => await filingsOf(),
       anchored: filedHere,
       leaves: leavesOfTheContract,
       proposalIdentity: proposalIdentityOfTheContract,
@@ -833,7 +885,7 @@ describe('THE SERVER BELIEVES THE DIRECTORY A DEVICE BELIEVES, AGAINST THE CHAIN
       label: LABEL,
       viewingKey: VIEWING,
       attested: everySeatAttested,
-      filings: async () => await store().directoryFilingsOf(CO),
+      filings: async () => await filingsOf(),
       holders: async () => ({
         ...c.seats,
         approvals: c.approvals,
@@ -873,7 +925,7 @@ describe('THE SERVER BELIEVES THE DIRECTORY A DEVICE BELIEVES, AGAINST THE CHAIN
     };
     expect((await put('bo', p, BO.signing.secret)).body).toMatchObject({ refused: 'seat-not-seated' });
     expect(await deviceSays(BO, p)).toBe(FILING_REFUSAL['seat-not-seated']);
-    expect(await records().get(CO, 'proposal', 't1')).toBeNull();
+    expect(await (await recordsUnderAda()).get('proposal', 't1')).toBeNull();
     /* Bo's seat held, his key on no committee. RED WHEN: a signer whose wallet key is not on the committee is refused, by the server or a device. */
     chain = { seats: { committee: [ADA.committeeKey], threshold: 1, seats: both }, approvals: 2, seatBar: 2 };
     expect(await deviceSays(BO, p)).toBeNull();
@@ -888,7 +940,7 @@ describe('THE SERVER BELIEVES THE DIRECTORY A DEVICE BELIEVES, AGAINST THE CHAIN
       label: LABEL,
       viewingKey: VIEWING,
       attested: everySeatAttested,
-      filings: async () => await store().directoryFilingsOf(CO),
+      filings: async () => await filingsOf(),
       holders: async () => ({
         ...c.seats,
         approvals: c.approvals,
@@ -915,7 +967,9 @@ describe('THE SERVER BELIEVES THE DIRECTORY A DEVICE BELIEVES, AGAINST THE CHAIN
       seatBar: 2
     };
     /* Bo is an approver at two approvals: he files proposals and no run. */
-    expect((await directoryOf(store(), chainRead, CO)).dir.seats.find((x) => x.seat === BO.seat)!.role).toBeNull();
+    expect(
+      (await directoryOf(store(), chainRead, await adasScope())).dir.seats.find((x) => x.seat === BO.seat)!.role
+    ).toBeNull();
     const byBo = signCompanyFiling(record('t5', 'run'), BO.signing.secret);
     /* RED WHEN: the entry of a seat whose role may not file a run counts as the company naming one - the read judged by a directory where every filer is an admin. */
     await expect(readingWith(byBo, BO).get('run', 't5')).resolves.toBeNull();
@@ -928,7 +982,7 @@ describe('THE SERVER BELIEVES THE DIRECTORY A DEVICE BELIEVES, AGAINST THE CHAIN
   it('a chain that cannot be read decides nothing, and an account the chain does not show has no seat', async () => {
     chainDown = true;
     try {
-      await expect(directoryOf(store(), chainRead, CO)).rejects.toThrow(/indexer down/);
+      await expect(directoryOf(store(), chainRead, await adasScope())).rejects.toThrow(/indexer down/);
       const down = await put('ada', record('t4'), ADA.signing.secret);
       expect([down.status, bodyField(down.body, 'error')]).toEqual([
         503,
@@ -938,10 +992,10 @@ describe('THE SERVER BELIEVES THE DIRECTORY A DEVICE BELIEVES, AGAINST THE CHAIN
       chainDown = false;
     }
     chain = null;
-    const none = await directoryOf(store(), chainRead, CO);
+    const none = await directoryOf(store(), chainRead, await adasScope());
     expect([none.dir.seats, none.chain]).toEqual([[], null]);
     expect((await put('ada', record('t4'), ADA.signing.secret)).body).toMatchObject({ refused: 'no-entry' });
-    expect(await records().get(CO, 'proposal', 't4')).toBeNull();
+    expect(await (await recordsUnderAda()).get('proposal', 't4')).toBeNull();
   });
 });
 
@@ -997,7 +1051,7 @@ describe("A SIGNER'S DIRECTORY ENTRY IS KEPT ON THEIR DEVICE UNTIL THE DIRECTORY
       notYet: expect.stringMatching(/cannot open the company's key yet/)
     });
     expect(kept).not.toBeNull();
-    const filings = (await store().directoryFilingsOf(CO)).length;
+    const filings = (await filingsOf()).length;
     /* Cy's seat is not held yet. */
     chain = {
       seats: { committee: [ADA.committeeKey], threshold: 1, seats: [ADA.seat, BO.seat] },
@@ -1007,7 +1061,7 @@ describe("A SIGNER'S DIRECTORY ENTRY IS KEPT ON THEIR DEVICE UNTIL THE DIRECTORY
     const notYet: OwedEntryFiled = await fileTheOwedDirectoryEntry(CO, owed, cysKeys, adaFounded, cysView());
     expect(notYet).toMatchObject({ notYet: expect.stringMatching(/not one the company's account holds now/) });
     expect(kept).not.toBeNull();
-    expect((await store().directoryFilingsOf(CO)).length).toBe(filings);
+    expect((await filingsOf()).length).toBe(filings);
     /* Cy's seat held, his wallet on no committee: the entry is filed with the opening that proves his key. */
     chain = {
       seats: { committee: [ADA.committeeKey], threshold: 1, seats: [ADA.seat, BO.seat, CY.seat] },
@@ -1016,7 +1070,9 @@ describe("A SIGNER'S DIRECTORY ENTRY IS KEPT ON THEIR DEVICE UNTIL THE DIRECTORY
     };
     expect(await fileTheOwedDirectoryEntry(CO, owed, cysKeys, adaFounded, cysView())).toBe('filed');
     expect(kept).toBeNull();
-    expect((await directoryOf(store(), chainRead, CO)).dir.seats.find((x) => x.seat === CY.seat)?.person).toBe('cy');
+    expect(
+      (await directoryOf(store(), chainRead, await adasScope())).dir.seats.find((x) => x.seat === CY.seat)?.person
+    ).toBe('cy');
     expect(await fileTheOwedDirectoryEntry(CO, owed, cysKeys, adaFounded, cysView())).toBe('nothing-owed');
     /* RED WHEN: an entry already in the directory is filed a second time rather than let go. */
     kept = {
@@ -1028,6 +1084,6 @@ describe("A SIGNER'S DIRECTORY ENTRY IS KEPT ON THEIR DEVICE UNTIL THE DIRECTORY
     };
     expect(await fileTheOwedDirectoryEntry(CO, owed, cysKeys, adaFounded, cysView())).toBe('already-there');
     expect(kept).toBeNull();
-    expect((await store().directoryFilingsOf(CO)).length).toBe(filings + 1);
+    expect((await filingsOf()).length).toBe(filings + 1);
   });
 });

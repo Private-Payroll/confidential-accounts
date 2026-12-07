@@ -1,15 +1,20 @@
 /**
- * Who may read and file a vault's records, as the chain and the rosters say.
+ * Who may read and file a vault's records under a checked company, as the chain, the company's address and its kept vaults say.
  * The chain reader is run against the vault's real compiled contract: a state made by its own constructor, read back through its own ledger.
  */
 import { createConstructorContext, sampleContractAddress } from '@midnight-ntwrk/compact-runtime';
 import { ContractState } from '@midnightntwrk/ledger-v9';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { fromHex } from '../core/crypto.js';
+import { fromHex, type Hex } from '../core/crypto.js';
+import { CompanyReadsAt } from '../db/company-at.js';
+import type { CompanyWriteScopeOf } from '../db/scopes.js';
+import { aSealedAccount } from '../testing/a-sealed-account-of-members.js';
+import { aDatabaseForThisFile } from '../testing/fresh-store.js';
+import { aCompanyMade } from '../testing/scopes-through-their-checks.js';
 import { servedBytes } from '../testing/served-state.js';
 import {
-  type CompanyRoster,
+  companyVaultAt,
   signersOfTheVaultsCompany,
   vaultAccountFromTheIndexer,
   type VaultAccountReader
@@ -18,69 +23,138 @@ import {
 const VAULT = 'ab'.repeat(32);
 const COMPANY = 'c0'.repeat(32);
 const FILER = 'f1'.repeat(32);
-const companies: CompanyRoster[] = [
-  { id: 'acc_one', contractAddress: COMPANY, memberUserIds: ['ada', 'bo'] },
-  { id: 'acc_two', contractAddress: 'd0'.repeat(32), memberUserIds: ['eve'] },
-  { id: 'acc_old', contractAddress: null, memberUserIds: ['eve'] }
-];
+/* acc_dup carries acc_one's address too: a store that disagrees with itself. */
+const ADDRESSES: Readonly<Record<string, string | null>> = {
+  acc_one: COMPANY,
+  acc_two: 'd0'.repeat(32),
+  acc_old: null,
+  acc_dup: COMPANY
+};
+/* acc_one claims VAULT; acc_two claims ANOTHERS, a vault pinned to acc_one's address. */
+const ANOTHERS = 'ef'.repeat(32);
+const KEPT_BY_OLD = '0d'.repeat(32);
+const db = aDatabaseForThisFile();
+const scope: Record<string, CompanyWriteScopeOf> = {};
+const claims = async (company: string, vault: string): Promise<void> => {
+  const v = {
+    accountId: company,
+    vault: vault as Hex,
+    deployedAt: 'now',
+    deployRef: 'tx',
+    intended: { committee: [], threshold: 1 }
+  };
+  await db()
+    .store.at(scope[company]!)
+    .write((ops) => ops.putCompanyVault(v, 0));
+};
+beforeAll(async () => {
+  for (const [id, address] of Object.entries(ADDRESSES)) {
+    const over = address === null ? {} : { contractAddress: address };
+    scope[id] = await aCompanyMade(db().store, aSealedAccount(id, ['ada'], over));
+  }
+  await claims('acc_one', VAULT);
+  await claims('acc_two', ANOTHERS);
+  await claims('acc_old', KEPT_BY_OLD);
+});
 const pinnedTo =
   (account: string | null): VaultAccountReader =>
   async (v) =>
-    v === VAULT ? account : null;
+    [VAULT, ANOTHERS, KEPT_BY_OLD].includes(v) ? account : null;
 /* Every filer's seat entry stands in as naming its key: whose key it is, is `vault-records-authority.filing.test.ts`'s. */
-const may = (accountOf: VaultAccountReader, list = companies) =>
-  signersOfTheVaultsCompany({ accountOf, companies: () => list, mayFileUnder: () => true });
+const may = (accountOf: VaultAccountReader) =>
+  signersOfTheVaultsCompany({
+    accountOf,
+    vaultOf: companyVaultAt(db().store),
+    mayFileUnder: () => true
+  });
 
 describe("who may touch a vault's records", () => {
-  it('A SIGNER OF THE COMPANY THE VAULT IS PINNED TO MAY READ AND FILE, and nobody else may', async () => {
+  it('A MEMBER OF THE COMPANY THE VAULT IS PINNED TO MAY READ AND FILE, and no other company may', async () => {
     const m = may(pinnedTo(COMPANY));
-    expect(await m('ada', VAULT, ['pool'], 'read'), "RED WHEN: a signer of the vault's company is refused").toBe(true);
-    expect(await m('bo', VAULT, ['deposit-journal'], 'file', FILER)).toBe(true);
     expect(
-      await m('eve', VAULT, ['pool'], 'read'),
-      "RED WHEN: a signer of another company reads this vault's records"
+      await m(scope.acc_one!, 'ada', VAULT, ['pool'], 'read'),
+      "RED WHEN: a member of the vault's company is refused"
+    ).toBe(true);
+    expect(await m(scope.acc_one!, 'bo', VAULT, ['deposit-journal'], 'file', FILER)).toBe(true);
+    expect(
+      await m(scope.acc_two!, 'eve', VAULT, ['pool'], 'read'),
+      "RED WHEN: a member of another company reads this vault's records"
     ).toBe(false);
     expect(
-      await m('eve', VAULT, ['pool'], 'file', FILER),
-      'RED WHEN: a signer of another company files for this vault'
+      await m(scope.acc_two!, 'eve', VAULT, ['pool'], 'file', FILER),
+      'RED WHEN: a member of another company files for this vault'
     ).toBe(false);
-    expect(await m('', VAULT, ['pool'], 'read')).toBe(false);
+  });
+
+  it('decides from one read of the company: the vault it keeps and its own address together', async () => {
+    const reads = vi.spyOn(CompanyReadsAt.prototype, 'read');
+    try {
+      expect(await may(pinnedTo(COMPANY))(scope.acc_one!, 'ada', VAULT, ['pool'], 'read')).toBe(true);
+      /* RED WHEN: the vault and the company's address are read in two transactions. */
+      expect(reads).toHaveBeenCalledTimes(1);
+    } finally {
+      reads.mockRestore();
+    }
+  });
+
+  it('A VAULT IS TOUCHED ONLY UNDER THE COMPANY THAT KEEPS IT: two companies on one address, or a vault kept by a company it is not pinned to, let nobody in', async () => {
+    const m = may(pinnedTo(COMPANY));
+    expect(
+      await m(scope.acc_dup!, 'mal', VAULT, ['pool'], 'read'),
+      "RED WHEN: a company carrying another's address reads the vault that company keeps"
+    ).toBe(false);
+    expect(
+      await m(scope.acc_dup!, 'mal', VAULT, ['pool'], 'file', FILER),
+      "RED WHEN: a company carrying another's address files into the vault that company keeps"
+    ).toBe(false);
+    expect(
+      await m(scope.acc_one!, 'ada', ANOTHERS, ['pool'], 'read'),
+      'RED WHEN: a member of the company a vault is pinned to reads it where another company keeps it'
+    ).toBe(false);
+    expect(
+      await m(scope.acc_one!, 'ada', ANOTHERS, ['deposit-journal'], 'file', FILER),
+      "RED WHEN: a member of the company a vault is pinned to files into another company's records"
+    ).toBe(false);
+    expect(await m(scope.acc_two!, 'eve', ANOTHERS, ['pool'], 'read')).toBe(false);
   });
 
   it('A FILING WITH NO CHECKED SIGNER IS REFUSED, whoever sends it', async () => {
     const m = may(pinnedTo(COMPANY));
-    expect(await m('ada', VAULT, ['pool'], 'file'), 'RED WHEN: an unsigned filing is let through').toBe(false);
-    expect(await m('ada', VAULT, ['pool'], 'file', 'zz')).toBe(false);
+    expect(await m(scope.acc_one!, 'ada', VAULT, ['pool'], 'file'), 'RED WHEN: an unsigned filing is let through').toBe(
+      false
+    );
+    expect(await m(scope.acc_one!, 'ada', VAULT, ['pool'], 'file', 'zz')).toBe(false);
   });
 
-  it('REFUSES a vault the chain does not know, an address no company has, and an address two companies claim', async () => {
+  it('REFUSES a vault the chain does not know, a vault pinned to another account, and a company with no account yet', async () => {
     expect(
-      await may(pinnedTo(COMPANY))('ada', 'cd'.repeat(32), ['pool'], 'read'),
+      await may(pinnedTo(COMPANY))(scope.acc_one!, 'ada', 'cd'.repeat(32), ['pool'], 'read'),
       'RED WHEN: a vault the chain does not know is answered for'
     ).toBe(false);
     expect(
-      await may(pinnedTo('e0'.repeat(32)))('ada', VAULT, ['pool'], 'read'),
-      'RED WHEN: a vault pinned to nobody here is let in'
+      await may(pinnedTo('e0'.repeat(32)))(scope.acc_one!, 'ada', VAULT, ['pool'], 'read'),
+      'RED WHEN: a vault pinned to another account is let in under this company'
     ).toBe(false);
-    const twice = [...companies, { id: 'acc_dup', contractAddress: COMPANY.toUpperCase(), memberUserIds: ['mal'] }];
     expect(
-      await may(pinnedTo(COMPANY), twice)('ada', VAULT, ['pool'], 'read'),
-      'RED WHEN: a store that disagrees with itself lets anybody in'
+      await may(pinnedTo(COMPANY))(scope.acc_old!, 'eve', KEPT_BY_OLD, ['pool'], 'read'),
+      'RED WHEN: a company with no account address is matched to some vault'
     ).toBe(false);
-    expect(await may(pinnedTo(COMPANY))('ada', VAULT.toUpperCase(), ['pool'], 'read')).toBe(false);
+    expect(await may(pinnedTo(COMPANY))(scope.acc_one!, 'ada', VAULT.toUpperCase(), ['pool'], 'read')).toBe(false);
   });
 
   it('matches the pinned address in any spelling the chain gives, and THROWS for an answer that is not one', async () => {
-    expect(await may(pinnedTo(`0x${COMPANY.toUpperCase()}`))('ada', VAULT, ['pool'], 'read')).toBe(true);
+    expect(await may(pinnedTo(`0x${COMPANY.toUpperCase()}`))(scope.acc_one!, 'ada', VAULT, ['pool'], 'read')).toBe(
+      true
+    );
     await expect(
-      may(pinnedTo('nonsense'))('ada', VAULT, ['pool'], 'read'),
+      may(pinnedTo('nonsense'))(scope.acc_one!, 'ada', VAULT, ['pool'], 'read'),
       'RED WHEN: a chain answer that is not an address is read as "nobody may"'
     ).rejects.toThrow(/not an address/);
     const down: VaultAccountReader = async () => {
       throw new Error('the indexer is not answering');
     };
     await expect(
-      may(down)('ada', VAULT, ['pool'], 'read'),
+      may(down)(scope.acc_one!, 'ada', VAULT, ['pool'], 'read'),
       'RED WHEN: a chain that cannot be read is answered as a refusal'
     ).rejects.toThrow(/not answering/);
   });

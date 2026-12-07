@@ -15,7 +15,7 @@ import type { RecordsAsked } from '../midnight/records-held.js';
 import { assertCompanyRecordKind, COMPANY_RECORD_KINDS } from '../midnight/sealed-record-wire.js';
 import { companyRecordKey, FILING_REFUSAL } from '../midnight/seat-directory.js';
 import { throughAView } from '../testing/anchor-doors-through-a-view.js';
-import { aRecordFiledBy, headersAsked, wire } from './a-company-of-two-seats.test-support.js';
+import { aRecordFiledBy, headersAsked, keptNow, wire } from './a-company-of-two-seats.test-support.js';
 import {
   aCompanyWhoseSignersChange,
   ADA,
@@ -36,7 +36,6 @@ import {
   type Seat,
   seatsOnTheChain,
   sentToTheChain,
-  store,
   walletOf
 } from './a-company-whose-signers-change-on-the-chain.test-support.js';
 
@@ -127,7 +126,7 @@ describe("A SIGNER REMOVED AND THE COMPANY'S KEY CHANGED, TRACED FROM THE SIGNER
     }
 
     /* RED WHEN: the change of the key is wrapped to the signer who left, so they would open the new key. */
-    const rotation = (await store().directoryFilingsOf(CO)).at(-1)!;
+    const rotation = (await keptNow.at(CO).read((r) => r.directoryFilingsOf())).at(-1)!;
     if (rotation.change.kind !== 'rotate') throw new Error('the newest filing is not a change of the key');
     expect(rotation.change.wraps.map((w) => w.seat).sort()).toEqual([ADA.seat, BO.seat].sort());
 
@@ -249,21 +248,21 @@ describe("A SIGNER REMOVED AND THE COMPANY'S KEY CHANGED, TRACED FROM THE SIGNER
       (await changeThresholdOnDevice(deviceOf(ADA), { viewingKey: staying.get('ada')!, newThreshold: 2, seated: 2 }))
         .state
     ).toBe('done');
-    expect((await store().listProposals(CO)).at(-1)!.keyEpoch).toBe(1);
+    expect((await keptNow.at(CO).read((r) => r.listProposals())).at(-1)!.keyEpoch).toBe(1);
     const raised = await changeThresholdOnDevice(deviceOf(BO), {
       viewingKey: staying.get('bo')!,
       newThreshold: 1,
       seated: 2
     });
     expect(raised.state).toBe('waiting-for-approvals');
-    const proposal = (await store().listProposals(CO)).at(-1)!;
+    const proposal = (await keptNow.at(CO).read((r) => r.listProposals())).at(-1)!;
     /* RED WHEN: a proposal raised after the change of the key is sealed under the key the company began with. */
     expect(proposal.keyEpoch).toBe(1);
     /* RED WHEN: a signer who stays cannot open and approve a proposal the other raised under the new key, so the change is never carried. */
     expect(
       await changeThresholdOnDevice(deviceOf(ADA), { viewingKey: staying.get('ada')!, newThreshold: 1, seated: 2 })
     ).toMatchObject({ state: 'done' });
-    expect((await store().getProposal(proposal.id))!.status).toBe('executed');
+    expect((await keptNow.at(CO).read((r) => r.getProposal(proposal.id)))!.status).toBe('executed');
   }, 170_000);
 
   it('NO ADDRESS, HEADER, BODY OR ORDER THE DEVICES SENT, NOTHING THE SERVICE HOLDS AND NO ERROR TEXT CARRIES A KEY OF THE COMPANY AT ANY EPOCH, A KEY MADE FROM IT, THE INBOX SECRET OR A SECRET A WALLET HOLDS', async () => {

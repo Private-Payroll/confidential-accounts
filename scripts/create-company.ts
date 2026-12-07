@@ -7,14 +7,16 @@ import { join } from 'node:path';
 
 import { StaticProofServerContainer } from '@midnight-ntwrk/testkit-js';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
+import type { Sql } from 'postgres';
 
 import { AccountService } from '../src/core/account.js';
 import { PostgresStore } from '../src/db/postgres-store.js';
+import { contractOf } from '../src/db/system-views.js';
 import { feeCeilingFrom } from '../src/midnight/fee-ceiling.js';
 import { ENDPOINTS, isNetworkName, theNetwork } from '../src/midnight/network.js';
 import { publicDataProviderAt } from '../src/midnight/providers.js';
 import { fileFeeSink } from '../src/midnight/sponsored-fees.js';
-import { type ContractBook, contractBookOver } from '../src/wiring/account-contract.js';
+import { ContractBook } from '../src/wiring/account-contract.js';
 import { localDatabaseDir, storeDir } from '../src/wiring/deployment.js';
 import { startProduct } from '../src/wiring/product.js';
 import { deploymentWriteCapability } from '../src/wiring/write-capability-for-deployment.js';
@@ -97,7 +99,7 @@ async function main() {
     const store = await PostgresStore.open(sql);
     refuseAnUnseatableCompany();
     const wallets = await bringUpTheWallets();
-    const { book, capability } = await assembleTheDeployment(wallets, store, ceiling);
+    const { book, capability } = await assembleTheDeployment(wallets, sql, ceiling);
     const { startup, ledger } = startTheProduct(book, capability);
     const created = await createTheCompany(store, ledger, startup);
     await readItBack(store, created);
@@ -175,7 +177,7 @@ async function bringUpTheWallets() {
 /** Step 3: the fee payer, the contract book and the write capability. */
 async function assembleTheDeployment(
   { payerLive, companyLive }: Awaited<ReturnType<typeof bringUpTheWallets>>,
-  store: PostgresStore,
+  sql: Sql,
   ceiling: ReturnType<typeof feeCeilingFrom>
 ) {
   step(3, 6, 'Assembling what a deployment holds before it can write');
@@ -208,7 +210,7 @@ async function assembleTheDeployment(
     ceiling
   );
 
-  const book = contractBookOver(store, 'chain');
+  const book = new ContractBook((company) => contractOf(sql, company), 'chain');
 
   const capability = await deploymentWriteCapability(ROOT, process.env, { customer, sponsor });
   if (!capability) {
@@ -260,7 +262,7 @@ async function createTheCompany(
 async function readItBack(store: PostgresStore, created: Awaited<ReturnType<typeof createTheCompany>>) {
   step(6, 6, 'Reading it back out of the product');
 
-  const record = await store.getAccount(created.account.id);
+  const record = await store.at(created.scope).read((rows) => rows.getAccount());
   const unproven = refuseUnprovenCompany({
     accountId: created.account.id,
     recordedAddress: record?.contractAddress ?? null,

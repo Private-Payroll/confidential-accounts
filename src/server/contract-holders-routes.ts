@@ -9,6 +9,7 @@ import type { Hex } from '../core/crypto.js';
 import { saysNothingWasSent } from '../core/jobs.js';
 import type { SealedAccount } from '../core/types.js';
 import { messageOf } from '../core/what-was-thrown.js';
+import type { CompanyWriteScopeOf } from '../db/scopes.js';
 import { type ContractOwingAChange, contractsOwingAChange } from '../midnight/committee-change.js';
 import { authorityView, type ContractAuthorityView } from '../midnight/company-authority.js';
 import type { AuthorityRead } from '../midnight/ledger.js';
@@ -17,13 +18,9 @@ import { refusalForCommitteeChange } from '../wiring/vault-submission.js';
 import { aGivenSignatureCounts, committeeSignaturesKept, NONE_COUNTS } from './committee-signatures-kept.js';
 import { type CompanyVaultReads, fold, HEX64 } from './company-vault-reads-and-sends.js';
 import type { CompanyVaultDeps } from './company-vaults.js';
+import { companyScopeOf } from './request-scope.js';
 import { answerHeld, type Claim, claimed } from './send-claims.js';
-import {
-  changesKeptFor,
-  changesNamingAt,
-  CONTRACTS_A_CHANGE_NAMES,
-  superAdminChangeRoutes
-} from './super-admin-changes-kept.js';
+import { changesKeptFor, CONTRACTS_A_CHANGE_NAMES, superAdminChangeRoutes } from './super-admin-changes-kept.js';
 import { superAdminOrMember, theLedgersCheck } from './super-admin-guard.js';
 
 const ANOTHER_REQUEST =
@@ -90,8 +87,8 @@ export function contractHoldersRoutes(r: express.Router, reads: CompanyVaultRead
     };
   };
 
-  r.get('/api/accounts/:id/authority', ...guard, async (req, res) => {
-    const account = await accountOf(req);
+  r.get('/api/accounts/:id/authority', ...guard, async (_req, res) => {
+    const account = await accountOf(res);
     const { company, committee, why } = await accountCommittee(account);
     const serviceKey = deps.account.temporaryKey ?? null;
     const contracts: ContractAuthorityView[] = [];
@@ -134,13 +131,9 @@ export function contractHoldersRoutes(r: express.Router, reads: CompanyVaultRead
     express.json({ limit: '4mb' }),
     superAdminOrMember({
       member: deps.member,
-      accountExists: async (id) => (await deps.store.getAccount(id)) !== null,
+      store: deps.store,
       companyAddress: async (id) => (await deps.company(id))?.address ?? null,
-      authorityOf,
-      changesKept: async (id, address, counter) => [
-        ...((await keptRecord(id, address, counter))?.proposed ?? []),
-        ...(await changesNamingAt(deps.store, id, address, counter))
-      ]
+      authorityOf
     })
   ];
 
@@ -160,11 +153,11 @@ export function contractHoldersRoutes(r: express.Router, reads: CompanyVaultRead
    * signatures and both send, so a second is answered as held while the first holds the contract's claim.
    */
   const oneAtATime = async (
-    accountId: string,
+    scope: CompanyWriteScopeOf,
     address: string,
     work: (renewed: Claim['renewed']) => Promise<void>
   ): Promise<'done' | 'held'> => {
-    const claim = await claimed(deps.store, accountId, `committee ${fold(address)}`);
+    const claim = await claimed(deps.store.at(scope), `committee ${fold(address)}`);
     if (claim === null) return 'held';
     try {
       await work(claim.renewed);
@@ -179,8 +172,9 @@ export function contractHoldersRoutes(r: express.Router, reads: CompanyVaultRead
    * The vaults not held by the committee holding the company's account, read from the chain each time; nothing taken
    * from a change in progress is offered.
    */
-  r.get('/api/accounts/:id/committee-change', ...superAdmins, async (req, res) => {
-    const account = await accountOf(req);
+  r.get('/api/accounts/:id/committee-change', ...superAdmins, async (_req, res) => {
+    const account = await accountOf(res);
+    const scope = companyScopeOf(res);
     const { company, committee, why } = await accountCommittee(account);
     if (company === null || committee === null) {
       res.json({
@@ -206,7 +200,7 @@ export function contractHoldersRoutes(r: express.Router, reads: CompanyVaultRead
           address: c.address,
           counter: c.counter.toString(),
           now: c.now,
-          signedIndexes: (await keptFor(account.id, c.address, c.counter, committee)).map((x) => x.index),
+          signedIndexes: (await keptFor(scope, c.address, c.counter, committee)).map((x) => x.index),
           required: c.now.threshold
         }))
       ),
@@ -258,7 +252,8 @@ export function contractHoldersRoutes(r: express.Router, reads: CompanyVaultRead
       });
       return;
     }
-    const account = await accountOf(req);
+    const account = await accountOf(res);
+    const scope = companyScopeOf(res);
     const company = await deps.company(account.id);
     if (company === null) {
       res.status(409).json({ nothingWasSent: true, error: `${NO_COMPANY} Nothing was kept or sent.` });
@@ -276,7 +271,7 @@ export function contractHoldersRoutes(r: express.Router, reads: CompanyVaultRead
     const byAddress = new Map<string, typeof body.data.signatures>();
     for (const sig of body.data.signatures) byAddress.set(sig.address, [...(byAddress.get(sig.address) ?? []), sig]);
     for (const [address, given] of byAddress) {
-      const turn = await oneAtATime(account.id, address, async () => {
+      const turn = await oneAtATime(scope, address, async () => {
         const which = await contractOf(company.address, address);
         if (typeof which === 'string') {
           results.push({ address, state: 'refused', nothingWasSent: true, error: which });
@@ -308,7 +303,7 @@ export function contractHoldersRoutes(r: express.Router, reads: CompanyVaultRead
             read,
             to,
             label: which.label,
-            signatures: [...(await keptFor(account.id, address, read.authority.counter, to)), ...places]
+            signatures: [...(await keptFor(scope, address, read.authority.counter, to)), ...places]
           });
         } catch (e) {
           results.push({
@@ -324,7 +319,7 @@ export function contractHoldersRoutes(r: express.Router, reads: CompanyVaultRead
           return;
         }
         await keep(
-          account.id,
+          scope,
           address,
           read.authority.counter,
           to,
@@ -354,8 +349,8 @@ export function contractHoldersRoutes(r: express.Router, reads: CompanyVaultRead
   });
 
   /* **EVERY SIGNATURE KEPT FOR THIS COMPANY'S CONTRACTS, HANDED BACK**, for each device to count only where it verifies. */
-  r.get('/api/accounts/:id/committee-change/signatures', ...superAdmins, async (req, res) => {
-    const kept = await deps.store.listCommitteeSignatures((await accountOf(req)).id);
+  r.get('/api/accounts/:id/committee-change/signatures', ...superAdmins, async (_req, res) => {
+    const kept = await deps.store.at(companyScopeOf(res)).read((rows) => rows.listCommitteeSignatures());
     res.json({
       signatures: kept
         .filter((k) => Array.isArray(k.proposed))
@@ -370,7 +365,7 @@ export function contractHoldersRoutes(r: express.Router, reads: CompanyVaultRead
             }))
           )
         ),
-      changes: await changesKeptFor(deps.store, (await accountOf(req)).id)
+      changes: await changesKeptFor(deps.store, companyScopeOf(res))
     });
   });
 
@@ -463,7 +458,8 @@ export function contractHoldersRoutes(r: express.Router, reads: CompanyVaultRead
     given,
     renewed
   }: UpdateToSend) => {
-    const record = await keptRecord(account.id, address, read.authority.counter);
+    const scope = companyScopeOf(res);
+    const record = await keptRecord(scope, address, read.authority.counter);
     if (record?.sentAt != null && now().getTime() - Date.parse(record.sentAt) < HANDOVER_LIFETIME_MS) {
       refuse(
         409,
@@ -479,7 +475,7 @@ export function contractHoldersRoutes(r: express.Router, reads: CompanyVaultRead
         read,
         to,
         label: which.label,
-        signatures: [...(await keptFor(account.id, address, read.authority.counter, to)), ...given]
+        signatures: [...(await keptFor(scope, address, read.authority.counter, to)), ...given]
       });
     } catch (e) {
       refuse(409, messageOf(e));
@@ -488,7 +484,7 @@ export function contractHoldersRoutes(r: express.Router, reads: CompanyVaultRead
     if (assembled.proven === null) {
       if (aGivenSignatureCounts(given, assembled.counted))
         await keep(
-          account.id,
+          scope,
           address,
           read.authority.counter,
           to,
@@ -504,7 +500,7 @@ export function contractHoldersRoutes(r: express.Router, reads: CompanyVaultRead
       return;
     }
     /* Marked sent before it goes, so a second request, here or in another process, is refused rather than paid. */
-    await keep(account.id, address, read.authority.counter, to, assembled.counted, now().toISOString());
+    await keep(scope, address, read.authority.counter, to, assembled.counted, now().toISOString());
     try {
       const sent = await deps.ledger.sendVault!(
         account.id,
@@ -519,7 +515,7 @@ export function contractHoldersRoutes(r: express.Router, reads: CompanyVaultRead
     } catch (e) {
       const nothing = saysNothingWasSent(e);
       /* Only a refusal that says nothing was sent frees the counter for another send; one that may have landed does not. */
-      if (nothing) await keep(account.id, address, read.authority.counter, to, assembled.counted, null);
+      if (nothing) await keep(scope, address, read.authority.counter, to, assembled.counted, null);
       res.status(nothing ? 422 : 502).json({ nothingWasSent: nothing, error: messageOf(e) });
     }
   };
@@ -556,7 +552,7 @@ export function contractHoldersRoutes(r: express.Router, reads: CompanyVaultRead
       refuse(409, `the committee asked for cannot be installed: ${notInstallable}`);
       return;
     }
-    const account = await accountOf(req);
+    const account = await accountOf(res);
     const company = await deps.company(account.id);
     if (company === null) {
       refuse(409, NO_COMPANY);
@@ -569,7 +565,7 @@ export function contractHoldersRoutes(r: express.Router, reads: CompanyVaultRead
         .json({ nothingWasSent: true, error: 'this deployment does not send committee changes, so nothing was sent.' });
       return;
     }
-    const turn = await oneAtATime(account.id, address, async (renewed) => {
+    const turn = await oneAtATime(companyScopeOf(res), address, async (renewed) => {
       const which = await contractOf(company.address, address);
       if (typeof which === 'string') {
         refuse(409, which);

@@ -4,8 +4,9 @@ import { addressOfVerifyingKey, verify as verifySigned } from 'midnight-identity
 import { usableOrigin } from 'midnight-identity/profile/origin';
 import { nanoid } from 'nanoid';
 
-import { RowTaken } from '../db/company-store/versioned.js';
+import { RowTaken } from '../db/company-store/row-taken.js';
 import type { PostgresStore } from '../db/postgres-store.js';
+import type { PersonOfWalletKey } from '../db/scopes.js';
 import { type NetworkName, NETWORKS } from '../midnight/network.js';
 import type { ChallengeStore } from './challenges.js';
 import { type Hex, randomBytes, toHex } from './crypto.js';
@@ -136,7 +137,7 @@ export class WalletIdentityService {
   private readonly origin: string;
 
   constructor(
-    private store: Pick<PostgresStore, 'getUserByWalletKey' | 'putUser'>,
+    private store: Pick<PostgresStore, 'personOfWalletKey' | 'makePerson'>,
     private sessions: SessionStore,
     private limiter: RateLimiter,
     /** Required: a sign-in with no one-use nonce is a signature that works for ever. */
@@ -228,26 +229,26 @@ export class WalletIdentityService {
       );
     }
 
-    const existing = await this.store.getUserByWalletKey(walletKeyOf(address));
+    const existing = await this.store.personOfWalletKey(walletKeyOf(address));
     const made = existing === null ? await this.firstSignIn(address) : null;
-    const user = existing ?? made?.user ?? null;
-    if (user === null)
+    const signer = existing ?? made?.signer ?? null;
+    if (signer === null)
       throw new Error('the person this address signs in as could not be read back. Nothing was changed.');
     return {
-      user,
-      session: await this.sessions.issue(user.id, { userAgent: ctx.userAgent }),
+      user: signer.user,
+      session: await this.sessions.issue(signer.person, { userAgent: ctx.userAgent }),
       address,
       created: made?.created ?? false
     };
   }
 
   /* A first sign-in of this address made at the same moment wins the row, and this one signs in as that person. */
-  private async firstSignIn(address: string): Promise<{ user: User | null; created: boolean }> {
+  private async firstSignIn(address: string): Promise<{ signer: PersonOfWalletKey | null; created: boolean }> {
     try {
-      return { user: await this.createFor(address), created: true };
+      return { signer: await this.createFor(address), created: true };
     } catch (e) {
       if (!(e instanceof RowTaken)) throw e;
-      return { user: await this.store.getUserByWalletKey(walletKeyOf(address)), created: false };
+      return { signer: await this.store.personOfWalletKey(walletKeyOf(address)), created: false };
     }
   }
 
@@ -255,7 +256,7 @@ export class WalletIdentityService {
    * Keeps only a hash of the address: beside the clear member ids an address would say which on-chain identity holds a seat,
    * and the verifying key is the address written another way.
    */
-  private async createFor(address: string): Promise<User> {
+  private async createFor(address: string): Promise<PersonOfWalletKey> {
     const user: User = {
       id: 'usr_' + nanoid(12),
       email: null,
@@ -265,8 +266,7 @@ export class WalletIdentityService {
       walletKey: walletKeyOf(address),
       createdAt: new Date().toISOString()
     };
-    await this.store.putUser(user, 0);
-    return user;
+    return { user, person: await this.store.makePerson(user) };
   }
 
   /* Only the per-IP limit can count before the response is read, and it is what catches someone grinding signatures. */

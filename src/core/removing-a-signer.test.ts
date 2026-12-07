@@ -9,8 +9,8 @@ import { commit, type Hex, newProposalSalt } from './crypto.js';
 import { SimulatedCommitments } from './ledger.js';
 
 /** A company's signers and policy, opened with its key from what the store holds. */
-const openedIn = async (h: Harness, id: string, key: string) =>
-  openAccount(await h.accounts.require(id), key, await h.store.newestRoster(id));
+const openedIn = async (h: Harness, c: CreatedAccount) =>
+  openAccount(await h.accounts.require(c.scope), c.viewingKey, await h.store.at(c.scope).read((r) => r.newestRoster()));
 
 describe('removing a signer', () => {
   // Stopping a departing signer acting, on the chain double; stopping them reading later filings is the devices' key change.
@@ -24,11 +24,11 @@ describe('removing a signer', () => {
 
   /** What a removal leaves when the chain double carries it out: the leaf off the tree and the roster row dropped; the devices raise and change keys. */
   async function carryOut(h: Harness, c: CreatedAccount, p: { chainId: Hex }, leaving: number) {
-    const account = await openedIn(h, c.account.id, c.viewingKey);
+    const account = await openedIn(h, c);
     const leaver = account.signers.find((s) => s.id === c.secrets[leaving]!.signerId)!;
     const by = { signerId: account.signers[0]!.id, leaf: account.signers[0]!.leafCommitment! };
     await h.ledger.removeSigner(c.account.id, leaver.leafCommitment!, p.chainId, by);
-    const left = await editAccount(h, c.account.id, c.viewingKey, (a) => {
+    const left = await editAccount(h, c.scope, c.viewingKey, (a) => {
       a.signers = a.signers.filter((s) => s.id !== leaver.id);
     });
     return { account: left, viewingKey: c.viewingKey, keyEpoch: 0 };
@@ -36,7 +36,7 @@ describe('removing a signer', () => {
 
   /** Raises the removal of one signer on the chain double from the first seat, and approves it from the seats named. */
   async function raiseRemoval(h: Harness, c: CreatedAccount, leaving: number, approvers: readonly number[]) {
-    const account = await openedIn(h, c.account.id, c.viewingKey);
+    const account = await openedIn(h, c);
     const ref = (i: number) => {
       const s = account.signers.find((x) => x.id === c.secrets[i]!.signerId)!;
       return { signerId: s.id, leaf: s.leafCommitment! };
@@ -63,7 +63,7 @@ describe('removing a signer', () => {
     // A blinding lives on one device only, so it is asserted absent from the store in every form, ciphertext included.
     const { h, c } = await threeSigners();
     await removeCleo(h, c);
-    const raw = await everyRowOf(h.sql);
+    const raw = await everyRowOf(h.owner);
     for (const secret of c.secrets) {
       expect(secret.blinding).toBeTruthy();
       expect(raw).not.toContain(secret.blinding);

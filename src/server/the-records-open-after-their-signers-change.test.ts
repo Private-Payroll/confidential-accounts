@@ -33,9 +33,9 @@ import {
   CO,
   heldByMoreThanOneKey,
   LABEL,
+  readCompany,
   type Seat,
-  sendAs,
-  store
+  sendAs
 } from './a-company-of-two-seats.test-support.js';
 
 aCompanyOfTwoSeats();
@@ -50,7 +50,7 @@ const doorsOf = (s: Seat): AnchorDoorsBare => ({
   manifest: manifestServiceOf(serviceSource(apiAs(s.person), CO)),
   tree: treeServiceOf(serviceSource(apiAs(s.person), CO)),
   directory: () => acmeDirectoryWithItsFold(),
-  directoryFilings: async () => await store().directoryFilingsOf(CO),
+  directoryFilings: async () => await readCompany((reads) => reads.directoryFilingsOf()),
   onChain: acmeChain.onChain,
   service: {
     callState: async () => ({ account: ADDRESS, accountState: acmeChain.head(), parameters: '', blockHash: 'b' }),
@@ -58,7 +58,7 @@ const doorsOf = (s: Seat): AnchorDoorsBare => ({
       const { previous, batch, held, tag } = anchorCallOf(tx);
       acmeChain.move(previous, batch, held, tag);
     },
-    sealedProposals: async (company) => await store().listProposals(company),
+    sealedProposals: async (company) => await readCompany((reads) => reads.listProposals(), company),
     foundingRecords: foundingRecordsOver(apiAs(s.person), CO)
   },
   builder: { ...anchorFunctions, anchor: anchorSentInATest }
@@ -74,7 +74,7 @@ const changed = async (
   change: { kind: 'retire'; seat: string; filedUpTo: Record<string, number>; statement: RecordsKeyStatement },
   by: Seat
 ) => {
-  const version = (await store().directoryFilingsOf(CO)).length + 1;
+  const version = (await readCompany((reads) => reads.directoryFilingsOf())).length + 1;
   const unsigned: QuorumChange = { ...change, threshold: 1, signatures: [] };
   const signature = sign(directoryChangeMessage(CO, version, unsigned), by.signingSecret);
   const filing: DirectoryFiling = {
@@ -152,7 +152,7 @@ describe('A SIGNER REMOVED OR RETIRED AFTER IT ANCHORED AND FILED', () => {
   });
 
   it('A DIRECTORY SERVED WITH OTHER BYTES THAN THE VERSION ANCHORED WITH A BATCH STOPS THE CHECK AT THAT BATCH, AS NOT GIVEN', async () => {
-    const served = await store().directoryFilingsOf(CO);
+    const served = await readCompany((reads) => reads.directoryFilingsOf());
     /* The service serves Ada's retirement in place of Bo's claim: the directory's version 2 is now another filing. */
     const otherBytes = [served[0]!, { ...served[2]!, version: 2 }, ...served.slice(2)];
     const lying = async () => acmeDirectoryFrom(otherBytes);

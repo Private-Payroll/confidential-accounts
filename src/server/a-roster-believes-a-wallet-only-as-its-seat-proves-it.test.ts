@@ -87,11 +87,11 @@ const adaAnchors = () =>
       manifest: manifestServiceOf(serviceSource(apiAs('ada'), CO)),
       tree: treeServiceOf(serviceSource(apiAs('ada'), CO)),
       directory: () => acmeDirectoryWithItsFold({}, [ADA]),
-      directoryFilings: async () => await store().directoryFilingsOf(CO),
+      directoryFilings: async () => await keptNow.at(CO).read((r) => r.directoryFilingsOf()),
       onChain: acmeChain.onChain,
       service: {
         foundingRecords: foundingRecordsOver(apiAs('ada'), CO),
-        sealedProposals: async (company) => await store().listProposals(company),
+        sealedProposals: async (company) => await keptNow.at(company).read((r) => r.listProposals()),
         callState: async () => ({ account: ADDRESS, accountState: acmeChain.head(), parameters: '', blockHash: 'b' }),
         sendProven: async (_company, tx) => {
           const { previous, batch, held, tag } = anchorCallOf(tx);
@@ -141,7 +141,10 @@ aCompanyOfTwoSeats(
   (app, deps) => {
     app.get('/api/accounts/:id', deps.signedIn, deps.member, async (req, res) => {
       const id = String(req.params.id);
-      res.json({ ...(await store().getAccount(id)), roster: await store().newestRoster(id) });
+      res.json({
+        ...(await keptNow.at(id).read((r) => r.getAccount())),
+        roster: await keptNow.at(id).read((reads) => reads.newestRoster())
+      });
     });
     app.use(
       signerRoutes({
@@ -171,11 +174,13 @@ const onChain = (...seats: Seat[]) =>
 /** `s`'s own directory entry filed: what their own device files once it is admitted, its opening sealed inside. */
 const claims = async (s: Seat) => {
   expect(
-    await store().fileDirectory(CO, {
-      company: CO,
-      version: (await store().directoryFilingsOf(CO)).length + 1,
-      change: { kind: 'claim', entry: s.entry }
-    })
+    await keptNow.at(CO).write(async (ops) =>
+      ops.fileDirectory({
+        company: CO,
+        version: (await ops.directoryFilingsOf()).length + 1,
+        change: { kind: 'claim', entry: s.entry }
+      })
+    )
   ).toBe(true);
 };
 
@@ -256,7 +261,7 @@ const requestOf = (
 };
 /** The company's inbox holding exactly `waiting`, each under the sign-in the service keeps it for. */
 const inboxHolds = async (...waiting: { id: string; userId: string; payload: PendingSignerPayload }[]) => {
-  const rec = (await store().getAccount(CO))!;
+  const rec = (await keptNow.at(CO).read((r) => r.getAccount()))!;
   await keptNow.account({
     ...rec,
     pendingSigners: waiting.map((w) => ({
@@ -344,7 +349,7 @@ describe("A ROSTER ENTRY'S WALLET IS THE ONE ITS SEAT'S OWN OPENING PROVES", () 
         throw new CompanyKeyBeingChanged("the company's key is being changed");
       }
     };
-    const waitingBefore = (await store().getAccount(CO))!.pendingSigners.length;
+    const waitingBefore = (await keptNow.at(CO).read((r) => r.getAccount()))!.pendingSigners.length;
     /* RED WHEN: an admission seals the roster, or wraps the company's key to the person, without asking whether sealing is paused. */
     await expect(
       admitSignerHere(
@@ -352,15 +357,15 @@ describe("A ROSTER ENTRY'S WALLET IS THE ONE ITS SEAT'S OWN OPENING PROVES", () 
         { signerId: 'sgn_cy', readOut: seatRequestFingerprint(theirs) }
       )
     ).rejects.toThrow(CompanyKeyBeingChanged);
-    expect([(await store().newestRoster(CO))!.version, (await store().getAccount(CO))!.pendingSigners.length]).toEqual([
-      before + 1,
-      waitingBefore
-    ]);
+    expect([
+      (await keptNow.at(CO).read((reads) => reads.newestRoster()))!.version,
+      (await keptNow.at(CO).read((r) => r.getAccount()))!.pendingSigners.length
+    ]).toEqual([before + 1, waitingBefore]);
     /* RED WHEN: an entry this device does not believe holds the keys of the person waiting, so they can never be admitted. */
     await admitSignerHere(doorsOf(ADA), { signerId: 'sgn_cy', readOut: seatRequestFingerprint(theirs) });
-    const filed = (await store().newestRoster(CO))!;
+    const filed = (await keptNow.at(CO).read((reads) => reads.newestRoster()))!;
     expect(filed.version).toBe(before + 2);
-    const admitted = openAccount({ ...(await store().getAccount(CO))!, roster: filed }, KEY, filed);
+    const admitted = openAccount({ ...(await keptNow.at(CO).read((r) => r.getAccount()))!, roster: filed }, KEY, filed);
     expect(admitted.signers.find((x) => x.id === 'sgn_cy')).toMatchObject({
       status: 'active',
       leafCommitment: CY.seat
@@ -369,7 +374,7 @@ describe("A ROSTER ENTRY'S WALLET IS THE ONE ITS SEAT'S OWN OPENING PROVES", () 
     expect(
       admitted.signers.filter((x) => x.status === 'active' && x.leafCommitment === CY.seat).map((x) => x.id)
     ).toEqual(['sgn_cy']);
-    expect((await store().getAccount(CO))!.pendingSigners).toEqual([]);
+    expect((await keptNow.at(CO).read((r) => r.getAccount()))!.pendingSigners).toEqual([]);
     /* Cy's own device files his seat's entry: the version as admitted is read whole, with nothing filed by hand. */
     await claims(CY);
     expect((await readOn(BO)).refused).toEqual([]);
@@ -405,8 +410,12 @@ describe("A ROSTER ENTRY'S WALLET IS THE ONE ITS SEAT'S OWN OPENING PROVES", () 
       viewOver(apiAs('bo'), CO)
     );
     expect((await foldOffersHere(doorsOf(ADA))).folded).toEqual([BO.seat]);
-    const filed = (await store().newestRoster(CO))!;
-    const ids = openAccount({ ...(await store().getAccount(CO))!, roster: filed }, KEY, filed).signers.map((x) => x.id);
+    const filed = (await keptNow.at(CO).read((reads) => reads.newestRoster()))!;
+    const ids = openAccount(
+      { ...(await keptNow.at(CO).read((r) => r.getAccount()))!, roster: filed },
+      KEY,
+      filed
+    ).signers.map((x) => x.id);
     /* RED WHEN: a filing carries the second entry for a seat on, so every honest filing keeps it for good. */
     expect(ids).not.toContain('sgn_twin');
     expect(ids).toContain('sgn_dee');
@@ -458,7 +467,7 @@ describe('A SEAT THE CHAIN HOLDS THAT THE ROSTER DOES NOT NAME IS WAITED FOR ONL
       new Uint8Array(32).fill(BO.n + 100),
       BO.seat
     );
-    const version = (await store().directoryFilingsOf(CO)).length + 1;
+    const version = (await keptNow.at(CO).read((r) => r.directoryFilingsOf())).length + 1;
     const unsigned: QuorumChange = {
       kind: 'retire',
       seat: BO.seat,
@@ -476,7 +485,7 @@ describe('A SEAT THE CHAIN HOLDS THAT THE ROSTER DOES NOT NAME IS WAITED FOR ONL
         }
       ]
     };
-    expect(await store().fileDirectory(CO, { company: CO, version, change })).toBe(true);
+    expect(await keptNow.at(CO).write((ops) => ops.fileDirectory({ company: CO, version, change }))).toBe(true);
     /*
      * RED WHEN: a person the chain already seated, whose inviter's seat was retired before they were admitted, is no
      * longer waited for, so the roster is refused and nobody could ever admit them.
@@ -588,11 +597,11 @@ describe('A SEAT TAKEN ON AN INVITATION BY ADDRESS IS ENTERED ONLY WITH THE INVI
       () => new Error('read'),
       (e: unknown) => (e instanceof Error ? e : new Error(String(e)))
     );
-    expect([
-      noIndexer.name,
-      /check its network/u.test(noIndexer.message),
-      /press again/iu.test(noIndexer.message)
-    ]).toEqual([SEAT_READ_STOP.noIndexer, true, false]);
+    expect(noIndexer).toMatchObject({
+      name: SEAT_READ_STOP.noIndexer,
+      message: expect.stringMatching(/check its network/u)
+    });
+    expect(noIndexer).toMatchObject({ message: expect.not.stringMatching(/press again/iu) });
     /* RED WHEN: a roster read whose directory could not be read for that seat is not stopped as a filer not checked, naming what stopped it. */
     const roster = await readOn(BO, {
       ...acmeReads,

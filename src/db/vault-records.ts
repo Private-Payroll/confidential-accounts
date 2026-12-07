@@ -12,27 +12,25 @@ import { ROSTER_ID } from '../core/roster-record.js';
 import { messageOf } from '../core/what-was-thrown.js';
 import {
   type CompanyRecordAsked,
-  CompanyRecordIdTaken,
   type CompanyRecordKind,
-  type CompanyRecordStore,
-  type PeopleRecords,
+  type CompanyRecordsUnder,
   type SealedCompanyRecord,
+  type VaultRecordsUnder,
   whyThisIsNotACompanyRecord
 } from '../midnight/sealed-record-wire.js';
 import {
   type FiledPoolVersion,
   type SealedPool,
   type SealedPoolStore,
-  VaultPoolVersionAlreadyFiled,
   VaultRecordRefused,
   whyThisIsNotASealedPool
 } from '../midnight/vault-pool.js';
 import { namesRecordedFor, parseVaultRegistry } from '../midnight/vault-record.js';
 import { CompanyNotKept, type CompanyScope, CompanyStore, type CompanyWrite } from './company-store.js';
 import { getAccount, partVersionsOf, profileOf, writePart } from './company-store/account-parts.js';
+import { type CompanyOps, opsIn } from './company-store/operations.js';
+import { RowTaken } from './company-store/row-taken.js';
 import {
-  companyOfPerson,
-  companyOfVault,
   companyRows,
   companyRowsAsked,
   fileCompanyRecord,
@@ -44,7 +42,9 @@ import {
   vaultRowsAsked,
   type Which
 } from './company-store/sealed-records.js';
-import { RowTaken, VersionMoved } from './company-store/versioned.js';
+import { getCompanyVault } from './company-store/vaults-and-deploys.js';
+import { VersionMoved } from './company-store/versioned.js';
+import { aReaderMay, type CompanyWriteScopeOf, isReaderScope, type ReaderScopeOf } from './scopes.js';
 
 /** The sealed records a vault has. */
 export type VaultRecord = 'pool' | 'deposit-journal' | 'payment-journal' | 'nonce-secret';
@@ -140,10 +140,11 @@ export const refuseVaultsTheOperatorToolsKeep =
 const isASealedPool = (parsed: unknown, vault: string): parsed is SealedPool =>
   whyThisIsNotASealedPool(parsed, vault) === null;
 
-/** One of a vault's three records, as a `SealedPoolStore`. */
+/** One of a vault's three records, as a `SealedPoolStore`, kept under the company of `scope`. */
 class RecordInTheDatabase implements SealedPoolStore {
   constructor(
     private readonly store: CompanyStore,
+    private readonly scope: CompanyWriteScopeOf,
     private readonly record: VaultRecord,
     private readonly refuseToCreate: RefuseToCreate
   ) {}
@@ -178,11 +179,10 @@ class RecordInTheDatabase implements SealedPoolStore {
     return parsed;
   }
 
-  /** The vault's rows of this record, read in its company's scope; none when no company holds the vault. */
-  private async rows(vault: string, which: Which): Promise<FiledRow[]> {
-    const company = await this.store.lookup((sql) => companyOfVault(sql, theOneSpelling(vault)));
-    if (company === null) return [];
-    return this.store.readCompany(company, (s) => vaultRows(s, vaultKeyOf(vault), this.record, which));
+  /** The vault's rows of this record, read in the company's scope; none when the company has filed none. */
+  private rows(vault: string, which: Which): Promise<FiledRow[]> {
+    const key = vaultKeyOf(theOneSpelling(vault));
+    return this.store.readIn(this.scope, (s) => vaultRows(s, key, this.record, which));
   }
 
   async get(vault: string): Promise<SealedPool | null> {
@@ -212,23 +212,20 @@ class RecordInTheDatabase implements SealedPoolStore {
     }
     const key = vaultKeyOf(vault);
     const body = JSON.stringify(rec);
-    const company = await this.store.lookup((sql) => companyOfVault(sql, vault));
-    if (company === null) {
-      throw new VaultRecordRefused(
-        'this vault is not one the service keeps for any company, so nothing is filed. What resolves it: record the vault for its company first.'
-      );
-    }
     try {
-      await this.store.inCompany(company, (s) =>
-        fileVaultRecord(s, vault, key, this.record, rec.version, body, digestOf(body))
-      );
+      await this.store.writeIn(this.scope, async (s) => {
+        if ((await getCompanyVault(s, vault)) === null) {
+          throw new OwnRefusal(
+            new VaultRecordRefused(
+              'this vault is not one this company keeps, so nothing is filed. What resolves it: record the vault for its company first.'
+            )
+          );
+        }
+        await fileVaultRecord(s, vault, key, this.record, rec.version, body, digestOf(body));
+      });
     } catch (cause) {
       if (cause instanceof OwnRefusal) throw cause.error;
       if (cause instanceof CompanyNotKept) throw new VaultRecordRefused(cause.message);
-      if (cause instanceof postgres.PostgresError && cause.code === '23505') {
-        /* The primary key refused the second of two writers: the claim, decided. */
-        throw new VaultPoolVersionAlreadyFiled(vault, rec.version);
-      }
       if (cause instanceof postgres.PostgresError && cause.code === '23514') {
         /* A check on the table refused the row, and will refuse it every time. */
         throw new VaultRecordRefused(
@@ -264,24 +261,21 @@ export class PostgresVaultRecords {
     return new PostgresVaultRecords(await CompanyStore.open(sql), opts.refuseToCreate);
   }
 
-  /** The store for one of a vault's records. */
-  of(record: VaultRecord): SealedPoolStore {
-    return new RecordInTheDatabase(this.store, record, this.refuseToCreate);
-  }
-
-  /** Each record of the company's vaults asked, in order, from one read of the company: the newest alone, or every version. */
-  async readEach(
-    company: string,
-    asked: readonly { readonly vault: string; readonly record: VaultRecord; readonly every: boolean }[]
-  ): Promise<FiledPoolVersion[][]> {
-    const keyed = asked.map((a) => ({ ...a, key: vaultKeyOf(theOneSpelling(a.vault)) }));
-    const rows = await this.store.readCompany(company, (s) => vaultRowsAsked(s, keyed));
-    return keyed.map(({ vault, record, every, key }) => {
-      const kept = new RecordInTheDatabase(this.store, record, this.refuseToCreate);
-      return (every ? rows.every : rows.newest)
-        .filter((r) => r.record === record && key.equals(r.vault_key))
-        .map((r) => ({ version: Number(r.version), sealed: kept.validated(vault, r) }));
-    });
+  /** The company of `scope`'s vault records: the store for one of them, and a list read of many. */
+  under(scope: CompanyWriteScopeOf): VaultRecordsUnder {
+    const of = (record: VaultRecord) => new RecordInTheDatabase(this.store, scope, record, this.refuseToCreate);
+    return {
+      of,
+      readEach: async (asked) => {
+        const keyed = asked.map((a) => ({ ...a, key: vaultKeyOf(theOneSpelling(a.vault)) }));
+        const rows = await this.store.readIn(scope, (s) => vaultRowsAsked(s, keyed));
+        return keyed.map(({ vault, record, every, key }) =>
+          (every ? rows.every : rows.newest)
+            .filter((r) => r.record === record && key.equals(r.vault_key))
+            .map((r) => ({ version: Number(r.version), sealed: of(record).validated(vault, r) }))
+        );
+      }
+    };
   }
 }
 
@@ -367,19 +361,10 @@ export const fileCompanyRecordIn = async (s: CompanyWrite, rec: SealedCompanyRec
 };
 
 /** What a filing of a company record was refused by, named as the store names it; a write that may have happened says so. */
-const filingRefused = async (store: CompanyStore, rec: SealedCompanyRecord, cause: unknown): Promise<unknown> => {
+const filingRefused = (rec: SealedCompanyRecord, cause: unknown): unknown => {
   if (cause instanceof VersionMoved || cause instanceof RowTaken) return cause;
   if (cause instanceof OwnRefusal) return cause.error;
   if (cause instanceof CompanyNotKept) return new VaultRecordRefused(cause.message);
-  if (cause instanceof postgres.PostgresError && cause.code === '23505') {
-    /* Two companies filing one person id at once: the index the database keeps for it refuses the second. */
-    if (cause.constraint_name === 'company_sealed_records_one_payroll_per_person') {
-      /* The index refuses a same-company race for one version too: only another company's hold is a taken id. */
-      const holder = await store.lookup((sql) => companyOfPerson(sql, rec.id)).catch(() => null);
-      if (holder !== null && holder !== rec.company) return new CompanyRecordIdTaken(rec.kind, rec.id);
-    }
-    return new VaultPoolVersionAlreadyFiled(rec.id, rec.version);
-  }
   return new Error(
     `version ${rec.version} of this company's ${rec.kind} record was not confirmed filed (${messageOf(cause)}). ` +
       'It may have been filed: read the record again before deciding anything.',
@@ -388,66 +373,103 @@ const filingRefused = async (store: CompanyStore, rec: SealedCompanyRecord, caus
 };
 
 /**
- * Files the next version of a company's record and what `also` writes beside it, in one write of the company.
+ * Files the next version of a company's record and what `also` writes beside it, in the one write `inScope` opens.
  * @throws the record's refusals by name; a refusal `also` throws (VersionMoved, RowTaken) as it was thrown.
  */
-export const fileCompanyRecordWith = async (
-  store: CompanyStore,
+const fileCompanyRecordWith = async (
   rec: SealedCompanyRecord,
-  also: (s: CompanyWrite) => Promise<void>
+  also: (s: CompanyWrite) => Promise<void>,
+  inScope: (fn: (s: CompanyWrite) => Promise<void>) => Promise<void>
 ): Promise<void> => {
   try {
-    await store.inCompany(rec.company, async (s) => {
+    await inScope(async (s) => {
       await fileInScope(s, rec);
       await also(s);
     });
   } catch (cause) {
-    throw await filingRefused(store, rec, cause);
+    throw filingRefused(rec, cause);
   }
 };
 
+/** Each asked record of the company `s` reads: its newest version, or every version when asked for every one. */
+export const eachAskedIn = async (
+  s: CompanyScope,
+  asked: readonly CompanyRecordAsked[]
+): Promise<SealedCompanyRecord[][]> => {
+  const rows = await companyRowsAsked(s, asked);
+  return asked.map(({ kind, id, every }) =>
+    (every ? rows.every : rows.newest)
+      .filter((r) => r.kind === kind && r.record_id === id)
+      .map((r) => companyRecordOf({ company: s.company, kind, id }, r))
+  );
+};
+
+/** The newest record of every person of the company `s` reads. */
+const peopleIn = async (s: CompanyScope): Promise<readonly SealedCompanyRecord[]> =>
+  (await peopleRows(s)).map((row) => companyRecordOf({ company: s.company, kind: 'person', id: row.record_id }, row));
+
+/** A company's records as either seat reads them: a member under its scope, or a reader under its grant's. */
+export type CompanyRecordsRead = Pick<CompanyRecordsUnder, 'get' | 'versions' | 'at' | 'readEach'>;
+
+/** A company's records under a check's scope, each filing written with what `also` writes beside it, in one transaction. */
+export interface CompanyRecordsFiledUnder extends CompanyRecordsUnder {
+  put(rec: SealedCompanyRecord, also?: (ops: CompanyOps) => Promise<void>): Promise<void>;
+}
+
 /** A company's own sealed records, kept as a vault's are, over the pool's one company store. */
-export class PostgresCompanyRecords implements CompanyRecordStore, PeopleRecords {
+export class PostgresCompanyRecords {
   private constructor(private readonly store: CompanyStore) {}
 
   static async open(sql: RecordsSql): Promise<PostgresCompanyRecords> {
     return new PostgresCompanyRecords(await CompanyStore.open(sql));
   }
 
-  async get(company: string, kind: CompanyRecordKind, id: string): Promise<SealedCompanyRecord | null> {
-    return (await this.store.readCompany(company, (s) => companyRecordsIn(s, kind, id, 'newest')))[0] ?? null;
+  /** The records of the company a check made `scope` for, each read and filing one transaction in it. */
+  under(scope: CompanyWriteScopeOf): CompanyRecordsFiledUnder {
+    const read = <T>(fn: (s: CompanyScope) => Promise<T>): Promise<T> => this.store.readIn(scope, fn);
+    return {
+      get: async (kind, id) => (await read((s) => companyRecordsIn(s, kind, id, 'newest')))[0] ?? null,
+      at: async (kind, id, version) => (await read((s) => companyRecordsIn(s, kind, id, version)))[0] ?? null,
+      versions: (kind, id) => read((s) => companyRecordsIn(s, kind, id, 'all')),
+      readEach: (asked) => read((s) => eachAskedIn(s, asked)),
+      peopleOf: () => read(peopleIn),
+      put: (rec, also) =>
+        fileCompanyRecordWith(
+          rec,
+          async (s) => {
+            if (also !== undefined) await also(opsIn(s));
+          },
+          (fn) => this.store.writeIn(scope, fn)
+        )
+    };
   }
 
-  async at(company: string, kind: CompanyRecordKind, id: string, version: number): Promise<SealedCompanyRecord | null> {
-    return (await this.store.readCompany(company, (s) => companyRecordsIn(s, kind, id, version)))[0] ?? null;
-  }
-
-  versions(company: string, kind: CompanyRecordKind, id: string): Promise<readonly SealedCompanyRecord[]> {
-    return this.store.readCompany(company, (s) => companyRecordsIn(s, kind, id, 'all'));
-  }
-
-  async readEach(company: string, asked: readonly CompanyRecordAsked[]): Promise<SealedCompanyRecord[][]> {
-    const rows = await this.store.readCompany(company, (s) => companyRowsAsked(s, asked));
-    return asked.map(({ kind, id, every }) =>
-      (every ? rows.every : rows.newest)
-        .filter((r) => r.kind === kind && r.record_id === id)
-        .map((r) => companyRecordOf({ company, kind, id }, r))
-    );
-  }
-
-  /** The newest version of every person the company holds, as `PeopleRecords` asks. */
-  async peopleOf(company: string): Promise<readonly SealedCompanyRecord[]> {
-    const rows = await this.store.readCompany(company, (s) => peopleRows(s));
-    return rows.map((row) => companyRecordOf({ company, kind: 'person', id: row.record_id }, row));
-  }
-
-  /** The company whose records hold this person, or null when none does. */
-  companyOfPerson(id: string): Promise<string | null> {
-    return this.store.lookup((sql) => companyOfPerson(sql, id));
-  }
-
-  async put(rec: SealedCompanyRecord): Promise<void> {
-    await fileCompanyRecordWith(this.store, rec, async () => undefined);
+  /** The records either seat reads: a member's under its scope, a reader's each refused for a kind its grant does not name. */
+  readsUnder(scope: CompanyWriteScopeOf | ReaderScopeOf): CompanyRecordsRead {
+    if (!isReaderScope(scope)) return this.under(scope);
+    const granted = (kind: CompanyRecordKind, id: string): void => {
+      if (!aReaderMay(scope.kinds, { store: 'company', kind, id }, 'body'))
+        throw new Error(`a reader of this company is not granted its ${kind} records, so nothing was read.`);
+    };
+    const read = <T>(fn: (s: CompanyScope) => Promise<T>): Promise<T> => this.store.readIn(scope, fn);
+    return {
+      get: async (kind, id) => {
+        granted(kind, id);
+        return (await read((s) => companyRecordsIn(s, kind, id, 'newest')))[0] ?? null;
+      },
+      at: async (kind, id, version) => {
+        granted(kind, id);
+        return (await read((s) => companyRecordsIn(s, kind, id, version)))[0] ?? null;
+      },
+      versions: async (kind, id) => {
+        granted(kind, id);
+        return read((s) => companyRecordsIn(s, kind, id, 'all'));
+      },
+      readEach: async (asked) => {
+        for (const a of asked) granted(a.kind, a.id);
+        return read((s) => eachAskedIn(s, asked));
+      }
+    };
   }
 }
 

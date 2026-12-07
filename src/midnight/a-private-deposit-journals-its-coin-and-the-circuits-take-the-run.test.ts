@@ -6,8 +6,10 @@ import { describe, expect, it } from 'vitest';
 
 import { pureCircuits as vaultCircuits } from '../../contracts/managed-vault/contract/index.js';
 import { toHex } from '../core/crypto.js';
-import { CompanyStore } from '../db/company-store.js';
+import { PostgresStore } from '../db/postgres-store.js';
+import { aSealedAccount } from '../testing/a-sealed-account-of-members.js';
 import { freshDatabase } from '../testing/fresh-store.js';
+import { aCompanyMade } from '../testing/scopes-through-their-checks.js';
 import {
   BY,
   EVENTS,
@@ -240,13 +242,20 @@ describe("the product's store, from where a person stands", () => {
     const nonces = depositNonceKeyFor(new Uint8Array(32).fill(7), VAULT);
     const DERIVED = depositNonceAt(nonces, { token: GBP, value: 500n }, 1);
     const { sql, url } = await freshDatabase();
-    await CompanyStore.open(sql);
-    await sql`INSERT INTO companies (company) VALUES ('c1')`;
-    await sql`INSERT INTO company_addresses (address, company, kind) VALUES (${VAULT}, 'c1', 'vault')`;
+    const store = await PostgresStore.open(sql);
+    const c1 = await aCompanyMade(store, aSealedAccount('c1', ['kc']));
+    const kept = {
+      accountId: 'c1',
+      vault: VAULT,
+      deployedAt: 'now',
+      deployRef: 'tx',
+      intended: { committee: [], threshold: 1 }
+    };
+    await store.at(c1).write((ops) => ops.putCompanyVault(kept, 0));
     const one = postgres(url, { onnotice: unread });
     const other = postgres(url, { onnotice: unread });
     try {
-      const records = await openVaultRecords(one, { refuseToCreate: NOTHING_IS_KEPT_ELSEWHERE });
+      const records = (await openVaultRecords(one, { refuseToCreate: NOTHING_IS_KEPT_ELSEWHERE })).under(c1);
       const h = harness({
         notes: [],
         poolExists: false,
@@ -264,7 +273,7 @@ describe("the product's store, from where a person stands", () => {
       expect(paid.spentNote).toBe(DERIVED);
 
       /* A second connection, and a store object that shares nothing with the one that wrote. */
-      const theirs = await openVaultRecords(other, { refuseToCreate: NOTHING_IS_KEPT_ELSEWHERE });
+      const theirs = (await openVaultRecords(other, { refuseToCreate: NOTHING_IS_KEPT_ELSEWHERE })).under(c1);
       const versions = await theirs.of('pool').versions(VAULT);
       expect(
         versions.map((v) => v.version),

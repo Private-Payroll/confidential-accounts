@@ -1,15 +1,13 @@
 import { describe, expect, it } from 'vitest';
+
 import { readActEnded } from './act-channel.js';
 import * as channel from './act-channel.js';
 import * as request from './request.js';
-import { RequestError, intentShapeOf, parseAsk, routeOf } from './request.js';
+import { intentShapeOf, parseAsk, RequestError, routeOf } from './request.js';
 
-/*
- * **A ONE-OFF PAYMENT IS ASKED OF THE WALLET BY INTENT.** The page names the company, the vault, the currency, the
- * amount, the payee's address, the payee's name and the reason, all of which the wallet checks and shows as the page's
- * words; or it names a proposal already raised, which the wallet approves, charges and pays from its own reads. The
- * wallet may ask the page only for the calls the entry lists, and a call is counted as sent only when it carries a
- * transaction.
+/**
+ * A one-off payment is asked of the wallet by intent: the page names the details, which the wallet checks and shows, or
+ * a raised proposal. The wallet asks the page only for the calls the entry lists.
  */
 
 const NOW = 1_755_000_000_000;
@@ -129,8 +127,8 @@ describe('a one-off payment is one act, by intent', () => {
     /* RED WHEN: the raise, the approval, the charge or the payment is not counted as sent. */
     for (const [method, path] of [
       ['POST', '/api/accounts/acc_1/proposals'],
-      ['POST', '/api/proposals/prp_abcdefghijkl/approve'],
-      ['POST', '/api/proposals/prp_abcdefghijkl/charge'],
+      ['POST', '/api/accounts/acc_1/proposals/prp_abcdefghijkl/approve'],
+      ['POST', '/api/accounts/acc_1/proposals/prp_abcdefghijkl/charge'],
       ['POST', `/api/accounts/acc_1/vaults/${VAULT}/payout`],
       ['POST', `/api/accounts/acc_1/vaults/${VAULT}/public-payout`],
       ['POST', '/api/accounts/acc_1/proven']
@@ -143,8 +141,8 @@ describe('a one-off payment is one act, by intent', () => {
       ['GET', '/api/accounts/acc_1/records/transfer/one_0123/1'],
       ['GET', '/api/accounts/acc_1/runs'],
       ['GET', '/api/accounts/acc_1/proposals'],
-      ['POST', '/api/proposals/prp_abcdefghijkl/standing'],
-      ['PUT', `/api/vaults/${VAULT}/records/payment-journal/2`],
+      ['POST', '/api/accounts/acc_1/proposals/prp_abcdefghijkl/standing'],
+      ['PUT', `/api/accounts/acc_1/vaults/${VAULT}/records/payment-journal/2`],
       ['POST', '/api/accounts/acc_1/manifest/entries']
     ] as const) {
       expect(routeOf(shape, method, path), `${method} ${path}`).not.toBeNull();
@@ -156,7 +154,7 @@ describe('a one-off payment is one act, by intent', () => {
       ['GET', '/api/accounts/acc_1/vault-keys'],
       ['GET', '/api/me/keys'],
       ['POST', `/api/accounts/acc_1/vaults/${VAULT}/deposit`],
-      ['POST', '/api/proposals/prp_abcdefghijkl/carry'],
+      ['POST', '/api/accounts/acc_1/proposals/prp_abcdefghijkl/carry'],
       ['POST', '/api/accounts/acc_1/runs'],
       ['POST', `/api/accounts/acc_1/vaults/${VAULT}/merge`]
     ] as const) {

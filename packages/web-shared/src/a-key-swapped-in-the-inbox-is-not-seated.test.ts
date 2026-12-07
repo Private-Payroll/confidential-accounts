@@ -89,7 +89,6 @@ const keysOf = (walletKey = { tag: 'schnorr', value: newBlinding() }) => {
 
 const ledger = new SimulatedLedger(MidnightCommitments);
 const { store } = await aDatabaseForTheWholeFile();
-const keptNow = keptNowIn(() => store);
 const accounts = new AccountService(store, ledger, MidnightCommitments);
 /* Two signers, so two devices each read the seat for themselves. */
 const created = await accounts.create(
@@ -103,6 +102,8 @@ const created = await accounts.create(
   drawCompanyLabel()
 );
 const company = created.account.id;
+const companyAt = store.at(created.scope);
+const keptNow = keptNowIn(() => store, new Map([[company, created.scope]]));
 const viewingKey = created.viewingKey;
 const ada = created.secrets[0]!;
 const bo = created.secrets[1]!;
@@ -163,7 +164,7 @@ const danasRequest = (): PendingSignerPayload => ({
   seatAddress: DANAS_SIGNED_ADDRESS
 });
 /* Dana's request waits in the company's inbox, as the route her device accepts through keeps it. */
-const waiting = await aSeatRequestWaitingHere(store, company, 'usr_dana', danasRequest());
+const waiting = await aSeatRequestWaitingHere(companyAt, company, 'usr_dana', danasRequest());
 /* Raised with the invitation Ada's seat signed for that address, as Ada's device raises it. */
 /** The same proposal under a salt of its own, its invitation naming no proposal. */
 let UNBOUND: SealedProposal;
@@ -171,7 +172,7 @@ let UNBOUND: SealedProposal;
 let served: SealedProposal;
 const seatRound = await (async () => {
   const filedBound = await aSeatRoundFiledBound(
-    store,
+    companyAt,
     (into) =>
       aGovernanceProposalWrittenDownHere(
         into,
@@ -200,11 +201,11 @@ const seatRound = await (async () => {
   return filedBound.round;
 })();
 /* Ada's and Bo's devices read the signers from a roster record Ada's seat filed, believed by entries their wallets signed. */
-const filed = await aRosterASeatFiled(store, company, viewingKey as Hex, [
+const filed = await aRosterASeatFiled(companyAt, company, viewingKey as Hex, [
   { signerId: ada.signerId, person: 'ada', signingSecret: ada.signingSecret, n: 1 },
   { signerId: bo.signerId, person: 'bo', signingSecret: bo.signingSecret, n: 2 }
 ]);
-const honestRecord = structuredClone((await store.getAccount(company))!);
+const honestRecord = structuredClone((await companyAt.read((r) => r.getAccount()))!);
 /** The roster doors of Ada's device, over what the service holds now, given the read routes the view asks. */
 const adasRoster = (api: ServiceCall): RosterDoors => ({
   view: viewOver(readRoutesOver(api, { directory: 'empty', newest: 'none-entered' }), company),
@@ -1006,12 +1007,12 @@ describe('WHO MAY INVITE, AND ONE PERSON ONE SEAT, ON THE DEVICE THAT APPROVES T
   });
   /** Dana's request held to `seats` and the chain's seats `onTheChain`, as every approving device holds it. */
   const held = async (seats: readonly DirectoryWitness[], onTheChain: readonly string[] = []) => {
-    const sealed = (await store.getAccount(company))!;
+    const sealed = (await companyAt.read((r) => r.getAccount()))!;
     const box = sealed.pendingSigners.find((p) => p.id === waiting.id)!;
     return refuseASeatNotForTheInvited(sealed, viewingKey as Hex, box, danasRequest(), { seats, onTheChain, leaves });
   };
   it('a request on an invitation by address is held to the one rule: the seat the network shows its proposal took', async () => {
-    const sealed = (await store.getAccount(company))!;
+    const sealed = (await companyAt.read((r) => r.getAccount()))!;
     const box = sealed.pendingSigners.find((p) => p.id === waiting.id)!;
     const proposal = '0d'.repeat(32);
     const byAddress = signSeatInvitation(
@@ -1114,7 +1115,8 @@ describe("A PERSON WAITING FOR A SEAT, ACROSS A CHANGE OF THE COMPANY'S KEY", ()
     answered: new Map([[0, new Set(named.map(answerDigestOf))]])
   });
   const danasBox = async (): Promise<SealedAnswer> =>
-    (await store.getAccount(company))!.pendingSigners.find((p) => p.id === waiting.id)!.sealed as SealedAnswer;
+    (await companyAt.read((r) => r.getAccount()))!.pendingSigners.find((p) => p.id === waiting.id)!
+      .sealed as SealedAnswer;
   const readsWithDanasSeat: RosterReads = {
     filings: filed.reads.filings,
     holders: async () => {
@@ -1162,7 +1164,7 @@ describe("A PERSON WAITING FOR A SEAT, ACROSS A CHANGE OF THE COMPANY'S KEY", ()
     expect(read.account.notBelieved).toEqual([dana.leafCommitment.toLowerCase()]);
     /* RED WHEN: the proof is checked under the key in force rather than the key whose inbox opened the request. */
     const got = await waitingHere(
-      (await store.getAccount(company))!,
+      (await companyAt.read((r) => r.getAccount()))!,
       read.account,
       keys,
       waiting.id,
@@ -1184,7 +1186,7 @@ describe("A PERSON WAITING FOR A SEAT, ACROSS A CHANGE OF THE COMPANY'S KEY", ()
     /* RED WHEN: the person is admitted from an answer the change did not name. */
     await expect(
       waitingHere(
-        (await store.getAccount(company))!,
+        (await companyAt.read((r) => r.getAccount()))!,
         read.account,
         keysAfter(),
         waiting.id,
@@ -1238,7 +1240,7 @@ describe("A PERSON WAITING FOR A SEAT, ACROSS A CHANGE OF THE COMPANY'S KEY", ()
     };
     try {
       await inTheInbox(danasRequest(), 'usr_dana', [other]);
-      const rec = (await store.getAccount(company))!;
+      const rec = (await companyAt.read((r) => r.getAccount()))!;
       const box = (id: string) => rec.pendingSigners.find((p) => p.id === id)!;
       const adaSeat: DirectoryWitness = {
         seat: '0a'.repeat(32),
@@ -1276,7 +1278,7 @@ describe("A PERSON WAITING FOR A SEAT, ACROSS A CHANGE OF THE COMPANY'S KEY", ()
       /* RED WHEN: a proof is checked under every key this device holds, so a removed signer's old key still makes one that passes. */
       await expect(
         waitingHere(
-          (await store.getAccount(company))!,
+          (await companyAt.read((r) => r.getAccount()))!,
           read.account,
           keysAfter(),
           waiting.id,

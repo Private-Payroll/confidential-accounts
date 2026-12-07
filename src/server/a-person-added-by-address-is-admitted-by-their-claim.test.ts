@@ -45,6 +45,7 @@ import {
   acmeDirectory,
   aCompanyOfTwoSeats,
   ADA,
+  CO,
   fromAda,
   KEY,
   LABEL,
@@ -268,7 +269,7 @@ describe("A PERSON ADDED BY AN UNSHIELDED ADDRESS IS ADMITTED BY THEIR WALLET'S 
     const rec = signCompanyFiling(sealPerson(moved, 3, 0, KEY), ADA.signingSecret);
     expect(
       (
-        await fromAda(`/api/people/${person}/status`, {
+        await fromAda(`/api/accounts/${CO}/people/${person}/status`, {
           method: 'POST',
           body: JSON.stringify({ person: toCompanyWire(rec) })
         })
@@ -294,7 +295,7 @@ describe("A PERSON ADDED BY AN UNSHIELDED ADDRESS IS ADMITTED BY THEIR WALLET'S 
     const rec = signCompanyFiling(sealPerson(moved, 3, 0, KEY), ADA.signingSecret);
     expect(
       (
-        await fromAda(`/api/people/${person}/status`, {
+        await fromAda(`/api/accounts/${CO}/people/${person}/status`, {
           method: 'POST',
           body: JSON.stringify({ person: toCompanyWire(rec) })
         })
@@ -326,7 +327,7 @@ describe("A PERSON ADDED BY AN UNSHIELDED ADDRESS IS ADMITTED BY THEIR WALLET'S 
     const rec = signCompanyFiling(sealPerson(moved, 3, 0, KEY), ADA.signingSecret);
     expect(
       (
-        await fromAda(`/api/people/${person}/status`, {
+        await fromAda(`/api/accounts/${CO}/people/${person}/status`, {
           method: 'POST',
           body: JSON.stringify({ person: toCompanyWire(rec) })
         })
@@ -502,7 +503,7 @@ describe('A PERSON ADDED BY A SHIELDED ADDRESS IS ADMITTED ON THE FINGERPRINT TH
     const rec = signCompanyFiling(sealPerson({ ...asIfByLink, status: 'leaver' }, 2, 0, KEY), ADA.signingSecret);
     expect(
       (
-        await fromAda(`/api/people/${person}/status`, {
+        await fromAda(`/api/accounts/${CO}/people/${person}/status`, {
           method: 'POST',
           body: JSON.stringify({ person: toCompanyWire(rec) })
         })

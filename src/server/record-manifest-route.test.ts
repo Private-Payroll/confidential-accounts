@@ -8,7 +8,7 @@ import { type Hex, newSigningKeypair } from '../core/crypto.js';
 import { signProposalFiling } from '../core/proposal-filing.js';
 import { type RunToFile, signRunFiling } from '../core/run-filing.js';
 import type { SealedProposal } from '../core/types.js';
-import type { PostgresStore } from '../db/postgres-store.js';
+import type { CompanyReadsAt, CompanyWritesAt } from '../db/company-at.js';
 import {
   type BatchHolders,
   directoryEntry,
@@ -36,6 +36,7 @@ import { aSealedAccount } from '../testing/a-sealed-account-of-members.js';
 import { bodyList } from '../testing/answer-body.js';
 import { freshStore } from '../testing/fresh-store.js';
 import { headsByTheAccount, nextHeaderOver, tagInATest } from '../testing/record-tree-double.js';
+import { aCompanyMade } from '../testing/scopes-through-their-checks.js';
 import {
   acmeChain,
   aCompanyOfTwoSeats,
@@ -46,9 +47,11 @@ import {
   CO,
   entriesHeld,
   EVE,
-  fileDatabase,
+  fileDatabaseOwner,
   headersHeld,
   keptNow,
+  readCompany,
+  scopeOf,
   sendAs,
   store
 } from './a-company-of-two-seats.test-support.js';
@@ -81,6 +84,12 @@ const STRANGER = newSigningKeypair();
 /** Who held the account as a batch below was judged: the service keeps a header whatever it names, and only a device's check asks. */
 const HELD: BatchHolders = { approvals: 1, signerRoot: 'ab'.repeat(32) as Hex, signers: ['cd'.repeat(32) as Hex] };
 
+/** A fresh store holding the company `id` made through the check, read and written in the scope it hands back. */
+const aCompanyKept = async (id: string): Promise<Pick<CompanyWritesAt, 'read' | 'write'>> => {
+  const fresh = await freshStore();
+  return fresh.at(await aCompanyMade(fresh, aSealedAccount(id, [])));
+};
+
 describe('ENTERING A FILING', () => {
   it('keeps the next version of a record for the seat that signed it, and answers one sent again as entered, keeping it once', async () => {
     const first = byAda(await aRecordFiledBy(ADA, 'emp_manifest1'));
@@ -110,7 +119,11 @@ describe('ENTERING A FILING', () => {
     });
     expect(JSON.stringify((await enter('ada', [one])).body)).not.toMatch(/file it again/u);
     /* RED WHEN: a second entry with other bytes at a version already entered is kept - two "newest" versions of one record. */
-    expect(await store().enterInManifest(CO, [byAda({ ...three, digest: 'b2'.repeat(32) })])).toMatchObject({
+    expect(
+      await store()
+        .at(await scopeOf())
+        .write((ops) => ops.enterInManifest([byAda({ ...three, digest: 'b2'.repeat(32) })]))
+    ).toMatchObject({
       why: 'not-newer'
     });
     expect((await enter('ada', [byAda({ ...three, digest: 'b2'.repeat(32) })])).body).toMatchObject({
@@ -223,7 +236,7 @@ describe('ENTERING A FILING', () => {
   });
 
   it("keeps a directory version's entry only when it is the digest of the directory filing kept at that version", async () => {
-    const filings = await store().directoryFilingsOf(CO);
+    const filings = await readCompany((reads) => reads.directoryFilingsOf());
     const wrong = byAda({ ...directoryEntry(filings[0]!), digest: 'd4'.repeat(32) });
     /* RED WHEN: a seat may witness a directory version with bytes the directory never held. */
     expect((await enter('ada', [wrong])).body).toMatchObject({ refused: 'not-the-directory' });
@@ -277,8 +290,7 @@ describe('THE NEWEST VERSION ENTERED, AND THE ENTRIES NOT YET ANCHORED', () => {
 
 describe('THE STORE ITSELF, GIVEN ONE REQUEST THAT ROLLS A RECORD BACK', () => {
   it('REFUSES A REQUEST WHOSE LATER ENTRY NAMES BYTES AN EARLIER ENTRY OF THE SAME REQUEST NAMED, AND KEEPS NOTHING OF IT', async () => {
-    const kept = await freshStore();
-    await kept.createAccount(aSealedAccount('acc_rolled', []));
+    const kept = await aCompanyKept('acc_rolled');
     const at = (version: number, digest: string): ManifestEntry => ({
       store: 'company',
       kind: 'policy',
@@ -289,9 +301,11 @@ describe('THE STORE ITSELF, GIVEN ONE REQUEST THAT ROLLS A RECORD BACK', () => {
     });
     /* RED WHEN: a rollback inside one request is kept - a third version naming the first's bytes, entered beside them. */
     expect(
-      await kept.enterInManifest('acc_rolled', [at(1, 'd1'.repeat(32)), at(2, 'd2'.repeat(32)), at(3, 'd1'.repeat(32))])
+      await kept.write((ops) =>
+        ops.enterInManifest([at(1, 'd1'.repeat(32)), at(2, 'd2'.repeat(32)), at(3, 'd1'.repeat(32))])
+      )
     ).toMatchObject({ why: 'rolled-back' });
-    expect(await kept.entriesPendingAt('acc_rolled', EMPTY_ROOT)).toEqual([]);
+    expect(await kept.read((reads) => reads.entriesPendingAt(EMPTY_ROOT))).toEqual([]);
   });
 });
 
@@ -404,7 +418,7 @@ describe("THE COMPANY'S RECORD TREE ON THE SERVICE", () => {
     ];
     const before = await reads();
     expect(before[2]).not.toMatchObject({ refused: 'root-not-kept' });
-    const sql = fileDatabase();
+    const sql = fileDatabaseOwner();
     const older = await sql`DELETE FROM tree_headers WHERE company = ${CO} AND seq < ${made.header.seq} RETURNING *`;
     try {
       /* RED WHEN: a read of the tree builds it again from every header the company kept, rather than reading the rows it answers from. */
@@ -418,12 +432,12 @@ describe("THE COMPANY'S RECORD TREE ON THE SERVICE", () => {
     const { e } = await nextHeader();
     expect(await entriesHeld(CO)).toContainEqual(e);
     /* The company's tree and manifest rows taken out, as a reset or a failed write leaves them, and put back after. */
-    const sql = fileDatabase();
+    const sql = fileDatabaseOwner();
     const tables = ['tree_headers', 'tree_changes', 'tree_leaves', 'tree_nodes', 'manifest_entries'] as const;
     const gone = await Promise.all(tables.map((t) => sql`DELETE FROM ${sql(t)} WHERE company = ${CO} RETURNING *`));
     try {
       /* RED WHEN: the store answers from a tree or an entry kept for data that is gone. */
-      expect((await store().headersPage(CO, -1, HEADERS_AT_ONCE)).headers).toEqual([]);
+      expect((await readCompany((reads) => reads.headersPage(-1, HEADERS_AT_ONCE))).headers).toEqual([]);
       expect(await entriesHeld(CO)).toEqual([]);
     } finally {
       for (const [i, t] of tables.entries()) {
@@ -471,29 +485,28 @@ describe('THE ENTRIES WAITING AT A ROOT ARE THOSE READING EVERY ENTRY FILED WOUL
       KEY.secret
     );
   it('serves at every root what reading every entry would, a raced anchor included', async () => {
-    const kept = await freshStore();
-    await kept.createAccount(aSealedAccount(COMPANY, []));
+    const kept = await aCompanyKept(COMPANY);
     let head: CheckedHead = GENESIS;
     /** Anchors `es` from the head kept last - or, with `from`, from that head: an anchor that races the one kept. */
     const anchor = async (es: readonly ManifestEntry[], from: CheckedHead = head): Promise<TreeHeader> => {
-      const made = (await nextHeaderOver((ask) => kept.treeForProofs(COMPANY, ask), {
+      const made = (await nextHeaderOver((ask) => kept.read((reads) => reads.treeForProofs(ask)), {
         company: COMPANY,
         before: from,
         entries: es,
         secret: KEY.secret,
         at: '2026-10-11T00:00:00.000Z'
       }))!;
-      expect(await kept.fileTreeHeader(COMPANY, made.header)).toBeNull();
+      expect(await kept.write((ops) => ops.fileTreeHeader(made.header))).toBeNull();
       const [next] = await headsByTheAccount([headStepOf(made.header)]);
       if (from === head) head = checkedAfter(made.header, next!);
       return made.header;
     };
     const ones = Array.from({ length: 40 }, (_, i) => p(`p${i}`, 1));
-    expect(await kept.enterInManifest(COMPANY, ones)).toBeNull();
+    expect(await kept.write((ops) => ops.enterInManifest(ones))).toBeNull();
     const first = await anchor(ones);
     const atFirst = head;
     const [p7, p8, p9] = [p('p7', 2), p('p8', 2), p('p9', 2)];
-    expect(await kept.enterInManifest(COMPANY, [p7, p8, p9])).toBeNull();
+    expect(await kept.write((ops) => ops.enterInManifest([p7, p8, p9]))).toBeNull();
     const second = await anchor([p7]);
     /* An anchor that raced the second, from the first's head, anchoring Bo's p8 at version 2: kept, never the chain's. */
     const raced = await anchor([p8], atFirst);
@@ -501,16 +514,15 @@ describe('THE ENTRIES WAITING AT A ROOT ARE THOSE READING EVERY ENTRY FILED WOUL
     const everyRecord = all.map((e) => ({ store: e.store, kind: e.kind, id: e.id }));
     for (const root of [EMPTY_ROOT, first.root, second.root, raced.root]) {
       /* RED WHEN: the records open at a root leave out one whose entry waits there - the device would hold a filing as never entered. */
-      expect(await kept.entriesPendingAt(COMPANY, root)).toEqual(
-        pendingIn(await kept.treeForProofs(COMPANY, { root, records: everyRecord, kinds: [] }), all, root)
+      expect(await kept.read((reads) => reads.entriesPendingAt(root))).toEqual(
+        pendingIn(await kept.read((reads) => reads.treeForProofs({ root, records: everyRecord, kinds: [] })), all, root)
       );
     }
     /* RED WHEN: an entry anchored at the newest root is still served as waiting there, or one waiting is left out. */
-    expect((await kept.entriesPendingAt(COMPANY, second.root))!.map((e) => `${e.id}@${e.version}`)).toEqual([
-      'p8@2',
-      'p9@2'
-    ]);
-    expect(await kept.entriesPendingAt(COMPANY, 'ee'.repeat(32) as Hex)).toBeNull();
+    expect(
+      (await kept.read((reads) => reads.entriesPendingAt(second.root)))!.map((e) => `${e.id}@${e.version}`)
+    ).toEqual(['p8@2', 'p9@2']);
+    expect(await kept.read((reads) => reads.entriesPendingAt('ee'.repeat(32) as Hex))).toBeNull();
   });
 });
 
@@ -530,11 +542,11 @@ describe('A HEADER FILED AGAIN WITH ITS ENTRIES, WHERE THE SERVICE NO LONGER HOL
       KEY.secret
     );
   const headerOver = async (
-    kept: PostgresStore,
+    kept: Pick<CompanyReadsAt, 'read'>,
     from: CheckedHead,
     es: readonly ManifestEntry[]
   ): Promise<TreeHeader> =>
-    (await nextHeaderOver((ask) => kept.treeForProofs(COMPANY, ask), {
+    (await nextHeaderOver((ask) => kept.read((reads) => reads.treeForProofs(ask)), {
       company: COMPANY,
       before: from,
       entries: es,
@@ -542,28 +554,54 @@ describe('A HEADER FILED AGAIN WITH ITS ENTRIES, WHERE THE SERVICE NO LONGER HOL
       at: '2026-10-11T00:00:00.000Z'
     }))!.header;
 
-  it('keeps the entries its changes name with it, needing no record bytes, and never one it does not name', async () => {
-    const kept = await freshStore();
-    await kept.createAccount(aSealedAccount(COMPANY, []));
-    const a = p('pa', 1);
-    expect(await kept.enterInManifest(COMPANY, [a])).toBeNull();
+  it('refuses by name a header handing in a version the records already hold under another signer', async () => {
+    const kept = await aCompanyKept(COMPANY);
+    const a = p('qa', 1);
+    expect(await kept.write((ops) => ops.enterInManifest([a]))).toBeNull();
     const first = await headerOver(kept, GENESIS, [a]);
-    expect(await kept.fileTreeHeader(COMPANY, first)).toBeNull();
+    expect(await kept.write((ops) => ops.fileTreeHeader(first))).toBeNull();
+    const [next] = await headsByTheAccount([headStepOf(first)]);
+    const held = p('qb', 1);
+    expect(await kept.write((ops) => ops.enterInManifest([held]))).toBeNull();
+    const again = signManifestEntry(COMPANY, held, newSigningKeypair().secret);
+    const second = await headerOver(kept, checkedAfter(first, next!), [again]);
+    /* RED WHEN: the same version signed by another signer is entered again, thrown by the database or kept unnamed. */
+    expect(await kept.write((ops) => ops.fileTreeHeader(second, [again]))).toMatchObject({
+      why: 'not-newer',
+      entry: again
+    });
+    expect(await kept.read((reads) => reads.entriesPendingAt(first.root))).toEqual([held]);
+    expect(await kept.write((ops) => ops.enterInManifest([p('qc', 2)]))).toBeNull();
+    const older = p('qc', 1);
+    /* RED WHEN: an entry handed in with a header is entered outside the manifest's rule, below a newer version. */
+    const refiled = await headerOver(kept, checkedAfter(first, next!), [older]);
+    expect(await kept.write((ops) => ops.fileTreeHeader(refiled, [older]))).toMatchObject({
+      why: 'superseded',
+      entry: older
+    });
+  });
+
+  it('keeps the entries its changes name with it, needing no record bytes, and never one it does not name', async () => {
+    const kept = await aCompanyKept(COMPANY);
+    const a = p('pa', 1);
+    expect(await kept.write((ops) => ops.enterInManifest([a]))).toBeNull();
+    const first = await headerOver(kept, GENESIS, [a]);
+    expect(await kept.write((ops) => ops.fileTreeHeader(first))).toBeNull();
     const [next] = await headsByTheAccount([headStepOf(first)]);
     /* The entry the second header names is one this store no longer holds: never entered here, as after a lost write. */
     const lost = p('pb', 1);
     const second = await headerOver(kept, checkedAfter(first, next!), [lost]);
     /* RED WHEN: a header is kept naming an entry nobody handed in. */
-    expect(await kept.fileTreeHeader(COMPANY, second)).toMatch(/does not hold/u);
+    expect(await kept.write((ops) => ops.fileTreeHeader(second))).toMatch(/does not hold/u);
     /* RED WHEN: an entry its changes do not name is kept with it - any member could put entries in the company's records. */
     const other = p('pc', 1);
-    expect(await kept.fileTreeHeader(COMPANY, second, [other])).toMatch(/does not hold/u);
-    expect(await kept.newestEnteredOf(COMPANY, ['company:person:pc'])).toEqual([0]);
+    expect(await kept.write((ops) => ops.fileTreeHeader(second, [other]))).toMatch(/does not hold/u);
+    expect(await kept.read((reads) => reads.newestEnteredOf(['company:person:pc']))).toEqual([0]);
     /* RED WHEN: the entry handed in with the header is not kept with it - the header would stay one every device stops at. */
-    expect(await kept.fileTreeHeader(COMPANY, second, [lost, other])).toBeNull();
-    expect(await kept.entriesPendingAt(COMPANY, first.root)).toEqual([lost]);
-    expect(await kept.newestEnteredOf(COMPANY, ['company:person:pb'])).toEqual([1]);
-    expect(await kept.newestEnteredOf(COMPANY, ['company:person:pc'])).toEqual([0]);
+    expect(await kept.write((ops) => ops.fileTreeHeader(second, [lost, other]))).toBeNull();
+    expect(await kept.read((reads) => reads.entriesPendingAt(first.root))).toEqual([lost]);
+    expect(await kept.read((reads) => reads.newestEnteredOf(['company:person:pb']))).toEqual([1]);
+    expect(await kept.read((reads) => reads.newestEnteredOf(['company:person:pc']))).toEqual([0]);
   });
 
   it('the route refuses what is handed in with a header that is not a signed entry of this company, or that its changes do not name', async () => {
@@ -617,9 +655,39 @@ describe('A HEADER FILED AGAIN WITH ITS ENTRIES, WHERE THE SERVICE NO LONGER HOL
        * another record's newest version to any number, and every honest later version of it is refused as superseded.
        */
       expect(res.status).toBe(403);
-      expect(await store().newestEnteredOf(CO, ['company:person:emp_forged'])).toEqual([0]);
+      expect(await readCompany((reads) => reads.newestEnteredOf(['company:person:emp_forged']))).toEqual([0]);
       expect((await entriesHeld(CO)).map(entryIdOf)).not.toContain(entryIdOf(forged));
     }
+  });
+
+  it('the route answers by name, with nothing kept, a header handing in a version older than one the records hold', async () => {
+    const one = byAda(await aRecordFiledBy(ADA, 'emp_superseded_by_header'));
+    const two = byAda(await aRecordFiledBy(ADA, 'emp_superseded_by_header'));
+    expect((await enter('ada', [two])).status).toBe(201);
+    const f = (await headersHeld(CO))[0]!;
+    const before = { seq: f.seq, head: acmeChain.landed[0]!.head as Hex, root: f.root, dirVersion: f.dirVersion };
+    const header = (await treeHeaderHere(
+      {
+        accountId: CO,
+        tree: treeServiceOf(serviceSource(apiAs('ada'), CO)),
+        signingSecret: ADA.signingSecret as Hex,
+        tag: tagInATest(ADA.signingSecret as Hex),
+        held: HELD,
+        at: new Date()
+      },
+      before,
+      [one]
+    ))!.header;
+    const headersBefore = (await headersHeld(CO)).length;
+    const res = await sendAs('ada')(`/api/accounts/${CO}/manifest/tree/headers`, {
+      method: 'POST',
+      body: JSON.stringify({ header, entries: [one] })
+    });
+    /* RED WHEN: the store's refusal of a header's entry is not answered by name, so the device cannot tell why. */
+    expect(res.status).toBe(409);
+    expect(res.body).toMatchObject({ refused: 'superseded' });
+    expect((await headersHeld(CO)).length).toBe(headersBefore);
+    expect((await entriesHeld(CO)).map(entryIdOf)).not.toContain(entryIdOf(one));
   });
 });
 
@@ -628,8 +696,12 @@ describe("A COMPANY'S FOUNDING RECORDS ENTERED AFTER LATER VERSIONS OF THEM, BEF
   const digestOf = (n: number) => n.toString(16).padStart(2, '0').repeat(32) as Hex;
   const at = (company: string, kind: string, id: string, version: number, n: number) =>
     signManifestEntry(company, { store: 'company', kind, id, version, digest: digestOf(n) }, KEY.secret);
-  const headerOver = async (kept: PostgresStore, company: string, es: readonly ManifestEntry[]): Promise<TreeHeader> =>
-    (await nextHeaderOver((ask) => kept.treeForProofs(company, ask), {
+  const headerOver = async (
+    kept: Pick<CompanyReadsAt, 'read'>,
+    company: string,
+    es: readonly ManifestEntry[]
+  ): Promise<TreeHeader> =>
+    (await nextHeaderOver((ask) => kept.read((reads) => reads.treeForProofs(ask)), {
       company,
       before: GENESIS,
       entries: es,
@@ -638,77 +710,76 @@ describe("A COMPANY'S FOUNDING RECORDS ENTERED AFTER LATER VERSIONS OF THEM, BEF
     }))!.header;
 
   it('enters the first roster and the first state below their later versions while no header is kept, and the later version stays the newest', async () => {
-    const kept = await freshStore();
     const company = 'acct_founding_late';
-    await kept.createAccount(aSealedAccount(company, []));
+    const kept = await aCompanyKept(company);
     expect(
-      await kept.enterInManifest(company, [
-        at(company, 'roster', 'signers', 2, 0x12),
-        at(company, 'roster', 'signers', 3, 0x13)
-      ])
+      await kept.write((ops) =>
+        ops.enterInManifest([at(company, 'roster', 'signers', 2, 0x12), at(company, 'roster', 'signers', 3, 0x13)])
+      )
     ).toBeNull();
-    expect(await kept.enterInManifest(company, [at(company, 'state', '0', 2, 0x22)])).toBeNull();
+    expect(await kept.write((ops) => ops.enterInManifest([at(company, 'state', '0', 2, 0x22)]))).toBeNull();
     /* RED WHEN: a company whose roster was filed again before its first anchor can never enter the roster it was founded with. */
     expect(
-      await kept.enterInManifest(company, [
-        at(company, 'roster', 'signers', 1, 0x11),
-        at(company, 'state', '0', 1, 0x21)
-      ])
+      await kept.write((ops) =>
+        ops.enterInManifest([at(company, 'roster', 'signers', 1, 0x11), at(company, 'state', '0', 1, 0x21)])
+      )
     ).toBeNull();
     /* RED WHEN: entering the first roster late makes the service answer it as the newest - a device would be served version 1. */
-    expect(await kept.newestEnteredOf(company, ['company:roster:signers'])).toEqual([3]);
-    expect(await kept.newestEnteredOf(company, ['company:state:0'])).toEqual([2]);
+    expect(await kept.read((reads) => reads.newestEnteredOf(['company:roster:signers']))).toEqual([3]);
+    expect(await kept.read((reads) => reads.newestEnteredOf(['company:state:0']))).toEqual([2]);
     /* RED WHEN: a first roster entered late is entered twice when its device offers it again. */
-    expect(await kept.enterInManifest(company, [at(company, 'roster', 'signers', 1, 0x11)])).toBeNull();
+    expect(await kept.write((ops) => ops.enterInManifest([at(company, 'roster', 'signers', 1, 0x11)]))).toBeNull();
     /* RED WHEN: a second first roster with other bytes is entered late - two founding rosters for one anchor to choose from. */
-    expect(await kept.enterInManifest(company, [at(company, 'roster', 'signers', 1, 0x19)])).toMatchObject({
+    expect(await kept.write((ops) => ops.enterInManifest([at(company, 'roster', 'signers', 1, 0x19)]))).toMatchObject({
       why: 'superseded',
       newest: 3
     });
     expect(
-      (await kept.entriesPendingAt(company, EMPTY_ROOT))?.filter((e) => e.kind === 'roster').map((e) => e.version)
+      (await kept.read((reads) => reads.entriesPendingAt(EMPTY_ROOT)))
+        ?.filter((e) => e.kind === 'roster')
+        .map((e) => e.version)
     ).toEqual([2, 3, 1]);
   });
 
   it('refuses below a later version every record but a first roster or first state, and those too once a header is kept', async () => {
-    const kept = await freshStore();
     const company = 'acct_founding_closed';
-    await kept.createAccount(aSealedAccount(company, []));
+    const kept = await aCompanyKept(company);
     expect(
-      await kept.enterInManifest(company, [
-        at(company, 'person', 'emp_late', 3, 0x33),
-        at(company, 'roster', 'signers', 3, 0x13)
-      ])
+      await kept.write((ops) =>
+        ops.enterInManifest([at(company, 'person', 'emp_late', 3, 0x33), at(company, 'roster', 'signers', 3, 0x13)])
+      )
     ).toBeNull();
     /* RED WHEN: any record's first version is entered below a later one - a service could put a stale version in the next batch. */
-    expect(await kept.enterInManifest(company, [at(company, 'person', 'emp_late', 1, 0x31)])).toMatchObject({
+    expect(await kept.write((ops) => ops.enterInManifest([at(company, 'person', 'emp_late', 1, 0x31)]))).toMatchObject({
       why: 'superseded',
       newest: 3
     });
     /* RED WHEN: a roster version other than the first is entered below a later one. */
-    expect(await kept.enterInManifest(company, [at(company, 'roster', 'signers', 2, 0x12)])).toMatchObject({
+    expect(await kept.write((ops) => ops.enterInManifest([at(company, 'roster', 'signers', 2, 0x12)]))).toMatchObject({
       why: 'superseded',
       newest: 3
     });
     /* RED WHEN: a state of another key epoch counts as the company's first state. */
-    expect(await kept.enterInManifest(company, [at(company, 'state', '1', 2, 0x42)])).toBeNull();
-    expect(await kept.enterInManifest(company, [at(company, 'state', '1', 1, 0x41)])).toMatchObject({
+    expect(await kept.write((ops) => ops.enterInManifest([at(company, 'state', '1', 2, 0x42)]))).toBeNull();
+    expect(await kept.write((ops) => ops.enterInManifest([at(company, 'state', '1', 1, 0x41)]))).toMatchObject({
       why: 'superseded',
       newest: 2
     });
     /* RED WHEN: a first roster naming the bytes of a later version is entered - a record rolled back. */
-    expect(await kept.enterInManifest(company, [at(company, 'roster', 'signers', 1, 0x13)])).toMatchObject({
+    expect(await kept.write((ops) => ops.enterInManifest([at(company, 'roster', 'signers', 1, 0x13)]))).toMatchObject({
       why: 'rolled-back'
     });
     const first = await headerOver(kept, company, [at(company, 'roster', 'signers', 3, 0x13)]);
-    expect(await kept.fileTreeHeader(company, first)).toBeNull();
+    expect(await kept.write((ops) => ops.fileTreeHeader(first))).toBeNull();
     /* RED WHEN: the first roster is entered below a later version after a header is kept - the anchor already stands without it. */
-    expect(await kept.enterInManifest(company, [at(company, 'roster', 'signers', 1, 0x11)])).toMatchObject({
+    expect(await kept.write((ops) => ops.enterInManifest([at(company, 'roster', 'signers', 1, 0x11)]))).toMatchObject({
       why: 'superseded',
       newest: 3
     });
     expect(
-      (await kept.entriesPendingAt(company, EMPTY_ROOT))?.filter((e) => e.kind === 'roster').map((e) => e.version)
+      (await kept.read((reads) => reads.entriesPendingAt(EMPTY_ROOT)))
+        ?.filter((e) => e.kind === 'roster')
+        .map((e) => e.version)
     ).toEqual([3]);
   });
 });

@@ -64,6 +64,7 @@ import {
   ORIGIN,
   personFiledBy,
   personVersions,
+  readCompany,
   type Seat,
   sendAs,
   store
@@ -145,8 +146,8 @@ const drawingOn = (s: Seat): RunDrawDoors => ({
   company: { account: ADDRESS, label: LABEL },
   records: {
     people: () => readPeopleHere(peopleOn(s)),
-    runs: async () => await store().listRuns(CO),
-    proposals: async () => await store().listProposals(CO),
+    runs: () => readCompany((r) => r.listRuns()),
+    proposals: () => readCompany((r) => r.listProposals()),
     directory: acmeDirectory,
     roundIdentity: pureCircuits,
     roundsOnChain: async (ids) =>
@@ -191,7 +192,11 @@ const aRoundFor = (runId: string): SealedProposal =>
   }) as SealedProposal;
 /** A run raised, as a raise leaves it: filed again as proposed by Ada's seat and entered in the company's records. */
 const raised = async (id: string): Promise<void> => {
-  const refiled = signRunFiling(CO, { ...(await store().getRun(id))!, status: 'proposed' }, ADA.signingSecret as Hex);
+  const refiled = signRunFiling(
+    CO,
+    { ...(await readCompany((r) => r.getRun(id)))!, status: 'proposed' },
+    ADA.signingSecret as Hex
+  );
   await keptNow.run(refiled);
   await ADA.entered.enter([{ store: 'run', run: refiled }]);
 };
@@ -299,7 +304,7 @@ describe("A PERSON'S RECORD CARRIES THEIR DATES, SALARY HISTORY AND CLASSIFICATI
       sealPerson({ ...here.person, status: 'leaver' }, here.version + 1, 0, KEY),
       ADA.signingSecret
     );
-    const r = await fromAda(`/api/people/${first}/details`, {
+    const r = await fromAda(`/api/accounts/${CO}/people/${first}/details`, {
       method: 'POST',
       body: JSON.stringify({ person: toCompanyWire(rec) })
     });
@@ -310,14 +315,14 @@ describe("A PERSON'S RECORD CARRIES THEIR DATES, SALARY HISTORY AND CLASSIFICATI
     const here = await hereOf(first);
     const named: RosterEmployee = { ...here.person, madeBy: BO.statement.signingKey as Hex };
     const rec = signCompanyFiling(sealPerson(named, here.version + 1, 0, KEY), ADA.signingSecret);
-    expect((await personFiledBy(ADA, `/api/people/${first}/status`, rec)).status).toBe(201);
+    expect((await personFiledBy(ADA, `/api/accounts/${CO}/people/${first}/status`, rec)).status).toBe(201);
     expect((await readPeopleHere(peopleOn(ADA))).notBelieved).toContain(first);
     /* Filed again as Ada's, so the runs after this one are drawn over a person this device believes. */
     const again = signCompanyFiling(
       sealPerson({ ...here.person, madeBy: ADA.statement.signingKey as Hex }, here.version + 2, 0, KEY),
       ADA.signingSecret
     );
-    expect((await personFiledBy(ADA, `/api/people/${first}/status`, again)).status).toBe(201);
+    expect((await personFiledBy(ADA, `/api/accounts/${CO}/people/${first}/status`, again)).status).toBe(201);
     expect((await readPeopleHere(peopleOn(ADA))).notBelieved).not.toContain(first);
     /* RED WHEN: a version filed on a device carries the moment the version before it was made, not its own. */
     const dated = await hereOf(first);
@@ -325,7 +330,7 @@ describe("A PERSON'S RECORD CARRIES THEIR DATES, SALARY HISTORY AND CLASSIFICATI
       sealPerson({ ...dated.person, madeAt: '2026-01-01T00:00:00Z' }, dated.version + 1, 0, KEY),
       ADA.signingSecret
     );
-    expect((await personFiledBy(ADA, `/api/people/${first}/status`, old)).status).toBe(201);
+    expect((await personFiledBy(ADA, `/api/accounts/${CO}/people/${first}/status`, old)).status).toBe(201);
     await setStatusHere(peopleOn(ADA), await hereOf(first), 'active');
     expect(openPerson((await newestPerson(first))!, KEY).madeAt).not.toBe('2026-01-01T00:00:00Z');
   });
@@ -346,11 +351,11 @@ describe('A RUN PAYS ONLY PEOPLE WITHIN THEIR DATES', () => {
       ADA.signingSecret
     );
     expect((await personFiledBy(ADA, `/api/accounts/${CO}/self-payee`, rec)).status).toBe(201);
-    const before = (await store().listRuns(CO)).length;
+    const before = (await readCompany((r) => r.listRuns())).length;
     await expect(drawRunHere(drawingOn(ADA), { period: '2027-04' })).rejects.toThrow(
       /Payee 64: their record's start date is not a calendar date/u
     );
-    expect((await store().listRuns(CO)).length).toBe(before);
+    expect((await readCompany((r) => r.listRuns())).length).toBe(before);
     /* Made a leaver, so the runs after this one are drawn over the others. */
     await setStatusHere(peopleOn(ADA), await hereOf(broken), 'leaver', LEFT);
   });
@@ -390,7 +395,9 @@ describe('A RUN PAYS ONLY PEOPLE WITHIN THEIR DATES', () => {
     );
     expect(march.skips!.decisions.decisions.every((d) => d.by === 'ada')).toBe(true);
     /* Kept as drawn: the sealed run carries the same record of who it left out. */
-    expect(openSealedRun((await store().getRun(march.id))!, KEY).skips?.people).toEqual(march.skips?.people);
+    expect(openSealedRun((await readCompany((r) => r.getRun(march.id)))!, KEY).skips?.people).toEqual(
+      march.skips?.people
+    );
     /* RED WHEN: a leaver whose dates are not dates is drawn, or left out without a word. */
     expect(reasons).toEqual(
       expect.arrayContaining([
@@ -549,7 +556,7 @@ describe('A LEAVER IS PAID FOR THE DAYS THEY WORKED, AND LEAVES ON A DAY', () =>
       ),
       ADA.signingSecret
     );
-    expect((await personFiledBy(ADA, `/api/people/${stays}/status`, rec)).status).toBe(201);
+    expect((await personFiledBy(ADA, `/api/accounts/${CO}/people/${stays}/status`, rec)).status).toBe(201);
     const people = await readPeopleHere(peopleOn(ADA));
     const theirs = {
       id: stays,
@@ -578,7 +585,7 @@ describe("A PERSON'S HISTORY IS READ OVER ALL THEIR VERSIONS", () => {
     /* Ada's seat files a version whose first line pays more from the start, made to look like the line it replaces. */
     const rewritten = { ...changed, pay: [{ ...changed.pay![0]!, amount: 900000n }, changed.pay![1]!] };
     const rec = signCompanyFiling(sealPerson(rewritten, here.version + 1, 0, KEY), ADA.signingSecret);
-    expect((await personFiledBy(ADA, `/api/people/${extra}/status`, rec)).status).toBe(201);
+    expect((await personFiledBy(ADA, `/api/accounts/${CO}/people/${extra}/status`, rec)).status).toBe(201);
     expect((await readPeopleHere(peopleOn(ADA))).notBelieved).toContain(extra);
   });
 });

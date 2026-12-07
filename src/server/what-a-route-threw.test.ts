@@ -9,7 +9,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { freshDatabase } from '../testing/fresh-store.js';
 import { portOf } from '../testing/port-of.js';
-import { ownedBy } from './owned-by.js';
 import { databaseFailuresAnswered, RECORDS_UNREACHABLE, wrap } from './what-a-route-threw.js';
 
 /** What a real database says about a table it does not hold. */
@@ -36,14 +35,10 @@ const served = async (thrown: unknown): Promise<string> => {
     })
   );
   app.get(
-    '/owned/:id',
-    ownedBy(
-      'id',
-      async () => {
-        throw thrown;
-      },
-      async () => true
-    ),
+    '/middleware',
+    (_req, _res, next) => {
+      next(thrown);
+    },
     (_req, res) => res.json({})
   );
   app.use(databaseFailuresAnswered);
@@ -70,7 +65,7 @@ describe('what a route threw', () => {
     // RED WHEN: a database failure answers as a refusal of the request, or carries the database's own words.
     const thrown = await aServerError();
     const at = await served(thrown);
-    for (const path of ['/route', '/owned/x']) {
+    for (const path of ['/route', '/middleware']) {
       const r = await fetch(`${at}${path}`);
       expect(r.status).toBe(503);
       expect(r.headers.get('retry-after')).toBe('2');
@@ -83,7 +78,7 @@ describe('what a route threw', () => {
   it('A CONNECTION THAT DROPPED IS 503 TOO', async () => {
     // RED WHEN: a connection failure is told apart from the database's own errors and answered as a refusal.
     const at = await served(aDroppedConnection());
-    for (const path of ['/route', '/owned/x']) expect((await fetch(`${at}${path}`)).status).toBe(503);
+    for (const path of ['/route', '/middleware']) expect((await fetch(`${at}${path}`)).status).toBe(503);
   });
 
   it('a refusal the route made stays 400 with its own sentence, and anything else reaches the default handler', async () => {
@@ -92,7 +87,7 @@ describe('what a route threw', () => {
     const r = await fetch(`${at}/route`);
     expect(r.status).toBe(400);
     expect(await r.json()).toEqual({ error: 'this company has no such vault' });
-    expect((await fetch(`${at}/owned/x`)).status).toBe(500);
+    expect((await fetch(`${at}/middleware`)).status).toBe(500);
   });
 
   it('the service answers this way: its routes are wrapped here, and the handler is its last', () => {

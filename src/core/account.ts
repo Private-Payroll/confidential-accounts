@@ -2,7 +2,9 @@
 import type { CompanyLabel } from 'midnight-identity/profile/company-label';
 import { readCompanyLabel } from 'midnight-identity/profile/company-label';
 
+import { RowTaken } from '../db/company-store/row-taken.js';
 import type { PostgresStore } from '../db/postgres-store.js';
+import type { CompanyScopeOf, CompanyWriteScopeOf } from '../db/scopes.js';
 import type { SealedCompanyRecord } from '../midnight/sealed-record-wire.js';
 import { answerOpenedWith } from './answer-opened.js';
 import type { AssetId, LedgerForm } from './assets.js';
@@ -83,6 +85,8 @@ export interface CreatedAccount {
   account: Account;
   viewingKey: Hex;
   secrets: SignerSecrets[];
+  /** The scope the creation hands back; it stays on the service and is never sent. */
+  scope: CompanyWriteScopeOf;
 }
 
 /** `blocked` is this service's own ceiling; `approval` is the chain's answer, passed in and never computed here. */
@@ -191,7 +195,7 @@ export function openAccount(
 
 export class AccountService {
   constructor(
-    private store: Pick<PostgresStore, 'accountsCarrying' | 'createAccount' | 'getAccount'>,
+    private store: Pick<PostgresStore, 'companyOfLabel' | 'makeCompany' | 'at'>,
     private ledger: Ledger,
     /** The ledger's own scheme: a leaf made under another scheme means nothing to the contract. */
     private commitments: CommitmentScheme
@@ -211,8 +215,7 @@ export class AccountService {
     /* Refused before anything is sealed or deployed: a label that is not one, or one another company holds. */
     const label = companyLabel === undefined || companyLabel === null ? null : readCompanyLabel(companyLabel);
     if (companyLabel !== undefined && companyLabel !== null && label === null) throw new NotACompanyLabel();
-    const taken = async (): Promise<boolean> => label !== null && (await this.store.accountsCarrying(label)).length > 0;
-    if (await taken()) throw new CompanyLabelTaken();
+    if (label !== null && (await this.store.companyOfLabel(label)) !== null) throw new CompanyLabelTaken();
 
     const viewingKey = newSymmetricKey();
     const signers: Signer[] = [];
@@ -283,23 +286,14 @@ export class AccountService {
       wiring: this.ledger.wiring
     };
 
-    /* Checked again after the awaited deploy: two creations with one label can both pass the first check. */
-    if (await taken()) throw new CompanyLabelTaken(true);
-    try {
-      await this.store.createAccount(sealAccount(onChain, viewingKey, []));
-    } catch (e) {
-      /* The label's own unique key refuses the second of two creations; a write that committed and lost its answer stands. */
-      const holders = label === null ? [] : await this.store.accountsCarrying(label);
-      if (holders.some((id) => id !== onChain.id)) throw new CompanyLabelTaken(true);
-      if ((await this.store.getAccount(onChain.id)) === null) throw e;
-    }
-    return { account: onChain, viewingKey, secrets };
-  }
-
-  /** Whether this user may act on this account, answered with no viewing key from opaque member ids. */
-  async membership(accountId: string, userId: string): Promise<boolean> {
-    const rec = await this.store.getAccount(accountId);
-    return !!rec && rec.memberUserIds.includes(userId);
+    const sealed = sealAccount(onChain, viewingKey, []);
+    const made = await this.store
+      .makeCompany(onChain.id, (ops) => ops.createAccount(sealed))
+      .catch((e: unknown) => {
+        /* The label's own key refuses a label taken during the deploy; the id is minted here, so no other refusal is a clash. */
+        throw e instanceof RowTaken && e.is('company_labels_pkey') ? new CompanyLabelTaken(true) : e;
+      });
+    return { account: onChain, viewingKey, secrets, scope: made.scope };
   }
 
   /** What the chain publicly says about this account's rounds, which the service's own records cannot answer. */
@@ -309,10 +303,10 @@ export class AccountService {
 
   /**
    * The account as stored: ciphertext and the fields public on chain or opaque by construction.
-   * @throws Error when no account has this id.
+   * @throws Error when the scope's company keeps no account.
    */
-  async require(accountId: string): Promise<SealedAccount> {
-    const a = await this.store.getAccount(accountId);
+  async require(scope: CompanyScopeOf): Promise<SealedAccount> {
+    const a = await this.store.at(scope).read((r) => r.getAccount());
     if (!a) throw new Error('account not found');
     return a;
   }

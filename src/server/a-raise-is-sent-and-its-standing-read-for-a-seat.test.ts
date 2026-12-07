@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { DEVICE_RAISE_VERSION } from '../core/device-raise.js';
 import { bodyField } from '../testing/answer-body.js';
-import { keptNow, store } from './a-company-of-two-seats.test-support.js';
+import { CO, keptNow } from './a-company-of-two-seats.test-support.js';
 import {
   CHAIN,
   chain,
@@ -19,26 +19,37 @@ import {
 describe("A PROPOSAL'S RAISE IS SENT AND ITS STANDING READ AS THE CHAIN SAYS, FOR A SEAT THAT MAY ACT", () => {
   it("WHERE A PROPOSAL STANDS IS THE CHAIN'S, AND A COUNT ALREADY WRITTEN IS NEVER LOWERED", async () => {
     open.set(CHAIN, 2);
-    expect((await post('ada', `/api/proposals/${P}/standing`, {})).body).toMatchObject({ approvalCount: 2 });
+    expect((await post('ada', `/api/accounts/${CO}/proposals/${P}/standing`, {})).body).toMatchObject({
+      approvalCount: 2
+    });
     open.set(CHAIN, 1);
     /* RED WHEN a later, lower read writes the count backwards. */
-    expect((await post('ada', `/api/proposals/${P}/standing`, {})).body).toMatchObject({ approvalCount: 2 });
+    expect((await post('ada', `/api/accounts/${CO}/proposals/${P}/standing`, {})).body).toMatchObject({
+      approvalCount: 2
+    });
     chain.unreadable = true;
     /* RED WHEN a chain that did not answer is read as a count of nothing. */
-    expect((await post('ada', `/api/proposals/${P}/standing`, {})).body).toMatchObject({ approvalCount: 2 });
+    expect((await post('ada', `/api/accounts/${CO}/proposals/${P}/standing`, {})).body).toMatchObject({
+      approvalCount: 2
+    });
   });
 
   it('A RAISE IS SENT ONLY FROM A PAGE OF THIS VERSION, ONLY WHILE THE CHAIN DOES NOT HOLD IT, AND ITS REFERENCE IS WRITTEN DOWN', async () => {
     /* RED WHEN the version is not asked. */
-    expect((await post('ada', `/api/proposals/${P}/send`, { tx: tx('propose', CHAIN) })).status).toBe(422);
-    const r = await post('bo', `/api/proposals/${P}/send`, { tx: tx('propose', CHAIN), version: DEVICE_RAISE_VERSION });
+    expect((await post('ada', `/api/accounts/${CO}/proposals/${P}/send`, { tx: tx('propose', CHAIN) })).status).toBe(
+      422
+    );
+    const r = await post('bo', `/api/accounts/${CO}/proposals/${P}/send`, {
+      tx: tx('propose', CHAIN),
+      version: DEVICE_RAISE_VERSION
+    });
     expect(r.status).toBe(200);
     expect(sent.map((x) => x.circuit)).toEqual(['propose']);
     /* RED WHEN the reference is not written down, or the proposal is not marked seen. */
-    expect(await store().getProposal(P)).toMatchObject({ txRef: 'ref-1' });
-    expect(typeof (await store().getProposal(P))!.raisedAt).toBe('string');
+    expect(await keptNow.at(CO).read((reads) => reads.getProposal(P))).toMatchObject({ txRef: 'ref-1' });
+    expect(typeof (await keptNow.at(CO).read((reads) => reads.getProposal(P)))!.raisedAt).toBe('string');
     /* RED WHEN a proposal the chain holds is sent again. */
-    const again = await post('ada', `/api/proposals/${P}/send`, {
+    const again = await post('ada', `/api/accounts/${CO}/proposals/${P}/send`, {
       tx: tx('propose', CHAIN),
       version: DEVICE_RAISE_VERSION
     });
@@ -50,7 +61,7 @@ describe("A PROPOSAL'S RAISE IS SENT AND ITS STANDING READ AS THE CHAIN SAYS, FO
   it('A RAISE SENT AND NOT YET SEEN IS SENT AGAIN ONLY ONCE THE CHAIN ANSWERS THAT IT DOES NOT HOLD IT, AND ITS REFERENCE IS NOT A CONFIRMATION', async () => {
     await keptNow.proposal(proposal({ txRef: 'ref-dropped' }));
     chain.unreadable = true;
-    const unknown = await post('bo', `/api/proposals/${P}/send`, {
+    const unknown = await post('bo', `/api/accounts/${CO}/proposals/${P}/send`, {
       tx: tx('propose', CHAIN),
       version: DEVICE_RAISE_VERSION
     });
@@ -67,7 +78,7 @@ describe("A PROPOSAL'S RAISE IS SENT AND ITS STANDING READ AS THE CHAIN SAYS, FO
       return r;
     };
     try {
-      const again = await post('bo', `/api/proposals/${P}/send`, {
+      const again = await post('bo', `/api/accounts/${CO}/proposals/${P}/send`, {
         tx: tx('propose', CHAIN),
         version: DEVICE_RAISE_VERSION
       });
@@ -75,8 +86,8 @@ describe("A PROPOSAL'S RAISE IS SENT AND ITS STANDING READ AS THE CHAIN SAYS, FO
       expect(again.status).toBe(200);
       expect(sent.map((x) => x.circuit)).toEqual(['propose']);
       /* RED WHEN: the door's answer is written down as the chain holding the raise, before the chain shows it. */
-      expect(await store().getProposal(P)).toMatchObject({ txRef: 'ref-1' });
-      expect((await store().getProposal(P))!.raisedAt).toBeUndefined();
+      expect(await keptNow.at(CO).read((reads) => reads.getProposal(P))).toMatchObject({ txRef: 'ref-1' });
+      expect((await keptNow.at(CO).read((reads) => reads.getProposal(P)))!.raisedAt).toBeUndefined();
     } finally {
       ledger.submitProvenCall = door;
     }
@@ -88,8 +99,8 @@ describe("A PROPOSAL'S RAISE IS SENT AND ITS STANDING READ AS THE CHAIN SAYS, FO
     try {
       open.set(CHAIN, 0);
       for (const [path, body] of [
-        [`/api/proposals/${P}/send`, { tx: tx('propose', CHAIN), version: DEVICE_RAISE_VERSION }],
-        [`/api/proposals/${P}/approve`, { tx: tx('approve', CHAIN) }]
+        [`/api/accounts/${CO}/proposals/${P}/send`, { tx: tx('propose', CHAIN), version: DEVICE_RAISE_VERSION }],
+        [`/api/accounts/${CO}/proposals/${P}/approve`, { tx: tx('approve', CHAIN) }]
       ] as const) {
         open.delete(CHAIN);
         if (path.endsWith('/approve')) open.set(CHAIN, 0);
@@ -98,7 +109,7 @@ describe("A PROPOSAL'S RAISE IS SENT AND ITS STANDING READ AS THE CHAIN SAYS, FO
         expect(r, path).toMatchObject({ status: 422, body: { nothingWasSent: true } });
         expect(bodyField(r.body, 'error'), path).toMatch(/does not send transactions proved on a device/u);
       }
-      expect((await store().getProposal(P))!.txRef).toBeUndefined();
+      expect((await keptNow.at(CO).read((reads) => reads.getProposal(P)))!.txRef).toBeUndefined();
     } finally {
       Object.assign(ledger, { submitProvenCall: door });
     }
@@ -111,13 +122,13 @@ describe("A PROPOSAL'S RAISE IS SENT AND ITS STANDING READ AS THE CHAIN SAYS, FO
       throw new Error('the node dropped the connection');
     };
     try {
-      const r = await post('ada', `/api/proposals/${P}/approve`, { tx: tx('approve', CHAIN) });
+      const r = await post('ada', `/api/accounts/${CO}/proposals/${P}/approve`, { tx: tx('approve', CHAIN) });
       /* RED WHEN: a failure from the send onwards is marked as nothing sent, though the chain may hold the approval. */
       expect(r).toMatchObject({
         status: 502,
         body: { nothingWasSent: false, error: 'the node dropped the connection' }
       });
-      expect((await store().getProposal(P))!.approvalCount).toBe(0);
+      expect((await keptNow.at(CO).read((reads) => reads.getProposal(P)))!.approvalCount).toBe(0);
     } finally {
       ledger.submitProvenCall = door;
     }
@@ -133,10 +144,10 @@ describe("A PROPOSAL'S RAISE IS SENT AND ITS STANDING READ AS THE CHAIN SAYS, FO
       return answer;
     };
     try {
-      const r = await post('ada', `/api/proposals/${P}/standing`, {});
+      const r = await post('ada', `/api/accounts/${CO}/proposals/${P}/standing`, {});
       /* RED WHEN: the record read before the chain answered is written back whole, undoing the withdrawal. */
       expect(r.body).toMatchObject({ status: 'cancelled' });
-      expect((await store().getProposal(P))!.status).toBe('cancelled');
+      expect((await keptNow.at(CO).read((reads) => reads.getProposal(P)))!.status).toBe('cancelled');
     } finally {
       ledger.status = status;
     }
@@ -145,29 +156,29 @@ describe("A PROPOSAL'S RAISE IS SENT AND ITS STANDING READ AS THE CHAIN SAYS, FO
   it("A WITHDRAWAL: NO CALL FOR ONE ONLY WRITTEN DOWN, THE DEVICE'S CALL FOR ONE ON THE CHAIN, AND NONE FOR ONE SENT AND NOT YET SEEN", async () => {
     /* Only written down, the chain's time past its deadline: withdrawn here with no call. RED WHEN a call is demanded for it, or one is sent. */
     chain.chainTime = Date.parse('2026-10-08T00:00:00.000Z');
-    let r = await post('ada', `/api/proposals/${P}/cancel`, {});
+    let r = await post('ada', `/api/accounts/${CO}/proposals/${P}/cancel`, {});
     expect(r.body).toMatchObject({ status: 'cancelled' });
     expect(sent).toEqual([]);
     /* Sent, and not seen yet: it may still land. RED WHEN it is closed here. */
     chain.chainTime = Date.parse(proposal().createdAt);
     await keptNow.proposal(proposal({ txRef: 'ref-x' }));
-    r = await post('ada', `/api/proposals/${P}/cancel`, {});
+    r = await post('ada', `/api/accounts/${CO}/proposals/${P}/cancel`, {});
     expect(r.status).toBe(422);
-    expect((await store().getProposal(P))!.status).toBe('open');
+    expect((await keptNow.at(CO).read((reads) => reads.getProposal(P)))!.status).toBe('open');
     /* On the chain: withdrawn only by the call a device proved. RED WHEN it is closed here with none. */
     open.set(CHAIN, 1);
     await keptNow.proposal(proposal());
-    r = await post('ada', `/api/proposals/${P}/cancel`, {});
+    r = await post('ada', `/api/accounts/${CO}/proposals/${P}/cancel`, {});
     expect(r.status).toBe(422);
-    expect((await store().getProposal(P))!.status).toBe('open');
-    r = await post('ada', `/api/proposals/${P}/cancel`, { tx: tx('cancel', CHAIN) });
+    expect((await keptNow.at(CO).read((reads) => reads.getProposal(P)))!.status).toBe('open');
+    r = await post('ada', `/api/accounts/${CO}/proposals/${P}/cancel`, { tx: tx('cancel', CHAIN) });
     expect(sent.map((x) => x.circuit)).toEqual(['cancel']);
     /* RED WHEN it is written down withdrawn while the chain still holds it, or not once it no longer does. */
     expect(r.body).toMatchObject({ status: 'cancelled' });
     /* A ledger that does not answer withdraws nothing. */
     await keptNow.proposal(proposal());
     chain.unreadable = true;
-    expect((await post('ada', `/api/proposals/${P}/cancel`, {})).status).toBe(422);
-    expect((await store().getProposal(P))!.status).toBe('open');
+    expect((await post('ada', `/api/accounts/${CO}/proposals/${P}/cancel`, {})).status).toBe(422);
+    expect((await keptNow.at(CO).read((reads) => reads.getProposal(P)))!.status).toBe('open');
   });
 });

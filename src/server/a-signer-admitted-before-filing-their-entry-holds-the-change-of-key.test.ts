@@ -19,7 +19,7 @@ import { MidnightCommitments } from '../midnight/commitments.js';
 import { aJoinersWallet } from '../testing/a-joiners-wallet.js';
 import { leafOfTheContract } from '../testing/directory-seats.js';
 import { writesOver } from '../testing/writes-over-a-send.js';
-import { ACME, fromAda, ORIGIN } from './a-company-of-two-seats.test-support.js';
+import { ACME, fromAda, keptNow, ORIGIN } from './a-company-of-two-seats.test-support.js';
 import {
   aCompanyWhoseSignersChange,
   ADA,
@@ -32,8 +32,7 @@ import {
   KEY,
   LABEL,
   rosterDoorsOf,
-  sendAs,
-  store
+  sendAs
 } from './a-company-whose-signers-change-on-the-chain.test-support.js';
 
 aCompanyWhoseSignersChange();
@@ -95,8 +94,10 @@ describe('A SIGNER ADMITTED BEFORE A SIGNER LEAVES, WITH NO ENTRY YET', () => {
       }
     });
     await admitSignerHere(rosterDoorsOf(ADA), { signerId: accepted.signerId!, readOut: accepted.fingerprint });
-    expect((await store().getAccount(CO))!.wrappedKeys.some((w) => w.signerId === accepted.signerId)).toBe(true);
-    const versions = (await store().directoryFilingsOf(CO)).length;
+    expect(
+      (await keptNow.at(CO).read((r) => r.getAccount()))!.wrappedKeys.some((w) => w.signerId === accepted.signerId)
+    ).toBe(true);
+    const versions = (await keptNow.at(CO).read((r) => r.directoryFilingsOf())).length;
 
     const remove = { viewingKey: KEY, leaf: CY.seat, name: 'cy' };
     expect(await removeSignerOnDevice(deviceOf(ADA, { changesTheKey: true }), remove)).toMatchObject({
@@ -108,7 +109,9 @@ describe('A SIGNER ADMITTED BEFORE A SIGNER LEAVES, WITH NO ENTRY YET', () => {
       state: 'done',
       rotation: { state: 'waits', why: expect.stringMatching(/no entry for yet/u) }
     });
-    expect((await store().directoryFilingsOf(CO)).slice(versions).some((f) => f.change.kind === 'rotate')).toBe(false);
+    expect(
+      (await keptNow.at(CO).read((r) => r.directoryFilingsOf())).slice(versions).some((f) => f.change.kind === 'rotate')
+    ).toBe(false);
   }, 170_000);
 });
 
@@ -160,7 +163,7 @@ describe('A ROSTER VERSION WHOSE ENTRY WAS LOST', () => {
         { signerId: accepted.signerId!, readOut: accepted.fingerprint }
       )
     ).rejects.toBeInstanceOf(FiledNotEntered);
-    const filed = (await store().newestRoster(CO))!;
+    const filed = (await keptNow.at(CO).read((reads) => reads.newestRoster()))!;
 
     const read = await rosterHere(rosterDoorsOf(BO));
     /* RED WHEN: only the seat that filed a roster version can enter it again, so every other device refuses or passes over it until that seat acts. */

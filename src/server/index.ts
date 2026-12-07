@@ -10,13 +10,13 @@ import { bigintJsonReplacer } from '../core/crypto.js';
 import type { Invite } from '../core/types.js';
 import { accountRoutes } from './account-routes.js';
 import { authedBy } from './authed.js';
-import { ownedBy } from './owned-by.js';
 import { payslipRoutes } from './payslip-routes.js';
-import { ownsPersonBy, personHeldIn } from './people-route.js';
+import { personOfTheCompany } from './people-route.js';
 import { parameterSources, startProvingParameters } from './proving-parameters.js';
-import { memberOrReaderReading } from './readers-route.js';
+import { companyCheck } from './readers-route.js';
 import { mountRecordsAndChainRoutes } from './records-and-chain-routes.js';
 import { appendRefusal, refusalLogPath } from './refusal-log.js';
+import { companyScopeOf } from './request-scope.js';
 import {
   accounts,
   book,
@@ -86,21 +86,7 @@ const authed: express.RequestHandler = authedBy({
 });
 
 /* Every account-scoped route passes this; the same 404 for a missing account and one not yours, so no id is enumerated. */
-const member: express.RequestHandler = memberOrReaderReading(
-  (id, user) => accounts.membership(id, user),
-  (id) => store.getAccount(id)
-);
-
-const ownsProposal = ownedBy(
-  'id',
-  (id) => store.getProposal(id),
-  (accountId, userId) => accounts.membership(accountId, userId)
-);
-const personHeldFor = personHeldIn(
-  () => companyRecords,
-  (accountId, userId) => accounts.membership(accountId, userId)
-);
-const ownsPerson = ownsPersonBy(personHeldFor);
+const member: express.RequestHandler = companyCheck;
 
 /*
  * A body still carrying a signing secret is refused by reason, before anything does work with the secret in the request.
@@ -133,9 +119,6 @@ await mountRecordsAndChainRoutes(app, {
   NETWORK,
   authed,
   member,
-  ownsPerson,
-  personHeldFor,
-  ownsProposal,
   refuseSigningSecret,
   meteredOfferLookup
 });
@@ -222,12 +205,12 @@ payslipRoutes(app, { limiter, payroll, authed, wrap, context });
 
 /** An admin takes an invitation back by the person, not the token: the admin never holds the token, and no route gives it out. */
 app.post(
-  '/api/employees/:id/invite/revoke',
+  '/api/accounts/:id/employees/:person/invite/revoke',
   authed,
-  ownsPerson,
+  member,
+  personOfTheCompany(() => companyRecords),
   wrap(async (req, res) => {
-    const id = String(req.params.id);
-    res.json(await payroll.revokeInvite((await companyRecords.companyOfPerson(id))!, id));
+    res.json(await payroll.revokeInvite(companyScopeOf(res), String(req.params.person)));
   })
 );
 
@@ -256,7 +239,7 @@ app.get(
   member,
   wrap(async (req, res) => {
     /* No token, nothing that accepts one, no sealed offer or handover leaves: a list says who was invited and where it stands. */
-    res.json((await store.listInvites(String(req.params.id))).map(invitationListed));
+    res.json((await store.at(companyScopeOf(res)).read((rows) => rows.listInvites())).map(invitationListed));
   })
 );
 

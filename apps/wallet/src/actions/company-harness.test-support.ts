@@ -41,14 +41,12 @@ import { MidnightCommitments } from '../../../../src/midnight/commitments.js';
 import { startNonceSecret } from '../../../../src/midnight/company-nonce-secret.js';
 import { theNetwork } from '../../../../src/midnight/network.js';
 import { SealedNotePool } from '../../../../src/midnight/vault-pool.js';
-import { chainRead } from '../../../../src/server/a-company-of-two-seats.test-support.js';
 import {
-  ACME,
-  acmeChain,
-  acmeReads,
-  ORIGIN,
-  vaultRecords
+  chainRead,
+  fileDatabase,
+  mountTheVaultRecords
 } from '../../../../src/server/a-company-of-two-seats.test-support.js';
+import { ACME, acmeChain, acmeReads, ORIGIN } from '../../../../src/server/a-company-of-two-seats.test-support.js';
 import {
   aCompanyWhoseSignersChange,
   ADA,
@@ -82,14 +80,15 @@ import {
   vaultBuiltBy,
   vaultsAdoptedOnTheChain
 } from '../../../../src/server/a-company-whose-signers-change-on-the-chain.test-support.js';
+import { companyCheck } from '../../../../src/server/readers-route.js';
 import { runRoutes } from '../../../../src/server/run-routes.js';
 import { directoryOf as directoryNowOf } from '../../../../src/server/seat-directory-route.js';
-import { VAULT_RECORD_BODY_LIMIT, vaultRecordsRoutes } from '../../../../src/server/vault-records-route.js';
 import { type AnchorDoorsBare, throughAView } from '../../../../src/testing/anchor-doors-through-a-view.js';
 import { bodyField, bodyString } from '../../../../src/testing/answer-body.js';
 import { unshieldedPayeeFor } from '../../../../src/testing/payees.js';
 import { portOf } from '../../../../src/testing/port-of.js';
 import { anchorFunctions, anchorSentInATest } from '../../../../src/testing/record-tree-double.js';
+import { signedInByTheTestHeader } from '../../../../src/testing/signed-in-here.js';
 import { storeReachOver, writesOver } from '../../../../src/testing/writes-over-a-send.js';
 import type { CompanyChain } from './company-reach.js';
 import { companyKeyOf, companyReachFor, keptReach } from './company-reach.js';
@@ -624,7 +623,10 @@ const serviceFor =
       return { status: 200, body: {} };
     }
     /* The vault records, one by one or many in one read, and the company's runs, are the vault service's. */
-    if (path.startsWith('/api/vaults/') || /^\/api\/accounts\/[^/]+\/(vault-records\/read|runs)(\?|$)/u.test(path)) {
+    if (
+      /^\/api\/accounts\/[^/]+\/vaults\/[^/]+\/records\//u.test(path) ||
+      /^\/api\/accounts\/[^/]+\/(vault-records\/read|runs)(\?|$)/u.test(path)
+    ) {
       const r = await ownFetch(vaultBase() + path, {
         method,
         ...(body === undefined ? {} : { body }),
@@ -875,8 +877,8 @@ const RAISED = ['runs', 'runs open', 'payments', 'oneOffs', 'policies', 'proposa
 type Raised = Readonly<Record<(typeof RAISED)[number], number>>;
 /* What the company holds now of what `growTo` raises, as the service and the test's chain hold it: runs, runs open or paid, open one-off payments, vaults with a spending policy, and other open proposals. */
 const raisedHeld = async (): Promise<Raised> => {
-  const runs = await store().listRuns(CO);
-  const proposals = new Map((await store().listProposals(CO)).map((p) => [p.id, p]));
+  const runs = await keptNow.at(CO).read((reads) => reads.listRuns());
+  const proposals = new Map((await keptNow.at(CO).read((reads) => reads.listProposals())).map((p) => [p.id, p]));
   const chainIdsOf = (r: SealedRun): string[] =>
     Object.values(r.proposalIds ?? {}).map((id) => String(proposals.get(id)?.chainId ?? '').toLowerCase());
   const open = openOnTheChain();
@@ -1008,7 +1010,9 @@ const chainHolding = (vaults: readonly Hex[]): CompanyChain => ({
   roles: async (_a, _l, keys) => rolesOnTheChain(keys),
   /* The account's record of payments as the test's chain holds it: the entries paid, and the rounds it holds open of the proposals the company filed. */
   payments: async (_a, _l, entries) => {
-    const rounds = await theChain((await store().listProposals(CO)).map((p) => String(p.chainId).toLowerCase()));
+    const rounds = await theChain(
+      (await keptNow.at(CO).read((reads) => reads.listProposals())).map((p) => String(p.chainId).toLowerCase())
+    );
     return {
       payKeyCommitment: null,
       held: entries.filter((e) => paidOnChain.has(e.toLowerCase())),
@@ -1024,7 +1028,7 @@ const chainHolding = (vaults: readonly Hex[]): CompanyChain => ({
 /* Each seat's wallet is handed the company's key, wrapped to the wrapping key it keeps. */
 const keysWrappedTo = async (seats: readonly Seat[]): Promise<void> => {
   await keptNow.account({
-    ...(await store().getAccount(CO))!,
+    ...(await keptNow.at(CO).read((reads) => reads.getAccount()))!,
     wrappedKeys: seats.map((s) => ({
       signerId: `sgn_${s.person}`,
       ...wrapKey(KEY, toHex(x25519.getPublicKey(fromHex(wrappingSecretOf(s)))) as Hex)
@@ -1035,21 +1039,11 @@ const keysWrappedTo = async (seats: readonly Seat[]): Promise<void> => {
 /* The service's vault records and the company's runs, served on their own, to the company's members only. */
 const vaultService = async (): Promise<ReturnType<express.Express['listen']>> => {
   const app = express();
-  app.use((req, _res, next) => {
-    const p = req.headers['x-test-person'];
-    if (typeof p === 'string') (req as { userId?: string }).userId = p;
-    next();
-  });
-  const userOf = (req: express.Request): string | undefined => (req as { userId?: string }).userId;
-  const signedIn: express.RequestHandler = (req, res, next) =>
-    userOf(req) !== undefined ? next() : res.status(401).json({ error: 'sign in' });
-  const member: express.RequestHandler = async (req, res, next) =>
-    (await store().getAccount(String(req.params['id'])))?.memberUserIds.includes(userOf(req)!)
-      ? next()
-      : res.status(403).json({ error: 'not a member' });
+  const signedIn = signedInByTheTestHeader(fileDatabase);
+  const member = companyCheck;
   /* The list of the company's runs answers what the store holds by the verdict the service's own route gives on a chain: refused when a run no chain wrote is listed beside one a chain did. */
   app.get('/api/accounts/:id/runs', signedIn, member, async (req, res) => {
-    const verdict = decideList('chain', await store().listRuns(String(req.params['id'])));
+    const verdict = decideList('chain', await keptNow.at(String(req.params['id'])).read((reads) => reads.listRuns()));
     if (verdict.listed) res.json(verdict.rows);
     else res.status(409).json({ error: verdict.message, code: verdict.refusal, counts: verdict.counts });
   });
@@ -1058,17 +1052,11 @@ const vaultService = async (): Promise<ReturnType<express.Express['listen']>> =>
       signedIn,
       member,
       store: store(),
-      directoryOf: (id) => directoryNowOf(store(), chainRead, id),
+      directoryOf: (scope) => directoryNowOf(store(), chainRead, scope),
       wiring: () => 'simulated'
     })
   );
-  app.use(express.json({ limit: VAULT_RECORD_BODY_LIMIT }));
-  app.use(
-    vaultRecordsRoutes({
-      records: vaultRecords,
-      mayTouch: async (person) => (await store().getAccount(CO))?.memberUserIds.includes(person) ?? false
-    })
-  );
+  mountTheVaultRecords(app);
   return new Promise((resolve) => {
     const server = app.listen(0, '127.0.0.1', () => resolve(server));
   });
@@ -1149,7 +1137,7 @@ async function runRaisedIn(company: Company, n: number): Promise<SealedRun> {
     opensAt: String(now + 3600),
     closesAt: String(now + 86_400)
   });
-  const run = (await store().listRuns(CO)).find((r) => r.id === raised.told['run']);
+  const run = (await keptNow.at(CO).read((reads) => reads.listRuns())).find((r) => r.id === raised.told['run']);
   if (raised.told['state'] !== 'raised' || run === undefined)
     throw new Error(`a run raised to grow the company was left at ${JSON.stringify(raised.told)}, not raised`);
   return run;
@@ -1290,8 +1278,8 @@ export function aCompanyOf(records: CompanySize, served: { readonly vaultRows?: 
     for (; held.vaults < want.vaults; held.vaults += 1) {
       const vault = vaultIdOf(held.vaults);
       vaults.push(vault);
-      if (served.vaultRows === true)
-        await store().putCompanyVault(
+      await keptNow.at(CO).write((ops) =>
+        ops.putCompanyVault(
           {
             accountId: CO,
             vault,
@@ -1301,7 +1289,8 @@ export function aCompanyOf(records: CompanySize, served: { readonly vaultRows?: 
             bornHeld: true
           },
           0
-        );
+        )
+      );
       filings.push(vaultNamed(vault, held.vaults), vaultStarted(vault));
     }
     const per = Math.ceil(filings.length / want.anchoredBatches);
@@ -1326,14 +1315,16 @@ export function aCompanyOf(records: CompanySize, served: { readonly vaultRows?: 
     call: (person) => serviceAs(person),
     companyKey: KEY as Hex,
     openProposals: async () =>
-      (await store().listProposals(CO)).filter((p) => (p as { readonly status?: string }).status === 'open').length,
+      (await keptNow.at(CO).read((reads) => reads.listProposals())).filter(
+        (p) => (p as { readonly status?: string }).status === 'open'
+      ).length,
     payeeWaiting: () => payeeWaitingIn((payees += 1)),
     oneOffRaised: () => oneOffRaisedIn(company, oneOffsRaised++),
     held: async () => ({
-      people: (await store().listInvites(CO)).filter((i) => i.kind === 'employee').length,
-      vendors: (await store().listInvites(CO)).filter((i) => i.kind === 'vendor').length,
+      people: (await keptNow.at(CO).read((reads) => reads.listInvites())).filter((i) => i.kind === 'employee').length,
+      vendors: (await keptNow.at(CO).read((reads) => reads.listInvites())).filter((i) => i.kind === 'vendor').length,
       vaults: new Set([...vaults, ...vaultsAdoptedOnTheChain()].map((v) => v.toLowerCase())).size,
-      proposals: (await store().listProposals(CO)).length,
+      proposals: (await keptNow.at(CO).read((reads) => reads.listProposals())).length,
       'open proposals': await company.openProposals(),
       policies: policiesSetOnTheChain()
     })

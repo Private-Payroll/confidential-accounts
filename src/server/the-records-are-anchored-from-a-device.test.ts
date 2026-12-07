@@ -71,10 +71,10 @@ import {
   OTHER,
   OTHER_ADDRESS,
   OTHER_LABEL,
-  peopleRecords,
+  readCompany,
+  recordsUnder,
   type Seat,
-  seatOf,
-  store
+  seatOf
 } from './a-company-of-two-seats.test-support.js';
 import { isManifestEntry } from './filings-checked.js';
 import {
@@ -136,7 +136,7 @@ describe('ANCHORING FROM A DEVICE', () => {
     expect(newestOf(nowHeld, 'company:policy:emp_anchored_a1')).toEqual({ version: 1, digest: a1.digest });
     /* RED WHEN: the directory's versions are not witnessed and anchored with the records - a stale directory would go unseen. */
     expect(newestOf(nowHeld, 'directory:directory:directory')?.version).toBe(
-      (await store().directoryFilingsOf(CO)).length
+      (await readCompany((reads) => reads.directoryFilingsOf())).length
     );
     log.length = 0;
     /* RED WHEN: a device anchors when nothing is waiting - a call, and its fee, for nothing. */
@@ -832,7 +832,7 @@ describe("A COMPANY'S FIRST ANCHOR HOLDS THE RECORDS IT WAS FOUNDED WITH, ENTERE
         accountId: OTHER,
         label: OTHER_LABEL,
         viewingKey: KEY,
-        filings: async () => await store().directoryFilingsOf(OTHER),
+        filings: async () => await readCompany((reads) => reads.directoryFilingsOf(), OTHER),
         attested: async () => [],
         holders: async () => ({
           ...chains.get(OTHER)!.seats,
@@ -860,7 +860,7 @@ describe("A COMPANY'S FIRST ANCHOR HOLDS THE RECORDS IT WAS FOUNDED WITH, ENTERE
     manifest: manifestServiceOf(serviceSource(apiAs('eve'), OTHER)),
     tree: treeServiceOf(serviceSource(apiAs('eve'), OTHER)),
     directory: () => otherDirectory(),
-    directoryFilings: async () => await store().directoryFilingsOf(OTHER),
+    directoryFilings: async () => await readCompany((reads) => reads.directoryFilingsOf(), OTHER),
     onChain: otherChain.onChain,
     service: {
       callState: async () => onlyTheAccountAtABlock(OTHER_ADDRESS, "Eve's anchor"),
@@ -868,7 +868,7 @@ describe("A COMPANY'S FIRST ANCHOR HOLDS THE RECORDS IT WAS FOUNDED WITH, ENTERE
         const { previous, batch, held, tag } = anchorCallOf(tx);
         otherChain.move(previous, batch, held, tag);
       },
-      sealedProposals: async (company) => await store().listProposals(company),
+      sealedProposals: async (company) => await readCompany((reads) => reads.listProposals(), company),
       foundingRecords: foundingRecordsOver(apiAs('eve'), OTHER),
       ...over
     },
@@ -993,8 +993,8 @@ describe("A COMPANY'S FIRST ANCHOR HOLDS THE RECORDS IT WAS FOUNDED WITH, ENTERE
       sealState({ entries: [] }, newStateBlinding(), KEY, 0),
       EVE.signingSecret as Hex
     );
-    await peopleRecords().put(roster);
-    await peopleRecords().put(state);
+    await (await recordsUnder(OTHER)).put(roster);
+    await (await recordsUnder(OTHER)).put(state);
     /* The service serves a first roster another key signed in place of Eve's, and no first state. */
     const forgedRoster = signCompanyFiling(
       sealRoster(OTHER, { name: 'Other', signers: [] }, 1, 0, KEY),
@@ -1045,7 +1045,7 @@ describe("A COMPANY'S FIRST ANCHOR HOLDS THE RECORDS IT WAS FOUNDED WITH, ENTERE
           accountId: OTHER,
           label: OTHER_LABEL,
           viewingKey: KEY,
-          filings: async () => await store().directoryFilingsOf(OTHER),
+          filings: async () => await readCompany((reads) => reads.directoryFilingsOf(), OTHER),
           attested: async () => [],
           holders: async () => ({
             ...chains.get(OTHER)!.seats,

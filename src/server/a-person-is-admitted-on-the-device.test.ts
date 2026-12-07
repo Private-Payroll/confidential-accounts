@@ -53,10 +53,11 @@ import {
   LABEL,
   newestPerson,
   ORIGIN,
+  OTHER,
   OTHER_LABEL,
-  peopleRecords,
-  sendAs,
-  store
+  readCompany,
+  recordsUnder,
+  sendAs
 } from './a-company-of-two-seats.test-support.js';
 /** The day a payee leaves when a test marks them a leaver: their first day, with no month raised yet to leave out. */
 const LEFT = { leavingDate: '2026-10-01', pastDraft: async (): Promise<string[]> => [] };
@@ -128,7 +129,7 @@ describe('THE PEOPLE ARE READ AS THEIR SIGNED RECORDS, WITH NO KEY IN ANY REQUES
     const refiled = signCompanyFiling(sealPerson({ ...dana.person, status: 'leaver' }, 3, 0, KEY), ADA.signingSecret);
     expect(
       (
-        await fromAda(`/api/people/${w.id}/status`, {
+        await fromAda(`/api/accounts/${CO}/people/${w.id}/status`, {
           method: 'POST',
           body: JSON.stringify({ person: toCompanyWire(refiled) })
         })
@@ -160,15 +161,15 @@ describe('ADMITTING: THE DECISION THAT MAKES SOMEBODY PAYABLE, MADE ON THE ADMIT
     /* RED WHEN: the payslip key is kept beside the seal, where the service reads it, rather than sealed with the person. */
     expect(rec.facts).toEqual({ status: 'active' });
     expect(openPerson(rec, KEY).wrappingPublicKey).toBe('cd'.repeat(32));
-    expect((await store().handoversFor(CO, [w.id], 'employee'))[0]).toBeNull();
+    expect((await readCompany((r) => r.handoversFor([w.id], 'employee')))[0]).toBeNull();
     expect(openPerson(rec, KEY).address!.bech32).toBe(address);
     /* RED WHEN: the version admitted is not the one Ada's seat signed. */
     expect(verifiedCompanyFiler(rec)).toBe(ADA.statement.signingKey);
     /* RED WHEN: the offer is kept after the person is admitted, a second standing copy of their pay. */
-    expect((await store().listInvites(CO)).find((i) => i.subjectId === w.id)!.offer).toBeNull();
+    expect((await readCompany((r) => r.listInvites())).find((i) => i.subjectId === w.id)!.offer).toBeNull();
     /* RED WHEN: the admitted address or salary reaches the service in the clear. */
     expect(await everyRowHeld()).not.toContain(address);
-    expect(canonical(await peopleRecords().versions(CO, 'person', w.id))).not.toContain(address);
+    expect(canonical(await (await recordsUnder()).versions('person', w.id))).not.toContain(address);
   });
 
   it('A READ THE ADMISSION RESTS ON THAT THE SERVICE REFUSES IS SAID AS THAT READ, AND FILES NOTHING', async () => {
@@ -241,7 +242,7 @@ describe('ADMITTING: THE DECISION THAT MAKES SOMEBODY PAYABLE, MADE ON THE ADMIT
 
   it('REFUSES A WITHDRAWN INVITATION, A CODE FOR ANOTHER COMPANY, AN UNREACHABLE ADDRESS, AND A SECOND ADMISSION', async () => {
     const withdrawn = await waiting(7, codeOf(47, addressOf(47)));
-    const row = (await store().listInvites(CO)).find((i) => i.subjectId === withdrawn.id)!;
+    const row = (await readCompany((r) => r.listInvites())).find((i) => i.subjectId === withdrawn.id)!;
     await keptNow.invite({ ...row, revokedAt: new Date().toISOString() });
     /* RED WHEN: a person whose invitation was taken back is admitted. */
     await expect(admitHere(adasDevice(), await hereOf(withdrawn.id), withdrawn.fingerprint)).rejects.toThrow(
@@ -343,14 +344,17 @@ describe('ADMITTING: THE DECISION THAT MAKES SOMEBODY PAYABLE, MADE ON THE ADMIT
     const here = await hereOf(w.id);
     const wire = (status: 'active' | 'pending', signer = ADA.signingSecret) =>
       toCompanyWire(signCompanyFiling(sealPerson({ ...here.person, status }, 2, 0, KEY), signer));
-    const post = (who: string, body: unknown) =>
-      sendAs(who)(`/api/employees/${w.id}/admit`, { method: 'POST', body: JSON.stringify({ person: body }) });
+    const post = (who: string, body: unknown, company = CO) =>
+      sendAs(who)(`/api/accounts/${company}/employees/${w.id}/admit`, {
+        method: 'POST',
+        body: JSON.stringify({ person: body })
+      });
     /* RED WHEN: an admission that does not make the person active is filed. */
     expect((await post('ada', wire('pending'))).body).toMatchObject({ refused: 'not-this-change' });
     /* Which seats' roles may admit is every member's device's to judge, never the service's (`seat-directory.test.ts`, the server's half). */
-    /* RED WHEN: somebody who is not a member of the company reaches the person at all (the ownsPerson gate). */
-    /* The person gate's own answer, not a route that is not there. */
-    expect(await post('eve', wire('active'))).toMatchObject({ status: 404, body: { error: 'not found' } });
+    /* RED WHEN: somebody who is not a member of the company reaches the person at all, or reaches them from another company. */
+    expect(await post('eve', wire('active'))).toMatchObject({ status: 404, body: { error: 'account not found' } });
+    expect(await post('eve', wire('active'), OTHER)).toMatchObject({ status: 404, body: { error: 'not found' } });
     const admitted = signCompanyFiling(sealPerson({ ...here.person, status: 'active' }, 2, 0, KEY), ADA.signingSecret);
     expect((await post('ada', toCompanyWire(admitted))).status).toBe(201);
     /* Entered in the company's records once kept, as a seat's device enters what it files. */
@@ -418,7 +422,7 @@ describe('ADMITTING: THE DECISION THAT MAKES SOMEBODY PAYABLE, MADE ON THE ADMIT
         (await readPeopleHere(adasDevice())).notPayable.find((x) => x.here.person.id === w.id)!.here.version;
       /* A seat files a status version with the payee's details changed inside the seal, and enters it; the service checks only the status and the version. */
       const changed = signCompanyFiling(sealPerson(swapped, version + 1, 0, KEY), ADA.signingSecret);
-      const filed = await sendAs('ada')(`/api/people/${w.id}/status`, {
+      const filed = await sendAs('ada')(`/api/accounts/${CO}/people/${w.id}/status`, {
         method: 'POST',
         body: JSON.stringify({ person: toCompanyWire(changed) })
       });
@@ -433,7 +437,7 @@ describe('ADMITTING: THE DECISION THAT MAKES SOMEBODY PAYABLE, MADE ON THE ADMIT
       expect(read.notPayable.find((x) => x.here.person.id === w.id)?.why, what).toMatch(why);
       /* Put back as it was, signed and entered, for the next case. */
       const asItWas = signCompanyFiling(sealPerson(now.person, version + 2, 0, KEY), ADA.signingSecret);
-      await sendAs('ada')(`/api/people/${w.id}/status`, {
+      await sendAs('ada')(`/api/accounts/${CO}/people/${w.id}/status`, {
         method: 'POST',
         body: JSON.stringify({ person: toCompanyWire(asItWas) })
       });
@@ -483,15 +487,15 @@ describe("A STATUS, CHANGED ON A SEAT'S DEVICE", () => {
     );
     expect(
       (
-        await fromAda(`/api/people/${made.person}/status`, {
+        await fromAda(`/api/accounts/${CO}/people/${made.person}/status`, {
           method: 'POST',
           body: JSON.stringify({ person: pendingAgain })
         })
       ).body
     ).toMatchObject({ refused: 'not-this-change' });
-    /* RED WHEN: a member of another company changes this one's person (the ownsPerson gate). */
+    /* RED WHEN: a member of another company changes this one's person through their own company's path. */
     expect(
-      await sendAs('eve')(`/api/people/${made.person}/status`, {
+      await sendAs('eve')(`/api/accounts/${OTHER}/people/${made.person}/status`, {
         method: 'POST',
         body: JSON.stringify({ person: pendingAgain })
       })
@@ -569,7 +573,7 @@ describe("A PAYEE WHO HANDED OVER BEFORE THE COMPANY'S KEY CHANGED", () => {
       answered: new Map([[0, new Set(named.map((x) => answerDigestOf(x)))]])
     });
     const w = await waiting(70, codeOf(70, addressOf(70)));
-    const handedOver = (await store().handoversFor(CO, [w.id], 'employee'))[0]!;
+    const handedOver = (await readCompany((r) => r.handoversFor([w.id], 'employee')))[0]!;
     const after = (named: readonly SealedAnswer[]) =>
       adasDevice({ company: { ...ACME, viewingKey: keysNaming(named) } });
     /* RED WHEN: a hand-over sealed to the inbox before the change, which no change named, is admitted. */

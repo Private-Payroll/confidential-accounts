@@ -61,11 +61,12 @@ const RUN_ANYWHERE = new Set(Object.values(RUN_BY_COUNT_FILE).flat());
 /* A test of a count file skipped, kept apart, left to be written, or run only on a condition. */
 const NOT_ALWAYS_RUN = /\.(skip|only|todo|skipIf|runIf)\b/u;
 
-/* Each table of the pins file and the actions it holds a row for. */
-const PIN_ROWS: readonly (readonly [string, readonly string[]])[] = readFileSync(
-  `${HERE}action-count-pins.test-support.ts`,
-  'utf8'
-)
+/* Each table of the pins files and the actions it holds a row for. */
+const PIN_ROWS: readonly (readonly [string, readonly string[]])[] = readdirSync(HERE)
+  .filter((f) => /^action-count-.*pins\.test-support\.ts$/u.test(f))
+  .sort()
+  .map((file) => readFileSync(`${HERE}${file}`, 'utf8'))
+  .join('\n')
   .split(/^export const /mu)
   .slice(1)
   .map((t) => [t.slice(0, t.indexOf(':')), [...t.matchAll(/^ {2}'([^']+)': /gmu)].map((m) => m[1]!)] as const);

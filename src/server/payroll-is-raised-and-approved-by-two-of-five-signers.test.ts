@@ -28,6 +28,7 @@ import { directoryHere } from 'vaults-web-shared/vault-page-doors.js';
 
 import { type Hex, newWrappingKeypair, randomBytes, toHex } from '../core/crypto.js';
 import { newProposalId } from '../core/proposal-filing.js';
+import type { SealedProposal } from '../core/types.js';
 import { theNetwork } from '../midnight/network.js';
 import { buildRetryRun, buildRun, rootOfPayments } from '../midnight/payout-tree.js';
 import type { RecordsAsked } from '../midnight/records-held.js';
@@ -43,7 +44,8 @@ import {
   askedBy,
   fromAda,
   offline,
-  ORIGIN
+  ORIGIN,
+  readCompany
 } from './a-company-of-two-seats.test-support.js';
 import {
   acmeChain,
@@ -67,7 +69,6 @@ import {
   seatOf,
   seatsOnTheChain,
   sendAs,
-  store,
   VAULT
 } from './a-company-whose-signers-change-on-the-chain.test-support.js';
 import { chargingOn } from './a-run-charged-on-a-signers-device.test-support.js';
@@ -121,9 +122,7 @@ const aPayee = async (n: number): Promise<void> => {
 };
 const checkedBy = new Map<string, ReturnType<typeof checkedHeadsInMemory>>();
 /** `s`'s device's whole company records: its directory, its people and runs, and the one-offs and payments it reads. */
-const payrollRecordsOf = (
-  s: Seat
-): CompanyRecordsHere & { readonly proposals: () => ReturnType<ReturnType<typeof store>['listProposals']> } => {
+const payrollRecordsOf = (s: Seat): CompanyRecordsHere & { readonly proposals: () => Promise<SealedProposal[]> } => {
   const checked = checkedBy.get(s.seat) ?? checkedBy.set(s.seat, checkedHeadsInMemory()).get(s.seat)!;
   const directory = (asked?: RecordsAsked) =>
     directoryHere(
@@ -138,8 +137,8 @@ const payrollRecordsOf = (
     ...oneOffRecordsOf(s),
     directory,
     people: () => readPeopleHere(peopleOn(s)),
-    runs: async () => await store().listRuns(CO),
-    proposals: async () => await store().listProposals(CO),
+    runs: async () => await readCompany((reads) => reads.listRuns()),
+    proposals: async () => await readCompany((reads) => reads.listProposals()),
     checked: async () => {
       await directory();
       return checked.read(CO);

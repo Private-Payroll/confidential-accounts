@@ -28,6 +28,7 @@ import {
   launcherNamed,
   launcherText,
   LOCAL_DATABASE_PORT_SETTING,
+  LOCAL_LOGINS,
   passwordFileFor
 } from './local-database-rules.js';
 
@@ -63,6 +64,10 @@ const started = async (
   );
   return { url, said, stop };
 };
+
+/** The server's own superuser's url to the folder's database, for what only it may read or change. */
+const asTheServer = (dir: string, port: number): string =>
+  `postgres://postgres:${readFileSync(passwordFileFor(dir), 'utf8')}@127.0.0.1:${port}/postgres`;
 
 const listensOn = async (url: string): Promise<string> => {
   const sql = postgres(url, { max: 1, onnotice: () => undefined });
@@ -176,7 +181,7 @@ describe('the local database', () => {
     /* RED WHEN the server listens beyond this machine's loopback. */
     expect(await listensOn(first.url)).toBe('127.0.0.1');
     /* RED WHEN a new folder signs in by anything weaker than SCRAM, such as a password sent in the clear. */
-    expect(await signInMethods(first.url)).toEqual(['scram-sha-256']);
+    expect(await signInMethods(asTheServer(dir, port))).toEqual(['scram-sha-256']);
     await stopTheServerLeftIn(dir);
     const again = await started(dir, port);
     expect(again.said).not.toContain('making the local database, the first time only');
@@ -184,9 +189,12 @@ describe('the local database', () => {
     /* RED WHEN the password is fixed, kept where others may read it, or made again on a later start. */
     const password = readFileSync(passwordFileFor(dir), 'utf8');
     expect(password).toMatch(/^[0-9a-f]{64}$/u);
-    expect(new URL(first.url).password).toBe(password);
+    /* RED WHEN the service is handed the server's own superuser in place of the service login made for it. */
+    expect(new URL(first.url).username).toBe(LOCAL_LOGINS.service);
+    expect(new URL(first.url).password).toBe(readFileSync(passwordFileFor(dir, 'service'), 'utf8'));
     expect(again.url).toBe(first.url);
-    expect(statSync(passwordFileFor(dir)).mode & 0o777).toBe(0o600);
+    for (const file of [passwordFileFor(dir), passwordFileFor(dir, 'service'), passwordFileFor(dir, 'backup')])
+      expect(statSync(file).mode & 0o777).toBe(0o600);
     expect(statSync(dir).mode & 0o777).toBe(0o700);
   }, 120_000);
 
@@ -234,13 +242,13 @@ describe('the local database', () => {
     expect(readdirSync(dirname(dir))).toEqual([]);
   });
 
-  // RED WHEN a holder that only reads applies a pending migration, opens the database anyway, or keeps the folder.
-  it('refuses a holder that only reads while a migration is pending, applying nothing and letting the folder go', async () => {
+  // RED WHEN a holder that reads or empties applies a pending migration, opens the database anyway, or keeps the folder.
+  it('refuses a holder that reads or empties while a migration is pending, applying nothing and letting the folder go', async () => {
     const dir = join(mkdtempSync(join(tmpdir(), 'run-web-db-')), 'preprod');
     made.push(dir);
     const port = await aFreePort();
     const first = await started(dir, port);
-    const latest = await withTheDatabase(first.url, async (sql) => {
+    const latest = await withTheDatabase(asTheServer(dir, port), async (sql) => {
       /* The newest migration made unrecorded, as on a folder an older build migrated. */
       const [row] = await sql<{ version: string; name: string }[]>`
         DELETE FROM schema_migrations WHERE version = (SELECT max(version) FROM schema_migrations) RETURNING version, name`;
@@ -249,7 +257,7 @@ describe('the local database', () => {
     await first.stop();
     expect(latest, 'no migration was recorded to unrecord').toBeDefined();
     /* The second reader still finds it pending, so the first applied nothing. */
-    for (const holder of ['READ-THE-CHAIN', 'CREATE-MY-COMPANY'] as const) {
+    for (const holder of ['READ-THE-CHAIN', 'CREATE-MY-COMPANY', 'RESET-DATA'] as const) {
       const refused = await started(dir, port, holder).then(
         () => 'started',
         (e: unknown) => (e instanceof Error ? e.message : String(e))

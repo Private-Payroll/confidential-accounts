@@ -9,20 +9,19 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { FOUNDING_KEY_EPOCH, stateRecordId } from '../core/founding-state.js';
 import { ROSTER_ID } from '../core/roster-record.js';
 import type { SealedAccount } from '../core/types.js';
+import { partVersionsOf } from '../db/postgres-store.js';
 import type { PostgresCompanyRecords } from '../db/vault-records.js';
-import {
-  type CompanyRecordKind,
-  type CompanyRecordStore,
-  type SealedCompanyRecord
-} from '../midnight/sealed-record-wire.js';
+import { type CompanyRecordKind, type SealedCompanyRecord } from '../midnight/sealed-record-wire.js';
 import { aSealedAccount } from '../testing/a-sealed-account-of-members.js';
 import { bodyField, bodyList } from '../testing/answer-body.js';
 import { aDatabaseForThisFile } from '../testing/fresh-store.js';
 import { portOf } from '../testing/port-of.js';
+import { aCompanyMade } from '../testing/scopes-through-their-checks.js';
 import { wrappedForTheDatabase } from '../testing/sealed-records.js';
+import { signedInByTheTestHeader } from '../testing/signed-in-here.js';
 import { companyRecordsRoutes } from './company-records-route.js';
 import { READ_AT_ONCE } from './read-at-once.js';
-import { type AccountWithReaders, memberOrReaderReading } from './readers-route.js';
+import { type AccountWithReaders, companyCheck } from './readers-route.js';
 
 const CO = 'acc_list';
 const OTHER = 'acc_list_other';
@@ -65,32 +64,36 @@ const db = aDatabaseForThisFile();
 const kept = (): PostgresCompanyRecords => db().records;
 /* How many records were read, so a refusal can be shown to read nothing. */
 let reads = 0;
-const counted: CompanyRecordStore = {
-  get: async (c, k, i) => {
+const counting =
+  <A extends unknown[], R>(f: (...a: A) => R) =>
+  (...a: A): R => {
     reads += 1;
-    return kept().get(c, k, i);
-  },
-  versions: async (c, k, i) => {
-    reads += 1;
-    return kept().versions(c, k, i);
-  },
-  at: async (c, k, i, v) => {
-    reads += 1;
-    return kept().at(c, k, i, v);
-  },
-  readEach: async (c, asked) => {
-    reads += 1;
-    return kept().readEach(c, asked);
-  },
-  put: (rec) => kept().put(rec)
+    return f(...a);
+  };
+const counted: Pick<PostgresCompanyRecords, 'under' | 'readsUnder'> = {
+  under: (scope) => kept().under(scope),
+  readsUnder: (scope) => {
+    const u = kept().readsUnder(scope);
+    return {
+      get: counting(u.get),
+      versions: counting(u.versions),
+      at: counting(u.at),
+      readEach: counting(u.readEach)
+    };
+  }
 };
 
 let base = '';
 let server: ReturnType<express.Express['listen']>;
 
 beforeAll(async () => {
-  await db().store.createAccount(aSealedAccount(CO, ['ada']));
-  await db().store.createAccount(aSealedAccount(OTHER, ['bob']));
+  const scopes = {
+    [CO]: await aCompanyMade(db().store, aSealedAccount(CO, ['ada'])),
+    [OTHER]: await aCompanyMade(db().store, aSealedAccount(OTHER, ['bob']))
+  };
+  const company = db().store.at(scopes[CO]);
+  const readers = partVersionsOf((await company.read((r) => r.getAccount()))!).readers;
+  await company.write((ops) => ops.writeReaders(accounts.get(CO)!.readers!, readers));
   for (const rec of [
     version(CO, 'policy', 'p1', 1),
     version(CO, 'policy', 'p1', 2),
@@ -100,27 +103,18 @@ beforeAll(async () => {
     version(CO, 'vendor', 'v1', 3),
     version(OTHER, 'run', 'r1', 1)
   ])
-    await kept().put(rec);
+    await kept()
+      .under(scopes[rec.company === CO ? CO : OTHER])
+      .put(rec);
   const app = express();
-  /* The stand-in for the sign-in: the person is whoever the header names, and nobody without it. */
-  app.use((req, _res, next) => {
-    const p = req.headers['x-test-person'];
-    if (typeof p === 'string') req.userId = p;
-    next();
-  });
-  const signedIn: express.RequestHandler = (req, res, next) =>
-    req.userId ? next() : res.status(401).json({ error: 'sign in' });
-  /* The service's own membership gate, which lets a company's readers through on the reads their grant needs. */
-  const member = memberOrReaderReading(
-    (id, user) => accounts.get(id)?.memberUserIds.includes(user) ?? false,
-    (id) => accounts.get(id) ?? null
-  );
+  const signedIn = signedInByTheTestHeader(() => db().sql);
+  const member = companyCheck;
   app.use(
     companyRecordsRoutes({
       signedIn,
       member,
       records: counted,
-      accountOf: (id) => accounts.get(id) ?? null,
+      store: db().store,
       directoryOf: async () => {
         throw new Error('a read asks nothing of the directory');
       }
@@ -238,6 +232,13 @@ describe("a list read of the company's records", () => {
       { kind: 'roster', id: ROSTER_ID, every: true }
     ]);
     expect(runs.status).toBe(200);
+    /* RED WHEN: a reader is served a record of its kinds other than as a member of the company reads it. */
+    const r1 = `/api/accounts/${CO}/records/run/r1`;
+    for (const path of [r1, `${r1}/versions`, `${r1}/1`]) {
+      expect((await as('rita', path)).body).toEqual((await as('ada', path)).body);
+    }
+    expect(bodyList(runs.body, 'records')[0]).toEqual((await as('ada', r1)).body);
+    expect(bodyField(bodyField((await as('rita', r1)).body, 'filed'), 'version')).toBe(1);
     reads = 0;
     const beyond = await readList('rita', [
       { kind: 'run', id: 'r1' },

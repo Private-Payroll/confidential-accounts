@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { NothingWasSent } from '../core/jobs.js';
+import { CompanyWritesAt } from '../db/company-at.js';
 import { keyFileAround } from '../testing/an-operation-holding.js';
 import { vaultState } from './company-vaults.js';
 import {
@@ -421,7 +422,7 @@ describe("A VAULT'S ROUTES", () => {
     w.deployShape = true;
     const r = await w.call('/api/accounts/acc_1/vaults', 'ada', 'POST', { tx: 'AAAA' });
     expect(r).toMatchObject({ status: 502, body: { nothingWasSent: false } });
-    expect(await w.store.listCompanyVaults('acc_1')).toEqual([
+    expect(await w.keep.at('acc_1').read((reads) => reads.listCompanyVaults())).toEqual([
       expect.objectContaining({
         vault: VAULT,
         deployRef: 'unknown',
@@ -429,7 +430,7 @@ describe("A VAULT'S ROUTES", () => {
         bornHeld: true
       })
     ]);
-    expect((await w.store.listCompanyVaults('acc_1'))[0]).not.toHaveProperty('deploy');
+    expect((await w.keep.at('acc_1').read((reads) => reads.listCompanyVaults()))[0]).not.toHaveProperty('deploy');
     /* The same vault again is refused before anything is sent. */
     const again = await w.call('/api/accounts/acc_1/vaults', 'ada', 'POST', { tx: 'AAAA' });
     expect(again).toMatchObject({ status: 422, body: { nothingWasSent: true } });
@@ -448,7 +449,7 @@ describe("A VAULT'S ROUTES", () => {
     };
     w.deployShape = true;
     const unwritable = vi
-      .spyOn(w.store, 'putCompanyVault')
+      .spyOn(CompanyWritesAt.prototype, 'write')
       .mockRejectedValue(new Error('the database is not reachable'));
     try {
       /* RED WHEN: a failed record of a deploy that may have landed answers a bare error, as though nothing had happened. */
@@ -469,7 +470,7 @@ describe("A VAULT'S ROUTES", () => {
     w.sendVault = aRefusedSpendProofThatCannotBePaidAgain();
     const r = await w.call('/api/accounts/acc_1/vaults', 'ada', 'POST', { tx: 'AAAA' });
     expect(r).toMatchObject({ status: 422, body: { nothingWasSent: true, code: 'fee-not-paid' } });
-    expect(await w.store.listCompanyVaults('acc_1')).toEqual([]);
+    expect(await w.keep.at('acc_1').read((reads) => reads.listCompanyVaults())).toEqual([]);
   });
 
   /* RED WHEN: a private deposit showing its token and amount reaches the fee payer (the route's check stops or runs after the fee). */
@@ -522,7 +523,7 @@ describe("NO VAULT UNTIL THE COMPANY'S ACCOUNT IS FINISHED", () => {
       expect(old).toMatchObject({ status: 409 });
       expect(old.body.error).toMatch(/was not created held by its committee from its first transaction/);
       expect(w.sent).toEqual([]);
-      expect(await w.store.listCompanyVaults('acc_1')).toEqual([]);
+      expect(await w.keep.at('acc_1').read((reads) => reads.listCompanyVaults())).toEqual([]);
       w.deployShape = false;
     });
   });
@@ -774,7 +775,7 @@ describe('A PRIVATE PAYMENT OUT OF A VAULT', () => {
     ).not.toMatch(/money goes in|goes into this vault/);
     /* Started now, and the record does not hold it as born held. */
     w.startedNow = true;
-    const record = (await w.store.getCompanyVault(VAULT))!;
+    const record = (await w.keep.at('acc_1').read((reads) => reads.getCompanyVault(VAULT)))!;
     await w.keep.companyVault({ ...record, bornHeld: undefined });
     expect((await w.call(`/api/accounts/acc_1/vaults/${VAULT}/payout`, 'ada', 'POST', { tx: PAYOUT_TX })).status).toBe(
       409

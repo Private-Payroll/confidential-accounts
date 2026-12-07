@@ -32,7 +32,7 @@ const { AccountService } = await import('../core/account.js');
 const { payslipKeypairForWallet } = await import('../core/payslip-key.js');
 const { assets } = await import('../core/assets.js');
 const { aRunDrawnHere, payeeHere, payingStateOf } = await import('../testing/payslips-of-a-run-drawn-here.js');
-const { openPayslip, NOT_YOUR_PAYSLIP } = await import('../core/payslip-open.js');
+const { openPayslip, NotYourPayslip } = await import('../core/payslip-open.js');
 const { payeeFor } = await import('../testing/payees.js');
 const { signInWithAWallet } = await import('../testing/wallet-session.js');
 const { theNetwork } = await import('../midnight/network.js');
@@ -43,19 +43,19 @@ const { store } = database;
 const seeded = await (async () => {
   const ledger = new SimulatedLedger(SimulatedCommitments);
   const accounts = new AccountService(store, ledger, SimulatedCommitments);
-  const { account, viewingKey } = await accounts.create(
+  const { account, viewingKey, scope } = await accounts.create(
     'Acme',
     [{ name: 'Ada', role: 'admin' as const }],
     1,
     undefined,
     drawCompanyLabel()
   );
-  const rec = await accounts.require(account.id);
-  await store.writeDeploy(
-    account.id,
-    { contractAddress: rec.contractAddress, addressSource: 'chain' },
-    partVersionsOf(rec).deploy
-  );
+  const rec = await accounts.require(scope);
+  await store
+    .at(scope)
+    .write((ops) =>
+      ops.writeDeploy({ contractAddress: rec.contractAddress, addressSource: 'chain' }, partVersionsOf(rec).deploy)
+    );
   if (typeof rec.contractAddress !== 'string') throw new Error('the simulated ledger gave the company no address');
   const address = rec.contractAddress.toLowerCase();
   const label = rec.companyLabel!;
@@ -82,8 +82,8 @@ const seeded = await (async () => {
   };
   const dana = hire('Dana', 'a1');
   const eli = hire('Eli', 'b2');
-  const runId = await aRunDrawnHere(store, company, '2026-08', [dana.person, eli.person], address);
-  return { dana, eli, address, label, runId, accountId: account.id };
+  const runId = await aRunDrawnHere(store.at(scope), company, '2026-08', [dana.person, eli.person], address);
+  return { dana, eli, address, label, runId, accountId: account.id, scope };
 })();
 
 const { handInWiring } = await import('../wiring/handed-in.js');
@@ -179,7 +179,7 @@ describe("a company's payslips for a month, over the wire", () => {
         try {
           return [openPayslip(g, secret)];
         } catch (e) {
-          if (!(e instanceof Error) || e.message !== NOT_YOUR_PAYSLIP) throw e;
+          if (!(e instanceof NotYourPayslip)) throw e;
           return [];
         }
       });
@@ -194,7 +194,7 @@ describe("a company's payslips for a month, over the wire", () => {
     /* RED WHEN the label a slip names is taken from anywhere but inside its seal. */
     expect(dana.issuedBy).toBe(seeded.label);
     /* RED WHEN: the route reports a run as settled, or as written by a chain, that is not. */
-    const stored = (await store.getRun(seeded.runId))!;
+    const stored = (await store.at(seeded.scope).read((reads) => reads.getRun(seeded.runId)))!;
     expect(dana.status).toBe(stored.status);
     expect(dana.status).toBe('draft');
     expect(dana.settledAt).toBe(stored.settledAt ?? null);

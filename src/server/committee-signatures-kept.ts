@@ -2,36 +2,30 @@
  * The signatures the service keeps for a change of who holds a company's contracts, per contract and counter, so super
  * admins can sign on different devices and times; each place signs for one committee at a time, so nothing outgrows it.
  */
-import type { CollectedCommitteeSignatures } from '../core/committee-kept.js';
+import { type CollectedCommitteeSignatures, signaturesAt } from '../core/committee-kept.js';
 import { type PostgresStore, versionOf } from '../db/postgres-store.js';
+import type { CompanyWriteScopeOf } from '../db/scopes.js';
 import { bare as fold } from '../midnight/account-deploy.js';
 import type { PlaceSignature } from '../midnight/company-authority.js';
 import { type Committee, sameCommittee } from '../midnight/vault-committee.js';
 
-/** Where the signatures are kept, per company and contract. */
-export type CommitteeSignaturesStore = Pick<PostgresStore, 'getCommitteeSignatures' | 'inCompany'>;
-
-/** The record kept for `counter`, or null for none or one kept at another counter. */
-const atCounter = (kept: CollectedCommitteeSignatures | null, counter: bigint): CollectedCommitteeSignatures | null =>
-  kept !== null && kept.counter === counter.toString() && Array.isArray(kept.proposed) ? kept : null;
-
 /** What the routes of a change of the committee read and write of the signatures kept. */
-export const committeeSignaturesKept = (deps: { readonly store: CommitteeSignaturesStore }) => {
+export const committeeSignaturesKept = (deps: { readonly store: Pick<PostgresStore, 'at'> }) => {
   /* The signatures kept for one contract's update to `to` at `counter`: none for a counter the chain has moved past. */
   const keptRecord = async (
-    accountId: string,
+    scope: CompanyWriteScopeOf,
     address: string,
     counter: bigint
   ): Promise<CollectedCommitteeSignatures | null> =>
-    atCounter(await deps.store.getCommitteeSignatures(accountId, address), counter);
+    signaturesAt(await deps.store.at(scope).read((r) => r.getCommitteeSignatures(address)), counter);
   const keptFor = async (
-    accountId: string,
+    scope: CompanyWriteScopeOf,
     address: string,
     counter: bigint,
     to: Committee
   ): Promise<PlaceSignature[]> =>
     (
-      (await keptRecord(accountId, address, counter))?.proposed.find((p) => sameCommittee(p.to as Committee, to))
+      (await keptRecord(scope, address, counter))?.proposed.find((p) => sameCommittee(p.to as Committee, to))
         ?.signatures ?? []
     ).map((x) => ({ index: x.index, signature: { tag: x.signature.tag, value: x.signature.value } }));
   /**
@@ -39,7 +33,7 @@ export const committeeSignaturesKept = (deps: { readonly store: CommitteeSignatu
    * other committee, an emptied committee is dropped, and so is every committee `sendable` refuses.
    */
   const keep = (
-    accountId: string,
+    scope: CompanyWriteScopeOf,
     address: string,
     counter: bigint,
     to: Committee,
@@ -47,9 +41,9 @@ export const committeeSignaturesKept = (deps: { readonly store: CommitteeSignatu
     sentAt?: string | null,
     sendable?: (other: Committee) => boolean
   ): Promise<void> =>
-    deps.store.inCompany(accountId, async (ops) => {
+    deps.store.at(scope).write(async (ops) => {
       const held = await ops.getCommitteeSignatures(address);
-      const before = atCounter(held, counter);
+      const before = signaturesAt(held, counter);
       const places = new Set(counted.map((c) => c.index));
       const others = (before?.proposed ?? [])
         .filter((p) => !sameCommittee(p.to as Committee, to) && (sendable === undefined || sendable(p.to as Committee)))
@@ -57,7 +51,7 @@ export const committeeSignaturesKept = (deps: { readonly store: CommitteeSignatu
         .filter((p) => p.signatures.length > 0);
       await ops.putCommitteeSignatures(
         {
-          accountId,
+          accountId: scope.company,
           address: fold(address),
           counter: counter.toString(),
           proposed: [

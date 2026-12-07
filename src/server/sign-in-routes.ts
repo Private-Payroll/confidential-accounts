@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import { type IdentityService, KeyBundleVersionRequired, StaleKeyBundle, TooManyAttempts } from '../core/identity.js';
 import { type WalletIdentityService, WalletSignInError } from '../core/wallet-identity.js';
+import { personSignedInOf, userSignedInOf } from './authed.js';
 import {
   answerCarriesToken,
   clearedSessionCookie,
@@ -102,7 +103,7 @@ export function signInRoutes(app: express.Express, parts: SignInRouteParts): voi
     '/api/me/sessions',
     authed,
     wrap(async (req, res) => {
-      res.json({ sessions: await identity.listSessions(req.userId!, bearer(req)) });
+      res.json({ sessions: await identity.listSessions(personSignedInOf(res), bearer(req)) });
     })
   );
 
@@ -124,17 +125,17 @@ export function signInRoutes(app: express.Express, parts: SignInRouteParts): voi
     '/api/me/sessions/others/revoke',
     authed,
     wrap(async (req, res) => {
-      const ended = await identity.signOutEverywhere(req.userId!, bearer(req));
+      const ended = await identity.signOutEverywhere(personSignedInOf(res), bearer(req));
       res.json({ ended });
     })
   );
 
-  /* The id is a twelve-character handle, not a credential; `endSession` is scoped to `req.userId` so that stays true. */
+  /* The id is a twelve-character handle, not a credential; `endSession` is held to the signed-in person. */
   app.post(
     '/api/me/sessions/:id/revoke',
     authed,
     wrap(async (req, res) => {
-      const ended = await identity.endSession(req.userId!, String(req.params.id));
+      const ended = await identity.endSession(personSignedInOf(res), String(req.params.id));
       if (!ended) return res.status(404).json({ error: 'no such session' });
       res.json({ ok: true });
     })
@@ -145,7 +146,7 @@ export function signInRoutes(app: express.Express, parts: SignInRouteParts): voi
     '/api/me/keys',
     authed,
     wrap(async (req, res) => {
-      const u = await identity.user(req.userId!);
+      const u = userSignedInOf(res);
       res.json({
         keyBundle: u.keyBundle,
         /* A client cannot write safely without knowing which version it read. */
@@ -166,7 +167,7 @@ export function signInRoutes(app: express.Express, parts: SignInRouteParts): voi
         })
         .parse(req.body);
       try {
-        const u = await identity.updateKeyBundle(req.userId!, b.keyBundle, b.ifVersion);
+        const u = await identity.updateKeyBundle(personSignedInOf(res), b.keyBundle, b.ifVersion);
         res.json({ ok: true, version: u.keyBundleVersion });
       } catch (e) {
         if (e instanceof KeyBundleVersionRequired) {

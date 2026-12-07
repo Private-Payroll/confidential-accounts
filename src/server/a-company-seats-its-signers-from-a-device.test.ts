@@ -11,6 +11,7 @@ import { openStateRecord } from '../core/founding-state.js';
 import type { SeatByAddressChange } from '../core/invitation.js';
 import { newSeatBlinding, type SeatOpening } from '../core/seat-opening.js';
 import type { SealedProposal } from '../core/types.js';
+import type { CompanyWriteScopeOf } from '../db/scopes.js';
 import type { RecordsAsked } from '../midnight/records-held.js';
 import type { SealedCompanyRecord } from '../midnight/sealed-record-wire.js';
 import type { DirectoryFiling } from '../midnight/seat-directory.js';
@@ -37,6 +38,7 @@ import { signedClaimRefusal } from 'vaults-web-shared/signed-claim-refusal.js';
 
 import { aDatabaseForTheWholeFile } from '../testing/fresh-store.js';
 import { anchoredOver, roundsOnATestChain } from '../testing/record-tree-double.js';
+import { aCompanyMade } from '../testing/scopes-through-their-checks.js';
 import { importTheServer, useOnlyTheseSettings } from '../testing/server-under-test.js';
 import { codeAsksOver, listsOver, viewOpenedEachTime, viewOver, writesOver } from '../testing/writes-over-a-send.js';
 
@@ -142,18 +144,15 @@ const { ledger, leaves, sent, closedWith, counted, raisedBy, theDoor, refusedHer
 
 const { store } = database;
 for (const who of PEOPLE) {
-  await store.putUser(
-    {
-      id: USERS[who],
-      email: `${who}@seats.example`,
-      name: who,
-      keyBundle: null,
-      keyBundleVersion: 0,
-      walletKey: walletKeyOf(addressOfSlot(SLOTS[who], NETWORK)),
-      createdAt: '2026-09-25T00:00:00.000Z'
-    },
-    0
-  );
+  await store.makePerson({
+    id: USERS[who],
+    email: `${who}@seats.example`,
+    name: who,
+    keyBundle: null,
+    keyBundleVersion: 0,
+    walletKey: walletKeyOf(addressOfSlot(SLOTS[who], NETWORK)),
+    createdAt: '2026-09-25T00:00:00.000Z'
+  });
 }
 const accounts = new AccountService(store, ledger, MidnightCommitments);
 /* Ada's company, founded in the one shape every company is founded in, with her seat made for her wallet key. */
@@ -197,7 +196,7 @@ const foundedForAWalletKey = async (
     wiring: ledger.wiring
   };
   /* Founded with the roster on the account, as the service founds one; filing the roster record takes it off. */
-  await store.createAccount(sealAccount(onChain, viewingKey, []));
+  const scopeMade = await aCompanyMade(store, sealAccount(onChain, viewingKey, []));
   const opening: SeatOpening = {
     publicKey: MidnightCommitments.signerPublicKey(sk.secret).toLowerCase(),
     scope: scope.toLowerCase(),
@@ -207,6 +206,7 @@ const foundedForAWalletKey = async (
   };
   return {
     account: onChain,
+    scope: scopeMade,
     viewingKey,
     secrets: [
       { signerId, name: signer.name, signingSecret: sk.secret, wrappingSecret: wk.secret, blinding, scope, opening }
@@ -226,12 +226,16 @@ const company = created.account.id;
 const viewingKey = created.viewingKey as Hex;
 const ada = created.secrets[0]!;
 /** The label and account address the store holds for `id`; throws when it holds either one without the other. */
-const heldAs = async (id: string): Promise<{ label: CompanyLabel; account: AccountAddress }> => {
-  const held = await store.getAccount(id);
+const heldAs = async (
+  id: string,
+  scope: CompanyWriteScopeOf
+): Promise<{ label: CompanyLabel; account: AccountAddress }> => {
+  const held = await store.at(scope).read((r) => r.getAccount());
   if (!held?.companyLabel || !held.contractAddress) throw new Error(`the store holds no label and address for ${id}`);
   return { label: held.companyLabel, account: accountAddressFrom(held.contractAddress) };
 };
-const { label: LABEL, account: ACCOUNT } = await heldAs(company);
+const theCompany = store.at(created.scope);
+const { label: LABEL, account: ACCOUNT } = await heldAs(company, created.scope);
 const ADA_LEAF = created.account.signers[0]?.leafCommitment;
 if (typeof ADA_LEAF !== 'string') throw new Error('the founding seat has no leaf');
 leaves.set(`${company} ${ada.signerId}`, ADA_LEAF);
@@ -267,27 +271,29 @@ for (const [i, who] of (['ada', 'blake', 'cleo', 'dora', 'vic'] as const).entrie
           },
           wallets.ada.signing.secret as Hex
         );
-  await store.fileDirectory(company, {
-    company,
-    version: i + 1,
-    change: {
-      kind: 'claim',
-      entry: directoryEntryMade({
-        company,
-        person: USERS[who],
-        committeeKey: w.committeeKey,
-        signed: entryOf(w, LABEL, ACCOUNT),
-        opening: w.opening,
-        signingSecret: w.signing.secret,
-        viewingKey,
-        ...(invited === undefined ? {} : { invited })
-      })
-    }
-  });
+  await theCompany.write((ops) =>
+    ops.fileDirectory({
+      company,
+      version: i + 1,
+      change: {
+        kind: 'claim',
+        entry: directoryEntryMade({
+          company,
+          person: USERS[who],
+          committeeKey: w.committeeKey,
+          signed: entryOf(w, LABEL, ACCOUNT),
+          opening: w.opening,
+          signingSecret: w.signing.secret,
+          viewingKey,
+          ...(invited === undefined ? {} : { invited })
+        })
+      }
+    })
+  );
 }
 holds(company, wallets.ada);
 /* Ada's founding entry, the first filing of the directory, which her founding device anchored. */
-const foundingEntry = (await store.directoryFilingsOf(company)).slice(0, 1);
+const foundingEntry = (await theCompany.read((r) => r.directoryFilingsOf())).slice(0, 1);
 /* Ada's seat files the company's first roster, with the vault keys and records-key statement her wallet signed. */
 let foundingRoster: SealedCompanyRecord;
 {
@@ -313,7 +319,7 @@ let foundingRoster: SealedCompanyRecord;
         }
   );
   foundingRoster = signedFoundingRoster(company, { name: opened.name, signers }, viewingKey, w.signing.secret);
-  await expect(store.inCompany(company, (ops) => ops.putCompanyRecord(foundingRoster))).resolves.toBeUndefined();
+  await expect(theCompany.write((ops) => ops.putCompanyRecord(foundingRoster))).resolves.toBeUndefined();
 }
 
 /** The state the founding seat signed, as the company's records hold it: the asset blinding every raise is composed with. */
@@ -372,25 +378,27 @@ const joined = await accounts.create(
   drawCompanyLabel()
 );
 const adaInJoined = await (async () => {
-  const { label, account } = await heldAs(joined.account.id);
+  const { label, account } = await heldAs(joined.account.id, joined.scope);
   const w = walletOf(0x41, label, joined.secrets[0]!.signingSecret as Hex);
   const statement = entryOf(w, label, account);
-  await store.fileDirectory(joined.account.id, {
-    company: joined.account.id,
-    version: 1,
-    change: {
-      kind: 'claim',
-      entry: directoryEntryMade({
-        company: joined.account.id,
-        person: USERS.ada,
-        committeeKey: w.committeeKey,
-        signed: statement,
-        opening: w.opening,
-        signingSecret: w.signing.secret,
-        viewingKey: joined.viewingKey as Hex
-      })
-    }
-  });
+  await store.at(joined.scope).write((ops) =>
+    ops.fileDirectory({
+      company: joined.account.id,
+      version: 1,
+      change: {
+        kind: 'claim',
+        entry: directoryEntryMade({
+          company: joined.account.id,
+          person: USERS.ada,
+          committeeKey: w.committeeKey,
+          signed: statement,
+          opening: w.opening,
+          signingSecret: w.signing.secret,
+          viewingKey: joined.viewingKey as Hex
+        })
+      }
+    })
+  );
   holds(joined.account.id, w);
   /* Entered over the service as Ada's device enters: the page's own calls, made when a filing is made. */
   const entered = {
@@ -432,8 +440,11 @@ const WIRED_VAULT = 'ab'.repeat(32);
     keyEpoch: 0,
     sealed: { iv: '', tag: '', body: '' }
   });
-  await store.putProposal(proposal('prp_wiredAdoptn1', round.proposal, round.payload), 0);
-  await store.putProposal(proposal('prp_wiredOther01', '21'.repeat(32), '22'.repeat(32)), 0);
+  const joinedCompany = store.at(joined.scope);
+  await joinedCompany.write((ops) => ops.putProposal(proposal('prp_wiredAdoptn1', round.proposal, round.payload), 0));
+  await joinedCompany.write((ops) =>
+    ops.putProposal(proposal('prp_wiredOther01', '21'.repeat(32), '22'.repeat(32)), 0)
+  );
 }
 
 handInWiring({
@@ -810,7 +821,7 @@ describe("A COMPANY SEATS ITS SIGNERS FROM THEIR OWN DEVICES, ON THE PRODUCT'S R
   it("THE SERVICE AS IT IS STARTED CHECKS A VAULT'S ADOPTION BY THE ACCOUNT'S OWN FUNCTIONS AND ASKS THE CHAIN WHICH VAULTS IT ADOPTED", async () => {
     const filer = signingPublicKeyOf(adaInJoined.signingSecret as Hex);
     const carried = (id: string) =>
-      sendAs('ada')(`/api/proposals/${id}/carried`, {
+      sendAs('ada')(`/api/accounts/${joined.account.id}/proposals/${id}/carried`, {
         method: 'POST',
         body: JSON.stringify({ vault: WIRED_VAULT, filer })
       });
@@ -869,6 +880,10 @@ describe("A COMPANY SEATS ITS SIGNERS FROM THEIR OWN DEVICES, ON THE PRODUCT'S R
       { name: 'Ada', status: 'active' },
       { name: 'blake', status: 'pending' }
     ]);
+    /* RED WHEN: a person waiting for their seat does not find the company among their own. */
+    const waitingIn: unknown = await apiAs('blake')('/api/accounts');
+    if (!Array.isArray(waitingIn)) throw new Error('the list of companies is not a list');
+    expect(waitingIn.filter((a) => bodyField(a, 'id') === company)).toHaveLength(1);
     expect(refusedHere).toEqual([]);
   });
 
@@ -1167,13 +1182,14 @@ describe("A COMPANY SEATS ITS SIGNERS FROM THEIR OWN DEVICES, ON THE PRODUCT'S R
     expect((await device.withdrawOnDevice(adaDevice, { round, viewingKey })).status).toBe('cancelled');
     expect(circuits()).toEqual(['propose', 'cancel']);
     /* The service's record of it says carried out: where it stands is read from the chain, which took the withdrawal. */
-    const kept = (await store.getProposal(round.id))!;
-    const executed = await store.putProposal({ ...kept, status: 'executed' }, versionOf(kept));
+    const kept = (await theCompany.read((r) => r.getProposal(round.id)))!;
+    const executed = await theCompany.write((ops) => ops.putProposal({ ...kept, status: 'executed' }, versionOf(kept)));
     /* RED WHEN: a device reads where a proposal stands from the service's record, or this file's chain names a close the chain did not take. */
-    expect((await standingOnChainHere(recordsOf('ada'), [(await store.getProposal(round.id))!]))[0]!.status).toBe(
-      'cancelled'
-    );
-    await store.putProposal(kept, executed);
+    expect(
+      (await standingOnChainHere(recordsOf('ada'), [(await theCompany.read((r) => r.getProposal(round.id)))!]))[0]!
+        .status
+    ).toBe('cancelled');
+    await theCompany.write((ops) => ops.putProposal(kept, executed));
     expect((await ledger.status(company))!.openProposals.map((p) => p.id)).not.toContain(round.chainId);
     expect(refusedHere).toEqual([]);
   });
@@ -1182,7 +1198,7 @@ describe("A COMPANY SEATS ITS SIGNERS FROM THEIR OWN DEVICES, ON THE PRODUCT'S R
     sent.length = 0;
     const adaDevice = aDevice('ada', ada.signerId);
     /* The chain shows every round raised before this case, and none this case sends. */
-    theChainShowsOnly = new Set((await store.listProposals(company)).map((p) => p.chainId.toLowerCase()));
+    theChainShowsOnly = new Set((await theCompany.read((r) => r.listProposals())).map((p) => p.chainId.toLowerCase()));
     try {
       /* RED WHEN: a change's raise is taken as seen on the chain because the service's answer to its filing says so. */
       await expect(
@@ -1216,9 +1232,9 @@ describe("A COMPANY SEATS ITS SIGNERS FROM THEIR OWN DEVICES, ON THE PRODUCT'S R
       ['PUT', `/api/accounts/${company}/vault-keys`],
       ['GET', `/api/accounts/${company}/vault-keys/offers`],
       ['POST', `/api/accounts/${company}/proposals`],
-      ['POST', `/api/proposals/${proposal}/approve`],
-      ['POST', `/api/proposals/${proposal}/cancel`],
-      ['POST', `/api/proposals/${proposal}/carry`]
+      ['POST', `/api/accounts/${company}/proposals/${proposal}/approve`],
+      ['POST', `/api/accounts/${company}/proposals/${proposal}/cancel`],
+      ['POST', `/api/accounts/${company}/proposals/${proposal}/carry`]
     ] as const) {
       /* RED WHEN: a route a seat's device uses answers somebody who is not a member of the company. */
       expect(
@@ -1267,8 +1283,8 @@ describe("A COMPANY SEATS ITS SIGNERS FROM THEIR OWN DEVICES, ON THE PRODUCT'S R
     );
     const person = made.person!;
     for (const [path, member] of [
-      [`/api/people/${person}/status`, 'not-this-change'],
-      [`/api/employees/${person}/admit`, 'nothing-handed-over']
+      [`/api/accounts/${at}/people/${person}/status`, 'not-this-change'],
+      [`/api/accounts/${at}/employees/${person}/admit`, 'nothing-handed-over']
     ] as const) {
       /* RED WHEN: somebody who is not a member of the person's company reaches the route at all. */
       expect((await call('POST', path, { token: tokens.vic, body: {} })).status, path).toBe(404);

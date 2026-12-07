@@ -11,7 +11,7 @@ import { describe, expect, it } from 'vitest';
 
 import { rosterVaultKeys } from '../core/vault-keys.js';
 import { readerRefusalOf, rosterRefusalOf } from '../midnight/secret-readers.js';
-import { acmeDirectoryDeps } from './a-company-of-two-seats.test-support.js';
+import { acmeDirectoryDeps, keptNow } from './a-company-of-two-seats.test-support.js';
 import {
   aCompanyWhoseSignersChange,
   ADA,
@@ -25,7 +25,6 @@ import {
   LABEL,
   rosterDoorsOf,
   seatsOnTheChain,
-  store,
   walletOf
 } from './a-company-whose-signers-change-on-the-chain.test-support.js';
 
@@ -33,10 +32,11 @@ aCompanyWhoseSignersChange();
 
 /* The readers the vault-key route answers (company-vaults.ts): the index's readers only when its count is the chain's seats. */
 const routeReaders = async (): Promise<readonly string[]> => {
-  const index = await store().getVaultKeyIndex(CO);
+  const index = await keptNow.at(CO).read((r) => r.getVaultKeyIndex());
   return index !== null && index.signerCount === seatsOnTheChain().length ? [...index.readers] : [];
 };
-const rosterVersion = async (): Promise<number> => (await store().newestRoster(CO))!.version;
+const rosterVersion = async (): Promise<number> =>
+  (await keptNow.at(CO).read((reads) => reads.newestRoster()))!.version;
 
 describe('A ROSTER IS FILED WITHOUT A SIGNER WHO WAS REMOVED', () => {
   it("BO'S DEVICE FILES THE ROSTER WITHOUT CY ONCE CY'S REMOVAL IS CARRIED OUT, SO THE VAULT-KEY ROUTE ANSWERS ADA AND BO AND A VAULT'S READERS ARE CHECKED; CY'S DEVICE FILES NOTHING", async () => {

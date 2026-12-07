@@ -1,4 +1,5 @@
 /** What the service keeps of a committee's signatures and of a change of the super admins. */
+import { bare as fold } from '../midnight/account-deploy.js';
 
 /**
  * The signatures on one contract's committee updates at one counter, kept by each signer's place on the committee.
@@ -55,3 +56,24 @@ export interface KeptSuperAdminChange {
     readonly signature: string;
   }[];
 }
+
+/** The signatures kept for one contract, counted only when they were collected at the chain's counter now. */
+export const signaturesAt = (
+  kept: CollectedCommitteeSignatures | null,
+  counter: bigint
+): CollectedCommitteeSignatures | null =>
+  kept !== null && kept.counter === counter.toString() && Array.isArray(kept.proposed) ? kept : null;
+
+/**
+ * The super admin changes kept for one contract at the chain's counter now.
+ * @throws TypeError on a kept change that names no contract, which the caller answers as unreadable.
+ */
+export const changesAt = (
+  changes: readonly KeptSuperAdminChange[],
+  address: string,
+  counter: bigint
+): KeptSuperAdminChange[] =>
+  changes.filter(
+    (c) =>
+      fold(c.change.contracts[0]!.address) === fold(address) && c.change.contracts[0]!.counter === counter.toString()
+  );

@@ -75,10 +75,10 @@ import {
   LABEL,
   ORIGIN,
   OTHER,
+  readCompany,
   type Seat,
   seatOf,
   sendAs,
-  store,
   wire
 } from './a-company-of-two-seats.test-support.js';
 
@@ -119,11 +119,11 @@ const waitingFor = async (person: string) => {
   return { signerId: seat.signerId!, invitation: made.id, link: made.link };
 };
 const isWaiting = async (signerId: string): Promise<boolean> =>
-  (await store().getAccount(CO))!.pendingSigners.some((p) => p.id === signerId);
+  (await readCompany((reads) => reads.getAccount()))!.pendingSigners.some((p) => p.id === signerId);
 /** The leaf a waiting request is for, as the company's key opens it. */
 const leafOf = async (signerId: string): Promise<Hex> =>
   openFromInbox<PendingSignerPayload>(
-    (await store().getAccount(CO))!.pendingSigners.find((p) => p.id === signerId)!.sealed,
+    (await readCompany((reads) => reads.getAccount()))!.pendingSigners.find((p) => p.id === signerId)!.sealed,
     CO,
     KEY
   ).leafCommitment.toLowerCase() as Hex;
@@ -169,7 +169,7 @@ const postWithdrawal = (signerId: string, withdrawal: unknown, as: InvitationSen
   });
 /** What Ada's device reads to withdraw somebody: the company's inbox, its proposals, and the chain's seats. */
 const adasReads = async (proposals: readonly SealedProposal[] = [], openOnTheChain: readonly string[] = []) => ({
-  sealed: (await store().getAccount(CO))!,
+  sealed: (await readCompany((reads) => reads.getAccount()))!,
   proposals,
   onTheChain: onTheChain(),
   openOnTheChain
@@ -362,7 +362,7 @@ describe('SOMEBODY WAITING FOR A SEAT IS WITHDRAWN, AND THE SAME PERSON INVITED 
       chains.set(CO, was);
     }
     expect(await isWaiting(max.signerId)).toBe(true);
-    expect((await store().invitationById(pat.invitation))!.revokedAt).toBeUndefined();
+    expect((await readCompany((reads) => reads.invitationById(pat.invitation)))!.revokedAt).toBeUndefined();
   });
 
   it('a device whose seat may not withdraw anybody, or whose request could still be seated, signs and sends nothing', async () => {
@@ -424,7 +424,7 @@ describe('SOMEBODY WAITING FOR A SEAT IS WITHDRAWN, AND THE SAME PERSON INVITED 
       /* RED WHEN: a person the chain has already seated is withdrawn from a device, leaving a seat nobody can admit. */
       await expect(withdraw()).rejects.toThrow(/already taken their seat on the network/u);
       expect(await isWaiting(ned.signerId)).toBe(true);
-      const invite = (await store().invitationById(ned.invitation))!;
+      const invite = (await readCompany((reads) => reads.invitationById(ned.invitation)))!;
       /* RED WHEN: another request filed late on the same invitation lets this one, which was not, go though the chain has seated it. */
       await keptNow.invite({
         ...invite,
@@ -438,7 +438,7 @@ describe('SOMEBODY WAITING FOR A SEAT IS WITHDRAWN, AND THE SAME PERSON INVITED 
       await withdraw();
       expect(await isWaiting(ned.signerId)).toBe(false);
       /* RED WHEN: letting a late request go closes the invitation, which still belongs to the person it seated. */
-      expect((await store().invitationById(ned.invitation))!.revokedAt).toBeFalsy();
+      expect((await readCompany((reads) => reads.invitationById(ned.invitation)))!.revokedAt).toBeFalsy();
       /* RED WHEN: the wallet or the page says the link always closes on a withdrawal, though a late request leaves it open. */
       const wallet: unknown = JSON.parse(
         readFileSync(new URL('../../apps/wallet/src/locales/en.json', import.meta.url), 'utf8')
@@ -528,7 +528,13 @@ describe('WHICH PROPOSALS COULD STILL SEAT A PERSON WAITING IS READ FROM THE CHA
     }
   });
   const read = async (chainTime: () => Promise<number>, unanswered: readonly string[] = []) =>
-    withdrawalReadsHere(reads(chainTime, unanswered), (await store().getAccount(CO))!, CO, KEY, 'sgn_wes');
+    withdrawalReadsHere(
+      reads(chainTime, unanswered),
+      (await readCompany((kept) => kept.getAccount()))!,
+      CO,
+      KEY,
+      'sgn_wes'
+    );
 
   it('counts a proposal the chain holds open or approved, and one written down by a seat that sits whose raise may still land', async () => {
     const got = await read(async () => T + 60_000);

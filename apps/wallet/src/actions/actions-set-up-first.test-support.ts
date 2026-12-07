@@ -26,8 +26,8 @@ import {
   CO,
   committeeKeyOfLeaf,
   CY,
+  keptNow,
   KEY,
-  store,
   theInviteeTakesTheSeatHere
 } from '../../../../src/server/a-company-whose-signers-change-on-the-chain.test-support.js';
 import { type AJoinersWallet, aJoinersWallet, aWalletSecret } from '../../../../src/testing/a-joiners-wallet.js';
@@ -35,10 +35,9 @@ import { throughAView } from '../../../../src/testing/anchor-doors-through-a-vie
 import { writesOver } from '../../../../src/testing/writes-over-a-send.js';
 import {
   AS_MONEY_GROWS_ACTION_PINS,
-  AS_MONEY_GROWS_CARRIED_PINS,
-  SET_UP_ACTION_PINS,
-  SET_UP_CARRIED_PINS
-} from './action-count-pins.test-support.js';
+  AS_MONEY_GROWS_CARRIED_PINS
+} from './action-count-money-grows-pins.test-support.js';
+import { SET_UP_ACTION_PINS, SET_UP_CARRIED_PINS } from './action-count-set-up-pins.test-support.js';
 import {
   carriedNotAsHeldIn,
   countedAtBothSizes,
@@ -108,7 +107,9 @@ const signerWaitingIn = async (): Promise<SignerWaiting> => {
     wallet.seatAddress
   );
   await anchorTheRecordsHere(throughAView(anchorDoorsOf(ADA)));
-  const sealed = (await store().getAccount(CO))!.pendingSigners.find((p) => p.id === seat.signerId)!.sealed;
+  const sealed = (await keptNow.at(CO).read((reads) => reads.getAccount()))!.pendingSigners.find(
+    (p) => p.id === seat.signerId
+  )!.sealed;
   return {
     id: seat.signerId!,
     name,
@@ -139,14 +140,14 @@ const seatTakenIn = async (company: Company): Promise<SeatTaken> => {
   seated += 1;
   const name = `seated${seated}`;
   const person = name;
-  const before = new Set((await store().listProposals(CO)).map((p) => p.id));
+  const before = new Set((await keptNow.at(CO).read((reads) => reads.listProposals())).map((p) => p.id));
   await byTheFoundingSeat(company, 'invite', {
     kind: 'signer',
     personName: name,
     role: 'approver',
     address: addressOfWallet(company.wallet(person))
   });
-  const raised = (await store().listProposals(CO)).find((p) => !before.has(p.id))!;
+  const raised = (await keptNow.at(CO).read((reads) => reads.listProposals())).find((p) => !before.has(p.id))!;
   const shown = addSignerByAddressIn(raised, CO, KEY)!;
   const token = tokenOfLink(company.lastLink())!;
   await runIntent(
@@ -185,7 +186,7 @@ const seatAdmittedIn = async (
 /* The upkeep a seat's wallet runs after a signer is admitted, counted as the action it is: one write to each vault's own record, the same reads at every size. */
 export const UPKEEP_AFTER_AN_ADMISSION = 'upkeep-after-an-admission';
 
-const VAULT_RECORD_FILED = 'PUT /api/vaults/:vault/records/:kind/:version';
+const VAULT_RECORD_FILED = 'PUT /api/accounts/:record/vaults/:vault/records/:kind/:version';
 
 /* A count whose writes to the vaults' own records are counted for each vault the company holds, so one more or fewer for any vault still shows. */
 const filedForEachVault = (c: IntentCount, vaults: number): IntentCount => ({
@@ -468,13 +469,13 @@ export function setUpActionsCounted(
 /* A person invited by link who accepted with their own wallet, raised for a seat by the founding seat's wallet and approved by the second's; the proposal's id on the chain is handed back with them. */
 const approvedByLinkIn = async (company: Company): Promise<SignerWaiting & { readonly chainId: string }> => {
   const w = await signerWaitingIn();
-  const before = new Set((await store().listProposals(CO)).map((p) => p.id));
+  const before = new Set((await keptNow.at(CO).read((reads) => reads.listProposals())).map((p) => p.id));
   await byTheFoundingSeat(company, 'raise-waiting-signer', {
     signer: w.id,
     personName: w.name,
     readOut: w.fingerprint
   });
-  const raised = (await store().listProposals(CO)).find((p) => !before.has(p.id))!;
+  const raised = (await keptNow.at(CO).read((reads) => reads.listProposals())).find((p) => !before.has(p.id))!;
   const approved = await runIntent(
     'approve-proposal',
     {

@@ -28,6 +28,7 @@ import {
   type Seat,
   store
 } from './a-company-of-two-seats.test-support.js';
+import { companyScopeOf } from './request-scope.js';
 import { signerRoutes } from './signer-routes.js';
 
 const KEYS = {
@@ -63,9 +64,12 @@ const offerFrom = (seat: Seat, signerId: string) =>
 
 aCompanyOfTwoSeats(
   (app, deps) => {
-    app.get('/api/accounts/:id', deps.signedIn, deps.member, async (req, res) => {
-      const id = String(req.params.id);
-      res.json({ ...(await store().getAccount(id)), roster: await store().newestRoster(id) });
+    app.get('/api/accounts/:id', deps.signedIn, deps.member, async (_req, res) => {
+      const company = store().at(companyScopeOf(res));
+      res.json({
+        ...(await company.read((reads) => reads.getAccount())),
+        roster: await company.read((reads) => reads.newestRoster())
+      });
     });
     app.use(
       signerRoutes({
@@ -120,7 +124,9 @@ describe("the fold a seat's upkeep runs over the open offers of vault keys", () 
   it("folds the founding seat's offer, so the roster then holds its vault keys", async () => {
     expect(stopped).toBeNull();
     expect(followed?.changed).toBe(true);
-    const ada = openRoster((await store().newestRoster(CO))!, KEY as Hex).signers.find((s) => s.id === 'sig_ada');
+    const ada = openRoster((await keptNow.at(CO).read((reads) => reads.newestRoster()))!, KEY as Hex).signers.find(
+      (s) => s.id === 'sig_ada'
+    );
     expect(ada?.vaultKeys?.committeeKey.value.toLowerCase()).toBe(String(ADA.committeeKey.value).toLowerCase());
   });
 

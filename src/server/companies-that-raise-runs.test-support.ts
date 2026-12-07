@@ -12,6 +12,7 @@ import { type SignedRunFiling, signRunFiling } from '../core/run-filing.js';
 import { walletKeyOf } from '../core/stored-keys.js';
 import type { RosterEmployee, SealedRun } from '../core/types.js';
 import type { PostgresStore } from '../db/postgres-store.js';
+import type { CompanyWriteScopeOf } from '../db/scopes.js';
 import { MidnightCommitments } from '../midnight/commitments.js';
 import type { NetworkName } from '../midnight/network.js';
 import { aLegWrittenDownHere } from '../testing/a-leg-written-down-here.js';
@@ -26,6 +27,7 @@ const PRIVATE = SEED_ASSETS.find((a) => a.ledger.shielded !== null)!;
 /** A company its founding signer made, with one run drawn on their device and kept. */
 export interface ACompanyRaising {
   readonly account: string;
+  readonly scope: CompanyWriteScopeOf;
   readonly runId: string;
   readonly signer: string;
   readonly signingSecret: Hex;
@@ -48,18 +50,15 @@ export const aFounder = async (
   slot: number,
   network: NetworkName
 ): Promise<void> => {
-  await store.putUser(
-    {
-      id: user,
-      email: `${user}@example.com`,
-      name: user,
-      keyBundle: null,
-      keyBundleVersion: 0,
-      walletKey: walletKeyOf(addressOfSlot(slot, network)),
-      createdAt: '2026-09-23T00:00:00.000Z'
-    },
-    0
-  );
+  await store.makePerson({
+    id: user,
+    email: `${user}@example.com`,
+    name: user,
+    keyBundle: null,
+    keyBundleVersion: 0,
+    walletKey: walletKeyOf(addressOfSlot(slot, network)),
+    createdAt: '2026-09-23T00:00:00.000Z'
+  });
 };
 
 /** Founds companies on `store` over `ledger`, each with its founder's seat claimed in the directory the chain answers. */
@@ -81,9 +80,11 @@ export const companiesThatRaiseRuns = (
       drawCompanyLabel()
     );
     const account = created.account.id;
-    const rec = (await store.getAccount(account))!;
+    const { scope } = created;
+    const company = store.at(scope);
+    const rec = (await company.read((reads) => reads.getAccount()))!;
     const seat = created.secrets[0]!;
-    await seats.claimOn(store, account, user, seat.signingSecret, 0x60 + made);
+    await seats.claimOn(company, account, user, seat.signingSecret, 0x60 + made);
     const viewingKey = created.viewingKey as Hex;
     const sealedState = (await ledger.fetch(account, 0))!.sealedState;
     const here: CompanyHere = {
@@ -105,8 +106,17 @@ export const companiesThatRaiseRuns = (
       })
     );
     const address = rec.contractAddress ?? null;
-    const runId = await aRunDrawnHere(store, here, '2026-08', people, address);
-    return { account, runId, signer: seat.signerId, signingSecret: seat.signingSecret as Hex, here, people, address };
+    const runId = await aRunDrawnHere(company, here, '2026-08', people, address);
+    return {
+      account,
+      scope,
+      runId,
+      signer: seat.signerId,
+      signingSecret: seat.signingSecret as Hex,
+      here,
+      people,
+      address
+    };
   };
   return { aCompany, directoryChain: seats.directoryChain };
 };
@@ -116,17 +126,19 @@ export const companiesThatRaiseRuns = (
  * kept nowhere, so the route is what writes it down.
  */
 export const theRaiseOf = async (
-  store: Pick<PostgresStore, 'getRun'>,
+  store: Pick<PostgresStore, 'at'>,
   c: ACompanyRaising,
   vault: Hex,
   window: { readonly opensAt: bigint; readonly closesAt: bigint }
 ): Promise<ARaise> => {
   const raised = new Map<string, SealedRun>();
+  const kept = store.at(c.scope);
   const made = await aLegWrittenDownHere(
     {
-      getRun: async (id) => raised.get(id) ?? (await store.getRun(id)),
-      putRun: async (r) => raised.set(r.id, r).size,
-      putProposal: async () => 1
+      read: (fn) =>
+        kept.read((reads) => fn({ ...reads, getRun: async (id) => raised.get(id) ?? (await reads.getRun(id)) })),
+      write: (fn) =>
+        kept.write((ops) => fn({ ...ops, putRun: async (r) => raised.set(r.id, r).size, putProposal: async () => 1 }))
     },
     c.here,
     c.runId,

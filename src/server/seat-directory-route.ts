@@ -6,9 +6,12 @@ import express from 'express';
 import { type CompanyLabel, readAccountAddress } from 'midnight-identity/profile/company-label';
 import { seatBarOf } from 'midnight-identity/profile/records-key';
 
+import { storedLabelOf } from '../core/company-address.js';
 import { fromHex, type Hex } from '../core/crypto.js';
 import { messageOf } from '../core/what-was-thrown.js';
+import type { DirectoryRead } from '../db/invitation-at.js';
 import type { PostgresStore } from '../db/postgres-store.js';
+import type { CompanyScopeOf } from '../db/scopes.js';
 import { readContractAuthority } from '../midnight/ledger.js';
 import {
   applyFiling,
@@ -29,6 +32,9 @@ import {
   signerSeatOf
 } from '../midnight/seat-directory.js';
 import { policyBarKey } from '../midnight/spending-policy.js';
+import { personSignedInOf } from './authed.js';
+import { companyScopeOf, readHere } from './request-scope.js';
+import type {} from './signed-in-request.js';
 
 /** What the chain says of a company's account, read by this server: null when it has no contract this server can read. */
 export type DirectoryChainRead = (accountId: string, seats: readonly string[]) => Promise<ChainHolders | null>;
@@ -77,11 +83,8 @@ export const directoryChainFromTheContract =
     };
   };
 
-/** What this route needs of the store. */
-export type DirectoryStore = Pick<
-  PostgresStore,
-  'getAccount' | 'directoryFilingsOf' | 'fileDirectory' | 'directoryPassedOver'
->;
+/** What this route needs of the store: the company's reads and writes under the scope a check made. */
+export type DirectoryStore = Pick<PostgresStore, 'at'>;
 
 /** A company's seat directory as this server believes it now, and the read of the chain it was believed against. */
 export interface DirectoryNow {
@@ -90,28 +93,42 @@ export interface DirectoryNow {
   readonly at?: (version: number) => Directory;
   /** What the chain said of the account for this read; null when it has no account on a chain this server can read. */
   readonly chain: ChainHolders | null;
+  /** The company's stored label, parsed; null when it was made without one. */
+  readonly label: CompanyLabel | null;
   /** Whether a quorum's change filed again as the next version is believed here now, by the rule a device's replay applies. */
   readonly refiledRefusal?: (filing: DirectoryFiling) => DirectoryRefusalCode | null;
 }
 
+/** A company's directory now, read under the scope its company check made (`directoryOf` bound to the store and chain). */
+export type DirectoryOf = (scope: CompanyScopeOf, also?: readonly string[]) => Promise<DirectoryNow>;
+
+/** Thrown for a company whose stored label is present and is not a label: a broken record, never an empty directory. */
+/** The chain could not be read for a company's directory now; every other failure of the read is its own. */
+export class DirectoryChainUnread extends Error {
+  constructor(cause: unknown) {
+    super(messageOf(cause), { cause });
+    this.name = 'DirectoryChainUnread';
+  }
+}
+
 /**
- * The directory as every filing this server holds makes it, against this server's own read of the chain now, replayed as a
- * device replays it; the read covers every seat a filing names and `also`, and a read that fails throws.
+ * The directory as the filings read make it, against this server's own read of the chain now, replayed as a device
+ * replays it; the chain read covers every seat a filing names and `also`, and a read that fails throws.
+ * @throws {StoredLabelUnreadable} when the company's stored label is present and is not a label.
  */
-export const directoryOf = async (
-  store: DirectoryStore,
+export const directoryFrom = async (
   chain: DirectoryChainRead,
   accountId: string,
+  held: DirectoryRead | null,
   also: readonly string[] = []
 ): Promise<DirectoryNow> => {
-  const account = await store.getAccount(accountId);
-  const label = account?.companyLabel ?? null;
-  const address = readAccountAddress(account?.contractAddress ?? null);
+  const label = storedLabelOf(held?.named?.companyLabel);
+  const address = readAccountAddress(held?.named?.contractAddress ?? null);
   /* No label, or no account on a chain: no entry can have been signed for it. */
-  if (label === null || address === null) return { dir: emptyDirectory(accountId), chain: null };
-  const filings = await store.directoryFilingsOf(accountId);
+  if (held === null || label === null || address === null)
+    return { dir: emptyDirectory(accountId), chain: null, label };
+  const { filings, passed } = held;
   /* A version the company's records passed over is replayed as no change here too, so its seat may file its entry again. */
-  const passed = await store.directoryPassedOver(accountId);
   const skipped = (v: number) => (passed.has(v) ? null : undefined);
   /* Every seat an entry names, believed or not: which seats the chain is asked about, and nothing more. */
   const named = filings.flatMap((f) =>
@@ -119,27 +136,60 @@ export const directoryOf = async (
       ? [f.change.entry.statement.seat]
       : []
   );
-  const read = await chain(accountId, [...new Set([...named, ...also])]);
-  if (read === null) return { dir: emptyDirectory(accountId), chain: null };
+  const read = await chain(accountId, [...new Set([...named, ...also])]).catch((e: unknown) => {
+    throw new DirectoryChainUnread(e);
+  });
+  if (read === null) return { dir: emptyDirectory(accountId), chain: null, label };
   const at = (version: number) =>
     believedDirectory(
       accountId,
       filings.slice(0, Math.max(0, version)),
-      label as CompanyLabel,
+      label,
       address,
       AT_THE_SERVER,
       undefined,
       skipped
     );
   const now = { approvals: read.approvals, seats: read.seats.seats, seatBar: read.seatBar };
-  const replayed = directoryReplayed(accountId, filings, label as CompanyLabel, address, AT_THE_SERVER, now, skipped);
+  const replayed = directoryReplayed(accountId, filings, label, address, AT_THE_SERVER, now, skipped);
   return {
     at,
     dir: replayed.dir,
     chain: read,
+    label,
     refiledRefusal: (filing) => refiledRefusalOf(replayed.replay, filing, now)
   };
 };
+
+/** The three reads `directoryFrom` makes, and the company's members, in one read of the company under `scope`. */
+const directoryReadAt = (
+  store: DirectoryStore,
+  scope: CompanyScopeOf
+): Promise<DirectoryRead & { readonly memberUserIds: string[] }> =>
+  store.at(scope).read(async (r) => {
+    const account = await r.getAccount();
+    return {
+      memberUserIds: account?.memberUserIds ?? [],
+      named:
+        account === null
+          ? null
+          : {
+              companyLabel: account.companyLabel ?? null,
+              contractAddress: account.contractAddress ?? null,
+              keyEpoch: account.keyEpoch
+            },
+      filings: await r.directoryFilingsOf(),
+      passed: await r.directoryPassedOver()
+    };
+  });
+
+/** The directory of the company `scope` admits to, as `directoryFrom` makes it from that company's own reads. */
+export const directoryOf = async (
+  store: DirectoryStore,
+  chain: DirectoryChainRead,
+  scope: CompanyScopeOf,
+  also: readonly string[] = []
+): Promise<DirectoryNow> => directoryFrom(chain, scope.company, await directoryReadAt(store, scope), also);
 
 /** The seat the signed-in person files under against `now`, or why not (`filerSeatOf`). No role is judged. */
 export const filerSeatNow = (now: DirectoryNow, person: string, filer: Hex): DirectorySeat | ServerSeatRefusal =>
@@ -177,20 +227,20 @@ export const seatDirectoryRoutes = (deps: {
   const router = express.Router();
   const base = '/api/accounts/:id/directory';
 
-  router.get(base, deps.signedIn, deps.member, async (req, res) => {
-    res.status(200).json({ filings: await deps.store.directoryFilingsOf(String(req.params.id)) });
+  router.get(base, deps.signedIn, deps.member, async (_req, res) => {
+    const filings = await readHere(deps.store, res, (r) => r.directoryFilingsOf());
+    res.status(200).json({ filings });
   });
 
   router.put(`${base}/:version`, deps.signedIn, deps.member, express.json({ limit: '64kb' }), async (req, res) => {
-    const accountId = String(req.params.id);
-    const person = (req as { userId?: unknown }).userId;
-    const account = await deps.store.getAccount(accountId);
-    if (typeof person !== 'string' || account === null) {
+    const scope = companyScopeOf(res);
+    const person = personSignedInOf(res).person;
+    const read = await directoryReadAt(deps.store, scope);
+    if (read.named === null) {
       res.status(404).json({ error: 'account not found' });
       return;
     }
-    const label = account.companyLabel ?? null;
-    if (label === null) {
+    if (read.named.companyLabel === null) {
       res.status(409).json({
         refused: 'no-label',
         error: 'this company was made without a label, so no wallet can sign an entry for it. Create a new company.'
@@ -205,7 +255,7 @@ export const seatDirectoryRoutes = (deps: {
         .json({ refused: 'not-a-change', error: 'the version in the path and the version filed are not the same.' });
       return;
     }
-    const address = readAccountAddress(account.contractAddress ?? null);
+    const address = readAccountAddress(read.named.contractAddress);
     if (address === null) {
       res.status(409).json({ refused: 'no-account', error: DIRECTORY_REFUSAL['no-account'] });
       return;
@@ -216,13 +266,14 @@ export const seatDirectoryRoutes = (deps: {
         : [];
     let now: DirectoryNow;
     try {
-      now = await directoryOf(deps.store, deps.chain, accountId, claimed);
+      now = await directoryFrom(deps.chain, scope.company, read, claimed);
     } catch (e) {
+      if (!(e instanceof DirectoryChainUnread)) throw e;
       res.status(503).json({ error: CHAIN_UNREAD(e) });
       return;
     }
     const { dir, chain } = now;
-    if (chain === null) {
+    if (chain === null || now.label === null) {
       res.status(409).json({
         refused: 'no-account',
         error:
@@ -241,18 +292,18 @@ export const seatDirectoryRoutes = (deps: {
             : now.refiledRefusal(filing);
       if (again !== null) throw new DirectoryRefused(again);
       applyFiling(dir, filing, {
-        label: label as CompanyLabel,
+        label: now.label,
         account: address,
         chain,
         judge: AT_THE_SERVER,
-        who: { person, members: account.memberUserIds }
+        who: { person, members: read.memberUserIds }
       });
     } catch (e) {
       if (!(e instanceof DirectoryRefused)) throw e;
       res.status(e.code === 'not-the-next-version' ? 409 : 422).json({ refused: e.code, error: e.message });
       return;
     }
-    if (!(await deps.store.fileDirectory(accountId, filing))) {
+    if (!(await deps.store.at(scope).write((ops) => ops.fileDirectory(filing)))) {
       res.status(409).json({
         refused: 'not-the-next-version',
         error: 'another filing took that version first. Read the directory again.'

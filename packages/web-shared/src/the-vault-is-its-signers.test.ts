@@ -1,70 +1,65 @@
-import { describe, expect, it } from 'vitest';
-import { leavesOfTheContract, seatOpenedFor } from '../../../src/testing/directory-seats.js';
-import type { SeatOpening } from '../../../src/core/seat-opening.js';
-import { aCompanysRecords } from '../../../src/testing/record-tree-double.js';
 import { identityFromSecret } from 'midnight-identity';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
 import {
+  type AccountHoldersRead,
+  type RecordsKeyStatement,
   seatBarOf,
   signDirectoryEntry,
-  signRecordsKey,
-  type AccountHoldersRead,
-  type RecordsKeyStatement
+  signRecordsKey
 } from 'midnight-identity/profile/records-key';
-import type { CompanyLabel } from 'midnight-identity/profile/company-label';
-import { theVaultAsItsSignersHoldIt } from './vault-read-here.js';
-import { VaultNotTheCompanys } from './vault-start-stops.js';
-import { type VaultAsTheWalletRead } from './vault-doors.js';
-import { fileTheChainsSecretAsTheNewest, fileThePoolTheChainHolds } from './deposit-on-device.js';
-import { FilingNotBelieved, HttpSealedPoolStore } from './http-sealed-pool-store.js';
-import { directoryJudge } from './vault-page-doors.js';
-import {
-  MemorySealedPoolStore,
-  SealedNotePool,
-  sealPool,
-  VaultRecordPassedOverAbove,
-  type SealedPool
-} from '../../../src/midnight/vault-pool.js';
-import { attemptsFromJournalVersions, PaymentJournalInStore } from '../../../src/midnight/vault-journal.js';
-import { deviceVaultHoldings } from './device-vault-holdings.js';
-import type { Note } from '../../../src/midnight/vault-notes.js';
-import { toWire, type WireRecord } from '../../../src/midnight/sealed-record-wire.js';
-import { newSigningKeypair, newWrappingKeypair, sign, type Hex } from '../../../src/core/crypto.js';
+import { describe, expect, it } from 'vitest';
+
+import { type Hex, newSigningKeypair, newWrappingKeypair, sign } from '../../../src/core/crypto.js';
+import { invitationIdOf, newInvitationToken } from '../../../src/core/invitation.js';
+import type { SeatOpening } from '../../../src/core/seat-opening.js';
 import {
   openNonceSecrets,
   recordsKeypairFrom,
   startNonceSecret,
   startNonceSecretAgain
 } from '../../../src/midnight/company-nonce-secret.js';
+import { assertWireRecord, toWire, type WireRecord } from '../../../src/midnight/sealed-record-wire.js';
 import {
+  type DirectoryChange,
   directoryChangeMessage,
   directoryEntryMade,
-  vaultRecordKey,
-  type DirectoryChange,
-  type DirectoryFiling
+  type DirectoryFiling,
+  vaultRecordKey
 } from '../../../src/midnight/seat-directory.js';
-import { invitationIdOf, newInvitationToken } from '../../../src/core/invitation.js';
+import { attemptsFromJournalVersions, PaymentJournalInStore } from '../../../src/midnight/vault-journal.js';
+import type { Note } from '../../../src/midnight/vault-notes.js';
+import {
+  MemorySealedPoolStore,
+  SealedNotePool,
+  type SealedPool,
+  sealPool,
+  VaultRecordPassedOverAbove
+} from '../../../src/midnight/vault-pool.js';
+import { accountAddressFrom, companyLabelFrom } from '../../../src/testing/branded-ids.js';
+import { leavesOfTheContract, seatOpenedFor } from '../../../src/testing/directory-seats.js';
 import {
   invitedAsRaised,
-  proposalIdentityOfTheContract,
-  invitedSeatsOfTheTestChain
+  invitedSeatsOfTheTestChain,
+  proposalIdentityOfTheContract
 } from '../../../src/testing/invitation-approved.js';
-import type { InvitationSend as WireSend } from './invitation-on-device.js';
-import { manifestInto, storeReachOver } from '../../../src/testing/writes-over-a-send.js';
+import { aCompanysRecords } from '../../../src/testing/record-tree-double.js';
 import { readRoutesOverSend } from '../../../src/testing/service-routes-in-memory.js';
+import { manifestInto, storeReachOver } from '../../../src/testing/writes-over-a-send.js';
+import { fileTheChainsSecretAsTheNewest, fileThePoolTheChainHolds } from './deposit-on-device.js';
+import { deviceVaultHoldings } from './device-vault-holdings.js';
+import { FilingNotBelieved, HttpSealedPoolStore } from './http-sealed-pool-store.js';
+import type { InvitationSend as WireSend } from './invitation-on-device.js';
+import { type VaultAsTheWalletRead } from './vault-doors.js';
+import { directoryJudge } from './vault-page-doors.js';
+import { theVaultAsItsSignersHoldIt } from './vault-read-here.js';
+import { VaultNotTheCompanys } from './vault-start-stops.js';
 
-/*
- * A VAULT IS ONE ITS COMPANY'S SIGNERS HOLD AS THE CHAIN SHOWS IT, AND WHAT A
- * DEVICE BUILDS FROM ITS RECORDS IS WHAT THE CHAIN NAMES. The wallet's read and
- * the vault worker are stood in; the records route is a store in memory behind
- * the page's own store, and the directory is real entries signed by real
- * wallets' committee keys.
- */
+/* A vault is one its company's signers hold as the chain shows it; a device builds from its records what the chain names. */
 const VAULT = 'ab'.repeat(32) as Hex;
 const CO = 'acc_signers';
-const LABEL = `co_${'c1'.repeat(32)}` as CompanyLabel;
+const LABEL = companyLabelFrom(`co_${'c1'.repeat(32)}`);
 /** The company's account, as each signer's wallet reads it and signs for it. */
-const ACCOUNT = 'ac'.repeat(32) as never;
+const ACCOUNT = accountAddressFrom('ac'.repeat(32));
 /** The company's viewing key, which a member's device holds and opens every entry's proof with. */
 const VIEWING = '5e'.repeat(32) as Hex;
 
@@ -183,8 +178,8 @@ const seatsNow = (...seated: Signer[]): AccountHoldersRead => ({
 const routeOver =
   (kept: Map<WireRecord, MemorySealedPoolStore>): WireSend =>
   async (path, init) => {
-    const m = path.match(/\/api\/vaults\/([0-9a-f]{64})\/records\/([a-z-]+)(?:\/(versions|\d+))?$/u)!;
-    const [vault, record, tail] = [m[1]!, m[2] as WireRecord, m[3]];
+    const m = path.match(/\/api\/accounts\/[^/]+\/vaults\/([0-9a-f]{64})\/records\/([a-z-]+)(?:\/(versions|\d+))?$/u)!;
+    const [vault, record, tail] = [m[1]!, assertWireRecord(m[2]), m[3]];
     const store = kept.get(record) ?? kept.set(record, new MemorySealedPoolStore()).get(record)!;
     if (init.method === 'PUT') {
       const w = JSON.parse(init.body!);
@@ -348,7 +343,7 @@ describe('A SEAT WHOSE DIRECTORY ENTRY NAMES ANOTHER KEY THAN ITS WALLET ATTESTE
     /* RED WHEN: a statement under a key the service derives, not the one that signed Bo's entry, is taken as Bo's. */
     const derived = identityFromSecret(new Uint8Array(32).fill(0x55));
     const notBos = {
-      committeeKey: committeeKeyFor(derived, LABEL) as never,
+      committeeKey: committeeKeyFor(derived, LABEL) as { tag: string; value: string },
       statement: signRecordsKey(derived, LABEL, ACCOUNT, BO.companyKey, BO.seat)
     };
     await expect(readWith([attestedBy(ADA, 1), notBos])).rejects.toThrow(
@@ -361,14 +356,14 @@ describe('A SEAT WHOSE DIRECTORY ENTRY NAMES ANOTHER KEY THAN ITS WALLET ATTESTE
 
 describe("A RETIREMENT THE SERVER STORED BELOW THE ACCOUNT'S THRESHOLD NOW DOES NOT KEEP A LEAVER'S FILINGS BELIEVED", () => {
   it("a leaver's pool, inside a boundary one seat signed at a threshold of one where the account needs two, is refused", async () => {
-    const unsigned = {
+    const unsigned: Extract<DirectoryChange, { kind: 'retire' }> = {
       kind: 'retire',
       seat: BO.seat,
       filedUpTo: { [vaultRecordKey(VAULT, 'pool')]: 99 },
       statement: attestedBy(BO, 2).statement,
       threshold: 1,
       signatures: []
-    } as DirectoryChange;
+    };
     const message = directoryChangeMessage(CO, 3, unsigned);
     const retire: DirectoryFiling = {
       company: CO,
@@ -376,7 +371,7 @@ describe("A RETIREMENT THE SERVER STORED BELOW THE ACCOUNT'S THRESHOLD NOW DOES 
       change: {
         ...unsigned,
         signatures: [{ publicKey: ADA.signing.publicKey, signature: sign(message, ADA.signing.secret) }]
-      } as DirectoryChange
+      }
     };
     const kept = new Map<WireRecord, MemorySealedPoolStore>();
     const wrapping = newWrappingKeypair();
@@ -495,14 +490,14 @@ describe('A PAYMENT THE LEAVING SIGNER CARRIES OUT AFTER THEIR REMOVAL IS RAISED
   const [spent, change, other, made, dep] = [note(1, 100n), note(2, 60n), note(3, 30n), note(4, 5n), note(5, 7n)];
   /** Bo's retirement, signed by Ada, keeping version 1 of the vault's pool: the boundary his removal's raise signed. */
   const retire = (): DirectoryFiling => {
-    const unsigned = {
+    const unsigned: Extract<DirectoryChange, { kind: 'retire' }> = {
       kind: 'retire',
       seat: BO.seat,
       filedUpTo: { [vaultRecordKey(VAULT, 'pool')]: 1 },
       statement: attestedBy(BO, 2).statement,
       threshold: 1,
       signatures: []
-    } as DirectoryChange;
+    };
     return {
       company: CO,
       version: 3,
@@ -514,15 +509,10 @@ describe('A PAYMENT THE LEAVING SIGNER CARRIES OUT AFTER THEIR REMOVAL IS RAISED
             signature: sign(directoryChangeMessage(CO, 3, unsigned), ADA.signing.secret)
           }
         ]
-      } as DirectoryChange
+      }
     };
   };
-  /**
-   * One vault: Bo files its pool (`first`) before his removal is raised; after it his device files the pool `after`
-   * and, where `pays`, first the journal line of a payment spending `spent` for 40. Ada's device then reads it with
-   * Bo retired. `held` is the chain's set of notes. Where `deposits` is given, his device also files a deposit journal
-   * holding those coins after the raise.
-   */
+  /** One vault whose pool Bo files before his removal and whose later filings (`after`, `pays`, `deposits`) Ada's device reads with Bo retired. */
   const aVault = async (first: Note[], after: Note[] | null, pays: boolean, deposits?: Note[]) => {
     const kept = new Map<WireRecord, MemorySealedPoolStore>();
     const wrapping = newWrappingKeypair();
@@ -579,7 +569,7 @@ describe('A PAYMENT THE LEAVING SIGNER CARRIES OUT AFTER THEIR REMOVAL IS RAISED
         heldCommitmentOf: async (_v, n) => (n.nonce === change.nonce ? 'c2' : 'c1'),
         paymentsFit: async (notes) => {
           offered.push(...notes);
-          return { of: 'fits' } as never;
+          return { of: 'fits' };
         },
         ...(fileAgain
           ? {
@@ -600,7 +590,7 @@ describe('A PAYMENT THE LEAVING SIGNER CARRIES OUT AFTER THEIR REMOVAL IS RAISED
       [3, ADA.signing.publicKey]
     ]);
     /* RED WHEN: a payment on a staying device is offered the note the leaver's payment already spent. */
-    await holdingsOn(true).fits(VAULT, [{ token, amount: 50n, payee: { kind: 'shielded' } } as never]);
+    await holdingsOn(true).fits(VAULT, [{ token, amount: 50n, payee: { kind: 'shielded' } }]);
     expect(offered).toEqual([change]);
     /* RED WHEN: the next journal line a staying device writes drops the leaver's line, which the chain shows landed. */
     await new PaymentJournalInStore(adas('payment-journal'), VAULT, opener, signers).record(VAULT, {

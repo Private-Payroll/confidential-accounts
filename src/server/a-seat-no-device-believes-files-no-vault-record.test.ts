@@ -25,12 +25,14 @@ import {
   CO,
   type Seat,
   sendAs,
-  vaultRecords
+  vaultRecords,
+  vaultStoreOf
 } from './a-company-of-two-seats.test-support.js';
 import { vaultRecordsRoutes } from './vault-records-route.js';
 
-aCompanyOfTwoSeats((app) => {
-  app.use('/api/vaults', express.json({ limit: '1mb' }));
+aCompanyOfTwoSeats((app, { signedIn, member }) => {
+  app.use('/api/accounts/:id/vaults/:vault/records', signedIn, member, express.json({ limit: '1mb' }));
+  app.use('/api/accounts/:id/vault-records', signedIn, member);
   app.use(vaultRecordsRoutes({ records: vaultRecords, mayTouch: async () => true }));
 });
 
@@ -96,7 +98,7 @@ describe('A SEAT OPENS A VAULT WHOSE RECORDS A NEW SIGNER CANNOT OPEN YET', () =
   });
 
   it('A SEAT THIS DEVICE DOES NOT BELIEVE FILES NOTHING, WHATEVER ROLE ITS DIRECTORY ENTRY NAMES', async () => {
-    const before = (await vaultRecords.of('pool').versions(VAULT)).length;
+    const before = (await vaultStoreOf('pool').versions(VAULT)).length;
     /* Bo is no longer on the account as the chain holds it: no device believes his seat. */
     const held = chains.get(CO)!;
     chains.set(CO, { ...held, seats: { ...held.seats, committee: [ADA.committeeKey], seats: [ADA.seat] } });
@@ -110,7 +112,7 @@ describe('A SEAT OPENS A VAULT WHOSE RECORDS A NEW SIGNER CANNOT OPEN YET', () =
       );
       /* RED WHEN: the rebuild asks only the role its directory entry names, and a seat no device believes files the pool. */
       expect(here.said.join(' ')).toMatch(/seat may not file this vault's records/);
-      expect((await vaultRecords.of('pool').versions(VAULT)).length).toBe(before);
+      expect((await vaultStoreOf('pool').versions(VAULT)).length).toBe(before);
     } finally {
       chains.set(CO, held);
     }

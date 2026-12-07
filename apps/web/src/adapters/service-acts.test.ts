@@ -1,15 +1,18 @@
 // @vitest-environment jsdom
-import { aViewOf } from './page-view.test-support.js';
+import type * as CompanyServiceHereModule from 'vaults-web-shared/company-service-here.js';
+import type * as KeyringModule from 'vaults-web-shared/keyring.js';
+import type * as ServiceTransportModule from 'vaults-web-shared/service-transport.js';
+import type * as WalletAsksModule from 'vaults-web-shared/wallet-asks.js';
 import { describe, expect, it, vi } from 'vitest';
-import type { Hex } from '../../../../src/core/crypto.js';
-import { ACT_REFUSAL } from './refusals.js';
 
-/*
- * THE SERVICE PAGE'S READ OF THE COMPANY'S CHOICE AND ITS ASK OF THE WALLET: the choice in force, the choice being asked for and which
- * seats have filed it, a choice that cannot be read whole and whether it may be filed over, what a filing sends, and what the page says
- * the wallet's stops come to. The keyring, the wallet and the shared reader of the versions are stood in for; the counting of who filed
- * and the page's own choices are the product's.
- */
+import type { Hex } from '../../../../src/core/crypto.js';
+import type * as FilingJudgeModule from './filing-judge.js';
+import { aViewOf } from './page-view.test-support.js';
+import { ACT_REFUSAL } from './refusals.js';
+import type * as VaultPrivateMoneyModule from './vault-private-money.js';
+
+/* The service page's read of the company's choice and its ask of the wallet, with the keyring, the wallet and the shared
+   reader stood in for; the counting of who filed and the page's own choices are the product's. */
 const COMPANY = 'c-1';
 const kr = vi.hoisted(() => ({
   user: { id: 'u1' } as { id: string } | null,
@@ -19,16 +22,16 @@ const kr = vi.hoisted(() => ({
   seat: null as unknown,
   filed: null as unknown,
   /* What the shared reader of the versions was handed to read the company's records with. */
-  reach: null as Record<string, unknown> | null
+  reach: null as CompanyServiceHereModule.ServiceReach | null
 }));
 /* The page's own judges and view, kept as one module across each load of the code under test, so a view a test opens is the one it reads. */
 vi.mock('./filing-judge.js', async (real) => ({
-  ...(await real<typeof import('./filing-judge.js')>())
+  ...(await real<typeof FilingJudgeModule>())
 }));
 vi.mock('vaults-web-shared/keyring.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/keyring.js')>()),
+  ...(await real<typeof KeyringModule>()),
   currentUser: () => kr.user,
-  forgetLocally: () => {},
+  forgetLocally: () => undefined,
   resumeSession: async () => null,
   actOnACompanyInTheWallet: async (intent: Record<string, string>) => {
     kr.acts.push(intent);
@@ -37,13 +40,13 @@ vi.mock('vaults-web-shared/keyring.js', async (real) => ({
 }));
 vi.mock('vaults-web-shared/service-transport.js', async (real) =>
   (await import('./service-in-memory.test-support.js')).withTheView({
-    ...(await real<typeof import('vaults-web-shared/service-transport.js')>()),
+    ...(await real<typeof ServiceTransportModule>()),
     api: async (path: string) => (path.endsWith('/directory') ? { filings: [] } : kr.named)
   })
 );
 /* Who holds the company, as the person's wallet reads it for the view's first read. */
 vi.mock('vaults-web-shared/wallet-asks.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/wallet-asks.js')>()),
+  ...(await real<typeof WalletAsksModule>()),
   holdersFromTheWallet: async () => ({
     holders: {
       committee: [],
@@ -58,12 +61,12 @@ vi.mock('vaults-web-shared/wallet-asks.js', async (real) => ({
   })
 }));
 vi.mock('./vault-private-money.js', async (real) => ({
-  ...(await real<typeof import('./vault-private-money.js')>()),
+  ...(await real<typeof VaultPrivateMoneyModule>()),
   seatAndRecordsHere: async () => kr.seat
 }));
 vi.mock('vaults-web-shared/company-service-here.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/company-service-here.js')>()),
-  companyServiceFiledHere: async (reach: Record<string, unknown>) => {
+  ...(await real<typeof CompanyServiceHereModule>()),
+  companyServiceFiledHere: async (reach: CompanyServiceHereModule.ServiceReach) => {
     kr.reach = reach;
     return kr.filed;
   }
@@ -199,9 +202,7 @@ describe("the company's records the choice of service is read from", () => {
     expect(Object.keys(reach)).not.toContain('api');
     expect(Object.keys(reach)).not.toContain('send');
     const before = view.counts()['records'] ?? 0;
-    await (reach['records'] as (asked: readonly { kind: string; id: string }[]) => Promise<unknown>)([
-      { kind: 'service', id: 'service' }
-    ]);
+    await reach.records([{ kind: 'policy', id: 'company-service' }]);
     expect((view.counts()['records'] ?? 0) - before).toBe(1);
   });
 });
@@ -237,7 +238,8 @@ describe('what the page asks of the wallet when the choice is filed', () => {
       of: SERVICE_ACTED.problem,
       problem: 'not-an-address'
     });
-    expect(await chooseService('u1', aViewOf(COMPANY), { service: 'sideways' as 'none' })).toEqual({
+    // @ts-expect-error a service the page does not offer, as a tampered page could send it
+    expect(await chooseService('u1', aViewOf(COMPANY), { service: 'sideways' })).toEqual({
       of: SERVICE_ACTED.problem,
       problem: 'not-a-choice'
     });

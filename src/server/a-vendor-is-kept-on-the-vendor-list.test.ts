@@ -53,7 +53,7 @@ import {
   KEY,
   LABEL,
   ORIGIN,
-  peopleRecords,
+  recordsUnder,
   sendAs
 } from './a-company-of-two-seats.test-support.js';
 
@@ -120,10 +120,10 @@ describe('A VENDOR ENTRY IS FILED WITH ITS INVITATION, ON A LIST OF ITS OWN', ()
     const people = await readPeopleHere(device);
     expect([...people.people.map((p) => p.person.id), ...people.notBelieved]).not.toContain(made.person);
     /* RED WHEN: a vendor entry is kept under the payroll's kind, so the service would list it with the people. */
-    expect(await peopleRecords().get(CO, 'person', made.person!)).toBeNull();
-    expect((await peopleRecords().get(CO, 'vendor', made.person!))?.facts).toBeUndefined();
+    expect(await (await recordsUnder()).get('person', made.person!)).toBeNull();
+    expect((await (await recordsUnder()).get('vendor', made.person!))?.facts).toBeUndefined();
     /* RED WHEN: a vendor's first version is filed without the entry its filer signed, so no other seat could enter it were it lost. */
-    expect(carriedEntryRefusal((await peopleRecords().get(CO, 'vendor', made.person!))!)).toBeNull();
+    expect(carriedEntryRefusal((await (await recordsUnder()).get('vendor', made.person!))!)).toBeNull();
   });
 
   it('a vendor admitted on the fingerprint they read out is paid where their own wallet said, and sealed their payslips to', async () => {
@@ -170,7 +170,7 @@ describe('A VENDOR ENTRY IS FILED WITH ITS INVITATION, ON A LIST OF ITS OWN', ()
     const read: VendorsHere = await readVendorsHere(device, '2026-11');
     expect(read.vendors.some((v) => v.vendor.id === made.person && v.version === 2)).toBe(true);
     /* RED WHEN: a vendor's admission is filed without the entry its filer signed. */
-    expect(carriedEntryRefusal((await peopleRecords().get(CO, 'vendor', made.person!))!)).toBeNull();
+    expect(carriedEntryRefusal((await (await recordsUnder()).get('vendor', made.person!))!)).toBeNull();
     /* RED WHEN: what a vendor handed over is still waiting once they are admitted. */
     expect((await fromAda(`/api/accounts/${CO}/vendors/${made.person}/handover`, { method: 'GET' })).body).toEqual({
       inbox: null
@@ -324,9 +324,9 @@ describe("A VENDOR'S ADDRESS MOVES ONLY WITH THEIR OWN WALLET", () => {
     const here = await hereOf(made.person!);
     /* The service keeps a version signed by a key that is no seat's, naming no maker. */
     const { madeBy: _m, madeAt: _a, ...unnamed } = here.vendor;
-    await peopleRecords().put(
-      signCompanyFiling(sealVendor({ ...unnamed, name: 'Somebody Else' }, 2, 0, KEY), newSigningKeypair().secret)
-    );
+    await (
+      await recordsUnder()
+    ).put(signCompanyFiling(sealVendor({ ...unnamed, name: 'Somebody Else' }, 2, 0, KEY), newSigningKeypair().secret));
     expect((await readVendorsHere(device)).notBelieved).toContain(made.person);
     const other = await inviteHere(
       ACME,
@@ -385,7 +385,7 @@ describe("A VENDOR IS CHANGED ON A SEAT'S DEVICE", () => {
       endDate: '2027-06-30',
       madeBy: ADA.statement.signingKey
     });
-    expect(openVendor((await peopleRecords().get(CO, 'vendor', made.person!))!, KEY).endDate).toBe('2027-06-30');
+    expect(openVendor((await (await recordsUnder()).get('vendor', made.person!))!, KEY).endDate).toBe('2027-06-30');
     /* RED WHEN: an end date leaves out a month a run has already been raised for. */
     await expect(
       changeVendorHere(device, await hereOf(made.person!), { endDate: '2027-01-31' }, raisedFeb)

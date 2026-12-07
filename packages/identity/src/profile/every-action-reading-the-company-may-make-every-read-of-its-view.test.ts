@@ -1,11 +1,11 @@
 /**
- * Every action that reads the company may make every read of the company's view, each as a read, so a read the view
- * makes never stops an action whose list was written before that read existed. An action that never reads the company
- * is not given them, and no action's list names a route twice.
+ * Every action that reads the company may make every read of its view, each as a read; an action that never reads the
+ * company is not given them, and no action's list names a route twice.
  */
-import { describe, it, expect } from 'vitest';
-import { ACT_INTENTS, routeOf, type CallRoute, type IntentShape } from './act-intents.js';
+import { describe, expect, it } from 'vitest';
+
 import { UPKEEP_CALLS, VIEW_READS } from './act-intent-calls.js';
+import { ACT_INTENTS, type CallRoute, type IntentShape, routeOf } from './act-intents.js';
 
 /* A call the page would make for a route: the account's and a proposal's ids in place of `:record` and `:proposal`, and the query a route names. */
 const QUERY: Record<string, string> = { root: 'ab'.repeat(32), after: '0', limit: '64' };
@@ -14,7 +14,7 @@ const callOf = (r: CallRoute): string =>
   ((r.query ?? []).length === 0 ? '' : `?${(r.query ?? []).map((q) => `${q}=${QUERY[q]}`).join('&')}`);
 const named = (shape: IntentShape, r: CallRoute) =>
   (shape.calls ?? []).some((c) => c.method === r.method && c.path === r.path);
-const intents = Object.entries(ACT_INTENTS) as Array<[string, IntentShape]>;
+const intents = Object.entries(ACT_INTENTS) as [string, IntentShape][];
 /*
  * Taking a seat offered by an invitation reads only the company's directory, before its holder is a member, and lists
  * exactly the routes it calls; it never reads through the company's view.
@@ -47,7 +47,7 @@ describe("the company view's reads in every action", () => {
         'GET /api/accounts/:record',
         'GET /api/accounts/:record/directory',
         'GET /api/accounts/:record/people',
-        'POST /api/proposals/:proposal/standing'
+        'POST /api/accounts/:record/proposals/:proposal/standing'
       ])
     );
     /* RED WHEN: a read the wallet's view makes of the chain itself is listed as one it asks the service for. */

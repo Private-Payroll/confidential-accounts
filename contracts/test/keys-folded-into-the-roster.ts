@@ -8,11 +8,12 @@ import { openAccount, sealAccount } from '../../src/core/account.js';
 import type { Hex } from '../../src/core/crypto.js';
 import { rosterWithVaultKeys, type SignedVaultKeys, vaultKeyIndexOf } from '../../src/core/vault-keys.js';
 import { partVersionsOf, type PostgresStore, versionOf } from '../../src/db/postgres-store.js';
+import type { CompanyWriteScopeOf } from '../../src/db/scopes.js';
 
 /** Folds the keys into the account and its vault key index in one company transaction, each on the version it read. */
 export const keysFoldedIntoTheRoster = async (
-  store: Pick<PostgresStore, 'inCompany'>,
-  accountId: string,
+  store: Pick<PostgresStore, 'at'>,
+  scope: CompanyWriteScopeOf,
   viewingKey: string,
   label: CompanyLabel | string,
   account: string,
@@ -23,7 +24,8 @@ export const keysFoldedIntoTheRoster = async (
   const accountAddress = readAccountAddress(account);
   if (companyLabel === null || accountAddress === null)
     throw new Error('keys are folded only for a company label and an account address');
-  await store.inCompany(accountId, async (ops) => {
+  const accountId = scope.company;
+  await store.at(scope).write(async (ops) => {
     const rec = await ops.getAccount();
     if (rec === null) throw new Error(`no account ${accountId} is kept, so no keys were folded into it`);
     const next = rosterWithVaultKeys(

@@ -12,14 +12,16 @@ import { z } from 'zod';
 import type { KeptSuperAdminChange } from '../core/committee-kept.js';
 import type { Hex } from '../core/crypto.js';
 import { type PostgresStore, versionOf } from '../db/postgres-store.js';
+import type { CompanyWriteScopeOf } from '../db/scopes.js';
 import { bare as fold } from '../midnight/account-deploy.js';
 import type { AuthorityRead } from '../midnight/ledger.js';
 import { SUPER_ADMIN_HEADER, superAdminAsksOf } from '../midnight/super-admin-request.js';
 import { sameCommittee, sameCommitteeKey } from '../midnight/vault-committee.js';
+import { companyScopeOf } from './request-scope.js';
 import { theLedgersCheck } from './super-admin-guard.js';
 
 /** Where the changes of the super admins are kept. */
-export type SuperAdminChangesStore = Pick<PostgresStore, 'listSuperAdminChanges' | 'inCompany'>;
+export type SuperAdminChangesStore = Pick<PostgresStore, 'at'>;
 
 /** The version each change was read at, which a write of the list names. */
 const versionsRead = (changes: readonly KeptSuperAdminChange[]): ReadonlyMap<string, number> =>
@@ -75,26 +77,9 @@ const bytesOf = (c: Pick<KeptSuperAdminChange, 'company' | 'salt' | 'change'>, a
   superAdminChangeBytes(c.company, account, c.salt, c.change);
 const idOf = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 
-/**
- * The committees the changes kept for a company name, at the counter the account's change was raised at: the guard
- * lets a joining key in only while a change kept at the account's counter names it.
- */
-export const changesNamingAt = async (
-  store: SuperAdminChangesStore,
-  accountId: string,
-  address: string,
-  counter: bigint
-) =>
-  (await store.listSuperAdminChanges(accountId))
-    .filter(
-      (c) =>
-        fold(c.change.contracts[0]!.address) === fold(address) && c.change.contracts[0]!.counter === counter.toString()
-    )
-    .map((c) => ({ to: { committee: c.change.committee } }));
-
 /** The changes kept for a company, as a super admin's device reads them: every signature in them is checked again there. */
-export const changesKeptFor = async (store: SuperAdminChangesStore, accountId: string) =>
-  (await store.listSuperAdminChanges(accountId)).map(({ accountId: _company, ...c }) => c);
+export const changesKeptFor = async (store: SuperAdminChangesStore, scope: CompanyWriteScopeOf) =>
+  (await store.at(scope).read((rows) => rows.listSuperAdminChanges())).map(({ accountId: _company, ...c }) => c);
 
 /** Adds the routes that keep a raised change and a joining key's signature on it, behind the super admins' guard. */
 export function superAdminChangeRoutes(r: express.Router, deps: SuperAdminChangesDeps): void {
@@ -175,7 +160,7 @@ export function superAdminChangeRoutes(r: express.Router, deps: SuperAdminChange
     }
     const kept: KeptSuperAdminChange = { accountId, chainId: idOf(bytes), ...body.data, joined: [] };
     /* Read and written in one of the company's transactions, so a raise or a join kept meanwhile is not written over. */
-    await deps.store.inCompany(accountId, async (ops) => {
+    await deps.store.at(companyScopeOf(res)).write(async (ops) => {
       const now = await ops.listSuperAdminChanges();
       /* A change already kept stays as it is, with its joins. */
       if (now.some((c) => c.chainId === kept.chainId)) return;
@@ -195,7 +180,10 @@ export function superAdminChangeRoutes(r: express.Router, deps: SuperAdminChange
       return;
     }
     const accountId = String(req.params.id);
-    const kept = (await deps.store.listSuperAdminChanges(accountId)).find((c) => c.chainId === body.data.chainId);
+    const company = deps.store.at(companyScopeOf(res));
+    const kept = (await company.read((rows) => rows.listSuperAdminChanges())).find(
+      (c) => c.chainId === body.data.chainId
+    );
     if (kept === undefined) {
       refuse(
         res,
@@ -235,7 +223,7 @@ export function superAdminChangeRoutes(r: express.Router, deps: SuperAdminChange
       return;
     }
     /* Read again in the company's transaction, so a join or a raise kept meanwhile is not written over. */
-    const joined = await deps.store.inCompany(accountId, async (ops) => {
+    const joined = await company.write(async (ops) => {
       const now = await ops.listSuperAdminChanges();
       const still = now.find((c) => c.chainId === kept.chainId);
       if (still === undefined) return null;

@@ -11,6 +11,7 @@ import { signRecordsKey } from 'midnight-identity/profile/records-key';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import type { PostgresStore } from '../db/postgres-store.js';
+import type { CompanyWriteScopeOf } from '../db/scopes.js';
 import { MidnightCommitments } from '../midnight/commitments.js';
 import { freshStore } from '../testing/fresh-store.js';
 import { AccountService, openAccount } from './account.js';
@@ -45,6 +46,7 @@ const hex = (n: number) => n.toString(16).padStart(2, '0').repeat(32) as Hex;
 let store: PostgresStore;
 let accounts: AccountService;
 let company: string;
+let scope: CompanyWriteScopeOf;
 let viewingKey: Hex;
 let ada: { signerId: string; signingSecret: Hex };
 let bo: { signerId: string; signingSecret: Hex };
@@ -68,12 +70,13 @@ beforeEach(async () => {
     label
   );
   company = created.account.id;
+  scope = created.scope;
   viewingKey = created.viewingKey;
   ada = created.secrets[0]!;
   bo = created.secrets[1]!;
-  const held = (await store.getAccount(company))!;
+  const held = (await store.at(scope).read((r) => r.getAccount()))!;
   recorded = held.contractAddress;
-  roster = openAccount(held, viewingKey, await store.newestRoster(company));
+  roster = openAccount(held, viewingKey, await store.at(scope).read((r) => r.newestRoster()));
 });
 
 const signed = (who: { signerId: string; signingSecret: Hex }, n: number, by = who) =>

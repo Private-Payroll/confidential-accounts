@@ -38,13 +38,17 @@ import { z } from 'zod';
 
 import type { Hex } from '../core/crypto.js';
 import { NothingWasSent } from '../core/jobs.js';
+import { PostgresStore } from '../db/postgres-store.js';
 import { SUPER_ADMIN_HEADER, superAdminHeaderFor, superAdminRequestBytes } from '../midnight/super-admin-request.js';
 import { companyLabelFrom } from '../testing/branded-ids.js';
-import { freshStore } from '../testing/fresh-store.js';
+import { freshDatabase } from '../testing/fresh-store.js';
 import { portOf } from '../testing/port-of.js';
+import { aCompanyMade } from '../testing/scopes-through-their-checks.js';
+import { signedInByTheTestHeader } from '../testing/signed-in-here.js';
 import { readProvenTransaction } from '../wiring/proven-submission.js';
 import { type CompanyVaultDeps, companyVaultRoutes } from './company-vaults.js';
 import { account } from './company-vaults.test-support.js';
+import { companyCheck } from './readers-route.js';
 import { committeeChangeWith } from './vault-chain.js';
 
 type Key = L.SignatureVerifyingKey;
@@ -312,7 +316,13 @@ let chain: Chain;
 /** Every update a device asked the service to send, and whether the account read current at the indexer when it asked. */
 let asked: { address: string; accountReadCurrent: boolean }[] = [];
 
-const call = async (path: string, method: 'GET' | 'POST', body?: unknown, headers: Record<string, string> = {}) => {
+/* A request names its person; one that names none is the company's member's, signed in with no super admin header. */
+const call = async (
+  path: string,
+  method: 'GET' | 'POST',
+  body?: unknown,
+  headers: Record<string, string> = { 'x-test-person': 'member' }
+) => {
   const res = await fetch(`${base}${path}`, {
     method,
     headers: { 'content-type': 'application/json', ...headers },
@@ -409,15 +419,12 @@ beforeEach(async () => {
   asked = [];
   chain = theChain();
   /* The service's store, on the test's own database, holding the company. */
-  const store = await freshStore();
-  await store.createAccount(account({ id: COMPANY_ID }));
+  const { sql } = await freshDatabase();
+  const store = await PostgresStore.open(sql);
+  await aCompanyMade(store, account({ id: COMPANY_ID, memberUserIds: ['member'] }));
   const deps: CompanyVaultDeps = only("the service's doors", {
-    signedIn: ((req, _res, next) => {
-      const p = req.headers['x-test-person'];
-      if (typeof p === 'string') (req as { userId?: string }).userId = p;
-      next();
-    }) as express.RequestHandler,
-    member: ((_req, _res, next) => next()) as express.RequestHandler,
+    signedIn: signedInByTheTestHeader(() => sql),
+    member: companyCheck,
     store,
     company: async (id: string) =>
       id === COMPANY_ID

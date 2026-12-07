@@ -41,7 +41,7 @@ describe('against a real database', { timeout: 20_000 }, () => {
   let url: string;
 
   beforeEach(async () => {
-    ({ sql, url } = await emptyDatabase());
+    ({ owner: sql, ownerUrl: url } = await emptyDatabase());
     dir = mkdtempSync(join(tmpdir(), 'mig-'));
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));

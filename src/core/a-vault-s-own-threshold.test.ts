@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 
 import { TEST_TOKEN } from '../testing/assets.js';
 import { freshStore } from '../testing/fresh-store.js';
-import { AccountService, openAccount } from './account.js';
+import { AccountService, type CreatedAccount, openAccount } from './account.js';
 import { NO_ASSET } from './assets.js';
 import type { Hex } from './crypto.js';
 import { commit, newProposalSalt } from './crypto.js';
@@ -55,10 +55,9 @@ async function openAccountAt3(h: Awaited<ReturnType<typeof harness>>) {
 /** Gives `FAST` a threshold of 2 on an account whose own threshold is 3, through a governed round all three signers approve. */
 async function giveFastItsOwnThreshold(
   h: Awaited<ReturnType<typeof harness>>,
-  account: { id: string },
-  viewingKey: Hex
+  { account, viewingKey, scope }: CreatedAccount
 ) {
-  const opened = openAccount(await h.accounts.require(account.id), viewingKey);
+  const opened = openAccount(await h.accounts.require(scope), viewingKey);
   const refs = opened.signers.map((s) => ({ signerId: s.id, leaf: s.leafCommitment! }));
   const payloadHash = SimulatedCommitments.vaultThresholdPayload(FAST, 2);
   const change = { asset: NO_ASSET, amount: 0n, batchDigest: commit('', ''), salt: newProposalSalt() };
@@ -73,13 +72,14 @@ describe("the bar is the vault's own, and absence inherits the account's", () =>
   it('publishes the exception on the boundary, and only the exception', async () => {
     // RED WHEN the boundary publishes a row per vault rather than the one exception set: a copied account number goes stale when it moves.
     const h = await harness();
-    const { account, viewingKey } = await openAccountAt3(h);
+    const c = await openAccountAt3(h);
+    const { account } = c;
 
     const before = (await h.accounts.ledgerStatus(account.id))!;
     expect(before.vaultThresholds).toEqual([]);
     expect(before.threshold).toBe(3);
 
-    await giveFastItsOwnThreshold(h, account, viewingKey);
+    await giveFastItsOwnThreshold(h, c);
 
     const after = (await h.accounts.ledgerStatus(account.id))!;
     expect(after.vaultThresholds).toEqual([{ vault: FAST, threshold: 2 }]);
@@ -95,11 +95,10 @@ describe("a governance round is judged by the ACCOUNT's threshold, never a vault
   /** Raises through the ledger a run round carrying a real vault, so `requireApproved` is handed a proposal whose vault has its own bar. */
   async function runRoundNaming(
     h: Awaited<ReturnType<typeof harness>>,
-    account: { id: string },
-    viewingKey: Hex,
+    { account, viewingKey, scope }: CreatedAccount,
     vault: Hex
   ) {
-    const opened = openAccount(await h.accounts.require(account.id), viewingKey);
+    const opened = openAccount(await h.accounts.require(scope), viewingKey);
     const refs = opened.signers.map((s) => ({ signerId: s.id, leaf: s.leafCommitment! }));
     const change = {
       asset: TEST_TOKEN,
@@ -114,11 +113,10 @@ describe("a governance round is judged by the ACCOUNT's threshold, never a vault
   /** The governance round the contract allows: `noVault()`, named out loud. */
   async function governanceRound(
     h: Awaited<ReturnType<typeof harness>>,
-    account: { id: string },
-    viewingKey: Hex,
+    { account, viewingKey, scope }: CreatedAccount,
     payloadHash: Hex
   ) {
-    const opened = openAccount(await h.accounts.require(account.id), viewingKey);
+    const opened = openAccount(await h.accounts.require(scope), viewingKey);
     const refs = opened.signers.map((s) => ({ signerId: s.id, leaf: s.leafCommitment! }));
     const change = {
       asset: TEST_TOKEN,
@@ -135,10 +133,11 @@ describe("a governance round is judged by the ACCOUNT's threshold, never a vault
     // The recovery path: under a vault-aware bar two of three signatures would move the account's threshold. The third
     // approval proves the refusal moved from the threshold gate to the payload check (this proposal is a run).
     const h = await harness();
-    const { account, viewingKey } = await openAccountAt3(h);
-    await giveFastItsOwnThreshold(h, account, viewingKey);
+    const c = await openAccountAt3(h);
+    const { account } = c;
+    await giveFastItsOwnThreshold(h, c);
 
-    const { id, refs } = await runRoundNaming(h, account, viewingKey, FAST);
+    const { id, refs } = await runRoundNaming(h, c, FAST);
 
     await h.ledger.approve(account.id, id, at(refs, 1));
 
@@ -158,10 +157,11 @@ describe("a governance round is judged by the ACCOUNT's threshold, never a vault
   it("refuses to lower a vault's bar on the authority of that same lowered bar", async () => {
     // RED WHEN a vault's own lowered bar can lower it further: from 1, one signature would move it thereafter.
     const h = await harness();
-    const { account, viewingKey } = await openAccountAt3(h);
-    await giveFastItsOwnThreshold(h, account, viewingKey);
+    const c = await openAccountAt3(h);
+    const { account } = c;
+    await giveFastItsOwnThreshold(h, c);
 
-    const { id, refs } = await runRoundNaming(h, account, viewingKey, FAST);
+    const { id, refs } = await runRoundNaming(h, c, FAST);
 
     await h.ledger.approve(account.id, id, at(refs, 1));
 
@@ -182,15 +182,16 @@ describe("a governance round is judged by the ACCOUNT's threshold, never a vault
     // `FAST` above the account (5 against 3), so a bar that takes the stricter of the two is told apart from one that
     // does not look the vault up; the ledger puts no upper bound on a vault's threshold.
     const h = await harness();
-    const { account, viewingKey } = await openAccountAt3(h);
+    const c = await openAccountAt3(h);
+    const { account } = c;
 
     const seat = SimulatedCommitments.vaultThresholdPayload(FAST, 5);
-    const seatRound = await governanceRound(h, account, viewingKey, seat);
+    const seatRound = await governanceRound(h, c, seat);
     for (const r of seatRound.refs.slice(1)) await h.ledger.approve(account.id, seatRound.id, r);
     await h.ledger.setVaultThreshold(account.id, FAST, 5, seatRound.id, at(seatRound.refs, 0));
     expect((await h.ledger.status(account.id))!.vaultThresholds).toEqual([{ vault: FAST, threshold: 5 }]);
 
-    const { id, refs } = await runRoundNaming(h, account, viewingKey, FAST);
+    const { id, refs } = await runRoundNaming(h, c, FAST);
     await h.ledger.approve(account.id, id, at(refs, 1));
 
     // Two is short of the account's three, and the message names three, not five.
@@ -210,17 +211,18 @@ describe("a governance round is judged by the ACCOUNT's threshold, never a vault
     // The sentinel `noVault()` can be a live key in the map: seated at 1 on an account of 3, a bar that looks a governance
     // round's vault up finds 1. The positive control here is a real success, the payload being the threshold's.
     const h = await harness();
-    const { account, viewingKey } = await openAccountAt3(h);
+    const c = await openAccountAt3(h);
+    const { account } = c;
     const NONE = SimulatedCommitments.noVault();
 
     const seat = SimulatedCommitments.vaultThresholdPayload(NONE, 1);
-    const seatRound = await governanceRound(h, account, viewingKey, seat);
+    const seatRound = await governanceRound(h, c, seat);
     for (const r of seatRound.refs.slice(1)) await h.ledger.approve(account.id, seatRound.id, r);
     await h.ledger.setVaultThreshold(account.id, NONE, 1, seatRound.id, at(seatRound.refs, 0));
     expect((await h.ledger.status(account.id))!.vaultThresholds).toEqual([{ vault: NONE, threshold: 1 }]);
 
     const payload = SimulatedCommitments.signerThresholdPayload(2);
-    const { id, refs } = await governanceRound(h, account, viewingKey, payload);
+    const { id, refs } = await governanceRound(h, c, payload);
 
     // The raise's own approval meets the sentinel's bar of 1, not the account's three, and the account's is the one.
     await expect(h.ledger.setThreshold(account.id, 2, id, at(refs, 0))).rejects.toThrow(
@@ -237,10 +239,11 @@ describe("a governance round is judged by the ACCOUNT's threshold, never a vault
   it('refuses a removeSigner round that has only met the vault it names', async () => {
     // `removeSigner`, the recovery path with the worst consequence (a seat removed for good), shares the same bar; same shape as above.
     const h = await harness();
-    const { account, viewingKey } = await openAccountAt3(h);
-    await giveFastItsOwnThreshold(h, account, viewingKey);
+    const c = await openAccountAt3(h);
+    const { account } = c;
+    await giveFastItsOwnThreshold(h, c);
 
-    const { id, refs } = await runRoundNaming(h, account, viewingKey, FAST);
+    const { id, refs } = await runRoundNaming(h, c, FAST);
     const doomed = at(refs, 2).leaf;
     const before = (await h.ledger.status(account.id))!.signerCount;
 

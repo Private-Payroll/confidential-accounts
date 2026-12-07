@@ -24,7 +24,7 @@ describe('the service keeps no copy of the account threshold', () => {
     /* RED WHEN: openAccount takes the threshold of a stored policy back into the opened account. */
     const h = await harness();
     const c = await h.accounts.create('Northwind Ltd', THREE, 2, undefined, drawCompanyLabel());
-    const rec = await h.accounts.require(c.account.id);
+    const rec = await h.accounts.require(c.scope);
     const old = {
       ...rec,
       sealedPolicy: sealRecord(

@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { describeDb } from '../db/connect.js';
 import { theNetwork } from '../midnight/network.js';
 import { aDatabaseForTheWholeFile } from '../testing/fresh-store.js';
+import { aCompanyMade } from '../testing/scopes-through-their-checks.js';
 import { deploymentRecordPath, storeDir } from '../wiring/deployment.js';
 import {
   aProjectTokenSettingForTheNetwork,
@@ -33,7 +34,7 @@ const database = (await aDatabaseForTheWholeFile()).url;
 /** A database two ledgers have written to: a company each ledger opened. */
 const twoLedgers = await aDatabaseForTheWholeFile();
 for (const wiring of ['simulated', 'chain'] as const) {
-  await twoLedgers.store.createAccount({
+  await aCompanyMade(twoLedgers.store, {
     id: `acc_${wiring}`,
     createdAt: '2026-11-01T00:00:00.000Z',
     keyEpoch: 0,

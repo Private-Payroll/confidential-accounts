@@ -2,6 +2,7 @@ import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { partVersionsOf, type PostgresStore } from '../db/postgres-store.js';
+import type { CompanyWriteScopeOf } from '../db/scopes.js';
 import { freshStore } from '../testing/fresh-store.js';
 import { AccountService, openAccount, sealAccount } from './account.js';
 import { companyForSession, NoCompanyAddress } from './company-address.js';
@@ -27,9 +28,12 @@ const DEPLOYED = 'a1'.repeat(32);
 /** Writes the account's address and where it came from, on the version of them read. */
 const deployed = async (
   store: PostgresStore,
-  id: string,
+  scope: CompanyWriteScopeOf,
   d: Pick<SealedAccount, 'contractAddress' | 'addressSource'>
-) => store.writeDeploy(id, d, partVersionsOf((await store.getAccount(id))!).deploy);
+) => {
+  const kept = (await store.at(scope).read((r) => r.getAccount()))!;
+  await store.at(scope).write((ops) => ops.writeDeploy(d, partVersionsOf(kept).deploy));
+};
 
 const refusalOf = async (run: () => Promise<unknown>): Promise<NoCompanyAddress> => {
   try {
@@ -68,15 +72,15 @@ describe('§1 — THE LEDGER SAYS WHERE THE ADDRESS CAME FROM, IN THE SAME VALUE
 
     expect(made.account.addressSource).toBe('simulated');
     /* On the stored record too: this is decided before any viewing key is supplied. */
-    expect((await store.getAccount(made.account.id))!.addressSource).toBe('simulated');
+    expect((await store.at(made.scope).read((r) => r.getAccount()))!.addressSource).toBe('simulated');
   });
 
   it('AND THE SOURCE SURVIVES A RE-SEAL — dropping it is dropping the guard', async () => {
     /* Put there apart from the write path under test, so a re-seal that writes nothing cannot agree with itself. */
     const { store, accounts } = await world();
     const made = await accounts.create('Acme', ada, 1, undefined, drawCompanyLabel());
-    await deployed(store, made.account.id, { contractAddress: DEPLOYED, addressSource: 'chain' });
-    const rec = (await store.getAccount(made.account.id))!;
+    await deployed(store, made.scope, { contractAddress: DEPLOYED, addressSource: 'chain' });
+    const rec = (await store.at(made.scope).read((r) => r.getAccount()))!;
 
     const round = sealAccount(openAccount(rec, made.viewingKey), made.viewingKey, rec.pendingSigners, rec.keyEpoch);
     expect(round.addressSource).toBe('chain');
@@ -90,8 +94,8 @@ describe('§2 — A COMPANY WHOSE ADDRESS NO CHAIN ASSIGNED NAMES NO ACCOUNT', (
     const made = await accounts.create('Acme', ada, 1, undefined, drawCompanyLabel());
 
     /* Its keys are still the label's, so it opens; it offers a wallet no account to read. */
-    const named = await companyForSession(store, 'usr_1', made.account.id);
-    expect(named.label).toBe((await store.getAccount(made.account.id))!.companyLabel);
+    const named = await companyForSession(store, made.scope);
+    expect(named.label).toBe((await store.at(made.scope).read((r) => r.getAccount()))!.companyLabel);
     /* RED WHEN an address no chain gave is named to a wallet as the account carrying the label. */
     expect(named.account).toBeNull();
   });
@@ -100,10 +104,10 @@ describe('§2 — A COMPANY WHOSE ADDRESS NO CHAIN ASSIGNED NAMES NO ACCOUNT', (
     const { store, accounts } = await world();
     const made = await accounts.create('Acme', ada, 1, undefined, drawCompanyLabel());
     /* Upper-cased: the answer folds case, so two spellings of one company never become two. */
-    await deployed(store, made.account.id, { contractAddress: DEPLOYED.toUpperCase(), addressSource: 'chain' });
+    await deployed(store, made.scope, { contractAddress: DEPLOYED.toUpperCase(), addressSource: 'chain' });
 
-    expect(await companyForSession(store, 'usr_1', made.account.id)).toEqual({
-      label: (await store.getAccount(made.account.id))!.companyLabel,
+    expect(await companyForSession(store, made.scope)).toEqual({
+      label: (await store.at(made.scope).read((r) => r.getAccount()))!.companyLabel,
       account: DEPLOYED
     });
   });
@@ -112,16 +116,20 @@ describe('§2 — A COMPANY WHOSE ADDRESS NO CHAIN ASSIGNED NAMES NO ACCOUNT', (
     /* RED WHEN an absent source reads as a chain's: nothing can vouch for an account recorded before the field. */
     const { store, accounts } = await world();
     const made = await accounts.create('Acme', ada, 1, undefined, drawCompanyLabel());
-    await deployed(store, made.account.id, { contractAddress: DEPLOYED });
+    await deployed(store, made.scope, { contractAddress: DEPLOYED });
 
-    expect((await companyForSession(store, 'usr_1', made.account.id)).account).toBeNull();
+    expect((await companyForSession(store, made.scope)).account).toBeNull();
   });
 
-  it('and a company that is not yours is still not found, before any of this is asked', async () => {
-    /* Membership is answered first, or the refusal would tell a stranger that an account id exists. */
+  it("another company's scope names that company, never this one, and a company keeping no account is not found", async () => {
+    /* RED WHEN the company is read from anything but the scope its check made. */
     const { store, accounts } = await world();
     const made = await accounts.create('Acme', ada, 1, undefined, drawCompanyLabel());
-    expect((await refusalOf(() => companyForSession(store, 'usr_2', made.account.id))).code).toBe('company-not-yours');
+    const other = await accounts.create('Globex', ada, 1, undefined, drawCompanyLabel());
+    expect((await companyForSession(store, made.scope)).label).toBe(made.account.companyLabel);
+    expect((await companyForSession(store, other.scope)).label).toBe(other.account.companyLabel);
+    const { scope: empty } = await store.makeCompany('acc_keeps_nothing', async () => undefined);
+    expect((await refusalOf(() => companyForSession(store, empty))).code).toBe('company-not-yours');
   });
 });
 
@@ -131,7 +139,7 @@ describe('§3 — DEVELOPMENT KEEPS WORKING, DELIBERATELY AND NOT BY DEFAULT', (
     const made = await accounts.create('Acme', ada, 1, undefined, drawCompanyLabel());
 
     vi.stubEnv('ALLOW_SIMULATED_COMPANY_ADDRESS', '1');
-    expect((await companyForSession(store, 'usr_1', made.account.id)).account).toBe(made.account.contractAddress);
+    expect((await companyForSession(store, made.scope)).account).toBe(made.account.contractAddress);
   });
 
   it('WITH IT OFF THE SAME CALL NAMES NO ACCOUNT — the setting is the only difference', async () => {
@@ -139,14 +147,14 @@ describe('§3 — DEVELOPMENT KEEPS WORKING, DELIBERATELY AND NOT BY DEFAULT', (
     const made = await accounts.create('Acme', ada, 1, undefined, drawCompanyLabel());
 
     vi.stubEnv('ALLOW_SIMULATED_COMPANY_ADDRESS', '1');
-    expect((await companyForSession(store, 'usr_1', made.account.id)).account).toBe(made.account.contractAddress);
+    expect((await companyForSession(store, made.scope)).account).toBe(made.account.contractAddress);
 
     vi.stubEnv('ALLOW_SIMULATED_COMPANY_ADDRESS', '0');
-    expect((await companyForSession(store, 'usr_1', made.account.id)).account).toBeNull();
+    expect((await companyForSession(store, made.scope)).account).toBeNull();
   });
 
   it('IT IS NOT A PARAMETER, SO NO REQUEST CAN REACH IT', () => {
     /* No argument can ask to be served anyway, so no route can forward a request field into one. */
-    expect(companyForSession.length).toBe(3);
+    expect(companyForSession.length).toBe(2);
   });
 });

@@ -6,7 +6,7 @@ vi.mock('midnight-identity/network', async (original) =>
 import { newWords } from 'midnight-identity';
 import { type CompanyLabel, drawCompanyLabel, readCompanyLabel } from 'midnight-identity/profile/company-label';
 
-import { partVersionsOf } from '../db/postgres-store.js';
+import { deployedAt, present } from '../testing/an-account-harness.js';
 import { registryWithTestPrivateForms } from '../testing/assets.js';
 import { TEST_TOKEN } from '../testing/assets.js';
 import { freshStore } from '../testing/fresh-store.js';
@@ -14,19 +14,13 @@ import { payeeFor } from '../testing/payees.js';
 import { aRunDrawnHere, type CompanyHere, payeeHere, payingStateOf } from '../testing/payslips-of-a-run-drawn-here.js';
 import { AccountService } from './account.js';
 import type { AssetRegistry } from './assets.js';
-import { companyForOffer } from './company-address.js';
+import { companyUnderLabel } from './company-address.js';
 import type { Hex } from './crypto.js';
 import { SimulatedCommitments, SimulatedLedger } from './ledger.js';
 import { PayrollService } from './payroll.js';
 import { payslipKeypairForWallet } from './payslip-key.js';
-import { NOT_YOUR_PAYSLIP, openPayslip, type SealedPayslip } from './payslip-open.js';
-import type { RosterEmployee, SealedAccount } from './types.js';
-
-/** The value, or a failure that says one was missing: an index that finds nothing is a broken test, not a value to carry on with. */
-function present<T>(value: T | undefined): T {
-  if (value === undefined) throw new Error('expected a value here, and there was none');
-  return value;
-}
+import { NotYourPayslip, openPayslip, type SealedPayslip } from './payslip-open.js';
+import type { RosterEmployee } from './types.js';
 
 const ORIGIN = 'https://payroll.example';
 
@@ -41,16 +35,6 @@ const harness = async (registry: AssetRegistry = registryWithTestPrivateForms())
 };
 type H = Awaited<ReturnType<typeof harness>>;
 
-/** Writes where the company's account is, as its deploy writes it. */
-const deployedAt = async (h: H, id: string, at: Partial<Pick<SealedAccount, 'contractAddress' | 'addressSource'>>) => {
-  const kept = await h.accounts.require(id);
-  await h.store.writeDeploy(
-    id,
-    { contractAddress: kept.contractAddress, addressSource: kept.addressSource, ...at },
-    partVersionsOf(kept).deploy
-  );
-};
-
 /** What a payee's device does: asks for every slip of the company's months, in the order given, and keeps those its key opens. */
 const slipsOpenedBy = async (
   h: H,
@@ -63,7 +47,7 @@ const slipsOpenedBy = async (
       openPayslip(s, secret);
       return true;
     } catch (e) {
-      if (!(e instanceof Error) || e.message !== NOT_YOUR_PAYSLIP) throw e;
+      if (!(e instanceof NotYourPayslip)) throw e;
       return false;
     }
   });
@@ -71,17 +55,18 @@ const BOTH = ['2026-09', '2026-08'] as const;
 
 /** A company with a label, which is what a payslip key is derived from, and an account from a chain. */
 const company = async (h: H) => {
-  const { account, viewingKey } = await h.accounts.create(
+  const { account, viewingKey, scope } = await h.accounts.create(
     'Acme',
     [{ name: 'Ada', role: 'admin' as const }],
     1,
     undefined,
     drawCompanyLabel()
   );
-  const rec = await h.accounts.require(account.id);
-  await deployedAt(h, account.id, { addressSource: 'chain' });
+  const rec = await h.accounts.require(scope);
+  await deployedAt(h, scope, { addressSource: 'chain' });
   return {
     accountId: account.id,
+    scope,
     viewingKey,
     address: String(rec.contractAddress).toLowerCase(),
     label: rec.companyLabel!,
@@ -122,11 +107,11 @@ const hireHere = (
 /** The period's run, drawn on a signer's device over the people it admitted; its id. */
 const drawHere = async (h: H, c: C, period: string): Promise<string> =>
   aRunDrawnHere(
-    h.store,
+    h.store.at(c.scope),
     c.here,
     period,
     h.people.filter((p) => p.accountId === c.accountId),
-    (await companyForOffer(h.store, c.accountId))?.account ?? null
+    (await companyUnderLabel(h.store, c.label))?.account ?? null
   );
 
 describe("an employee sees each payment made to them, and nobody else's", () => {
@@ -155,7 +140,7 @@ describe("an employee sees each payment made to them, and nobody else's", () => 
       expect(opened.payslip.period).toBe(s.period);
       expect(opened.issuedBy).toBe(c.label);
       /* And a colleague's key opens none of them. */
-      expect(() => openPayslip(s, eli.keys.secret)).toThrow(NOT_YOUR_PAYSLIP);
+      expect(() => openPayslip(s, eli.keys.secret)).toThrow(NotYourPayslip);
     }
     /* Eli's are Eli's. */
     expect(
@@ -221,7 +206,7 @@ describe('a payslip still opens after its company moves to a new address', () =>
 
     /* The company moves. */
     const moved = 'cd'.repeat(32);
-    await deployedAt(h, c.accountId, { contractAddress: moved });
+    await deployedAt(h, c.scope, { contractAddress: moved });
     await drawHere(h, c, '2026-09');
 
     // A payee who knows the company by its label is told the account carrying it now. RED WHEN it answers the old account, or another company's.
@@ -245,9 +230,7 @@ describe('a payslip still opens after its company moves to a new address', () =>
       );
       expect(openPayslip(s, fromTheWallet.secret).payslip.name).toBe('Dana');
       /* The key for another company's label is a different key, and opens neither. */
-      expect(() => openPayslip(s, payslipKeypairForWallet(words, other.label, ORIGIN).secret)).toThrow(
-        NOT_YOUR_PAYSLIP
-      );
+      expect(() => openPayslip(s, payslipKeypairForWallet(words, other.label, ORIGIN).secret)).toThrow(NotYourPayslip);
     }
   });
 
@@ -258,7 +241,7 @@ describe('a payslip still opens after its company moves to a new address', () =>
     await drawHere(h, c, '2026-08');
     const words = newWords();
     /* The company moves between Eli's acceptance, from a code naming the label his key came from, and the admission. */
-    await deployedAt(h, c.accountId, { contractAddress: 'ef'.repeat(32) });
+    await deployedAt(h, c.scope, { contractAddress: 'ef'.repeat(32) });
     const eli = hireHere(h, c, 'Eli', 1_00n, words, c.label, 'b2');
     await drawHere(h, c, '2026-09');
     /* RED WHEN the slip names anything but the label the payee's key was worked out from. */
@@ -276,7 +259,7 @@ describe('a payslip still opens after its company moves to a new address', () =>
     const c = await company(h);
     const words = newWords();
     const old = hireHere(h, c, 'Dana', 1_00n, words, null, 'a1');
-    await deployedAt(h, c.accountId, { contractAddress: 'ef'.repeat(32) });
+    await deployedAt(h, c.scope, { contractAddress: 'ef'.repeat(32) });
     await drawHere(h, c, '2026-09');
     /* RED WHEN the slip names the account's address rather than the label the key came from. */
     const [slip] = await slipsOpenedBy(h, c.label, ['2026-09'], old.keys.secret);

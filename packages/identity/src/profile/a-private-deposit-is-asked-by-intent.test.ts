@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { readActEnded } from './act-channel.js';
-import { RequestError, intentShapeOf, parseAsk, routeOf } from './request.js';
 
-/*
- * **A PRIVATE DEPOSIT IS ASKED OF THE WALLET BY INTENT, NAMING ONLY IDS, A TOKEN AND AN AMOUNT.** The wallet builds,
- * proves, pays and signs everything the deposit makes from its own reads; the page names the company, the vault, the
- * private token and the amount, may be asked only for the calls the entry lists, and hears back only public facts.
+import { readActEnded } from './act-channel.js';
+import { intentShapeOf, parseAsk, RequestError, routeOf } from './request.js';
+
+/**
+ * A private deposit is asked of the wallet by intent, naming only ids, a token and an amount. The wallet asks the page
+ * only for the calls the entry lists, and the page hears back only public facts.
  */
 
 const NOW = 1_755_000_000_000;
@@ -73,8 +73,10 @@ describe('a private deposit is one act, by intent', () => {
     const shape = intentShapeOf('private-deposit')!;
     /* RED WHEN: the deposit's one transaction is not counted as sent, so a refused relay shows as nothing out. */
     expect(routeOf(shape, 'POST', `/api/accounts/acc_1/vaults/${VAULT}/deposit`)?.sends).toBe(true);
-    expect(routeOf(shape, 'PUT', `/api/vaults/${VAULT}/records/pool/2`)).not.toBeNull();
-    expect(routeOf(shape, 'GET', `/api/vaults/${VAULT}/records/deposit-journal/versions`)).not.toBeNull();
+    expect(routeOf(shape, 'PUT', `/api/accounts/acc_1/vaults/${VAULT}/records/pool/2`)).not.toBeNull();
+    expect(
+      routeOf(shape, 'GET', `/api/accounts/acc_1/vaults/${VAULT}/records/deposit-journal/versions`)
+    ).not.toBeNull();
     expect(routeOf(shape, 'POST', '/api/accounts/acc_1/manifest/entries')).not.toBeNull();
     /* RED WHEN: the deposit can read the chain, the call state, the readers' keys or the saved keys through the page, or send anything else. */
     for (const [method, path] of [

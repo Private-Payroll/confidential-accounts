@@ -9,7 +9,6 @@ import { z } from 'zod';
 import type { Hex } from '../core/crypto.js';
 import {
   acceptsTheInvitation,
-  alreadyOnTheCompany,
   INVITATION_LIFETIME_MS,
   INVITATION_REFUSAL,
   type InvitationFiling,
@@ -22,20 +21,36 @@ import {
   withdrawalRefusal
 } from '../core/invitation.js';
 import type { Invite } from '../core/types.js';
-import { partVersionsOf, type PostgresStore, VersionMoved, versionOf } from '../db/postgres-store.js';
-import type { CompanyRecordStore } from '../midnight/sealed-record-wire.js';
+import type { InvitationAt } from '../db/invitation-at.js';
+import { type PostgresStore, VersionMoved } from '../db/postgres-store.js';
+import type { CompanyWriteScopeOf } from '../db/scopes.js';
+import type { PostgresCompanyRecords } from '../db/vault-records.js';
 import { filerSeatOf, FILING_REFUSAL } from '../midnight/seat-directory.js';
+import { personSignedInOf } from './authed.js';
 import { fileCompanyRecord } from './company-records-route.js';
 import { isInvitationFiling, isWithdrawalFiling } from './filings-checked.js';
-import { CHAIN_UNREAD, type DirectoryNow, filerSeatNow, signerSeatNow } from './seat-directory-route.js';
+import { companyScopeOf } from './request-scope.js';
+import {
+  CHAIN_UNREAD,
+  type DirectoryChainRead,
+  DirectoryChainUnread,
+  directoryFrom,
+  type DirectoryNow,
+  type DirectoryOf,
+  filerSeatNow,
+  signerSeatNow
+} from './seat-directory-route.js';
 import { type Answer, letGo, WITHDRAWAL_RACED } from './seat-request-let-go.js';
 import type {} from './signed-in-request.js';
 
 /** What these routes need of the service's store. */
-export type InvitationStore = Pick<
-  PostgresStore,
-  'getAccount' | 'invitationById' | 'putInvite' | 'inCompany' | 'fileCompanyRecordWith'
->;
+export type InvitationStore = Pick<PostgresStore, 'at' | 'openInvitation' | 'invitation'>;
+
+/** An invitation its link opened, with what that link may read and write. */
+interface Opened {
+  readonly invite: Invite;
+  readonly link: InvitationAt;
+}
 
 const INVITATION_TAKEN: Answer = {
   status: 409,
@@ -88,8 +103,10 @@ export const invitationRoutes = (deps: {
   readonly signedIn: express.RequestHandler;
   readonly member: express.RequestHandler;
   readonly store: InvitationStore;
-  readonly records: () => CompanyRecordStore;
-  readonly directoryOf: (accountId: string, also?: readonly string[]) => Promise<DirectoryNow>;
+  readonly records: () => Pick<PostgresCompanyRecords, 'under'>;
+  readonly directoryOf: DirectoryOf;
+  /** The chain read a directory read through an invitation's link is believed against. */
+  readonly directoryChain: DirectoryChainRead;
   /** Counts a look at an offer against whoever is asking, before any lookup; false once it has answered the refusal itself. */
   readonly meterOffer: (req: express.Request, res: express.Response) => Promise<boolean>;
   /** Writes a refusal down where every other refusal of this service is written, with the reason the person was given. */
@@ -122,7 +139,20 @@ export const invitationRoutes = (deps: {
   });
 
   /** Why an invitation a device filed is not kept, or null when it may be. */
-  const refused = async (company: string, person: string, invitation: InvitationFiling): Promise<Answer | null> => {
+  const byLink = async (token: string): Promise<Opened | null> => {
+    const o = await deps.store.openInvitation(token);
+    return o === null ? null : { invite: o.invite, link: deps.store.invitation(o.scope) };
+  };
+
+  /* The directory of the company an invitation names, read through that invitation's own scope. */
+  const directoryByLink = async ({ invite, link }: Opened, also?: readonly string[]): Promise<DirectoryNow> =>
+    directoryFrom(deps.directoryChain, invite.accountId, await link.directoryRead(), also);
+
+  const refused = async (
+    scope: CompanyWriteScopeOf,
+    person: string,
+    invitation: InvitationFiling
+  ): Promise<Answer | null> => {
     const filer = verifiedInvitationFiler(invitation);
     if (filer === null) {
       return {
@@ -136,8 +166,9 @@ export const invitationRoutes = (deps: {
     }
     let now: DirectoryNow;
     try {
-      now = await deps.directoryOf(company);
+      now = await deps.directoryOf(scope);
     } catch (e) {
+      if (!(e instanceof DirectoryChainUnread)) throw e;
       return { status: 503, body: { error: CHAIN_UNREAD(e) } };
     }
     const seat = filerSeatNow(now, person, filer);
@@ -147,7 +178,7 @@ export const invitationRoutes = (deps: {
         body: { refused: seat, error: `this invitation was not filed, because ${FILING_REFUSAL[seat]}.` }
       };
     }
-    if ((await deps.store.invitationById(invitation.id)) !== null) return INVITATION_TAKEN;
+    if ((await deps.store.openInvitation(invitation.id)) !== null) return INVITATION_TAKEN;
     return null;
   };
 
@@ -175,13 +206,13 @@ export const invitationRoutes = (deps: {
     req: express.Request,
     kinds: readonly InvitationKind[],
     acceptance: string
-  ): Promise<Invite | Answer> => {
-    const invite = await deps.store.invitationById(String(req.params.id));
-    const closed = whyThisInvitationIsClosed(invite, kinds, Date.now());
-    if (closed !== null) return closedAnswer(closed);
-    if (!acceptsTheInvitation(acceptance, invite!.acceptanceHash))
+  ): Promise<Opened | Answer> => {
+    const got = await byLink(String(req.params.id));
+    const closed = whyThisInvitationIsClosed(got?.invite ?? null, kinds, Date.now());
+    if (closed !== null || got === null) return closedAnswer(closed ?? 'not-found');
+    if (!acceptsTheInvitation(acceptance, got.invite.acceptanceHash))
       return { status: 403, body: { refused: 'not-accepted', error: INVITATION_REFUSAL['not-accepted'] } };
-    return invite!;
+    return got;
   };
   const isAnswer = (x: object): x is Answer => 'status' in x && 'body' in x;
 
@@ -194,13 +225,15 @@ export const invitationRoutes = (deps: {
     acceptance: string,
     leaf: string | undefined,
     who: string
-  ): Promise<{ invite: Invite; late: boolean } | Answer> => {
+  ): Promise<{ opened: Opened; late: boolean } | Answer> => {
     const invite = await accepting(req, ['signer'], acceptance);
-    if (!isAnswer(invite)) return { invite, late: false };
-    const row = await deps.store.invitationById(String(req.params.id));
+    if (!isAnswer(invite)) return { opened: invite, late: false };
+    const got = await byLink(String(req.params.id));
+    const row = got?.invite ?? null;
     if (
       invite.body.refused !== 'expired' ||
       leaf === undefined ||
+      got === null ||
       row === null ||
       row.kind !== 'signer' ||
       row.revokedAt ||
@@ -210,24 +243,29 @@ export const invitationRoutes = (deps: {
       return invite;
     const earlier = row.lateSeatRequests?.find((r) => r.leaf === leaf && r.userId === who);
     if (earlier !== undefined) return { status: 201, body: { id: earlier.id } };
-    const rec = await deps.store.getAccount(row.accountId);
-    if (rec !== null && (row.keyEpoch ?? 0) < rec.keyEpoch)
+    const named = await got.link.companyNamed();
+    if (named !== null && (row.keyEpoch ?? 0) < named.keyEpoch)
       return { status: 410, body: { refused: 'expired', error: OLDER_KEY_REFUSAL } };
     let now: DirectoryNow;
     try {
-      now = await deps.directoryOf(row.accountId, [leaf]);
+      now = await directoryByLink(got, [leaf]);
     } catch (e) {
       return { status: 503, body: { error: CHAIN_UNREAD(e) } };
     }
     const held = (now.chain?.seats.seats ?? []).some((x) => x.toLowerCase() === leaf);
-    const named = now.dir.seats.some((x) => x.seat.toLowerCase() === leaf);
-    return held && !named ? { invite: row, late: true } : invite;
+    const filed = now.dir.seats.some((x) => x.seat.toLowerCase() === leaf);
+    return held && !filed ? { opened: got, late: true } : invite;
   };
   /* The id a still-waiting seat request on this invitation was given, for the same person asking again: nothing is filed twice. */
-  const seatRequestAskedAgain = async (req: express.Request, acceptance: string): Promise<string | null> => {
-    const invite = await deps.store.invitationById(String(req.params.id));
-    const signedIn = (req as { userId?: unknown }).userId;
+  const seatRequestAskedAgain = async (
+    req: express.Request,
+    acceptance: string,
+    signedIn: string
+  ): Promise<string | null> => {
+    const got = await byLink(String(req.params.id));
+    const invite = got?.invite ?? null;
     if (
+      got === null ||
       invite === null ||
       invite.kind !== 'signer' ||
       invite.revokedAt ||
@@ -235,16 +273,13 @@ export const invitationRoutes = (deps: {
       typeof invite.subjectId !== 'string'
     )
       return null;
-    if (typeof signedIn !== 'string' || !acceptsTheInvitation(acceptance, invite.acceptanceHash)) return null;
-    const rec = await deps.store.getAccount(invite.accountId);
-    return rec !== null && rec.pendingSigners.some((p) => p.id === invite.subjectId && p.userId === signedIn)
-      ? invite.subjectId
-      : null;
+    if (!acceptsTheInvitation(acceptance, invite.acceptanceHash)) return null;
+    return (await got.link.waitsFor(invite.subjectId, signedIn)) ? invite.subjectId : null;
   };
 
   /* An acceptance whose invitation another request changed first: the same person's request is answered with its id. */
-  const acceptedMeanwhile = async (req: express.Request, acceptance: string, own: boolean): Promise<Answer> => {
-    const again = own ? await seatRequestAskedAgain(req, acceptance) : null;
+  const acceptedMeanwhile = async (req: express.Request, acceptance: string, own: string | null): Promise<Answer> => {
+    const again = own !== null ? await seatRequestAskedAgain(req, acceptance, own) : null;
     if (again !== null) return { status: 201, body: { id: again } };
     const now = await accepting(req, ['signer'], acceptance);
     return isAnswer(now) ? now : INVITATION_CHANGED;
@@ -258,49 +293,40 @@ export const invitationRoutes = (deps: {
     req: express.Request,
     b: { data: { acceptance: string; for?: string; waiting: z.infer<typeof SEALED>; leaf?: string } },
     signedIn: string,
-    invite: Invite,
+    { invite, link }: Opened,
     late: boolean
   ): Promise<Answer> => {
     const who = b.data.for ?? signedIn;
-    try {
-      return await deps.store.inCompany(invite.accountId, async (ops): Promise<Answer> => {
-        const rec = await ops.getAccount();
-        if (rec === null) return closedAnswer('not-found');
-        if (alreadyOnTheCompany(rec, who)) {
-          return {
-            status: 409,
-            body: {
-              refused: 'already-on-this-account',
-              error:
-                'that person is already on this company, so this invitation is not theirs to accept. Nothing was sent.'
-            }
-          };
+    const pending = {
+      id: 'sgn_' + nanoid(10),
+      userId: who,
+      createdAt: new Date().toISOString(),
+      sealed: b.data.waiting
+    };
+    const after: Invite = late
+      ? {
+          ...invite,
+          subjectId: pending.id,
+          lateSeatRequests: [...(invite.lateSeatRequests ?? []), { leaf: b.data.leaf!, userId: who, id: pending.id }]
         }
-        const pending = {
-          id: 'sgn_' + nanoid(10),
-          userId: who,
-          createdAt: new Date().toISOString(),
-          sealed: b.data.waiting
+      : { ...invite, acceptedAt: pending.createdAt, subjectId: pending.id };
+    try {
+      const filed = await link.fileSeatRequest(pending, invite, after);
+      if (filed === 'not-found') return closedAnswer('not-found');
+      if (filed === 'already-on-this-account') {
+        return {
+          status: 409,
+          body: {
+            refused: 'already-on-this-account',
+            error:
+              'that person is already on this company, so this invitation is not theirs to accept. Nothing was sent.'
+          }
         };
-        await ops.writePendingSigners([...rec.pendingSigners, pending], partVersionsOf(rec).pendingSigners);
-        await ops.putInvite(
-          late
-            ? {
-                ...invite,
-                subjectId: pending.id,
-                lateSeatRequests: [
-                  ...(invite.lateSeatRequests ?? []),
-                  { leaf: b.data.leaf!, userId: who, id: pending.id }
-                ]
-              }
-            : { ...invite, acceptedAt: pending.createdAt, subjectId: pending.id },
-          versionOf(invite)
-        );
-        return { status: 201, body: { id: pending.id } };
-      });
+      }
+      return { status: 201, body: { id: pending.id } };
     } catch (e) {
       if (!(e instanceof VersionMoved)) throw e;
-      return acceptedMeanwhile(req, b.data.acceptance, who === signedIn);
+      return acceptedMeanwhile(req, b.data.acceptance, who === signedIn ? signedIn : null);
     }
   };
 
@@ -310,11 +336,11 @@ export const invitationRoutes = (deps: {
    */
   router.post('/api/accounts/:id/invites', logged, deps.signedIn, deps.member, json, async (req, res) => {
     const company = String(req.params.id);
-    const person = (req as { userId?: unknown }).userId;
+    const person = personSignedInOf(res).person;
     const body: unknown = req.body;
     const invitation = typeof body === 'object' && body !== null && 'invitation' in body ? body.invitation : undefined;
     const given = typeof body === 'object' && body !== null && 'person' in body ? body.person : undefined;
-    if (!isInvitationFiling(company, invitation) || typeof person !== 'string') {
+    if (!isInvitationFiling(company, invitation)) {
       const why = whyThisIsNotAnInvitation(invitation, company);
       res.status(400).json({
         refused: 'not-an-invitation',
@@ -337,7 +363,8 @@ export const invitationRoutes = (deps: {
       });
       return;
     }
-    const no = await refused(company, person, invitation);
+    const scope = companyScopeOf(res);
+    const no = await refused(scope, person, invitation);
     if (no !== null) {
       res.status(no.status).json(no.body);
       return;
@@ -355,26 +382,19 @@ export const invitationRoutes = (deps: {
       }
       /* The person's first version and the invitation are one write: neither is filed without the other. */
       let taken = false;
-      const records = deps.records();
       const filed = await fileCompanyRecord(
         {
-          records: {
-            get: (c, k, i) => records.get(c, k, i),
-            versions: (c, k, i) => records.versions(c, k, i),
-            readEach: (c, asked) => records.readEach(c, asked),
-            at: (c, k, i, v) => records.at(c, k, i, v),
-            put: (rec) =>
-              deps.store.fileCompanyRecordWith(rec, async (ops) => {
-                try {
-                  await ops.putInvite(kept(company, person, invitation), 0);
-                } catch (e) {
-                  taken = e instanceof VersionMoved;
-                  throw e;
-                }
-              })
+          records: deps.records().under(scope),
+          also: async (ops) => {
+            try {
+              await ops.putInvite(kept(company, person, invitation), 0);
+            } catch (e) {
+              taken = e instanceof VersionMoved;
+              throw e;
+            }
           },
-          accountOf: (a) => deps.store.getAccount(a),
-          directoryOf: deps.directoryOf
+          accountOf: () => deps.store.at(scope).read((r) => r.getAccount()),
+          directoryNow: () => deps.directoryOf(scope)
         },
         person,
         { company, kind: recordKind, id: String(invitation.person) },
@@ -388,7 +408,7 @@ export const invitationRoutes = (deps: {
       }
     } else {
       try {
-        await deps.store.putInvite(kept(company, person, invitation), 0);
+        await deps.store.at(scope).write((ops) => ops.putInvite(kept(company, person, invitation), 0));
       } catch (e) {
         if (!(e instanceof VersionMoved)) throw e;
         res.status(INVITATION_TAKEN.status).json(INVITATION_TAKEN.body);
@@ -405,7 +425,7 @@ export const invitationRoutes = (deps: {
   /* The offer, still sealed, for an invitee who may not have an account yet; metered by who asks, before any lookup. */
   router.get('/api/invites/:id/offer', logged, async (req, res) => {
     if (!(await deps.meterOffer(req, res))) return;
-    const invite = await deps.store.invitationById(String(req.params.id));
+    const invite = (await byLink(String(req.params.id)))?.invite ?? null;
     const closed = invite === null ? 'not-found' : whyThisInvitationIsClosed(invite, [invite.kind], Date.now());
     if (closed !== null) {
       const a = closedAnswer(closed);
@@ -426,17 +446,15 @@ export const invitationRoutes = (deps: {
       });
       return;
     }
-    const invite = await accepting(req, ['signer'], b.data.acceptance);
-    if (isAnswer(invite)) {
-      res.status(invite.status).json(invite.body);
+    const got = await accepting(req, ['signer'], b.data.acceptance);
+    if (isAnswer(got)) {
+      res.status(got.status).json(got.body);
       return;
     }
-    const rec = await deps.store.getAccount(invite.accountId);
+    const named = await got.link.companyNamed();
     res.status(200).json({
       company:
-        rec === null
-          ? null
-          : { id: invite.accountId, label: rec.companyLabel ?? null, account: rec.contractAddress ?? null }
+        named === null ? null : { id: got.invite.accountId, label: named.companyLabel, account: named.contractAddress }
     });
   });
 
@@ -472,17 +490,14 @@ export const invitationRoutes = (deps: {
       return;
     }
     /* Accepted only as the kind it was filed as, so a vendor's hand-over never waits on an employee's invitation, or the reverse. */
-    const invite = await accepting(req, [b.data.kind], b.data.acceptance);
-    if (isAnswer(invite)) {
-      res.status(invite.status).json(invite.body);
+    const got = await accepting(req, [b.data.kind], b.data.acceptance);
+    if (isAnswer(got)) {
+      res.status(got.status).json(got.body);
       return;
     }
-    const { handover } = b.data;
+    const { invite, link } = got;
     try {
-      await deps.store.inCompany(invite.accountId, async (ops) => {
-        const accepted = await ops.putInvite({ ...invite, acceptedAt: new Date().toISOString() }, versionOf(invite));
-        await ops.setHandover(invite.token, handover, accepted);
-      });
+      await link.acceptAsPayee(invite, new Date().toISOString(), b.data.handover);
     } catch (e) {
       if (!(e instanceof VersionMoved)) throw e;
       const now = await accepting(req, [b.data.kind], b.data.acceptance);
@@ -515,23 +530,23 @@ export const invitationRoutes = (deps: {
       });
       return;
     }
-    const again = b.data.for === undefined ? await seatRequestAskedAgain(req, b.data.acceptance) : null;
+    const signedIn = personSignedInOf(res).person;
+    const again = b.data.for === undefined ? await seatRequestAskedAgain(req, b.data.acceptance, signedIn) : null;
     if (again !== null) {
       res.status(201).json({ id: again });
       return;
     }
-    const signedIn = req.userId!;
     const opened = await acceptingSeatRequest(req, b.data.acceptance, b.data.leaf, b.data.for ?? signedIn);
     if (isAnswer(opened)) {
       res.status(opened.status).json(opened.body);
       return;
     }
-    const { invite, late } = opened;
+    const { invite } = opened.opened;
     /* Only the seat that made this invitation may accept it for the person a pasted code names; anybody else accepts for themselves. */
     if (b.data.for !== undefined) {
       let now: DirectoryNow;
       try {
-        now = await deps.directoryOf(invite.accountId);
+        now = await directoryByLink(opened.opened);
       } catch (e) {
         res.status(503).json({ error: CHAIN_UNREAD(e) });
         return;
@@ -551,7 +566,7 @@ export const invitationRoutes = (deps: {
         return;
       }
     }
-    const filed = await fileTheSeatRequest(req, b, signedIn, invite, late);
+    const filed = await fileTheSeatRequest(req, b, signedIn, opened.opened, opened.late);
     res.status(filed.status).json(filed.body);
   });
 
@@ -571,14 +586,14 @@ export const invitationRoutes = (deps: {
       });
       return;
     }
-    const invite = await accepting(req, ['signer'], b.data.acceptance);
-    if (isAnswer(invite)) {
-      res.status(invite.status).json(invite.body);
+    const got = await accepting(req, ['signer'], b.data.acceptance);
+    if (isAnswer(got)) {
+      res.status(got.status).json(got.body);
       return;
     }
     let now: DirectoryNow;
     try {
-      now = await deps.directoryOf(invite.accountId);
+      now = await directoryByLink(got);
     } catch (e) {
       res.status(503).json({ error: CHAIN_UNREAD(e) });
       return;
@@ -616,8 +631,9 @@ export const invitationRoutes = (deps: {
       let now: DirectoryNow;
       /* The withdrawal's leaf is asked of the chain beside every seat an entry names, so a seat nobody has claimed yet is still seen. */
       try {
-        now = await deps.directoryOf(company, [withdrawal.leaf]);
-      } catch {
+        now = await deps.directoryOf(companyScopeOf(res), [withdrawal.leaf]);
+      } catch (e) {
+        if (!(e instanceof DirectoryChainUnread)) throw e;
         res.status(503).json({
           error: 'the network could not be read just now, so nobody was withdrawn. Reload the page and try again.'
         });
@@ -628,10 +644,11 @@ export const invitationRoutes = (deps: {
         res.status(403).json({ refused: seat, error: `nobody was withdrawn, because ${FILING_REFUSAL[seat]}.` });
         return;
       }
-      const invite = await deps.store.invitationById(withdrawal.invitation);
+      const at = deps.store.at(companyScopeOf(res));
+      const invite = await at.read((r) => r.invitationById(withdrawal.invitation));
       let answer: Answer;
       try {
-        answer = await deps.store.inCompany(company, (ops) => letGo(ops, company, withdrawal, invite, now));
+        answer = await at.write((ops) => letGo(ops, company, withdrawal, invite, now));
       } catch (e) {
         if (!(e instanceof VersionMoved)) throw e;
         answer = WITHDRAWAL_RACED;

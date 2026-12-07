@@ -1,24 +1,16 @@
 import { readFileSync } from 'node:fs';
 
-import { globSync } from 'tinyglobby';
 import { describe, expect, it } from 'vitest';
 
 import { freshDatabase } from '../testing/fresh-store.js';
-import { companyTablesIn, NETWORK_TABLES, NOT_SOURCES, writesTo } from '../testing/table-writes.js';
+import { companyTablesIn, NETWORK_TABLES, sourcesIn, writesTo } from '../testing/table-writes.js';
 
 /** Only the company store writes a company table, and only the network module writes the network's own rows. */
 const ROOT = new URL('../../', import.meta.url).pathname;
 const THE_WRITERS = /^src\/db\/company-store(\.ts|\/[^/]+\.ts)$/;
 const THE_NETWORK_WRITER = 'src/db/store-network.ts';
-const SOURCES = [
-  'src/**/*.{ts,tsx,js,mjs,cjs}',
-  'scripts/**/*.{ts,js,mjs,cjs}',
-  'apps/**/*.{ts,tsx,js,mjs,cjs}',
-  'packages/**/*.{ts,tsx,js,mjs,cjs}',
-  'contracts/**/*.{ts,js,mjs}'
-];
 
-const sources = (): string[] => globSync(SOURCES, { cwd: ROOT, ignore: NOT_SOURCES, dot: true });
+const sources = (): string[] => sourcesIn(ROOT);
 const readSource = (f: string): string => readFileSync(ROOT + f, 'utf8');
 
 describe("only the company store writes a company's rows", () => {

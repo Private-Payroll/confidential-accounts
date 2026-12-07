@@ -31,7 +31,7 @@ describe('no network call is made while a company transaction is open', () => {
     const store = await freshStore();
     const ledger = chainLedger(DEPLOYMENT, new ContractBook(async () => null, 'chain'));
     await expect(
-      store.inNewCompany('co_1', async () => ledger.setThreshold('co_1', 2, 'cd'.repeat(32), BY))
+      store.makeCompany('co_1', async () => ledger.setThreshold('co_1', 2, 'cd'.repeat(32), BY))
     ).rejects.toThrow(/changing the approval threshold was called while company co_1's transaction is open/u);
     await expect(ledger.setThreshold('co_1', 2, 'cd'.repeat(32), BY)).rejects.toThrow(/needs to write to the chain/u);
   });
@@ -40,7 +40,7 @@ describe('no network call is made while a company transaction is open', () => {
   it('a chain read is refused at the chain ledger, and outside a transaction it is answered', async () => {
     const store = await freshStore();
     const ledger = chainLedger(DEPLOYMENT, new ContractBook(async () => null, 'chain'));
-    await expect(store.inNewCompany('co_1', async () => ledger.address('co_1'))).rejects.toThrow(
+    await expect(store.makeCompany('co_1', async () => ledger.address('co_1'))).rejects.toThrow(
       /reading the chain was called while company co_1's transaction is open/u
     );
     expect(await ledger.address('co_1')).toBeNull();
@@ -84,7 +84,7 @@ describe('no network call is made while a company transaction is open', () => {
         () => payer.release({})
       ];
       for (const call of calls) {
-        await expect(store.inNewCompany('co_1', call)).rejects.toThrow(
+        await expect(store.makeCompany('co_1', call)).rejects.toThrow(
           /^the fee payer was called while company co_1's transaction is open/u
         );
       }

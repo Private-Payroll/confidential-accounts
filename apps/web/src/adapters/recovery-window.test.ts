@@ -1,38 +1,42 @@
 // @vitest-environment jsdom
-import { aViewOf } from './page-view.test-support.js';
+import type * as KeyringModule from 'vaults-web-shared/keyring.js';
+import type * as RecoveryWindowHereModule from 'vaults-web-shared/recovery-window-here.js';
+import type * as ServiceTransportModule from 'vaults-web-shared/service-transport.js';
+import type * as WalletAsksModule from 'vaults-web-shared/wallet-asks.js';
 import { describe, expect, it, vi } from 'vitest';
-import type { Hex } from '../../../../src/core/crypto.js';
 
-/*
- * THE RECOVERY WINDOW'S READ ON THE PAGE: the shared reader of the window, which the wallet also calls, is handed the
- * company's records through the opening's view and nothing else. The keyring, the seat and the shared reader are stood
- * in for; the page's view is its own, over the service in memory.
- */
+import type { Hex } from '../../../../src/core/crypto.js';
+import type * as FilingJudgeModule from './filing-judge.js';
+import { aViewOf } from './page-view.test-support.js';
+import type * as VaultPrivateMoneyModule from './vault-private-money.js';
+
+/* The recovery window's read on the page: the shared reader, which the wallet also calls, is handed the company's records
+   through the opening's view and nothing else; the keyring, the seat and the reader are stood in for. */
 const COMPANY = 'c-1';
 const kr = vi.hoisted(() => ({
   named: { companyLabel: 'label-1', contractAddress: 'c0'.repeat(32) } as unknown,
   seat: null as unknown,
-  reach: null as Record<string, unknown> | null
+  reach: null as RecoveryWindowHereModule.WindowReach | null
 }));
 /* The page's own judges and view, kept as one module across each load of the code under test, so a view a test opens is the one it reads. */
 vi.mock('./filing-judge.js', async (real) => ({
-  ...(await real<typeof import('./filing-judge.js')>())
+  ...(await real<typeof FilingJudgeModule>())
 }));
 vi.mock('vaults-web-shared/keyring.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/keyring.js')>()),
+  ...(await real<typeof KeyringModule>()),
   currentUser: () => ({ id: 'u1' }),
-  forgetLocally: () => {},
+  forgetLocally: () => undefined,
   resumeSession: async () => null
 }));
 vi.mock('vaults-web-shared/service-transport.js', async (real) =>
   (await import('./service-in-memory.test-support.js')).withTheView({
-    ...(await real<typeof import('vaults-web-shared/service-transport.js')>()),
+    ...(await real<typeof ServiceTransportModule>()),
     api: async (path: string) => (path.endsWith('/directory') ? { filings: [] } : kr.named)
   })
 );
 /* Who holds the company, as the person's wallet reads it for the view's first read. */
 vi.mock('vaults-web-shared/wallet-asks.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/wallet-asks.js')>()),
+  ...(await real<typeof WalletAsksModule>()),
   holdersFromTheWallet: async () => ({
     holders: {
       committee: [],
@@ -47,12 +51,12 @@ vi.mock('vaults-web-shared/wallet-asks.js', async (real) => ({
   })
 }));
 vi.mock('./vault-private-money.js', async (real) => ({
-  ...(await real<typeof import('./vault-private-money.js')>()),
+  ...(await real<typeof VaultPrivateMoneyModule>()),
   seatAndRecordsHere: async () => kr.seat
 }));
 vi.mock('vaults-web-shared/recovery-window-here.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/recovery-window-here.js')>()),
-  recoveryWindowHere: async (reach: Record<string, unknown>) => {
+  ...(await real<typeof RecoveryWindowHereModule>()),
+  recoveryWindowHere: async (reach: RecoveryWindowHereModule.WindowReach) => {
     kr.reach = reach;
     return { inForce: { seconds: 600 }, waiting: null };
   }
@@ -86,9 +90,7 @@ describe("the company's records the recovery window is read from", () => {
     expect(Object.keys(reach)).not.toContain('api');
     expect(Object.keys(reach)).not.toContain('send');
     const before = view.counts()['records'] ?? 0;
-    await (reach['records'] as (asked: readonly { kind: string; id: string }[]) => Promise<unknown>)([
-      { kind: 'recovery-window', id: 'recovery-window' }
-    ]);
+    await reach.records([{ kind: 'policy', id: 'recovery-window' }]);
     expect((view.counts()['records'] ?? 0) - before).toBe(1);
   });
 });

@@ -147,18 +147,15 @@ const seats = directorySeats();
 const { store } = database;
 const seeded = await (async () => {
   for (const who of ['ada', 'blake', 'cy', 'cleo'] as const) {
-    await store.putUser(
-      {
-        id: USERS[who],
-        email: `${who}@northwind.example`,
-        name: who,
-        keyBundle: null,
-        keyBundleVersion: 0,
-        walletKey: walletKeyOf(addressOfSlot(SLOTS[who], NETWORK)),
-        createdAt: '2026-09-17T00:00:00.000Z'
-      },
-      0
-    );
+    await store.makePerson({
+      id: USERS[who],
+      email: `${who}@northwind.example`,
+      name: who,
+      keyBundle: null,
+      keyBundleVersion: 0,
+      walletKey: walletKeyOf(addressOfSlot(SLOTS[who], NETWORK)),
+      createdAt: '2026-09-17T00:00:00.000Z'
+    });
   }
   const registry = registryWithTestPrivateForms();
   const accounts = new AccountService(store, ledger, MidnightCommitments);
@@ -176,16 +173,17 @@ const seeded = await (async () => {
     );
     const viewingKey = created.viewingKey;
     const account = created.account.id;
-    const rec = (await store.getAccount(account))!;
-    const opened = openAccount(rec, viewingKey, await store.newestRoster(account));
+    const company = store.at(created.scope);
+    const rec = (await company.read((reads) => reads.getAccount()))!;
+    const opened = openAccount(rec, viewingKey, await company.read((reads) => reads.newestRoster()));
     for (const s of opened.signers) {
       if (typeof s.leafCommitment !== 'string') throw new Error(`the seat ${s.id} has no leaf`);
       leaves.set(`${account} ${s.id}`, s.leafCommitment);
     }
     /* Ada's, Blake's and Cleo's wallets sign their entries in the company's directory, under the keys their devices file with. */
-    await seats.claimOn(store, account, USERS.ada, created.secrets[0]!.signingSecret, 0x51);
-    await seats.claimOn(store, account, USERS.blake, created.secrets[1]!.signingSecret, 0x52);
-    await seats.claimOn(store, account, USERS.cleo, created.secrets[2]!.signingSecret, 0x53);
+    await seats.claimOn(company, account, USERS.ada, created.secrets[0]!.signingSecret, 0x51);
+    await seats.claimOn(company, account, USERS.blake, created.secrets[1]!.signingSecret, 0x52);
+    await seats.claimOn(company, account, USERS.cleo, created.secrets[2]!.signingSecret, 0x53);
     const sealedState = (await ledger.fetch(account, 0))!.sealedState;
     const here = {
       accountId: account,
@@ -206,12 +204,12 @@ const seeded = await (async () => {
         keyFrom: null
       })
     );
-    const runId = await aRunDrawnHere(store, here, '2026-08', people, rec.contractAddress ?? null);
+    const runId = await aRunDrawnHere(company, here, '2026-08', people, rec.contractAddress ?? null);
     const now = Math.floor(Date.now() / 1000);
     /* The company's records a device reads the run from: first state, a directory believing that seat, the people, runs and proposals. */
     const founder = newSigningKeypair();
     /* Ada's device raises the leg and writes it down, its proposal filed by the founding seat's key: who every device believes raised it. */
-    const { proposalId } = await aLegWrittenDownHere(store, here, runId, people, {
+    const { proposalId } = await aLegWrittenDownHere(company, here, runId, people, {
       opensAt: BigInt(now - 60),
       closesAt: BigInt(now + 3_600),
       vault: VAULT,
@@ -270,8 +268,8 @@ const seeded = await (async () => {
           notPayable: []
         }),
         state: async (id) => (id === '0' ? state : null),
-        runs: async () => runsFiledBy(await store.listRuns(account), account, founder.secret),
-        proposals: () => store.listProposals(account),
+        runs: async () => runsFiledBy(await company.read((reads) => reads.listRuns()), account, founder.secret),
+        proposals: () => company.read((reads) => reads.listProposals()),
         /* Where each proposal stands, as the person's own wallet reads this file's chain. */
         roundsOnChain: roundsOnATestChain(
           async () => (await ledger.status(account))?.openProposals ?? [],
@@ -314,6 +312,7 @@ const seeded = await (async () => {
     );
     return {
       account,
+      scope: created.scope,
       viewingKey,
       runId,
       proposalId,
@@ -376,7 +375,7 @@ beforeAll(async () => {
   for (const c of Object.values(seeded).filter((x) => x.onChain)) {
     const order = await raiseOrderHere(c.records, c.account, c.runId, c.viewingKey as Hex);
     const tx = Buffer.from(JSON.stringify({ signer: c.ada.signerId, order: order.order })).toString('base64');
-    const r = await call('POST', `/api/proposals/${c.proposalId}/send`, {
+    const r = await call('POST', `/api/accounts/${c.account}/proposals/${c.proposalId}/send`, {
       token: tokens.ada,
       body: { tx, version: DEVICE_RAISE_VERSION, filer: signingPublicKeyOf(c.ada.signingSecret as Hex) }
     });
@@ -618,8 +617,10 @@ describe('TWO DEVICES, ONE PROPOSAL, THE SERVED ROUTES', () => {
     });
     expect(withdrawn.status).toBe('cancelled');
     /* RED WHEN: a device reads where a proposal stands from the service's record, or this file's chain names a close the chain did not take. */
-    const kept = (await store.listProposals(c.account)).find((p) => p.id === round.id)!;
-    const executed = await store.putProposal({ ...kept, status: 'executed' }, versionOf(kept));
+    const kept = (await store.at(c.scope).read((reads) => reads.listProposals())).find((p) => p.id === round.id)!;
+    const executed = await store
+      .at(c.scope)
+      .write((ops) => ops.putProposal({ ...kept, status: 'executed' }, versionOf(kept)));
     expect(
       (
         await standingOnChainHere(c.records, await c.records.proposals!()).then((all) =>
@@ -627,7 +628,7 @@ describe('TWO DEVICES, ONE PROPOSAL, THE SERVED ROUTES', () => {
         )
       )[0]!.status
     ).toBe('cancelled');
-    await store.putProposal(kept, executed);
+    await store.at(c.scope).write((ops) => ops.putProposal(kept, executed));
     gate.open();
     await until('the approval being answered', () => approving.done);
     /* RED WHEN: the approval relay's write puts back the open record it read before the withdrawal. */
@@ -642,7 +643,7 @@ describe('TWO DEVICES, ONE PROPOSAL, THE SERVED ROUTES', () => {
 
   it('AN APPROVAL CARRYING A SIGNING SECRET IS REFUSED BY NAME ON THE SERVED ROUTE, AND NOTHING IS SENT', async () => {
     const c = seeded.twoSigners;
-    const r = await call('POST', `/api/proposals/${c.proposalId}/approve`, {
+    const r = await call('POST', `/api/accounts/${c.account}/proposals/${c.proposalId}/approve`, {
       token: tokens.ada,
       body: { tx: Buffer.from('{}').toString('base64'), signingSecret: c.ada.signingSecret }
     });
@@ -659,12 +660,14 @@ describe('TWO DEVICES, ONE PROPOSAL, THE SERVED ROUTES', () => {
     const body = { nothing: 'this route takes' };
     const before = await standing('ada', c);
     const routes = [
-      ...['approve', 'standing', 'cancel', 'send', 'carry'].map((r) => `/api/proposals/${c.proposalId}/${r}`),
+      ...['approve', 'standing', 'cancel', 'send', 'carry'].map(
+        (r) => `/api/accounts/${c.account}/proposals/${c.proposalId}/${r}`
+      ),
       `/api/accounts/${c.account}/proposals`
     ];
     for (const path of routes) {
       const stranger = await call('POST', path, { token: tokens.cy, body });
-      /* RED WHEN: the route's gate (ownsProposal, ownsRun or member) is taken off, or stops asking whose company it is. */
+      /* RED WHEN: the route's gate (the company check, or the proposal's or run's own) is taken off, or stops asking whose company it is. */
       expect(stranger.status, `${path} ${JSON.stringify(stranger.body)}`).toBe(404);
       const member = await call('POST', path, { token: tokens.ada, body });
       /* RED WHEN: the gate refuses a member of the company too. */

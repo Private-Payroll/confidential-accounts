@@ -94,7 +94,8 @@ import {
   keptNow,
   KEY,
   LABEL,
-  peopleRecords,
+  readCompany,
+  recordsUnder,
   type Seat,
   seatBoAs,
   seatOf,
@@ -106,6 +107,7 @@ import {
 } from './a-company-of-two-seats.test-support.js';
 import { companyVaultRoutes } from './company-vaults.js';
 import { proposalRelayRoutes } from './proposal-relays.js';
+import { companyScopeOf } from './request-scope.js';
 import { runRoutes } from './run-routes.js';
 import { signerRoutes } from './signer-routes.js';
 
@@ -130,6 +132,8 @@ export {
   keptNow,
   KEY,
   LABEL,
+  readCompany,
+  recordsUnder,
   type Seat,
   seatOf,
   sendAs,
@@ -982,8 +986,8 @@ export const directoryOf =
     directoryHere({ ...acmeDirectoryDeps(), attested: attestedByTheRoster(s) }, asked);
 
 /** Every version of the company's read grants as the service keeps them. */
-export const grantsKept = (): Promise<readonly SealedCompanyRecord[]> =>
-  peopleRecords().versions(CO, GRANTS_RECORD.kind, GRANTS_RECORD.id);
+export const grantsKept = async (): Promise<readonly SealedCompanyRecord[]> =>
+  (await recordsUnder()).versions(GRANTS_RECORD.kind, GRANTS_RECORD.id);
 
 /** What `s`'s device anchors and files a directory change through, against the test's chain. */
 export const anchorDoorsOf = (
@@ -1000,7 +1004,7 @@ export const anchorDoorsOf = (
   manifest: manifestServiceOf(serviceSource(api(s.person), CO)),
   tree: treeServiceOf(serviceSource(api(s.person), CO)),
   directory: () => directoryWithItsRecordsHere({ ...acmeDirectoryDeps(), attested: attestedByTheRoster(s) }),
-  directoryFilings: async () => await store().directoryFilingsOf(CO),
+  directoryFilings: () => readCompany((r) => r.directoryFilingsOf()),
   fileDirectory: async (filing) => {
     const r = await sendAs(s.person)(`/api/accounts/${CO}/directory/${filing.version}`, {
       method: 'POST',
@@ -1018,7 +1022,7 @@ export const anchorDoorsOf = (
       acmeChain.move(previous, batch, held, tag);
       events.push('anchored');
     },
-    sealedProposals: async (c) => await store().listProposals(c),
+    sealedProposals: (c) => readCompany((r) => r.listProposals(), c),
     foundingRecords: foundingRecordsOver(api(s.person), CO)
   },
   builder: { ...anchorFunctions, anchor: anchorSentInATest }
@@ -1034,12 +1038,13 @@ export const companyKeyDoorsOf = (
   s: Pick<Seat, 'person' | 'signingSecret' | 'entered' | 'n' | 'seat'>,
   anchor: AnchorDoorsBare = anchorDoorsOf(s)
 ): NonNullable<RemovalDoors['companyKey']> => ({
-  filings: async () => await store().directoryFilingsOf(CO),
+  filings: () => readCompany((r) => r.directoryFilingsOf()),
   served: async () => KEY,
   released: () => walletOf(s).companyKey,
   askTheWallet: async () => walletOf(s).companyKey,
   /* Every seat request the service holds, sealed to the company's inbox, and the seats the roster this device believes admitted. */
-  waiting: async () => ((await store().getAccount(CO))?.pendingSigners ?? []).map((p) => p.sealed as SealedAnswer),
+  waiting: async () =>
+    ((await readCompany((r) => r.getAccount()))?.pendingSigners ?? []).map((p) => p.sealed as SealedAnswer),
   admitted: async () => {
     const d = rosterDoorsOf(s);
     return seatsAdmittedHere(servedAccountOf(await api(s.person)(`/api/accounts/${CO}`)), d.viewingKey, {
@@ -1072,7 +1077,7 @@ const recordsOf = (s: Pick<Seat, 'person' | 'signingSecret' | 'entered' | 'seat'
       throw new Error('no person is read in this test');
     },
     runs: async () => [],
-    proposals: async () => await store().listProposals(CO),
+    proposals: () => readCompany((r) => r.listProposals()),
     /* This seat's wallet reads the chain for its own approval marker too. */
     roundsOnChain: (ids: readonly string[]) => theChain(ids, s.seat),
     /* The vault's spending policies, read as this seat: a removal counts each vault's approvers at its top band. */
@@ -1154,28 +1159,33 @@ export function aCompanyWhoseSignersChange(
   for (const s of after) ID[s.person] = `sgn_${s.person}`;
   aCompanyOfTwoSeats(
     (app: express.Express, deps) => {
-      const ownsProposal: express.RequestHandler = async (req, res, next) => {
-        const p = await store().getProposal(String(req.params.id));
-        return p !== null && (await store().getAccount(p.accountId))?.memberUserIds.includes(req.userId!)
-          ? next()
-          : res.status(404).json({ error: 'not found' });
-      };
       const refuseSigningSecret: express.RequestHandler = (req, res, next) =>
         req.body && typeof req.body === 'object' && 'signingSecret' in req.body
           ? res.status(400).json({ code: 'signing-secret-refused' })
           : next();
-      app.get('/api/accounts/:id', deps.signedIn, deps.member, async (req, res) => {
-        const id = String(req.params.id);
-        res.json({ ...(await store().getAccount(id)), roster: await store().newestRoster(id) });
+      app.get('/api/accounts/:id', deps.signedIn, deps.member, async (_req, res) => {
+        res.json(
+          await store()
+            .at(companyScopeOf(res))
+            .read(async (r) => ({ ...(await r.getAccount()), roster: await r.newestRoster() }))
+        );
       });
-      app.get('/api/accounts/:id/proposals', deps.signedIn, deps.member, async (req, res) => {
-        res.json(await store().listProposals(String(req.params.id)));
+      app.get('/api/accounts/:id/proposals', deps.signedIn, deps.member, async (_req, res) => {
+        res.json(
+          await store()
+            .at(companyScopeOf(res))
+            .read((r) => r.listProposals())
+        );
       });
       /* The company's vault rows as the service lists them, where a file asks for them: each vault the store holds, held by the committee. */
       if (serves.vaultRows === true) {
-        app.get('/api/accounts/:id/vaults', deps.signedIn, deps.member, async (req, res) => {
+        app.get('/api/accounts/:id/vaults', deps.signedIn, deps.member, async (_req, res) => {
           res.json({
-            rows: (await store().listCompanyVaults(String(req.params.id))).map((v) => ({
+            rows: (
+              await store()
+                .at(companyScopeOf(res))
+                .read((r) => r.listCompanyVaults())
+            ).map((v) => ({
               vault: v.vault,
               deployedAt: v.deployedAt,
               state: VAULT_STANDING.held,
@@ -1210,7 +1220,6 @@ export function aCompanyWhoseSignersChange(
         proposalRelayRoutes({
           signedIn: deps.signedIn,
           member: deps.member,
-          ownsProposal,
           refuseSigningSecret,
           store: store(),
           ledger: { wiring: 'simulated', status, submitProvenCall: submitProvenCall },
@@ -1249,14 +1258,16 @@ export function aCompanyWhoseSignersChange(
       companyLabel: LABEL
     };
     await keptNow.account(sealAccount(account, KEY, [], 0));
-    await store().recordAccountDeploy({
-      accountId: CO,
-      address: ADDRESS as Hex,
-      foundingKey: ADA.committeeKey,
-      deploy: '',
-      insert: '',
-      recordedAt: 'then'
-    });
+    await keptNow.at(CO).write((ops) =>
+      ops.recordAccountDeploy({
+        accountId: CO,
+        address: ADDRESS as Hex,
+        foundingKey: ADA.committeeKey,
+        deploy: '',
+        insert: '',
+        recordedAt: 'then'
+      })
+    );
     chains.set(CO, holdingOf([ADA, BO, CY, ...more]));
     for (const [i, s] of [CY, ...more].entries()) {
       const r = await sendAs(s.person)(`/api/accounts/${CO}/directory/${3 + i}`, {
@@ -1340,7 +1351,7 @@ function policiesReadBy(
   s: Pick<Seat, 'n' | 'seat' | 'person' | 'signingSecret' | 'entered'>
 ): NonNullable<CompanyRecordsHere['spendingPolicies']> {
   return {
-    versions: (id) => peopleRecords().versions(CO, 'spending-policy', id),
+    versions: async (id) => (await recordsUnder()).versions('spending-policy', id),
     file: async () => {
       throw new Error('no policy is filed through this read');
     },
@@ -1370,7 +1381,7 @@ export const aPolicyFiledBy = async (
   const asset = o.asset ?? TEST_TOKEN;
   const opening = { terms: o.terms ?? TERMS, blinding: newBlinding() };
   const keys = await policyKeys(records, opening, asset);
-  const version = (await peopleRecords().versions(CO, 'spending-policy', keys.policyKey)).length + 1;
+  const version = (await (await recordsUnder()).versions('spending-policy', keys.policyKey)).length + 1;
   const here = await directoryOf(by)();
   const rec = signCompanyFiling(
     sealSpendingPolicy({
@@ -1386,7 +1397,7 @@ export const aPolicyFiledBy = async (
     }),
     by.signingSecret as Hex
   );
-  await peopleRecords().put(rec);
+  await (await recordsUnder()).put(rec);
   await by.entered.enter([companyRecordEntry(rec)]);
   policyOnChain.set(keys.onKey.toLowerCase(), '01');
   policyOnChain.set(keys.policyKey.toLowerCase(), keys.commitment!.toLowerCase());
@@ -1400,9 +1411,12 @@ export const policyReadBy = (
 
 /** The company as the service holds it now, opened with the viewing key. */
 export const companyNow = async (): Promise<ReturnType<typeof openAccount>> => {
-  const sealed = await store().getAccount(CO);
+  const { sealed, roster } = await readCompany(async (r) => ({
+    sealed: await r.getAccount(),
+    roster: await r.newestRoster()
+  }));
   if (sealed === null) throw new Error('the service holds no company here');
-  return openAccount(sealed, KEY, await store().newestRoster(CO));
+  return openAccount(sealed, KEY, roster);
 };
 
 /* ── a one-off payment from the vault, its record sealed under the company's key ── */

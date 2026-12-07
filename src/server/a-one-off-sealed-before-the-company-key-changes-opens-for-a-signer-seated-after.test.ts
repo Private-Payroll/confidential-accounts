@@ -25,7 +25,14 @@ import { registryWithTestPrivateForms, TEST_TOKEN } from '../testing/assets.js';
 import { leafOfTheContract } from '../testing/directory-seats.js';
 import { payeeFor } from '../testing/payees.js';
 import { storeReachOver, writesOver } from '../testing/writes-over-a-send.js';
-import { ACME, acmeDirectoryDeps, fromAda, ORIGIN, peopleRecords } from './a-company-of-two-seats.test-support.js';
+import {
+  ACME,
+  acmeDirectoryDeps,
+  fromAda,
+  ORIGIN,
+  readCompany,
+  recordsUnder
+} from './a-company-of-two-seats.test-support.js';
 import {
   aCompanyWhoseSignersChange,
   ADA,
@@ -40,8 +47,7 @@ import {
   KEY,
   LABEL,
   rosterDoorsOf,
-  sendAs,
-  store
+  sendAs
 } from './a-company-whose-signers-change-on-the-chain.test-support.js';
 
 /**
@@ -119,7 +125,7 @@ describe("A ONE-OFF SEALED BEFORE THE COMPANY'S KEY CHANGES OPENS FOR A SIGNER S
       version: 1
     });
     await anchorTheRecordsHere(throughAView(anchorDoorsOf(ADA)));
-    expect((await peopleRecords().versions(CO, ONE_OFF_KIND, before)).map((r) => r.keyEpoch)).toEqual([0]);
+    expect((await (await recordsUnder()).versions(ONE_OFF_KIND, before)).map((r) => r.keyEpoch)).toEqual([0]);
 
     /* Dee accepts a seat and the chain seats her leaf; Cy is removed, and Bo's device changes the key. */
     const made = await inviteHere(
@@ -191,14 +197,14 @@ describe("A ONE-OFF SEALED BEFORE THE COMPANY'S KEY CHANGES OPENS FOR A SIGNER S
       version: 1
     });
     await anchorTheRecordsHere(throughAView(anchorDoorsOf(ADA)));
-    expect((await peopleRecords().versions(CO, ONE_OFF_KIND, after)).map((r) => r.keyEpoch)).toEqual([1]);
+    expect((await (await recordsUnder()).versions(ONE_OFF_KIND, after)).map((r) => r.keyEpoch)).toEqual([1]);
     /* Dee is admitted, and handed the key in force. */
     await admitSignerHere(
       { ...rosterDoorsOf(ADA), viewingKey: ada },
       { signerId: accepted.signerId!, readOut: accepted.fingerprint }
     );
     const handed = unwrapKey(
-      (await store().getAccount(CO))!.wrappedKeys.find((w) => w.signerId === accepted.signerId)!,
+      (await readCompany((r) => r.getAccount()))!.wrappedKeys.find((w) => w.signerId === accepted.signerId)!,
       keys[0]!.wrappingSecret
     ) as Hex;
 
@@ -207,7 +213,7 @@ describe("A ONE-OFF SEALED BEFORE THE COMPANY'S KEY CHANGES OPENS FOR A SIGNER S
       accountId: CO,
       material: { signingSecret: keys[0]!.signingSecret },
       records: { directory: companyDirectory },
-      filings: async () => await store().directoryFilingsOf(CO),
+      filings: () => readCompany((r) => r.directoryFilingsOf()),
       served: async () => handed,
       released: () => null,
       askTheWallet: async () => null,

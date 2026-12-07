@@ -12,16 +12,17 @@ import type { Sent } from 'midnight-identity/profile/model';
 import type { Sql } from 'postgres';
 import { describe, expect, it, vi } from 'vitest';
 
+import { PostgresSessionStore } from '../db/postgres-sessions.js';
 import { PostgresStore } from '../db/postgres-store.js';
 import type { NetworkName } from '../midnight/network.js';
 import { PAIR_NETWORK, theNetwork } from '../midnight/network.js';
 import { freshDatabase } from '../testing/fresh-store.js';
+import { aPersonSignedIn, theCompaniesAPersonIsOn, whoATokenNames } from '../testing/scopes-through-their-checks.js';
 import { AccountService } from './account.js';
 import { MemoryChallengeStore } from './challenges.js';
 import { TooManyAttempts } from './identity.js';
 import { SimulatedCommitments, SimulatedLedger } from './ledger.js';
 import { type LimitPolicy, PostgresRateLimiter, type RateLimiter } from './rate-limit.js';
-import { PostgresSessionStore } from './sessions.js';
 import { walletKeyOf } from './stored-keys.js';
 import { signInAsk, WalletIdentityService, WalletSignInError, walletSignInOrigin } from './wallet-identity.js';
 
@@ -45,6 +46,7 @@ const addressOf = (slot: number): string =>
 interface World {
   store: PostgresStore;
   sql: Sql;
+  owner: Sql;
   sessions: PostgresSessionStore;
   wallet: WalletIdentityService;
 }
@@ -61,14 +63,14 @@ const world = async ({
   network = NETWORK,
   limits
 }: { origin?: string; network?: NetworkName; limits?: Record<string, LimitPolicy> } = {}): Promise<World> => {
-  const { sql } = await freshDatabase();
+  const { sql, owner } = await freshDatabase();
   const store = await PostgresStore.open(sql);
   const sessions = new PostgresSessionStore(sql);
   const counted = new PostgresRateLimiter(sql, limits);
   const limiter: RateLimiter =
     limits === undefined ? counted : { record: (scope, key) => counted.record(scope, key, MID_WINDOW) };
   const wallet = new WalletIdentityService(store, sessions, limiter, new MemoryChallengeStore(), { origin, network });
-  return { store, sql, sessions, wallet };
+  return { store, sql, owner, sessions, wallet };
 };
 
 /** The wallet's side, done properly. `at` is the wallet's clock, not ours. */
@@ -108,13 +110,13 @@ const refusalOf = async (run: () => Promise<unknown>): Promise<string> => {
 
 describe('§10 step 1 — THE WALLET IS THE ACCOUNT', () => {
   it('a wallet that signs OUR nonce for OUR origin becomes a person here', async () => {
-    const { wallet, sessions } = await world();
+    const { wallet, store } = await world();
     const { nonce, handle } = await wallet.challenge(HERE);
     const r = await wallet.signIn({ handle, nonce, response: signedBy(SLOT, { nonce }) }, HERE);
 
     expect(r.created).toBe(true);
     expect(r.address).toBe(addressOf(SLOT));
-    expect(await sessions.resolve(r.session.token)).toBe(r.user.id);
+    expect(await whoATokenNames(store, r.session.token)).toBe(r.user.id);
   });
 
   it('TWO FIRST SIGN-INS OF ONE ADDRESS AT ONCE: ONE PERSON, AND BOTH SIGNED IN AS THEM', async () => {
@@ -125,14 +127,14 @@ describe('§10 step 1 — THE WALLET IS THE ACCOUNT', () => {
     const read = new Promise<void>((done) => (bothRead = done));
     const racing = new WalletIdentityService(
       {
-        getUserByWalletKey: async (key) => {
-          const held = await store.getUserByWalletKey(key);
+        personOfWalletKey: async (key) => {
+          const held = await store.personOfWalletKey(key);
           const n = ++reads;
           if (n === 2) bothRead();
           if (n <= 2) await read;
           return held;
         },
-        putUser: (u, builtOn) => store.putUser(u, builtOn)
+        makePerson: (u) => store.makePerson(u)
       },
       sessions,
       new PostgresRateLimiter(sql),
@@ -147,15 +149,15 @@ describe('§10 step 1 — THE WALLET IS THE ACCOUNT', () => {
     ]);
     expect(a.user.id).toBe(b.user.id);
     expect([a.created, b.created].sort()).toEqual([false, true]);
-    expect(await sessions.resolve(b.session.token)).toBe(b.user.id);
+    expect(await whoATokenNames(store, b.session.token)).toBe(b.user.id);
   });
 
   it('NO EMAIL, NO PASSWORD AND NO NAME — nothing asked for any of them', async () => {
-    const { wallet, store } = await world();
+    const { wallet, store, sql } = await world();
     const { nonce, handle } = await wallet.challenge(HERE);
     const r = await wallet.signIn({ handle, nonce, response: signedBy(SLOT, { nonce }) }, HERE);
 
-    const u = (await store.getUser(r.user.id))!;
+    const u = (await store.userOf((await aPersonSignedIn(sql, r.user.id)).person))!;
     expect(u.email).toBeNull();
     // Nothing on the row is a credential: the password fields are not there under any spelling.
     expect(Object.keys(u).sort()).toEqual([
@@ -466,7 +468,7 @@ describe('THE REFUSAL SAYS WHETHER THE TWO DIFFER ONLY BY NETWORK', () => {
 
 describe('BINDING 4 — A SIGNATURE THAT DOES NOT VERIFY IS A REFUSAL', () => {
   it('ONE FLIPPED CHARACTER IN THE SIGNATURE AND NOBODY IS SIGNED IN', async () => {
-    const { wallet, sql } = await world();
+    const { wallet, owner } = await world();
     const { nonce, handle } = await wallet.challenge(HERE);
     const good = signedBy(SLOT, { nonce });
     const flipped = good.signature[0] === 'a' ? 'b' : 'a';
@@ -476,7 +478,7 @@ describe('BINDING 4 — A SIGNATURE THAT DOES NOT VERIFY IS A REFUSAL', () => {
       )
     ).toBe('signature-invalid');
     /* And nothing was written on the way past. */
-    expect(await sql`SELECT id FROM users`).toHaveLength(0);
+    expect(await owner`SELECT id FROM users`).toHaveLength(0);
   });
 
   it('something that is not a response at all is refused by name', async () => {
@@ -544,7 +546,7 @@ describe('§3 — ONE WALLET MAY CREATE AND BELONG TO AS MANY COMPANIES AS IT LI
   };
 
   it('WATCHED FAILING: the same wallet creates a SECOND company, and it is a real one', async () => {
-    const { store, accounts, person } = await aWalletPerson();
+    const { sql, accounts, person } = await aWalletPerson();
     const first = await accounts.create(
       'Northwind',
       [{ name: 'Ada', role: 'admin', userId: person.user.id }],
@@ -562,13 +564,13 @@ describe('§3 — ONE WALLET MAY CREATE AND BELONG TO AS MANY COMPANIES AS IT LI
 
     expect(second.account.id).not.toBe(first.account.id);
     /* Both, on the same person, seen from the side that holds both. */
-    expect((await store.accountsForUser(person.user.id)).map((a) => a.id).sort()).toEqual(
+    expect((await theCompaniesAPersonIsOn(sql, person.user.id)).sort()).toEqual(
       [first.account.id, second.account.id].sort()
     );
   });
 
   it('and a THIRD is not a special case either', async () => {
-    const { store, accounts, person } = await aWalletPerson();
+    const { sql, accounts, person } = await aWalletPerson();
     for (const name of ['Northwind', 'Eastgate', 'Southgate']) {
       await accounts.create(
         name,
@@ -578,7 +580,7 @@ describe('§3 — ONE WALLET MAY CREATE AND BELONG TO AS MANY COMPANIES AS IT LI
         drawCompanyLabel()
       );
     }
-    expect(await store.accountsForUser(person.user.id)).toHaveLength(3);
+    expect(await theCompaniesAPersonIsOn(sql, person.user.id)).toHaveLength(3);
   });
 
   it('NOTHING IN THIS REPOSITORY REFUSES A REUSED SUBWALLET ANY MORE', async () => {

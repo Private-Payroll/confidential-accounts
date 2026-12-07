@@ -5,11 +5,11 @@ import { acmeChain, ORIGIN } from '../../../../src/server/a-company-of-two-seats
 import {
   ADA,
   BO,
-  store,
+  keptNow,
   vaultStateOnTheChain
 } from '../../../../src/server/a-company-whose-signers-change-on-the-chain.test-support.js';
 import { bodyField, bodyString } from '../../../../src/testing/answer-body.js';
-import { ON_THEIR_OWN_ACTION_PINS, ON_THEIR_OWN_CARRIED_PINS } from './action-count-pins.test-support.js';
+import { ON_THEIR_OWN_ACTION_PINS, ON_THEIR_OWN_CARRIED_PINS } from './action-count-set-up-pins.test-support.js';
 import { countedAtBothSizes } from './action-counts.test-support.js';
 import { runsOfThisCountFile } from './actions-each-count-file-runs.test-support.js';
 import { aCompanyOf, type Company, type IntentCount, runIntent, runUpkeep } from './company-harness.test-support.js';
@@ -116,14 +116,14 @@ globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
 
 /* The company's proposals the service holds that were not among `before`, as the second seat's approval names them. */
 const proposalsFiledSince = async (company: Company, before: ReadonlySet<string>): Promise<string> => {
-  const now = (await store().listProposals(company.fields.record))
+  const now = (await keptNow.at(company.fields.record).read((reads) => reads.listProposals()))
     .map((p) => String(p.id))
     .filter((id) => !before.has(id));
   if (now.length !== 1) throw new Error(`the start filed ${now.length} proposals, not one`);
   return now[0]!;
 };
 const proposalsNow = async (company: Company): Promise<ReadonlySet<string>> =>
-  new Set((await store().listProposals(company.fields.record)).map((p) => String(p.id)));
+  new Set((await keptNow.at(company.fields.record).read((reads) => reads.listProposals())).map((p) => String(p.id)));
 
 /* A vault started as the product starts it, created from the founding seat's wallet and adopted from the second seat's, then its first secret's run raised and approved. Hands back the vault. */
 const vaultStarted = async (company: Company): Promise<string> => {

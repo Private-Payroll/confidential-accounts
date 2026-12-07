@@ -31,8 +31,8 @@ import { type SignedProposalFiling, signProposalFiling } from '../core/proposal-
 import { storedSignerLeaf } from '../core/signer-leaf.js';
 import { accountDeployDigest } from '../core/stored-keys.js';
 import type { SealedAccount } from '../core/types.js';
-import { CompanyNotKept } from '../db/company-store.js';
-import { type PostgresStore, versionOf } from '../db/postgres-store.js';
+import { CompanyWritesAt } from '../db/company-at.js';
+import { PostgresStore, versionOf } from '../db/postgres-store.js';
 import { MidnightCommitments } from '../midnight/commitments.js';
 import { CREATION_STEPS, DEPLOYED_CIRCUITS } from '../midnight/deferral.js';
 import { openSealedPayKey, payKeyCommitmentOf, payKeyPayloadOf } from '../midnight/pay-key-commitment.js';
@@ -41,12 +41,15 @@ import { sealPayKeyTo } from '../midnight/run-keys.js';
 import type { SealedCompanyRecord } from '../midnight/sealed-record-wire.js';
 import { FeeNotPaid } from '../midnight/sponsor.js';
 import { companyLabelFrom } from '../testing/branded-ids.js';
-import { freshStore } from '../testing/fresh-store.js';
+import { freshDatabase } from '../testing/fresh-store.js';
+import { keptNowIn } from '../testing/kept-now.js';
+import { signedInByTheTestHeader } from '../testing/signed-in-here.js';
 import { readProvenTransaction } from '../wiring/proven-submission.js';
 import { circuitsRefusal } from '../wiring/vault-submission.js';
 import { readAccountDeploy } from '../wiring/vault-submission.js';
 import { accountCreationRoutes } from './account-creation.js';
 import { serverCreationRefusal } from './company-made-on-the-device.js';
+import { companyCheck } from './readers-route.js';
 import { accountCreationExpectationsIn } from './vault-chain.js';
 
 const ROOT = join(import.meta.dirname, '..', '..');
@@ -181,12 +184,19 @@ const anAccount = (id: string, over: Partial<SealedAccount> = {}): SealedAccount
   addressSource: null,
   ...over
 });
+/** Each company made here, read and written in the scope its making handed back, as `company(id)`. */
+const keptNow = keptNowIn(() => store);
+const company = keptNow.at;
+/** What the company `id` keeps of its deploy, its proposals and its account. */
+const deployOf = (id: string) => company(id).read((reads) => reads.getAccountDeploy());
+const proposalsOf = (id: string) => company(id).read((reads) => reads.listProposals());
+const accountOf = (id: string) => company(id).read((reads) => reads.getAccount());
 /** A company its founding signer's browser opened: its account, and what the account is read against. */
 const openedHere = async (id: string, over: Partial<SealedAccount> = {}): Promise<void> => {
-  await store.createAccount(anAccount(id, over));
-  await store.inCompany(id, (ops) =>
-    ops.recordAccountOpening({ accountId: id, foundingKey, foundingLeaf: LEAF, companyLabel: LABEL })
-  );
+  await keptNow.account(anAccount(id, over));
+  await keptNow
+    .at(id)
+    .write((ops) => ops.recordAccountOpening({ accountId: id, foundingKey, foundingLeaf: LEAF, companyLabel: LABEL }));
 };
 let chain: Chain;
 let sent: string[];
@@ -207,7 +217,8 @@ let records: Map<string, SealedCompanyRecord>;
 let heldAtSend: string[][];
 
 beforeEach(async () => {
-  store = await freshStore();
+  const { sql } = await freshDatabase();
+  store = await PostgresStore.open(sql);
   await openedHere('acc_1');
   chain = new Chain();
   sent = [];
@@ -236,25 +247,8 @@ beforeEach(async () => {
   const app = express();
   app.use(
     accountCreationRoutes({
-      signedIn: (req, res, next) => {
-        if (req.headers['x-test-person'] === undefined) {
-          res.status(401).end();
-          return;
-        }
-        (req as { userId?: string }).userId = String(req.headers['x-test-person']);
-        next();
-      },
-      member: async (req, res, next) => {
-        if (
-          (await store.getAccount(String(req.params.id)))?.memberUserIds.includes(
-            (req as { userId?: string }).userId!
-          ) !== true
-        ) {
-          res.status(404).end();
-          return;
-        }
-        next();
-      },
+      signedIn: signedInByTheTestHeader(() => sql),
+      member: companyCheck,
       store,
       ledger: {
         wiring: 'simulated',
@@ -266,7 +260,7 @@ beforeEach(async () => {
           if (refuseWith !== null) throw refuseWith;
           if (holding !== null) await holding;
           sent.push(what);
-          heldAtSend.push((await store.listProposals('acc_1')).map((p) => p.id));
+          heldAtSend.push((await proposalsOf('acc_1')).map((p) => p.id));
           if (landing) chain.apply(bytes);
           return { ref: 'r', at: 'now', transactionHash: 'h' };
         }
@@ -286,7 +280,7 @@ beforeEach(async () => {
       },
       expected: accountCreationExpectationsIn(ROOT),
       records: {
-        get: async (company: string, kind: string, id: string) => records.get(`${company}/${kind}/${id}`) ?? null
+        under: (scope) => ({ get: async (kind, id) => records.get(`${scope.company}/${kind}/${id}`) ?? null })
       },
       proposalIdOf: (payload, salt) => MidnightCommitments.proposalId(payload, salt),
       now: () => clock()
@@ -351,7 +345,7 @@ describe("THE SERVICE CREATES NO COMPANY'S ACCOUNT ON A CHAIN", () => {
 
 describe("A COMPANY'S CREATION, ONE SEND AT A TIME", () => {
   it('A STEP ANOTHER REQUEST HAS CLAIMED, ON ANY INSTANCE OF THE SERVICE, IS NOT SENT, AND IS SENT ONCE THAT CLAIM IS RELEASED', async () => {
-    const held = await store.takeClaim('acc_1', 'creation', 3_600_000);
+    const held = await company('acc_1').write((ops) => ops.takeClaim('creation', 3_600_000));
     // RED WHEN the claim is held in this process only, so a request on another instance sends the same step again.
     expect(await create({ deploy: 'AA==', insert: 'AA==' })).toMatchObject({
       status: 409,
@@ -362,17 +356,21 @@ describe("A COMPANY'S CREATION, ONE SEND AT A TIME", () => {
       retryAfter: String(ANOTHER_REQUEST_HOLDS_IT.retryAfterSeconds),
       body: ANOTHER_REQUEST_HOLDS_IT
     });
-    await store.releaseClaim('acc_1', 'creation', held ?? 0);
+    await company('acc_1').releaseClaim('creation', held ?? 0);
     expect((await create({ deploy: 'AA==', insert: 'AA==' })).body.error).not.toMatch(/another request is sending/);
     expect(sent).toEqual([]);
   });
 
   it('A REFUSED STEP RELEASES ITS CLAIM BEFORE IT IS ANSWERED, SO A REQUEST RIGHT AFTER IT IS NOT TOLD ANOTHER HOLDS IT', async () => {
-    const release = store.releaseClaim.bind(store);
+    const release = CompanyWritesAt.prototype.releaseClaim;
     /* A release slower than an answer: one written before its claim is released reaches the caller while it is held. */
-    const slow = vi.spyOn(store, 'releaseClaim').mockImplementation(async (company, key, position) => {
+    const slow = vi.spyOn(CompanyWritesAt.prototype, 'releaseClaim').mockImplementation(async function (
+      this: CompanyWritesAt,
+      key,
+      position
+    ) {
       await new Promise((resolve) => setTimeout(resolve, 200));
-      await release(company, key, position);
+      await release.call(this, key, position);
     });
     try {
       const first = await create({ deploy: 'AA==', insert: 'AA==' });
@@ -386,19 +384,21 @@ describe("A COMPANY'S CREATION, ONE SEND AT A TIME", () => {
   });
 
   it('A STEP SENT AGAIN FROM ITS RECORD RENEWS ITS CLAIM AS ITS WRITE STARTS, SO WAITING IN THE LANE DOES NOT LAPSE IT', async () => {
-    await store.recordAccountDeploy({
-      accountId: 'acc_1',
-      address: 'ab'.repeat(32),
-      foundingKey,
-      deploy: 'AA==',
-      insert: 'AA==',
-      recordedAt: new Date().toISOString()
-    });
-    const renewed = vi.spyOn(store, 'renewClaim');
+    await company('acc_1').write((ops) =>
+      ops.recordAccountDeploy({
+        accountId: 'acc_1',
+        address: 'ab'.repeat(32),
+        foundingKey,
+        deploy: 'AA==',
+        insert: 'AA==',
+        recordedAt: new Date().toISOString()
+      })
+    );
+    const renewed = vi.spyOn(CompanyWritesAt.prototype, 'renewClaim');
     try {
       await create({ deploy: 'AA==', insert: 'AA==' });
       // RED WHEN the creation's send is not handed its claim's renewal.
-      expect(renewed).toHaveBeenCalledWith('acc_1', 'creation', expect.any(Number));
+      expect(renewed).toHaveBeenCalledWith('creation', expect.any(Number));
       expect(sent).toEqual([]);
     } finally {
       renewed.mockRestore();
@@ -415,13 +415,13 @@ describe.skipIf(!ON_DISK)(
       const r = await create(made);
       expect(r).toMatchObject({ status: 201, body: { account: made.address, state: 'deploy-sent' } });
       /* RED WHEN the attempt is not recorded before it is sent, or the address is not the company's from then on. */
-      expect(await store.getAccountDeploy('acc_1')).toMatchObject({
+      expect(await deployOf('acc_1')).toMatchObject({
         address: made.address,
         deploy: made.deploy,
         insert: made.insert,
         foundingKey
       });
-      expect(await store.getAccount('acc_1')).toMatchObject({ contractAddress: made.address, addressSource: 'chain' });
+      expect(await accountOf('acc_1')).toMatchObject({ contractAddress: made.address, addressSource: 'chain' });
       expect(registered).toEqual([['acc_1', made.address]]);
       expect((await call('/api/accounts/acc_1/creation')).body).toMatchObject({
         state: 'finish-owed',
@@ -478,7 +478,7 @@ describe.skipIf(!ON_DISK)(
       const rebuilt = await createdOnTheDevice();
       const other = await create(rebuilt);
       expect(other).toMatchObject({ status: 409, body: { nothingWasSent: true, account: made.address } });
-      expect((await store.getAccountDeploy('acc_1'))!.address).toBe(made.address);
+      expect((await deployOf('acc_1'))!.address).toBe(made.address);
       /* The second step is not sent before the chain shows the deploy. */
       expect(await call('/api/accounts/acc_1/creation/finish', 'POST')).toMatchObject({
         status: 409,
@@ -506,9 +506,9 @@ describe.skipIf(!ON_DISK)(
       expect((await create({ deploy: made.deploy, insert: forged.insert })).body.error).toMatch(
         /changes a different contract/
       );
-      expect(await store.getAccountDeploy('acc_1')).toBeNull();
+      expect(await deployOf('acc_1')).toBeNull();
       expect(sent).toEqual([]);
-      expect((await store.getAccount('acc_1'))!.contractAddress).toBeNull();
+      expect((await accountOf('acc_1'))!.contractAddress).toBeNull();
     });
 
     it('REFUSES A SECOND STEP THE FOUNDING SIGNER DID SIGN, WHEN IT IS NOT THE ONE THIS SERVICE BUILDS: ANOTHER COUNTER, OR OTHER KEYS', async () => {
@@ -546,7 +546,7 @@ describe.skipIf(!ON_DISK)(
       expect((await create({ deploy: made.deploy, insert: await signedByTheFounder(0n, true) })).body.error).toMatch(
         /inserts something other than exactly this build's remaining circuits/
       );
-      expect(await store.getAccountDeploy('acc_1')).toBeNull();
+      expect(await deployOf('acc_1')).toBeNull();
       expect(sent).toEqual([]);
     });
 
@@ -594,13 +594,13 @@ describe.skipIf(!ON_DISK)(
         status: 409,
         body: { nothingWasSent: true, error: expect.stringMatching(/already recorded for a company/) }
       });
-      expect(await store.getAccountDeploy('acc_2')).toBeNull();
-      expect((await store.getAccount('acc_2'))!.contractAddress).toBeNull();
+      expect(await deployOf('acc_2')).toBeNull();
+      expect((await accountOf('acc_2'))!.contractAddress).toBeNull();
       expect(sent).toEqual(["creating the company's account"]);
     });
 
     it("REFUSES A COMPANY NOT CREATED FROM ITS FOUNDING SIGNER'S BROWSER, WHICH HAS NOTHING TO BE READ AGAINST", async () => {
-      await store.createAccount(anAccount('acc_2', { companyLabel: null }));
+      await keptNow.account(anAccount('acc_2', { companyLabel: null }));
       const made = await createdOnTheDevice();
       const r = await call('/api/accounts/acc_2/creation', 'POST', { deploy: made.deploy, insert: made.insert });
       expect(r).toMatchObject({ status: 409, body: { nothingWasSent: true } });
@@ -625,10 +625,9 @@ describe.skipIf(!BOTH_ON_DISK)(
       const made = await createdOnTheDevice();
       await create(made);
       await call('/api/accounts/acc_1/creation/finish', 'POST');
-      expect(
-        await store.keepOnlyAccountDeployDigests('acc_1', versionOf((await store.getAccountDeploy('acc_1'))!))
-      ).toBe(true);
-      expect(await store.getAccountDeploy('acc_1')).toMatchObject({
+      const filed = (await deployOf('acc_1'))!;
+      expect(await company('acc_1').write((ops) => ops.keepOnlyAccountDeployDigests(versionOf(filed)))).toBe(true);
+      expect(await deployOf('acc_1')).toMatchObject({
         deploy: '',
         insert: '',
         deployDigest: accountDeployDigest(made.deploy),
@@ -690,24 +689,21 @@ describe.skipIf(!BOTH_ON_DISK)(
         await call('/api/accounts/acc_1/creation/again', 'POST', { deploy: again.deploy, insert: again.insert })
       ).toMatchObject({ status: 200, body: { account: made.address, state: 'deploy-sent' } });
       /* RED WHEN: what was carried again is not recorded in the place of what ran out, so a retry would send what can never land. */
-      expect(await store.getAccountDeploy('acc_1')).toMatchObject({
+      expect(await deployOf('acc_1')).toMatchObject({
         address: made.address,
         deploy: again.deploy,
         insert: again.insert
       });
       /* RED WHEN: a record is replaced by one for another account or another key. */
-      const kept = (await store.getAccountDeploy('acc_1'))!;
-      expect(await store.replaceAccountDeploy({ ...kept, address: other.address }, versionOf(kept))).toBe(false);
-      expect(
-        await store.replaceAccountDeploy(
-          { ...kept, foundingKey: { tag: 'schnorr', value: 'ab'.repeat(32) } },
-          versionOf(kept)
-        )
-      ).toBe(false);
-      await expect(store.replaceAccountDeploy({ ...kept, accountId: 'acc_9' }, versionOf(kept))).rejects.toThrow(
-        CompanyNotKept
+      const kept = (await deployOf('acc_1'))!;
+      const replace = (row: typeof kept) =>
+        company('acc_1').write((ops) => ops.replaceAccountDeploy(row, versionOf(kept)));
+      expect(await replace({ ...kept, address: other.address })).toBe(false);
+      expect(await replace({ ...kept, foundingKey: { tag: 'schnorr', value: 'ab'.repeat(32) } })).toBe(false);
+      await expect(replace({ ...kept, accountId: 'acc_9' })).rejects.toThrow(
+        /names company acc_9 and is written in company acc_1's scope/u
       );
-      expect(await store.getAccountDeploy('acc_1')).toEqual(kept);
+      expect(await deployOf('acc_1')).toEqual(kept);
       expect(await standing()).toMatchObject({ state: 'finish-owed', account: made.address });
       expect((await call('/api/accounts/acc_1/creation/finish', 'POST')).body).toMatchObject({ state: 'finish-sent' });
       expect((await standing()).state).toBe('pay-key-owed');
@@ -736,7 +732,7 @@ describe.skipIf(!BOTH_ON_DISK)(
         status: 200,
         body: { state: 'finish-sent' }
       });
-      expect(await store.getAccountDeploy('acc_1')).toMatchObject({ deploy: made.deploy, insert: again.insert });
+      expect(await deployOf('acc_1')).toMatchObject({ deploy: made.deploy, insert: again.insert });
       expect((await standing()).state).toBe('pay-key-owed');
     });
 
@@ -747,7 +743,7 @@ describe.skipIf(!BOTH_ON_DISK)(
       later(36);
       const stale = await carriedAgain(made);
       later(72);
-      const before = await store.getAccountDeploy('acc_1');
+      const before = await deployOf('acc_1');
       /* RED WHEN: a deploy carried again that has itself run out is recorded in the place of the first, so a retry sends what can never land. */
       const deploy = await call('/api/accounts/acc_1/creation/again', 'POST', {
         deploy: stale.deploy,
@@ -757,7 +753,7 @@ describe.skipIf(!BOTH_ON_DISK)(
         status: 422,
         body: { nothingWasSent: true, error: expect.stringMatching(/run out already/) }
       });
-      expect(await store.getAccountDeploy('acc_1')).toEqual(before);
+      expect(await deployOf('acc_1')).toEqual(before);
       /* The control: the same deploy, carried now, is recorded. */
       landing = true;
       const now = await carriedAgain(made);
@@ -771,7 +767,7 @@ describe.skipIf(!BOTH_ON_DISK)(
         status: 409,
         body: { nothingWasSent: true, error: expect.stringMatching(/can still land, so it is not replaced/) }
       });
-      expect((await store.getAccountDeploy('acc_1'))!.insert).toBe(now.insert);
+      expect((await deployOf('acc_1'))!.insert).toBe(now.insert);
       later(110);
       expect((await standing()).state).toBe('finish-expired');
       later(150);
@@ -780,7 +776,7 @@ describe.skipIf(!BOTH_ON_DISK)(
         status: 422,
         body: { nothingWasSent: true, error: expect.stringMatching(/run out already/) }
       });
-      expect((await store.getAccountDeploy('acc_1'))!.insert).toBe(now.insert);
+      expect((await deployOf('acc_1'))!.insert).toBe(now.insert);
       expect(sent.filter((w) => w.startsWith('finishing'))).toEqual([]);
     });
 
@@ -797,8 +793,8 @@ describe.skipIf(!BOTH_ON_DISK)(
         status: 422,
         body: { nothingWasSent: true, error: expect.stringMatching(/run out already, or is about to/) }
       });
-      expect(await store.getAccountDeploy('acc_1')).toBeNull();
-      expect(await store.getAccount('acc_1')).toMatchObject({ contractAddress: null });
+      expect(await deployOf('acc_1')).toBeNull();
+      expect(await accountOf('acc_1')).toMatchObject({ contractAddress: null });
       expect(registered).toEqual([]);
       expect(sent).toEqual([]);
       /* The same creation, built again now, is recorded and sent. */
@@ -832,7 +828,7 @@ describe.skipIf(!BOTH_ON_DISK)(
         body: { nothingWasSent: true, error: expect.stringMatching(/^this deploy has run out already, or is about to/) }
       });
       expect(fresh.address).toBe(made.address);
-      expect(await store.getAccountDeploy('acc_1')).toBeNull();
+      expect(await deployOf('acc_1')).toBeNull();
       expect(sent).toEqual([]);
     });
 
@@ -869,7 +865,7 @@ describe.skipIf(!BOTH_ON_DISK)(
       expect(
         await call('/api/accounts/acc_1/creation/again', 'POST', { deploy: again.deploy, insert: again.insert })
       ).toMatchObject({ status: 200, body: { account: made.address, state: 'deploy-sent' } });
-      expect(await store.getAccountDeploy('acc_1')).toMatchObject({ deploy: again.deploy, insert: again.insert });
+      expect(await deployOf('acc_1')).toMatchObject({ deploy: again.deploy, insert: again.insert });
       expect((await standing()).state).toBe('finish-owed');
     });
 
@@ -891,13 +887,13 @@ describe.skipIf(!BOTH_ON_DISK)(
         status: 422,
         body: { nothingWasSent: true, error: expect.stringMatching(/second step has run out already, or is about to/) }
       });
-      expect((await store.getAccountDeploy('acc_1'))!.insert).toBe(made.insert);
+      expect((await deployOf('acc_1'))!.insert).toBe(made.insert);
       const again = await carriedAgain(made);
       expect(await call('/api/accounts/acc_1/creation/finish', 'POST', { insert: again.insert })).toMatchObject({
         status: 200,
         body: { state: 'finish-sent' }
       });
-      expect(await store.getAccountDeploy('acc_1')).toMatchObject({ deploy: made.deploy, insert: again.insert });
+      expect(await deployOf('acc_1')).toMatchObject({ deploy: made.deploy, insert: again.insert });
       expect((await standing()).state).toBe('pay-key-owed');
     });
 
@@ -1070,7 +1066,7 @@ describe.skipIf(!BOTH_ON_DISK)(
         status: 200,
         body: { state: 'finish-sent' }
       });
-      expect((await store.getAccountDeploy('acc_1'))!.insert).toBe(again.insert);
+      expect((await deployOf('acc_1'))!.insert).toBe(again.insert);
     });
 
     it("FINISHED IS JUDGED BY THE KEYS THE CHAIN HOLDS AND THE PAY-RECORD KEY, NEVER BY THE CIRCUITS' NAMES", async () => {
@@ -1158,7 +1154,7 @@ describe.skipIf(!BOTH_ON_DISK)(
         status: 409,
         body: { nothingWasSent: true }
       });
-      expect(await store.listProposals('acc_1')).toEqual([]);
+      expect(await proposalsOf('acc_1')).toEqual([]);
       await call('/api/accounts/acc_1/creation/finish', 'POST');
       /* RED WHEN: the proposal's identity is not the one the account itself makes from the key's commitment and its salt. */
       expect(s0.committed).toBeNull();
@@ -1225,7 +1221,7 @@ describe.skipIf(!BOTH_ON_DISK)(
       expect(sealedPayKeyIn(accountModule.pureCircuits, roles, made.address, '5e'.repeat(32))).toBeNull();
       expect((await standing()).state).toBe('finished');
       /* RED WHEN: a finished account's deploy and second step are still kept as bytes. */
-      expect(await store.getAccountDeploy('acc_1')).toMatchObject({
+      expect(await deployOf('acc_1')).toMatchObject({
         deploy: '',
         insert: '',
         deployDigest: accountDeployDigest(made.deploy),
@@ -1319,7 +1315,22 @@ describe.skipIf(!BOTH_ON_DISK)(
           tx: a.tx
         })
       ).toMatchObject({ status: 400, body: { code: 'a-secret-was-sent' } });
-      expect(await store.listProposals('acc_1')).toEqual([]);
+      expect(await proposalsOf('acc_1')).toEqual([]);
+      expect(sent.filter((w) => /pay-record key/u.test(w))).toEqual([]);
+      /* RED WHEN: the record is written over another proposal this company keeps under its name, or its raise is sent. */
+      const taken = payKeyFiling(s0.round, { id: 'prp_TakenRecord1', chainId: 'ee'.repeat(32) });
+      await keptNow
+        .at('acc_1')
+        .write((ops) =>
+          ops.putProposal({ ...taken, accountId: 'acc_1', status: 'cancelled', approvalCount: 0, wiring: null }, 0)
+        );
+      expect(await filePayKey(payKeyFiling(s0.round, { id: 'prp_TakenRecord1' }), s0.round.salt, a.tx)).toMatchObject({
+        status: 409,
+        body: {
+          nothingWasSent: true,
+          error: 'a proposal by this name is already written down. Nothing was written down or sent.'
+        }
+      });
       expect(sent.filter((w) => /pay-record key/u.test(w))).toEqual([]);
       const filing = payKeyFiling(s0.round);
       expect(await filePayKey(filing, s0.round.salt, a.tx)).toMatchObject({
@@ -1330,9 +1341,9 @@ describe.skipIf(!BOTH_ON_DISK)(
       expect(sent.filter((w) => /pay-record key/u.test(w))).toEqual([
         'raising the proposal that commits the company to its pay-record key'
       ]);
-      expect(heldAtSend.at(-1)).toEqual(['prp_PayKeyRecord']);
+      expect(heldAtSend.at(-1)).toEqual(['prp_TakenRecord1', 'prp_PayKeyRecord']);
       /* RED WHEN: what is kept is anything but the sealed filing as the device signed it, or it is not listed as the company's open proposal. */
-      const kept = (await store.getProposal('prp_PayKeyRecord'))!;
+      const kept = (await company('acc_1').read((reads) => reads.getProposal('prp_PayKeyRecord')))!;
       expect(kept).toMatchObject({
         accountId: 'acc_1',
         status: 'open',
@@ -1348,7 +1359,7 @@ describe.skipIf(!BOTH_ON_DISK)(
         status: 200,
         body: { proposal: { id: 'prp_PayKeyRecord' } }
       });
-      expect((await store.listProposals('acc_1')).map((p) => p.id)).toEqual(['prp_PayKeyRecord']);
+      expect((await proposalsOf('acc_1')).map((p) => p.id)).toEqual(['prp_TakenRecord1', 'prp_PayKeyRecord']);
       expect(sent.filter((w) => /pay-record key/u.test(w))).toHaveLength(1);
     });
 
@@ -1417,7 +1428,7 @@ describe.skipIf(!BOTH_ON_DISK)(
         status: 422,
         body: { nothingWasSent: true, error: 'the fee payer is busy. It is written down, and its raise was not sent.' }
       });
-      expect((await store.listProposals('acc_1')).map((p) => p.id)).toEqual(['prp_PayKeyRecord']);
+      expect((await proposalsOf('acc_1')).map((p) => p.id)).toEqual(['prp_PayKeyRecord']);
       expect(sent.filter((w) => /pay-record key/u.test(w))).toEqual([]);
       refuseWith = null;
       /* RED WHEN: a raise built from a later filing, so with a later deadline than the record kept, is sent under that record. */
@@ -1441,7 +1452,7 @@ describe.skipIf(!BOTH_ON_DISK)(
           a.tx
         )
       ).toMatchObject({ status: 200, body: { proposal: { id: 'prp_PayKeyRecord' }, txRef: 'r' } });
-      expect((await store.listProposals('acc_1')).map((p) => p.id)).toEqual(['prp_PayKeyRecord']);
+      expect((await proposalsOf('acc_1')).map((p) => p.id)).toEqual(['prp_PayKeyRecord']);
       expect(sent.filter((w) => /pay-record key/u.test(w))).toEqual([
         'raising the proposal that commits the company to its pay-record key'
       ]);
@@ -1497,7 +1508,11 @@ describe.skipIf(!BOTH_ON_DISK)(
       if (!a.ok || a.ask !== 'governed-call') throw new Error(a.ok ? 'another answer' : a.error);
       const stranger = newSigningKeypair();
       const theirs = payKeyFiling(s0.round, { signer: stranger.secret, id: 'prp_TheirRecord1' });
-      await store.putProposal({ ...theirs, accountId: 'acc_1', status: 'open', approvalCount: 0, wiring: null }, 0);
+      await keptNow
+        .at('acc_1')
+        .write((ops) =>
+          ops.putProposal({ ...theirs, accountId: 'acc_1', status: 'open', approvalCount: 0, wiring: null }, 0)
+        );
       /* RED WHEN: a second record is kept beside another seat's under the same identity, or the raise is sent on it. */
       expect(await filePayKey(payKeyFiling(s0.round), s0.round.salt, a.tx)).toMatchObject({
         status: 409,
@@ -1506,7 +1521,7 @@ describe.skipIf(!BOTH_ON_DISK)(
           error: expect.stringMatching(/holds another record under this proposal's identity/u)
         }
       });
-      expect((await store.listProposals('acc_1')).map((p) => p.id)).toEqual(['prp_TheirRecord1']);
+      expect((await proposalsOf('acc_1')).map((p) => p.id)).toEqual(['prp_TheirRecord1']);
       expect(sent.filter((w) => /pay-record key/u.test(w))).toEqual([]);
     });
 

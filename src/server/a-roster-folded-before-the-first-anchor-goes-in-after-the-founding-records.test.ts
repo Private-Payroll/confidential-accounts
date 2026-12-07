@@ -46,7 +46,10 @@ aCompanyOfTwoSeats(
   (app, deps) => {
     app.get('/api/accounts/:id', deps.signedIn, deps.member, async (req, res) => {
       const id = String(req.params.id);
-      res.json({ ...(await store().getAccount(id)), roster: await store().newestRoster(id) });
+      res.json({
+        ...(await keptNow.at(id).read((r) => r.getAccount())),
+        roster: await keptNow.at(id).read((reads) => reads.newestRoster())
+      });
     });
     app.use(
       signerRoutes({

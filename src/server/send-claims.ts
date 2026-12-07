@@ -4,10 +4,7 @@ import type express from 'express';
 import { ANOTHER_REQUEST_HOLDS_IT } from '../core/another-request-holds-it.js';
 import { WRITE_OVERDUE_AFTER_MS } from '../core/chain-write-bound.js';
 import { NothingWasSent } from '../core/jobs.js';
-import type { PostgresStore } from '../db/postgres-store.js';
-
-/** What a claim needs of the store. */
-export type ClaimStore = Pick<PostgresStore, 'takeClaim' | 'renewClaim' | 'releaseClaim'>;
+import type { CompanyWritesAt } from '../db/company-at.js';
 
 /** A claim held: renewed as its send's write starts, so it lapses only its bound after that, and released by its holder. */
 export interface Claim {
@@ -15,6 +12,12 @@ export interface Claim {
   readonly renewed: () => Promise<void>;
   /** Releases the claim once, however often it is asked. */
   readonly release: () => Promise<void>;
+}
+
+/** Where a claim taken is renewed and released: one company's rows, by the claim's key and the position it was taken at. */
+export interface ClaimPlace {
+  renewClaim(key: string, position: number): Promise<boolean>;
+  releaseClaim(key: string, position: number): Promise<void>;
 }
 
 /** A request's one answer: a claimed route writes it only once its claim is released, so the next request never finds it held. */
@@ -29,37 +32,31 @@ export const answerOnceReleased =
   };
 
 /** The claim taken at `position`, as `Claim` holds it. */
-export const claimAt = (
-  store: Pick<ClaimStore, 'renewClaim' | 'releaseClaim'>,
-  company: string,
-  key: string,
-  position: number
-): Claim => {
+export const claimAt = (place: ClaimPlace, key: string, position: number): Claim => {
   let released: Promise<void> | undefined;
   return {
     renewed: async () => {
-      if (!(await store.renewClaim(company, key, position))) {
+      if (!(await place.renewClaim(key, position))) {
         throw new NothingWasSent(
           'another request took this send over while it waited to be sent, so it was not sent. Nothing was sent.'
         );
       }
     },
-    release: () => (released ??= store.releaseClaim(company, key, position))
+    release: () => (released ??= place.releaseClaim(key, position))
   };
 };
 
 /**
- * Claims `key` for `company` until it is released, or until it lapses (the chain write's overdue bound).
+ * Claims `key` in `company` until it is released, or until it lapses (the chain write's overdue bound).
  * @returns the claim, or null when another request holds it.
  */
 export const claimed = async (
-  store: ClaimStore,
-  company: string,
+  company: Pick<CompanyWritesAt, 'write'> & ClaimPlace,
   key: string,
   lapsesAfterMs: number = WRITE_OVERDUE_AFTER_MS
 ): Promise<Claim | null> => {
-  const at = await store.takeClaim(company, key, lapsesAfterMs);
-  return at === null ? null : claimAt(store, company, key, at);
+  const at = await company.write((ops) => ops.takeClaim(key, lapsesAfterMs));
+  return at === null ? null : claimAt(company, key, at);
 };
 
 /** Thrown when another request holds the claim a send needs; nothing was sent, and the answer is `answerHeld`'s. */

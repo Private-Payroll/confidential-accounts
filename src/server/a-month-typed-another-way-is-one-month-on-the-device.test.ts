@@ -38,6 +38,7 @@ import {
   KEY,
   LABEL,
   ORIGIN,
+  readCompany,
   type Seat,
   sendAs,
   store
@@ -118,8 +119,8 @@ const drawingOn = (s: Seat): RunDrawDoors => ({
   company: { account: ADDRESS, label: LABEL },
   records: {
     people: () => readPeopleHere(peopleOn(s)),
-    runs: async () => await store().listRuns(CO),
-    proposals: async () => await store().listProposals(CO),
+    runs: () => readCompany((r) => r.listRuns()),
+    proposals: () => readCompany((r) => r.listProposals()),
     directory: acmeDirectory,
     roundIdentity: pureCircuits,
     roundsOnChain: async (ids) =>
@@ -130,10 +131,14 @@ const drawingOn = (s: Seat): RunDrawDoors => ({
   by: s.person,
   entered: s.entered
 });
-const runsKept = async () => (await store().listRuns(CO)).length;
+const runsKept = async () => (await readCompany((r) => r.listRuns())).length;
 
 const raisedAsARaiseLeavesIt = async (id: string): Promise<void> => {
-  const refiled = signRunFiling(CO, { ...(await store().getRun(id))!, status: 'proposed' }, ADA.signingSecret as Hex);
+  const refiled = signRunFiling(
+    CO,
+    { ...(await readCompany((r) => r.getRun(id)))!, status: 'proposed' },
+    ADA.signingSecret as Hex
+  );
   await keptNow.run(refiled);
   await ADA.entered.enter([{ store: 'run', run: refiled }]);
 };
@@ -142,11 +147,11 @@ describe("A MONTH TYPED ANOTHER WAY, ON A SIGNER'S DEVICE", () => {
   it('is drawn and kept as the one month it names, and a second run for it is refused however it is typed once the first is raised', async () => {
     const one = await aPayee(81);
     const run = await drawRunHere(drawingOn(ADA), { period: ' 2027-3 ' });
-    const kept = openSealedRun((await store().getRun(run.id))!, KEY);
+    const kept = openSealedRun((await readCompany((r) => r.getRun(run.id)))!, KEY);
     /* RED WHEN: the run keeps the month as it was typed rather than as the month it names. */
     expect(kept.period).toBe('2027-03');
     const at = kept.employees.find((e) => e.id === one.id)!.slip!;
-    const slip = (await store().getRun(run.id))!.payslips[at]!;
+    const slip = (await readCompany((r) => r.getRun(run.id)))!.payslips[at]!;
     expect(parseCanonical<{ period: string }>(unseal(slip.slip, unwrapKey(slip.wrapped, one.slip.secret))).period).toBe(
       '2027-03'
     );

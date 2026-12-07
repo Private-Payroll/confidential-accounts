@@ -53,7 +53,7 @@ import {
   OTHER,
   OTHER_ADDRESS,
   OTHER_LABEL,
-  peopleRecords,
+  recordsUnder,
   type Seat,
   seatOf,
   sendAs,
@@ -101,7 +101,10 @@ aCompanyOfTwoSeats(
   (app, deps) => {
     app.get('/api/accounts/:id', deps.signedIn, deps.member, async (req, res) => {
       const id = String(req.params.id);
-      res.json({ ...(await store().getAccount(id)), roster: await store().newestRoster(id) });
+      res.json({
+        ...(await keptNow.at(id).read((r) => r.getAccount())),
+        roster: await keptNow.at(id).read((reads) => reads.newestRoster())
+      });
     });
     app.use(
       signerRoutes({
@@ -430,41 +433,43 @@ describe("EACH ROSTER ENTRY IS BELIEVED ON ITS OWN SIGNER'S WITNESSES, NOT ON WH
     const { seat: seat3, opening: elisOpening } = seatOpenedFor(committeeKeyFor(other, LABEL), 14);
     const elisFiling = newSigningKeypair();
     expect(
-      await store().fileDirectory(CO, {
-        company: CO,
-        version: (await store().directoryFilingsOf(CO)).length + 1,
-        change: {
-          kind: 'claim',
-          entry: directoryEntryMade({
-            company: CO,
-            person: 'eli',
-            committeeKey: committeeKeyFor(other, LABEL),
-            opening: elisOpening,
-            signingSecret: elisFiling.secret,
-            viewingKey: KEY,
-            signed: signDirectoryEntry(
-              other,
-              LABEL,
-              ADDRESS,
-              new Uint8Array(32).fill(114),
-              elisFiling.publicKey,
-              seat3
-            ),
-            /* Invited by Ada's seat, as every seat but the founding one is. */
-            invited: invitedAsRaised(
-              {
-                company: CO,
-                invitation: invitationIdOf(newInvitationToken()),
-                person: 'eli',
-                name: 'eli',
-                role: 'admin',
-                leaf: seat3 as Hex
-              },
-              ADA.signingSecret as Hex
-            )
-          })
-        }
-      })
+      await keptNow.at(CO).write(async (ops) =>
+        ops.fileDirectory({
+          company: CO,
+          version: (await ops.directoryFilingsOf()).length + 1,
+          change: {
+            kind: 'claim',
+            entry: directoryEntryMade({
+              company: CO,
+              person: 'eli',
+              committeeKey: committeeKeyFor(other, LABEL),
+              opening: elisOpening,
+              signingSecret: elisFiling.secret,
+              viewingKey: KEY,
+              signed: signDirectoryEntry(
+                other,
+                LABEL,
+                ADDRESS,
+                new Uint8Array(32).fill(114),
+                elisFiling.publicKey,
+                seat3
+              ),
+              /* Invited by Ada's seat, as every seat but the founding one is. */
+              invited: invitedAsRaised(
+                {
+                  company: CO,
+                  invitation: invitationIdOf(newInvitationToken()),
+                  person: 'eli',
+                  name: 'eli',
+                  role: 'admin',
+                  leaf: seat3 as Hex
+                },
+                ADA.signingSecret as Hex
+              )
+            })
+          }
+        })
+      )
     ).toBe(true);
     try {
       for (const [what, added, refused] of cases) {
@@ -572,7 +577,7 @@ describe("EACH ROSTER ENTRY IS BELIEVED ON ITS OWN SIGNER'S WITNESSES, NOT ON WH
         /not the bytes the company's records anchor on chain/u
       );
     }
-    const first = (await store().rosterVersions(CO))[0]!;
+    const first = (await keptNow.at(CO).read((reads) => reads.rosterVersions()))[0]!;
     if ((await served()).roster!.version === 1) await adaFiles(HONEST);
     for (const s of [ADA, BO]) {
       /* RED WHEN: the first roster is read as the newest while the company's records name a newer one. */
@@ -585,13 +590,13 @@ describe("EACH ROSTER ENTRY IS BELIEVED ON ITS OWN SIGNER'S WITNESSES, NOT ON WH
   it("ON THE FOUNDING SIGNER'S OWN DEVICE, BEFORE ANYTHING IS ANCHORED, ITS FIRST ROSTER IS READ ONLY WHILE NO NEWER VERSION IS NAMED", async () => {
     /* Eve's company, kept sealed under the company's key, nothing of it anchored on its chain: what her own device reads of it. */
     await keptNow.account({
-      ...(await store().getAccount(OTHER))!,
+      ...(await keptNow.at(OTHER).read((r) => r.getAccount()))!,
       ...sealAccount({ ...acmeAccountOf(OTHER, [], OTHER_ADDRESS, OTHER_LABEL), name: 'Other' }, KEY, [], 0),
-      memberUserIds: (await store().getAccount(OTHER))!.memberUserIds
+      memberUserIds: (await keptNow.at(OTHER).read((r) => r.getAccount()))!.memberUserIds
     });
     const otherReads = {
       anchored: anchoredOver(apiAs('eve'), OTHER),
-      filings: async () => await store().directoryFilingsOf(OTHER),
+      filings: async () => await keptNow.at(OTHER).read((r) => r.directoryFilingsOf()),
       holders: async () => ({
         ...holdersAdopting([]),
         ...chains.get(OTHER)!.seats,
@@ -619,7 +624,7 @@ describe("EACH ROSTER ENTRY IS BELIEVED ON ITS OWN SIGNER'S WITNESSES, NOT ON WH
         sealRoster(OTHER, { name: 'Other', signers: [eve] }, version, 0, KEY),
         EVE.signingSecret as Hex
       );
-      await peopleRecords().put(rec);
+      await (await recordsUnder(OTHER)).put(rec);
       await EVE.entered.enter([companyRecordEntry(rec)]);
       return rec;
     };
@@ -726,11 +731,13 @@ describe('A ROSTER THAT LEAVES OUT A SIGNER THE CHAIN SEATS IS REFUSED, AND NO C
       seatBar: 1
     });
     expect(
-      await store().fileDirectory(CO, {
-        company: CO,
-        version: (await store().directoryFilingsOf(CO)).length + 1,
-        change: { kind: 'claim', entry: CYS.entry }
-      })
+      await keptNow.at(CO).write(async (ops) =>
+        ops.fileDirectory({
+          company: CO,
+          version: (await ops.directoryFilingsOf()).length + 1,
+          change: { kind: 'claim', entry: CYS.entry }
+        })
+      )
     ).toBe(true);
     await adaFiles(WITH_CY);
     first = (await served()).roster!;
@@ -805,7 +812,8 @@ describe('A ROSTER SHORT OF A SEAT THE CHAIN HOLDS, WHILE A DIRECTORY VERSION IS
         manifest: manifestServiceOf(serviceSource(apiAs('ada'), CO)),
         tree: treeServiceOf(serviceSource(apiAs('ada'), CO)),
         directory: () => acmeDirectoryWithItsFold(),
-        directoryFilings: async () => (await store().directoryFilingsOf(CO)).filter((f) => f.version !== without),
+        directoryFilings: async () =>
+          (await keptNow.at(CO).read((r) => r.directoryFilingsOf())).filter((f) => f.version !== without),
         onChain: acmeChain.onChain,
         service: {
           callState: async () => ({ account: ADDRESS, accountState: acmeChain.head(), parameters: '', blockHash: 'b' }),
@@ -813,7 +821,7 @@ describe('A ROSTER SHORT OF A SEAT THE CHAIN HOLDS, WHILE A DIRECTORY VERSION IS
             const { previous, batch, held, tag } = anchorCallOf(tx);
             acmeChain.move(previous, batch, held, tag);
           },
-          sealedProposals: async (c) => await store().listProposals(c),
+          sealedProposals: async (c) => await keptNow.at(c).read((r) => r.listProposals()),
           foundingRecords: foundingRecordsOver(apiAs('ada'), CO)
         },
         builder: { ...anchorFunctions, anchor: anchorSentInATest }
@@ -821,7 +829,7 @@ describe('A ROSTER SHORT OF A SEAT THE CHAIN HOLDS, WHILE A DIRECTORY VERSION IS
     );
   /** Another entry for Ada's seat under a new filing key, as the directory's next version: the service keeps it, and every device passes it over. */
   const adaAgain = async (): Promise<number> => {
-    const version = (await store().directoryFilingsOf(CO)).length + 1;
+    const version = (await keptNow.at(CO).read((r) => r.directoryFilingsOf())).length + 1;
     const filing = {
       company: CO,
       version,

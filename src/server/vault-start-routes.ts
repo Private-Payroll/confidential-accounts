@@ -12,12 +12,15 @@ import {
   vaultIsTheCompanys,
   type VaultStartingLedger
 } from '../wiring/vault-submission.js';
-import { type CompanyVaultReads, personOf, VAULT_TX_LIMIT, vaultState } from './company-vault-reads-and-sends.js';
+import { personSignedInOf } from './authed.js';
+import { type CompanyVaultReads, VAULT_TX_LIMIT, vaultState } from './company-vault-reads-and-sends.js';
+import { companyScopeOf } from './request-scope.js';
 import { answerHeld, claimed } from './send-claims.js';
 
 /** The routes of a vault's start, and the check the fee route asks before it pays for one of its steps. */
 export function vaultStartRoutes(r: express.Router, reads: CompanyVaultReads) {
-  const { deps, guard, accountOf, NO_COMPANY, theVault, whyNotFunded, txFrom, send, HANDOVER_LIFETIME_MS } = reads;
+  const { deps, guard, companyOf, accountOf, NO_COMPANY, theVault, whyNotFunded, txFrom, send, HANDOVER_LIFETIME_MS } =
+    reads;
 
   /* ---- a vault's start ---- */
 
@@ -25,8 +28,8 @@ export function vaultStartRoutes(r: express.Router, reads: CompanyVaultReads) {
 
   /* A step sent holds its claim in the company's rows for as long as it could still land: it is released only when nothing was sent. */
   const stepKey = (key: string): string => `vault-start ${key}`;
-  const startStillPending = (accountId: string, key: string): Promise<boolean> =>
-    deps.store.claimHeld(accountId, stepKey(key), HANDOVER_LIFETIME_MS);
+  const startStillPending = (res: express.Response, key: string): Promise<boolean> =>
+    deps.store.at(companyScopeOf(res)).read((rows) => rows.claimHeld(stepKey(key), HANDOVER_LIFETIME_MS));
   const startableFor = async (
     record: CompanyVault,
     account: SealedAccount,
@@ -39,6 +42,7 @@ export function vaultStartRoutes(r: express.Router, reads: CompanyVaultReads) {
       return null;
     }
     const refused = await whyNotFunded(
+      companyOf(res),
       record.vault,
       company.address,
       undefined,
@@ -74,7 +78,7 @@ export function vaultStartRoutes(r: express.Router, reads: CompanyVaultReads) {
     }
     if (
       kind === 'vault-secret' &&
-      (!/^0+$/u.test(start.nonceCommitment) || (await startStillPending(account.id, `${record.vault}:secret`)))
+      (!/^0+$/u.test(start.nonceCommitment) || (await startStillPending(res, `${record.vault}:secret`)))
     ) {
       res.status(409).json({
         nothingWasSent: true,
@@ -99,7 +103,7 @@ export function vaultStartRoutes(r: express.Router, reads: CompanyVaultReads) {
   const startable = async (req: express.Request, res: express.Response) => {
     const record = await theVault(req, res);
     if (record === null) return null;
-    return startableFor(record, await accountOf(req), res);
+    return startableFor(record, await accountOf(res), res);
   };
 
   /** Sends one step once, holding it until it could no longer land, and answers with the reference. */
@@ -111,7 +115,7 @@ export function vaultStartRoutes(r: express.Router, reads: CompanyVaultReads) {
     bytes: Uint8Array,
     check: (tx: unknown) => string | null
   ) => {
-    const claim = await claimed(deps.store, accountId, stepKey(key), HANDOVER_LIFETIME_MS);
+    const claim = await claimed(deps.store.at(companyScopeOf(res)), stepKey(key), HANDOVER_LIFETIME_MS);
     if (claim === null) {
       answerHeld(
         res,
@@ -148,7 +152,7 @@ export function vaultStartRoutes(r: express.Router, reads: CompanyVaultReads) {
     if (at === null) return;
     const { step, call } = body.data;
     /* Carrying out happens once per vault; an approval once per person. */
-    const key = `${at.record.vault}:${step}:${call}${call === 'approve' ? `:${personOf(req)}` : ''}`;
+    const key = `${at.record.vault}:${step}:${call}${call === 'approve' ? `:${personSignedInOf(res).person}` : ''}`;
     const what =
       step === 'adoption'
         ? call === 'approve'

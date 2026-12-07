@@ -21,8 +21,7 @@ import {
   keptNow,
   metered,
   ORIGIN,
-  sendAs,
-  store
+  sendAs
 } from './a-company-of-two-seats.test-support.js';
 
 aCompanyOfTwoSeats();
@@ -60,7 +59,7 @@ const aSignerInvitation = async (name: string) => {
 };
 const expire = async (id: string): Promise<void> => {
   await keptNow.invite({
-    ...(await store().invitationById(id))!,
+    ...(await keptNow.at(CO).read((r) => r.invitationById(id)))!,
     expiresAt: new Date(Date.now() - 1000).toISOString()
   });
 };
@@ -78,9 +77,11 @@ describe('a seat request is filed after the invitation expired only for a seat t
     const asked = await ask('fay', id, acceptance, REAL);
     expect(asked.status).toBe(201);
     expect(asked.body).toMatchObject({ id: expect.stringMatching(/^sgn_/u) });
-    expect((await store().getAccount(CO))!.pendingSigners.some((p) => p.id === bodyString(asked.body, 'id'))).toBe(
-      true
-    );
+    expect(
+      (await keptNow.at(CO).read((r) => r.getAccount()))!.pendingSigners.some(
+        (p) => p.id === bodyString(asked.body, 'id')
+      )
+    ).toBe(true);
   });
 
   it('RED WHEN: an expired invitation takes a request with no seat, for a seat the chain does not hold, or for one a directory entry names', async () => {
@@ -97,11 +98,14 @@ describe('a seat request is filed after the invitation expired only for a seat t
     chainHolding(REAL);
     const gone = await aSignerInvitation('Hal');
     await expire(gone.id);
-    await keptNow.invite({ ...(await store().invitationById(gone.id))!, revokedAt: new Date().toISOString() });
+    await keptNow.invite({
+      ...(await keptNow.at(CO).read((r) => r.invitationById(gone.id)))!,
+      revokedAt: new Date().toISOString()
+    });
     expect((await ask('hal', gone.id, gone.acceptance, REAL)).body).toMatchObject({ refused: 'withdrawn' });
     const used = await aSignerInvitation('Ida');
     await keptNow.invite({
-      ...(await store().invitationById(used.id))!,
+      ...(await keptNow.at(CO).read((r) => r.invitationById(used.id)))!,
       acceptedAt: new Date().toISOString(),
       subjectId: 'sgn_other'
     });
@@ -125,7 +129,9 @@ describe('a seat request is filed after the invitation expired only for a seat t
     expect(bodyString(junkOther.body, 'id')).not.toBe(bodyString(junkFirst.body, 'id'));
     /* The same person asking for the same seat again is told the id they were given, and no second request is kept. */
     expect((await ask('jo', id, acceptance, REAL)).body).toEqual(real.body);
-    expect((await store().getAccount(CO))!.pendingSigners.filter((p) => p.userId === 'jo')).toHaveLength(1);
+    expect(
+      (await keptNow.at(CO).read((r) => r.getAccount()))!.pendingSigners.filter((p) => p.userId === 'jo')
+    ).toHaveLength(1);
   });
 
   it('RED WHEN: a person admitted after a late request asks again and a second request is kept under another id', async () => {
@@ -134,13 +140,15 @@ describe('a seat request is filed after the invitation expired only for a seat t
     chainHolding(REAL);
     const first = await ask('kay', id, acceptance, REAL);
     /* The seat is admitted: the request waiting for it is let go. */
-    const rec = (await store().getAccount(CO))!;
+    const rec = (await keptNow.at(CO).read((r) => r.getAccount()))!;
     await keptNow.account({
       ...rec,
       pendingSigners: rec.pendingSigners.filter((p) => p.id !== bodyString(first.body, 'id'))
     });
     expect((await ask('kay', id, acceptance, REAL)).body).toEqual(first.body);
-    expect((await store().getAccount(CO))!.pendingSigners.filter((p) => p.userId === 'kay')).toEqual([]);
+    expect(
+      (await keptNow.at(CO).read((r) => r.getAccount()))!.pendingSigners.filter((p) => p.userId === 'kay')
+    ).toEqual([]);
   });
 
   it('RED WHEN: a late request cannot be withdrawn by its own id, or its withdrawal takes the invitation back from the person it was made for', async () => {
@@ -158,9 +166,11 @@ describe('a seat request is filed after the invitation expired only for a seat t
       });
     const gone = await withdraw(junk.id, JUNK);
     expect(gone.body).toEqual({ withdrawn: junk.id });
-    expect((await store().getAccount(CO))!.pendingSigners.some((p) => p.id === junk.id)).toBe(false);
-    expect((await store().getAccount(CO))!.pendingSigners.some((p) => p.id === real.id)).toBe(true);
-    expect((await store().invitationById(id))!.revokedAt).toBeUndefined();
+    expect((await keptNow.at(CO).read((r) => r.getAccount()))!.pendingSigners.some((p) => p.id === junk.id)).toBe(
+      false
+    );
+    expect((await keptNow.at(CO).read((r) => r.getAccount()))!.pendingSigners.some((p) => p.id === real.id)).toBe(true);
+    expect((await keptNow.at(CO).read((r) => r.invitationById(id)))!.revokedAt).toBeUndefined();
     /* The real request is asked again as before, and the junk one may be asked again once it is let go. */
     expect((await ask('lou', id, acceptance, REAL)).body).toEqual(real);
     expect((await ask('junk3', id, acceptance, JUNK)).status).toBe(201);
@@ -170,7 +180,7 @@ describe('a seat request is filed after the invitation expired only for a seat t
     const { id, acceptance } = await aSignerInvitation('Max');
     await expire(id);
     chainHolding(REAL);
-    const rec = (await store().getAccount(CO))!;
+    const rec = (await keptNow.at(CO).read((r) => r.getAccount()))!;
     await keptNow.account({ ...rec, keyEpoch: 1 });
     try {
       const asked = await ask('max', id, acceptance, REAL);
@@ -211,7 +221,10 @@ describe("a wallet asks which of its seats and keys the company's directory alre
     expect((await named('lee', id, { acceptance: '00'.repeat(32), leaves: [ADA.seat], keys: [] })).body).toMatchObject({
       refused: 'not-accepted'
     });
-    await keptNow.invite({ ...(await store().invitationById(id))!, revokedAt: new Date().toISOString() });
+    await keptNow.invite({
+      ...(await keptNow.at(CO).read((r) => r.invitationById(id)))!,
+      revokedAt: new Date().toISOString()
+    });
     expect((await named('lee', id, { acceptance, leaves: [ADA.seat], keys: [] })).body).toMatchObject({
       refused: 'withdrawn'
     });
@@ -228,5 +241,18 @@ describe("a wallet asks which of its seats and keys the company's directory alre
       (await named('moe', id, { acceptance, leaves: [], keys: Array.from({ length: 65 }, (_, n) => hex(n)) })).status
     ).toBe(400);
     expect((await named('moe', id, { acceptance, leaves: ['not hex'], keys: [] })).status).toBe(400);
+  });
+});
+
+describe('a seat request asked for again on an invitation already accepted', () => {
+  it('RED WHEN: the person who accepted is not told the id they were given, or somebody else holding the link is', async () => {
+    const { id, acceptance } = await aSignerInvitation('Ned');
+    const first = await ask('ned', id, acceptance);
+    expect(first.status).toBe(201);
+    expect((await ask('ned', id, acceptance)).body).toEqual(first.body);
+    expect((await ask('max', id, acceptance)).status).toBe(410);
+    expect(
+      (await keptNow.at(CO).read((r) => r.getAccount()))!.pendingSigners.filter((p) => p.userId === 'ned')
+    ).toHaveLength(1);
   });
 });

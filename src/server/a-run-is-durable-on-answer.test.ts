@@ -13,6 +13,7 @@ import type { Hex } from '../core/crypto.js';
 import { migrate } from '../db/migrate.js';
 import { PostgresStore } from '../db/postgres-store.js';
 import { bodyField } from '../testing/answer-body.js';
+import { theMembersScope } from '../testing/scopes-through-their-checks.js';
 import { importTheServer, useOnlyTheseSettings } from '../testing/server-under-test.js';
 import { aServerOfItsOwn } from '../testing/test-database.js';
 
@@ -32,12 +33,15 @@ const crashed = await aServerOfItsOwn('crash');
   await admin`CREATE DATABASE payroll`;
   await admin.end();
 }
-const seeding = postgres(crashed.url('payroll'), { onnotice: () => undefined });
-await migrate(seeding);
+const migrating = postgres(crashed.url('payroll'), { max: 1, onnotice: () => undefined });
+await migrate(migrating);
+await migrating.end();
+const SERVICE_URL = await crashed.provisioned('payroll');
+const seeding = postgres(SERVICE_URL, { onnotice: () => undefined });
 
 useOnlyTheseSettings({
   ALLOW_SIMULATED_COMPANY_ADDRESS: '1',
-  DATABASE_URL: crashed.url('payroll'),
+  DATABASE_URL: SERVICE_URL,
   SERVE: '0',
   APP_ORIGIN: 'https://payroll.example'
 });
@@ -108,11 +112,12 @@ describe('A RUN RAISED FROM A DEVICE IS ON DISK ONCE THE SERVICE ANSWERS', () =>
     /* Immediate mode: every server process quits at once, with no shutdown checkpoint, as a crash leaves the folder. */
     execFileSync(PG_CTL, ['stop', '-D', crashed.dir, '-m', 'immediate'], { stdio: 'ignore' });
     await crashed.startAgain();
-    const after = postgres(crashed.url('payroll'), { onnotice: () => undefined });
+    const after = postgres(SERVICE_URL, { onnotice: () => undefined });
     try {
       const read = await PostgresStore.open(after);
-      const run = await read.getRun(company.runId);
-      const proposal = await read.getProposal(raise.proposal.id);
+      const kept = read.at(await theMembersScope(after, 'usr_durable', company.account));
+      const run = await kept.read((r) => r.getRun(company.runId));
+      const proposal = await kept.read((r) => r.getProposal(raise.proposal.id));
       /* RED WHEN: a raise the service answered is not on disk when it answers, so a crash loses the run or its proposal. */
       expect(run?.status).toBe('proposed');
       expect(run?.proposalIds).toEqual([raise.proposal.id]);

@@ -43,8 +43,8 @@ import {
   CO,
   entriesHeld,
   headersHeld,
-  type Seat,
-  store
+  readCompany,
+  type Seat
 } from './a-company-of-two-seats.test-support.js';
 import { isTreeHeader } from './filings-checked.js';
 
@@ -99,7 +99,7 @@ const serviceFor =
       return { ok: true };
     }
     /* The company's proposals, as the service lists them; its route is not mounted here. */
-    if (path === `/api/accounts/${CO}/proposals`) return await store().listProposals(CO);
+    if (path === `/api/accounts/${CO}/proposals`) return await readCompany((reads) => reads.listProposals());
     const isLost = (h: TreeHeader) => losing !== undefined && !losing.refiled && treeBatchOf(h) === losing.batch;
     if (writing && path === manifestPaths.treeHeaders(CO) && isLost(JSON.parse(String(init!.body)).header))
       losing!.refiled = true;
@@ -190,14 +190,14 @@ const plainDoorsOf = (s: Seat): AnchorDoors =>
     manifest: manifestServiceOf(serviceSource(apiAs(s.person), CO)),
     tree: treeServiceOf(serviceSource(apiAs(s.person), CO)),
     directory: () => directoryWithItsRecordsHere(acmeDirectoryDeps()),
-    directoryFilings: async () => await store().directoryFilingsOf(CO),
+    directoryFilings: async () => await readCompany((reads) => reads.directoryFilingsOf()),
     onChain: acmeChain.onChain,
     service: {
       callState: async () => ({ account: ADDRESS, accountState: acmeChain.head(), parameters: '', blockHash: 'b' }),
       sendProven: async (_company, tx) => {
         await serviceFor(s)(`/api/accounts/${CO}/proven`, { method: 'POST', body: JSON.stringify({ tx }) });
       },
-      sealedProposals: async (company) => await store().listProposals(company),
+      sealedProposals: async (company) => await readCompany((reads) => reads.listProposals(), company),
       foundingRecords: foundingRecordsOver(apiAs(s.person), CO)
     }
   });
@@ -296,7 +296,7 @@ describe("AN ANCHOR HANDED THE STEP'S VIEW", () => {
   it('A DIRECTORY FILING THE SERVICE REFUSES ENDS THE VIEW, AND THE NEXT USE READS THE COMPANY AGAIN', async () => {
     const held = viewHeldOver(() => viewFor(ADA));
     const first = held.current();
-    const version = (await store().directoryFilingsOf(CO)).length + 1;
+    const version = (await readCompany((reads) => reads.directoryFilingsOf())).length + 1;
     const change: QuorumChange = {
       kind: 'retire',
       seat: BO.seat,

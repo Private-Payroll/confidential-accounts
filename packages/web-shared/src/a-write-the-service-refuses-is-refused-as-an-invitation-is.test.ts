@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
+
+import type { RoutesKept } from '../../../src/testing/service-routes-in-memory.js';
+import { NOTHING_FILED, writesOver } from '../../../src/testing/writes-over-a-send.js';
+import { messageOf } from './company-view.test-support.js';
 import { InvitationRefused, writtenOrRefused } from './invitation-on-device.js';
 import { takenOrThrown } from './records-source.js';
-import { NOTHING_FILED, writesOver } from '../../../src/testing/writes-over-a-send.js';
-import type { RoutesKept } from '../../../src/testing/service-routes-in-memory.js';
 
 /** The company's writes over a service that answers every call with `answer`, keeping the paths it was sent. */
 const over = (answer: { status: number; body: unknown }, kept: RoutesKept = NOTHING_FILED) => {
@@ -75,9 +77,9 @@ describe("A WRITE OF THE COMPANY'S THE SERVICE REFUSES IS REFUSED AS AN INVITATI
     await writes('acc_1', { to: 'fee-done', body: {} });
     /* RED WHEN: a person's, vendor's or withdrawal's write goes to another route than the one the service takes it on. */
     expect(paths).toEqual([
-      '/api/people/emp%2F1/status',
-      '/api/people/emp%2F1/details',
-      '/api/employees/emp%2F1/admit',
+      '/api/accounts/acc_1/people/emp%2F1/status',
+      '/api/accounts/acc_1/people/emp%2F1/details',
+      '/api/accounts/acc_1/employees/emp%2F1/admit',
       '/api/accounts/acc_1/vendors/vnd_1/admit',
       '/api/accounts/acc_1/self-payee',
       '/api/accounts/acc_1/signers/sgn_1/withdraw',
@@ -91,7 +93,7 @@ describe("A WRITE OF THE COMPANY'S THE SERVICE REFUSES IS REFUSED AS AN INVITATI
     const refused = await writes('acc_1', { to: 'fee', body: {} }).catch((x: unknown) => x);
     /* RED WHEN: a write over a service in memory that was not told what its directory holds is sent anyway, or its directory is read as empty. */
     expect(refused).toBeInstanceOf(Error);
-    expect((refused as Error).message).toMatch(/answers no directory/u);
+    expect(messageOf(refused)).toMatch(/answers no directory/u);
     expect(paths).toEqual([]);
   });
 });

@@ -21,7 +21,7 @@ export function vaultPaymentOutRoutes(r: express.Router, reads: CompanyVaultRead
      * **THE SAME GATE, ASKED IN THIS DOOR'S OWN WORDS.** A person paying money
      * out is told why this payment is not paid for, never about money going in.
      */
-    const gated = await fundable(req, res, record, 'this service pays no fee for a payment out of this vault');
+    const gated = await fundable(res, record, 'this service pays no fee for a payment out of this vault');
     if (gated === null) return;
     const { account, company } = gated;
     const sent = await send(
@@ -42,7 +42,7 @@ export function vaultPaymentOutRoutes(r: express.Router, reads: CompanyVaultRead
     if (record === null) return;
     const bytes = txFrom(req, res);
     if (bytes === null) return;
-    const gated = await fundable(req, res, record, "this service pays no fee for a merge of this vault's notes");
+    const gated = await fundable(res, record, "this service pays no fee for a merge of this vault's notes");
     if (gated === null) return;
     const { account } = gated;
     const sent = await send(
@@ -63,7 +63,7 @@ export function vaultPaymentOutRoutes(r: express.Router, reads: CompanyVaultRead
     if (record === null) return;
     const bytes = txFrom(req, res);
     if (bytes === null) return;
-    const gated = await fundable(req, res, record, 'this service pays no fee for a payment out of this vault');
+    const gated = await fundable(res, record, 'this service pays no fee for a payment out of this vault');
     if (gated === null) return;
     const { account, company } = gated;
     const sent = await send(

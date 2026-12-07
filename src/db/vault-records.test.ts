@@ -11,6 +11,7 @@ import { NETWORK } from 'midnight-identity/network';
 import postgres, { type Sql, type TransactionSql } from 'postgres';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import type { Hex } from '../core/crypto.js';
 import { newWrappingKeypair } from '../core/crypto.js';
 import { depositNonceKeyFor } from '../midnight/deposit-nonce.js';
 import {
@@ -25,9 +26,13 @@ import {
   sealPool,
   VaultPoolVersionAlreadyFiled
 } from '../midnight/vault-pool.js';
+import { aSealedAccount } from '../testing/a-sealed-account-of-members.js';
 import { emptyDatabase, freshDatabase } from '../testing/fresh-store.js';
+import { aCompanyMade } from '../testing/scopes-through-their-checks.js';
 import { CompanyStore } from './company-store.js';
 import { assertCommitsAreDurable, type RecordsQuery, whyCommitsMayNotBeDurable } from './durable-commits.js';
+import { PostgresStore } from './postgres-store.js';
+import type { CompanyWriteScopeOf } from './scopes.js';
 import {
   NOTHING_IS_KEPT_ELSEWHERE,
   openVaultRecords,
@@ -142,20 +147,26 @@ const withBegin = (
 describe('against a real database', () => {
   const COMPANY = 'c1';
   let sql: Sql;
+  let owner: Sql;
   let second: Sql;
   let records: PostgresVaultRecords;
+  let store: PostgresStore;
+  let scope: CompanyWriteScopeOf;
+  let kept: ReturnType<PostgresVaultRecords['under']>;
 
   beforeEach(async () => {
     const db = await freshDatabase();
     sql = db.sql;
+    owner = db.owner;
     second = postgres(db.url, {
       onnotice: () => {
         /* A server's notices are not what these tests read. */
       }
     });
-    await CompanyStore.open(sql);
-    await sql`INSERT INTO companies (company) VALUES (${COMPANY})`;
+    store = await PostgresStore.open(sql);
+    scope = await aCompanyMade(store, aSealedAccount(COMPANY, ['ada']));
     records = await openVaultRecords(sql, { refuseToCreate: NOTHING_IS_KEPT_ELSEWHERE });
+    kept = records.under(scope);
   });
   afterEach(async () => {
     await second.end({ timeout: 2 });
@@ -164,12 +175,19 @@ describe('against a real database', () => {
   /** A vault no other test has used, kept for the test's company as a deployed vault is. */
   const keptVault = async (): Promise<string> => {
     const v = aVault();
-    await sql`INSERT INTO company_addresses (address, company, kind) VALUES (${v}, ${COMPANY}, 'vault')`;
+    const vault = {
+      accountId: COMPANY,
+      vault: v as Hex,
+      deployedAt: 'now',
+      deployRef: 'tx',
+      intended: { committee: [], threshold: 1 }
+    };
+    await store.at(scope).write((ops) => ops.putCompanyVault(vault, 0));
     return v;
   };
 
   it('the migration applies twice, as a migration runner re-run would', async () => {
-    const { sql: empty } = await emptyDatabase();
+    const { owner: empty } = await emptyDatabase();
     await empty.unsafe(readFileSync(MIGRATION, 'utf8'));
     await expect(empty.unsafe(readFileSync(MIGRATION, 'utf8'))).resolves.toBeDefined();
   });
@@ -211,7 +229,7 @@ describe('against a real database', () => {
   it('A VAULT HAS ONE SPELLING: capitals or a 0x are refused by every read and write, and nothing is filed', async () => {
     const v = await keptVault();
     const s = signers();
-    const pool = records.of('pool');
+    const pool = kept.of('pool');
     for (const other of [v.toUpperCase(), `0x${v}`]) {
       await expect(
         pool.get(other),
@@ -243,7 +261,7 @@ describe('against a real database', () => {
   it('answers null for a record never filed, files version 1, and reads it back whole', async () => {
     const v = await keptVault();
     const s = signers();
-    const pool = records.of('pool');
+    const pool = kept.of('pool');
     expect(await pool.get(v), 'RED WHEN: an absent record reads as something').toBeNull();
     expect(await pool.versions(v)).toEqual([]);
     const rec = sealPool(v, { notes: [{ nonce: '11'.repeat(32), token: GBP, value: 700n }] }, s.list, 1);
@@ -258,13 +276,13 @@ describe('against a real database', () => {
     const v = await keptVault();
     const w = await keptVault();
     const s = signers();
-    await records.of('pool').put(v, sealPool(v, { notes: [] }, s.list, 1));
-    await records.of('payment-journal').put(v, sealPool(v, { notes: [] }, s.list, 1));
+    await kept.of('pool').put(v, sealPool(v, { notes: [] }, s.list, 1));
+    await kept.of('payment-journal').put(v, sealPool(v, { notes: [] }, s.list, 1));
     expect(
-      await records.of('deposit-journal').get(v),
+      await kept.of('deposit-journal').get(v),
       'RED WHEN: a record is looked up without its kind, so a journal reads as the pool'
     ).toBeNull();
-    expect(await records.of('pool').get(w), "RED WHEN: one vault reads another's pool").toBeNull();
+    expect(await kept.of('pool').get(w), "RED WHEN: one vault reads another's pool").toBeNull();
   });
 
   it("READS MANY RECORDS OF A COMPANY'S VAULTS IN ONE READ, EACH AS ITS OWN READ ANSWERS IT, AND NONE OF ANOTHER COMPANY'S", async () => {
@@ -272,10 +290,10 @@ describe('against a real database', () => {
     const v = await keptVault();
     const w = await keptVault();
     const s = signers();
-    for (const n of [1, 2]) await records.of('pool').put(v, sealPool(v, { notes: [] }, s.list, n));
-    await records.of('deposit-journal').put(w, sealPool(w, { notes: [] }, s.list, 1));
-    await records.of('pool').put(w, sealPool(w, { notes: [] }, s.list, 1));
-    const each = await records.readEach(COMPANY, [
+    for (const n of [1, 2]) await kept.of('pool').put(v, sealPool(v, { notes: [] }, s.list, n));
+    await kept.of('deposit-journal').put(w, sealPool(w, { notes: [] }, s.list, 1));
+    await kept.of('pool').put(w, sealPool(w, { notes: [] }, s.list, 1));
+    const each = await kept.readEach([
       { vault: w, record: 'deposit-journal', every: false },
       { vault: v, record: 'pool', every: true },
       { vault: v, record: 'nonce-secret', every: false },
@@ -283,20 +301,20 @@ describe('against a real database', () => {
       { vault: w, record: 'pool', every: false }
     ]);
     expect(each).toEqual([
-      [{ version: 1, sealed: await records.of('deposit-journal').get(w) }],
-      await records.of('pool').versions(v),
+      [{ version: 1, sealed: await kept.of('deposit-journal').get(w) }],
+      await kept.of('pool').versions(v),
       [],
-      [{ version: 2, sealed: await records.of('pool').get(v) }],
-      [{ version: 1, sealed: await records.of('pool').get(w) }]
+      [{ version: 2, sealed: await kept.of('pool').get(v) }],
+      [{ version: 1, sealed: await kept.of('pool').get(w) }]
     ]);
-    await sql`INSERT INTO companies (company) VALUES ('c2')`;
-    expect(await records.readEach('c2', [{ vault: v, record: 'pool', every: true }])).toEqual([[]]);
+    const c2 = await aCompanyMade(store, aSealedAccount('c2', ['ada']));
+    expect(await records.under(c2).readEach([{ vault: v, record: 'pool', every: true }])).toEqual([[]]);
   });
 
   it('ONE WRITER PER VERSION, across two connections: of two writers filing the same version, exactly one is filed and the other is told by name', async () => {
     const s = signers();
-    const a = (await openVaultRecords(sql, { refuseToCreate: NOTHING_IS_KEPT_ELSEWHERE })).of('pool');
-    const b = (await openVaultRecords(second, { refuseToCreate: NOTHING_IS_KEPT_ELSEWHERE })).of('pool');
+    const a = (await openVaultRecords(sql, { refuseToCreate: NOTHING_IS_KEPT_ELSEWHERE })).under(scope).of('pool');
+    const b = (await openVaultRecords(second, { refuseToCreate: NOTHING_IS_KEPT_ELSEWHERE })).under(scope).of('pool');
     let lost = 0;
     /*
      * Every round is its own vault and runs beside the others, so the time this takes is a few round trips to the
@@ -330,7 +348,7 @@ describe('against a real database', () => {
   it('REFUSES a version already filed and a version past the next one, and files nothing for either', async () => {
     const v = await keptVault();
     const s = signers();
-    const pool = records.of('pool');
+    const pool = kept.of('pool');
     await pool.put(v, sealPool(v, { notes: [] }, s.list, 1));
     await expect(
       pool.put(v, sealPool(v, { notes: [] }, s.list, 1)),
@@ -343,7 +361,7 @@ describe('against a real database', () => {
     await expect(pool.put(v, sealPool(v, { notes: [] }, s.list, 2 + 0))).resolves.toBeUndefined();
     expect((await pool.versions(v)).map((x) => x.version)).toEqual([1, 2]);
     await expect(
-      records.of('pool').put(aVault(), sealPool(v, { notes: [] }, s.list, 1)),
+      kept.of('pool').put(aVault(), sealPool(v, { notes: [] }, s.list, 1)),
       'RED WHEN: a record sealed for one vault is filed under another'
     ).rejects.toThrow(/DIFFERENT vault/);
   });
@@ -367,12 +385,13 @@ describe('against a real database', () => {
     const s = signers();
     await expect(
       (await openVaultRecords(lax, { refuseToCreate: NOTHING_IS_KEPT_ELSEWHERE }))
+        .under(scope)
         .of('payment-journal')
         .put(v, sealPool(v, { notes: [] }, s.list, 1)),
       'RED WHEN: the write stops setting synchronous_commit for its own transaction, and is refused for committing laxly'
     ).resolves.toBeUndefined();
     expect(committedWith, 'RED WHEN: the write commits with synchronous_commit off').toEqual(['on']);
-    expect(await records.of('payment-journal').get(v)).not.toBeNull();
+    expect(await kept.of('payment-journal').get(v)).not.toBeNull();
   });
 
   it('A WRITE THAT WOULD COMMIT LAXLY IS ROLLED BACK: a connection that loses the setting files nothing', async () => {
@@ -383,7 +402,11 @@ describe('against a real database', () => {
         const lossy = new Proxy(tx, {
           apply: (target, self, args: unknown[]) =>
             Array.isArray(args[0]) && args[0].join('').includes("set_config('synchronous_commit'")
-              ? Promise.resolve([])
+              ? (async () => {
+                  const answer: unknown = await Reflect.apply(target, self, args);
+                  await target`SET LOCAL synchronous_commit TO off`;
+                  return answer;
+                })()
               : (Reflect.apply(target, self, args) as unknown)
         });
         return fn(lossy);
@@ -393,55 +416,56 @@ describe('against a real database', () => {
     const s = signers();
     await expect(
       (await openVaultRecords(dropsTheSetting, { refuseToCreate: NOTHING_IS_KEPT_ELSEWHERE }))
+        .under(scope)
         .of('pool')
         .put(v, sealPool(v, { notes: [] }, s.list, 1)),
       'RED WHEN: a write is accepted without checking the mode it committed under'
     ).rejects.toThrow(/rolled back and nothing is filed/);
-    expect(await records.of('pool').get(v), 'RED WHEN: the lax write is filed anyway').toBeNull();
+    expect(await kept.of('pool').get(v), 'RED WHEN: the lax write is filed anyway').toBeNull();
   });
 
   it('NOTHING FILED IS CHANGED OR REMOVED: the table refuses an update, a delete and a truncate', async () => {
     const v = await keptVault();
     const s = signers();
-    await records.of('pool').put(v, sealPool(v, { notes: [] }, s.list, 1));
+    await kept.of('pool').put(v, sealPool(v, { notes: [] }, s.list, 1));
     const key = vaultKeyOf(v);
     await expect(
-      sql`UPDATE vault_sealed_records SET body = '{}' WHERE vault_key = ${key}`,
+      owner`UPDATE vault_sealed_records SET body = '{}' WHERE vault_key = ${key}`,
       'RED WHEN: a filed version can be rewritten'
     ).rejects.toThrow(/never changed or removed/);
     await expect(
-      sql`DELETE FROM vault_sealed_records WHERE vault_key = ${key}`,
+      owner`DELETE FROM vault_sealed_records WHERE vault_key = ${key}`,
       'RED WHEN: a filed version can be deleted'
     ).rejects.toThrow(/never changed or removed/);
     await expect(
-      sql`TRUNCATE vault_sealed_records`,
+      owner`TRUNCATE vault_sealed_records`,
       'RED WHEN: every filed version can be removed at once'
     ).rejects.toThrow(/never changed or removed/);
-    expect(await records.of('pool').versions(v)).toHaveLength(1);
+    expect(await kept.of('pool').versions(v)).toHaveLength(1);
   });
 
   it('A ROW THAT IS NOT WHAT WAS WRITTEN IS REFUSED, NEVER READ AS EMPTY', async () => {
     const s = signers();
     const tampered = await keptVault();
     const good = JSON.stringify(sealPool(tampered, { notes: [] }, s.list, 1));
-    await sql`INSERT INTO vault_sealed_records (company, position, vault_key, record, version, body, digest)
+    await owner`INSERT INTO vault_sealed_records (company, position, vault_key, record, version, body, digest)
       VALUES (${COMPANY}, 1, ${vaultKeyOf(tampered)}, 'pool', 1, ${good.replace('"version":1', '"version":1 ')},
               ${Buffer.alloc(32)})`;
     await expect(
-      records.of('pool').get(tampered),
+      kept.of('pool').get(tampered),
       'RED WHEN: a row whose body does not match its digest is opened'
     ).rejects.toThrow(VaultRecordUnreadable);
-    await expect(records.of('pool').versions(tampered)).rejects.toThrow(/does not match the digest/);
+    await expect(kept.of('pool').versions(tampered)).rejects.toThrow(/does not match the digest/);
 
     const renumbered = await keptVault();
     const body = JSON.stringify(sealPool(renumbered, { notes: [] }, s.list, 1));
     const { createHash } = await import('node:crypto');
-    await sql`INSERT INTO vault_sealed_records (company, position, vault_key, record, version, body, digest)
+    await owner`INSERT INTO vault_sealed_records (company, position, vault_key, record, version, body, digest)
       VALUES (${COMPANY}, 1, ${vaultKeyOf(renumbered)}, 'pool', 1, ${body}, ${createHash('sha256').update(body).digest()})`;
-    await sql`INSERT INTO vault_sealed_records (company, position, vault_key, record, version, body, digest)
+    await owner`INSERT INTO vault_sealed_records (company, position, vault_key, record, version, body, digest)
       VALUES (${COMPANY}, 2, ${vaultKeyOf(renumbered)}, 'pool', 2, ${body}, ${createHash('sha256').update(body).digest()})`;
     await expect(
-      records.of('pool').get(renumbered),
+      kept.of('pool').get(renumbered),
       'RED WHEN: a row filed as version 2 whose record says version 1 is trusted'
     ).rejects.toThrow(/one fact/);
   });
@@ -449,8 +473,8 @@ describe('against a real database', () => {
   it("THE VAULT'S ADDRESS IS IN NO COLUMN BUT THE SEALED BODY", async () => {
     const v = await keptVault();
     const s = signers();
-    await records.of('pool').put(v, sealPool(v, { notes: [] }, s.list, 1));
-    const [row] = await sql`
+    await kept.of('pool').put(v, sealPool(v, { notes: [] }, s.list, 1));
+    const [row] = await owner`
       SELECT encode(vault_key, 'hex') AS k, record, version::text AS n, encode(digest, 'hex') AS d
       FROM vault_sealed_records WHERE vault_key = ${vaultKeyOf(v)}`;
     expect(Object.values(row!).join(' '), 'RED WHEN: the address is stored as a key').not.toContain(v);
@@ -473,15 +497,20 @@ describe('against a real database', () => {
     const v = await keptVault();
     const s = signers();
     const guarded = await openVaultRecords(sql, { refuseToCreate: () => 'kept by the operator tools' });
-    await expect(guarded.of('pool').put(v, sealPool(v, { notes: [] }, s.list, 1))).rejects.toThrow(/operator tools/);
-    expect(await guarded.of('pool').get(v)).toBeNull();
+    await expect(
+      guarded
+        .under(scope)
+        .of('pool')
+        .put(v, sealPool(v, { notes: [] }, s.list, 1))
+    ).rejects.toThrow(/operator tools/);
+    expect(await guarded.under(scope).of('pool').get(v)).toBeNull();
   });
 
   it('THE POOL AND BOTH JOURNALS, THROUGH THE CLASSES A LEDGER IS HANDED', async () => {
     const v = await keptVault();
     const s = signers();
     const me = { signerId: 'ada', wrappingSecret: s.secret };
-    const pool = new SealedNotePool(records.of('pool'), me, async () => s.list);
+    const pool = new SealedNotePool(kept.of('pool'), me, async () => s.list);
     await pool.create(v, { notes: [] });
     const first = await pool.load(v);
     await pool.save(v, { notes: [{ nonce: '33'.repeat(32), token: GBP, value: 900n }] }, first.readAt);
@@ -493,9 +522,9 @@ describe('against a real database', () => {
     ).rejects.toThrow(/at version 2 now/);
 
     const opener = { id: 'ada', wrappingSecret: s.secret };
-    const payments = new PaymentJournalInStore(records.of('payment-journal'), v, opener, async () => s.list);
+    const payments = new PaymentJournalInStore(kept.of('payment-journal'), v, opener, async () => s.list);
     const deposits = new DepositJournalInStore(
-      records.of('deposit-journal'),
+      kept.of('deposit-journal'),
       v,
       opener,
       async () => s.list,
@@ -513,8 +542,8 @@ describe('against a real database', () => {
       attemptedAt: 'again'
     });
     const read = attemptsFromJournalVersions({
-      deposits: await records.of('deposit-journal').versions(v),
-      payments: await records.of('payment-journal').versions(v),
+      deposits: await kept.of('deposit-journal').versions(v),
+      payments: await kept.of('payment-journal').versions(v),
       opener
     });
     expect(read.versionsRead).toEqual({ deposits: 1, payments: 2 });

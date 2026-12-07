@@ -4,7 +4,9 @@ import { describe, expect, it } from 'vitest';
 import type { SealedAccount, SealedProposal, SealedRun } from '../../core/types.js';
 import { companyLabelFrom } from '../../testing/branded-ids.js';
 import { freshDatabase } from '../../testing/fresh-store.js';
+import { aCompanyMade } from '../../testing/scopes-through-their-checks.js';
 import { PostgresStore, VersionMoved, versionOf } from '../postgres-store.js';
+import { writtenBy } from '../store-network.js';
 import { PostgresCompanyRecords } from '../vault-records.js';
 
 const SEALED = { iv: '00', tag: '11', body: '22' };
@@ -47,24 +49,24 @@ const run = (extra: Partial<SealedRun> = {}): SealedRun => ({
 });
 
 const opened = async () => {
-  const { sql } = await freshDatabase();
+  const { sql, owner } = await freshDatabase();
   const store = await PostgresStore.open(sql);
-  await store.createAccount(account('c1', ACME));
-  return { sql, store };
+  const scope = await aCompanyMade(store, account('c1', ACME));
+  return { sql, owner, store, scope, at: store.at(scope) };
 };
 
 describe('a proposal', () => {
   it('READS BACK AS IT WAS WRITTEN, ITS ROW HOLDING ONLY WHAT THE SIGNED FILING CANNOT', async () => {
     // RED WHEN: a proposal's row keeps a field its signed filing holds, or the proposal read back differs.
-    const { sql, store } = await opened();
+    const { sql, owner, at } = await opened();
     const both = [proposal('prp_1'), proposal('prp_2', { digest: 'd2'.repeat(32), pays: 'ab', wiring: 'simulated' })];
-    for (const p of both) await store.putProposal(p, 0);
-    expect(await store.getProposal('prp_2')).toEqual(both[1]);
-    expect(await store.listProposals('c1')).toEqual(both);
-    expect(await store.getProposal('prp_none')).toBeNull();
-    const [row] = await sql<{ body: object }[]>`SELECT body FROM proposals WHERE id = 'prp_2'`;
+    for (const p of both) await at.write((ops) => ops.putProposal(p, 0));
+    expect(await at.read((reads) => reads.getProposal('prp_2'))).toEqual(both[1]);
+    expect(await at.read((reads) => reads.listProposals())).toEqual(both);
+    expect(await at.read((reads) => reads.getProposal('prp_none'))).toBeNull();
+    const [row] = await owner<{ body: object }[]>`SELECT body FROM proposals WHERE id = 'prp_2'`;
     expect(Object.keys(row!.body).sort()).toEqual(['approvalCount', 'record', 'status', 'wiring']);
-    const [rec] = await sql<{ body: string }[]>`SELECT body FROM proposal_filings WHERE id = 'prp_2'`;
+    const [rec] = await owner<{ body: string }[]>`SELECT body FROM proposal_filings WHERE id = 'prp_2'`;
     const kept: unknown = JSON.parse(rec!.body);
     if (typeof kept !== 'object' || kept === null) throw new Error('the filing kept is not an object');
     expect(Object.keys(kept).sort()).toEqual([
@@ -77,47 +79,57 @@ describe('a proposal', () => {
       'pays',
       'sealed'
     ]);
-    expect(await store.writtenBy()).toEqual(['simulated', 'unknown']);
+    expect(await writtenBy(sql)).toEqual(['simulated', 'unknown']);
   });
 
   it('TAKES A NEW STATUS ON THE VERSION READ, REFUSES A STALE ONE, AND NEVER CHANGES THE FILING', async () => {
     // RED WHEN: a stale status write is kept, or a write changes a proposal's signed filing.
-    const { store } = await opened();
-    await store.putProposal(proposal('prp_1'), 0);
-    const read = (await store.getProposal('prp_1'))!;
-    expect(await store.putProposal({ ...read, status: 'approved', approvalCount: 1 }, versionOf(read))).toBe(2);
-    await expect(store.putProposal({ ...read, status: 'cancelled' }, versionOf(read))).rejects.toBeInstanceOf(
-      VersionMoved
+    const { at } = await opened();
+    await at.write((ops) => ops.putProposal(proposal('prp_1'), 0));
+    const read = (await at.read((reads) => reads.getProposal('prp_1')))!;
+    expect(
+      await at.write((ops) => ops.putProposal({ ...read, status: 'approved', approvalCount: 1 }, versionOf(read)))
+    ).toBe(2);
+    await expect(
+      at.write((ops) => ops.putProposal({ ...read, status: 'cancelled' }, versionOf(read)))
+    ).rejects.toBeInstanceOf(VersionMoved);
+    await expect(at.write((ops) => ops.putProposal({ ...read, chainId: 'ee'.repeat(32) }, 2))).rejects.toThrow(
+      /never changes/
     );
-    await expect(store.putProposal({ ...read, chainId: 'ee'.repeat(32) }, 2)).rejects.toThrow(/never changes/);
-    expect(await store.getProposal('prp_1')).toEqual({ ...proposal('prp_1'), status: 'approved', approvalCount: 1 });
+    expect(await at.read((reads) => reads.getProposal('prp_1'))).toEqual({
+      ...proposal('prp_1'),
+      status: 'approved',
+      approvalCount: 1
+    });
   });
 
-  it('REFUSES A SECOND LIVE PROPOSAL FOR THE SAME CHANGE, AND AN ID ANOTHER COMPANY HOLDS, EACH BY NAME', async () => {
-    // RED WHEN: two live proposals of one company carry the same digest, or a refused create is answered as a version moved.
-    const { store } = await opened();
-    await store.createAccount(account('c2'));
-    await store.putProposal(proposal('prp_1'), 0);
-    await expect(store.putProposal(proposal('prp_2'), 0)).rejects.toThrow(/another live proposal of this company/);
-    await expect(store.putProposal(proposal('prp_1', { accountId: 'c2' }), 0)).rejects.toThrow(/id is already taken/);
+  it('REFUSES A SECOND LIVE PROPOSAL FOR THE SAME CHANGE BY NAME, AND TAKES THE ID IN ANOTHER COMPANY', async () => {
+    // RED WHEN: two live proposals of one company carry the same digest, or an id is held apart from its company.
+    const { store, at } = await opened();
+    const at2 = store.at(await aCompanyMade(store, account('c2')));
+    await at.write((ops) => ops.putProposal(proposal('prp_1'), 0));
+    await expect(at.write((ops) => ops.putProposal(proposal('prp_2'), 0))).rejects.toThrow(
+      /another live proposal of this company/
+    );
+    expect(await at2.write((ops) => ops.putProposal(proposal('prp_1', { accountId: 'c2' }), 0))).toBe(1);
   });
 
   it('NAMES THE LIVE PROPOSAL OF A CHANGE, WHATEVER CASE ITS DIGEST IS WRITTEN IN, AND NONE ONCE IT IS CLOSED', async () => {
-    const { store } = await opened();
-    await store.putProposal(proposal('prp_1'), 0);
-    const live = (digest: string) => store.inCompany('c1', (ops) => ops.liveProposalForChange(digest));
+    const { at } = await opened();
+    await at.write((ops) => ops.putProposal(proposal('prp_1'), 0));
+    const live = (digest: string) => at.write((ops) => ops.liveProposalForChange(digest));
     // RED WHEN: the live proposal of a change is missed for its digest's case, or a closed one is still named live.
     expect(await live('d1'.repeat(32).toUpperCase())).toBe('prp_1');
     expect(await live('d2'.repeat(32))).toBeNull();
-    const read = (await store.getProposal('prp_1'))!;
-    await store.putProposal({ ...read, status: 'cancelled' }, versionOf(read));
+    const read = (await at.read((reads) => reads.getProposal('prp_1')))!;
+    await at.write((ops) => ops.putProposal({ ...read, status: 'cancelled' }, versionOf(read)));
     expect(await live('d1'.repeat(32))).toBeNull();
   });
 
   it('KEEPS THE FILING APART FROM THE RECORDS A SEAT FILES, SO NONE OF THEM CAN BLOCK IT', async () => {
     // RED WHEN: a proposal's or a run's filing is kept among the sealed records a seat files.
-    const { sql, store } = await opened();
-    const records = await PostgresCompanyRecords.open(sql);
+    const { sql, scope, at } = await opened();
+    const records = (await PostgresCompanyRecords.open(sql)).under(scope);
     const wrapped = [{ signerId: 'usr_a', wrapped: { ephemeral: 'ee', ...SEALED } }];
     await records.put({
       company: 'c1',
@@ -128,54 +140,58 @@ describe('a proposal', () => {
       sealed: SEALED,
       wrapped
     });
-    await store.putProposal(proposal('prp_1'), 0);
-    await store.putRun(run(), 0);
-    expect(await store.getProposal('prp_1')).toEqual(proposal('prp_1'));
-    expect(await records.get('c1', 'run', 'run_abcdefghijkl')).toBeNull();
+    await at.write((ops) => ops.putProposal(proposal('prp_1'), 0));
+    await at.write((ops) => ops.putRun(run(), 0));
+    expect(await at.read((reads) => reads.getProposal('prp_1'))).toEqual(proposal('prp_1'));
+    expect(await records.get('run', 'run_abcdefghijkl')).toBeNull();
   });
 });
 
 describe('a run', () => {
   it("READS BACK AS IT WAS WRITTEN, EACH CHANGED FILING KEPT AS THE RECORD'S NEXT VERSION", async () => {
     // RED WHEN: a run read back differs, or a changed filing overwrites the one kept before it.
-    const { sql, store } = await opened();
-    await store.putRun(run(), 0);
-    await store.putRun(run({ status: 'proposed', proposalIds: ['prp_1'], wiring: 'chain' }), 1);
+    const { owner, store, at } = await opened();
+    await at.write((ops) => ops.putRun(run(), 0));
+    await at.write((ops) => ops.putRun(run({ status: 'proposed', proposalIds: ['prp_1'], wiring: 'chain' }), 1));
     const proposed = run({ status: 'proposed', proposalIds: ['prp_1'], wiring: 'chain' });
-    expect(await store.getRun('run_abcdefghijkl')).toEqual(proposed);
-    expect(await store.listRuns('c1')).toEqual([proposed]);
-    expect(await store.runsOfLabelFor(ACME, '2026-11')).toEqual([proposed]);
-    expect(await store.runsOfLabelFor(ACME, '2026-10')).toEqual([]);
-    const versions = await sql<{ version: number }[]>`SELECT version FROM run_filings ORDER BY version`;
+    expect(await at.read((reads) => reads.getRun('run_abcdefghijkl'))).toEqual(proposed);
+    expect(await at.read((reads) => reads.listRuns())).toEqual([proposed]);
+    expect(await store.runsUnderLabel(ACME, '2026-11')).toEqual([proposed]);
+    expect(await store.runsUnderLabel(ACME, '2026-10')).toEqual([]);
+    const versions = await owner<{ version: number }[]>`SELECT version FROM run_filings ORDER BY version`;
     expect(versions.map((v) => v.version)).toEqual([1, 2]);
-    const [row] = await sql<{ body: object; proposal_ids: string[] }[]>`SELECT body, proposal_ids FROM runs`;
+    const [row] = await owner<{ body: object; proposal_ids: string[] }[]>`SELECT body, proposal_ids FROM runs`;
     expect(Object.keys(row!.body).sort()).toEqual(['record', 'wiring']);
     expect(row!.proposal_ids).toEqual(['prp_1']);
   });
 
   it('WRITES A RAISE ONCE, ANSWERS ITS RETRY THE SAME, AND REFUSES A RAISE ON A RUN THAT MOVED', async () => {
     // RED WHEN: a raise on a moved run is written, or a retried raise is refused or written twice.
-    const { store } = await opened();
-    await store.putRun(run(), 0);
-    const drawn = versionOf((await store.getRun('run_abcdefghijkl'))!);
+    const { at } = await opened();
+    await at.write((ops) => ops.putRun(run(), 0));
+    const drawn = versionOf((await at.read((reads) => reads.getRun('run_abcdefghijkl')))!);
     const raised = run({ status: 'proposed', proposalIds: ['prp_1'] });
-    expect(await store.putRaisedRunAndProposal(raised, drawn, proposal('prp_1'))).toBe(true);
-    expect(await store.putRaisedRunAndProposal(raised, drawn, proposal('prp_1'))).toBe(true);
+    expect(await at.write((ops) => ops.putRaisedRunAndProposal(raised, drawn, proposal('prp_1')))).toBe(true);
+    expect(await at.write((ops) => ops.putRaisedRunAndProposal(raised, drawn, proposal('prp_1')))).toBe(true);
     expect(
-      await store.putRaisedRunAndProposal(
-        run({ status: 'proposed', proposalIds: ['prp_2'] }),
-        drawn,
-        proposal('prp_2', { digest: 'd3'.repeat(32) })
+      await at.write((ops) =>
+        ops.putRaisedRunAndProposal(
+          run({ status: 'proposed', proposalIds: ['prp_2'] }),
+          drawn,
+          proposal('prp_2', { digest: 'd3'.repeat(32) })
+        )
       )
     ).toBe(false);
-    expect(await store.getProposal('prp_2')).toBeNull();
-    expect(await store.getRun('run_abcdefghijkl')).toEqual(raised);
-    const now = versionOf((await store.getRun('run_abcdefghijkl'))!);
+    expect(await at.read((reads) => reads.getProposal('prp_2'))).toBeNull();
+    expect(await at.read((reads) => reads.getRun('run_abcdefghijkl'))).toEqual(raised);
+    const now = versionOf((await at.read((reads) => reads.getRun('run_abcdefghijkl')))!);
     expect(
-      await store.putRaisedRunAndProposal(
-        run({ status: 'proposed', proposalIds: ['prp_1'], settledAt: 'x' }),
-        now,
-        proposal('prp_1')
+      await at.write((ops) =>
+        ops.putRaisedRunAndProposal(
+          run({ status: 'proposed', proposalIds: ['prp_1'], settledAt: 'x' }),
+          now,
+          proposal('prp_1')
+        )
       )
     ).toBe(false);
   });
@@ -184,30 +200,47 @@ describe('a run', () => {
 describe('a raise refused after its run is written', () => {
   it('LEAVES THE RUN AS DRAWN AND THE REST OF THE COMMAND ABLE TO COMMIT', async () => {
     // RED WHEN: a raise whose proposal is refused keeps its run written, or takes the command's transaction with it.
-    const { store } = await opened();
-    await store.putProposal(proposal('prp_9'), 0);
-    await store.putRun(run(), 0);
+    const { at } = await opened();
+    await at.write((ops) => ops.putProposal(proposal('prp_9'), 0));
+    await at.write((ops) => ops.putRun(run(), 0));
     const raised = run({ status: 'proposed', proposalIds: ['prp_1'] });
-    const said = await store.inCompany('c1', async (ops) => {
+    const said = await at.write(async (ops) => {
       const why = await ops.putRaisedRunAndProposal(raised, 1, proposal('prp_1')).then(String, (e: Error) => e.message);
       await ops.putProposal(proposal('prp_8', { digest: 'd8'.repeat(32) }), 0);
       return why;
     });
     expect(said).toMatch(/another live proposal of this company/);
-    expect(await store.getRun('run_abcdefghijkl')).toEqual(run());
-    expect(await store.getProposal('prp_1')).toBeNull();
-    expect(await store.getProposal('prp_8')).not.toBeNull();
+    expect(await at.read((reads) => reads.getRun('run_abcdefghijkl'))).toEqual(run());
+    expect(await at.read((reads) => reads.getProposal('prp_1'))).toBeNull();
+    expect(await at.read((reads) => reads.getProposal('prp_8'))).not.toBeNull();
   });
 
-  it("READS THE RAISE'S PROPOSAL IN ITS OWN COMPANY, AND NAMES AN ID ANOTHER COMPANY HOLDS", async () => {
-    // RED WHEN: the raise looks its proposal up across companies, or answers another company's id as nothing written.
-    const { store } = await opened();
-    await store.createAccount(account('c2'));
-    await store.putProposal(proposal('prp_1', { accountId: 'c2' }), 0);
-    await store.putRun(run(), 0);
-    await expect(
-      store.putRaisedRunAndProposal(run({ status: 'proposed', proposalIds: ['prp_1'] }), 1, proposal('prp_1'))
-    ).rejects.toThrow(/id is already taken/);
-    expect(await store.getRun('run_abcdefghijkl')).toEqual(run());
+  it("READS THE RAISE'S PROPOSAL IN ITS OWN COMPANY, WHERE AN ID ANOTHER COMPANY HOLDS IS ITS OWN TO USE", async () => {
+    // RED WHEN: the raise looks its proposal up across companies, or a proposal id is held apart from its company.
+    const { store, at } = await opened();
+    const at2 = store.at(await aCompanyMade(store, account('c2')));
+    await at2.write((ops) => ops.putProposal(proposal('prp_1', { accountId: 'c2' }), 0));
+    await at.write((ops) => ops.putRun(run(), 0));
+    expect(
+      await at.write((ops) =>
+        ops.putRaisedRunAndProposal(run({ status: 'proposed', proposalIds: ['prp_1'] }), 1, proposal('prp_1'))
+      )
+    ).toBe(true);
+    expect(await at.read((reads) => reads.getProposal('prp_1'))).toEqual(proposal('prp_1'));
+    expect(await at2.read((reads) => reads.getProposal('prp_1'))).toEqual(proposal('prp_1', { accountId: 'c2' }));
+  });
+});
+
+describe('an id a company already keeps', () => {
+  it('REFUSES A NEW PROPOSAL OR RUN UNDER IT BY ITS OWN KEY, AND KEEPS WHAT WAS THERE', async () => {
+    // RED WHEN: a new proposal or run under a kept id is written over it, or refused by anything but its own key.
+    const { at } = await opened();
+    await at.write((ops) => ops.putProposal(proposal('prp_1'), 0));
+    const other = proposal('prp_1', { digest: 'd2'.repeat(32), chainId: 'c5'.repeat(32) });
+    await expect(at.write((ops) => ops.putProposal(other, 0))).rejects.toBeInstanceOf(VersionMoved);
+    expect(await at.read((reads) => reads.getProposal('prp_1'))).toEqual(proposal('prp_1'));
+    await at.write((ops) => ops.putRun(run(), 0));
+    await expect(at.write((ops) => ops.putRun(run({ period: '2026-12' }), 0))).rejects.toBeInstanceOf(VersionMoved);
+    expect(await at.read((reads) => reads.getRun('run_abcdefghijkl'))).toEqual(run());
   });
 });

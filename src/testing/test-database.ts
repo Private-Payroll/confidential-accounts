@@ -7,8 +7,11 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 
+import postgres from 'postgres';
+
 import { type EmbeddedServerSettings, startedServer, stopTheServerLeftIn } from '../../scripts/embedded-server.js';
-import { portFrom } from '../../scripts/local-database-rules.js';
+import { LOCAL_LOGINS, portFrom, SERVER_USER, urlOf } from '../../scripts/local-database-rules.js';
+import { type Logins, provisionLogins } from '../db/database-roles.js';
 import { localDataDir } from '../wiring/deployment.js';
 import { portOf } from './port-of.js';
 
@@ -19,8 +22,14 @@ declare module 'vitest' {
 }
 
 /** The login of every server a test run starts. */
-export const TEST_SERVER_USER = 'postgres';
+export const TEST_SERVER_USER = SERVER_USER;
 export const TEST_SERVER_PASSWORD = 'local-test-only';
+
+/** The service and backup logins every test server is provisioned with; each test's store connects as the service's. */
+export const TEST_LOGINS: Logins = {
+  service: { user: LOCAL_LOGINS.service, password: 'local-test-only-service' },
+  backup: { user: LOCAL_LOGINS.backup, password: 'local-test-only-backup' }
+};
 
 /** What a test needs to reach the run's server, handed from the setup to every worker. */
 export interface TestDatabaseServer {
@@ -32,6 +41,8 @@ export interface TestDatabaseServer {
   readonly template: string;
   /** How a clone is copied (TEMPLATE_STRATEGY). */
   readonly strategy: CloneStrategy;
+  /** The logins the template was provisioned with. */
+  readonly logins: Logins;
 }
 
 export type CloneStrategy = 'WAL_LOG' | 'FILE_COPY';
@@ -61,8 +72,6 @@ export const testDatabaseSettings = (
 };
 
 /** The address of database `database` on a server reached as `s` says. */
-export const urlOf = (s: Pick<TestDatabaseServer, 'host' | 'port' | 'user' | 'password'>, database: string): string =>
-  `postgres://${s.user}:${encodeURIComponent(s.password)}@${s.host}:${s.port}/${database}`;
 
 /**
  * Stops a server an interrupted run left running and clears its folder, so the next run starts from nothing.
@@ -90,6 +99,8 @@ export const aFreePort = async (): Promise<number> => {
 export interface AServerOfItsOwn {
   readonly dir: string;
   url(database: string): string;
+  /** Provisions a migrated database's logins as the server's superuser, and answers the service login's url to it. */
+  provisioned(database: string): Promise<string>;
   /** Starts it again on its folder as it was left, as after a crash. */
   startAgain(): Promise<void>;
   /** Stops it and removes its folder. */
@@ -112,6 +123,18 @@ export const aServerOfItsOwn = async (name: string): Promise<AServerOfItsOwn> =>
   return {
     dir,
     url: (database) => urlOf({ host: 'localhost', ...settings }, database),
+    provisioned: async (database) => {
+      const owner = postgres(urlOf({ host: 'localhost', ...settings }, database), {
+        max: 1,
+        onnotice: () => undefined
+      });
+      try {
+        await provisionLogins(owner, TEST_LOGINS);
+      } finally {
+        await owner.end();
+      }
+      return urlOf({ host: 'localhost', port: settings.port, ...TEST_LOGINS.service }, database);
+    },
     startAgain: async () => {
       server = await startedServer(settings, false);
     },

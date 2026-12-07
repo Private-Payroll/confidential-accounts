@@ -9,6 +9,7 @@ import { saysNothingWasSent } from '../core/jobs.js';
 import type { VaultTxArrival } from '../core/ledger.js';
 import type { CompanyVault, SealedAccount } from '../core/types.js';
 import { messageOf } from '../core/what-was-thrown.js';
+import type { CompanyWritesAt } from '../db/company-at.js';
 import { type AuthorityRead, readContractAuthority } from '../midnight/ledger.js';
 import { feeAnswerCodeOf } from '../midnight/sponsor.js';
 import type { Committee } from '../midnight/vault-committee.js';
@@ -19,6 +20,7 @@ import {
   refusalToPutMoneyIn
 } from '../wiring/vault-submission.js';
 import type { CompanyVaultDeps } from './company-vaults.js';
+import { companyScopeOf } from './request-scope.js';
 
 export const HEX64 = /^[0-9a-f]{64}$/u;
 export const fold = (h: string): string => h.trim().toLowerCase().replace(/^0x/u, '');
@@ -53,16 +55,16 @@ export function vaultState(
   return VAULT.heldByOtherKeys;
 }
 
-/** The signed-in person, as the sign-in in front of these routes set them. */
-export const personOf = (req: express.Request): string => (req as { userId?: string }).userId!;
-
 /** What the company vault routes read and how they send, for one router. */
 export function companyVaultReads(deps: CompanyVaultDeps) {
   const now = deps.now ?? (() => new Date());
   const guard = [deps.signedIn, express.json({ limit: '4mb' }), deps.member];
 
-  const accountOf = async (req: express.Request): Promise<SealedAccount> => {
-    const a = await deps.store.getAccount(String(req.params.id));
+  /** The company the request's check admitted it to, read under that check's scope. */
+  const companyOf = (res: express.Response): CompanyWritesAt => deps.store.at(companyScopeOf(res));
+
+  const accountOf = async (res: express.Response): Promise<SealedAccount> => {
+    const a = await companyOf(res).read((rows) => rows.getAccount());
     if (!a) throw new Error('account not found');
     return a;
   };
@@ -116,7 +118,7 @@ export function companyVaultReads(deps: CompanyVaultDeps) {
 
   const theVault = async (req: express.Request, res: express.Response): Promise<CompanyVault | null> => {
     const vault = fold(String(req.params.vault));
-    const record = HEX64.test(vault) ? await deps.store.getCompanyVault(vault) : null;
+    const record = HEX64.test(vault) ? await companyOf(res).read((rows) => rows.getCompanyVault(vault)) : null;
     if (!record || record.accountId !== String(req.params.id)) {
       res.status(404).json({ nothingWasSent: true, error: 'this company has no vault at that address.' });
       return null;
@@ -125,16 +127,14 @@ export function companyVaultReads(deps: CompanyVaultDeps) {
   };
 
   /* Whether this service's record of a contract's creation holds it as born held; never read from the chain. */
-  const accountBornHeld = async (accountId: string, address: string): Promise<boolean> => {
-    const d = await deps.store.getAccountDeploy(accountId);
+  const accountBornHeld = async (at: CompanyWritesAt, address: string): Promise<boolean> => {
+    const d = await at.read((rows) => rows.getAccountDeploy());
     return d !== null && fold(d.address) === fold(address);
   };
-  const vaultBornHeld = async (vault: string): Promise<boolean> =>
-    (await deps.store.getCompanyVault(vault))?.bornHeld === true;
 
   /* The account's state and circuits read afresh, once per request: it is the same account for every vault it answers for. */
   const accountFactsOf = async (
-    accountId: string,
+    at: CompanyWritesAt,
     companyAddress: Hex
   ): Promise<{ read: ContractAnswer; circuits: string | null; bornHeld: boolean }> => {
     let state: unknown;
@@ -147,14 +147,14 @@ export function companyVaultReads(deps: CompanyVaultDeps) {
           why: `the chain could not be asked: ${messageOf(e)}`
         },
         circuits: null,
-        bornHeld: await accountBornHeld(accountId, companyAddress)
+        bornHeld: await accountBornHeld(at, companyAddress)
       };
     }
     if (state === null || state === undefined) {
       return {
         read: { state: 'absent', why: ABSENT },
         circuits: null,
-        bornHeld: await accountBornHeld(accountId, companyAddress)
+        bornHeld: await accountBornHeld(at, companyAddress)
       };
     }
     const keys = await deps.account.verifierKeys();
@@ -167,12 +167,13 @@ export function companyVaultReads(deps: CompanyVaultDeps) {
         deps.account.circuits,
         "the account's"
       ),
-      bornHeld: await accountBornHeld(accountId, companyAddress)
+      bornHeld: await accountBornHeld(at, companyAddress)
     };
   };
 
   /* Whether money may go into this vault: the facts are read here, and `refusalToPutMoneyIn` decides without a committee. */
   const whyNotFunded = async (
+    at: CompanyWritesAt,
     vault: Hex,
     companyAddress: string,
     state?: unknown,
@@ -212,9 +213,8 @@ export function companyVaultReads(deps: CompanyVaultDeps) {
     } catch {
       pinned = null;
     }
-    const acc =
-      accountFacts ??
-      (await accountFactsOf((await deps.store.getCompanyVault(vault))?.accountId ?? '', companyAddress as Hex));
+    const record = await at.read((rows) => rows.getCompanyVault(vault));
+    const acc = accountFacts ?? (await accountFactsOf(at, companyAddress as Hex));
     const vaultKeys = await deps.verifierKeys();
     const facts: FundingFacts = {
       label: vault,
@@ -226,22 +226,22 @@ export function companyVaultReads(deps: CompanyVaultDeps) {
       companyAccount: companyAddress,
       account: acc.read,
       accountCircuits: acc.circuits,
-      bornHeld: { vault: await vaultBornHeld(vault), account: acc.bornHeld }
+      bornHeld: { vault: record?.bornHeld === true, account: acc.bornHeld }
     };
     const refused = asFar(facts);
     return refused === null ? null : { ...refused, vaultRead };
   };
 
   /* The gate before money goes into or out of a vault: the account and company, or the 409 refusal sent and null. */
-  const fundable = async (req: express.Request, res: express.Response, record: CompanyVault, what?: string) => {
-    const account = await accountOf(req);
+  const fundable = async (res: express.Response, record: CompanyVault, what?: string) => {
+    const account = await accountOf(res);
     const company = await deps.company(account.id);
     if (company === null) {
       res.status(409).json({ nothingWasSent: true, error: `${NO_COMPANY} Nothing was sent.` });
       return null;
     }
     /* READ FROM THE CHAIN, NOW, AND NEVER FROM THE RECORD. */
-    const refused = await whyNotFunded(record.vault, company.address, undefined, undefined, what);
+    const refused = await whyNotFunded(companyOf(res), record.vault, company.address, undefined, undefined, what);
     if (refused !== null) {
       res.status(409).json({ nothingWasSent: true, error: refused.why });
       return null;
@@ -325,6 +325,7 @@ export function companyVaultReads(deps: CompanyVaultDeps) {
     deps,
     now,
     guard,
+    companyOf,
     accountOf,
     NO_COMPANY,
     accountCommittee,

@@ -70,6 +70,7 @@ import {
   store
 } from './a-company-of-two-seats.test-support.js';
 import { runRoutes } from './run-routes.js';
+import { DirectoryChainUnread } from './seat-directory-route.js';
 
 /** While set, the company's directory cannot be read: the chain under it did not answer. */
 let directoryDown = false;
@@ -80,8 +81,10 @@ aCompanyOfTwoSeats((app, deps) => {
       member: deps.member,
       store: store(),
       wiring: () => 'simulated',
-      directoryOf: (id) =>
-        directoryDown ? Promise.reject(new Error('the indexer did not answer')) : deps.directoryOf(id)
+      directoryOf: (scope) =>
+        directoryDown
+          ? Promise.reject(new DirectoryChainUnread(new Error('the indexer did not answer')))
+          : deps.directoryOf(scope)
     })
   );
 });
@@ -174,8 +177,8 @@ const drawingOn = (s: Seat, written?: string[]): RunDrawDoors => ({
   company: { account: ADDRESS, label: LABEL },
   records: {
     people: () => readPeopleHere(peopleOn(s)),
-    runs: async () => await store().listRuns(CO),
-    proposals: async () => await store().listProposals(CO),
+    runs: async () => await keptNow.at(CO).read((r) => r.listRuns()),
+    proposals: async () => await keptNow.at(CO).read((r) => r.listProposals()),
     directory: acmeDirectory,
     roundIdentity: pureCircuits,
     roundsOnChain: async (ids) =>
@@ -186,10 +189,14 @@ const drawingOn = (s: Seat, written?: string[]): RunDrawDoors => ({
   by: s.person,
   entered: s.entered
 });
-const runsKept = async () => (await store().listRuns(CO)).length;
+const runsKept = async () => (await keptNow.at(CO).read((r) => r.listRuns())).length;
 /** A run raised, as a raise leaves it: filed again as proposed by Ada's seat and entered in the company's records. */
 const raisedAsARaiseLeavesIt = async (id: string): Promise<void> => {
-  const refiled = signRunFiling(CO, { ...(await store().getRun(id))!, status: 'proposed' }, ADA.signingSecret as Hex);
+  const refiled = signRunFiling(
+    CO,
+    { ...(await keptNow.at(CO).read((r) => r.getRun(id)))!, status: 'proposed' },
+    ADA.signingSecret as Hex
+  );
   await keptNow.run(refiled);
   await ADA.entered.enter([{ store: 'run', run: refiled }]);
 };
@@ -200,7 +207,7 @@ describe("A RUN IS DRAWN ON A SIGNER'S DEVICE", () => {
     const two = await aPayee(52);
     const before = await runsKept();
     const run = await drawRunHere(drawingOn(ADA), { period: '2026-11' });
-    const kept = (await store().getRun(run.id))!;
+    const kept = (await keptNow.at(CO).read((r) => r.getRun(run.id)))!;
     /* RED WHEN: the run is kept without the signature of the seat that drew it, or under another key than Ada's. */
     expect(kept.filedBy?.publicKey).toBe(ADA.statement.signingKey);
     expect(await runsKept()).toBe(before + 1);
@@ -238,7 +245,7 @@ describe("A RUN IS DRAWN ON A SIGNER'S DEVICE", () => {
     /* Ada's seat files a version of the person that pays another address. */
     const moved = { ...here.person, address: payeeFor('ee'.repeat(32), NETWORK) };
     const filed = signCompanyFiling(sealPerson(moved, here.version + 1, 0, KEY), ADA.signingSecret);
-    expect((await personFiledBy(ADA, `/api/people/${three.id}/status`, filed)).status).toBe(201);
+    expect((await personFiledBy(ADA, `/api/accounts/${CO}/people/${three.id}/status`, filed)).status).toBe(201);
     const before = await runsKept();
     /* RED WHEN: a run is drawn over somebody at an address their own wallet did not sign. */
     await expect(drawRunHere(drawingOn(ADA), { period: '2026-12' })).rejects.toThrow(
@@ -270,7 +277,7 @@ describe("A RUN IS DRAWN ON A SIGNER'S DEVICE", () => {
       sealPerson({ ...moved, status: 'leaver' }, here.version + 2, 0, KEY),
       ADA.signingSecret
     );
-    expect((await personFiledBy(ADA, `/api/people/${three.id}/status`, leaver)).status).toBe(201);
+    expect((await personFiledBy(ADA, `/api/accounts/${CO}/people/${three.id}/status`, leaver)).status).toBe(201);
   });
 
   it('REFUSES A DRAW OVER A PERSON WHOSE RECORD NO SEAT IT BELIEVES FILED, AND FILES NOTHING', async () => {
@@ -292,7 +299,7 @@ describe("A RUN IS DRAWN ON A SIGNER'S DEVICE", () => {
         sealPerson(opened, (await newestPerson(six.id))!.version + 1, 0, KEY),
         ADA.signingSecret
       );
-      expect((await personFiledBy(ADA, `/api/people/${six.id}/status`, refiled)).status).toBe(201);
+      expect((await personFiledBy(ADA, `/api/accounts/${CO}/people/${six.id}/status`, refiled)).status).toBe(201);
     }
   });
 
@@ -360,7 +367,7 @@ describe("A RUN IS DRAWN ON A SIGNER'S DEVICE", () => {
     /* RED WHEN: a run confirmed after another run for its month was raised is filed beside it. */
     await expect(fileRunDrawnHere(watched, shown, [])).rejects.toThrow(/a run for 2027-07 already exists/u);
     await expect(fileRunDrawnHere(watched, shown, [])).rejects.toBeInstanceOf(RunNotDrawnHere);
-    expect(await store().getRun(shown.id)).toBeFalsy();
+    expect(await keptNow.at(CO).read((r) => r.getRun(shown.id))).toBeFalsy();
     expect(written).toHaveLength(1);
   });
 
@@ -382,7 +389,7 @@ describe("A RUN IS DRAWN ON A SIGNER'S DEVICE", () => {
     await expect(fileRunDrawnHere({ ...drawingOn(ADA), view: filing }, drawn, drawnFrom)).rejects.toBeInstanceOf(
       CompanyChangedMeanwhile
     );
-    expect(await store().getRun(drawn.id)).toBeFalsy();
+    expect(await keptNow.at(CO).read((r) => r.getRun(drawn.id))).toBeFalsy();
     const again = await runDrawnHere(drawingOn(ADA), { period: '2028-01' });
     const readNow = viewOfAStep(ADA).current();
     await readNow.newest([name]);
@@ -391,13 +398,13 @@ describe("A RUN IS DRAWN ON A SIGNER'S DEVICE", () => {
       again,
       drawnFromIn(readNow, 'employees')
     );
-    expect(await store().getRun(filed.id)).toBeTruthy();
+    expect(await keptNow.at(CO).read((r) => r.getRun(filed.id))).toBeTruthy();
   });
 
   it('A RUN FILED AND OPENED AGAIN PAYS THE SAME PEOPLE AS THE RUN DRAWN, AND ONE WITH A PERSON SWAPPED DOES NOT', async () => {
     const drawn = await runDrawnHere(drawingOn(ADA), { period: '2027-08' });
     await fileRunDrawnHere(drawingOn(ADA), drawn, []);
-    const kept = openSealedRun((await store().getRun(drawn.id))!, KEY);
+    const kept = openSealedRun((await keptNow.at(CO).read((r) => r.getRun(drawn.id)))!, KEY);
     /* RED WHEN: the run as the company's records hold it, sealed and opened again, is not taken for the run confirmed. */
     expect(samePeopleAsDrawn(kept, drawn)).toBe(true);
     const [first, ...rest] = kept.employees;
@@ -788,8 +795,13 @@ describe("THE SERVICE KEEPS A RUN ONLY AS THE SIGNED-IN PERSON'S OWN SEAT SIGNED
     /* The run as Ada's seat signed it is kept once, and not twice. */
     const signed = signRunFiling(CO, sealed, ADA.signingSecret as Hex);
     expect((await keep('ada', { run: signed })).status).toBe(201);
-    /* RED WHEN: a second run under a kept run's name replaces it. */
-    expect((await keep('ada', { run: signed })).status).toBe(409);
+    /* RED WHEN: a second run under a kept run's name replaces it, or is refused as anything but already kept. */
+    const renamed = signRunFiling(CO, { ...(await aDrawnRun()), id: sealed.id }, ADA.signingSecret as Hex);
+    const second = await keep('ada', { run: renamed });
+    expect([second.status, bodyField(second.body, 'refused')]).toEqual([409, 'already-kept']);
+    /* The same run sent again is answered as kept, as every write retried on the version it read is. */
+    expect((await keep('ada', { run: signed })).status).toBe(201);
+    expect(await runsKept()).toBe(before + 2);
     /* RED WHEN: somebody who is not a member of the company has a run kept. */
     expect((await keep('eve', { run: signed })).status).toBe(404);
     /* RED WHEN: a run is kept, or refused as anything but unread, while the company's directory cannot be read. */

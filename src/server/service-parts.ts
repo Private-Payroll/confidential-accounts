@@ -10,16 +10,17 @@ import { IdentityService } from '../core/identity.js';
 import { PayrollService } from '../core/payroll.js';
 import { refuseSelectionOverHistory } from '../core/provenance.js';
 import { PostgresRateLimiter } from '../core/rate-limit.js';
-import { PostgresSessionStore } from '../core/sessions.js';
 import { WalletIdentityService, walletSignInOrigin } from '../core/wallet-identity.js';
 import { messageOf } from '../core/what-was-thrown.js';
 import { describeDb, loadEnvFile } from '../db/connect.js';
 import { refuseWhileMigrationsPending } from '../db/migrate.js';
+import { PostgresSessionStore } from '../db/postgres-sessions.js';
 import { PostgresStore } from '../db/postgres-store.js';
-import { refuseAStoreOfAnotherNetwork, stampedFor } from '../db/store-network.js';
+import { refuseAStoreOfAnotherNetwork, stampedFor, writtenBy } from '../db/store-network.js';
+import { contractOf } from '../db/system-views.js';
 import { openCompanyRecords } from '../db/vault-records.js';
 import { theNetwork } from '../midnight/network.js';
-import { contractBookOver } from '../wiring/account-contract.js';
+import { ContractBook } from '../wiring/account-contract.js';
 import { handedInWiring } from '../wiring/handed-in.js';
 import { handedInFundedParties } from '../wiring/handed-in-wallets.js';
 import { startProduct } from '../wiring/product.js';
@@ -74,7 +75,7 @@ if (anotherNetwork) refuseToStart(anotherNetwork);
  * Ledger, proof system and commitment scheme come from one selection, so the leaves computed match what the contract reads.
  * A refusal does not stop this module loading: routes get a ledger that answers nothing and says why, and nothing listens.
  */
-export const book = contractBookOver(store, wiring().name);
+export const book = new ContractBook((company) => contractOf(recordsSql, company), wiring().name);
 /*
  * What this process can write with. The fee payer and the company's funded side are handed in or absent, never acquired
  * here: a web process that brought up a funded wallet on boot could spend. Without both, every write refuses by name.
@@ -89,7 +90,7 @@ export const startup = startProduct(book, process.cwd(), process.env, writeCapab
 export const handed = handedInWiring();
 export const chosen = handed ?? startup.wiring;
 /* What has written this store is checked before anything is served: an unrecorded record cannot be shown beside a chain's. */
-const overHistory = refuseSelectionOverHistory(chosen.name, await store.writtenBy());
+const overHistory = refuseSelectionOverHistory(chosen.name, await writtenBy(recordsSql));
 if (overHistory) refuseToStart(overHistory);
 export const ledger = chosen.createLedger();
 export const proofs = chosen.createProofSystem();

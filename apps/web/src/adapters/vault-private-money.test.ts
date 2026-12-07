@@ -282,7 +282,8 @@ const stubRecords = () =>
       kr.filed = wire;
       return body({ filed: true, record: 'pool', version: wire.version, digest: wire.digest }, 201);
     }
-    if (path === `/api/vaults/${VAULT}/records/pool`) return body({ record: 'pool', filed: kr.filed });
+    if (path === `/api/accounts/acc_private/vaults/${VAULT}/records/pool`)
+      return body({ record: 'pool', filed: kr.filed });
     return body({ error: 'no such route' }, 404);
   });
 

@@ -3,6 +3,7 @@
 import { schnorr } from '@noble/curves/secp256k1.js';
 import express from 'express';
 import { companyLabelOf } from 'midnight-identity/profile/company-label';
+import type { Sql } from 'postgres';
 import { afterAll, afterEach, beforeAll, beforeEach } from 'vitest';
 
 import { NothingWasSent } from '../core/jobs.js';
@@ -15,8 +16,10 @@ import { keyFileAround, operationHolding } from '../testing/an-operation-holding
 import { freshDatabase } from '../testing/fresh-store.js';
 import { keptNowIn } from '../testing/kept-now.js';
 import { portOf } from '../testing/port-of.js';
+import { signedInByTheTestHeader } from '../testing/signed-in-here.js';
 import { ChainLedger } from '../wiring/chain.js';
 import { type CompanyVaultDeps, companyVaultRoutes } from './company-vaults.js';
+import { companyCheck } from './readers-route.js';
 import { servedStateBytes } from './vault-chain.js';
 
 const isSponsorWallet = (wallet: object): wallet is SponsorWallet =>
@@ -215,6 +218,7 @@ const answerAt = async (base: string, path: string, as: string | null, method: s
 
 export class VaultRoutes {
   #store: PostgresStore | null = null;
+  #sql: Sql | null = null;
   #deps: CompanyVaultDeps | null = null;
   #server: ReturnType<express.Express['listen']> | null = null;
   /** The store's writes as a test sets a case up, over the version kept now. */
@@ -275,6 +279,12 @@ export class VaultRoutes {
     return this.#store;
   }
 
+  /** The test's own database, which the sign-in reads its person from. */
+  get sql(): Sql {
+    if (this.#sql === null) throw new Error('the database is opened before each test, and read only inside one.');
+    return this.#sql;
+  }
+
   /** The routes' own dependencies, so a test can start a second process of the same service over the same store. */
   get routeDeps(): CompanyVaultDeps {
     if (this.#deps === null) throw new Error('the routes are mounted before each test, and read only inside one.');
@@ -284,6 +294,7 @@ export class VaultRoutes {
   /** Opens the test's store on a database of its own, dropped when the test ends. */
   async open(): Promise<void> {
     const { sql } = await freshDatabase();
+    this.#sql = sql;
     this.#store = await PostgresStore.open(sql);
   }
 
@@ -330,7 +341,7 @@ export class VaultRoutes {
   async give(as: string, n: number): Promise<void> {
     this.roster.set(`acc_1:${as}`, { committeeKey: key(n), recordsKey: hex(n + 0x10) });
     const mine = [...this.roster.values()];
-    const company = await this.store.getAccount('acc_1');
+    const company = await this.keep.at('acc_1').read((reads) => reads.getAccount());
     if (company === null) throw new Error('the first company is set up before each test');
     await this.keep.vaultKeyIndex({
       accountId: 'acc_1',
@@ -344,17 +355,19 @@ export class VaultRoutes {
 const mounted = async (w: VaultRoutes): Promise<void> => {
   await w.open();
   w.roster = new Map();
-  await w.store.createAccount(account());
-  await w.store.createAccount(account({ id: 'acc_2', memberUserIds: ['carol'], companyLabel: OTHER_LABEL }));
+  await w.keep.account(account());
+  await w.keep.account(account({ id: 'acc_2', memberUserIds: ['carol'], companyLabel: OTHER_LABEL }));
   if (w.accountBornHeld) {
-    await w.store.recordAccountDeploy({
-      accountId: 'acc_1',
-      address: hex(0xc0),
-      foundingKey: key(1),
-      deploy: 'ZA==',
-      insert: 'aQ==',
-      recordedAt: 'then'
-    });
+    await w.keep.at('acc_1').write((ops) =>
+      ops.recordAccountDeploy({
+        accountId: 'acc_1',
+        address: hex(0xc0),
+        foundingKey: key(1),
+        deploy: 'ZA==',
+        insert: 'aQ==',
+        recordedAt: 'then'
+      })
+    );
   }
   w.sent = [];
   w.authority = { committee: [key(9)], threshold: 1, counter: 0n };
@@ -419,23 +432,8 @@ const mounted = async (w: VaultRoutes): Promise<void> => {
   app.use(
     companyVaultRoutes(
       w.mountedWith({
-        signedIn: (req, res, next) => {
-          const p = req.headers['x-test-person'];
-          if (typeof p !== 'string') {
-            res.status(401).json({ error: 'not signed in' });
-            return;
-          }
-          (req as { userId?: string }).userId = p;
-          next();
-        },
-        member: async (req, res, next) => {
-          const a = await w.store.getAccount(String(req.params.id));
-          if (!a?.memberUserIds.includes((req as { userId?: string }).userId!)) {
-            res.status(404).json({ error: 'account not found' });
-            return;
-          }
-          next();
-        },
+        signedIn: signedInByTheTestHeader(() => w.sql),
+        member: companyCheck,
         store: w.store,
         company: async (id) =>
           id === 'acc_1' && w.acc1Seats === null

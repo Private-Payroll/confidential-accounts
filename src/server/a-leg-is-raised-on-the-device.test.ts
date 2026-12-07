@@ -30,6 +30,7 @@ import { signRunFiling } from '../core/run-filing.js';
 import { openSealedRun, sealedRunOf } from '../core/run-legs.js';
 import { openRecord } from '../core/sealed-records.js';
 import { VaultCannotPayThisProposal } from '../core/vault-holdings.js';
+import { CompanyWritesAt } from '../db/company-at.js';
 import type { CompanyOps } from '../db/postgres-store.js';
 import { recordsKeypairFrom } from '../midnight/company-nonce-secret.js';
 import { proposalEntry, runEntry } from '../midnight/record-manifest.js';
@@ -51,10 +52,11 @@ import {
   KEY,
   LABEL,
   OTHER,
+  readCompany,
+  recordsUnder,
   type Seat,
   sendAs,
   served,
-  store,
   wire
 } from './a-company-of-two-seats.test-support.js';
 import {
@@ -88,7 +90,6 @@ import {
   proved,
   RAISE,
   raisingOn,
-  records,
   recordsOn,
   RETRY,
   roles,
@@ -109,8 +110,8 @@ describe("A LEG IS RAISED ON THE SIGNER'S DEVICE, AND THE SERVICE FILES AND RELA
     await withThePolicies();
     const reached = (await checkedHere.read(CO))!.latest.head;
     const round = await raiseRunOnDevice(raisingOn(ADA), { runId, ...RAISE });
-    const kept = (await store().getRun(runId))!;
-    const proposal = (await store().getProposal(round.id))!;
+    const kept = (await readCompany((r) => r.getRun(runId)))!;
+    const proposal = (await readCompany((r) => r.getProposal(round.id)))!;
     /* RED WHEN: the run is not re-filed with the raise, or is re-filed without Ada's signature (the raise keeps the filing signature). */
     expect(kept.status).toBe('proposed');
     expect(kept.proposalIds).toEqual([round.id]);
@@ -273,7 +274,7 @@ describe("A LEG IS RAISED ON THE SIGNER'S DEVICE, AND THE SERVICE FILES AND RELA
     for (const n of [...names, ...addresses])
       expect(sent.filter((w) => w.toLowerCase().includes(n.toLowerCase()))).toEqual([]);
     /* The service gets the salt with the filing. RED WHEN the commitment it keeps is one it can make from that salt alone (it could try amounts). */
-    const stored = (await store().getProposal(round.id))!.pays!;
+    const stored = (await readCompany((r) => r.getProposal(round.id)))!.pays!;
     const payments = leg.facts!.map((f) => paymentChecked(f));
     const fromTheSalt = commit(
       canonical({
@@ -300,11 +301,11 @@ describe("A LEG IS RAISED ON THE SIGNER'S DEVICE, AND THE SERVICE FILES AND RELA
     const before = (await entriesHeld(CO)).length;
     const round = await raiseRunOnDevice(raisingOn(ADA), { runId, ...RAISE });
     const entered = (await entriesHeld(CO)).slice(before);
-    const proposal = (await store().getProposal(round.id))!;
+    const proposal = (await readCompany((r) => r.getProposal(round.id)))!;
     const drawn = (await entriesHeld(CO)).filter((e) => e.store === 'run' && e.id === runId);
     /* RED WHEN: the raise does not enter the run as raised and its proposal, as the digests of what Ada's seat signed. */
     expect(entered.map(({ filedBy: _f, ...body }) => body)).toEqual([
-      runEntry(CO, (await store().getRun(runId))!, 2),
+      runEntry(CO, (await readCompany((r) => r.getRun(runId)))!, 2),
       proposalEntry(CO, proposal)
     ]);
     /* RED WHEN: the run's version is not counted from its entries: the drawn run is version one, the raised run two. */
@@ -331,12 +332,12 @@ describe("A LEG IS RAISED ON THE SIGNER'S DEVICE, AND THE SERVICE FILES AND RELA
       { runId, ...RAISE }
     );
     /* RED WHEN: a failed anchor is thrown as though the raise failed, though the chain holds the raise. */
-    expect(open.has((await store().getProposal(round.id))!.chainId)).toBe(true);
+    expect(open.has((await readCompany((r) => r.getProposal(round.id)))!.chainId)).toBe(true);
     expect(round.recordsAnchored).toMatch(/another device anchored first/u);
   });
 
   it('A RUN THE SERVICE CHANGED AFTER A SEAT FILED IT, OR ONE FILED BY A SEAT THAT MAY NOT FILE A RUN, IS NOT RAISED: NO ENTRY NAMES IT', async () => {
-    const kept = (await store().getRun(runId))!;
+    const kept = (await readCompany((r) => r.getRun(runId)))!;
     await keptNow.run({ ...kept, period: '2026-12' });
     const before = await filedNow();
     /* RED WHEN: a run served as other bytes than the entry the company's records name for it is raised (refused at the list, before any reader). */
@@ -362,8 +363,8 @@ describe("A LEG IS RAISED ON THE SIGNER'S DEVICE, AND THE SERVICE FILES AND RELA
     /* RED WHEN: a leg's raise is taken as seen on the chain because the service's answer says so. */
     await expect(raiseRunOnDevice(raisingOn(ADA), { runId, ...RAISE })).rejects.toBeInstanceOf(SentAndNotYetSeen);
     /* The leg reached the chain after all; a retry of it is then raised, and the chain takes nothing more. */
-    const raised = (await store().getRun(runId))!;
-    const leg = (await store().listProposals(CO)).find((p) => (raised.proposalIds ?? []).includes(p.id))!;
+    const raised = (await readCompany((r) => r.getRun(runId)))!;
+    const leg = (await readCompany((r) => r.listProposals())).find((p) => (raised.proposalIds ?? []).includes(p.id))!;
     knobs.theChainTookOnly = new Set([leg.chainId.toLowerCase()]);
     /* RED WHEN: a retry's raise is taken as seen on the chain because the service's answer says so. */
     await expect(raiseRetryOnDevice(raisingOn(ADA, AFTER), { runId, ...RETRY, indices: [1] })).rejects.toBeInstanceOf(
@@ -412,7 +413,7 @@ describe("A LEG IS RAISED ON THE SIGNER'S DEVICE, AND THE SERVICE FILES AND RELA
   });
 
   it('A VAULT UNDER A SPENDING POLICY FOR ANOTHER CURRENCY ONLY, AND A CHAIN HOLDING WHAT THE RECORDS CANNOT ACCOUNT FOR, AS THE WALLET READS IT, ARE REFUSED BEFORE ANYTHING IS WRITTEN', async () => {
-    const proposalsBefore = (await store().listProposals(CO)).length;
+    const proposalsBefore = (await readCompany((r) => r.listProposals())).length;
     roles.set(toHex(pureCircuits.policyOnKeyOf(fromHex(VAULT))), MARK);
     /* RED WHEN: a raise goes ahead from a vault the chain will charge no run of in this currency. */
     await expect(raiseRunOnDevice(raisingOn(ADA), { runId, ...RAISE })).rejects.toThrow(
@@ -434,7 +435,7 @@ describe("A LEG IS RAISED ON THE SIGNER'S DEVICE, AND THE SERVICE FILES AND RELA
       /2 unexplained payment entries/
     );
     knobs.servedLies = false;
-    expect(await store().listProposals(CO)).toHaveLength(proposalsBefore);
+    expect(await readCompany((r) => r.listProposals())).toHaveLength(proposalsBefore);
     expect(proved).toHaveLength(0);
   });
 
@@ -521,7 +522,7 @@ describe("A LEG IS RAISED ON THE SIGNER'S DEVICE, AND THE SERVICE FILES AND RELA
     }
     const r = await post(body);
     expect(r.status, JSON.stringify(r.body)).toBe(200);
-    expect((await store().getRun(runId))!.status).toBe('proposed');
+    expect((await readCompany((reads) => reads.getRun(runId)))!.status).toBe('proposed');
     await enteredAsTheDeviceEntersIt(body);
   });
 
@@ -593,16 +594,19 @@ describe("A LEG IS RAISED ON THE SIGNER'S DEVICE, AND THE SERVICE FILES AND RELA
   });
 
   it('A RAISE IS CHECKED FOR A LIVE PROPOSAL OF ITS CHANGE WITHOUT READING EVERY PROPOSAL THE COMPANY FILED', async () => {
-    const inCompany = store().inCompany.bind(store());
-    const unlisted = <T>(company: string, fn: (ops: CompanyOps) => Promise<T>): Promise<T> =>
-      inCompany(company, (ops) =>
+    const written = CompanyWritesAt.prototype.write;
+    const spied = vi.spyOn(CompanyWritesAt.prototype, 'write').mockImplementation(function <T>(
+      this: CompanyWritesAt,
+      fn: (ops: CompanyOps) => Promise<T>
+    ): Promise<T> {
+      return written.bind(this)((ops) =>
         fn({ ...ops, listProposals: () => Promise.reject(new Error('every proposal of the company was read')) })
       );
-    const spied = vi.spyOn(store(), 'inCompany').mockImplementation(unlisted);
+    });
     try {
       /* RED WHEN: the raise's check for another live proposal of its change reads the company's whole list of proposals. */
       const round = await raiseRunOnDevice(raisingOn(ADA), { runId, ...RAISE });
-      expect((await store().getRun(runId))!.proposalIds).toEqual([round.id]);
+      expect((await readCompany((r) => r.getRun(runId)))!.proposalIds).toEqual([round.id]);
     } finally {
       spied.mockRestore();
     }
@@ -623,9 +627,9 @@ describe("A LEG IS RAISED ON THE SIGNER'S DEVICE, AND THE SERVICE FILES AND RELA
       )
     );
     const winner = a!.status === 200 ? first! : second!;
-    expect((await store().getRun(runId))!.proposalIds).toEqual([winner.proposal.id]);
+    expect((await readCompany((r) => r.getRun(runId)))!.proposalIds).toEqual([winner.proposal.id]);
     /* RED WHEN: the refused raise's proposal is written down though its run was not. */
-    expect(await store().getProposal((winner === first ? second : first)!.proposal.id)).toBeNull();
+    expect(await readCompany((r) => r.getProposal((winner === first ? second : first)!.proposal.id))).toBeNull();
     expect(open.size).toBe(1);
     await enteredAsTheDeviceEntersIt(winner);
   });
@@ -634,34 +638,28 @@ describe("A LEG IS RAISED ON THE SIGNER'S DEVICE, AND THE SERVICE FILES AND RELA
     /* What the store held after each of its writes during the raise: the run's proposals that the store did not hold. */
     const unwritten: string[][] = [];
     const noteUnwritten = async (): Promise<void> => {
-      const kept = await store().getRun(runId);
+      const kept = await readCompany((r) => r.getRun(runId));
       const held = await Promise.all(
-        (kept?.proposalIds ?? []).map(async (id) => ((await store().getProposal(id)) === null ? [id] : []))
+        (kept?.proposalIds ?? []).map(async (id) =>
+          (await readCompany((r) => r.getProposal(id))) === null ? [id] : []
+        )
       );
       unwritten.push(held.flat());
     };
-    const afterEach =
-      <A extends unknown[], R>(write: (...a: A) => Promise<R>) =>
-      async (...a: A): Promise<R> => {
-        const done = await write(...a);
+    const scopedWrite = CompanyWritesAt.prototype.write;
+    const writes = [
+      vi.spyOn(CompanyWritesAt.prototype, 'write').mockImplementation(async function <T>(
+        this: CompanyWritesAt,
+        fn: (ops: CompanyOps) => Promise<T>
+      ): Promise<T> {
+        const done = await scopedWrite.bind(this)(fn);
         await noteUnwritten();
         return done;
-      };
-    const real = {
-      inCompany: store().inCompany.bind(store()),
-      putRun: store().putRun.bind(store()),
-      putProposal: store().putProposal.bind(store()),
-      putRaisedRunAndProposal: store().putRaisedRunAndProposal.bind(store())
-    };
-    const writes = [
-      vi.spyOn(store(), 'inCompany').mockImplementation(afterEach(real.inCompany)),
-      vi.spyOn(store(), 'putRun').mockImplementation(afterEach(real.putRun)),
-      vi.spyOn(store(), 'putProposal').mockImplementation(afterEach(real.putProposal)),
-      vi.spyOn(store(), 'putRaisedRunAndProposal').mockImplementation(afterEach(real.putRaisedRunAndProposal))
+      })
     ];
     try {
       const round = await raiseRunOnDevice(raisingOn(ADA), { runId, ...RAISE });
-      expect((await store().getRun(runId))!.proposalIds).toEqual([round.id]);
+      expect((await readCompany((r) => r.getRun(runId)))!.proposalIds).toEqual([round.id]);
     } finally {
       for (const w of writes) w.mockRestore();
     }
@@ -674,11 +672,11 @@ describe("A LEG IS RAISED ON THE SIGNER'S DEVICE, AND THE SERVICE FILES AND RELA
     knobs.dropTheSend = true;
     await expect(raiseRunOnDevice(raisingOn(ADA), { runId, ...RAISE })).rejects.toThrow();
     knobs.dropTheSend = false;
-    const kept = (await store().getRun(runId))!;
+    const kept = (await readCompany((r) => r.getRun(runId)))!;
     const run = openSealedRun(kept, KEY);
     const leg = Object.keys(run.payout!)[0] as keyof NonNullable<typeof run.payout>;
     const proposalId = run.proposalIds[leg]!;
-    expect((await store().getProposal(proposalId))?.txRef).toBeUndefined();
+    expect((await readCompany((r) => r.getProposal(proposalId)))?.txRef).toBeUndefined();
     /* A believed seat re-files the run with the leg's first payment one unit more, after its proposal was written down. */
     const recorded = run.payout![leg]!;
     const changed = {
@@ -695,7 +693,7 @@ describe("A LEG IS RAISED ON THE SIGNER'S DEVICE, AND THE SERVICE FILES AND RELA
     const sending = raisingOn(ADA);
     const again = {
       ...sending,
-      service: { ...sending.service, sealedProposals: async () => await store().listProposals(CO) }
+      service: { ...sending.service, sealedProposals: () => readCompany((r) => r.listProposals()) }
     };
     /* RED WHEN: what a send again checks is compared with a value made from the same record, so it cannot differ, rather than with the proposal's own commitment. */
     await expect(sendRaiseFromDevice(again, { viewingKey: KEY, runId })).rejects.toThrow(
@@ -717,7 +715,7 @@ describe("A LEG IS RAISED ON THE SIGNER'S DEVICE, AND THE SERVICE FILES AND RELA
       signRunFiling(CO, { ...sealedRunOf(raisedRun, KEY, 0), ...r }, by.signingSecret as Hex);
     const post = (b: unknown, as = 'ada') =>
       sendAs(as)(`/api/accounts/${CO}/proposals`, { method: 'POST', body: JSON.stringify(b) });
-    const kept = (await store().getRun(runId))!;
+    const kept = (await readCompany((r) => r.getRun(runId)))!;
     /* Another company keeps a run under a name this one's filing names. */
     await keptNow.run({ ...kept, id: 'run_heldbyothers', accountId: OTHER });
     const before = await filedNow();
@@ -821,10 +819,10 @@ describe("A LEG IS RAISED ON THE SIGNER'S DEVICE, AND THE SERVICE FILES AND RELA
     expect(errorOf(dropped.body)).toMatch(/does not add exactly this proposal/u);
     expect(await filedNow()).toEqual(before);
     /* Withdrawn, the first may leave the run, and the leg is raised again as the second. */
-    const firstKept = (await store().getProposal(first!.proposal.id))!;
+    const firstKept = (await readCompany((r) => r.getProposal(first!.proposal.id)))!;
     await keptNow.proposal({ ...firstKept, status: 'cancelled' });
     expect((await post(second)).status).toBe(200);
-    expect((await store().getRun(runId))!.proposalIds).toEqual([second!.proposal.id]);
+    expect((await readCompany((r) => r.getRun(runId)))!.proposalIds).toEqual([second!.proposal.id]);
     await enteredAsTheDeviceEntersIt(second!);
   });
 
@@ -851,7 +849,7 @@ describe("A LEG IS RAISED ON THE SIGNER'S DEVICE, AND THE SERVICE FILES AND RELA
 
   it("ANOTHER SIGNER'S DEVICE DOES NOT OPEN A PAYROLL PROPOSAL WHOSE FILING COMMITS TO PAYING OTHER THAN THE RUN IT BUILDS AGAIN", async () => {
     const round = await raiseRunOnDevice(raisingOn(ADA), { runId, ...RAISE });
-    const kept = (await store().getProposal(round.id))!;
+    const kept = (await readCompany((r) => r.getProposal(round.id)))!;
     const asFiled = {
       id: kept.id,
       digest: kept.digest,
@@ -871,8 +869,8 @@ describe("A LEG IS RAISED ON THE SIGNER'S DEVICE, AND THE SERVICE FILES AND RELA
     const founded = {
       seat: ADA.seat,
       signingSecret: ADA.signingSecret as Hex,
-      records: [(await records.get(CO, 'state', '0'))!],
-      directory: (await store().directoryFilingsOf(CO)).slice(0, 1),
+      records: [(await (await recordsUnder()).get('state', '0'))!],
+      directory: (await readCompany((r) => r.directoryFilingsOf())).slice(0, 1),
       committee: [ADA.committeeKey]
     };
     const asFiledSo = (): CompanyRecordsHere => ({
@@ -883,7 +881,7 @@ describe("A LEG IS RAISED ON THE SIGNER'S DEVICE, AND THE SERVICE FILES AND RELA
           ...here,
           records: await heldServing(
             CO,
-            { runs: await store().listRuns(CO), proposals: await store().listProposals(CO) },
+            { runs: await readCompany((r) => r.listRuns()), proposals: await readCompany((r) => r.listProposals()) },
             [ADA.signingSecret as Hex],
             founded,
             here
@@ -955,8 +953,8 @@ describe('A RUN FROM A VAULT UNDER A SPENDING POLICY IS RAISED AT ITS BAND, AND 
   it("IS RAISED NEEDING THE APPROVALS ITS BAND NEEDS, READ THROUGH THE PERSON'S OWN WALLET, AND ANOTHER SIGNER'S DEVICE BUILDS IT AGAIN AND APPROVES IT", async () => {
     aPolicyOnTheVault(ONE_LONG_PERIOD);
     const round = await raiseRunOnDevice(raisingOn(ADA), { runId, ...RAISE });
-    const proposal = (await store().getProposal(round.id))!;
-    const leg = Object.values(openSealedRun((await store().getRun(runId))!, KEY).payout!)[0]!;
+    const proposal = (await readCompany((r) => r.getProposal(round.id)))!;
+    const leg = Object.values(openSealedRun((await readCompany((r) => r.getRun(runId)))!, KEY).payout!)[0]!;
     /* RED WHEN: the raise binds no approvals into the run, so the chain would refuse to charge it after every approval and fee. */
     expect(proposal.digest).toBe(
       toHex(pureCircuits.runPayload(fromHex(leg.root), leg.payees, leg.opensAt, leg.closesAt, 2n))
@@ -995,16 +993,16 @@ describe('A RUN FROM A VAULT UNDER A SPENDING POLICY IS RAISED AT ITS BAND, AND 
     knobs.dropTheSend = true;
     await expect(raiseRunOnDevice(raisingOn(ADA), { runId, ...RAISE })).rejects.toThrow();
     knobs.dropTheSend = false;
-    const run = openSealedRun((await store().getRun(runId))!, KEY);
+    const run = openSealedRun((await readCompany((r) => r.getRun(runId)))!, KEY);
     const proposalId = Object.values(run.proposalIds)[0]!;
     const sending = raisingOn(ADA);
     const again = {
       ...sending,
-      service: { ...sending.service, sealedProposals: async () => await store().listProposals(CO) }
+      service: { ...sending.service, sealedProposals: () => readCompany((r) => r.listProposals()) }
     };
     /* RED WHEN: a raise sent again drops the approvals its band needs, so its identity is not the one written down and it can never be sent. */
     await expect(sendRaiseFromDevice(again, { viewingKey: KEY, runId })).resolves.toMatchObject({ id: proposalId });
-    expect(open.has((await store().getProposal(proposalId))!.chainId)).toBe(true);
+    expect(open.has((await readCompany((r) => r.getProposal(proposalId)))!.chainId)).toBe(true);
   });
 
   it('A RETRY FROM THE VAULT IS RAISED AT THE BAND OF WHAT IT PAYS, KEPT WITH IT, AND APPROVED AT THAT BAND', async () => {
@@ -1012,12 +1010,12 @@ describe('A RUN FROM A VAULT UNDER A SPENDING POLICY IS RAISED AT ITS BAND, AND 
     aPolicyOnTheVault({ ...ONE_LONG_PERIOD, bands: [{ ceiling: '1000000', approvals: '1' }, ...BANDS.slice(1)] });
     const leg = await raiseRunOnDevice(raisingOn(ADA), { runId, ...RAISE });
     const retry = await raiseRetryOnDevice(raisingOn(ADA, AFTER), { runId, ...RETRY, indices: [1] });
-    const recorded = Object.values(openSealedRun((await store().getRun(runId))!, KEY).payout!)[0]!;
+    const recorded = Object.values(openSealedRun((await readCompany((r) => r.getRun(runId)))!, KEY).payout!)[0]!;
     /* RED WHEN: a retry is raised at the leg's band, or at none - it is charged on its own total. */
     expect(recorded.required).toBe(2n);
     expect(recorded.retries?.[0]?.required).toBe(1n);
     const r = recorded.retries![0]!;
-    expect((await store().getProposal(retry.id))!.digest).toBe(
+    expect((await readCompany((reads) => reads.getProposal(retry.id)))!.digest).toBe(
       toHex(pureCircuits.runPayload(fromHex(r.root), r.payees, r.opensAt, r.closesAt, 1n))
     );
     /* RED WHEN: another signer's device does not build the retry again at the approvals it was raised needing. */
@@ -1026,7 +1024,7 @@ describe('A RUN FROM A VAULT UNDER A SPENDING POLICY IS RAISED AT ITS BAND, AND 
     /* RED WHEN: the device that pays the retry makes its identity again at the leg's approvals, or at none. */
     await expect(
       privatePaymentsHere(recordsOn(BO), CO, runId, KEY, PAYING, undefined, retry.id)
-    ).resolves.toMatchObject({ proposal: (await store().getProposal(retry.id))!.chainId });
+    ).resolves.toMatchObject({ proposal: (await readCompany((reads) => reads.getProposal(retry.id)))!.chainId });
     /* RED WHEN: the retry is charged as its leg's proposal, or at the leg's approvals. */
     await expect(legToPayHere(recordsOn(BO), CO, runId, KEY, PAYING, undefined, retry.id)).resolves.toMatchObject({
       proposalId: retry.id,
@@ -1041,27 +1039,28 @@ describe('A RUN FROM A VAULT UNDER A SPENDING POLICY IS RAISED AT ITS BAND, AND 
     knobs.dropTheSend = true;
     await expect(raiseRetryOnDevice(raisingOn(ADA, AFTER), { runId, ...RETRY, indices: [1] })).rejects.toThrow();
     knobs.dropTheSend = false;
-    const written = Object.values(openSealedRun((await store().getRun(runId))!, KEY).payout!)[0]!.retries![0]!;
+    const written = Object.values(openSealedRun((await readCompany((r) => r.getRun(runId)))!, KEY).payout!)[0]!
+      .retries![0]!;
     expect(written.required).toBe(1n);
     const proposalId = written.proposalId!;
-    expect(open.has((await store().getProposal(proposalId))!.chainId)).toBe(false);
+    expect(open.has((await readCompany((r) => r.getProposal(proposalId)))!.chainId)).toBe(false);
     const sending = raisingOn(ADA, AFTER);
     const again = {
       ...sending,
-      service: { ...sending.service, sealedProposals: async () => await store().listProposals(CO) }
+      service: { ...sending.service, sealedProposals: () => readCompany((r) => r.listProposals()) }
     };
     /* RED WHEN: a retry sent again drops the approvals its band needs, so its identity is not the one written down and it can never be sent. */
     await expect(
       atTime(AFTER, () => sendRetryFromDevice(again, { viewingKey: KEY, runId, proposalId }))
     ).resolves.toMatchObject({ id: proposalId });
-    expect(open.has((await store().getProposal(proposalId))!.chainId)).toBe(true);
+    expect(open.has((await readCompany((r) => r.getProposal(proposalId)))!.chainId)).toBe(true);
   });
 
   it('A VAULT WITH NO POLICY MARKER IS RAISED AS IT ALWAYS WAS, NEEDING NO APPROVALS BEYOND ITS OWN', async () => {
     const round = await raiseRunOnDevice(raisingOn(ADA), { runId, ...RAISE });
-    const leg = Object.values(openSealedRun((await store().getRun(runId))!, KEY).payout!)[0]!;
+    const leg = Object.values(openSealedRun((await readCompany((r) => r.getRun(runId)))!, KEY).payout!)[0]!;
     /* RED WHEN: a vault with no policy is raised any differently from before. */
-    expect((await store().getProposal(round.id))!.digest).toBe(
+    expect((await readCompany((r) => r.getProposal(round.id)))!.digest).toBe(
       toHex(pureCircuits.runPayload(fromHex(leg.root), leg.payees, leg.opensAt, leg.closesAt, 0n))
     );
   });
@@ -1127,7 +1126,7 @@ describe('A RUN FROM A VAULT UNDER A SPENDING POLICY IS RAISED AT ITS BAND, AND 
           ...doors.records,
           proposals: async () => {
             reads += 1;
-            return await store().listProposals(CO);
+            return await readCompany((r) => r.listProposals());
           }
         }
       };
@@ -1161,7 +1160,7 @@ describe('ONE ADDRESS IS NOT PAID TWICE FOR A MONTH', () => {
     const one = await aPayee(63, 70);
     const two = await aPayee(64, 70);
     const both = (await drawRunHere(drawingOn(ADA), { period: nextPeriod() })).id;
-    expect(openSealedRun((await store().getRun(both))!, KEY).employees.map((e) => e.id)).toEqual(
+    expect(openSealedRun((await readCompany((r) => r.getRun(both)))!, KEY).employees.map((e) => e.id)).toEqual(
       expect.arrayContaining([one, two])
     );
     const before = await filedNow();
@@ -1195,6 +1194,6 @@ describe('A PUBLIC PAYEE IS RAISED FROM THE DEVICE AS PUBLIC', () => {
     const round = await raiseRunOnDevice(raisingOn(ADA), { runId: drawn, ...RAISE, asset: NIGHT, form: 'unshielded' });
     /* RED WHEN: a public payee's payment is named as anything but public, so the vault is asked for it as private money. */
     expect(vaultAsks.at(-1)).toMatchObject({ vault: VAULT, payments: [{ kind: 'unshielded', amount: '700065' }] });
-    expect(await store().getProposal(round.id)).not.toBeNull();
+    expect(await readCompany((r) => r.getProposal(round.id))).not.toBeNull();
   });
 });

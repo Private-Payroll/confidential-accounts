@@ -17,7 +17,7 @@ import { keyForThePurpose, openRecord, sealRecord } from '../core/sealed-records
 import { grantEntryOf, openGrants, purposeWrapsFor, readerIdOf, sealGrants } from '../midnight/grants-record.js';
 import { filingRefusalOf } from '../midnight/seat-directory.js';
 import { openSpendingPolicy, SPENDING_POLICY_KIND } from '../midnight/spending-policy-record.js';
-import { peopleRecords } from './a-company-of-two-seats.test-support.js';
+import { keptNow, recordsUnder } from './a-company-of-two-seats.test-support.js';
 import {
   aCompanyWhoseSignersChange,
   ADA,
@@ -32,7 +32,6 @@ import {
   KEY,
   recordsSecretOf,
   seatsOnTheChain,
-  store,
   VAULT,
   walletOf
 } from './a-company-whose-signers-change-on-the-chain.test-support.js';
@@ -46,7 +45,7 @@ describe('A READ GRANT GIVEN AND TAKEN AWAY BY THE SIGNERS AT THE SEAT BAR', () 
     expect(await removeSignerOnDevice(deviceOf(ADA), { viewingKey: KEY, leaf: CY.seat, name: 'cy' })).toMatchObject({
       state: 'waiting-for-approvals'
     });
-    const raised = (await store().listProposals(CO))[0]!;
+    const raised = (await keptNow.at(CO).read((r) => r.listProposals()))[0]!;
     const policyVersion = await aPolicyFiledBy(ADA, [ADA, BO, CY]);
 
     /* Ada's wallet gives Rhea a limited read grant: one signature of the two the bar needs. */
@@ -74,7 +73,7 @@ describe('A READ GRANT GIVEN AND TAKEN AWAY BY THE SIGNERS AT THE SEAT BAR', () 
     const at0 = keysByPurpose(held!).at(0);
     /* RED WHEN: a reader holding only its purpose wraps cannot open the signers through the seam. */
     expect(
-      openRoster((await store().newestRoster(CO))!, at0)
+      openRoster((await keptNow.at(CO).read((reads) => reads.newestRoster()))!, at0)
         .signers.map((s) => s.name)
         .sort()
     ).toEqual(['ada', 'bo', 'cy']);
@@ -108,7 +107,7 @@ describe('A READ GRANT GIVEN AND TAKEN AWAY BY THE SIGNERS AT THE SEAT BAR', () 
       filingKey: ADA.statement.signingKey
     });
     expect(resealed).toMatchObject({ sealed: [expect.any(String)], refused: [] });
-    const policyVersions = await peopleRecords().versions(CO, SPENDING_POLICY_KIND, resealed.sealed[0]!);
+    const policyVersions = await (await recordsUnder()).versions(SPENDING_POLICY_KIND, resealed.sealed[0]!);
     const rheaOpens = { signerId: readerIdOf(RHEA.recipient), wrappingSecret: RHEA.wrappingSecret };
     expect(() => openSpendingPolicy(policyVersions[policyVersion - 1]!, rheaOpens)).toThrow(/not sealed to you/u);
     /* RED WHEN: a policy is sealed again to the seats alone, so a reader granted the policy purpose opens none. */
@@ -225,7 +224,7 @@ describe('A READ GRANT GIVEN AND TAKEN AWAY BY THE SIGNERS AT THE SEAT BAR', () 
         leaving: async () => new Set<string>()
       })
     ).toMatchObject({ state: 'rotated', epoch: 1 });
-    const repair = (await store().directoryFilingsOf(CO)).at(-1)!.change;
+    const repair = (await keptNow.at(CO).read((r) => r.directoryFilingsOf())).at(-1)!.change;
     if (repair.kind !== 'rotate') throw new Error('the last filing is not a change of key');
     expect([repair.kind, repair.repairs, repair.seed]).toEqual(['rotate', 0, undefined]);
     /* RED WHEN: a reader is wrapped the company key: the repair goes to the seats alone. */

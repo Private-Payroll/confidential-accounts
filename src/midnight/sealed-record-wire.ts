@@ -5,8 +5,17 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import type { Sealed } from '../core/crypto.js';
 import { canonical, type Hex, sign, signingPublicKeyOf, toHex, utf8, verify } from '../core/crypto.js';
 import type { Purpose } from '../core/sealed-records.js';
+import { accountPath } from './account-paths.js';
 import type { ManifestEntry } from './record-manifest.js';
-import { type SealedPool, type SealedRecordKind, whyThisIsNotASealedPool, type WrappedPoolKey } from './vault-pool.js';
+import {
+  type FiledPoolVersion,
+  type PassedOverVersion,
+  type SealedPool,
+  type SealedPoolStore,
+  type SealedRecordKind,
+  whyThisIsNotASealedPool,
+  type WrappedPoolKey
+} from './vault-pool.js';
 
 export type WireRecord = SealedRecordKind;
 export const WIRE_RECORDS: readonly WireRecord[] = ['pool', 'deposit-journal', 'payment-journal', 'nonce-secret'];
@@ -163,10 +172,12 @@ export const fromWire = (
 
 /** The paths, spelled once. */
 export const wirePaths = {
-  newest: (vault: string, record: WireRecord) => `/api/vaults/${vault}/records/${record}`,
-  versions: (vault: string, record: WireRecord) => `/api/vaults/${vault}/records/${record}/versions`,
-  file: (vault: string, record: WireRecord, version: number) => `/api/vaults/${vault}/records/${record}/${version}`,
-  one: (vault: string, record: WireRecord, version: number) => `/api/vaults/${vault}/records/${record}/${version}`
+  newest: (company: string, vault: string, record: WireRecord) =>
+    accountPath(company, `/vaults/${vault}/records/${record}`),
+  versions: (company: string, vault: string, record: WireRecord) =>
+    accountPath(company, `/vaults/${vault}/records/${record}/versions`),
+  one: (company: string, vault: string, record: WireRecord, version: number) =>
+    accountPath(company, `/vaults/${vault}/records/${record}/${version}`)
 };
 
 /** What a store refused a filing for, in words both ends share. */
@@ -247,7 +258,6 @@ export interface SealedCompanyRecord {
 }
 
 const RECORD_ID = /^[A-Za-z0-9_-]{1,64}$/u;
-const COMPANY = /^[A-Za-z0-9_-]{1,64}$/u;
 
 export const assertCompanyRecordKind = (kind: unknown): CompanyRecordKind => {
   const known = COMPANY_RECORD_KINDS.find((k) => k === kind);
@@ -419,38 +429,14 @@ export const fromCompanyWire = (
   return { wire: { kind: expect.kind, id: expect.id, version, digest, body }, sealed: parsed };
 };
 
-const assertCompany = (company: string): string => {
-  if (!COMPANY.test(company)) throw new SealedRecordWireRefused('the company is not named as an account id');
-  return company;
-};
-
 /** The company record paths, spelled once. */
 export const companyWirePaths = {
-  newest: (company: string, kind: CompanyRecordKind, id: string) =>
-    `/api/accounts/${assertCompany(company)}/records/${kind}/${id}`,
+  newest: (company: string, kind: CompanyRecordKind, id: string) => accountPath(company, `/records/${kind}/${id}`),
   versions: (company: string, kind: CompanyRecordKind, id: string) =>
-    `/api/accounts/${assertCompany(company)}/records/${kind}/${id}/versions`,
+    accountPath(company, `/records/${kind}/${id}/versions`),
   one: (company: string, kind: CompanyRecordKind, id: string, version: number) =>
-    `/api/accounts/${assertCompany(company)}/records/${kind}/${id}/${version}`
+    accountPath(company, `/records/${kind}/${id}/${version}`)
 };
-
-/** Thrown by a store asked to file a record under an id another company's record already has. */
-export class CompanyRecordIdTaken extends Error {
-  constructor(
-    readonly kind: CompanyRecordKind,
-    readonly id: string
-  ) {
-    super(`${kind} ${id} is another company's, so nothing was filed`);
-    this.name = 'CompanyRecordIdTaken';
-  }
-}
-
-/** A company's people as its store holds them: each person's newest version, and which company's payroll a person is on
- * (one only: a store refuses another company's person under that id, `CompanyRecordIdTaken`). */
-export interface PeopleRecords {
-  peopleOf(company: string): Promise<readonly SealedCompanyRecord[]>;
-  companyOfPerson(id: string): Promise<string | null>;
-}
 
 /** One record a list read names: its kind, its id, and whether every version is asked for or only the newest. */
 export interface CompanyRecordAsked {
@@ -459,13 +445,32 @@ export interface CompanyRecordAsked {
   readonly every: boolean;
 }
 
-/** What a store of company records keeps: every version of every record, in order, and nothing changed. */
-export interface CompanyRecordStore {
-  get(company: string, kind: CompanyRecordKind, id: string): Promise<SealedCompanyRecord | null>;
-  versions(company: string, kind: CompanyRecordKind, id: string): Promise<readonly SealedCompanyRecord[]>;
+/** One vault record a list read names: the vault, the record, and whether every version is asked for or only the newest. */
+export interface VaultRecordAsked {
+  readonly vault: string;
+  readonly record: WireRecord;
+  readonly every: boolean;
+}
+
+/** The versions of one vault record a read answers, each filed or passed over. */
+export type FiledVaultVersions = readonly (FiledPoolVersion | PassedOverVersion)[];
+
+/** One company's vault records: each record's store, and many records read in one read of the company. */
+export interface VaultRecordsUnder {
+  of(record: WireRecord): SealedPoolStore;
   /** Each record asked, in order, from one read of the company: its newest version alone (none if never filed), or every version. */
-  readEach(company: string, asked: readonly CompanyRecordAsked[]): Promise<readonly (readonly SealedCompanyRecord[])[]>;
-  at(company: string, kind: CompanyRecordKind, id: string, version: number): Promise<SealedCompanyRecord | null>;
+  readEach(asked: readonly VaultRecordAsked[]): Promise<readonly FiledVaultVersions[]>;
+}
+
+/** One company's records, as the check that scoped them allows: every read and filing is in that company alone. */
+export interface CompanyRecordsUnder {
+  get(kind: CompanyRecordKind, id: string): Promise<SealedCompanyRecord | null>;
+  versions(kind: CompanyRecordKind, id: string): Promise<readonly SealedCompanyRecord[]>;
+  /** Each record asked, in order, from one read of the company: its newest version alone (none if never filed), or every version. */
+  readEach(asked: readonly CompanyRecordAsked[]): Promise<readonly (readonly SealedCompanyRecord[])[]>;
+  at(kind: CompanyRecordKind, id: string, version: number): Promise<SealedCompanyRecord | null>;
+  /** The newest version of every person the company holds. */
+  peopleOf(): Promise<readonly SealedCompanyRecord[]>;
   /** Files the next version, or throws `VaultPoolVersionAlreadyFiled` for a taken one and refuses a gap. */
   put(rec: SealedCompanyRecord): Promise<void>;
 }

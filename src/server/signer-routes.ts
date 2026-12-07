@@ -6,13 +6,16 @@ import type { Ledger } from '../core/ledger.js';
 import { ROSTER_ID } from '../core/roster-record.js';
 import { type CompanyVaultKeyIndex, offerAsKept, type VaultKeysOffer } from '../core/vault-keys.js';
 import { messageOf } from '../core/what-was-thrown.js';
-import { type CompanyOps, partVersionsOf, type PostgresStore, profileOf, versionOf } from '../db/postgres-store.js';
-import type { CompanyRecordStore } from '../midnight/sealed-record-wire.js';
+import type { CompanyAtStore } from '../db/company-at.js';
+import { type CompanyOps, partVersionsOf, profileOf, versionOf } from '../db/postgres-store.js';
+import type { PostgresCompanyRecords } from '../db/vault-records.js';
+import { personSignedInOf } from './authed.js';
 import { fileCompanyRecord, type FilingAnswer } from './company-records-route.js';
-import type { DirectoryNow } from './seat-directory-route.js';
+import { companyScopeOf } from './request-scope.js';
+import { DirectoryChainUnread, type DirectoryNow, type DirectoryOf } from './seat-directory-route.js';
 
 /** What these routes need of the service's store. */
-export type SignerRouteStore = Pick<PostgresStore, 'getAccount' | 'vaultKeysOffersOf' | 'inCompany'>;
+export type SignerRouteStore = CompanyAtStore;
 
 const HEX64 = /^[0-9a-f]{64}$/u;
 const low = (h: unknown): string => String(h ?? '').toLowerCase();
@@ -35,42 +38,32 @@ export const signerRoutes = (deps: {
   readonly signedIn: express.RequestHandler;
   readonly member: express.RequestHandler;
   readonly store: SignerRouteStore;
-  readonly records: () => CompanyRecordStore;
+  readonly records: () => Pick<PostgresCompanyRecords, 'under'>;
   readonly ledger: Pick<Ledger, 'status'> & Partial<Pick<Ledger, 'holdsSigner'>>;
-  readonly directoryOf: (accountId: string) => Promise<DirectoryNow>;
+  readonly directoryOf: DirectoryOf;
 }): express.Router => {
   const router = express.Router();
   const json = express.json({ limit: '2mb' });
-  const personOf = (req: express.Request): unknown => (req as { userId?: unknown }).userId;
-  /** The company's records, a roster's version filed in one transaction with what `also` writes beside it. */
-  const filingWith = (also: (ops: CompanyOps) => Promise<void>): CompanyRecordStore => {
-    const records = deps.records();
-    return {
-      get: (c, k, i) => records.get(c, k, i),
-      versions: (c, k, i) => records.versions(c, k, i),
-      readEach: (c, asked) => records.readEach(c, asked),
-      at: (c, k, i, v) => records.at(c, k, i, v),
-      put: (rec) =>
-        deps.store.inCompany(rec.company, async (ops) => {
-          await ops.putCompanyRecord(rec);
-          await also(ops);
-        })
-    };
-  };
   /* The roster filed after every chain read the filing makes, with what goes with it in the transaction it is written in. */
   const fileRoster = (
-    req: express.Request,
-    company: string,
+    res: express.Response,
     filed: z.infer<typeof FILED>,
     also: (ops: CompanyOps) => Promise<void>
-  ): Promise<FilingAnswer> =>
-    fileCompanyRecord(
-      { records: filingWith(also), accountOf: (a) => deps.store.getAccount(a), directoryOf: deps.directoryOf },
-      personOf(req),
-      { company, kind: 'roster', id: ROSTER_ID },
+  ): Promise<FilingAnswer> => {
+    const scope = companyScopeOf(res);
+    return fileCompanyRecord(
+      {
+        records: deps.records().under(scope),
+        also,
+        accountOf: () => deps.store.at(scope).read((r) => r.getAccount()),
+        directoryNow: () => deps.directoryOf(scope)
+      },
+      personSignedInOf(res).person,
+      { company: scope.company, kind: 'roster', id: ROSTER_ID },
       filed.version,
       filed.message
     );
+  };
   /** The company's vault key index written on the version of it read in the same transaction. */
   const putTheIndex = async (ops: CompanyOps, index: CompanyVaultKeyIndex): Promise<void> => {
     const kept = await ops.getVaultKeyIndex();
@@ -93,7 +86,7 @@ export const signerRoutes = (deps: {
       .object({ offer: z.unknown() })
       .strict()
       .safeParse(req.body ?? {});
-    const person = String(personOf(req));
+    const { person } = personSignedInOf(res);
     const offer = b.success ? offerAsKept(b.data.offer, person) : null;
     if (offer === null) {
       res.status(400).json({
@@ -102,12 +95,14 @@ export const signerRoutes = (deps: {
       });
       return;
     }
-    const company = String(req.params.id);
+    const scope = companyScopeOf(res);
+    const { company } = scope;
     const seat = offer.seat;
     let directory: DirectoryNow;
     try {
-      directory = await deps.directoryOf(company);
+      directory = await deps.directoryOf(scope);
     } catch (e) {
+      if (!(e instanceof DirectoryChainUnread)) throw e;
       res.status(503).json({
         error: `whose seat this is could not be read, so your vault keys are not kept yet: ${messageOf(e)}. Nothing was kept. Try again.`
       });
@@ -135,7 +130,7 @@ export const signerRoutes = (deps: {
       return;
     }
     /* This person's own earlier offer for the seat is the one replaced, on the version read. */
-    await deps.store.inCompany(company, async (ops) => {
+    await deps.store.at(scope).write(async (ops) => {
       const earlier = (await ops.vaultKeysOffersOf()).find((o) => o.seat === offer.seat && o.person === offer.person);
       await ops.putVaultKeysOffer(offer, earlier === undefined ? 0 : versionOf(earlier));
     });
@@ -143,8 +138,8 @@ export const signerRoutes = (deps: {
   });
 
   /* The vault keys offered and not yet folded in, for a seat's device to check and fold into the roster. */
-  router.get('/api/accounts/:id/vault-keys/offers', deps.signedIn, deps.member, async (req, res) => {
-    res.status(200).json({ offers: await deps.store.vaultKeysOffersOf(String(req.params.id)) });
+  router.get('/api/accounts/:id/vault-keys/offers', deps.signedIn, deps.member, async (_req, res) => {
+    res.status(200).json({ offers: await deps.store.at(companyScopeOf(res)).read((r) => r.vaultKeysOffersOf()) });
   });
 
   /*
@@ -160,7 +155,7 @@ export const signerRoutes = (deps: {
       })
       .strict()
       .safeParse(req.body ?? {});
-    const company = String(req.params.id);
+    const { company } = companyScopeOf(res);
     if (!b.success || b.data.index.accountId !== company) {
       res
         .status(400)
@@ -168,7 +163,7 @@ export const signerRoutes = (deps: {
       return;
     }
     const { folded, index } = b.data;
-    const answer = await fileRoster(req, company, b.data.roster, async (ops) => {
+    const answer = await fileRoster(res, b.data.roster, async (ops) => {
       const gone = (await ops.vaultKeysOffersOf()).filter(
         (o) => folded.includes(o.seat.toLowerCase()) && offerIsIn(index, o)
       );
@@ -191,7 +186,8 @@ export const signerRoutes = (deps: {
       })
       .strict()
       .safeParse(req.body ?? {});
-    const company = String(req.params.id);
+    const scope = companyScopeOf(res);
+    const { company } = scope;
     const signerId = String(req.params.signerId);
     if (!b.success || b.data.index.accountId !== company) {
       res.status(400).json({
@@ -200,7 +196,7 @@ export const signerRoutes = (deps: {
       });
       return;
     }
-    const before = (await deps.store.getAccount(company))!;
+    const before = (await deps.store.at(scope).read((r) => r.getAccount()))!;
     if (!before.pendingSigners.some((p) => p.id === signerId)) {
       res.status(409).json({
         refused: 'not-waiting',
@@ -227,7 +223,7 @@ export const signerRoutes = (deps: {
       seated = null;
     }
     const { wrap, index } = b.data;
-    const answer = await fileRoster(req, company, b.data.roster, async (ops) => {
+    const answer = await fileRoster(res, b.data.roster, async (ops) => {
       const fresh = (await ops.getAccount())!;
       const read = partVersionsOf(fresh);
       const waiting = fresh.pendingSigners.find((p) => p.id === signerId);

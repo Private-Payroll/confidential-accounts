@@ -45,6 +45,7 @@ export function vaultCreationAndDepositRoutes(r: express.Router, reads: CompanyV
     deps,
     now,
     guard,
+    companyOf,
     accountOf,
     NO_COMPANY,
     accountCommittee,
@@ -64,22 +65,23 @@ export function vaultCreationAndDepositRoutes(r: express.Router, reads: CompanyV
    * The committee holding the account on the chain and the readers, with nobody's name on either: a device checks the
    * readers against its own roster, never by the committee.
    */
-  r.get('/api/accounts/:id/vault-keys', ...guard, async (req, res) => {
-    const account = await accountOf(req);
+  r.get('/api/accounts/:id/vault-keys', ...guard, async (_req, res) => {
+    const account = await accountOf(res);
     const { company, committee, why } = await accountCommittee(account);
-    const index = await deps.store.getVaultKeyIndex(account.id);
+    const index = await companyOf(res).read((rows) => rows.getVaultKeyIndex());
     const readers = index !== null && company !== null && index.signerCount === company.seats ? [...index.readers] : [];
     res.json({ committee, why, readers });
   });
 
   /* ---- vaults ---- */
 
-  r.get('/api/accounts/:id/vaults', ...guard, async (req, res) => {
-    const account = await accountOf(req);
+  r.get('/api/accounts/:id/vaults', ...guard, async (_req, res) => {
+    const account = await accountOf(res);
     const company = await deps.company(account.id);
     const out = [];
-    const accountFacts = company === null ? undefined : await accountFactsOf(account.id, company.address);
-    for (const v of await deps.store.listCompanyVaults(account.id)) {
+    const at = companyOf(res);
+    const accountFacts = company === null ? undefined : await accountFactsOf(at, company.address);
+    for (const v of await at.read((rows) => rows.listCompanyVaults())) {
       const refused: {
         why: string;
         heldByOthers: boolean;
@@ -89,7 +91,7 @@ export function vaultCreationAndDepositRoutes(r: express.Router, reads: CompanyV
       } | null =
         company === null
           ? { why: NO_COMPANY, heldByOthers: false, accountNotReady: 'unknown' }
-          : await whyNotFunded(v.vault, company.address, undefined, accountFacts);
+          : await whyNotFunded(at, v.vault, company.address, undefined, accountFacts);
       out.push({
         vault: v.vault,
         deployedAt: v.deployedAt,
@@ -104,14 +106,14 @@ export function vaultCreationAndDepositRoutes(r: express.Router, reads: CompanyV
   r.post('/api/accounts/:id/vaults', ...guard, async (req, res) => {
     const bytes = txFrom(req, res);
     if (bytes === null) return;
-    const account = await accountOf(req);
+    const account = await accountOf(res);
     const { company, committee, why } = await accountCommittee(account);
     if (company === null || committee === null) {
       res.status(409).json({ nothingWasSent: true, error: `${why} Nothing was sent.` });
       return;
     }
     /* No vault before the account runs every circuit of this build: it would be pinned to rules nobody here has read. */
-    const accountNow = await accountFactsOf(account.id, company.address);
+    const accountNow = await accountFactsOf(companyOf(res), company.address);
     if (!accountNow.bornHeld) {
       res.status(409).json({
         nothingWasSent: true,
@@ -135,19 +137,22 @@ export function vaultCreationAndDepositRoutes(r: express.Router, reads: CompanyV
     /* Recorded whenever a submission was attempted, including one that may have landed,
      * because a vault nobody recorded is one nobody would ever hand over. */
     const record = async (ref: string): Promise<void> => {
-      if (vault === null) return;
+      const made = vault;
+      if (made === null) return;
       /* Born held: the reader above read the deploy as held from its first transaction by exactly the committee holding the
        * company's account on the chain. The deploy's bytes are not kept: nothing reads them, and the chain holds the vault. */
-      await deps.store.putCompanyVault(
-        {
-          accountId: account.id,
-          vault,
-          deployedAt: now().toISOString(),
-          deployRef: ref,
-          intended: { committee: committee.committee.map((k) => ({ ...k })), threshold: committee.threshold },
-          bornHeld: true
-        },
-        0
+      await companyOf(res).write((ops) =>
+        ops.putCompanyVault(
+          {
+            accountId: account.id,
+            vault: made,
+            deployedAt: now().toISOString(),
+            deployRef: ref,
+            intended: { committee: committee.committee.map((k) => ({ ...k })), threshold: committee.threshold },
+            bornHeld: true
+          },
+          0
+        )
       );
     };
     const sent = await send(
@@ -165,7 +170,7 @@ export function vaultCreationAndDepositRoutes(r: express.Router, reads: CompanyV
         });
         if ('refusal' in verdict) return verdict.refusal;
         vault = verdict.vault as Hex;
-        if ((await deps.store.getCompanyVault(vault)) !== null)
+        if ((await deps.store.ownerOfAddress(vault))?.kind === 'vault')
           return 'a vault at that address is already recorded. Nothing was sent.';
         return null;
       },
@@ -181,7 +186,7 @@ export function vaultCreationAndDepositRoutes(r: express.Router, reads: CompanyV
     if (record === null) return;
     const bytes = txFrom(req, res);
     if (bytes === null) return;
-    const account = await accountOf(req);
+    const account = await accountOf(res);
     /* The vault is handed to the committee holding the company's account on the chain now, and to nothing else. */
     const { committee, why } = await accountCommittee(account);
     if (committee === null) {
@@ -287,7 +292,7 @@ export function vaultCreationAndDepositRoutes(r: express.Router, reads: CompanyV
     if (record === null) return;
     const bytes = txFrom(req, res);
     if (bytes === null) return;
-    const gated = await fundable(req, res, record);
+    const gated = await fundable(res, record);
     if (gated === null) return;
     const { account } = gated;
     const sent = await send(res, account.id, 'a deposit into a vault', 'finished-by-the-depositor', bytes, (tx) =>
@@ -318,7 +323,7 @@ export function vaultCreationAndDepositRoutes(r: express.Router, reads: CompanyV
       return;
     }
     const bytes = new Uint8Array(Buffer.from(asked.data.tx, 'base64'));
-    const gated = await fundable(req, res, record);
+    const gated = await fundable(res, record);
     if (gated === null) return;
     const { account } = gated;
     const sent = await send(

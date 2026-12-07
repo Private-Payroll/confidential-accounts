@@ -30,7 +30,6 @@ import { newSeatInvitation, proveSeatKeys } from '../../../src/core/seat-invite-
 import { seatBlinding } from '../../../src/core/seat-opening.js';
 import { scopeOfRole } from '../../../src/core/seat-rights.js';
 import { storedSignerLeaf } from '../../../src/core/signer-leaf.js';
-import type { PostgresStore } from '../../../src/db/postgres-store.js';
 import { MidnightCommitments } from '../../../src/midnight/commitments.js';
 import { recordsHereServing, serviceServing } from '../../../src/testing/a-device-reads-only-what-a-test-serves.js';
 import {
@@ -45,7 +44,7 @@ import { bodyField } from '../../../src/testing/answer-body.js';
 import { companyLabelFrom } from '../../../src/testing/branded-ids.js';
 import { aDatabaseForTheWholeFile } from '../../../src/testing/fresh-store.js';
 import { sealedProposalFor } from '../../../src/testing/sealed-records.js';
-import { aSeatRoundFiledBound } from '../../../src/testing/seat-round-bound.js';
+import { aSeatRoundFiledBound, type ProposalWrittenAt } from '../../../src/testing/seat-round-bound.js';
 import { vaultDetails } from '../../../src/testing/vault-details.js';
 import { aLedgerHolding, aRunMadeHere, RUN_FRESH, RUN_VOUCHED } from './a-run-made-here.test-support.js';
 import {
@@ -526,7 +525,11 @@ const created = await accounts.create(
   drawCompanyLabel()
 );
 const company = created.account.id;
+const companyAt = store.at(created.scope);
 const viewingKey = created.viewingKey;
+/* The company's account as the service serves it: this company's only, through the scope its creation handed back. */
+const accountServed = (id: string) =>
+  id === company ? accounts.require(created.scope) : Promise.reject(new Error('account not found'));
 const ada = created.secrets[0]!;
 /* Late's leaf is made for her own wallet key under a fresh salt, as her device makes it; her wallet signs the address it takes the seat with. */
 const LATES_WALLET_SECRET = aWalletSecret();
@@ -558,7 +561,7 @@ const LATES_TERMS = {
 } as const;
 const LATES_BOUND = { person: LATES_TERMS.person, invitationId: LATES_TERMS.invitation };
 /* Her request as her device seals it: with her leaf's opening, her sign-in, and the invitation Ada's seat signed for her. */
-const lateSeat = await aSeatRequestWaitingHere(store, company, 'usr_late', {
+const lateSeat = await aSeatRequestWaitingHere(companyAt, company, 'usr_late', {
   name: 'Late',
   role: 'approver',
   ...lateKeys,
@@ -595,7 +598,7 @@ const LATES_SIGNED = invitedAt({ ...lateInvite, salt: lateAt.addressSalt });
 /** A seat for Late, at `invite`, written down by Ada's seat as her device files it. */
 const raiseLatesSeat = (
   invite: { address: string; scope: string; invited?: SignedSeatInvitation },
-  into: Pick<PostgresStore, 'putProposal'> = store
+  into: ProposalWrittenAt = companyAt
 ) =>
   aGovernanceProposalWrittenDownHere(
     into,
@@ -614,7 +617,7 @@ const raiseLatesSeat = (
   );
 const seatRound = await (async () => {
   const { round } = await aSeatRoundFiledBound(
-    store,
+    companyAt,
     (into) => raiseLatesSeat({ ...lateInvite, invited: LATES_SIGNED }, into),
     company,
     viewingKey as Hex,
@@ -623,7 +626,7 @@ const seatRound = await (async () => {
   return { ...round, salt: invitationProposalSalt(LATES_SIGNED) };
 })();
 const thresholdChange = await aGovernanceProposalWrittenDownHere(
-  store,
+  companyAt,
   { accountId: company, viewingKey: viewingKey as Hex },
   {
     change: { kind: 'threshold', threshold: '2' },
@@ -635,12 +638,12 @@ const thresholdChange = await aGovernanceProposalWrittenDownHere(
 );
 /* A device reads the signers only from a roster record a seat filed: Ada's seat files the company's, as it stands. */
 const roster = await (async () => {
-  const { name, signers } = openAccount(await accounts.require(company), viewingKey as Hex, null);
+  const { name, signers } = openAccount(await accountServed(company), viewingKey as Hex, null);
   return signedFoundingRoster(company, { name, signers }, viewingKey as Hex, ada.signingSecret as Hex);
 })();
 
 /* The directory a member's device believes, with Ada's and Bo's entries their wallets signed, and its vault worker's leaves. */
-const filed = await aRosterASeatFiled(store, company, viewingKey as Hex, [
+const filed = await aRosterASeatFiled(companyAt, company, viewingKey as Hex, [
   { signerId: ada.signerId, person: 'ada', signingSecret: ada.signingSecret, n: 1 },
   { signerId: created.secrets[1]!.signerId, person: 'bo', signingSecret: created.secrets[1]!.signingSecret, n: 2 }
 ]);
@@ -662,8 +665,11 @@ const leaves = filed.reads.leaves;
 /** The company's records, served as they are stored - the service a device reads them through - with any extra given. */
 const honest = (extra: ReturnType<typeof sealedProposalFor>[] = []): GovernedCallService =>
   serviceServing({
-    sealedProposals: async (id: string) => [...(await store.listProposals(id)), ...extra],
-    sealedAccount: async (id: string) => ({ ...(await accounts.require(id)), roster })
+    sealedProposals: async (id: string) => [
+      ...(id === company ? await companyAt.read((r) => r.listProposals()) : []),
+      ...extra
+    ],
+    sealedAccount: async (id: string) => ({ ...(await accountServed(id)), roster })
   });
 /* A case of a record this device refuses: what it is, the proposal asked for, the records served besides, and the refusal. */
 type RecordRefused = [string, string, ReturnType<typeof sealedProposalFor>[], RegExp];
@@ -1185,7 +1191,7 @@ describe("THE PAGE READS THE COMPANY'S OWN RECORDS WITH THE VIEWING KEY", () => 
     /* RED WHEN: a seat is opened from the signers on the account record, which no seat signed, when the company has no roster record. */
     await expect(
       openTheRoundHere(
-        { ...honest(), sealedAccount: async (id: string) => accounts.require(id) } as GovernedCallService,
+        { ...honest(), sealedAccount: accountServed } as GovernedCallService,
         company,
         seatRound.id,
         viewingKey,

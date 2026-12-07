@@ -40,7 +40,7 @@ import {
   keptNow,
   KEY,
   ORIGIN,
-  store,
+  recordsUnder,
   wire
 } from './a-company-of-two-seats.test-support.js';
 import {
@@ -67,7 +67,6 @@ import {
   proved,
   RAISE,
   raisingOn,
-  records,
   recordsOn,
   RETRY,
   runId,
@@ -91,13 +90,13 @@ describe("A RETRY IS RAISED ON THE SIGNER'S DEVICE, OVER A TREE OF ONLY THE PEOP
     expect(retry.payees).toBe(1n);
     expect(retry.root).not.toBe(leg.root);
     /* RED WHEN: the retry is not filed with the run, or the run loses the seat's signature. */
-    expect((await store().getRun(runId))!.proposalIds).toContain(round.id);
-    expect((await store().getRun(runId))!.filedBy?.publicKey).toBe(ADA.statement.signingKey);
-    expect(open.has((await store().getProposal(round.id))!.chainId)).toBe(true);
+    expect((await keptNow.at(CO).read((r) => r.getRun(runId)))!.proposalIds).toContain(round.id);
+    expect((await keptNow.at(CO).read((r) => r.getRun(runId)))!.filedBy?.publicKey).toBe(ADA.statement.signingKey);
+    expect(open.has((await keptNow.at(CO).read((r) => r.getProposal(round.id)))!.chainId)).toBe(true);
     /* RED WHEN: the retry another signer's device builds again is not the one raised. */
     const { made } = await runRebuiltHere(recordsOn(BO), CO, round.id, KEY);
     expect(made.retry).toEqual([1]);
-    const proposal = (await store().getProposal(round.id))!;
+    const proposal = (await keptNow.at(CO).read((r) => r.getProposal(round.id)))!;
     /* The salt the raising device made the proposal's identity with, as it was proved. */
     const { salt } = proved.find((p) => p.order.circuit === 'propose' && p.order.proposal === proposal.chainId)!.opened;
     /* RED WHEN: a retry is raised with a salt not made over the root of the leg it pays again, from the fresh half its proposal seals. */
@@ -162,7 +161,7 @@ describe("A RETRY IS RAISED ON THE SIGNER'S DEVICE, OVER A TREE OF ONLY THE PEOP
     );
     const other = (await drawRunHere(drawingOn(ADA), { period: '2026-12' })).id;
     await raiseRunOnDevice(raisingOn(ADA), { runId: other, ...RAISE });
-    const kept = openSealedRun((await store().getRun(other))!, KEY);
+    const kept = openSealedRun((await keptNow.at(CO).read((r) => r.getRun(other)))!, KEY);
     const [leg, firstLeg] = Object.entries(kept.payout!)[0]!;
     const swapped = {
       ...kept,
@@ -181,7 +180,7 @@ describe("A RETRY IS RAISED ON THE SIGNER'S DEVICE, OVER A TREE OF ONLY THE PEOP
   it('A RETRY OF A LEG WHOSE RECORD HOLDS MORE LEAVES THAN ITS PEOPLE IS REFUSED BEFORE ANYTHING IS BUILT OR SENT', async () => {
     const other = (await drawRunHere(drawingOn(ADA), { period: nextPeriod() })).id;
     await raiseRunOnDevice(raisingOn(ADA), { runId: other, ...RAISE });
-    const kept = openSealedRun((await store().getRun(other))!, KEY);
+    const kept = openSealedRun((await keptNow.at(CO).read((r) => r.getRun(other)))!, KEY);
     const [leg, firstLeg] = Object.entries(kept.payout!)[0]!;
     const longer = {
       ...kept,
@@ -330,7 +329,7 @@ describe('THE RAISE CHECKS ARE ONE LIST, RUN WHERE A ROUND IS RAISED AND AGAIN W
 
   it('AN APPROVER REFUSES A LEG PAYING SOMEBODY IT WOULD NOT PAY', async () => {
     const round = await raiseRunOnDevice(raisingOn(ADA), { runId, ...RAISE });
-    const second = openSealedRun((await store().getRun(runId))!, KEY).employees[1]!;
+    const second = openSealedRun((await keptNow.at(CO).read((r) => r.getRun(runId)))!, KEY).employees[1]!;
     /* RED WHEN: an approver of a leg does not hold everybody on it to the people it believes. */
     await expect(approvingOn(doubting(second.id), round.id)).rejects.toThrow(
       new RegExp(`${second.name} is on this run, and this device does not believe`, 'u')
@@ -340,7 +339,7 @@ describe('THE RAISE CHECKS ARE ONE LIST, RUN WHERE A ROUND IS RAISED AND AGAIN W
   it('A RETRY IS APPROVED WHEN SOMEBODY IT DOES NOT NAME HAS LEFT, AND REFUSED WHEN SOMEBODY IT NAMES HAS', async () => {
     await raiseRunOnDevice(raisingOn(ADA), { runId, ...RAISE });
     const round = await raiseRetryOnDevice(raisingOn(ADA, AFTER), { runId, ...RETRY, indices: [1] });
-    const [first, second] = openSealedRun((await store().getRun(runId))!, KEY).employees;
+    const [first, second] = openSealedRun((await keptNow.at(CO).read((r) => r.getRun(runId)))!, KEY).employees;
     /* RED WHEN: an approver of a retry holds everybody on the leg to the people it believes, so one who left blocks every retry. */
     await expect(atTime(AFTER, () => approvingOn(doubting(first!.id), round.id))).resolves.toMatchObject({
       vault: VAULT
@@ -358,7 +357,7 @@ describe('THE RAISE CHECKS ARE ONE LIST, RUN WHERE A ROUND IS RAISED AND AGAIN W
 const LATER = { viewingKey: KEY, vault: VAULT, opensAt: String(AFTER + 100), closesAt: String(AFTER + 3600) };
 /** A round withdrawn (record marked, chain no longer holding it) or held open again by both; the proposal record set to `status`. */
 const standing = async (id: string, status: 'open' | 'cancelled') => {
-  const kept = (await store().getProposal(id))!;
+  const kept = (await keptNow.at(CO).read((r) => r.getProposal(id)))!;
   await keptNow.proposal({ ...kept, status });
   if (status === 'cancelled') open.delete(kept.chainId.toLowerCase());
   else open.set(kept.chainId.toLowerCase(), 0);
@@ -387,7 +386,7 @@ describe("EVERY APPROVER OF A ROUND RUNS THE CHECKS ITS RAISER RAN ON THE LEG'S 
     await standing(first.id, 'cancelled');
     const again = await raiseRunOnDevice(raisingOn(ADA), { runId, ...RAISE });
     /* The chain holds the first round after all - its withdrawal did not take - while the service's record still says withdrawn. */
-    open.set((await store().getProposal(first.id))!.chainId.toLowerCase(), 0);
+    open.set((await keptNow.at(CO).read((r) => r.getProposal(first.id)))!.chainId.toLowerCase(), 0);
     /* RED WHEN: an approver of a leg does not ask whether another round of the leg may still be on the chain, or asks the service. */
     await expect(approvingOn(recordsOn(BO), again.id)).rejects.toThrow(
       new RegExp(`is written down as proposal ${first.id}, which may be on the network`, 'u')
@@ -400,7 +399,7 @@ describe("EVERY APPROVER OF A ROUND RUNS THE CHECKS ITS RAISER RAN ON THE LEG'S 
   it("A LEG RAISED AGAIN AFTER ITS EARLIER ROUND'S OWN WINDOW CLOSED, A ROUND THE CHAIN NEVER HELD, IS APPROVED: THAT ROUND IS HELD TO THE WINDOW IT WAS RAISED WITH", async () => {
     const first = await raiseRunOnDevice(raisingOn(ADA), { runId, ...RAISE });
     /* The chain never held it - the service refused it, or it was withdrawn before it was sent - and the service says withdrawn. */
-    neverHeld.add((await store().getProposal(first.id))!.chainId.toLowerCase());
+    neverHeld.add((await keptNow.at(CO).read((r) => r.getProposal(first.id)))!.chainId.toLowerCase());
     await standing(first.id, 'cancelled');
     /* After its window, the leg is raised again: the run's record of the leg now names only the second round and its window. */
     const again = await raiseRunOnDevice(raisingOn(ADA, AFTER), { runId, ...LATER });
@@ -425,7 +424,7 @@ describe("EVERY APPROVER OF A ROUND RUNS THE CHECKS ITS RAISER RAN ON THE LEG'S 
       /can still pay everybody on it until/u
     );
     await expect(atTime(AFTER, () => approvingOn(recordsOn(BO), round.id))).resolves.toMatchObject({ vault: VAULT });
-    const chainId = (await store().getProposal(leg.id))!.chainId.toLowerCase();
+    const chainId = (await keptNow.at(CO).read((r) => r.getProposal(leg.id)))!.chainId.toLowerCase();
     neverHeld.add(chainId);
     /* RED WHEN: an approver of a retry does not ask whether the chain ever held the leg's own round. */
     await expect(atTime(AFTER, () => approvingOn(recordsOn(BO), round.id))).rejects.toThrow(
@@ -433,7 +432,10 @@ describe("EVERY APPROVER OF A ROUND RUNS THE CHECKS ITS RAISER RAN ON THE LEG'S 
     );
     neverHeld.delete(chainId);
     /* RED WHEN: the service's word that it raised the leg's round stands in for the chain's. */
-    await keptNow.proposal({ ...(await store().getProposal(leg.id))!, raisedAt: '2026-10-09T00:00:00.000Z' });
+    await keptNow.proposal({
+      ...(await keptNow.at(CO).read((r) => r.getProposal(leg.id)))!,
+      raisedAt: '2026-10-09T00:00:00.000Z'
+    });
     neverHeld.add(chainId);
     await expect(atTime(AFTER, () => approvingOn(recordsOn(BO), round.id))).rejects.toThrow(
       /has no round the chain has been seen to hold/u
@@ -525,11 +527,11 @@ describe("AFTER THE COMPANY'S KEY CHANGES, A RUN IS RAISED, BUILT AGAIN AND PAID
     ).rejects.toThrow(CompanyKeyBeingChanged);
     /* RED WHEN: a person's record changed while sealing is paused is sealed under that key. */
     const here = (await readPeopleHere({ ...peopleOn(ADA), company: { ...ACME, viewingKey: paused } })).people[0]!;
-    const kept = (await records.get(CO, 'person', here.person.id))!.version;
+    const kept = (await (await recordsUnder()).get('person', here.person.id))!.version;
     await expect(
       setStatusHere({ ...peopleOn(ADA), company: { ...ACME, viewingKey: paused } }, here, 'leaver', LEFT)
     ).rejects.toThrow(CompanyKeyBeingChanged);
-    expect((await records.get(CO, 'person', here.person.id))!.version).toBe(kept);
+    expect((await (await recordsUnder()).get('person', here.person.id))!.version).toBe(kept);
   });
 
   it('EVERY READER HANDS THE ONE CHECK THE EPOCH ITS RECORD WAS SEALED AT, SO ONE SEALED UNDER AN OLDER KEY THAN THE ONE IN FORCE IS REFUSED', async () => {
@@ -601,7 +603,7 @@ describe("AFTER THE COMPANY'S KEY CHANGES, A RUN IS RAISED, BUILT AGAIN AND PAID
       viewingKey: AFTER_THE_CHANGE,
       indices: [1]
     });
-    expect((await store().getRun(runId))!.keyEpoch).toBe(2);
+    expect((await keptNow.at(CO).read((r) => r.getRun(runId)))!.keyEpoch).toBe(2);
     const { made: again } = await runRebuiltHere(recordsOn(BO), CO, round.id, AFTER_THE_CHANGE);
     expect(again.identity.epoch).toBe(0);
     expect(again.retry).toEqual([1]);
@@ -609,15 +611,15 @@ describe("AFTER THE COMPANY'S KEY CHANGES, A RUN IS RAISED, BUILT AGAIN AND PAID
 
   it('A RUN DRAWN UNDER THE OLD KEY IS RAISED UNDER THE NEW ONE, ANOTHER STAYING DEVICE BUILDS IT AGAIN AND PAYS IT, THE OLD KEY OPENS NONE OF IT, AND A PERSON INVITED AFTER IS SEALED UNDER THE NEW KEY', async () => {
     /* The run drawn before the change, under the founding key, as every older record is. */
-    expect((await store().getRun(runId))!.keyEpoch).toBe(0);
+    expect((await keptNow.at(CO).read((r) => r.getRun(runId)))!.keyEpoch).toBe(0);
     const round = await raiseRunOnDevice(raisingOn(ADA), {
       runId,
       ...RAISE,
       asset: TEST_NETWORK_COLOUR,
       viewingKey: AFTER_THE_CHANGE
     });
-    const kept = (await store().getRun(runId))!;
-    const proposal = (await store().getProposal(round.id))!;
+    const kept = (await keptNow.at(CO).read((r) => r.getRun(runId)))!;
+    const proposal = (await keptNow.at(CO).read((r) => r.getProposal(round.id)))!;
     /* RED WHEN: a run or its proposal is sealed at the epoch of a key the signer who left still holds. */
     expect([kept.keyEpoch, proposal.keyEpoch]).toEqual([2, 2]);
     expect(openSealedRun(kept, KEY1).id).toBe(runId);
@@ -648,7 +650,7 @@ describe("AFTER THE COMPANY'S KEY CHANGES, A RUN IS RAISED, BUILT AGAIN AND PAID
       { ...drawingOn(ADA), viewingKey: AFTER_THE_CHANGE, records: readsAfter },
       { period: nextPeriod() }
     );
-    expect((await store().getRun(drawn.id))!.keyEpoch).toBe(2);
+    expect((await keptNow.at(CO).read((r) => r.getRun(drawn.id)))!.keyEpoch).toBe(2);
     /* A person invited after the change. Last in this file: a device holding only the founding key now reads no run. */
     const invited = await inviteHere(
       { ...ACME, viewingKey: AFTER_THE_CHANGE } as InvitingCompany,
@@ -659,7 +661,7 @@ describe("AFTER THE COMPANY'S KEY CHANGES, A RUN IS RAISED, BUILT AGAIN AND PAID
       writesOver(fromAda)
     );
     /* RED WHEN: a person's record made after the change is sealed at the epoch of a key the signer who left still holds. */
-    expect((await records.get(CO, 'person', invited.person!))!.keyEpoch).toBe(2);
+    expect((await (await recordsUnder()).get('person', invited.person!))!.keyEpoch).toBe(2);
     /* RED WHEN: a staying device opens a person sealed after the change under the founding key. */
     const read = await readPeopleHere({ ...peopleOn(BO), company: { ...ACME, viewingKey: AFTER_THE_CHANGE } });
     expect(read.people.some((p) => p.person.id === invited.person)).toBe(true);

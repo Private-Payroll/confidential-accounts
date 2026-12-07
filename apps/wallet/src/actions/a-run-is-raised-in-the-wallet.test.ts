@@ -1112,9 +1112,9 @@ describe('EVERY CALL THE RAISE MAKES IS ONE ITS ENTRY LISTS', () => {
       ['POST', '/api/accounts/acc_1/runs'],
       ['GET', '/api/accounts/acc_1/people'],
       ['POST', '/api/accounts/acc_1/proposals'],
-      ['POST', '/api/proposals/prp_1/send'],
+      ['POST', '/api/accounts/acc_1/proposals/prp_1/send'],
       ['GET', '/api/accounts/acc_1/vendors/ven_1/handover'],
-      ['GET', `/api/vaults/${VAULT}/records/pool`]
+      ['GET', `/api/accounts/acc_1/vaults/${VAULT}/records/pool`]
     ] as const) {
       expect(routeOf(shape, m, p), `${m} ${p}`).not.toBeNull();
     }

@@ -4,8 +4,9 @@
  */
 import type { Server } from 'node:http';
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { PostgresStore } from '../db/postgres-store.js';
 import { bodyField, bodyList, bodyString } from '../testing/answer-body.js';
 import { aDatabaseForTheWholeFile } from '../testing/fresh-store.js';
 import { importTheServer, useOnlyTheseSettings } from '../testing/server-under-test.js';
@@ -130,6 +131,29 @@ describe('the HTTP layer', () => {
       200
     );
     expect((await call('GET', '/api/me', { token: here })).status).toBe(200);
+  });
+
+  it('each sign-in route reads the sign-in once, through the check in front of it', async () => {
+    const mine = ++slot;
+    const here = await againAs(mine);
+    const other = await againAs(mine);
+    const id = bodyString(
+      bodyList((await call('GET', '/api/me/sessions', { token: here })).body, 'sessions').find(
+        (s) => !bodyField(s, 'current')
+      ),
+      'id'
+    );
+    const reads = vi.spyOn(PostgresStore.prototype, 'signedIn');
+    const counted = async (method: string, path: string): Promise<[number, number]> => {
+      reads.mockClear();
+      return [(await call(method, path, { token: here })).status, reads.mock.calls.length];
+    };
+    // RED WHEN: a route signs the token in again after the sign-in check, reading the token and every membership twice.
+    expect(await counted('GET', '/api/me/sessions')).toEqual([200, 1]);
+    expect(await counted('POST', `/api/me/sessions/${id}/revoke`)).toEqual([200, 1]);
+    expect(await counted('POST', '/api/me/sessions/others/revoke')).toEqual([200, 1]);
+    reads.mockRestore();
+    expect((await call('GET', '/api/me', { token: other })).status).toBe(401);
   });
 
   it("over HTTP: one user cannot end another user's sign-in by id", async () => {

@@ -1,23 +1,6 @@
 /** Which contract an account is read at: its own durable record, or the address a deploy handed over moments ago. */
-import type { AddressSource } from '../core/ledger.js';
 import type { WiringName } from '../core/provenance.js';
-import type { SealedAccount } from '../core/types.js';
-
-/** What the product has recorded about one account's contract. */
-export interface RecordedContract {
-  readonly address: string | null;
-  readonly source: AddressSource | null;
-  readonly wiring: WiringName | null;
-}
-
-/** What an account's record says of its contract: the address with the two facts that vouch for it. */
-export const recordedContractOf = (
-  account: Pick<SealedAccount, 'contractAddress' | 'addressSource' | 'wiring'>
-): RecordedContract => ({
-  address: account.contractAddress ?? null,
-  source: account.addressSource ?? null,
-  wiring: account.wiring ?? null
-});
+import type { RecordedContract } from '../db/system-views.js';
 
 /**
  * The address to read `accountId`'s contract at, or null when nothing is recorded; never an invented address.
@@ -86,17 +69,3 @@ export class ContractBook {
     this.justOpened.set(accountId, address);
   };
 }
-
-/** The book that reads each account's contract from `store`'s record of it, for a process running `running`. */
-export const contractBookOver = (
-  store: {
-    readonly getAccount: (
-      accountId: string
-    ) => Promise<Pick<SealedAccount, 'contractAddress' | 'addressSource' | 'wiring'> | null>;
-  },
-  running: WiringName
-): ContractBook =>
-  new ContractBook(async (id) => {
-    const a = await store.getAccount(id);
-    return a ? recordedContractOf(a) : null;
-  }, running);

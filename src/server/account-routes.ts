@@ -11,32 +11,25 @@ import { decideList, type ListVerdict, type Marked, type WiringName } from '../c
 import { isRole, type Role } from '../core/roles.js';
 import { messageOf, nameOf } from '../core/what-was-thrown.js';
 import type { PostgresStore } from '../db/postgres-store.js';
-import type { CompanyRecordStore } from '../midnight/sealed-record-wire.js';
+import { companyAccessIn, type CompanyWriteScopeOf } from '../db/scopes.js';
+import type { PostgresCompanyRecords } from '../db/vault-records.js';
 import { feeAnswerCodeOf } from '../midnight/sponsor.js';
+import { personSignedInOf, signedInOf, userSignedInOf } from './authed.js';
 import { aCompanyCreatedOnTheLedger } from './company-made-on-the-device.js';
 import { withoutReaders } from './readers-route.js';
 import { appendRefusal } from './refusal-log.js';
+import { companyScopeOf, readHere } from './request-scope.js';
+import { credentialOf } from './session-cookie.js';
 
 /** What the account routes are built from: the store, the account and identity services, the ledger, and the server's gates. */
 export interface AccountRouteParts {
-  readonly store: Pick<
-    PostgresStore,
-    | 'getAccount'
-    | 'newestRoster'
-    | 'accountsForUser'
-    | 'accountsCarrying'
-    | 'getAccountOpening'
-    | 'recordAccountOpening'
-    | 'inNewCompany'
-    | 'listProposals'
-    | 'listRuns'
-  >;
+  readonly store: Pick<PostgresStore, 'at' | 'accountAwaited' | 'makeCompany'>;
   readonly accounts: AccountService;
   readonly identity: IdentityService;
-  readonly ledger: Ledger;
+  readonly ledger: Pick<Ledger, 'wiring' | 'takesCompaniesFromTheirFoundingSigner' | 'submitProven'>;
   /** The wiring the deployment selected: lists are judged by the ledger that wrote what they hold. */
   readonly chosen: { readonly name: WiringName };
-  readonly companyRecordStore: CompanyRecordStore;
+  readonly companyRecordStore: Pick<PostgresCompanyRecords, 'under'>;
   readonly authed: express.RequestHandler;
   readonly member: express.RequestHandler;
   readonly wrap: (fn: express.RequestHandler) => express.RequestHandler;
@@ -61,26 +54,45 @@ export function accountRoutes(app: express.Express, parts: AccountRouteParts): v
 
   // Scoped to the caller: the list endpoint, not a directory of the estate.
   /* A company as served: its account record and its newest roster, sealed as filed; the readers the gate keeps are left out. */
-  const withRoster = async <T extends { id: string }>(rec: T) => ({
+  const withRoster = async <T extends { id: string }>(rec: T, scope: CompanyWriteScopeOf) => ({
     ...withoutReaders(rec),
-    roster: await store.newestRoster(rec.id)
+    roster: await store.at(scope).read((rows) => rows.newestRoster())
   });
+
+  /* The companies a person sits in, oldest first, each read under the scope its check makes: as a member, or as awaited. */
+  const companiesOf = async (res: express.Response) => {
+    const signed = signedInOf(res);
+    if (signed === null) throw new Error("this route lists a person's companies only after the sign-in check.");
+    const out = [];
+    for (const company of new Set(signed.membership.filter((m) => m.seat !== 'reader').map((m) => m.company))) {
+      const access = companyAccessIn(signed, company);
+      const held =
+        access.seat === 'member'
+          ? await store.at(access.scope).read(async (rows) => {
+              const account = await rows.getAccount();
+              return account === null ? null : { account, roster: await rows.newestRoster() };
+            })
+          : await store.accountAwaited(signed, company);
+      if (held !== null) out.push({ ...withoutReaders(held.account), roster: held.roster });
+    }
+    return out;
+  };
 
   /* An account leaves sealed: this process does not hold the key, so no route here can name the company. */
   app.get(
     '/api/me',
     authed,
     wrap(async (req, res) => {
-      const u = await identity.user(req.userId!);
+      const u = userSignedInOf(res);
       /* The sign-in answer carries a list, so it is held to the list rule and refuses as the list route does, in the same words. */
-      const verdict = decideList(chosen.name, await store.accountsForUser(u.id));
+      const verdict = decideList(chosen.name, await companiesOf(res));
       if (!verdict.listed) {
         res.status(409).json({ error: verdict.message, code: verdict.refusal, counts: verdict.counts });
         return;
       }
       res.json({
         user: { id: u.id, email: u.email, name: u.name },
-        accounts: await Promise.all(verdict.rows.map(withRoster))
+        accounts: verdict.rows
       });
     })
   );
@@ -92,7 +104,7 @@ export function accountRoutes(app: express.Express, parts: AccountRouteParts): v
       /* On a chain this service makes nothing for a company: it checks and records what the founding signer's device sealed. */
       const onTheLedger = await aCompanyCreatedOnTheLedger(
         { store, ledger, records: companyRecordStore },
-        req.userId!,
+        () => identity.signIn(credentialOf(req.headers).token),
         req.body
       );
       if (onTheLedger !== null) {
@@ -130,7 +142,7 @@ export function accountRoutes(app: express.Express, parts: AccountRouteParts): v
         return;
       }
       /* A person may found many companies, so a second one is not refused. The creator takes the first seat, or nobody could open it. */
-      const signers = body.signers.map((s, i) => ({ ...s, userId: i === 0 ? req.userId! : null }));
+      const signers = body.signers.map((s, i) => ({ ...s, userId: i === 0 ? personSignedInOf(res).person : null }));
       const label = readCompanyLabel(body.companyLabel);
       if (label === null) {
         res.status(400).json({ error: new NotACompanyLabel().message, code: 'not-a-company-label' });
@@ -138,24 +150,27 @@ export function accountRoutes(app: express.Express, parts: AccountRouteParts): v
       }
       try {
         const created = await accounts.create(body.name, signers, body.threshold, undefined, label);
-        if (body.foundingKey !== undefined) {
+        const foundingKey = body.foundingKey;
+        if (foundingKey !== undefined) {
           /* What the account must be deployed from, recorded before the founding signer's device builds the deploy. */
           const leaf = created.account.signers[0]?.leafCommitment ?? null;
           if (
             leaf === null ||
-            !(await store.recordAccountOpening({
-              accountId: created.account.id,
-              foundingKey: body.foundingKey,
-              foundingLeaf: String(leaf).toLowerCase(),
-              companyLabel: label
-            }))
+            !(await store.at(created.scope).write((ops) =>
+              ops.recordAccountOpening({
+                accountId: created.account.id,
+                foundingKey,
+                foundingLeaf: String(leaf).toLowerCase(),
+                companyLabel: label
+              })
+            ))
           ) {
             throw new Error(
               "what this company's account must be created from could not be recorded, so it cannot be created."
             );
           }
         }
-        res.json(created);
+        res.json({ account: created.account, viewingKey: created.viewingKey, secrets: created.secrets });
       } catch (e) {
         if (e instanceof CompanyLabelTaken) {
           res.status(409).json({ error: e.message, code: 'company-label-taken' });
@@ -170,7 +185,7 @@ export function accountRoutes(app: express.Express, parts: AccountRouteParts): v
     '/api/accounts',
     authed,
     wrap(async (req, res) => {
-      answerList(res, await Promise.all((await store.accountsForUser(req.userId!)).map(withRoster)));
+      answerList(res, await companiesOf(res));
     })
   );
 
@@ -179,7 +194,8 @@ export function accountRoutes(app: express.Express, parts: AccountRouteParts): v
     authed,
     member,
     wrap(async (req, res) => {
-      res.json(await withRoster(await accounts.require(String(req.params.id))));
+      const scope = companyScopeOf(res);
+      res.json(await withRoster(await accounts.require(scope), scope));
     })
   );
 
@@ -188,7 +204,7 @@ export function accountRoutes(app: express.Express, parts: AccountRouteParts): v
     authed,
     member,
     wrap(async (req, res) => {
-      answerList(res, await store.listProposals(String(req.params.id)));
+      answerList(res, await readHere(store, res, (rows) => rows.listProposals()));
     })
   );
 
@@ -246,7 +262,7 @@ export function accountRoutes(app: express.Express, parts: AccountRouteParts): v
     member,
     wrap(async (req, res) => {
       try {
-        const { label, account } = await companyForSession(store, req.userId!, String(req.params.id));
+        const { label, account } = await companyForSession(store, companyScopeOf(res));
         res.json({ company: label, account });
       } catch (e) {
         if (e instanceof NoCompanyAddress) {
@@ -264,7 +280,7 @@ export function accountRoutes(app: express.Express, parts: AccountRouteParts): v
     authed,
     member,
     wrap(async (req, res) => {
-      answerList(res, await store.listRuns(String(req.params.id)));
+      answerList(res, await readHere(store, res, (rows) => rows.listRuns()));
     })
   );
 }

@@ -5,12 +5,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { canonical, type Hex, newSigningKeypair, seal } from '../core/crypto.js';
 import { signProposalFiling } from '../core/proposal-filing.js';
 import type { AccountDeploy } from '../core/types.js';
-import type { PostgresStore } from '../db/postgres-store.js';
+import { CompanyWritesAt } from '../db/company-at.js';
+import { PostgresStore } from '../db/postgres-store.js';
 import type { SealedCompanyRecord } from '../midnight/sealed-record-wire.js';
 import { aSealedAccount } from '../testing/a-sealed-account-of-members.js';
-import { freshStore } from '../testing/fresh-store.js';
+import { freshDatabase } from '../testing/fresh-store.js';
 import { portOf } from '../testing/port-of.js';
+import { aCompanyMade } from '../testing/scopes-through-their-checks.js';
+import { signedInByTheTestHeader } from '../testing/signed-in-here.js';
 import { payKeyRoutes } from './company-pay-key-routes.js';
+import { companyCheck } from './readers-route.js';
 
 const SEAT = newSigningKeypair();
 const CHAIN_ID = 'cd'.repeat(32) as Hex;
@@ -47,15 +51,16 @@ const FILING = signProposalFiling(
   SEAT.secret
 );
 
-let store: PostgresStore;
 let server: ReturnType<express.Express['listen']>;
 let base: string;
 /** Steps the chain was asked to send, in order. */
 let sent: string[];
 
 beforeEach(async () => {
-  store = await freshStore();
-  await store.createAccount(ACCOUNT);
+  const { sql } = await freshDatabase();
+  const store = await PostgresStore.open(sql);
+  const scope = await aCompanyMade(store, ACCOUNT);
+  await store.at(scope).write((ops) => ops.recordAccountDeploy(RECORDED));
   sent = [];
   const app = express();
   app.use(express.json());
@@ -63,21 +68,15 @@ beforeEach(async () => {
   payKeyRoutes(
     r,
     {
-      store: {
-        getAccountDeploy: async () => RECORDED,
-        getProposal: (id) => store.getProposal(id),
-        putProposal: (p, v) => store.putProposal(p, v),
-        listProposals: (c) => store.listProposals(c),
-        takeClaim: (c, k, lapse) => store.takeClaim(c, k, lapse),
-        renewClaim: (c, k, at) => store.renewClaim(c, k, at),
-        releaseClaim: (c, k, at) => store.releaseClaim(c, k, at)
-      },
+      store,
       ledger: { wiring: 'simulated' },
-      records: { get: async (_c, kind, id) => (kind === 'state' && id === '0' ? FIRST_STATE : null) },
+      records: {
+        under: () => ({ get: async (kind, id) => (kind === 'state' && id === '0' ? FIRST_STATE : null) })
+      },
       proposalIdOf: () => CHAIN_ID
     },
     {
-      guard: [],
+      guard: [signedInByTheTestHeader(() => sql), companyCheck],
       accountOf: async () => ACCOUNT,
       standingOf: async () => 'pay-key-owed',
       /* A raise the chain refuses: answered as a refused step is, with nothing sent. */
@@ -100,17 +99,21 @@ const filePayKey = async (tx?: string): Promise<number> =>
   (
     await fetch(`${base}/api/accounts/acc_1/creation/pay-key/proposal`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'x-test-person': 'ada' },
       body: JSON.stringify({ proposal: FILING, proposalSalt: '34'.repeat(32), ...(tx === undefined ? {} : { tx }) })
     })
   ).status;
 
 /** Every release of a claim made slower than an answer, so an answer written before its release reaches the caller first. */
 const releasedSlowly = () => {
-  const release = store.releaseClaim.bind(store);
-  return vi.spyOn(store, 'releaseClaim').mockImplementation(async (company, key, position) => {
+  const release = CompanyWritesAt.prototype.releaseClaim;
+  return vi.spyOn(CompanyWritesAt.prototype, 'releaseClaim').mockImplementation(async function (
+    this: CompanyWritesAt,
+    key,
+    position
+  ) {
     await new Promise((resolve) => setTimeout(resolve, 200));
-    await release(company, key, position);
+    await release.call(this, key, position);
   });
 };
 

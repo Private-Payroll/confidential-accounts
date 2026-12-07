@@ -88,22 +88,7 @@ export interface ServedEventOnTheWire {
 export interface CompanyVaultDeps {
   readonly signedIn: express.RequestHandler;
   readonly member: express.RequestHandler;
-  readonly store: SuperAdminChangesStore &
-    Pick<
-      PostgresStore,
-      | 'getAccount'
-      | 'putCompanyVault'
-      | 'getCompanyVault'
-      | 'getAccountDeploy'
-      | 'listCompanyVaults'
-      | 'getVaultKeyIndex'
-      | 'getCommitteeSignatures'
-      | 'listCommitteeSignatures'
-      | 'takeClaim'
-      | 'claimHeld'
-      | 'renewClaim'
-      | 'releaseClaim'
-    >;
+  readonly store: SuperAdminChangesStore & Pick<PostgresStore, 'ownerOfAddress' | 'superAdminScopeOf'>;
   /** The company's account contract address, its approval threshold, how many seats it holds and every vault's own, as the chain holds them. */
   readonly company: (accountId: string) => Promise<{
     address: Hex;

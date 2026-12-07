@@ -8,7 +8,7 @@ import { type Hex, signingPublicKeyOf } from '../core/crypto.js';
 import { sealRoster } from '../core/roster-record.js';
 import type { SealedAccount } from '../core/types.js';
 import { signVaultKeys } from '../core/vault-keys.js';
-import type { PostgresStore } from '../db/postgres-store.js';
+import type { CompanyWritesAt } from '../db/company-at.js';
 import { type SealedCompanyRecord, signCompanyFiling } from '../midnight/sealed-record-wire.js';
 import { accountAddressFrom } from './branded-ids.js';
 import { directorySeats, leavesOfTheContract } from './directory-seats.js';
@@ -20,7 +20,7 @@ import { aCompanysRecords, barOnATestChain } from './record-tree-double.js';
  * @returns the company as a device is served it, and what a device reads to believe it.
  */
 export async function aRosterASeatFiled(
-  store: Pick<PostgresStore, 'getAccount' | 'fileDirectory' | 'directoryFilingsOf'>,
+  at: Pick<CompanyWritesAt, 'read' | 'write'>,
   accountId: string,
   viewingKey: Hex,
   seats: readonly {
@@ -33,8 +33,8 @@ export async function aRosterASeatFiled(
   const dir = directorySeats();
   /* Each entry's proof sealed under the company's own viewing key, which every member's device here opens it with. */
   const held: string[] = [];
-  for (const s of seats) held.push(await dir.claimOn(store, accountId, s.person, s.signingSecret, s.n, viewingKey));
-  const rec0 = (await store.getAccount(accountId))!;
+  for (const s of seats) held.push(await dir.claimOn(at, accountId, s.person, s.signingSecret, s.n, viewingKey));
+  const rec0 = (await at.read((r) => r.getAccount()))!;
   if (rec0.companyLabel == null || rec0.contractAddress == null)
     throw new Error('the company has no label or address yet');
   const label = rec0.companyLabel;
@@ -76,13 +76,13 @@ export async function aRosterASeatFiled(
     records: [roster],
     committee: [foundingCommittee],
     /* The first seat's own entry, the directory version anchored with that batch: the one that lets a device judge who anchored it. */
-    directory: (await store.directoryFilingsOf(accountId)).slice(0, 1)
+    directory: (await at.read((r) => r.directoryFilingsOf())).slice(0, 1)
   });
   return {
     records,
     /** The company as the service serves it to a page: its account record, and its roster record beside it. */
     served: async (): Promise<SealedAccount & { roster: SealedCompanyRecord }> => ({
-      ...(await store.getAccount(accountId))!,
+      ...(await at.read((r) => r.getAccount()))!,
       roster
     }),
     roster,
@@ -90,7 +90,7 @@ export async function aRosterASeatFiled(
     /** The directory as filed, and the stand-in for the chain's read: the account holds every seat claimed. */
     reads: {
       anchored: records.anchored,
-      filings: () => store.directoryFilingsOf(accountId),
+      filings: () => at.read((r) => r.directoryFilingsOf()),
       /* What a device's vault worker makes of each entry's opening, with the account's own compiled `signerLeaf`. */
       leaves: leavesOfTheContract,
       /* A seat invitation's proposal, as a device's vault worker makes it with the account's own functions. */

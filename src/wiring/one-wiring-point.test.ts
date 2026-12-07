@@ -174,7 +174,7 @@ describe('one wiring point', () => {
     expect(stripped(template).split('\n')[1]).toBe('  SELECT * FROM t');
 
     /* RED WHEN a quote may run across lines again: the share of quote-free code lines these files keep falls below .90. */
-    for (const rel of ['core/assets.ts', 'core/sessions.ts', 'db/migrate.ts']) {
+    for (const rel of ['core/assets.ts', 'db/company-store/sessions.ts', 'db/migrate.ts']) {
       const text = readFileSync(join(SRC, rel), 'utf8');
       const raw = text.split('\n');
       const seenLines = stripped(text).split('\n');

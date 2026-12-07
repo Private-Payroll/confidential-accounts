@@ -1,21 +1,22 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AccountHoldersRead } from 'midnight-identity/profile/records-key';
+import type * as ActIntentsModule from 'midnight-identity/profile/act-intents';
 import type { ActEnded, ActingChannel, CalledOver, Relayed, StepAt } from 'midnight-identity/profile/channel';
-import type { ActRequest } from 'midnight-identity/profile/request';
-import { treeKeptInMemory } from '../../../../packages/web-shared/src/tree-kept-here.js';
-import { NO_OWN_CHAIN_READS } from './step-views.test-support.js';
-import type { ReadHere } from '../../../../packages/web-shared/src/records-as-anchored.js';
-import { runAction } from './run.js';
-import { StepRefused, type ActionDefinition, type ActionStep, type Held, type StepContext } from './definition.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { holdersAdopting } from '../../../../src/testing/account-holders-adopting.js';
+import { bodyField, bodyList } from '../../../../src/testing/answer-body.js';
+import { ACCOUNT, anActingChannel, anActRequest, endedInto, HELD } from './a-company-reach.test-support.js';
+import { type ActionDefinition, type ActionStep, type StepContext, StepRefused } from './definition.js';
 import { adopted } from './holders-moved-here.js';
+import { runAction } from './run.js';
+import { viewOverHolders } from './step-views.test-support.js';
 import { adoptionSends } from './vault-doors-here.js';
 
 vi.mock('midnight-identity/profile/act-intents', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('midnight-identity/profile/act-intents')>();
+  const actual = await importOriginal<typeof ActIntentsModule>();
   return {
     ...actual,
     ACT_INTENTS: Object.freeze({
-      'put-in': {
+      'one-off-payment': {
         fields: { company: 'record' },
         relays: ['deposit'],
         calls: [
@@ -24,7 +25,7 @@ vi.mock('midnight-identity/profile/act-intents', async (importOriginal) => {
           { method: 'POST', path: '/api/accounts/:company/manifest/newest', reads: true },
           { method: 'POST', path: '/api/accounts/:company/vaults/:vault/deposit', sends: true },
           { method: 'POST', path: '/api/accounts/:company/vaults/:vault/public-deposit', sends: true },
-          { method: 'POST', path: '/api/proposals/:proposal/carry', sends: true },
+          { method: 'POST', path: '/api/accounts/:record/proposals/:proposal/carry', sends: true },
           { method: 'POST', path: '/api/accounts/:company/vaults/:vault/start/account', sends: true },
           { method: 'POST', path: '/api/accounts/:company/creation/pay-key', sends: true }
         ]
@@ -33,39 +34,21 @@ vi.mock('midnight-identity/profile/act-intents', async (importOriginal) => {
   };
 });
 
-/*
- * **A STEP SENDS ONLY WHILE THE COMPANY IS AS ITS VIEW READ IT.** The runner gives each step one view of its company and
- * passes every send of the step through one gate: before a relay, a call that carries a transaction, or a send the
- * wallet makes itself, the step's view reads the company again, and a change by another signer sends nothing and stops
- * the action, saying so, even when the step caught the refusal and carried on. A send into a vault is refused when the
- * company's account no longer adopts it, which a deposit's own contract does not check. A second send in the step is
- * checked against what the step read before its first, the step's own sends moving nothing the check compares.
+/**
+ * A step sends only while the company is as its view read it: every send passes one gate that reads the company again,
+ * and a change by another signer sends nothing and stops the action.
  */
 
 const START = 1_755_000_000_000;
 const VAULT = 'ab'.repeat(32);
-const held = { identity: {}, secret: new Uint8Array(32) } as unknown as Held;
-const request: ActRequest = {
-  schema: 'midnight-identity/disclosure-request/v1',
-  kind: 'act',
-  requester: { origin: 'https://app.example', name: 'Payroll', rdns: 'example.payroll' },
-  purpose: 'A test.',
-  nonce: 'n1',
-  expiresAt: START + 20 * 60_000,
-  hearsProgress: true,
-  intent: { name: 'put-in' as never, fields: { company: 'acc_1' } }
-} as ActRequest;
+const request = anActRequest({ name: 'one-off-payment', fields: { company: 'acc_1' } }, START + 20 * 60_000);
 
 /** The company on the chain, as this test moves it, and every call and relay the page was handed. */
 const aCompany = () => {
   const chain = {
+    ...holdersAdopting([VAULT]),
     seats: ['aa'],
-    approvals: 1,
-    adoptedVaults: [VAULT],
-    threshold: 1,
-    committee: [{ tag: 'schnorr', value: '11' }],
-    vaultThresholds: [],
-    policyBar: null
+    committee: [{ tag: 'schnorr', value: '11' }]
   };
   const posted: string[] = [];
   const ended: ActEnded[] = [];
@@ -83,7 +66,7 @@ const aCompany = () => {
       return {
         of: 'answered',
         status: 200,
-        body: { versions: (JSON.parse(body!) as { records: unknown[] }).records.map(() => 0) }
+        body: { versions: bodyList(JSON.parse(body!), 'records').map(() => 0) }
       };
     if (path.endsWith('/start/account') && !startTaken.on)
       return { of: 'answered', status: 502, body: { nothingWasSent: true, error: 'the service is not available' } };
@@ -95,8 +78,7 @@ const aCompany = () => {
       };
     return { of: 'answered', status: 200, body: {} };
   };
-  const channel = {
-    step: () => true,
+  const channel = anActingChannel({
     relay: async (_at: StepAt, tx: string): Promise<Relayed> => {
       posted.push(`relay ${tx}`);
       return 'relayed';
@@ -105,32 +87,18 @@ const aCompany = () => {
       posted.push(`${method} ${path}`);
       return answer(path, body);
     },
-    answer: (a: unknown) => {
-      ended.push(a as ActEnded);
-      return true;
-    }
-  } as unknown as ActingChannel;
+    answer: endedInto(ended)
+  });
   const viewOf = (ctx: StepContext) =>
-    ctx.viewFor(
-      'acc_1',
-      {
-        holders: async () =>
-          ({
-            ...chain,
-            seats: [...chain.seats],
-            adoptedVaults: [...chain.adoptedVaults]
-          }) as unknown as AccountHoldersRead,
-        onChain: async () => ({}) as never,
-        builder: { anchorHeads: async () => ({}) as never },
-        pause,
-        kept: () => treeKeptInMemory(),
-        directory: async () => {
-          throw new Error('no directory is read here');
-        },
-        chain: NO_OWN_CHAIN_READS
-      },
-      async () => ({}) as ReadHere
-    );
+    viewOverHolders(ctx, 'acc_1', {
+      holders: async () => ({
+        ...chain,
+        seats: [...chain.seats],
+        adoptedVaults: [...chain.adoptedVaults],
+        account: ACCOUNT
+      }),
+      pause
+    });
   return { chain, posted, ended, channel, viewOf, feeNotPaid, startTaken, lag };
 };
 
@@ -145,7 +113,7 @@ const go = (channel: ActingChannel, steps: readonly ActionStep[]) =>
     } as ActionDefinition,
     request,
     channel,
-    held,
+    held: HELD,
     stop: new AbortController().signal,
     now: () => Date.now()
   });
@@ -299,7 +267,7 @@ describe('a change by another signer stops the step before anything is sent', ()
     ]);
     /* RED WHEN: a transaction is handed over after another signer changed who holds the company. */
     expect(c.posted).not.toContain('relay AAAA');
-    expect((caught as { nothingWasSent?: unknown } | null)?.nothingWasSent).toBe(true);
+    expect(bodyField(caught, 'nothingWasSent')).toBe(true);
     /* RED WHEN: a step that swallows the refusal carries on, or the action ends saying anything but the change. */
     expect(c.posted.filter((p) => p === PAY_KEY)).toEqual([]);
     expect(c.ended[0]).toMatchObject({
@@ -366,7 +334,7 @@ describe('a send the step says moves who holds the company moves what the step r
 
   it('moves nothing for a send to another path than the one the step declared', async () => {
     const c = aCompany();
-    await go(c.channel, [twoDeposits(c, '/api/proposals/prp_1/carry', ['aa', 'bb'])]);
+    await go(c.channel, [twoDeposits(c, '/api/accounts/acc_1/proposals/prp_1/carry', ['aa', 'bb'])]);
     /* RED WHEN: a move declared for one send is applied to another, so a seat another signer added passes the check. */
     expect(c.posted.filter((p) => p === PAY_KEY)).toHaveLength(1);
     expect(c.ended[0]).toMatchObject({ ended: 'stopped', refused: 'act.reach.why.company-changed-after-sending' });
@@ -379,12 +347,12 @@ describe("a send the step's view writes itself is checked once, by the view, and
     const c = aCompany();
     await go(c.channel, [
       stepThat(async (ctx) => {
-        const held = c.viewOf(ctx);
-        const view = held.current();
+        const opened = c.viewOf(ctx);
+        const view = opened.current();
         await view.holders();
         await view.write([deposit]);
         /* RED WHEN: a send into a vault through the view leaves the view as it was, where the same send through the runner ends it. */
-        expect(held.current()).not.toBe(view);
+        expect(opened.current()).not.toBe(view);
       })
     ]);
     /* RED WHEN: a deposit written through the view is checked by the runner's gate as well as by the view, or by neither. */
@@ -426,7 +394,7 @@ describe("a send the step's view writes itself is checked once, by the view, and
     ]);
     /* RED WHEN: a deposit written through the view goes into a vault the company's account does not adopt. */
     expect(c.posted).not.toContain(DEPOSIT);
-    expect((caught as { nothingWasSent?: unknown } | null)?.nothingWasSent).toBe(true);
+    expect(bodyField(caught, 'nothingWasSent')).toBe(true);
     /* RED WHEN: a step that swallowed the refusal ends as done, or says anything but the vault let go. */
     expect(c.ended[0]).toMatchObject({
       ended: 'stopped',
@@ -440,9 +408,9 @@ describe("a send the step's view writes itself is checked once, by the view, and
     const sent: string[] = [];
     await go(c.channel, [
       stepThat(async (ctx) => {
-        const held = c.viewOf(ctx);
-        await held.current().holders();
-        await held
+        const opened = c.viewOf(ctx);
+        await opened.current().holders();
+        await opened
           .current()
           .write([deposit])
           .catch(() => undefined);
@@ -466,9 +434,9 @@ describe("a send the step's view writes itself is checked once, by the view, and
     const sent: string[] = [];
     await go(c.channel, [
       stepThat(async (ctx) => {
-        const held = c.viewOf(ctx);
-        await held.current().holders();
-        await held
+        const opened = c.viewOf(ctx);
+        await opened.current().holders();
+        await opened
           .current()
           .write([deposit])
           .catch(() => undefined);
@@ -507,12 +475,12 @@ describe("a send the step's view writes itself is checked once, by the view, and
       const c = aCompany();
       await go(c.channel, [
         stepThat(async (ctx) => {
-          const held = c.viewOf(ctx);
-          await held.current().holders();
+          const opened = c.viewOf(ctx);
+          await opened.current().holders();
           ctx.movesWhoHolds([{ proposal: 'prp_1' }], (h) => ({ ...h, seats: [...h.seats, 'bb'] }));
-          await held.current().write([{ to: 'proposal', id: 'prp_1', act: 'carry', body: {} }]);
+          await opened.current().write([{ to: 'proposal', id: 'prp_1', act: 'carry', body: {} }]);
           c.chain.seats = [...after];
-          await held.current().write([deposit]);
+          await opened.current().write([deposit]);
         })
       ]);
       const asDeclared = after.length === 2;
@@ -557,15 +525,14 @@ describe("a send the step's view writes itself is checked once, by the view, and
   });
   it('adopts a new vault straight on the chain after the service took nothing of it, and goes on without blaming another signer', async () => {
     const NEW = 'ef'.repeat(32);
-    const ACCOUNT = 'c0'.repeat(32);
     const c = aCompany();
     await go(c.channel, [
       stepThat(async (ctx) => {
-        const held = c.viewOf(ctx);
-        await held.current().holders();
+        const opened = c.viewOf(ctx);
+        await opened.current().holders();
         ctx.movesWhoHolds(adoptionSends(ACCOUNT, NEW), adopted(NEW));
         await expect(
-          held.current().write([{ to: 'vault-start', vault: NEW, step: 'account', body: {} }])
+          opened.current().write([{ to: 'vault-start', vault: NEW, step: 'account', body: {} }])
         ).rejects.toMatchObject({ status: 502, nothingWasSent: true });
         await ctx.sendStraight(
           async (door) => {
@@ -584,15 +551,14 @@ describe("a send the step's view writes itself is checked once, by the view, and
   });
   it("adopts a new vault through the service's start written through the view, and goes on without blaming another signer", async () => {
     const NEW = 'ef'.repeat(32);
-    const ACCOUNT = 'c0'.repeat(32);
     const c = aCompany();
     c.startTaken.on = true;
     await go(c.channel, [
       stepThat(async (ctx) => {
-        const held = c.viewOf(ctx);
-        await held.current().holders();
+        const opened = c.viewOf(ctx);
+        await opened.current().holders();
         ctx.movesWhoHolds(adoptionSends(ACCOUNT, NEW), adopted(NEW));
-        await held.current().write([{ to: 'vault-start', vault: NEW, step: 'account', body: {} }]);
+        await opened.current().write([{ to: 'vault-start', vault: NEW, step: 'account', body: {} }]);
         c.chain.adoptedVaults = [...c.chain.adoptedVaults, NEW];
         await payKeySent(ctx);
       })
@@ -661,11 +627,11 @@ describe('every send of a step is checked against what the step read, its own se
       const c = aCompany();
       await go(c.channel, [
         stepThat(async (ctx) => {
-          const held = c.viewOf(ctx);
-          await held.current().holders();
+          const opened = c.viewOf(ctx);
+          await opened.current().holders();
           await ctx.relay('AAAA');
           c.chain.seats = ['aa', 'bb'];
-          if (between) await held.current().holders();
+          if (between) await opened.current().holders();
           await ctx.relay('BBBB');
         })
       ]);
@@ -725,9 +691,9 @@ describe('every send of a step is checked against what the step read, its own se
     const sent: string[] = [];
     await go(c.channel, [
       stepThat(async (ctx) => {
-        const held = c.viewOf(ctx);
-        await held.current().holders();
-        await held
+        const opened = c.viewOf(ctx);
+        await opened.current().holders();
+        await opened
           .current()
           .write([DEPOSITED])
           .catch(() => undefined);

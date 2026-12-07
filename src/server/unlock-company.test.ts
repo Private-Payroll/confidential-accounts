@@ -142,6 +142,20 @@ describe('POST /api/accounts/:id/unlock', () => {
     expect(JSON.stringify(r.body)).not.toMatch(/[0-9a-f]{64}/);
   });
 
+  it('each member is answered with their own company, and as their own sign-in', async () => {
+    /* RED WHEN a company or a person is read from anything but the scope the request's own checks made. */
+    for (const c of [await withACompany(), await withACompany()]) {
+      const unlocked = await call('POST', `/api/accounts/${c.accountId}/unlock`, { token: c.token });
+      expect(bodyField(unlocked.body, 'company')).toBe(c.label);
+      expect(bodyField((await call('GET', `/api/accounts/${c.accountId}`, { token: c.token })).body, 'id')).toBe(
+        c.accountId
+      );
+      expect(bodyField((await call('GET', '/api/me', { token: c.token })).body, 'accounts')).toMatchObject([
+        { id: c.accountId }
+      ]);
+    }
+  });
+
   it('no session, no company', async () => {
     const { accountId } = await withACompany();
     expect((await call('POST', `/api/accounts/${accountId}/unlock`)).status).toBe(401);
@@ -165,6 +179,28 @@ describe("POST /api/accounts takes the label the founding signer's wallet drew, 
       expect(bodyField(r.body, 'code')).toBe('not-a-company-label');
     }
     expect((await call('GET', '/api/accounts', { token })).body).toEqual([]);
+  });
+
+  it("KEEPS THE FOUNDING KEY GIVEN AS WHAT THE COMPANY'S ACCOUNT IS READ AGAINST", async () => {
+    const { token } = await signInWithAWallet(call, { slot: ++n, origin: ORIGIN, network: NETWORK });
+    const made = await call('POST', '/api/accounts', {
+      token,
+      body: {
+        companyLabel: drawCompanyLabel(),
+        name: 'Acme',
+        signers: [{ name: 'Ada', role: 'admin' }],
+        threshold: 1,
+        foundingKey: { tag: 'schnorr', value: 'ab'.repeat(32) }
+      }
+    });
+    expect(made.status, JSON.stringify(made.body)).toBe(200);
+    const id = bodyString(bodyField(made.body, 'account'), 'id');
+    const sent = await call('POST', `/api/accounts/${id}/creation`, {
+      token,
+      body: { deploy: 'AA==', insert: 'AA==' }
+    });
+    /* RED WHEN: the founding key is not kept for the company, so its account has nothing to be read against. */
+    expect([sent.status, bodyField(sent.body, 'error')]).toEqual([422, expect.any(String)]);
   });
 
   it('REFUSES A LABEL ANOTHER COMPANY ALREADY HAS, BY NAME', async () => {

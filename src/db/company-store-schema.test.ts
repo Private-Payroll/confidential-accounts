@@ -10,9 +10,6 @@ import { migrate, MIGRATIONS_DIR, readMigrations } from './migrate.js';
 /** The lookups that answer which company a key belongs to: unique on their key, not on a company. */
 const GLOBAL_LOOKUPS = ['company_addresses', 'company_labels', 'invitation_tokens'];
 
-/** Unique keys on a bare id that stay until the routes that name only an id name the company too. */
-const BARE_IDS = ['proposals_one_per_id', 'runs_one_per_id', 'company_sealed_records_one_payroll_per_person'];
-
 /** Rows that are written once and never changed carry their filing's own version, or none. */
 const OVERWRITTEN = [
   'company_members',
@@ -46,7 +43,7 @@ describe("the company store's schema", () => {
       WHERE (x.indisunique OR x.indisprimary)
         AND EXISTS (SELECT 1 FROM pg_attribute c WHERE c.attrelid = t.oid AND c.attname = 'company' AND NOT c.attisdropped)`;
     const wrong = keys
-      .filter((k) => !GLOBAL_LOOKUPS.includes(k.table) && !BARE_IDS.includes(k.index) && k.first !== 'company')
+      .filter((k) => !GLOBAL_LOOKUPS.includes(k.table) && k.first !== 'company')
       .map((k) => `${k.table}.${k.index} starts with ${k.first}`);
     expect(wrong).toEqual([]);
     expect(keys.length).toBeGreaterThan(25);
@@ -56,7 +53,8 @@ describe("the company store's schema", () => {
     const { sql } = await freshDatabase();
     const cols = await sql<{ table: string; columns: string[] }[]>`
       SELECT table_name AS table, array_agg(column_name::text) AS columns FROM information_schema.columns
-      WHERE table_schema = 'public' GROUP BY table_name`;
+      WHERE table_schema = 'public' AND table_name IN (SELECT tablename FROM pg_tables WHERE schemaname = 'public')
+      GROUP BY table_name`;
     const companyTables = cols.filter((c) => c.columns.includes('company') && !GLOBAL_LOOKUPS.includes(c.table));
     expect(companyTables.map((c) => c.table)).toEqual(
       expect.arrayContaining(['vault_sealed_records', 'company_sealed_records', 'company_claims', ...OVERWRITTEN])
@@ -72,6 +70,7 @@ describe("the company store's schema", () => {
     const loose = await sql<{ table: string }[]>`
       SELECT c.table_name AS table FROM information_schema.columns c
       WHERE c.table_schema = 'public' AND c.column_name = 'company' AND c.table_name <> 'companies'
+        AND c.table_name IN (SELECT tablename FROM pg_tables WHERE schemaname = 'public')
         AND NOT EXISTS (
           SELECT 1 FROM pg_constraint k JOIN pg_class t ON t.oid = k.conrelid
           WHERE k.contype = 'f' AND t.relname = c.table_name AND k.confrelid = 'companies'::regclass)`;
@@ -79,7 +78,7 @@ describe("the company store's schema", () => {
   });
 
   it('keeps two live proposals for one change from both being written', async () => {
-    const { sql } = await freshDatabase();
+    const { owner: sql } = await freshDatabase();
     await sql`INSERT INTO companies (company) VALUES ('c1')`;
     const file = (id: string, digest: string, status: string) => sql`
       INSERT INTO proposals (company, id, version, position, born, status, digest, body)
@@ -91,7 +90,7 @@ describe("the company store's schema", () => {
 
   // RED WHEN the refusal names a door that does not empty the database it fired on, or calls kept records anything but disposable.
   it('refuses to add the company to sealed tables that already hold rows, and says who empties each database', async () => {
-    const { sql } = await emptyDatabase();
+    const { owner: sql } = await emptyDatabase();
     const before = mkdtempSync(join(tmpdir(), 'migrations-before-'));
     for (const m of readMigrations().filter((x) => Number(x.version) <= 13))
       copyFileSync(join(MIGRATIONS_DIR, m.name), join(before, m.name));

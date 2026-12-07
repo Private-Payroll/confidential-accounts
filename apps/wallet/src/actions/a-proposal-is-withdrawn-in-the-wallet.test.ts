@@ -1,28 +1,41 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
-import { intentShapeOf, routeOf, sendsIn, type ActIntent } from 'midnight-identity/profile/request';
-import { signingPublicKeyOf, type Hex } from '../../../../src/core/crypto.js';
-import { StepRefused, type StepContext } from './definition.js';
-import { viewOverItsApi, stepOverItsCall } from './step-views.test-support.js';
+import { type ActIntent, intentShapeOf, routeOf, sendsIn } from 'midnight-identity/profile/request';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-/*
- * **A PROPOSAL IS WITHDRAWN FROM THE WALLET, ONE WINDOW, ONE PASSKEY.** The action runs whole: the shared code that
- * withdraws (`withdrawOnDevice`) is the real one, over a service and a chain stood in for here; only the opening of the
- * proposal from the company's sealed records is stood in for, by the record each case names (its kind, its identity, who
- * filed it), since what is opened from real records is pinned in packages/web-shared/src/the-device-proves-what-it-opened.test.ts.
- * What is pinned: a change to the company is withdrawn by the seat that raised it and refused to any other before any
- * build; a run by any seat before its time to be paid begins; a removal while every removal is otherwise refused; the
- * kinds the wallet never withdraws are refused with words that say why; the outcome is the chain's.
+import type { RoundOnChain } from '../../../../packages/web-shared/src/account-calls-read.js';
+import type * as RoundOpenedHereModule from '../../../../packages/web-shared/src/round-opened-here.js';
+import { type Hex, signingPublicKeyOf } from '../../../../src/core/crypto.js';
+import { aOneSeatDirectory } from '../../../../src/testing/a-companys-records-read-here.js';
+import { aWorkerAnswering } from '../../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
+import { holdersAdopting } from '../../../../src/testing/account-holders-adopting.js';
+import { acmeAccountOf } from '../../../../src/testing/acme-account-of-signers.js';
+import { bodyField } from '../../../../src/testing/answer-body.js';
+import {
+  ACCOUNT,
+  aChainServing,
+  aCompanyKeyHere,
+  aCompanyReachServing,
+  aOneOffPaymentReach,
+  aStepContext,
+  HELD,
+  judgesServing,
+  refusedAs,
+  WORDS
+} from './a-company-reach.test-support.js';
+import { type StepRefused } from './definition.js';
+import { viewOverItsApi } from './step-views.test-support.js';
+
+/**
+ * A proposal is withdrawn from the wallet in one window: the real `withdrawOnDevice` runs over a stood-in service and
+ * chain, and only the opening of the proposal from sealed records is stood in by the record each case names.
  */
 
 const t = vi.hoisted(() => ({
   opened: null as null | Record<string, unknown>,
-  chain: {} as Record<string, Record<string, unknown>>,
+  chain: {} as Record<string, RoundOnChain>,
   served: {} as Record<string, unknown>,
   log: [] as string[],
-  asked: [] as Array<string | undefined>,
+  asked: [] as (string | undefined)[],
   /* The time of the newest block at the indexer this wallet names, in milliseconds, or what its read throws. */
   tip: 0 as number | Error,
   /* What building the withdrawal throws, if anything. */
@@ -31,7 +44,7 @@ const t = vi.hoisted(() => ({
   cancelFails: null as Error | null
 }));
 vi.mock('../../../../packages/web-shared/src/round-opened-here.js', async (real) => ({
-  ...(await real<typeof import('../../../../packages/web-shared/src/round-opened-here.js')>()),
+  ...(await real<typeof RoundOpenedHereModule>()),
   openTheRoundHere: async (
     _s: unknown,
     _a: string,
@@ -52,130 +65,102 @@ const { withdrawProposalAction } = withdrawModule;
 const { KINDS_IN_THE_WALLET, NEVER_WITHDRAWN, neverWithdrawn } =
   await import('../../../../packages/web-shared/src/proposal-kinds-in-the-wallet.js');
 
-const identity = identityFromSecret(newSecret());
 const LABEL = drawCompanyLabel();
-const ACCOUNT = 'c0'.repeat(32);
 const CHAIN_ID = 'dd'.repeat(32);
 const SECRET = '01'.repeat(32);
 const OWN = signingPublicKeyOf(SECRET as Hex).toLowerCase();
-const WORDS = JSON.parse(readFileSync(new URL('../locales/en.json', import.meta.url), 'utf8')) as Record<
-  string,
-  string
->;
-const KEYS = {
-  epoch: 0,
-  key: '11'.repeat(32),
-  newest: 0,
-  keyAt: () => '11'.repeat(32),
-  sealing: () => ({ key: '11'.repeat(32), epoch: 0 })
-};
 const BASE = { record: 'acc_1', company: LABEL, account: ACCOUNT, proposal: 'prp_1' };
-const intent = (kind: string): ActIntent => ({ name: 'withdraw-proposal', fields: { ...BASE, kind } }) as ActIntent;
+const intent = (kind: string): ActIntent => ({ name: 'withdraw-proposal', fields: { ...BASE, kind } });
 const NOW_MS = 1_900_000_000_000;
 /* The leaf the company's directory shows retired, if any. */
 let retired: string | null = null;
 
 const reachOf = () =>
   viewOverItsApi({
-    accountId: 'acc_1',
-    label: LABEL,
-    account: ACCOUNT,
-    seat: {
-      signerId: 's1',
-      signingSecret: SECRET,
-      wrappingSecret: '02'.repeat(32),
-      blinding: '03'.repeat(32),
-      scope: 'cc'.repeat(32)
-    },
-    leaf: 'a1'.repeat(32),
-    companyKey: '11'.repeat(32),
+    ...aCompanyReachServing({
+      accountId: 'acc_1',
+      label: LABEL,
+      account: ACCOUNT,
+      seat: {
+        signerId: 's1',
+        signingSecret: SECRET,
+        wrappingSecret: '02'.repeat(32),
+        blinding: '03'.repeat(32),
+        scope: 'cc'.repeat(32)
+      },
+      leaf: 'a1'.repeat(32),
+      companyKey: '11'.repeat(32),
+      companyKeys: aCompanyKeyHere(),
+      holders: async () => ({ ...holdersAdopting([]), account: ACCOUNT }),
+      judges: judgesServing({
+        directoryHereFor: () => async () => {
+          const one = await aOneSeatDirectory('acc_1', 's1', '0a'.repeat(32));
+          const seats = retired === null ? [] : [{ ...one.dir.seats[0]!, seat: retired, retired: { at: 1 } }];
+          return { ...one, dir: { ...one.dir, seats } };
+        },
+        filingJudgeFor: () => async () => () => null,
+        leavesFor: () => async () => []
+      }),
+      roster: async () => ({ ...acmeAccountOf('acc_1', [], ACCOUNT, LABEL), notBelieved: [], refused: [] }),
+      builder: aWorkerAnswering({
+        roundsOnChain: async ({ chainIds, seat }) => {
+          t.asked.push(seat);
+          return Object.fromEntries(chainIds.map((id) => [id, t.chain[id] ?? { held: 'never', approvals: 0 }]));
+        },
+        accountPresence: async (input) => {
+          t.log.push(`chain time for ${input.account}`);
+          if (t.tip instanceof Error) throw t.tip;
+          return { held: true, blockHeight: 9, blockTime: t.tip, ttl: null };
+        },
+        governedCall: async (input) => {
+          t.log.push(`build ${input.order.circuit} ${input.order.proposal}`);
+          if (t.buildFails !== null) throw t.buildFails;
+          return { tx: 'TX' };
+        }
+      }),
+      chain: aChainServing({ callState: async () => ({ blockHash: 'b', accountState: 'AS', parameters: 'PP' }) })
+    }),
     api: async (path: string, init?: RequestInit) => {
       const method = init?.method ?? 'GET';
       t.log.push(`${method} ${path}${init?.body === undefined ? '' : ` ${init.body}`}`);
-      if (path === '/api/proposals/prp_1/standing')
+      if (path === '/api/accounts/acc_1/proposals/prp_1/standing')
         return { id: 'prp_1', chainId: CHAIN_ID, status: 'open', ...t.served };
-      if (path === '/api/proposals/prp_1/cancel') {
+      if (path === '/api/accounts/acc_1/proposals/prp_1/cancel') {
         /* The chain takes a proven withdrawal and no longer holds the proposal; one with no call changes only the records. */
-        if ((JSON.parse(String(init?.body)) as { tx?: string }).tx !== undefined && t.cancelFails !== null)
-          throw t.cancelFails;
-        if ((JSON.parse(String(init?.body)) as { tx?: string }).tx !== undefined)
-          t.chain[CHAIN_ID] = { held: 'closed', approvals: 0, raisedAt: 1, closedBy: ['cancel'] };
+        const proven = bodyField(JSON.parse(String(init?.body)), 'tx') !== undefined;
+        if (proven && t.cancelFails !== null) throw t.cancelFails;
+        if (proven) t.chain[CHAIN_ID] = { held: 'closed', approvals: 0, raisedAt: 1, closedBy: ['cancel'] };
         return { id: 'prp_1', chainId: CHAIN_ID, status: 'cancelled' };
       }
       return [];
-    },
-    send: async () => ({ status: 404, body: {} }),
-    holders: async () => ({
-      seats: [],
-      committee: [],
-      approvals: 1,
-      seatBar: 1,
-      policyBar: null,
-      vaultThresholds: [],
-      adoptedVaults: [],
-      account: ACCOUNT
-    }),
-    judges: {
-      directoryHereFor: () => async () => ({
-        dir: { seats: retired === null ? [] : [{ seat: retired, retired: { at: 1 } }] },
-        records: { history: new Map() }
-      }),
-      filingJudgeFor: () => async () => null,
-      leavesFor: () => async () => []
-    },
-    sealed: {},
-    companyKeys: KEYS,
-    roster: async () => ({ id: 'acc_1', name: 'Acme', notBelieved: [], signers: [] }),
-    builder: {
-      roundsOnChain: async ({ chainIds, seat }: { chainIds: string[]; seat?: string }) => {
-        t.asked.push(seat);
-        return Object.fromEntries(chainIds.map((id) => [id, t.chain[id] ?? { held: 'never', approvals: 0 }]));
-      },
-      accountPresence: async (input: { account: string; transactions: string[] }) => {
-        t.log.push(`chain time for ${input.account}`);
-        if (t.tip instanceof Error) throw t.tip;
-        return { held: true, blockHeight: 9, blockTime: t.tip, ttl: null };
-      },
-      governedCall: async (input: { order: { circuit: string; proposal: string } }) => {
-        t.log.push(`build ${input.order.circuit} ${input.order.proposal}`);
-        if (t.buildFails !== null) throw t.buildFails;
-        return { tx: 'TX' };
-      }
-    },
-    chain: { indexer: {}, callState: async () => ({ blockHash: 'b', accountState: 'AS', parameters: 'PP' }) }
+    }
   });
 const ctxOf = (i: ActIntent) => {
-  const told: Array<Record<string, unknown>> = [];
-  const ctx = stepOverItsCall({
+  const told: Record<string, unknown>[] = [];
+  const ctx = aStepContext({
     intent: i,
-    asker: { origin: 'https://app.example', name: 'Payroll', rdns: 'example.payroll' },
-    person: 'usr_a',
-    held: { identity, account: 0 },
-    at: { step: 2, steps: 2 },
-    signal: new AbortController().signal,
-    relay: async () => {
-      throw new Error('a withdrawal is sent through its calls, never a bare relay');
-    },
+    steps: 2,
+    keys: { accounts: {} },
     call: async () => ({ status: 404, body: {} }),
-    tell: (x: Record<string, unknown>) => {
+    tell: (x) => {
       told.push(x);
-    },
-    keyring: { open: () => ({ read: () => ({ accounts: {} }) }), keep: async () => {} }
-  }) as unknown as StepContext;
+    }
+  });
   return { ctx, told };
 };
-const reach = () => ({
-  chain: () => ({}) as never,
-  builder: () => ({}) as never,
-  pause: async () => {},
-  now: () => NOW_MS,
-  secrets: () => ({}) as never,
-  reachFor: async () => reachOf() as never
-});
+const reach = () =>
+  aOneOffPaymentReach({
+    chain: () => aChainServing({}),
+    pause: async () => {
+      /* waits for nothing */
+    },
+    now: () => NOW_MS,
+    reachFor: async () => reachOf()
+  });
 const withdrawn = async (kind: string) => {
   const i = intent(kind);
   const def = withdrawProposalAction(reach());
-  expect(await def.check(i, {} as never)).toBeNull();
+  expect(await def.check(i, HELD)).toBeNull();
   const { ctx, told } = ctxOf(i);
   for (const step of def.steps(i)) await step.run(ctx);
   return told;
@@ -183,17 +168,16 @@ const withdrawn = async (kind: string) => {
 const refusedWith = async (kind: string): Promise<StepRefused['words']> => {
   const i = intent(kind);
   const def = withdrawProposalAction(reach());
-  const e = await (async () => {
-    for (const step of def.steps(i)) await step.run(ctxOf(i).ctx);
-  })().then(
-    () => null,
-    (x: unknown) => x
+  const e = await refusedAs(
+    (async () => {
+      for (const step of def.steps(i)) await step.run(ctxOf(i).ctx);
+    })()
   );
-  expect(e).toBeInstanceOf(StepRefused);
-  return (e as StepRefused).words;
+  return e.words;
 };
 const refusalOf = async (kind: string): Promise<string> => (await refusedWith(kind)).key;
-const sent = () => t.log.filter((l) => l.startsWith('build') || l.startsWith('POST /api/proposals/prp_1/cancel'));
+const sent = () =>
+  t.log.filter((l) => l.startsWith('build') || l.startsWith('POST /api/accounts/acc_1/proposals/prp_1/cancel'));
 const opened = (kind: string, over: Record<string, unknown> = {}) => ({
   chainId: CHAIN_ID,
   digest: '',
@@ -203,7 +187,7 @@ const opened = (kind: string, over: Record<string, unknown> = {}) => ({
   kind,
   ...over
 });
-const held = (over: Record<string, unknown> = {}) => ({ held: 'open', approvals: 1, raisedAt: 1, ...over });
+const held = (over: Partial<RoundOnChain> = {}): RoundOnChain => ({ held: 'open', approvals: 1, raisedAt: 1, ...over });
 
 beforeEach(() => {
   t.opened = null;
@@ -226,7 +210,7 @@ describe('A PROPOSAL IS WITHDRAWN FROM THE WALLET, AS THE CHAIN WOULD TAKE IT', 
     expect(t.log).toContain('open prp_1 for a withdrawal');
     expect(sent()).toEqual([
       `build cancel ${CHAIN_ID}`,
-      'POST /api/proposals/prp_1/cancel {"tx":"TX","filer":"' + OWN + '"}'
+      'POST /api/accounts/acc_1/proposals/prp_1/cancel {"tx":"TX","filer":"' + OWN + '"}'
     ]);
     /* RED WHEN: who raised it is read from the chain without this wallet's seat, so it is never said. */
     expect(t.asked.every((s) => s === SECRET)).toBe(true);
@@ -246,7 +230,7 @@ describe('A PROPOSAL IS WITHDRAWN FROM THE WALLET, AS THE CHAIN WOULD TAKE IT', 
     expect(await withdrawn('retire-vault')).toEqual([{ state: 'withdrawn', proposal: 'prp_1' }]);
     expect(sent()).toEqual([
       `build cancel ${CHAIN_ID}`,
-      'POST /api/proposals/prp_1/cancel {"tx":"TX","filer":"' + OWN + '"}'
+      'POST /api/accounts/acc_1/proposals/prp_1/cancel {"tx":"TX","filer":"' + OWN + '"}'
     ]);
   });
 
@@ -315,7 +299,7 @@ describe('A PROPOSAL IS WITHDRAWN FROM THE WALLET, AS THE CHAIN WOULD TAKE IT', 
     );
     /* RED WHEN: a run the chain would still take a withdrawal of is told as started by the build's own clock. */
     expect(await refusalOf('payroll')).toBe('act.withdraw-proposal.why.clock-ahead');
-    expect(t.log.filter((l) => l.startsWith('POST /api/proposals/prp_1/cancel'))).toEqual([]);
+    expect(t.log.filter((l) => l.startsWith('POST /api/accounts/acc_1/proposals/prp_1/cancel'))).toEqual([]);
     expect(WORDS['act.withdraw-proposal.why.clock-ahead']).toMatch(/clock/u);
   });
 
@@ -337,7 +321,7 @@ describe('A PROPOSAL IS WITHDRAWN FROM THE WALLET, AS THE CHAIN WOULD TAKE IT', 
     t.opened = opened('transfer', { filedBy: OWN, raiseBy: String(NOW_MS / 1000) });
     /* RED WHEN: a one-off the chain does not hold cannot be marked withdrawn, is withdrawn by a proven call, or is told withdrawn on the service's word. */
     expect(await withdrawn('one-off')).toEqual([{ state: 'records-withdrawn-not-on-chain', proposal: 'prp_1' }]);
-    expect(sent()).toEqual([`POST /api/proposals/prp_1/cancel {"filer":"${OWN}"}`]);
+    expect(sent()).toEqual([`POST /api/accounts/acc_1/proposals/prp_1/cancel {"filer":"${OWN}"}`]);
   });
 
   it('a withdrawal that failed after the proven call was handed over says it may have been sent, and one that failed before says it was not', async () => {
@@ -356,7 +340,7 @@ describe('A PROPOSAL IS WITHDRAWN FROM THE WALLET, AS THE CHAIN WOULD TAKE IT', 
       key: 'act.withdraw-proposal.why.not-withdrawn',
       values: { says: 'the device could not build it' }
     });
-    expect(t.log.filter((l) => l.startsWith('POST /api/proposals/prp_1/cancel'))).toHaveLength(1);
+    expect(t.log.filter((l) => l.startsWith('POST /api/accounts/acc_1/proposals/prp_1/cancel'))).toHaveLength(1);
   });
 
   it('a removal whose leaving seat is already written down as retired is refused with its words', async () => {
@@ -398,7 +382,7 @@ describe("THE COMPANY'S PAY-RECORD KEY IS WITHDRAWN ONLY ONCE A REMOVAL HAS OUTR
     expect(await withdrawn('pay-key')).toEqual([{ state: 'withdrawn', proposal: 'prp_1' }]);
     expect(sent()).toEqual([
       `build cancel ${CHAIN_ID}`,
-      'POST /api/proposals/prp_1/cancel {"tx":"TX","filer":"' + OWN + '"}'
+      'POST /api/accounts/acc_1/proposals/prp_1/cancel {"tx":"TX","filer":"' + OWN + '"}'
     ]);
   });
 });
@@ -411,7 +395,7 @@ describe('THE KINDS THE WALLET NEVER WITHDRAWS, AND WHAT THE ACTION ASKS THE PAG
   ])('%s is refused before anything is opened, with words that say why', async (kind, key) => {
     const def = withdrawProposalAction(reach());
     /* RED WHEN: a kind the wallet never withdraws reaches a step, or is refused with no words of its own. */
-    expect((await def.check(intent(kind), {} as never))?.key).toBe(`act.withdraw-proposal.why.${key}`);
+    expect((await def.check(intent(kind), HELD))?.key).toBe(`act.withdraw-proposal.why.${key}`);
     expect(def.steps(intent(kind))).toEqual([]);
     expect(WORDS[`act.withdraw-proposal.why.${key}`]).toMatch(/Nothing was signed or sent\.$/u);
   });
@@ -421,7 +405,7 @@ describe('THE KINDS THE WALLET NEVER WITHDRAWS, AND WHAT THE ACTION ASKS THE PAG
     expect('WITHDRAWN_KINDS' in withdrawModule).toBe(false);
     const def = withdrawProposalAction(reach());
     for (const [named, k] of Object.entries(KINDS_IN_THE_WALLET)) {
-      const refused = await def.check(intent(named), {} as never);
+      const refused = await def.check(intent(named), HELD);
       /* RED WHEN: the wallet refuses a kind the list says it withdraws, or lets through a kind it never withdraws. */
       expect(refused === null, named).toBe(!neverWithdrawn(k));
       /* RED WHEN: the page offers Withdraw on a kind the wallet refuses before it opens anything. */
@@ -430,7 +414,7 @@ describe('THE KINDS THE WALLET NEVER WITHDRAWS, AND WHAT THE ACTION ASKS THE PAG
   });
 
   it('the withdrawal route is marked as sending only with a proven call, and every word the action uses is written', async () => {
-    const route = routeOf(intentShapeOf('withdraw-proposal')!, 'POST', '/api/proposals/prp_1/cancel');
+    const route = routeOf(intentShapeOf('withdraw-proposal')!, 'POST', '/api/accounts/acc_1/proposals/prp_1/cancel');
     /* RED WHEN: a withdrawal carrying a proven call is not counted as a send, or one with none is. */
     expect(route).toMatchObject({ sends: true, sendsWith: 'tx' });
     expect([sendsIn(route!, '{"tx":"TX","filer":"f"}'), sendsIn(route!, '{"filer":"f"}')]).toEqual([true, false]);

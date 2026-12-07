@@ -102,7 +102,7 @@ describe('a deployment that was handed one', () => {
     try {
       const c = await deploymentWriteCapability(root, {}, parties());
       const store = await freshStore();
-      await expect(store.inNewCompany('co_1', async () => c?.sponsor.capacity())).rejects.toThrow(
+      await expect(store.makeCompany('co_1', async () => c?.sponsor.capacity())).rejects.toThrow(
         /^the fee payer was called while company co_1's transaction is open/u
       );
     } finally {

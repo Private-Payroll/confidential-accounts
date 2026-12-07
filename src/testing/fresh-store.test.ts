@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import { readMigrations } from '../db/migrate.js';
+import type { CompanyWriteScopeOf } from '../db/scopes.js';
 import { aStoreForThisFile, emptyDatabase, freshDatabase } from './fresh-store.js';
+import { aCompanyMade } from './scopes-through-their-checks.js';
 import { MAX_CONNECTIONS } from './test-database.js';
 
 describe("each test gets its own database on the run's server", () => {
@@ -49,6 +51,7 @@ describe("each test gets its own database on the run's server", () => {
 
 describe("a store kept by one file's tests", () => {
   const store = aStoreForThisFile();
+  let scope: CompanyWriteScopeOf | null = null;
   const account = {
     id: 'c1',
     createdAt: '2026-11-01T00:00:00.000Z',
@@ -62,11 +65,19 @@ describe("a store kept by one file's tests", () => {
     companyLabel: null
   };
   it('A COMPANY WRITTEN IN ONE TEST', async () => {
-    await store().createAccount(account);
-    expect(await store().getAccount('c1')).toEqual(account);
+    scope = await aCompanyMade(store(), account);
+    expect(
+      await store()
+        .at(scope)
+        .read((r) => r.getAccount())
+    ).toEqual(account);
   });
   it('IS READ IN THE NEXT', async () => {
     // RED WHEN the file's store is dropped or made again between its tests.
-    expect(await store().getAccount('c1')).toEqual(account);
+    expect(
+      await store()
+        .at(scope!)
+        .read((r) => r.getAccount())
+    ).toEqual(account);
   });
 });

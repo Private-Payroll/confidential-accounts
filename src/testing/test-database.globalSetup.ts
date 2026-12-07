@@ -3,12 +3,14 @@ import postgres from 'postgres';
 import type { TestProject } from 'vitest/node';
 
 import { startedServer } from '../../scripts/embedded-server.js';
+import { provisionLogins } from '../db/database-roles.js';
 import { migrate } from '../db/migrate.js';
 import {
   clearAnEarlierRun,
   MAX_CONNECTIONS,
   TEMPLATE_DATABASE,
   TEMPLATE_STRATEGY,
+  TEST_LOGINS,
   TEST_SERVER_PASSWORD,
   TEST_SERVER_USER,
   type TestDatabaseServer,
@@ -55,6 +57,7 @@ export default async function setup(project: TestProject): Promise<() => Promise
   });
   try {
     await migrate(template);
+    await provisionLogins(template, TEST_LOGINS);
   } finally {
     await template.end();
   }
@@ -64,7 +67,8 @@ export default async function setup(project: TestProject): Promise<() => Promise
     user: TEST_SERVER_USER,
     password: TEST_SERVER_PASSWORD,
     template: TEMPLATE_DATABASE,
-    strategy: TEMPLATE_STRATEGY
+    strategy: TEMPLATE_STRATEGY,
+    logins: TEST_LOGINS
   };
   project.provide('testDatabase', given);
   return async () => {

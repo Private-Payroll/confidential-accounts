@@ -1,48 +1,73 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
-import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
-import { intentShapeOf, routeOf, type ActIntent } from 'midnight-identity/profile/request';
-import { StepRefused, type StepContext } from './definition.js';
-import { viewOverItsApi, stepOverItsCall } from './step-views.test-support.js';
 
-/*
- * **THE APPROVALS NEEDED ARE CHANGED FROM THE WALLET, ONE WINDOW EACH.** The company's threshold, or one vault's, is
- * raised by one signer and approved and carried out by another, through the shared code that proves and sends each call
- * (stood in for here, and followed against the chain in governed-call-on-device.test.ts). What is pinned: every check
- * is made from the chain and the company's records before anything is handed to the shared code, and handed to it again
- * for every send; the carrying out is a step of its own that reads the chain first; and the bar is the chain's.
+import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
+import { type ActIntent, intentShapeOf, routeOf } from 'midnight-identity/profile/request';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type { RoundOnChain } from '../../../../packages/web-shared/src/account-calls-read.js';
+import type * as CompanyChangeOnDeviceModule from '../../../../packages/web-shared/src/company-change-on-device.js';
+import type * as RoundOpenedHereModule from '../../../../packages/web-shared/src/round-opened-here.js';
+import { EVERY_RIGHT, type SeatRights } from '../../../../src/core/vault-approvers.js';
+import { MidnightCommitments } from '../../../../src/midnight/commitments.js';
+import { aWorkerAnswering } from '../../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
+import { holdersAdopting } from '../../../../src/testing/account-holders-adopting.js';
+import { acmeAccountOf } from '../../../../src/testing/acme-account-of-signers.js';
+import {
+  ACCOUNT,
+  aChainServing,
+  aCompanyKeyHere,
+  aCompanyReachServing,
+  aDirectorySeat,
+  aDirectoryWith,
+  anApprovalReach,
+  aSignerAt,
+  aStepContext,
+  intent,
+  judgesServing,
+  refusedAs,
+  rosterReadsServing,
+  WORDS
+} from './a-company-reach.test-support.js';
+import { type StepContext } from './definition.js';
+import { viewOverItsApi } from './step-views.test-support.js';
+import type * as UpkeepModule from './upkeep.js';
+
+/**
+ * The approvals needed are changed from the wallet, one window each, through shared code that is stood in here: every
+ * check is made from the chain and the records before it, and the carrying out is a step of its own.
  */
 
+type ThresholdAsked = Parameters<typeof CompanyChangeOnDeviceModule.changeThresholdOnDevice>;
+type VaultThresholdAsked = Parameters<typeof CompanyChangeOnDeviceModule.changeVaultThresholdOnDevice>;
 const t = vi.hoisted(() => ({
-  onDevice: [] as Array<{ kind: string; input: any; doors: any }>,
-  outcome: null as null | ((kind: string, input: any) => unknown),
+  onDevice: [] as { kind: string; input: ThresholdAsked[1] | VaultThresholdAsked[1]; doors: ThresholdAsked[0] }[],
+  outcome: null as null | ((kind: string, input: ThresholdAsked[1] | VaultThresholdAsked[1]) => unknown),
   opened: null as unknown,
-  chain: {} as Record<string, unknown>,
+  chain: {} as Record<string, RoundOnChain>,
   called: [] as string[],
   outrun: {} as Record<string, number>,
   anchored: [] as string[]
 }));
 vi.mock('../../../../packages/web-shared/src/company-change-on-device.js', async (real) => ({
-  ...(await real<typeof import('../../../../packages/web-shared/src/company-change-on-device.js')>()),
-  changeThresholdOnDevice: async (doors: any, input: any) => {
+  ...(await real<typeof CompanyChangeOnDeviceModule>()),
+  changeThresholdOnDevice: async (...[doors, input]: ThresholdAsked) => {
     t.onDevice.push({ kind: 'threshold', input, doors });
     return t.outcome!('threshold', input);
   },
-  changeVaultThresholdOnDevice: async (doors: any, input: any) => {
+  changeVaultThresholdOnDevice: async (...[doors, input]: VaultThresholdAsked) => {
     t.onDevice.push({ kind: 'vault-threshold', input, doors });
     return t.outcome!('vault-threshold', input);
   }
 }));
 vi.mock('../../../../packages/web-shared/src/round-opened-here.js', async (real) => ({
-  ...(await real<typeof import('../../../../packages/web-shared/src/round-opened-here.js')>()),
+  ...(await real<typeof RoundOpenedHereModule>()),
   openTheRoundHere: async () => {
     if (t.opened instanceof Error) throw t.opened;
     return t.opened;
   }
 }));
 vi.mock('./upkeep.js', async (real) => {
-  const actual = await real<typeof import('./upkeep.js')>();
+  const actual = await real<typeof UpkeepModule>();
   return {
     ...actual,
     upkeepSteps: (company: { reach: (c: unknown) => Promise<unknown>; renew: () => void }) => ({
@@ -70,28 +95,14 @@ vi.mock('./upkeep.js', async (real) => {
 const { changeThresholdAction, ThresholdRefused } = await import('./change-threshold.js');
 const { approveProposalAction } = await import('./approve-proposal.js');
 
-const identity = identityFromSecret(newSecret());
 const LABEL = drawCompanyLabel();
-const ACCOUNT = 'c0'.repeat(32);
 const WIDE = 'cc'.repeat(32);
 const PAYROLL = 'ab'.repeat(32);
 const CHAIN_ID = 'dd'.repeat(32);
 const RUN = 'de'.repeat(32);
 const SEATS = ['a1', 'a2', 'a3'].map((x) => x.repeat(32));
-const WORDS = JSON.parse(readFileSync(new URL('../locales/en.json', import.meta.url), 'utf8')) as Record<
-  string,
-  string
->;
-const KEYS = {
-  epoch: 0,
-  key: '11'.repeat(32),
-  newest: 0,
-  keyAt: () => '11'.repeat(32),
-  sealing: () => ({ key: '11'.repeat(32), epoch: 0 })
-};
 const BASE = { record: 'acc_1', company: LABEL, account: ACCOUNT };
-const raiserOnly = { mayApprove: false, everyVault: true, onVaults: [] };
-const intent = (name: string, fields: Record<string, string>): ActIntent => ({ name, fields }) as ActIntent;
+const raiserOnly: SeatRights = { every: false, mayApprove: false, everyVault: true, onVaults: [] };
 
 /* The company as this wallet reads it: three seats on the chain, the rights its directory holds for each, and the bars. */
 let company: {
@@ -99,115 +110,99 @@ let company: {
   policyBar: number | null;
   seatBar: number;
   vaultThresholds: { vault: string; threshold: number }[];
-  rights: (unknown | undefined)[];
+  rights: (SeatRights | undefined)[];
   proposals: unknown[];
 };
 const reachOf = () =>
   viewOverItsApi({
-    accountId: 'acc_1',
-    label: LABEL,
-    account: ACCOUNT,
-    seat: {
-      signerId: 's1',
-      signingSecret: '01'.repeat(32),
-      wrappingSecret: '02'.repeat(32),
-      blinding: '03'.repeat(32),
-      scope: WIDE
-    },
-    leaf: SEATS[0],
-    companyKey: '11'.repeat(32),
+    ...aCompanyReachServing({
+      accountId: 'acc_1',
+      label: LABEL,
+      account: ACCOUNT,
+      seat: {
+        signerId: 's1',
+        signingSecret: '01'.repeat(32),
+        wrappingSecret: '02'.repeat(32),
+        blinding: '03'.repeat(32),
+        scope: WIDE
+      },
+      leaf: SEATS[0]!,
+      companyKey: '11'.repeat(32),
+      companyKeys: aCompanyKeyHere(),
+      holders: async () => ({
+        ...holdersAdopting([PAYROLL]),
+        seats: SEATS,
+        approvals: company.approvals,
+        seatBar: company.seatBar,
+        policyBar: company.policyBar,
+        vaultThresholds: company.vaultThresholds,
+        account: ACCOUNT
+      }),
+      judges: judgesServing({
+        /* Each seat believed with the rights the company gave it: every right unless a case gives it fewer. */
+        directoryHereFor: () => async () =>
+          aDirectoryWith(
+            'acc_1',
+            SEATS.map((seat, i) => aDirectorySeat(seat, { rights: company.rights[i] ?? EVERY_RIGHT }))
+          ),
+        leavesFor: () => async () => [],
+        rosterReadsFor: () => rosterReadsServing({})
+      }),
+      roster: async () => ({
+        ...acmeAccountOf(
+          'acc_1',
+          SEATS.map((leaf, i) => aSignerAt(`s${i + 1}`, leaf)),
+          ACCOUNT,
+          LABEL
+        ),
+        notBelieved: [],
+        refused: []
+      }),
+      builder: aWorkerAnswering({
+        roundsOnChain: async ({ chainIds }) =>
+          Object.fromEntries(chainIds.map((id) => [id, t.chain[id] ?? { held: 'never', approvals: 0 }])),
+        companyWide: async () => WIDE,
+        runsOutrun: async () => t.outrun
+      }),
+      chain: aChainServing({ callState: async () => null })
+    }),
     api: async (path: string, init?: RequestInit) => {
       t.called.push(`${init?.method ?? 'GET'} ${path}`);
       return path === '/api/accounts/acc_1/proposals' ? company.proposals : [];
-    },
-    send: async () => ({ status: 404, body: {} }),
-    holders: async () => ({
-      seats: SEATS,
-      committee: [],
-      approvals: company.approvals,
-      seatBar: company.seatBar,
-      policyBar: company.policyBar,
-      vaultThresholds: company.vaultThresholds,
-      adoptedVaults: [PAYROLL],
-      account: ACCOUNT
-    }),
-    judges: {
-      /* Each seat believed with the rights the company gave it: every right unless a case gives it fewer. */
-      directoryHereFor: () => async () => ({
-        dir: { seats: SEATS.map((seat, i) => ({ seat, retired: null, rights: company.rights[i] ?? { every: true } })) },
-        records: { history: new Map() }
-      }),
-      leavesFor: () => async () => [],
-      rosterReadsFor: () => ({})
-    },
-    sealed: {},
-    companyKeys: KEYS,
-    roster: async () => ({
-      id: 'acc_1',
-      name: 'Acme',
-      notBelieved: [],
-      signers: SEATS.map((leaf, i) => ({
-        id: `s${i + 1}`,
-        status: 'active',
-        leafCommitment: leaf,
-        ...(company.rights[i] === undefined ? {} : { rights: company.rights[i] })
-      }))
-    }),
-    builder: {
-      roundsOnChain: async ({ chainIds }: { chainIds: string[] }) =>
-        Object.fromEntries(chainIds.map((id) => [id, t.chain[id] ?? { held: 'never', approvals: 0 }])),
-      companyWide: async () => WIDE,
-      runsOutrun: async () => t.outrun
-    },
-    chain: { indexer: {}, callState: async () => null }
+    }
   });
-/* What a step said its send moves: whether it names the carry of prp_1 and no other, and the holders it leaves. */
-const HELD = {
-  seats: ['aa', 'bb', 'cc'],
-  approvals: 1,
-  vaultThresholds: [] as { vault: string; threshold: number }[],
-  policyBar: 2 as number | null
-};
+/* The holders a step's send leaves, from the three seats it starts with. */
+const HOLDERS = { ...holdersAdopting([]), seats: ['aa', 'bb', 'cc'], approvals: 1, policyBar: 2 as number | null };
 const ctxOf = (i: ActIntent) => {
-  const told: Array<Record<string, unknown>> = [];
-  const moves: Array<{ carry: boolean; chain: unknown[]; left: typeof HELD }> = [];
-  const ctx = stepOverItsCall({
-    movesWhoHolds: (sends: readonly object[], move: (h: typeof HELD) => typeof HELD) => {
-      moves.push({
-        carry: sends.some((s) => (s as { proposal?: string }).proposal === 'prp_1'),
-        chain: sends.map((s) => (s as { circuit?: string }).circuit).filter(Boolean),
-        left: move({ ...HELD })
-      });
-    },
+  const told: Record<string, unknown>[] = [];
+  const moves: { carry: boolean; chain: unknown[]; left: typeof HOLDERS }[] = [];
+  const ctx = aStepContext({
     intent: i,
-    asker: { origin: 'https://app.example', name: 'Payroll', rdns: 'example.payroll' },
-    person: 'usr_a',
-    held: { identity, account: 0 },
-    at: { step: 3, steps: 5 },
-    signal: new AbortController().signal,
-    relay: async () => {
-      throw new Error('a threshold change is sent through its calls, never a bare relay');
+    steps: 5,
+    keys: { accounts: {} },
+    movesWhoHolds: (sends, move) => {
+      moves.push({
+        carry: sends.some((s) => 'proposal' in s && s.proposal === 'prp_1'),
+        chain: sends.flatMap((s) => ('circuit' in s ? [s.circuit] : [])),
+        left: move({ ...HOLDERS })
+      });
     },
     call: async (method: string, path: string) => {
       t.called.push(`${method} ${path}`);
       return { status: 404, body: {} };
     },
-    tell: (x: Record<string, unknown>) => {
+    tell: (x) => {
       told.push(x);
-    },
-    keyring: { open: () => ({ read: () => ({ accounts: {} }) }), keep: async () => {} }
-  }) as unknown as StepContext;
+    }
+  });
   return { ctx, told, moves };
 };
-const reach = () => ({
-  chain: () => ({}) as never,
-  builder: () => ({}) as never,
-  pause: async () => {},
-  now: () => 0,
-  secrets: () => ({}) as never,
-  commitments: async () => ({}) as never,
-  reachFor: async () => reachOf() as never
-});
+const reach = () =>
+  anApprovalReach({
+    pause: async () => undefined,
+    commitments: async () => MidnightCommitments,
+    reachFor: async () => reachOf()
+  });
 const run = async (
   def: { steps(i: ActIntent): readonly { run(c: StepContext): Promise<void> }[] },
   i: ActIntent,
@@ -216,29 +211,20 @@ const run = async (
   for (const step of def.steps(i)) await step.run(ctx);
 };
 const refusalOf = async (p: Promise<unknown>): Promise<{ key: string; says: string }> => {
-  const e = await p.then(
-    () => null,
-    (x: unknown) => x
-  );
-  expect(e).toBeInstanceOf(StepRefused);
-  return { key: (e as StepRefused).words.key, says: String((e as StepRefused).words.values?.['says'] ?? '') };
+  const e = await refusedAs(p);
+  return { key: e.words.key, says: String(e.words.values?.['says'] ?? '') };
 };
 /* The shared code: a raise lands with this seat's approval; an approval adds one; a carrying out closes the proposal. */
-const sharedCode = (_kind: string, input: any) => {
+const sharedCode = (_kind: string, input: ThresholdAsked[1] | VaultThresholdAsked[1]) => {
   const round = { id: 'prp_1', chainId: CHAIN_ID, status: 'open' };
   if (input.carryOnly) return { state: 'done', round };
-  const standing = t.chain[CHAIN_ID] as { approvals: number; needed?: number };
-  t.chain[CHAIN_ID] =
+  const standing = t.chain[CHAIN_ID] ?? { held: 'never' as const, approvals: 0 };
+  const now: RoundOnChain =
     input.approveOnly === undefined
       ? { held: 'open', approvals: 1, needed: company.approvals, raisedAt: 1 }
       : { ...standing, approvals: standing.approvals + 1 };
-  return {
-    state:
-      (t.chain[CHAIN_ID] as { approvals: number }).approvals >= company.approvals
-        ? 'ready-to-carry'
-        : 'waiting-for-approvals',
-    round
-  };
+  t.chain[CHAIN_ID] = now;
+  return { state: now.approvals >= company.approvals ? 'ready-to-carry' : 'waiting-for-approvals', round };
 };
 
 beforeEach(() => {
@@ -297,7 +283,7 @@ describe("THE COMPANY'S THRESHOLD IS RAISED IN THE WALLET, AND CARRIED OUT AT IT
     t.opened = { chainId: CHAIN_ID, governance: { kind: 'threshold', threshold: '3' } };
     const approve = intent('approve-proposal', { ...BASE, proposal: 'prp_1', kind: 'threshold', threshold: '3' });
     const second = ctxOf(approve);
-    await run(approveProposalAction(reach() as never), approve, second.ctx);
+    await run(approveProposalAction(reach()), approve, second.ctx);
     /* RED WHEN: the approval carries the change out in the same call, or no step carries it out once the chain counts two. */
     expect(t.onDevice.map((c) => [c.input.approveOnly, c.input.stopBeforeCarry, c.input.carryOnly])).toEqual([
       [CHAIN_ID, true, undefined],
@@ -305,7 +291,7 @@ describe("THE COMPANY'S THRESHOLD IS RAISED IN THE WALLET, AND CARRIED OUT AT IT
     ]);
     expect(second.told).toContainEqual({ state: 'carried-out', approvals: 2, needed: 2 });
     /* RED WHEN: carrying the change out does not say it sets the account's threshold to the number asked, and only that, or says it of another send. */
-    expect([...first.moves, ...second.moves]).toEqual([{ carry: true, chain: [], left: { ...HELD, approvals: 3 } }]);
+    expect([...first.moves, ...second.moves]).toEqual([{ carry: true, chain: [], left: { ...HOLDERS, approvals: 3 } }]);
   });
 
   it("carrying a vault's threshold out says it sets that vault's row and raises the approvals a policy change needs to it", async () => {
@@ -320,13 +306,13 @@ describe("THE COMPANY'S THRESHOLD IS RAISED IN THE WALLET, AND CARRIED OUT AT IT
       threshold: '3'
     });
     const { ctx, moves } = ctxOf(approve);
-    await run(approveProposalAction(reach() as never), approve, ctx);
+    await run(approveProposalAction(reach()), approve, ctx);
     /* RED WHEN: a vault's threshold carried out is taken for another signer's change, its row or the policy bar it raises left as they were. */
     expect(moves).toEqual([
       {
         carry: true,
         chain: [],
-        left: { ...HELD, vaultThresholds: [{ vault: PAYROLL.toLowerCase(), threshold: 3 }], policyBar: 3 }
+        left: { ...HOLDERS, vaultThresholds: [{ vault: PAYROLL.toLowerCase(), threshold: 3 }], policyBar: 3 }
       }
     ]);
   });
@@ -337,7 +323,7 @@ describe("THE COMPANY'S THRESHOLD IS RAISED IN THE WALLET, AND CARRIED OUT AT IT
     t.opened = { chainId: CHAIN_ID, governance: { kind: 'threshold', threshold: '1' } };
     const approve = intent('approve-proposal', { ...BASE, proposal: 'prp_1', kind: 'threshold', threshold: '3' });
     /* RED WHEN: a proposal is approved on the page's word of what it changes, not on the record this wallet opened. */
-    expect((await refusalOf(run(approveProposalAction(reach() as never), approve, ctxOf(approve).ctx))).key).toBe(
+    expect((await refusalOf(run(approveProposalAction(reach()), approve, ctxOf(approve).ctx))).key).toBe(
       'act.change-threshold.why.not-as-shown'
     );
     expect(t.onDevice).toEqual([]);
@@ -377,7 +363,7 @@ describe('A THRESHOLD CHANGE THAT BREAKS A RULE IS REFUSED BEFORE ANYTHING IS BU
     expect(t.onDevice).toEqual([]);
     t.outrun = {};
     await run(changeThresholdAction(reach()), i, ctxOf(i).ctx);
-    expect(t.onDevice.map((c) => [c.kind, c.input.vault])).toEqual([
+    expect(t.onDevice.map((c) => [c.kind, 'vault' in c.input ? c.input.vault : undefined])).toEqual([
       ['vault-threshold', PAYROLL],
       ['vault-threshold', PAYROLL]
     ]);
@@ -396,7 +382,7 @@ describe('A THRESHOLD CHANGE THAT BREAKS A RULE IS REFUSED BEFORE ANYTHING IS BU
       ])
     );
     expect(await shownOf({ threshold: '3' })).toContain('act.change-threshold.shown.every-signer');
-    const approving = await approveProposalAction(reach() as never).shown(
+    const approving = await approveProposalAction(reach()).shown(
       intent('approve-proposal', {
         ...BASE,
         proposal: 'prp_1',
@@ -427,13 +413,15 @@ describe('A THRESHOLD CHANGE THAT BREAKS A RULE IS REFUSED BEFORE ANYTHING IS BU
     await run(changeThresholdAction(reach()), raise, ctxOf(raise).ctx);
     t.opened = { chainId: CHAIN_ID, governance: { kind: 'threshold', threshold: '2' } };
     const approve = intent('approve-proposal', { ...BASE, proposal: 'prp_1', kind: 'threshold', threshold: '2' });
-    await run(approveProposalAction(reach() as never), approve, ctxOf(approve).ctx);
+    await run(approveProposalAction(reach()), approve, ctxOf(approve).ctx);
     expect(t.onDevice.length).toBeGreaterThanOrEqual(2);
     /* RED WHEN: the raise, the approval or the carrying out is handed doors that cannot anchor the directory, so a rise refuses instead. */
     for (const c of t.onDevice) {
-      expect(typeof c.doors.anchorDirectory, c.kind).toBe('function');
+      const anchor = c.doors.anchorDirectory;
+      expect(typeof anchor, c.kind).toBe('function');
+      if (anchor === undefined) throw new Error(`${c.kind} was handed no door to anchor the directory`);
       t.anchored.length = 0;
-      await c.doors.anchorDirectory();
+      await anchor();
       expect(t.anchored).toEqual(['acc_1']);
     }
   });
@@ -443,7 +431,7 @@ describe('A THRESHOLD CHANGE THAT BREAKS A RULE IS REFUSED BEFORE ANYTHING IS BU
     await run(changeThresholdAction(reach()), i, ctxOf(i).ctx);
     company.rights = [undefined, raiserOnly, raiserOnly];
     /* RED WHEN: the check before a send is not the one the raise made, and a company changed since passes it. */
-    for (const c of t.onDevice) await expect(c.input.before()).rejects.toBeInstanceOf(ThresholdRefused);
+    for (const c of t.onDevice) await expect(c.input.before?.()).rejects.toBeInstanceOf(ThresholdRefused);
   });
 });
 
@@ -465,7 +453,7 @@ describe("A VAULT'S THRESHOLD IS JUDGED AT THE BAR THE CHAIN CARRIES IT OUT AT",
       threshold: '1'
     });
     const { ctx, told } = ctxOf(approve);
-    await run(approveProposalAction(reach() as never), approve, ctx);
+    await run(approveProposalAction(reach()), approve, ctx);
     /* RED WHEN: a vault lowered is carried out at the account's threshold, below the seat bar the chain asks for. */
     expect(t.onDevice.map((c) => c.input.carryOnly)).toEqual([undefined]);
     expect(told).toContainEqual({ state: 'waiting-for-approvals', approvals: 2, needed: 3 });
@@ -476,10 +464,10 @@ describe('THE WALLET ASKS THE PAGE ONLY FOR THE CALLS EACH ACT LISTS, IN WORDS I
   it('every call a raise, an approval and a carrying out make is one its act lists, and every word it says is written', async () => {
     const i = intent('change-threshold', { ...BASE, threshold: '2' });
     await run(changeThresholdAction(reach()), i, ctxOf(i).ctx);
-    const carry = '/api/proposals/:proposal/carry';
+    const carry = '/api/accounts/acc_1/proposals/:proposal/carry';
     for (const name of ['change-threshold', 'approve-proposal']) {
       /* RED WHEN: the act cannot carry a change out because its route is not one the page lets it call. */
-      expect(routeOf(intentShapeOf(name as never)!, 'POST', carry.replace(':proposal', 'prp_1')), name).not.toBeNull();
+      expect(routeOf(intentShapeOf(name)!, 'POST', carry.replace(':proposal', 'prp_1')), name).not.toBeNull();
     }
     for (const c of t.called)
       expect(routeOf(intentShapeOf('change-threshold')!, c.split(' ')[0]!, c.split(' ')[1]!), c).not.toBeNull();

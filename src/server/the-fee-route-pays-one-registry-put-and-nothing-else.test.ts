@@ -5,13 +5,17 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import REGISTRY_INFO from '../../contracts/managed-registry/compiler/contract-info.json' with { type: 'json' };
 import { NothingWasSent } from '../core/jobs.js';
-import { type PostgresStore } from '../db/postgres-store.js';
+import { PostgresStore } from '../db/postgres-store.js';
+import type { CompanyWriteScopeOf } from '../db/scopes.js';
 import { aSealedAccount } from '../testing/a-sealed-account-of-members.js';
 import { bodyField } from '../testing/answer-body.js';
-import { freshStore } from '../testing/fresh-store.js';
+import { freshDatabase } from '../testing/fresh-store.js';
 import { portOf } from '../testing/port-of.js';
+import { aCompanyMade } from '../testing/scopes-through-their-checks.js';
+import { signedInByTheTestHeader } from '../testing/signed-in-here.js';
 import { REGISTRY_PUT } from '../wiring/registry-call-checks.js';
 import { type CompanyVaultDeps, companyVaultRoutes } from './company-vaults.js';
+import { companyCheck } from './readers-route.js';
 
 /**
  * **THE FEE ROUTE PAYS FOR ONE CALL TO A REGISTRY'S `put` AS IT PAYS FOR A CALL TO THE COMPANY'S OWN ACCOUNT**: only
@@ -31,6 +35,7 @@ let seats: number;
 let clock: Date;
 let feeAnswer: (() => never) | null;
 let store: PostgresStore;
+let scope: CompanyWriteScopeOf;
 const VAULT = hex(0xab);
 
 /* One transaction as the reader hands it to the route: `actions` in one intent, with whatever else is given. */
@@ -51,31 +56,19 @@ const tx = (actions: unknown[], more: Record<string, unknown> = {}) => ({
 const put = (address = REGISTRY, circuit = REGISTRY_PUT) => ({ address, entryPoint: circuit });
 
 beforeEach(async () => {
-  store = await freshStore();
+  const { sql } = await freshDatabase();
+  store = await PostgresStore.open(sql);
   seats = 1;
   clock = new Date('2026-11-25T10:00:00Z');
   feeAnswer = null;
-  await store.createAccount(aSealedAccount('acc_1', ['ada']));
+  scope = await aCompanyMade(store, aSealedAccount('acc_1', ['ada']));
   shape = {};
   paid = [];
   registries = [REGISTRY];
   const app = express();
   const deps: CompanyVaultDeps = {
-    signedIn: (req, _res, next) => {
-      (req as { userId?: string }).userId = String(req.headers['x-test-person']);
-      next();
-    },
-    member: async (req, res, next) => {
-      if (
-        (await store.getAccount(String(req.params.id)))?.memberUserIds.includes(
-          (req as { userId?: string }).userId!
-        ) !== true
-      ) {
-        res.status(404).json({ error: 'account not found' });
-        return;
-      }
-      next();
-    },
+    signedIn: signedInByTheTestHeader(() => sql),
+    member: companyCheck,
     store,
     company: async () => ({ address: ACCOUNT, threshold: 1, seats, vaultThresholds: [] }),
     now: () => clock,
@@ -195,17 +188,19 @@ describe('THE FEE ROUTE AND A REGISTRY WRITE', () => {
 
 describe('A REFUSAL SAYS WHETHER THE CALL OR ONLY THE PAYMENT WAS REFUSED', () => {
   it("every refusal by a call's own checks is marked as the call's, so no wallet offers another way to pay for it", async () => {
-    await store.putCompanyVault(
-      {
-        accountId: 'acc_1',
-        vault: VAULT,
-        deployedAt: 'then',
-        deployRef: 'r',
-        intended: { committee: [], threshold: 1 },
-        // @ts-expect-error a vault is born held only as true: false is the invalid input
-        bornHeld: false
-      },
-      0
+    await store.at(scope).write((ops) =>
+      ops.putCompanyVault(
+        {
+          accountId: 'acc_1',
+          vault: VAULT,
+          deployedAt: 'then',
+          deployRef: 'r',
+          intended: { committee: [], threshold: 1 },
+          // @ts-expect-error a vault is born held only as true: false is the invalid input
+          bornHeld: false
+        },
+        0
+      )
     );
     const refusals = [
       /* RED WHEN: a put to a registry the network does not list is refused as only a payment. */

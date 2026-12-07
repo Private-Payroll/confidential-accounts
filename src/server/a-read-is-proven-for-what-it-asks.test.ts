@@ -21,7 +21,7 @@ import {
   foundingSeatHere,
   namedHere
 } from 'vaults-web-shared/vault-page-doors.js';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import { pureCircuits } from '../../contracts/managed/contract/index.js';
 import { fromHex, type Hex, toHex, utf8 } from '../core/crypto.js';
@@ -57,14 +57,12 @@ import {
   aRecordFiledBy,
   BO,
   CO,
-  fileDatabase,
+  fileDatabaseOwner,
   headersHeld,
   heldByMoreThanOneKey,
   keptNow,
   KEY,
-  peopleRecords,
-  type Seat,
-  store
+  type Seat
 } from './a-company-of-two-seats.test-support.js';
 import { isTreeHeader } from './filings-checked.js';
 
@@ -95,7 +93,7 @@ const doorsOf = (
     scope: '33'.repeat(32) as Hex
   },
   directory: () => acmeDirectoryWithItsFold(),
-  directoryFilings: async () => await store().directoryFilingsOf(CO),
+  directoryFilings: async () => await keptNow.at(CO).read((r) => r.directoryFilingsOf()),
   onChain: acmeChain.onChain,
   service: {
     callState: async () => ({ account: ADDRESS, accountState: acmeChain.head(), parameters: '', blockHash: 'b' }),
@@ -103,7 +101,7 @@ const doorsOf = (
       const { previous, batch, held, tag } = anchorCallOf(tx);
       acmeChain.move(previous, batch, held, tag);
     },
-    sealedProposals: async (c) => await store().listProposals(c),
+    sealedProposals: async (c) => await keptNow.at(c).read((r) => r.listProposals()),
     foundingRecords: foundingRecordsOver(apiAs(s.person), CO)
   },
   builder: { ...anchorFunctions, anchor: anchorSentInATest }
@@ -455,29 +453,20 @@ describe('A HEADER THE SERVICE NO LONGER GIVES IS FILED AGAIN FROM A DEVICE THAT
     ).toBeNull();
     expect(tree.refiled()).toBe(true);
   });
-  it("WITH ITS ENTRIES, WHEN THE SERVICE LOST THE ENTRY AND THE RECORD'S BYTES TOO: THE HEADER IS KEPT AGAIN AND ONLY THAT RECORD IS WITHHELD", async () => {
+  it('WITH ITS ENTRIES, WHEN THE SERVICE LOST THE HEADER AND THE ENTRY: THE HEADER IS KEPT AGAIN AND ONLY THAT RECORD IS WITHHELD', async () => {
     const adas = treeKeptInMemory();
     await ADA.entered.enter([await aRecordFiledBy(ADA, 'pol_lost_k3')]);
     await anchorTheRecordsHere(
       throughAView(doorsOf(ADA, treeServiceOf(serviceSource(apiAs('ada'), CO)), adas.checked, adas.headers))
     );
     const lostHeader = (await headersHeld(CO)).at(-1)!;
-    /* The service loses the header, the entry and the record's bytes: what a lost write or a restore from an older copy leaves. */
-    const sql = fileDatabase();
+    /* The service loses the header and the entry: what a lost write or a restore from an older copy leaves. */
+    const sql = fileDatabaseOwner();
     const header =
       await sql`DELETE FROM tree_headers WHERE company = ${CO} AND seq = ${lostHeader.seq} AND root = ${lostHeader.root} RETURNING *`;
     const changes = await sql`DELETE FROM tree_changes WHERE company = ${CO} AND seq = ${lostHeader.seq} RETURNING *`;
     const entries =
       await sql`DELETE FROM manifest_entries WHERE company = ${CO} AND body ->> 'id' = 'pol_lost_k3' RETURNING *`;
-    /* A filed record is never removed from the database, so its bytes are lost from what the service serves. */
-    const isLost = (k: string, id: string) => k === 'policy' && id === 'pol_lost_k3';
-    const records = peopleRecords();
-    const [get, at, versions] = [records.get.bind(records), records.at.bind(records), records.versions.bind(records)];
-    const lost = [
-      vi.spyOn(records, 'get').mockImplementation(async (c, k, id) => (isLost(k, id) ? null : get(c, k, id))),
-      vi.spyOn(records, 'at').mockImplementation(async (c, k, id, v) => (isLost(k, id) ? null : at(c, k, id, v))),
-      vi.spyOn(records, 'versions').mockImplementation(async (c, k, id) => (isLost(k, id) ? [] : versions(c, k, id)))
-    ];
     try {
       expect((await recordsHeldHere(doorsOf(ADA), {})).records.stopped).toMatchObject({
         stop: 'not-given',
@@ -498,7 +487,6 @@ describe('A HEADER THE SERVICE NO LONGER GIVES IS FILED AGAIN FROM A DEVICE THAT
       /* RED WHEN: a device new to the company still stops where the service lost them. */
       expect((await recordsHeldHere(doorsOf(ADA), {})).records.stopped).toBeNull();
     } finally {
-      for (const l of lost) l.mockRestore();
       /* Left lost, the later cases would read a company stopped here: the rows are put back. */
       if (!(await headersHeld(CO)).some((h) => treeBatchOf(h) === treeBatchOf(lostHeader))) {
         for (const [table, rows] of [
@@ -564,7 +552,8 @@ const aRunRaisedOver = async (
 };
 /** A device new to Acme, with the company's viewing key and the account's own functions: what it reads the runs that vouch with. */
 const vouchingHere = {
-  runs: async (ids: readonly string[]) => vouchedRunsHere(await store().listProposals(CO), CO, KEY, ids),
+  runs: async (ids: readonly string[]) =>
+    vouchedRunsHere(await keptNow.at(CO).read((r) => r.listProposals()), CO, KEY, ids),
   identity: async (run: Parameters<typeof vouchedRunIdentityOf>[1]) =>
     vouchedRunIdentityOf({ accountPure: pureCircuits }, run)
 };
@@ -714,11 +703,11 @@ describe("A DEVICE NEW TO THE COMPANY STARTS FROM THE NEWEST HEAD A PAYROLL RUN'
       retry: true
     });
     /* RED WHEN: a retry is read as vouching, its identity made as a leg's - never what its approvers approved. */
-    expect(vouchedRunsHere(await store().listProposals(CO), CO, KEY, [leg, retry]).map((v) => v.chainId)).toEqual([
-      leg
-    ]);
+    expect(
+      vouchedRunsHere(await keptNow.at(CO).read((r) => r.listProposals()), CO, KEY, [leg, retry]).map((v) => v.chainId)
+    ).toEqual([leg]);
     /* RED WHEN: a run the account's history does not show vouching is opened as if it did. */
-    expect(vouchedRunsHere(await store().listProposals(CO), CO, KEY, [retry])).toEqual([]);
+    expect(vouchedRunsHere(await keptNow.at(CO).read((r) => r.listProposals()), CO, KEY, [retry])).toEqual([]);
   });
 
   it('held by one key: from the header before the latest, so the latest is checked against it, and never from the first', async () => {

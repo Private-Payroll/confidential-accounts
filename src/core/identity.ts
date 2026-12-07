@@ -1,8 +1,9 @@
 /** Sign-in sessions and the sealed key bundle a person keeps here, which this service cannot open. */
 import { VersionMoved, versionOf } from '../db/company-store/versioned.js';
 import type { PostgresStore } from '../db/postgres-store.js';
+import type { NotSignedIn as NotSignedInRead, PersonScopeOf, SignedIn } from '../db/scopes.js';
 import type { Sealed } from './crypto.js';
-import type { SessionStore, SessionSummary, WhyNotLive } from './sessions.js';
+import type { SessionStore, SessionSummary } from './sessions.js';
 
 export interface SessionToken {
   token: string;
@@ -103,43 +104,24 @@ export class IdentityService {
   checkBoundMs = CHECK_BOUND_MS;
 
   constructor(
-    private store: Pick<PostgresStore, 'getUser' | 'putUser'>,
+    private store: Pick<PostgresStore, 'userOf' | 'putUserOf' | 'signedIn'>,
     private sessions: SessionStore
   ) {}
 
-  async issue(userId: string, opts: { ttlHours?: number; userAgent?: string | null } = {}): Promise<SessionToken> {
-    return this.sessions.issue(userId, opts);
-  }
-
   /**
-   * The user id of a live sign-in.
-   * @throws NotSignedIn, the same for every way of answering no; CouldNotCheck when the store cannot be asked.
+   * The person a live sign-in names, with their user row and seats, read in one transaction.
+   * @throws NotSignedIn, the same for every way of answering no; NoSuchUser; CouldNotCheck when the store cannot be asked.
    */
-  async verify(token: string): Promise<string> {
-    let userId: string | null;
+  async signIn(token: string): Promise<SignedIn> {
+    let signed: SignedIn | NotSignedInRead;
     try {
-      userId = await withinTheCheckBound(this.sessions.resolve(token ?? ''), this.checkBoundMs);
+      signed = await withinTheCheckBound(this.store.signedIn(token ?? ''), this.checkBoundMs);
     } catch (e) {
       throw new CouldNotCheck(e);
     }
-    if (!userId) {
-      let why: WhyNotLive;
-      try {
-        why = await withinTheCheckBound(this.sessions.whyNot(token ?? ''), this.checkBoundMs);
-      } catch {
-        why = 'unknown-or-expired';
-      }
-      throw new NotSignedIn(why === 'revoked' ? 'session-revoked' : 'session-unknown-or-expired');
-    }
-    // A sign-in can outlive the person it belongs to: its row says it is live, not that the person is still held.
-    let user: unknown;
-    try {
-      user = await this.store.getUser(userId);
-    } catch (e) {
-      throw new CouldNotCheck(e);
-    }
-    if (!user) throw new NoSuchUser(userId);
-    return userId;
+    if ('user' in signed) return signed;
+    if (signed.refused === 'no-such-user') throw new NoSuchUser(signed.person);
+    throw new NotSignedIn(signed.refused === 'revoked' ? 'session-revoked' : 'session-unknown-or-expired');
   }
 
   /**
@@ -164,23 +146,27 @@ export class IdentityService {
     await this.sessions.revoke(token);
   }
 
-  /** Ends every other sign-in of the person, keeping the one asking; the number ended. */
-  async signOutEverywhere(userId: string, exceptToken?: string): Promise<number> {
-    return this.sessions.revokeAll(userId, { except: exceptToken });
+  /** Ends every other sign-in of the signed-in person, keeping the asking token's; the number ended. */
+  async signOutEverywhere(person: PersonScopeOf, token: string): Promise<number> {
+    return this.sessions.revokeAll(person, { except: token });
   }
 
-  /** The signed-in devices, as their owner sees them. Never includes a token. */
-  async listSessions(userId: string, currentToken?: string): Promise<SessionSummary[]> {
-    return this.sessions.list(userId, { current: currentToken });
+  /** The signed-in person's devices, the asking token's marked. Never includes a token. */
+  async listSessions(person: PersonScopeOf, token: string): Promise<SessionSummary[]> {
+    return this.sessions.list(person, { current: token });
   }
 
-  /** Ends one listed session by its id. Scoped to the owner. */
-  async endSession(userId: string, id: string): Promise<boolean> {
-    return this.sessions.revokeSession(userId, id);
+  /** Ends one listed session by its id, only among the signed-in person's sign-ins. */
+  async endSession(person: PersonScopeOf, id: string): Promise<boolean> {
+    return this.sessions.revokeSession(person, id);
   }
 
-  async user(userId: string) {
-    const u = await this.store.getUser(userId);
+  /**
+   * The signed-in person's own user row.
+   * @throws when the person has no user row.
+   */
+  async user(person: PersonScopeOf) {
+    const u = await this.store.userOf(person);
     if (!u) throw new Error('user not found');
     return u;
   }
@@ -189,8 +175,8 @@ export class IdentityService {
    * Replaces the sealed bundle, which this service takes on trust because it cannot read it.
    * @throws StaleKeyBundle when built on another version; KeyBundleVersionRequired when it names none over a kept bundle.
    */
-  async updateKeyBundle(userId: string, keyBundle: Sealed, ifVersion?: number) {
-    const user = await this.user(userId);
+  async updateKeyBundle(person: PersonScopeOf, keyBundle: Sealed, ifVersion?: number) {
+    const user = await this.user(person);
     const current = user.keyBundleVersion ?? 0;
     /* A write that did not see the last one would erase another device's bundle; only a first save may omit `ifVersion`. */
     if (ifVersion === undefined && user.keyBundle) throw new KeyBundleVersionRequired(current);
@@ -200,9 +186,9 @@ export class IdentityService {
     user.keyBundle = keyBundle;
     user.keyBundleVersion = current + 1;
     try {
-      await this.store.putUser(user, versionOf(user));
+      await this.store.putUserOf(person, user, versionOf(user));
     } catch (e) {
-      if (e instanceof VersionMoved) throw new StaleKeyBundle((await this.user(userId)).keyBundleVersion ?? 0);
+      if (e instanceof VersionMoved) throw new StaleKeyBundle((await this.user(person)).keyBundleVersion ?? 0);
       throw e;
     }
     return user;

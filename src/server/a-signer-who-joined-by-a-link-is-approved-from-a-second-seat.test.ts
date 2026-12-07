@@ -26,6 +26,7 @@ import { leafOfTheContract } from '../testing/directory-seats.js';
 import { seatRoundBound } from '../testing/seat-round-bound.js';
 import { writesOver } from '../testing/writes-over-a-send.js';
 import { ACME, fromAda, ORIGIN } from './a-company-of-two-seats.test-support.js';
+import { readCompany } from './a-company-of-two-seats.test-support.js';
 import {
   aCompanyWhoseSignersChange,
   ADA,
@@ -42,7 +43,6 @@ import {
   seatsOnTheChain,
   sendAs,
   served,
-  store,
   theInviteeTakesTheSeatHere
 } from './a-company-whose-signers-change-on-the-chain.test-support.js';
 
@@ -103,7 +103,7 @@ describe('A PERSON WHO JOINED BY A LINK IS APPROVED FROM A SECOND SEAT', () => {
     });
     expect(raised.state).toBe('waiting-for-approvals');
     const proposal = raised.round!.id;
-    const filed = structuredClone((await store().getProposal(proposal))!);
+    const filed = structuredClone((await readCompany((reads) => reads.getProposal(proposal)))!);
 
     /* RED WHEN: a proposal raised for a leaf is not read as one, or is read as a seat invited by address. */
     const byLeaf = addSignerByLeafIn(filed, CO, KEY);
@@ -247,9 +247,9 @@ describe('A PERSON WHO JOINED BY A LINK IS APPROVED FROM A SECOND SEAT', () => {
     expect(approved.round?.chainId.toLowerCase()).toBe(raised.round!.chainId.toLowerCase());
     /* RED WHEN: the approval raises or signs another proposal instead of approving the one filed. */
     expect(events).toEqual(['chain propose', 'chain approve']);
-    expect((await store().getProposal(proposal))!.sealed).toEqual(filed.sealed);
+    expect((await readCompany((reads) => reads.getProposal(proposal)))!.sealed).toEqual(filed.sealed);
     expect(
-      (await store().listProposals(CO))
+      (await readCompany((reads) => reads.listProposals()))
         .filter((p) => addSignerByLeafIn(p, CO, KEY)?.signerId === signerId)
         .map((p) => p.id)
     ).toEqual([proposal]);
@@ -281,7 +281,7 @@ describe('A PERSON WHO JOINED BY A LINK IS APPROVED FROM A SECOND SEAT', () => {
       committeeSigningKeyFor(identityFromSecret(new Uint8Array(32).fill(6)), LABEL).value as Hex,
       46
     );
-    const before = (await store().getAccount(CO))!.pendingSigners.length;
+    const before = (await readCompany((reads) => reads.getAccount()))!.pendingSigners.length;
     /* RED WHEN: a seat request is sent with an address the joiner's own wallet did not sign for it. */
     await expect(
       acceptAsSignerHere(
@@ -329,6 +329,6 @@ describe('A PERSON WHO JOINED BY A LINK IS APPROVED FROM A SECOND SEAT', () => {
         otherScheme.seatAddress
       )
     ).rejects.toThrow(/an address made from its own coin key/u);
-    expect((await store().getAccount(CO))!.pendingSigners.length).toBe(before);
+    expect((await readCompany((reads) => reads.getAccount()))!.pendingSigners.length).toBe(before);
   }, 170_000);
 });

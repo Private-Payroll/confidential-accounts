@@ -22,15 +22,13 @@ const on =
 /** The reads of one company, bound to a read or write scope of it. */
 export const readsIn = (s: CompanyScope) => ({
   getAccount: on(s, account.getAccount),
+  deployOf: on(s, account.deployOf),
   getProposal: on(s, proposals.getProposal),
   listProposals: () => proposals.listProposals(s),
   liveProposalForChange: on(s, proposals.liveProposalForChange),
   getRun: on(s, proposals.getRun),
   listRuns: on(s, proposals.listRuns),
-  invitationById: async (id: string) => {
-    const row = await invites.getInvite(s, id);
-    return row !== null && typeof row.acceptanceHash === 'string' ? row : null;
-  },
+  invitationById: on(s, invites.invitationIn),
   listInvites: on(s, invites.listInvites),
   handoversFor: on(s, invites.handoversFor),
   getCompanyVault: on(s, vaults.getCompanyVault),
@@ -53,13 +51,31 @@ export const readsIn = (s: CompanyScope) => ({
   claimHeld: on(s, claims.claimHeld)
 });
 
+const refuseAnother = (s: CompanyWrite, ...companies: readonly string[]): void => {
+  const other = companies.find((c) => c !== s.company);
+  if (other !== undefined)
+    throw new Error(
+      `this names company ${other} and is written in company ${s.company}'s scope, so nothing was written.`
+    );
+};
+
+const owning =
+  <B extends { readonly accountId: string }, A extends unknown[], R>(
+    s: CompanyWrite,
+    op: (s: CompanyWrite, row: B, ...a: A) => Promise<R>
+  ) =>
+  async (row: B, ...a: A): Promise<R> => {
+    refuseAnother(s, row.accountId);
+    return op(s, row, ...a);
+  };
+
 const part =
   <B extends object>(name: account.AccountPart) =>
   (s: CompanyWrite, body: B, builtOn: number) =>
     account.writePart(s, name, body, builtOn);
 
 /** The writes of one company, bound to a write scope of it, each noting the wiring that wrote it. */
-export const writesIn = (s: CompanyWrite) => ({
+const writesIn = (s: CompanyWrite) => ({
   createAccount: async (a: SealedAccount) => {
     await account.createAccount(s, a);
     await noteWriter(s.sql, a);
@@ -79,16 +95,19 @@ export const writesIn = (s: CompanyWrite) => ({
     return written;
   },
   putProposal: async (p: SealedProposal, builtOn: number) => {
+    refuseAnother(s, p.accountId);
     const written = await proposals.putProposal(s, p, builtOn);
     await noteWriter(s.sql, p);
     return written;
   },
   putRun: async (r: SealedRun, builtOn: number) => {
+    refuseAnother(s, r.accountId);
     const written = await proposals.putRun(s, r, builtOn);
     await noteWriter(s.sql, r);
     return written;
   },
   putRaisedRunAndProposal: async (r: SealedRun, runBuiltOn: number, p: SealedProposal) => {
+    refuseAnother(s, r.accountId, p.accountId);
     const written = await proposals.putRaisedRunAndProposal(s, r, runBuiltOn, p);
     if (written) {
       await noteWriter(s.sql, r);
@@ -96,20 +115,20 @@ export const writesIn = (s: CompanyWrite) => ({
     }
     return written;
   },
-  putInvite: on(s, invites.putInvite),
+  putInvite: owning(s, invites.putInvite),
   setHandover: on(s, invites.setHandover),
-  putCompanyVault: on(s, vaults.putCompanyVault),
-  recordAccountDeploy: on(s, vaults.recordAccountDeploy),
+  putCompanyVault: owning(s, vaults.putCompanyVault),
+  recordAccountDeploy: owning(s, vaults.recordAccountDeploy),
   keepOnlyAccountDeployDigests: on(s, vaults.keepOnlyAccountDeployDigests),
-  replaceAccountDeploy: on(s, vaults.replaceAccountDeploy),
-  recordAccountOpening: on(s, vaults.recordAccountOpening),
-  putVaultKeyIndex: on(s, vaults.putVaultKeyIndex),
+  replaceAccountDeploy: owning(s, vaults.replaceAccountDeploy),
+  recordAccountOpening: owning(s, vaults.recordAccountOpening),
+  putVaultKeyIndex: owning(s, vaults.putVaultKeyIndex),
   putVaultKeysOffer: on(s, vaults.putVaultKeysOffer),
   dropVaultKeysOffers: on(s, vaults.dropVaultKeysOffers),
   fileDirectory: on(s, log.fileDirectory),
   enterInManifest: on(s, manifest.enterInManifest),
   fileTreeHeader: on(s, log.fileTreeHeader),
-  putCommitteeSignatures: on(s, committee.putCommitteeSignatures),
+  putCommitteeSignatures: owning(s, committee.putCommitteeSignatures),
   setSuperAdminChanges: on(s, committee.setSuperAdminChanges),
   putCompanyRecord: on(s, fileCompanyRecordIn),
   takeClaim: on(s, claims.takeClaim),

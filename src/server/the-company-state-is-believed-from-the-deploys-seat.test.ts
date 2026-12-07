@@ -71,6 +71,7 @@ import {
   type FoundedWith,
   heldEntering
 } from '../testing/record-tree-double.js';
+import { aCompanyMade } from '../testing/scopes-through-their-checks.js';
 import { stateBytesServedBy } from '../testing/the-state-a-simulated-account-serves.js';
 import { vaultDetails } from '../testing/vault-details.js';
 import { directoryChainFromTheContract, directoryOf } from './seat-directory-route.js';
@@ -460,7 +461,8 @@ describe("THE DIRECTORY REPLAYED FROM THE SEATS' FILINGS NAMES THE FOUNDING SIGN
     const sim = await AccountSimulator.liveAccount([F, B, C], 2n);
     sim.at(NOW);
     const store = await freshStore();
-    await store.createAccount(
+    const scope = await aCompanyMade(
+      store,
       aSealedAccount(CO, ['f', 'b', 'c'], {
         createdAt: 'now',
         companyLabel: LABEL,
@@ -498,7 +500,7 @@ describe("THE DIRECTORY REPLAYED FROM THE SEATS' FILINGS NAMES THE FOUNDING SIGN
           })
         }
       };
-      expect(await store.fileDirectory(CO, filing)).toBe(true);
+      expect(await store.at(scope).write((ops) => ops.fileDirectory(filing))).toBe(true);
     }
 
     /* This server's own read, over the account's state as the indexer serves it: what the server's check of the filing seat is made against. */
@@ -511,7 +513,7 @@ describe("THE DIRECTORY REPLAYED FROM THE SEATS' FILINGS NAMES THE FOUNDING SIGN
       },
       readLedger: ledgerOf
     });
-    const now = await directoryOf(store, chain, CO);
+    const now = await directoryOf(store, chain, scope);
     /* RED WHEN: the server's read names a committee other than the one the account's state is held by. */
     expect(now.chain?.seats.committee).toEqual(
       [committee('F'), committee('B'), committee('C')].map((k) => ({ tag: k.tag, value: k.value.toLowerCase() }))
@@ -557,7 +559,7 @@ describe("THE DIRECTORY REPLAYED FROM THE SEATS' FILINGS NAMES THE FOUNDING SIGN
         accountId: CO,
         label: LABEL,
         viewingKey: KEY,
-        filings: async () => store.directoryFilingsOf(CO),
+        filings: async () => store.at(scope).read((reads) => reads.directoryFilingsOf()),
         holders: async () => ({ ...read.holders, account: ACCOUNT }),
         attested: async () => [],
         leaves: leavesOfTheContract,
@@ -568,7 +570,7 @@ describe("THE DIRECTORY REPLAYED FROM THE SEATS' FILINGS NAMES THE FOUNDING SIGN
           CO,
           () => [],
           foundedByF(hex(sim.leafOf(F)), {
-            directory: (await store.directoryFilingsOf(CO)).slice(0, 1),
+            directory: (await store.at(scope).read((reads) => reads.directoryFilingsOf())).slice(0, 1),
             committee: [committee('F')]
           })
         )
@@ -582,7 +584,7 @@ describe("THE DIRECTORY REPLAYED FROM THE SEATS' FILINGS NAMES THE FOUNDING SIGN
     expect(atF?.signingKey).toBe(signing.F.publicKey);
     /* And the first state F's seat signed is the one read: its pay-record key is the company's. */
     /* Every run the company's records name is listed, and none raised this proposal. */
-    const first = (await store.directoryFilingsOf(CO)).slice(0, 1);
+    const first = (await store.at(scope).read((reads) => reads.directoryFilingsOf())).slice(0, 1);
     const records: CompanyRecordsHere = recordsOver(here, STATE, STATE, first);
     await expect(runRebuiltHere(records, CO, 'prp_2', KEY)).rejects.toThrow(
       /No payroll run of this company raised this proposal/

@@ -1,88 +1,130 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
+
 import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
-import { intentShapeOf, routeOf, type ActIntent } from 'midnight-identity/profile/request';
+import { type ActIntent, intentShapeOf, routeOf } from 'midnight-identity/profile/request';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type { RoundOnChain } from '../../../../packages/web-shared/src/account-calls-read.js';
+import type * as OneOffHereModule from '../../../../packages/web-shared/src/one-off-here.js';
+import type * as OneOffRaisedHereModule from '../../../../packages/web-shared/src/one-off-raised-here.js';
+import type * as ProposalApprovedOnDeviceModule from '../../../../packages/web-shared/src/proposal-approved-on-device.js';
+import type * as RunChargedHereModule from '../../../../packages/web-shared/src/run-charged-here.js';
+import type * as SpendingPolicyReadHereModule from '../../../../packages/web-shared/src/spending-policy-read-here.js';
+import type * as VaultPayPrivatelyAndMergeModule from '../../../../packages/web-shared/src/vault-pay-privately-and-merge.js';
+import type * as VaultPublicPayoutModule from '../../../../packages/web-shared/src/vault-public-payout.js';
+import { type Hex } from '../../../../src/core/crypto.js';
 import { PUBLIC_PAYMENT_SAYS } from '../../../../src/core/movement.js';
+import type { SignedProposalFiling } from '../../../../src/core/proposal-filing.js';
+import { MidnightCommitments } from '../../../../src/midnight/commitments.js';
+import { aWorkerAnswering } from '../../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
+import { holdersAdopting } from '../../../../src/testing/account-holders-adopting.js';
+import { acmeAccountOf } from '../../../../src/testing/acme-account-of-signers.js';
 import { registryWithTestPrivateForms, TEST_TOKEN } from '../../../../src/testing/assets.js';
 import { payeeFor, unshieldedPayeeFor } from '../../../../src/testing/payees.js';
-import { StepRefused, type StepContext } from './definition.js';
-import { viewOverItsApi, stepOverItsCall } from './step-views.test-support.js';
+import {
+  ACCOUNT,
+  aChainServing,
+  aCompanyKeyHere,
+  aCompanyReachServing,
+  aDirectoryWith,
+  anApprovalReach,
+  aOneOffPaymentReach,
+  aStepContext,
+  HELD,
+  intent as intentNamed,
+  judgesServing,
+  keptInMemory,
+  refusedAs,
+  SECRETS_KEPT_NOWHERE,
+  WORDS
+} from './a-company-reach.test-support.js';
+import type { CompanyReach } from './company-reach.js';
+import { type ActionDefinition, StepRefused } from './definition.js';
 import { pinnedIn } from './seats-the-words-make.test-support.js';
+import { viewOverItsApi } from './step-views.test-support.js';
+import type * as UpkeepModule from './upkeep.js';
 
-/*
- * **A ONE-OFF PAYMENT IS MADE IN THE WALLET, IN ONE WINDOW, FROM ITS OWN READS.** The steps it takes and the shared
- * code each one calls are pinned here with that code stood in for: the window the wallet sets, the chain read that
- * decides whether it carries on past the proposal, the charge only under a policy, the payment in the form the address
- * decides, the approval of a proposal raised elsewhere, and the words of every stop.
+/**
+ * A one-off payment is made in one window from the wallet's own reads, with the shared code stood in: its steps, the
+ * chain read that decides whether it goes on, the charge only under a policy, the payment form and the words of every stop.
  */
 
+type RaiseAsked = Parameters<typeof OneOffRaisedHereModule.raiseOneOffHere>;
+type ToPayAsked = Parameters<typeof OneOffRaisedHereModule.oneOffToPayHere>;
+type ChargeAsked = Parameters<typeof RunChargedHereModule.chargeTheRunHere>;
+type PayPrivatelyAsked = Parameters<typeof VaultPayPrivatelyAndMergeModule.payPrivatelyFromCompanyVault>;
+type PayPubliclyAsked = Parameters<typeof VaultPublicPayoutModule.payPubliclyFromCompanyVault>;
+type ApproveAsked = Parameters<typeof ProposalApprovedOnDeviceModule.approveOnDevice>;
+type FoundAsked = Parameters<typeof OneOffHereModule.oneOffRaisedByHere>;
+type VendorCheckedAsked = Parameters<typeof OneOffHereModule.refuseAOneOffToAnotherVendorHere>;
+type PolicyAsked = Parameters<typeof SpendingPolicyReadHereModule.spendingPolicyHere>;
 const t = vi.hoisted(() => ({
   standing: null as unknown,
   calls: [] as string[],
-  raise: null as null | ((doors: any, input: any) => Promise<unknown>),
-  toPay: null as null | ((...a: any[]) => Promise<unknown>),
-  charge: null as null | ((doors: any, run: any) => Promise<unknown>),
-  payPrivately: null as null | ((doors: any, input: any) => Promise<unknown>),
-  payPublicly: null as null | ((doors: any, input: any) => Promise<unknown>),
-  approve: null as null | ((doors: any, input: any) => Promise<unknown>),
-  found: null as null | ((...a: any[]) => Promise<unknown>),
-  vendorChecked: null as null | ((...a: any[]) => Promise<void>),
-  policy: null as null | ((...a: any[]) => Promise<unknown>)
+  raise: null as null | ((...a: RaiseAsked) => Promise<unknown>),
+  toPay: null as null | ((...a: ToPayAsked) => Promise<unknown>),
+  charge: null as null | ((...a: ChargeAsked) => Promise<unknown>),
+  payPrivately: null as null | ((...a: PayPrivatelyAsked) => Promise<unknown>),
+  payPublicly: null as null | ((...a: PayPubliclyAsked) => Promise<unknown>),
+  approve: null as null | ((...a: ApproveAsked) => Promise<unknown>),
+  found: null as null | ((...a: FoundAsked) => Promise<unknown>),
+  vendorChecked: null as null | ((...a: VendorCheckedAsked) => Promise<void>),
+  policy: null as null | ((...a: PolicyAsked) => Promise<unknown>)
 }));
 vi.mock('../../../../packages/web-shared/src/one-off-raised-here.js', async (real) => ({
-  ...(await real<typeof import('../../../../packages/web-shared/src/one-off-raised-here.js')>()),
-  raiseOneOffHere: (doors: any, input: any) => {
+  ...(await real<typeof OneOffRaisedHereModule>()),
+  raiseOneOffHere: (...a: RaiseAsked) => {
     t.calls.push('raise');
-    return t.raise!(doors, input);
+    return t.raise!(...a);
   },
-  oneOffToPayHere: (...a: any[]) => {
+  oneOffToPayHere: (...a: ToPayAsked) => {
     t.calls.push('to-pay');
     return t.toPay!(...a);
   }
 }));
 vi.mock('../../../../packages/web-shared/src/run-charged-here.js', async (real) => ({
-  ...(await real<typeof import('../../../../packages/web-shared/src/run-charged-here.js')>()),
-  chargeTheRunHere: (doors: any, run: any) => {
+  ...(await real<typeof RunChargedHereModule>()),
+  chargeTheRunHere: (...a: ChargeAsked) => {
     t.calls.push('charge');
-    return t.charge!(doors, run);
+    return t.charge!(...a);
   }
 }));
 vi.mock('../../../../packages/web-shared/src/vault-pay-privately-and-merge.js', async (real) => ({
-  ...(await real<typeof import('../../../../packages/web-shared/src/vault-pay-privately-and-merge.js')>()),
-  payPrivatelyFromCompanyVault: (doors: any, input: any) => {
+  ...(await real<typeof VaultPayPrivatelyAndMergeModule>()),
+  payPrivatelyFromCompanyVault: (...a: PayPrivatelyAsked) => {
     t.calls.push('pay-privately');
-    return t.payPrivately!(doors, input);
+    return t.payPrivately!(...a);
   }
 }));
 vi.mock('../../../../packages/web-shared/src/vault-public-payout.js', async (real) => ({
-  ...(await real<typeof import('../../../../packages/web-shared/src/vault-public-payout.js')>()),
-  payPubliclyFromCompanyVault: (doors: any, input: any) => {
+  ...(await real<typeof VaultPublicPayoutModule>()),
+  payPubliclyFromCompanyVault: (...a: PayPubliclyAsked) => {
     t.calls.push('pay-publicly');
-    return t.payPublicly!(doors, input);
+    return t.payPublicly!(...a);
   }
 }));
 vi.mock('../../../../packages/web-shared/src/proposal-approved-on-device.js', async (real) => ({
-  ...(await real<typeof import('../../../../packages/web-shared/src/proposal-approved-on-device.js')>()),
-  approveOnDevice: (doors: any, input: any) => {
+  ...(await real<typeof ProposalApprovedOnDeviceModule>()),
+  approveOnDevice: (...a: ApproveAsked) => {
     t.calls.push('approve');
-    return t.approve!(doors, input);
+    return t.approve!(...a);
   }
 }));
 vi.mock('../../../../packages/web-shared/src/one-off-here.js', async (real) => ({
-  ...(await real<typeof import('../../../../packages/web-shared/src/one-off-here.js')>()),
+  ...(await real<typeof OneOffHereModule>()),
   oneOffsHere: async () => {
     t.calls.push('every-one-off');
     return { believed: [], unread: [] };
   },
-  oneOffRaisedByHere: (...a: any[]) => t.found!(...a),
-  refuseAOneOffToAnotherVendorHere: (...a: any[]) => {
+  oneOffRaisedByHere: (...a: FoundAsked) => t.found!(...a),
+  refuseAOneOffToAnotherVendorHere: (...a: VendorCheckedAsked) => {
     t.calls.push('vendor-checked');
     return t.vendorChecked!(...a);
   }
 }));
 vi.mock('./upkeep.js', async (real) => {
-  const actual = await real<typeof import('./upkeep.js')>();
+  const actual = await real<typeof UpkeepModule>();
   return {
     ...actual,
     upkeepSteps: (company: { reach: (c: unknown) => Promise<unknown>; renew: () => void }) => ({
@@ -105,12 +147,12 @@ vi.mock('./upkeep.js', async (real) => {
   };
 });
 vi.mock('../../../../packages/web-shared/src/spending-policy-read-here.js', async (real) => ({
-  ...(await real<typeof import('../../../../packages/web-shared/src/spending-policy-read-here.js')>()),
-  spendingPolicyHere: (...a: any[]) => t.policy!(...a)
+  ...(await real<typeof SpendingPolicyReadHereModule>()),
+  spendingPolicyHere: (...a: PolicyAsked) => t.policy!(...a)
 }));
 
 const { oneOffPaymentAction, oneOffAskedOf, payDoorsFor } = await import('./one-off-payment.js');
-const { companyRecordsFor } = await import('./company-records-in-the-wallet.js');
+const { companyRecordsFor, pureCircuits } = await import('./company-records-in-the-wallet.js');
 const { OneOffRefused } = await import('../../../../src/midnight/one-off-kind.js');
 const op = await import('../../../../packages/web-shared/src/vault-payment-in-flight.js');
 const { LegNotRaisedHere } = await import('../../../../packages/web-shared/src/run-raised-here.js');
@@ -129,13 +171,17 @@ const AFTER_A_REMOVAL = {
 const secret = newSecret();
 const identity = identityFromSecret(secret);
 const LABEL = drawCompanyLabel();
-const ACCOUNT = 'c0'.repeat(32);
-/* The saved keys hold only the company's pin: the steps here are handed their reach of the company. */
-const PINNED_ONLY = {
-  open: () => ({ read: () => pinnedIn({ accounts: {} }, LABEL, ACCOUNT) }),
-  keep: async () => {}
-} as never;
-const VAULT = 'de'.repeat(32);
+const VAULT = 'de'.repeat(32) as Hex;
+/* A raise as the company's records hold it filed: only that it carries a call matters to what hands it over. */
+const A_FILING: SignedProposalFiling = {
+  id: 'prp_abcdefghijkl',
+  digest: '00'.repeat(32) as Hex,
+  chainId: 'ab'.repeat(32) as Hex,
+  keyEpoch: 0,
+  createdAt: '2026-01-01T00:00:00Z',
+  sealed: { iv: '00' as Hex, tag: '00' as Hex, body: '00' as Hex },
+  filedBy: { publicKey: '01'.repeat(32) as Hex, signature: '02'.repeat(64) as Hex }
+};
 const CHAIN_ID = 'ab'.repeat(32);
 const NET = 'undeployed' as const;
 const PRIVATE_TO = payeeFor('0a'.repeat(32), NET).bech32;
@@ -149,29 +195,20 @@ const SEAT = {
   blinding: '03'.repeat(32),
   scope: '04'.repeat(32)
 };
-const WORDS = JSON.parse(readFileSync(new URL('../locales/en.json', import.meta.url), 'utf8')) as Record<
-  string,
-  string
->;
 
 const intent = (fields: Record<string, string | undefined> = {}): ActIntent =>
-  ({
-    name: 'one-off-payment',
-    fields: Object.fromEntries(
-      Object.entries({
-        record: 'acc_1',
-        company: LABEL,
-        account: ACCOUNT,
-        vault: VAULT,
-        token: TEST_TOKEN,
-        amount: '250',
-        payee: PRIVATE_TO,
-        payeeName: 'Acme Printing',
-        reason: 'Business cards',
-        ...fields
-      }).filter(([, v]) => v !== undefined)
-    ) as Record<string, string>
-  }) as ActIntent;
+  intentNamed('one-off-payment', {
+    record: 'acc_1',
+    company: LABEL,
+    account: ACCOUNT,
+    vault: VAULT,
+    token: TEST_TOKEN,
+    amount: '250',
+    payee: PRIVATE_TO,
+    payeeName: 'Acme Printing',
+    reason: 'Business cards',
+    ...fields
+  });
 const PROPOSAL_WITH_ITS_PAYMENT = intent({ proposal: 'prp_abcdefghijkl' });
 const BARE_PROPOSAL = intent({
   vault: undefined,
@@ -186,109 +223,99 @@ const BARE_PROPOSAL = intent({
 const ctxWith = (i: ActIntent = intent()) => {
   const calls: string[] = [];
   const told: Record<string, unknown> = {};
-  const ctx = stepOverItsCall({
+  const ctx = aStepContext({
     intent: i,
-    asker: { origin: 'https://app.example', name: 'Payroll', rdns: 'example.payroll' },
-    person: 'usr_a',
+    steps: 6,
+    keys: pinnedIn({ accounts: {} }, LABEL, ACCOUNT),
     held: { identity, secret, account: 0 },
-    at: { step: 3, steps: 6 },
-    signal: new AbortController().signal,
-    relay: async () => {
-      throw new Error('a one-off payment is sent through its calls, never a bare relay');
-    },
     call: async (method: string, path: string) => {
       calls.push(`${method} ${path}`);
       return { status: 200, body: {} };
     },
-    tell: (o: Record<string, unknown>) => {
+    tell: (o) => {
       Object.assign(told, o);
-    },
-    keyring: PINNED_ONLY
-  }) as unknown as StepContext;
+    }
+  });
   return { ctx, calls, told };
 };
 
-const KEYS = {
-  epoch: 0,
-  key: '11'.repeat(32),
-  newest: 0,
-  keyAt: () => '11'.repeat(32),
-  sealing: () => ({ key: '11'.repeat(32), epoch: 0 })
+const KEYS = aCompanyKeyHere();
+const chainSays = { now: [] as RoundOnChain[] };
+const standingApi = async (path: string, init?: RequestInit) => {
+  t.calls.push(`api ${init?.method ?? 'GET'} ${path}`);
+  /* The service's answer of where the proposal stands names the proposal asked about, unless a case says otherwise. */
+  return path.endsWith('/standing')
+    ? (t.standing ?? { id: 'prp_abcdefghijkl', chainId: CHAIN_ID, status: 'open' })
+    : [];
 };
-const chainSays = { now: [] as Array<Record<string, unknown>> };
-const reachOf = (over: Record<string, unknown> = {}) =>
+const reachOf = ({
+  api = standingApi,
+  ...over
+}: Partial<CompanyReach> & { readonly api?: (path: string, init?: RequestInit) => Promise<unknown> } = {}) =>
   viewOverItsApi({
-    accountId: 'acc_1',
-    label: LABEL,
-    account: ACCOUNT,
-    seat: SEAT,
-    leaf: 'aa'.repeat(32),
-    companyKey: '11'.repeat(32),
-    api: async (path: string, init?: RequestInit) => {
-      t.calls.push(`api ${init?.method ?? 'GET'} ${path}`);
-      /* The service's answer of where the proposal stands names the proposal asked about, unless a case says otherwise. */
-      return path.endsWith('/standing')
-        ? (t.standing ?? { id: 'prp_abcdefghijkl', chainId: CHAIN_ID, status: 'open' })
-        : [];
-    },
-    send: async () => ({ status: 404, body: {} }),
-    holders: async () => ({
-      seats: ['aa'.repeat(32)],
-      committee: [],
-      threshold: 1,
-      approvals: 1,
-      vaultThresholds: [],
-      adoptedVaults: [VAULT],
-      account: ACCOUNT
-    }),
-    judges: {
-      directoryHereFor: () => async () => ({ dir: { seats: [] }, leafOf: () => null, records: { history: new Map() } }),
-      filingJudgeFor: () => async () => null,
-      leavesFor: () => async () => []
-    },
-    sealed: {},
-    companyKeys: KEYS,
-    roster: async () => ({ id: 'acc_1', signers: [] }),
-    builder: {
-      roundsOnChain: async ({ chainIds }: { chainIds: string[] }) => {
-        const next = chainSays.now.length > 1 ? chainSays.now.shift()! : chainSays.now[0]!;
-        return Object.fromEntries(chainIds.map((id) => [id, next]));
-      },
-      spendingPolicyKeys: async () => ({})
-    },
-    chain: {
-      indexer: { indexerUri: 'https://indexer.wallet.example', indexerWsUri: 'wss://indexer.wallet.example' },
-      callState: async () => ({ blockHash: 'b'.repeat(64), accountState: 'AS', parameters: 'PP' }),
-      payments: async (_a: string, _l: string, entries: string[]) => ({
-        payKeyCommitment: null,
-        held: [],
-        openRounds: [],
-        entries: entries.length
+    ...aCompanyReachServing({
+      accountId: 'acc_1',
+      label: LABEL,
+      account: ACCOUNT,
+      seat: SEAT,
+      leaf: 'aa'.repeat(32),
+      companyKey: '11'.repeat(32),
+      companyKeys: KEYS,
+      holders: async () => ({ ...holdersAdopting([VAULT]), seats: ['aa'.repeat(32)], account: ACCOUNT }),
+      judges: judgesServing({
+        directoryHereFor: () => async () => aDirectoryWith('acc_1', []),
+        filingJudgeFor: () => async () => () => null,
+        leavesFor: () => async () => []
       }),
-      roles: async () => []
-    },
-    ...over
+      roster: async () => ({ ...acmeAccountOf('acc_1', [], ACCOUNT, LABEL), notBelieved: [], refused: [] }),
+      builder: aWorkerAnswering({
+        roundsOnChain: async ({ chainIds }) => {
+          const next = chainSays.now.length > 1 ? chainSays.now.shift()! : chainSays.now[0]!;
+          return Object.fromEntries(chainIds.map((id) => [id, next]));
+        }
+      }),
+      chain: aChainServing({
+        indexer: { indexerUri: 'https://indexer.wallet.example', indexerWsUri: 'wss://indexer.wallet.example' },
+        callState: async () => ({ blockHash: 'b'.repeat(64), accountState: 'AS', parameters: 'PP' }),
+        payments: async (_a, _l, entries) => ({
+          payKeyCommitment: null,
+          held: [],
+          openRounds: [],
+          entries: entries.length
+        }),
+        roles: async () => []
+      }),
+      ...over
+    }),
+    api
   });
 
-const action = (over: Record<string, unknown> = {}) =>
-  oneOffPaymentAction({
-    chain: () => ({}) as never,
-    builder: () => ({}) as never,
-    now: () => NOW_MS,
-    pause: async () => {},
-    secrets: () => ({}) as never,
-    reachFor: async () => reachOf(over) as never,
-    assets: registryWithTestPrivateForms(),
-    network: NET,
-    waitMs: 3,
-    everyMs: 1,
-    kept: () => ({ payments: {} as never, charges: {} as never })
-  });
+const action = (over: Partial<CompanyReach> = {}) =>
+  oneOffPaymentAction(
+    aOneOffPaymentReach({
+      now: () => NOW_MS,
+      pause: async () => {
+        /* waits for nothing */
+      },
+      reachFor: async () => reachOf(over),
+      assets: registryWithTestPrivateForms(),
+      network: NET,
+      waitMs: 3,
+      everyMs: 1,
+      kept: keptInMemory
+    })
+  );
 const ORDER = (form: 'shielded' | 'unshielded', paid = false) => ({
   order: { form, vault: VAULT, payments: [{ index: 0, kind: form, leaf: 'f0'.repeat(32), paid }] },
   proposalId: 'prp_abcdefghijkl'
 });
-const OPEN = (approvals: number, needed: number) => ({ held: 'open', approvals, needed, raisedAt: 1 });
+/** What the page's one-off asks, as the action reads it; throws when the action would refuse it. */
+const askedOf = (i: ActIntent) => {
+  const asked = oneOffAskedOf(i, NET, registryWithTestPrivateForms());
+  if ('key' in asked) throw new Error(`the one-off was refused: ${asked.key}`);
+  return asked;
+};
+const OPEN = (approvals: number, needed: number): RoundOnChain => ({ held: 'open', approvals, needed, raisedAt: 1 });
 const RECORD = (over: Record<string, unknown> = {}) => ({
   proposal: { id: 'prp_abcdefghijkl', chainId: CHAIN_ID },
   vault: VAULT,
@@ -300,7 +327,7 @@ const RECORD = (over: Record<string, unknown> = {}) => ({
 });
 
 /** Runs the action's steps after the upkeep: the seat, then the raise or approval, the charge and the payment. */
-const run = async (a: ReturnType<typeof action>, i: ActIntent = intent()) => {
+const run = async (a: ActionDefinition, i: ActIntent = intent()) => {
   const steps = a.steps(i);
   const { ctx, told, calls } = ctxWith(i);
   for (const s of [steps[0]!, steps[2]!, steps[3]!, steps[4]!]) await s.run(ctx);
@@ -359,25 +386,21 @@ describe('the window lists what the one-off pays, to whom, and what the wallet d
 
   it('refuses before anything is read a payment of nothing, an address it cannot pay, no reason, and a proposal named without the payment it should be', async () => {
     const a = action();
-    expect(await a.check(intent(), {} as never)).toBeNull();
-    expect(await a.check(PROPOSAL_WITH_ITS_PAYMENT, {} as never)).toBeNull();
+    expect(await a.check(intent(), HELD)).toBeNull();
+    expect(await a.check(PROPOSAL_WITH_ITS_PAYMENT, HELD)).toBeNull();
     /* RED WHEN: a payment of nothing is raised. */
-    expect((await a.check(intent({ amount: '0' }), {} as never))?.key).toBe('act.one-off-payment.why.nothing');
+    expect((await a.check(intent({ amount: '0' }), HELD))?.key).toBe('act.one-off-payment.why.nothing');
     /* RED WHEN: an address this wallet cannot pay on its network is taken. */
-    expect((await a.check(intent({ payee: 'not-an-address' }), {} as never))?.key).toBe(
-      'act.one-off-payment.why.payee'
-    );
+    expect((await a.check(intent({ payee: 'not-an-address' }), HELD))?.key).toBe('act.one-off-payment.why.payee');
     /* RED WHEN: the record's own rules are not the ones that decide, so a payment with no reason is raised. */
-    expect((await a.check(intent({ reason: '  ' }), {} as never))?.key).toBe('act.one-off-payment.why.not-a-payment');
+    expect((await a.check(intent({ reason: '  ' }), HELD))?.key).toBe('act.one-off-payment.why.not-a-payment');
     /* RED WHEN: a proposal is approved and paid on one passkey with nothing of the payment named in the window. */
-    expect((await a.check(BARE_PROPOSAL, {} as never))?.key).toBe('act.one-off-payment.why.not-a-vault');
-    expect((await a.check(intent({ proposal: 'prp_abcdefghijkl', amount: '0' }), {} as never))?.key).toBe(
+    expect((await a.check(BARE_PROPOSAL, HELD))?.key).toBe('act.one-off-payment.why.not-a-vault');
+    expect((await a.check(intent({ proposal: 'prp_abcdefghijkl', amount: '0' }), HELD))?.key).toBe(
       'act.one-off-payment.why.nothing'
     );
     /* RED WHEN: the form is taken from anything but the address. */
-    expect(
-      (oneOffAskedOf(intent({ payee: PUBLIC_TO }), NET, registryWithTestPrivateForms()) as { form: string }).form
-    ).toBe('public');
+    expect(askedOf(intent({ payee: PUBLIC_TO })).form).toBe('public');
   });
 });
 
@@ -397,16 +420,16 @@ describe('at one approval it is raised, charged and paid in the same window', ()
   });
 
   it('opens the window five minutes before now and closes it a week later, or at the end of the policy period holding now', async () => {
-    let asked: any = null;
+    let asked = null as RaiseAsked[1] | null;
     t.raise = async (_d, input) => {
       asked = input;
       return { id: 'prp_abcdefghijkl', chainId: CHAIN_ID };
     };
     await run(action());
     /* RED WHEN: the window is the page's, or not from five minutes before now to a week later. */
-    expect([asked.opensAt, asked.closesAt]).toEqual([NOW - 300n, NOW + 7n * 86_400n]);
+    expect([asked?.opensAt, asked?.closesAt]).toEqual([NOW - 300n, NOW + 7n * 86_400n]);
     /* RED WHEN: the one-off is sealed under anything but the company's keys this wallet holds. */
-    expect(Object.values(asked)).toContain(KEYS);
+    expect(Object.values(asked ?? {})).toContain(KEYS);
     const terms = {
       periodStart: NOW - 86_400n,
       periodLength: 3n * 86_400n,
@@ -416,25 +439,23 @@ describe('at one approval it is raised, charged and paid in the same window', ()
     t.policy = async () => ({ state: 'set', policy: { terms, blinding: new Uint8Array(32) } });
     await run(action());
     /* RED WHEN: a window crossing out of the policy's period is raised, which the chain would never charge. */
-    expect(asked.closesAt).toBe(NOW + 2n * 86_400n);
+    expect(asked?.closesAt).toBe(NOW + 2n * 86_400n);
     t.policy = async () => ({ state: 'set', policy: { terms: { ...terms, bands: [] }, blinding: new Uint8Array(32) } });
     const steps = action().steps(intent());
     const { ctx } = ctxWith();
     await steps[0]!.run(ctx);
     /* RED WHEN: a policy this device cannot use stops the raise with words saying something may have been sent. */
-    expect(((await steps[2]!.run(ctx).catch((x: unknown) => x)) as StepRefused).words.key).toBe(
-      'act.one-off-payment.why.not-raised'
-    );
+    expect((await refusedAs(steps[2]!.run(ctx))).words.key).toBe('act.one-off-payment.why.not-raised');
   });
 
   it("builds the raise on the account state this wallet read, never the service's", async () => {
-    let doors: any = null;
+    let doors = null as RaiseAsked[0] | null;
     t.raise = async (d) => {
       doors = d;
       return { id: 'prp_abcdefghijkl', chainId: CHAIN_ID };
     };
     await run(action());
-    const state = await doors.service.callState('acc_1');
+    const state = await doors?.service.callState('acc_1');
     /* RED WHEN: the raise is built on the call state the service hands the page. */
     expect(state).toEqual({ blockHash: 'b'.repeat(64), accountState: 'AS', parameters: 'PP', account: ACCOUNT });
     expect(t.calls).not.toContain('api GET /api/accounts/acc_1/call-state');
@@ -442,7 +463,7 @@ describe('at one approval it is raised, charged and paid in the same window', ()
 
   it('pays publicly when the address is public, and only once the account shows the payment', async () => {
     t.toPay = async () => ORDER('unshielded');
-    let doors: any = null;
+    let doors = null as PayPubliclyAsked[0] | null;
     t.payPublicly = async (d) => {
       doors = d;
       return { txRef: 'r2' };
@@ -452,7 +473,7 @@ describe('at one approval it is raised, charged and paid in the same window', ()
     expect(t.calls).toContain('pay-publicly');
     expect(t.calls).not.toContain('pay-privately');
     /* RED WHEN: a public payment is taken as seen without the account's record of payments showing it. */
-    expect(await doors.paidYet()).toBe(false);
+    expect(await doors?.paidYet()).toBe(false);
   });
 
   it('pays nothing again when the account already records it paid', async () => {
@@ -478,20 +499,18 @@ describe('above one approval it stops after the proposal', () => {
     const steps = action().steps(intent());
     const { ctx } = ctxWith();
     await steps[0]!.run(ctx);
-    const e = await steps[2]!.run(ctx).catch((x: unknown) => x);
+    const e = await refusedAs(steps[2]!.run(ctx));
     /* RED WHEN: a raise that was sent and not yet seen reads as a refusal before anything was sent. */
-    expect((e as StepRefused).words.key).toBe('act.one-off-payment.why.raise-not-seen');
+    expect(e.words.key).toBe('act.one-off-payment.why.raise-not-seen');
   });
 
   it('a proposal the chain no longer holds open is refused', async () => {
-    chainSays.now = [{ held: 'closed', approvals: 0 } as never];
+    chainSays.now = [{ held: 'closed', approvals: 0 }];
     const steps = action().steps(intent());
     const { ctx } = ctxWith();
     await steps[0]!.run(ctx);
     /* RED WHEN: a proposal the account no longer holds open is charged or paid. */
-    expect(((await steps[2]!.run(ctx).catch((x: unknown) => x)) as StepRefused).words.key).toBe(
-      'act.one-off-payment.why.closed'
-    );
+    expect((await refusedAs(steps[2]!.run(ctx))).words.key).toBe('act.one-off-payment.why.closed');
   });
 
   it('is carried out as far as the account itself allows: its refusal of the charge for want of approvals stops it, never a guess', async () => {
@@ -508,10 +527,10 @@ describe('above one approval it stops after the proposal', () => {
     const { ctx } = ctxWith();
     for (const i of [0, 2]) await steps[i]!.run(ctx);
     /* RED WHEN: a proposal whose hold was outrun by a removal is not tried at all, though the account may still carry it out with more approvals. */
-    const e = await steps[3]!.run(ctx).catch((x: unknown) => x);
+    const e = await refusedAs(steps[3]!.run(ctx));
     expect(t.calls).toContain('charge');
     /* RED WHEN: a removal's extra approval is not named when it is what stops the charge. */
-    expect((e as StepRefused).words.key).toBe('act.one-off-payment.why.outrun');
+    expect(e.words.key).toBe('act.one-off-payment.why.outrun');
   });
 });
 
@@ -551,37 +570,33 @@ describe('a proposal raised on another device is approved here, then charged and
     const { ctx } = ctxWith(PROPOSAL_WITH_ITS_PAYMENT);
     await steps[0]!.run(ctx);
     /* RED WHEN: a proposal the company's records do not hold as a one-off is approved or paid as one. */
-    expect(((await steps[2]!.run(ctx).catch((x: unknown) => x)) as StepRefused).words.key).toBe(
-      'act.one-off-payment.why.not-a-one-off'
-    );
+    expect((await refusedAs(steps[2]!.run(ctx))).words.key).toBe('act.one-off-payment.why.not-a-one-off');
   });
 });
 
 describe('a one-off is approved and paid through the one approval for every kind', () => {
   it("approve-proposal of the one-off kind opens, checks, approves, charges and pays it exactly as the one-off's own approval does", async () => {
-    const one = approveProposalAction({
-      chain: () => ({}) as never,
-      builder: () => ({}) as never,
-      now: () => NOW_MS,
-      pause: async () => {},
-      secrets: () => ({}) as never,
-      reachFor: async () => reachOf() as never,
-      assets: registryWithTestPrivateForms(),
-      network: NET,
-      waitMs: 3,
-      everyMs: 1,
-      kept: () => ({ payments: {} as never, charges: {} as never }),
-      commitments: async () => ({}) as never,
-      ...AFTER_A_REMOVAL
-    });
-    const asked = {
-      ...PROPOSAL_WITH_ITS_PAYMENT,
-      name: 'approve-proposal',
-      fields: { ...PROPOSAL_WITH_ITS_PAYMENT.fields, kind: 'one-off' }
-    } as ActIntent;
-    expect(await one.check(asked, {} as never)).toBeNull();
+    const one = approveProposalAction(
+      anApprovalReach({
+        now: () => NOW_MS,
+        pause: async () => {
+          /* waits for nothing */
+        },
+        reachFor: async () => reachOf(),
+        assets: registryWithTestPrivateForms(),
+        network: NET,
+        waitMs: 3,
+        everyMs: 1,
+        secrets: () => SECRETS_KEPT_NOWHERE,
+        kept: keptInMemory,
+        commitments: async () => MidnightCommitments,
+        ...AFTER_A_REMOVAL
+      })
+    );
+    const asked = intentNamed('approve-proposal', { ...PROPOSAL_WITH_ITS_PAYMENT.fields, kind: 'one-off' });
+    expect(await one.check(asked, HELD)).toBeNull();
     chainSays.now = [OPEN(1, 2), OPEN(2, 2)];
-    const { told } = await run(one as never, asked);
+    const { told } = await run(one, asked);
     /* RED WHEN: a one-off approved through the one approval is approved, charged or paid other than its own approval does it. */
     expect(t.calls.filter((c) => !c.startsWith('api'))).toEqual([
       'vendor-checked',
@@ -593,17 +608,12 @@ describe('a one-off is approved and paid through the one approval for every kind
     ]);
     expect(told).toEqual({ state: 'paid', approvals: 2, needed: 2, charge: 'none' });
     /* RED WHEN: the one approval accepts a kind no proposal of the company has, or a one-off with what it pays missing. */
-    expect(
-      (await one.check({ ...asked, fields: { ...asked.fields, kind: 'payroll' } } as ActIntent, {} as never))?.key
-    ).toBe('act.approve-proposal.why.not-a-proposal');
-    expect(
-      (
-        await one.check(
-          { ...asked, fields: { ...asked.fields, amount: undefined } } as unknown as ActIntent,
-          {} as never
-        )
-      )?.key
-    ).toBe('act.approve-proposal.why.not-a-proposal');
+    expect((await one.check({ ...asked, fields: { ...asked.fields, kind: 'payroll' } }, HELD))?.key).toBe(
+      'act.approve-proposal.why.not-a-proposal'
+    );
+    expect((await one.check(intentNamed('approve-proposal', { ...asked.fields, amount: undefined }), HELD))?.key).toBe(
+      'act.approve-proposal.why.not-a-proposal'
+    );
   });
 });
 
@@ -613,10 +623,10 @@ describe('every stop has its words, and one after a send never reads as nothing 
       const steps = action().steps(intent());
       const { ctx } = ctxWith();
       for (const s of steps.slice(0, i).filter((_s, n) => n !== 1)) await s.run(ctx);
-      return ((await steps[i]!.run(ctx).catch((x: unknown) => x)) as StepRefused).words.key;
+      return (await refusedAs(steps[i]!.run(ctx))).words.key;
     };
-    const handedOver = async (doors: any) => {
-      await doors.service.file('acc_1', { proposal: {}, salt: 'ab', tx: 'AAAA' }).catch(() => undefined);
+    const handedOver = async (doors: RaiseAsked[0]) => {
+      await doors.service.file?.('acc_1', { proposal: A_FILING, salt: 'ab', tx: 'AAAA' }).catch(() => undefined);
     };
     t.raise = async (doors) => {
       await handedOver(doors);
@@ -637,7 +647,7 @@ describe('every stop has its words, and one after a send never reads as nothing 
     expect(await stop(2)).toBe('act.one-off-payment.why.not-raised');
     t.raise = async () => ({ id: 'prp_abcdefghijkl', chainId: CHAIN_ID });
     t.payPrivately = async () => {
-      throw new op.PaymentNotYetSeen(VAULT as never, 'r1');
+      throw new op.PaymentNotYetSeen(VAULT, 'r1');
     };
     /* RED WHEN: a payment handed over and not yet seen reads as one to make again. */
     expect(await stop(4)).toBe('act.one-off-payment.why.payment-not-seen');
@@ -671,29 +681,29 @@ describe('every stop has its words, and one after a send never reads as nothing 
 describe("the doors are the wallet's own reads and the action's listed calls", () => {
   it('pays through the listed payout and charge calls, and reads the payments, the policy and the proposals from the chain and its records', async () => {
     const { ctx } = ctxWith();
-    const r = reachOf();
     const asked: string[] = [];
-    (r as any).api = async (path: string, init?: RequestInit) => {
-      asked.push(`${init?.method ?? 'GET'} ${path}`);
-      return [];
-    };
+    const r = reachOf({
+      api: async (path: string, init?: RequestInit) => {
+        asked.push(`${init?.method ?? 'GET'} ${path}`);
+        return [];
+      }
+    });
     const doors = payDoorsFor(
       ctx,
-      r as never,
-      {
+      r,
+      aOneOffPaymentReach({
         now: () => NOW_MS,
-        pause: async () => {},
-        secrets: () => ({ isTheWallets: true }) as never,
-        kept: () => ({ payments: {} as never, charges: {} as never })
-      } as never
+        pause: async () => {
+          /* waits for nothing */
+        },
+        secrets: () => SECRETS_KEPT_NOWHERE,
+        kept: keptInMemory
+      })
     );
-    await doors.service.payout(VAULT as never, 'AAAA').catch(() => undefined);
-    await doors.service.payoutPublicly(VAULT as never, 'AAAA').catch(() => undefined);
+    await doors.service.payout(VAULT, 'AAAA').catch(() => undefined);
+    await doors.service.payoutPublicly(VAULT, 'AAAA').catch(() => undefined);
     await doors.charge!('prp_abcdefghijkl', { tx: 'AAAA', filer: 'ff' }).catch(() => undefined);
-    const records = companyRecordsFor(r as never, { assets: registryWithTestPrivateForms() }, {
-      account: { paidMovementOf: (b: Uint8Array) => b, paidOnceOf: (b: Uint8Array) => b },
-      details: {}
-    } as never);
+    const records = companyRecordsFor(r, { assets: registryWithTestPrivateForms() }, await pureCircuits());
     await records.runs();
     await records.proposals!();
     const shape = intentShapeOf('one-off-payment')!;
@@ -702,25 +712,27 @@ describe("the doors are the wallet's own reads and the action's listed calls", (
     expect(asked).toEqual([
       `POST /api/accounts/acc_1/vaults/${VAULT}/payout`,
       `POST /api/accounts/acc_1/vaults/${VAULT}/public-payout`,
-      'POST /api/proposals/prp_abcdefghijkl/charge',
+      'POST /api/accounts/acc_1/proposals/prp_abcdefghijkl/charge',
       'GET /api/accounts/acc_1/runs',
       'GET /api/accounts/acc_1/proposals'
     ]);
     /* RED WHEN: the vault's secret is not the one this wallet keeps, or the chain is read through anything but this wallet's indexer. */
-    expect((doors.secretKeptHere as unknown as { isTheWallets?: boolean }).isTheWallets).toBe(true);
+    expect(doors.secretKeptHere).toBe(SECRETS_KEPT_NOWHERE);
     expect(await doors.indexer()).toEqual(r.chain.indexer);
     /* RED WHEN: the account's record of payments is read from anything but this wallet's chain read. */
     expect((await records.payments.read(['e1'])).entries).toBe(1);
     /* RED WHEN: where a proposal stands is read without this wallet's seat, so whether its approval is already counted is never said. */
-    const seats: Array<string | undefined> = [];
-    (r as any).builder = {
-      ...r.builder,
-      roundsOnChain: async (q: { seat?: string }) => {
-        seats.push(q.seat);
-        return {};
+    const seats: (string | undefined)[] = [];
+    const seen = reachOf({
+      builder: {
+        ...r.builder,
+        roundsOnChain: async (q) => {
+          seats.push(q.seat);
+          return {};
+        }
       }
-    };
-    await companyRecordsFor(r as never, { assets: registryWithTestPrivateForms() }, {} as never).roundsOnChain!([
+    });
+    await companyRecordsFor(seen, { assets: registryWithTestPrivateForms() }, await pureCircuits()).roundsOnChain!([
       'ab'.repeat(32)
     ]);
     expect(seats).toEqual([SEAT.signingSecret]);
@@ -734,15 +746,10 @@ describe("a payment to a vendor entry is asked by the entry, and approved only f
 
   it("takes the vendor entry beside the address, shown as the page's words, and refuses one that is not a vendor entry's id", async () => {
     /* RED WHEN: the vendor entry the page names is dropped, so the payment is raised to the address alone. */
-    expect(
-      (oneOffAskedOf(intent({ vendor: VENDOR }), NET, registryWithTestPrivateForms()) as { payee: { ref: string } })
-        .payee.ref
-    ).toBe(VENDOR);
-    expect(
-      (oneOffAskedOf(intent(), NET, registryWithTestPrivateForms()) as { payee: { ref: null } }).payee.ref
-    ).toBeNull();
+    expect(askedOf(intent({ vendor: VENDOR })).payee.ref).toBe(VENDOR);
+    expect(askedOf(intent()).payee.ref).toBeNull();
     /* RED WHEN: a vendor entry is named by anything but its id. */
-    expect((await action().check(intent({ vendor: 'ven_nothex' }), {} as never))?.key).toBe(
+    expect((await action().check(intent({ vendor: 'ven_nothex' }), HELD))?.key).toBe(
       'act.one-off-payment.why.not-a-payment'
     );
     const keys = (await action().shown(TO_THE_VENDOR)).map((l) => [l.key, l.from]);
@@ -772,7 +779,7 @@ describe("a payment to a vendor entry is asked by the entry, and approved only f
     const { ctx } = ctxWith(TO_THE_VENDOR);
     await steps[0]!.run(ctx);
     /* RED WHEN: a one-off whose address is not the vendor entry's is approved. */
-    const refused = (await steps[2]!.run(ctx).catch((x: unknown) => x)) as StepRefused;
+    const refused = await refusedAs(steps[2]!.run(ctx));
     expect(refused.words.key).toBe('act.one-off-payment.why.not-as-shown');
     expect(t.calls).not.toContain('approve');
     /* RED WHEN: a record naming another vendor entry, or none, than the window showed is approved. */
@@ -783,9 +790,7 @@ describe("a payment to a vendor entry is asked by the entry, and approved only f
       const again = action().steps(TO_THE_VENDOR);
       const c = ctxWith(TO_THE_VENDOR).ctx;
       await again[0]!.run(c);
-      expect(((await again[2]!.run(c).catch((x: unknown) => x)) as StepRefused).words.key).toBe(
-        'act.one-off-payment.why.not-as-shown'
-      );
+      expect((await refusedAs(again[2]!.run(c))).words.key).toBe('act.one-off-payment.why.not-as-shown');
     }
   });
 
@@ -800,7 +805,7 @@ describe("a payment to a vendor entry is asked by the entry, and approved only f
       const steps = action().steps(TO_THE_VENDOR);
       const { ctx } = ctxWith(TO_THE_VENDOR);
       await steps[0]!.run(ctx);
-      const refused = (await steps[2]!.run(ctx).catch((x: unknown) => x)) as StepRefused;
+      const refused = await refusedAs(steps[2]!.run(ctx));
       expect(t.calls).not.toContain('approve');
       return refused.words.key;
     };
@@ -827,9 +832,9 @@ describe("a payment to a vendor entry is asked by the entry, and approved only f
 
   it("reads the company's vendors through its own records, with the calls the action lists", async () => {
     const records = companyRecordsFor(
-      reachOf() as never,
+      reachOf(),
       { assets: registryWithTestPrivateForms(), network: NET },
-      {} as never
+      await pureCircuits()
     );
     /* RED WHEN: the wallet has no way to read the vendor entry a payment names. */
     expect(typeof records.vendors).toBe('function');
@@ -856,9 +861,7 @@ describe('approving names the payment, and the wallet approves nothing but what 
       const { ctx } = ctxWith(PROPOSAL_WITH_ITS_PAYMENT);
       await steps[0]!.run(ctx);
       /* RED WHEN: a record whose payment differs from the one the window showed is approved or paid. */
-      expect(((await steps[2]!.run(ctx).catch((x: unknown) => x)) as StepRefused).words.key, field).toBe(
-        'act.one-off-payment.why.not-as-shown'
-      );
+      expect((await refusedAs(steps[2]!.run(ctx))).words.key, field).toBe('act.one-off-payment.why.not-as-shown');
       expect(t.calls, field).not.toContain('approve');
     }
     for (const payee of [
@@ -870,9 +873,7 @@ describe('approving names the payment, and the wallet approves nothing but what 
       const { ctx } = ctxWith(PROPOSAL_WITH_ITS_PAYMENT);
       await steps[0]!.run(ctx);
       /* RED WHEN: a record paying another address, or under another name, than the window showed is approved. */
-      expect(((await steps[2]!.run(ctx).catch((x: unknown) => x)) as StepRefused).words.key, payee.name).toBe(
-        'act.one-off-payment.why.not-as-shown'
-      );
+      expect((await refusedAs(steps[2]!.run(ctx))).words.key, payee.name).toBe('act.one-off-payment.why.not-as-shown');
     }
   });
 
@@ -890,9 +891,7 @@ describe('approving names the payment, and the wallet approves nothing but what 
     const { ctx } = ctxWith(PROPOSAL_WITH_ITS_PAYMENT);
     await steps[0]!.run(ctx);
     /* RED WHEN: the service's answer about another proposal is relabelled as this one's and handed to the approval. */
-    expect(((await steps[2]!.run(ctx).catch((x: unknown) => x)) as StepRefused).words.key).toBe(
-      'act.one-off-payment.why.not-approved'
-    );
+    expect((await refusedAs(steps[2]!.run(ctx))).words.key).toBe('act.one-off-payment.why.not-approved');
     expect(t.calls).not.toContain('approve');
   });
 
@@ -907,12 +906,9 @@ describe('approving names the payment, and the wallet approves nothing but what 
     const raised = await run(
       action({
         holders: async () => ({
+          ...holdersAdopting([VAULT]),
           seats: ['aa'.repeat(32)],
-          committee: [],
-          threshold: 1,
-          approvals: 1,
           vaultThresholds: [{ vault: VAULT, threshold: 3 }],
-          adoptedVaults: [VAULT],
           account: ACCOUNT
         })
       }),
@@ -959,7 +955,7 @@ describe('the window says only what the settlement gives', () => {
   });
 
   it("opens the window inside the policy period holding now, at its start when now is its first minutes, and closes it at that period's end", async () => {
-    let asked: any = null;
+    let asked = null as RaiseAsked[1] | null;
     t.raise = async (_d, input) => {
       asked = input;
       return { id: 'prp_abcdefghijkl', chainId: CHAIN_ID };
@@ -979,11 +975,11 @@ describe('the window says only what the settlement gives', () => {
     t.policy = policy(NOW - 60n);
     await run(action());
     /* RED WHEN: in a period's first minutes the window opens in the period before, so it cannot be charged. */
-    expect([asked.opensAt, asked.closesAt]).toEqual([NOW - 60n, NOW - 60n + 86_400n]);
+    expect([asked?.opensAt, asked?.closesAt]).toEqual([NOW - 60n, NOW - 60n + 86_400n]);
     t.policy = policy(NOW + 60n - 86_400n);
     await run(action());
     /* RED WHEN: a minute before a period ends the window runs past it, or opens later than five minutes ago. */
-    expect([asked.opensAt, asked.closesAt]).toEqual([NOW - 300n, NOW + 60n]);
+    expect([asked?.opensAt, asked?.closesAt]).toEqual([NOW - 300n, NOW + 60n]);
     /* RED WHEN: the window's shortness near a period's end goes unsaid. */
     expect(WORDS['act.one-off-payment.shown.window']).toMatch(/shorter/u);
   });
@@ -992,22 +988,23 @@ describe('the window says only what the settlement gives', () => {
 describe('every step of the action runs in its order, and the company is read again after an upkeep that changed it', () => {
   it('runs the upkeep first, reads the company again for the raise, and runs the upkeep last', async () => {
     let reads = 0;
-    const a = oneOffPaymentAction({
-      chain: () => ({}) as never,
-      builder: () => ({}) as never,
-      now: () => NOW_MS,
-      pause: async () => {},
-      secrets: () => ({}) as never,
-      reachFor: async () => {
-        reads += 1;
-        return reachOf() as never;
-      },
-      assets: registryWithTestPrivateForms(),
-      network: NET,
-      waitMs: 3,
-      everyMs: 1,
-      kept: () => ({ payments: {} as never, charges: {} as never })
-    });
+    const a = oneOffPaymentAction(
+      aOneOffPaymentReach({
+        now: () => NOW_MS,
+        pause: async () => {
+          /* waits for nothing */
+        },
+        reachFor: async () => {
+          reads += 1;
+          return reachOf();
+        },
+        assets: registryWithTestPrivateForms(),
+        network: NET,
+        waitMs: 3,
+        everyMs: 1,
+        kept: keptInMemory
+      })
+    );
     const { ctx } = ctxWith();
     for (const s of a.steps(intent())) await s.run(ctx);
     /* RED WHEN: the upkeep is not run first and last around the raise, charge and payment. */
@@ -1047,11 +1044,14 @@ describe('a step that is not reached says so, and no stop after a send reads as 
       const steps = action().steps(over);
       const { ctx, told } = ctxWith(over);
       for (const s of [0, 2, 3, 4].filter((n) => n < i)) await steps[s]!.run(ctx);
-      const e = await steps[i]!.run(ctx).catch((x: unknown) => x);
-      return { key: (e as StepRefused | undefined)?.words?.key, told };
+      const e = await steps[i]!.run(ctx).then(
+        () => undefined,
+        (x: unknown) => x
+      );
+      return { key: e instanceof StepRefused ? e.words.key : undefined, told };
     };
     t.charge = async (doors) => {
-      await doors.charge('prp_abcdefghijkl', { tx: 'AAAA', filer: 'ff' }).catch(() => undefined);
+      await doors.charge?.('prp_abcdefghijkl', { tx: 'AAAA', filer: 'ff' }).catch(() => undefined);
       throw new Error('the chain refused it: not enough approvals yet');
     };
     /* RED WHEN: a charge handed to the page is told as awaiting approvals, as if nothing was sent. */
@@ -1074,7 +1074,7 @@ describe('a step that is not reached says so, and no stop after a send reads as 
     expect(short.key).toBeUndefined();
     expect(short.told['state']).toBe('awaiting-approvals');
     t.payPrivately = async () => {
-      throw new op.PaymentNotAsBuilt(VAULT as never, 'r1', 'other');
+      throw new op.PaymentNotAsBuilt(VAULT, 'r1', 'other');
     };
     /* RED WHEN: a payment the network shows other than as built is told as a plain failure. */
     expect((await stopAt(4)).key).toBe('act.one-off-payment.why.payment-not-as-built');
@@ -1088,22 +1088,18 @@ describe('a step that is not reached says so, and no stop after a send reads as 
       throw new LegNotRaisedHere('no such one-off');
     };
     /* RED WHEN: a one-off this wallet cannot find after its proposal was sent is told with payroll's "nothing was written down or sent". */
-    expect(((await steps[3]!.run(ctx).catch((x: unknown) => x)) as StepRefused).words.key).toBe(
-      'act.one-off-payment.why.not-found'
-    );
+    expect((await refusedAs(steps[3]!.run(ctx))).words.key).toBe('act.one-off-payment.why.not-found');
     t.toPay = async () => ORDER('shielded');
     chainSays.now = [OPEN(1, 1), { held: 'closed', approvals: 0 }];
     t.charge = async (doors) => {
-      await doors.charge('prp_abcdefghijkl', { tx: 'AAAA', filer: 'ff' }).catch(() => undefined);
+      await doors.charge?.('prp_abcdefghijkl', { tx: 'AAAA', filer: 'ff' }).catch(() => undefined);
       throw new Error("the charge was sent, and the chain your wallet reads no longer holds this run's proposal open");
     };
     const again = action().steps(intent());
     const fresh = ctxWith();
     for (const s of [0, 2]) await again[s]!.run(fresh.ctx);
     /* RED WHEN: a charge sent onto a proposal the network then shows closed is told as "did not confirm it went". */
-    expect(((await again[3]!.run(fresh.ctx).catch((x: unknown) => x)) as StepRefused).words.key).toBe(
-      'act.one-off-payment.why.closed'
-    );
+    expect((await refusedAs(again[3]!.run(fresh.ctx))).words.key).toBe('act.one-off-payment.why.closed');
   });
 
   it('tells the claim and seat stops what to do next, and the window as the code sets it', () => {

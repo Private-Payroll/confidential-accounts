@@ -117,18 +117,15 @@ const atTheLegsRaise = () => vi.setSystemTime(now * 1000);
 const afterTheLegsWindow = () => vi.setSystemTime((now + 60) * 1000);
 
 const { store } = database;
-await store.putUser(
-  {
-    id: USER,
-    email: 'ada@retry-once.example',
-    name: 'ada',
-    keyBundle: null,
-    keyBundleVersion: 0,
-    walletKey: walletKeyOf(addressOfSlot(SLOT, NETWORK)),
-    createdAt: '2026-09-23T00:00:00.000Z'
-  },
-  0
-);
+await store.makePerson({
+  id: USER,
+  email: 'ada@retry-once.example',
+  name: 'ada',
+  keyBundle: null,
+  keyBundleVersion: 0,
+  walletKey: walletKeyOf(addressOfSlot(SLOT, NETWORK)),
+  createdAt: '2026-09-23T00:00:00.000Z'
+});
 const accounts = new AccountService(store, ledger, MidnightCommitments);
 
 /** A company with three people on one private leg, raised and held by the chain. */
@@ -145,11 +142,12 @@ const aCompany = async (name: string, legWindowOpen = false) => {
   );
   const { viewingKey } = created;
   const account = created.account.id;
-  const rec = (await store.getAccount(account))!;
-  for (const s of openAccount(rec, viewingKey, await store.newestRoster(account)).signers)
+  const company = store.at(created.scope);
+  const rec = (await company.read((r) => r.getAccount()))!;
+  for (const s of openAccount(rec, viewingKey, await company.read((reads) => reads.newestRoster())).signers)
     if (typeof s.leafCommitment === 'string') signerLeaves.set(`${account} ${s.id}`, s.leafCommitment);
   const seat = created.secrets[0]!;
-  await seats.claimOn(store, account, USER, seat.signingSecret, 0x63);
+  await seats.claimOn(company, account, USER, seat.signingSecret, 0x63);
   const sealedState = (await ledger.fetch(account, 0))!.sealedState;
   const here = {
     accountId: account,
@@ -171,19 +169,21 @@ const aCompany = async (name: string, legWindowOpen = false) => {
     })
   );
   const companyAddress = rec.contractAddress ?? null;
-  const runId = await aRunDrawnHere(store, here, '2026-08', people, companyAddress);
+  const runId = await aRunDrawnHere(company, here, '2026-08', people, companyAddress);
   const window = legWindowOpen ? WINDOW : LEG_WINDOW;
   const by = { seat: seat.signerId, signingSecret: seat.signingSecret as Hex, vault: VAULT, account: companyAddress };
   /* The leg, raised and written down on Ada's device; it is sent to the chain over the served route once the server is up. */
-  const written = await aLegWrittenDownHere(store, here, runId, people, {
+  const written = await aLegWrittenDownHere(company, here, runId, people, {
     ...by,
     opensAt: BigInt(window.opensAt),
     closesAt: BigInt(window.closesAt),
     createdAt: new Date(now * 1000).toISOString()
   });
-  const legLeaves = openSealedRun((await store.getRun(runId))!, viewingKey as Hex).payout![LEG]!.leaves as Hex[];
+  const legLeaves = openSealedRun((await company.read((r) => r.getRun(runId)))!, viewingKey as Hex).payout![LEG]!
+    .leaves as Hex[];
   return {
     account,
+    company,
     viewingKey,
     runId,
     seat,
@@ -199,7 +199,7 @@ type Company = Awaited<ReturnType<typeof aCompany>>;
 
 /* A retry of the people at `indices`, raised and written down on Ada's device once the leg's window has closed. */
 const aRetry = (c: Company, indices: number[]) =>
-  aRetryWrittenDownHere(store, c.here, c.runId, indices, {
+  aRetryWrittenDownHere(c.company, c.here, c.runId, indices, {
     ...c.by,
     opensAt: BigInt(WINDOW.opensAt),
     closesAt: BigInt(WINDOW.closesAt),
@@ -238,7 +238,8 @@ const call = async (method: string, path: string, opts: { token?: string; body?:
 };
 
 /** The leg as the service keeps it now, opened with the company's key. */
-const legNow = async (c: Company) => openSealedRun((await store.getRun(c.runId))!, c.viewingKey as Hex).payout![LEG]!;
+const legNow = async (c: Company) =>
+  openSealedRun((await c.company.read((r) => r.getRun(c.runId)))!, c.viewingKey as Hex).payout![LEG]!;
 const retriesOf = async (c: Company) => (await legNow(c)).retries ?? [];
 /** The company's runs and proposals as a signer's device reads them, from the database the server serves. */
 const recordsOf = (c: Company) =>
@@ -247,7 +248,7 @@ const recordsOf = (c: Company) =>
     person: USER,
     sealedState: c.sealedState,
     registry: productAssets,
-    kept: () => store,
+    kept: () => c.company,
     openOnChain: async () => (await ledger.status(c.account))?.openProposals ?? []
   });
 
@@ -264,7 +265,7 @@ beforeAll(async () => {
   /* Ada's device sends what it wrote down over the served routes: each leg while its window is open, then each retry once it has closed. */
   const sendFromAda = async (c: Company, id: string, order: () => Promise<unknown>) => {
     const tx = Buffer.from(JSON.stringify({ signer: c.seat.signerId, order: await order() })).toString('base64');
-    const r = await call('POST', `/api/proposals/${id}/send`, {
+    const r = await call('POST', `/api/accounts/${c.account}/proposals/${id}/send`, {
       token,
       body: { tx, version: DEVICE_RAISE_VERSION, filer: c.filer }
     });
@@ -388,7 +389,7 @@ const paysHere = async (c: Company, retry?: string) => {
 describe('1. AN APPROVED PRIVATE RETRY IS PAID, AND ONLY ITS PEOPLE ARE PAID', () => {
   it('the device makes the payments of the retry named, against its own round, and only the people it names', async () => {
     const c = seeded.paysARetry;
-    const retryRecord = (await store.getProposal(approvedRetry.proposalId))!;
+    const retryRecord = (await c.company.read((r) => r.getProposal(approvedRetry.proposalId)))!;
     /* The chain holds the retry with the one approval a threshold of one needs: a signer's device reads it as approved. */
     const held = (await ledger.status(c.account))?.openProposals.find(
       (p) => p.id.toLowerCase() === retryRecord.chainId.toLowerCase()

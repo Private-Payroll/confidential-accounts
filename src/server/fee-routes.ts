@@ -12,14 +12,9 @@ import { feeAnswerCodeOf } from '../midnight/sponsor.js';
 import { refusalForProven, refusalUnlessOnlyACallTo } from '../wiring/proven-submission.js';
 import { isListedRegistry, REGISTRY_PUT, registryPutRefusal } from '../wiring/registry-call-checks.js';
 import { movesNothing, vaultCallRefusal } from '../wiring/vault-call-checks.js';
-import {
-  type CompanyVaultReads,
-  fold,
-  HEX64,
-  personOf,
-  toBase64,
-  VAULT_TX_LIMIT
-} from './company-vault-reads-and-sends.js';
+import { personSignedInOf } from './authed.js';
+import { type CompanyVaultReads, fold, HEX64, toBase64, VAULT_TX_LIMIT } from './company-vault-reads-and-sends.js';
+import { companyScopeOf } from './request-scope.js';
 import { answerHeld, claimed } from './send-claims.js';
 import type { vaultStartRoutes } from './vault-start-routes.js';
 
@@ -55,7 +50,7 @@ export function feeRoutes(
   reads: CompanyVaultReads,
   startStepMayGo: ReturnType<typeof vaultStartRoutes>['startStepMayGo']
 ): void {
-  const { deps, now, guard, accountOf, NO_COMPANY, whyNotFunded } = reads;
+  const { deps, now, guard, companyOf, accountOf, NO_COMPANY, whyNotFunded } = reads;
 
   /*
    * A refusal by the call's own checks is marked `callRefused` and is final, so a wallet offers no other way to pay; a
@@ -102,7 +97,9 @@ export function feeRoutes(
         arrival: 'proven-moving-nothing'
       };
     }
-    const record = HEX64.test(contract) ? await deps.store.getCompanyVault(contract) : null;
+    const record = HEX64.test(contract)
+      ? await deps.store.at(companyScopeOf(res)).read((rows) => rows.getCompanyVault(contract))
+      : null;
     if (!record || record.accountId !== account.id)
       return callRefused(res, 404, 'this company has no vault at that address. Nothing was sent.');
     if (
@@ -112,6 +109,7 @@ export function feeRoutes(
       return null;
     if (kind === 'payout' || kind === 'merge' || kind === 'public-payout') {
       const unvouched = await whyNotFunded(
+        companyOf(res),
         record.vault,
         company.address,
         undefined,
@@ -236,7 +234,7 @@ export function feeRoutes(
         .json({ nothingWasSent: true, error: 'this deployment pays no fees, so no fee was added. Nothing was sent.' });
       return;
     }
-    const account = await accountOf(req);
+    const account = await accountOf(res);
     const company = await deps.company(account.id);
     if (company === null) {
       callRefused(res, 409, `${NO_COMPANY} Nothing was sent.`);
@@ -258,7 +256,7 @@ export function feeRoutes(
       });
       return;
     }
-    const member = personOf(req);
+    const member = personSignedInOf(res).person;
     const holding = (whose: string) =>
       `fee sponsorship is already holding a call handed back ${whose}, and holds one at a time. ` +
       'Nothing was sent. Send this once that call has gone.';
@@ -266,7 +264,7 @@ export function feeRoutes(
       res.status(503).json({ nothingWasSent: true, error: holding('to you') });
       return;
     }
-    const claim = await claimed(deps.store, account.id, 'fee', HANDED_BACK_HELD_MS);
+    const claim = await claimed(deps.store.at(companyScopeOf(res)), 'fee', HANDED_BACK_HELD_MS);
     if (claim === null) {
       answerHeld(res, holding('for this company'));
       return;
@@ -286,7 +284,7 @@ export function feeRoutes(
       typeof booking !== 'string' ||
       held === undefined ||
       held.company !== String(req.params.id) ||
-      held.member !== personOf(req)
+      held.member !== personSignedInOf(res).person
     ) {
       res.json({ done: false });
       return;

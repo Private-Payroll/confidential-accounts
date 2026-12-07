@@ -22,6 +22,7 @@ import {
 import { openPerson, peopleOnTheWire, peopleServed, sealPerson } from '../core/person-record.js';
 import type { RosterEmployee, SealedAccount } from '../core/types.js';
 import { type PostgresStore } from '../db/postgres-store.js';
+import type { CompanyWriteScopeOf } from '../db/scopes.js';
 import type { PostgresCompanyRecords } from '../db/vault-records.js';
 import { companyRecordEntry } from '../midnight/record-manifest.js';
 import {
@@ -40,9 +41,12 @@ import { aDatabaseForThisFile } from '../testing/fresh-store.js';
 import { keptNowIn } from '../testing/kept-now.js';
 import { portOf } from '../testing/port-of.js';
 import { heldEntering } from '../testing/record-tree-double.js';
+import { theMembersScope } from '../testing/scopes-through-their-checks.js';
 import { readRoutesOverSend } from '../testing/service-routes-in-memory.js';
+import { signedInByTheTestHeader } from '../testing/signed-in-here.js';
 import { storeReachOver } from '../testing/writes-over-a-send.js';
 import { companyRecordsRoutes, fileCompanyRecord } from './company-records-route.js';
+import { companyCheck } from './readers-route.js';
 import { type DirectoryChainRead, directoryOf, seatDirectoryRoutes } from './seat-directory-route.js';
 
 const CO = 'acc_people';
@@ -113,6 +117,12 @@ const store = (): PostgresStore => db().store;
 const keptNow = keptNowIn(store);
 /** The company's records, its roster and its people among them, as the service keeps them, on the same database. */
 const records = (): PostgresCompanyRecords => db().records;
+/** The scope the company check makes for `person` in `company`, or a refusal when they are not its member. */
+const membersScope = (person: string, company: string): Promise<CompanyWriteScopeOf> =>
+  theMembersScope(db().sql, person, company);
+/** The company's records read and filed under the scope the check makes for one of its members. */
+const recordsUnder = async (company: string) =>
+  records().under(await membersScope(company === OTHER ? 'eve' : 'ada', company));
 let chain: ChainHolders | null = null;
 /** The chain as the server reads it, each company's account on its own once both are set up; `chain` while they are. */
 const chains = new Map<string, ChainHolders | null>();
@@ -133,25 +143,16 @@ beforeAll(async () => {
   await keptNow.account(accountOf(CO, ['ada', 'bo'], LABEL, ADDRESS));
   await keptNow.account(accountOf(OTHER, ['eve'], OTHER_LABEL, OTHER_ADDRESS));
   const app = express();
-  app.use((req, _res, next) => {
-    const p = req.headers['x-test-person'];
-    if (typeof p === 'string') req.userId = p;
-    next();
-  });
-  const signedIn: express.RequestHandler = (req, res, next) =>
-    req.userId ? next() : res.status(401).json({ error: 'sign in' });
-  const member: express.RequestHandler = async (req, res, next) =>
-    (await store().getAccount(String(req.params.id)))?.memberUserIds.includes(req.userId!)
-      ? next()
-      : res.status(404).json({ error: 'account not found' });
+  const signedIn = signedInByTheTestHeader(() => db().sql);
+  const member = companyCheck;
   app.use(seatDirectoryRoutes({ signedIn, member, store: store(), chain: chainRead }));
   app.use(
     companyRecordsRoutes({
       signedIn,
       member,
       records: records(),
-      accountOf: async (id) => await store().getAccount(id),
-      directoryOf: (id) => directoryOf(store(), chainRead, id)
+      store: store(),
+      directoryOf: (scope) => directoryOf(store(), chainRead, scope)
     })
   );
   await new Promise<void>((resolve) => {
@@ -217,67 +218,73 @@ const dana = (over: Partial<RosterEmployee> = {}): RosterEmployee => ({
   ...over
 });
 /** A person version filed through the one filing check every people route files through (`fileCompanyRecord`), in `person`'s session. */
-const put = (person: string, rec: SealedCompanyRecord, signer: Hex | null) =>
-  fileCompanyRecord(
+const put = async (person: string, rec: SealedCompanyRecord, signer: Hex | null) => {
+  const scope = await membersScope(person, rec.company);
+  return fileCompanyRecord(
     {
-      records: records(),
-      accountOf: async (id) => await store().getAccount(id),
-      directoryOf: (id) => directoryOf(store(), chainRead, id)
+      records: records().under(scope),
+      accountOf: () =>
+        store()
+          .at(scope)
+          .read((r) => r.getAccount()),
+      directoryNow: () => directoryOf(store(), chainRead, scope)
     },
     person,
     { company: rec.company, kind: 'person', id: rec.id },
     rec.version,
     JSON.parse(JSON.stringify(toCompanyWire(signer === null ? rec : signCompanyFiling(rec, signer))))
   );
+};
 
 describe("A PERSON IS FILED FROM A SEAT'S DEVICE, AND THE SERVICE KEEPS THAT ONE COPY WITH THE COMPANY'S RECORDS", () => {
   it("A PERSON A SEAT FILED IS KEPT WITH THE COMPANY'S OTHER RECORDS AND NOWHERE ELSE, AND THE NEXT VERSION REPLACES IT", async () => {
     expect((await put('ada', sealPerson(dana(), 1, 0, KEY), ADA.signing.secret)).status).toBe(201);
     /* RED WHEN: a person is filed anywhere but the store of the company's records. */
-    expect((await records().peopleOf(CO)).map((r) => [r.id, r.version, r.facts?.status])).toEqual([
+    expect((await (await recordsUnder(CO)).peopleOf()).map((r) => [r.id, r.version, r.facts?.status])).toEqual([
       ['emp_dana', 1, 'pending']
     ]);
-    expect(await records().companyOfPerson('emp_dana')).toBe(CO);
+    expect(await (await recordsUnder(OTHER)).peopleOf()).toEqual([]);
     const key = newWrappingKeypair().publicKey;
     expect(
       (await put('ada', sealPerson(dana({ wrappingPublicKey: key, title: 'Lead' }), 2, 0, KEY), ADA.signing.secret))
         .status
     ).toBe(201);
     /* RED WHEN: a reader takes the first version, not the newest. */
-    const [newest] = await records().peopleOf(CO);
+    const [newest] = await (await recordsUnder(CO)).peopleOf();
     expect(openPerson(newest!, KEY).title).toBe('Lead');
     /* RED WHEN: the payslip key the person's slips are sealed to is kept beside the seal, where the service reads it. */
     expect(newest!.facts).toEqual({ status: 'pending' });
     expect(openPerson(newest!, KEY).wrappingPublicKey).toBe(key);
     /* Nothing readable about the person is kept beside the seal; the salary by its field's name, since its digits are hex and could match ciphertext by chance. */
-    const stored = canonical(await records().versions(CO, 'person', 'emp_dana'));
+    const stored = canonical(await (await recordsUnder(CO)).versions('person', 'emp_dana'));
     for (const text of ['Dana Whitfield', 'dana@acme.co', 'Lead', 'baseAmount', key])
       expect(stored).not.toContain(text);
   });
 
-  it("REFUSES AN UNSIGNED PERSON, ONE SIGNED IN ANOTHER'S SESSION, A ROLE THAT MAY NOT FILE ONE, AND ANOTHER COMPANY'S ID", async () => {
+  it("REFUSES AN UNSIGNED PERSON, ONE SIGNED IN ANOTHER'S SESSION, A ROLE THAT MAY NOT FILE ONE, AND KEEPS AN ID APART PER COMPANY", async () => {
     const next = sealPerson(dana({ title: 'Staff' }), 3, 0, KEY);
     /* RED WHEN: a person record nobody signed is filed. */
     expect((await put('ada', next, null)).body).toMatchObject({ refused: 'not-signed' });
     /* RED WHEN: a person record signed by one seat is filed in another person's session. */
     expect((await put('bo', next, ADA.signing.secret)).body).toMatchObject({ refused: 'no-entry' });
-    /* RED WHEN: a member of another company files a person into this one: their seat has no entry here. */
-    expect((await put('eve', next, EVE.signing.secret)).body).toMatchObject({ refused: 'no-entry' });
+    /* RED WHEN: the company check makes a member of another company a scope to file a person into this one. */
+    await expect(membersScope('eve', CO)).rejects.toThrow(/not a member/u);
     /* RED WHEN: the general record route files a person past the people routes' rules - a second door for the same record. */
     const twin = await sendAs('ada')(`/api/accounts/${CO}/records/person/emp_dana/3`, {
       method: 'PUT',
       body: JSON.stringify(toCompanyWire(signCompanyFiling(next, ADA.signing.secret)))
     });
     expect([twin.status, bodyField(twin.body, 'refused')]).toEqual([405, 'not-this-route']);
-    /* RED WHEN: an id already on another company's payroll is taken over by this one. */
+    /* RED WHEN: an id on another company's payroll is refused here, or filing it changes that company's person. */
     const theirs = sealPerson(dana({ id: 'emp_dana', accountId: OTHER }), 1, 0, OTHER_KEY);
-    expect((await put('eve', theirs, EVE.signing.secret)).body).toMatchObject({ refused: 'another-companys-record' });
+    expect((await put('eve', theirs, EVE.signing.secret)).status).toBe(201);
     /* RED WHEN: a person is served to another company by id. */
-    expect(
-      (await sendAs('eve')(`/api/accounts/${OTHER}/records/person/emp_dana`, { method: 'GET' })).body
-    ).toMatchObject({ filed: null });
-    expect((await records().versions(CO, 'person', 'emp_dana')).map((r) => r.version)).toEqual([1, 2]);
-    expect(await records().peopleOf(OTHER)).toEqual([]);
+    const served = await sendAs('eve')(`/api/accounts/${OTHER}/records/person/emp_dana`, { method: 'GET' });
+    expect(served.body).toMatchObject({ filed: toCompanyWire(signCompanyFiling(theirs, EVE.signing.secret)) });
+    expect((await (await recordsUnder(CO)).versions('person', 'emp_dana')).map((r) => r.version)).toEqual([1, 2]);
+    expect((await (await recordsUnder(OTHER)).peopleOf()).map((r) => [r.company, r.id, r.version])).toEqual([
+      [OTHER, 'emp_dana', 1]
+    ]);
   });
 
   it('THE PEOPLE READ REFUSES A VERSION WITH THE PAYSLIP KEY BESIDE ITS SEAL FOR THAT PERSON ALONE, AND READS EVERYBODY ELSE', () => {
@@ -380,14 +387,17 @@ describe("A PERSON IS FILED FROM A SEAT'S DEVICE, AND THE SERVICE KEEPS THAT ONE
       viewingKey: KEY,
       holders,
       attested,
-      filings: async () => await store().directoryFilingsOf(CO),
+      filings: async () =>
+        store()
+          .at(await membersScope('ada', CO))
+          .read((r) => r.directoryFilingsOf()),
       leaves: leavesOfTheContract,
       /* Every version Ada's seat filed, entered by her seat; nothing anchored yet. Each is judged by the directory this device reads. */
       anchored: async (directory) =>
         heldEntering(
           CO,
           [
-            ...(await records().versions(CO, 'person', 'emp_dana'))
+            ...(await (await recordsUnder(CO)).versions('person', 'emp_dana'))
               .filter((r) => r.filedBy?.publicKey === ADA.signing.publicKey)
               .map((r) => ({ entry: companyRecordEntry(r), signingSecret: ADA.signing.secret })),
             ...named
@@ -399,7 +409,7 @@ describe("A PERSON IS FILED FROM A SEAT'S DEVICE, AND THE SERVICE KEEPS THAT ONE
   };
 
   it('AN ENTRY FOR A PERSON FROM A SEAT NO DEVICE BELIEVES IS NOT THE COMPANY NAMING A VERSION; ONE FROM A SEAT THAT IS BELIEVED IS', async () => {
-    const v2 = (await records().get(CO, 'person', 'emp_dana'))!;
+    const v2 = (await (await recordsUnder(CO)).get('person', 'emp_dana'))!;
     const next = (body: string): SealedCompanyRecord => ({
       ...v2,
       version: v2.version + 1,
@@ -433,8 +443,8 @@ describe("A PERSON IS FILED FROM A SEAT'S DEVICE, AND THE SERVICE KEEPS THAT ONE
       new HttpCompanyRecordStore(CO, storeReachOver(viewedSend('ada'), CO), ADA.signing.secret, judge);
     expect((await deviceAtAStep().get('person', 'emp_dana'))!.version).toBe(2);
     /* The service writes a version with no seat's signature. */
-    const { filedBy: _signature, ...unsigned } = (await records().get(CO, 'person', 'emp_dana'))!;
-    await records().put({ ...unsigned, version: 3, facts: { ...unsigned.facts!, status: 'leaver' } });
+    const { filedBy: _signature, ...unsigned } = (await (await recordsUnder(CO)).get('person', 'emp_dana'))!;
+    await (await recordsUnder(CO)).put({ ...unsigned, version: 3, facts: { ...unsigned.facts!, status: 'leaver' } });
     /* RED WHEN: a person version no seat signed is believed because the service served it. */
     await expect(deviceAtAStep().get('person', 'emp_dana')).rejects.toBeInstanceOf(FilingNotBelieved);
     /* The service answers that it holds no version of Dana, and no list of her versions, while her seat's entries name two. */

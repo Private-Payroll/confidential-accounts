@@ -3,12 +3,15 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 vi.mock('midnight-identity/network', async (original) =>
   (await import('../testing/a-test-network.js')).aBuildForTheTestNetwork(original)
 );
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import type { Server } from 'node:http';
 import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
+import { fileURLToPath } from 'node:url';
 
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import postgres from 'postgres';
 
+import { filesUnder, isShippingCode } from '../../packages/ui/src/rules/source-rules.test-support.js';
 import type { Hex } from '../core/crypto.js';
 import { aGate } from '../testing/a-gate.js';
 import { bodyField, bodyString } from '../testing/answer-body.js';
@@ -33,6 +36,8 @@ const { signInWithAWallet } = await import('../testing/wallet-session.js');
 const { DEVICE_RAISE_VERSION } = await import('../core/device-raise.js');
 const { WRITE_OVERDUE_AFTER_MS } = await import('../core/chain-write-bound.js');
 const { PostgresStore } = await import('../db/postgres-store.js');
+const { companyAccessIn } = await import('../db/scopes.js');
+const { thePersonSignedInBy } = await import('../testing/scopes-through-their-checks.js');
 const { DEFAULT_LOCK_TIMEOUT_MS } = await import('../db/company-store.js');
 const { aFounder, companiesThatRaiseRuns, theRaiseOf } = await import('./companies-that-raise-runs.test-support.js');
 
@@ -144,7 +149,7 @@ const untilWaitingOrAnswered = async (r: Promise<unknown>): Promise<void> => {
 const holdTheHeadRow = async (w: Which) => {
   const gate = aGate();
   const locked = aGate();
-  const held = store.inCompany(company[w].account, async () => {
+  const held = store.at(company[w].scope).write(async () => {
     locked.open();
     await gate.shut;
   });
@@ -236,7 +241,7 @@ describe('A FAULT OF ONE COMPANY STAYS IN THAT COMPANY', () => {
       const fault = new Error("a fault inside A's write");
       /* RED WHEN: a fault inside a company's write is not thrown back, or what the write did before it is kept. */
       await expect(
-        onOne.inCompany(A.account, () => {
+        onOne.at(A.scope).write(() => {
           throw fault;
         })
       ).rejects.toBe(fault);
@@ -246,7 +251,7 @@ describe('A FAULT OF ONE COMPANY STAYS IN THAT COMPANY', () => {
       await answered(raiseTheRun('B'), "B's write after A's fault");
       await answered(raiseTheRun('A'), "A's write after its fault");
       /* RED WHEN: the faulted write keeps the pool's one connection. */
-      expect(await onOne.inCompany(A.account, () => Promise.resolve('written'))).toBe('written');
+      expect(await onOne.at(A.scope).write(() => Promise.resolve('written'))).toBe('written');
     } finally {
       await one.end();
     }
@@ -258,7 +263,9 @@ describe('A FAULT OF ONE COMPANY STAYS IN THAT COMPANY', () => {
     const sending = raiseTheRun('A', true);
     try {
       await theDoorReached(A.account, 1);
-      expect(await store.claimHeld(A.account, `send ${RAISE.A.proposal.id}`, WRITE_OVERDUE_AFTER_MS)).toBe(true);
+      expect(
+        await store.at(A.scope).read((reads) => reads.claimHeld(`send ${RAISE.A.proposal.id}`, WRITE_OVERDUE_AFTER_MS))
+      ).toBe(true);
       const sentAgain = raiseTheRun('A', true);
       await Promise.race([sentAgain, theDoorReached(A.account, 2)]);
       /* RED WHEN: a second send of a proposal whose send holds the claim is sent beside it. */
@@ -309,9 +316,11 @@ describe('A CONNECTION REUSED FROM ONE COMPANY TO THE NEXT NEVER CARRIES THE FIR
           SELECT pg_backend_pid() AS pid, current_setting('app.company', true) AS company`
         )[0]!;
       const first = await outside();
-      expect((await onOne.listProposals(A.account)).map((p) => p.id)).toEqual([RAISE.A.proposal.id]);
+      expect((await onOne.at(A.scope).read((reads) => reads.listProposals())).map((p) => p.id)).toEqual([
+        RAISE.A.proposal.id
+      ]);
       const between = await outside();
-      const ofB = await onOne.listProposals(B.account);
+      const ofB = await onOne.at(B.scope).read((reads) => reads.listProposals());
       const after = await outside();
       /* RED WHEN: the pool's one connection is not the one every read went over. */
       expect([between.pid, after.pid]).toEqual([first.pid, first.pid]);
@@ -395,14 +404,17 @@ describe('POST /api/accounts refuses nothing for being a SECOND company', () => 
     );
   });
 
-  it('AND A THIRD IS NOT A SPECIAL CASE EITHER', async () => {
+  it('AND A THIRD IS NOT A SPECIAL CASE EITHER, AND THE LIST IS IN THE ORDER THE COMPANIES WERE MADE', async () => {
     const token = await signedInAt(6);
+    const made: unknown[] = [];
     for (const name of ['Alpha', 'Beta', 'Gamma']) {
-      const made = await aCompanyByWallet(token, name);
-      expect(made.status, JSON.stringify(made.body)).toBe(200);
+      const one = await aCompanyByWallet(token, name);
+      expect(one.status, JSON.stringify(one.body)).toBe(200);
+      made.push(bodyField(bodyField(one.body, 'account'), 'id'));
     }
     const mine = await call('GET', '/api/accounts', { token });
-    expect(mine.body).toHaveLength(3);
+    /* RED WHEN: the list of a person's companies is in any order but the one they were made in. */
+    expect((Array.isArray(mine.body) ? mine.body : []).map((a) => bodyField(a, 'id'))).toEqual(made);
   });
 
   it('NOTHING ANSWERS `subwallet-already-bound`', async () => {
@@ -414,5 +426,75 @@ describe('POST /api/accounts refuses nothing for being a SECOND company', () => 
       expect(JSON.stringify(r.body)).not.toContain('subwallet-already-bound');
       expect(JSON.stringify(r.body)).not.toContain('already used by another employer');
     }
+  });
+});
+
+describe("A PERSON'S INVITATION IS TAKEN BACK ONLY UNDER THEIR OWN COMPANY", () => {
+  it("another company's member is not found, and a member of the company takes it back", async () => {
+    /* RED WHEN: the withdrawal is let past without the company check, or runs under another company's scope. */
+    const access = companyAccessIn(await thePersonSignedInBy(store, tokens.A), A.account);
+    if (access.seat !== 'member') throw new Error("A's founder is not a member of A.");
+    const person = 'emp_taken_back';
+    await database.records.under(access.scope).put({
+      company: A.account,
+      kind: 'person',
+      id: person,
+      version: 1,
+      keyEpoch: 0,
+      sealed: { iv: '0a'.repeat(12), tag: '', body: '0b' },
+      wrapped: [],
+      facts: { status: 'active' }
+    });
+    const invite = { token: 'f1'.repeat(32), accountId: A.account, kind: 'employee' as const, subjectId: person };
+    await store.at(access.scope).write((ops) => ops.putInvite({ ...invite, createdAt: new Date().toISOString() }, 0));
+    const path = `/api/accounts/${A.account}/employees/${person}/invite/revoke`;
+    expect((await call('POST', path, { token: tokens.B, body: {} })).status).toBe(404);
+    const taken = await call('POST', path, { token: tokens.A, body: {} });
+    expect(taken.status, JSON.stringify(taken.body)).toBe(200);
+    expect(bodyField(taken.body, 'subjectId')).toBe(person);
+    expect(typeof bodyField(taken.body, 'revokedAt')).toBe('string');
+  });
+});
+
+describe('A ROUTE THAT NAMED A PROPOSAL, A PERSON OR A VAULT RECORD WITHOUT ITS COMPANY IS GONE', () => {
+  const NO_COMPANY = /\/api\/(?:proposals|vaults|people|employees)\b/u;
+
+  it('every such path answers not found, to a member of the company that holds what it names', async () => {
+    const proposal = RAISE.A.proposal.id;
+    const records = `/api/vaults/${VAULT}/records/vault-info`;
+    const old: readonly (readonly [string, string])[] = [
+      ...['approve', 'retirement', 'standing', 'carry', 'charge', 'carried', 'closed', 'send', 'cancel'].map(
+        (act) => ['POST', `/api/proposals/${proposal}/${act}`] as const
+      ),
+      ['POST', '/api/people/emp_old/status'],
+      ['POST', '/api/people/emp_old/details'],
+      ['POST', '/api/employees/emp_old/admit'],
+      ['GET', '/api/employees/emp_old/handover'],
+      ['POST', '/api/employees/emp_old/invite/revoke'],
+      ['GET', records],
+      ['GET', `${records}/versions`],
+      ['GET', `${records}/1`],
+      ['PUT', `${records}/1`]
+    ];
+    const heard: string[] = [];
+    for (const [method, path] of old) {
+      const r = await call(method, path, { token: tokens.A, ...(method === 'GET' ? {} : { body: {} }) });
+      heard.push(`${method} ${path} ${r.status}`);
+    }
+    /* RED WHEN: any route still answers under a path that names no company. */
+    expect(heard).toEqual(old.map(([method, path]) => `${method} ${path} 404`));
+    /* RED WHEN: a path probed here is one the search below cannot see. */
+    expect(old.filter(([, path]) => !NO_COMPANY.test(path))).toEqual([]);
+  });
+
+  it('no source file of the service, the page, the wallet or the packages names such a path', () => {
+    const ROOT = fileURLToPath(new URL('../../', import.meta.url));
+    const inEach = (d: string) => readdirSync(ROOT + d).flatMap((n) => [`${d}/${n}/src`, `${d}/${n}/scripts`]);
+    const roots = ['src', 'scripts', ...inEach('apps'), ...inEach('packages')].filter((dir) => existsSync(ROOT + dir));
+    const named = roots
+      .flatMap((dir) => filesUnder(ROOT, dir, (p) => isShippingCode(p) || p.endsWith('.mjs')))
+      .filter((file) => NO_COMPANY.test(readFileSync(ROOT + file, 'utf8')));
+    /* RED WHEN: a source file names a path that leaves its company out again. */
+    expect(named).toEqual([]);
   });
 });

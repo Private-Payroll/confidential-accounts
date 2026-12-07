@@ -866,11 +866,13 @@ describe("THE WALLET ASKS THE PAGE ONLY FOR THE CALLS THE ACT LISTS, IN WORDS IT
     for (const c of t.called)
       expect(routeOf(intentShapeOf('remove-signer')!, c.split(' ')[0]!, c.split(' ')[1]!), c).not.toBeNull();
     for (const name of ['remove-signer', 'approve-proposal'] as const) {
-      const route = routeOf(intentShapeOf(name)!, 'POST', '/api/proposals/prp_1/retirement');
+      const route = routeOf(intentShapeOf(name)!, 'POST', '/api/accounts/acc_1/proposals/prp_1/retirement');
       /* RED WHEN: a seat's retirement signature cannot be handed on its own, or the route is counted as a send though it relays nothing. */
       expect(route, name).not.toBeNull();
       expect(route!.sends === true, name).toBe(false);
-      expect(routeOf(intentShapeOf(name)!, 'POST', '/api/proposals/prp_1/carry')?.sends, name).toBe(true);
+      expect(routeOf(intentShapeOf(name)!, 'POST', '/api/accounts/acc_1/proposals/prp_1/carry')?.sends, name).toBe(
+        true
+      );
     }
     const source = readFileSync(new URL('./remove-signer.ts', import.meta.url), 'utf8');
     const keys = [...source.matchAll(/'(act\.remove-signer\.[a-z.-]+)'/gu)].map((m) => m[1]!);

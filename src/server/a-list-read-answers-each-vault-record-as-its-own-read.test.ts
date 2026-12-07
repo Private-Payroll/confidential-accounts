@@ -7,12 +7,23 @@ import express from 'express';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import type { Hex } from '../core/crypto.js';
+import type { CompanyWriteScopeOf } from '../db/scopes.js';
 import type { WireRecord } from '../midnight/sealed-record-wire.js';
 import { MemorySealedPoolStore, type SealedPool, type SealedPoolStore } from '../midnight/vault-pool.js';
+import { aSealedAccount } from '../testing/a-sealed-account-of-members.js';
 import { bodyField, bodyList } from '../testing/answer-body.js';
+import { aDatabaseForThisFile } from '../testing/fresh-store.js';
 import { portOf } from '../testing/port-of.js';
+import { aCompanyMade } from '../testing/scopes-through-their-checks.js';
+import { signedInByTheTestHeader } from '../testing/signed-in-here.js';
 import { READ_AT_ONCE } from './read-at-once.js';
-import { type CompanyRoster, mountVaultRecords, signersOfTheVaultsCompany } from './vault-records-authority.js';
+import { companyCheck } from './readers-route.js';
+import {
+  companyVaultAt,
+  type CompanyVaultReader,
+  mountVaultRecords,
+  signersOfTheVaultsCompany
+} from './vault-records-authority.js';
 import { readEachOf } from './vault-records-kept-in-memory.test-support.js';
 import { type MayTouchVaultRecords, type VaultRecordsKept, vaultRecordsRoutes } from './vault-records-route.js';
 
@@ -29,10 +40,9 @@ const ACCOUNT: Record<string, Hex> = {
   [THEIRS]: 'e2'.repeat(32)
 };
 /* Eve is a member of both companies, so only the company named in the path tells her two companies' vaults apart. */
-const COMPANIES: CompanyRoster[] = [
-  { id: CO, contractAddress: 'e1'.repeat(32), memberUserIds: ['ada', 'eve'] },
-  { id: OTHER, contractAddress: 'e2'.repeat(32), memberUserIds: ['bob', 'eve'] }
-];
+const MEMBERS: Readonly<Record<string, string[]>> = { [CO]: ['ada', 'eve'], [OTHER]: ['bob', 'eve'] };
+const ADDRESS: Readonly<Record<string, string>> = { [CO]: 'e1'.repeat(32), [OTHER]: 'e2'.repeat(32) };
+const db = aDatabaseForThisFile();
 
 const version = (vault: string, v: number): SealedPool => ({
   vault,
@@ -52,7 +62,7 @@ const stores: Record<WireRecord, MemorySealedPoolStore> = {
  * chain, so a refusal can be shown to read nothing, to ask about every record, and to read each vault's pin once.
  */
 let reads = 0;
-const asked: { vault: string; records: readonly WireRecord[]; ofCompany?: string }[] = [];
+const asked: { vault: string; records: readonly WireRecord[]; ofCompany: string }[] = [];
 const pinsRead: string[] = [];
 const counted = (inner: SealedPoolStore): SealedPoolStore => ({
   get: async (v) => {
@@ -71,20 +81,25 @@ const counted = (inner: SealedPoolStore): SealedPoolStore => ({
 });
 /* The vaults' records over the stores above: a list is one read of them, counted once. */
 const kept = (of: (record: WireRecord) => SealedPoolStore): VaultRecordsKept => ({
-  of,
-  readEach: async (company, named) => {
-    reads += 1;
-    return readEachOf((r) => stores[r])(company, named);
-  }
+  under: () => ({
+    of,
+    readEach: async (named) => {
+      reads += 1;
+      return readEachOf((r) => stores[r])(named);
+    }
+  })
 });
 const pinOf = async (vault: Hex): Promise<Hex | null> => {
   pinsRead.push(vault);
   return ACCOUNT[vault] ?? null;
 };
-const decided = signersOfTheVaultsCompany({ accountOf: pinOf, companies: () => COMPANIES, mayFileUnder: () => true });
-const mayTouch: MayTouchVaultRecords = async (person, vault, records, act, filer, ofCompany) => {
-  asked.push({ vault, records, ...(ofCompany === undefined ? {} : { ofCompany }) });
-  return decided(person, vault, records, act, filer, ofCompany);
+/* Each company keeps its own vaults: two of this company's, one of the other's; nobody keeps NOBODYS. */
+const KEPT_BY: Readonly<Record<string, string>> = { [OURS]: CO, [OURS_TOO]: CO, [THEIRS]: OTHER };
+const vaultOf: CompanyVaultReader = (scope, vault) => companyVaultAt(db().store)(scope, vault);
+const decided = signersOfTheVaultsCompany({ accountOf: pinOf, vaultOf, mayFileUnder: () => true });
+const mayTouch: MayTouchVaultRecords = async (scope, person, vault, records, act, filer) => {
+  asked.push({ vault, records, ofCompany: scope.company });
+  return decided(scope, person, vault, records, act, filer);
 };
 
 let base = '';
@@ -101,34 +116,43 @@ beforeAll(async () => {
   ] as const) {
     for (let v = 1; v <= n; v += 1) await stores[record].put(vault, version(vault, v));
   }
+  const scopes = new Map<string, CompanyWriteScopeOf>();
+  for (const [company, members] of Object.entries(MEMBERS))
+    scopes.set(
+      company,
+      await aCompanyMade(db().store, aSealedAccount(company, members, { contractAddress: ADDRESS[company] }))
+    );
+  for (const [vault, company] of Object.entries(KEPT_BY)) {
+    const companyVault = {
+      accountId: company,
+      vault: vault as Hex,
+      deployedAt: 'now',
+      deployRef: 'tx',
+      intended: { committee: [], threshold: 1 }
+    };
+    const scope = scopes.get(company);
+    if (scope === undefined) throw new Error(`no company ${company} is made here`);
+    await db()
+      .store.at(scope)
+      .write((ops) => ops.putCompanyVault(companyVault, 0));
+  }
+  const signedIn = signedInByTheTestHeader(() => db().sql);
   const app = express();
-  /* The stand-in for the sign-in: the person is whoever the header names, and nobody without it. */
-  app.use((req, _res, next) => {
-    const p = req.headers['x-test-person'];
-    if (typeof p === 'string') req.userId = p;
-    next();
-  });
+  app.use('/api/accounts/:id', signedIn, companyCheck);
   app.use(express.json());
   app.use(vaultRecordsRoutes({ records: kept((r) => counted(stores[r])), mayTouch }));
   await new Promise<void>((resolve) => {
     server = app.listen(0, '127.0.0.1', () => resolve());
   });
   base = `http://127.0.0.1:${portOf(server)}`;
-  /* The same records as the server mounts them: behind its sign-in, which is the only thing here that names the person. */
+  /* The same records as the server mounts them: behind its sign-in and its company check. */
   const whole = express();
   mountVaultRecords(whole, {
-    signedIn: (req, res, next) => {
-      const p = req.headers['x-test-person'];
-      if (typeof p !== 'string') {
-        res.status(401).json({ error: 'sign in' });
-        return;
-      }
-      req.userId = p;
-      next();
-    },
+    signedIn,
+    member: companyCheck,
     records: kept((r) => stores[r]),
     accountOf: pinOf,
-    companies: () => COMPANIES,
+    vaultOf,
     mayFileUnder: () => true
   });
   await new Promise<void>((resolve) => {
@@ -162,7 +186,7 @@ describe("a list read of the company's vault records", () => {
       { vault: OURS, record: 'pool' }
     ];
     const alone = await Promise.all(
-      named.map(async (r) => (await as('ada', `/api/vaults/${r.vault}/records/${r.record}`)).body)
+      named.map(async (r) => (await as('ada', `/api/accounts/${CO}/vaults/${r.vault}/records/${r.record}`)).body)
     );
     reads = 0;
     const listed = await readList('ada', named);
@@ -175,7 +199,7 @@ describe("a list read of the company's vault records", () => {
 
   it('answers every version of a vault record, when asked for every one, exactly as reading its versions alone answers them', async () => {
     /* RED WHEN: a vault record asked for with every version is answered with its newest only, or otherwise than its own read of versions. */
-    const versions = (await as('ada', `/api/vaults/${OURS}/records/pool/versions`)).body;
+    const versions = (await as('ada', `/api/accounts/${CO}/vaults/${OURS}/records/pool/versions`)).body;
     const listed = await readList('ada', [
       { vault: OURS, record: 'pool', every: true },
       { vault: OURS_TOO, record: 'pool' }
@@ -187,7 +211,7 @@ describe("a list read of the company's vault records", () => {
 
   it('answers a vault record never filed in its place as its own read answers it', async () => {
     /* RED WHEN: a record never filed fails the whole list, or is answered other than as its own read answers it. */
-    const missing = (await as('ada', `/api/vaults/${OURS_TOO}/records/nonce-secret`)).body;
+    const missing = (await as('ada', `/api/accounts/${CO}/vaults/${OURS_TOO}/records/nonce-secret`)).body;
     const listed = await readList('ada', [
       { vault: OURS, record: 'pool' },
       { vault: OURS_TOO, record: 'nonce-secret' }
@@ -237,7 +261,7 @@ describe("a list read of the company's vault records", () => {
   it('refuses a list naming one vault of another company whole, even to a member of both, and reads nothing', async () => {
     /* RED WHEN: a vault another company's account holds is read under this company's account, or the rest of the list is read. */
     reads = 0;
-    expect((await as('eve', `/api/vaults/${THEIRS}/records/pool`)).status).toBe(200);
+    expect((await as('eve', `/api/accounts/${OTHER}/vaults/${THEIRS}/records/pool`)).status).toBe(200);
     reads = 0;
     const listed = await readList('eve', [
       { vault: OURS, record: 'pool' },
@@ -258,7 +282,7 @@ describe("a list read of the company's vault records", () => {
         ])
       ).status
     ).toBe(403);
-    expect((await readList('bob', [{ vault: OURS, record: 'pool' }])).status).toBe(403);
+    expect((await readList('bob', [{ vault: OURS, record: 'pool' }])).status).toBe(404);
     expect(reads).toBe(0);
   });
 
@@ -285,7 +309,7 @@ describe("a list read of the company's vault records", () => {
     ).toBe(200);
   });
 
-  it('serves nobody signed out, as the server mounts it behind its sign-in', async () => {
+  it('serves nobody signed out or outside the company, as the server mounts it behind its sign-in and its company check', async () => {
     /* RED WHEN: the list read is reached on the server without the sign-in in front of it. */
     expect((await readList(null, [{ vault: OURS, record: 'pool' }], CO, mounted)).status).toBe(401);
     const listed = await readList(
@@ -299,5 +323,11 @@ describe("a list read of the company's vault records", () => {
     );
     expect(listed.status).toBe(403);
     expect((await readList('ada', [{ vault: OURS, record: 'pool' }], CO, mounted)).status).toBe(200);
+    /* RED WHEN: one vault record is reached on the server without the company check in front of it. */
+    const one = `/api/accounts/${CO}/vaults/${OURS}/records/pool`;
+    expect([
+      (await as('bob', one, undefined, mounted)).status,
+      (await as('ada', one, undefined, mounted)).status
+    ]).toEqual([404, 200]);
   });
 });

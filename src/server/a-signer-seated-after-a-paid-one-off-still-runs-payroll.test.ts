@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import type { CompanyReads } from '../db/company-at.js';
 import type { OneOff } from '../midnight/one-off-record.js';
 import { anEmptyRun, factsReadingOnly, nothingPaidOf } from '../testing/a-round-as-a-one-off-test-reads-it.js';
 import { TEST_NETWORK_COLOUR } from '../testing/a-test-network.js';
@@ -49,7 +50,14 @@ import { payeeFor } from '../testing/payees.js';
 import { anchoredOver } from '../testing/record-tree-double.js';
 import { vaultDetails } from '../testing/vault-details.js';
 import { listsOver, storeReachOver, viewOver, writesOver } from '../testing/writes-over-a-send.js';
-import { ACME, acmeDirectory, acmeDirectoryDeps, fromAda, ORIGIN } from './a-company-of-two-seats.test-support.js';
+import {
+  ACME,
+  acmeDirectory,
+  acmeDirectoryDeps,
+  fromAda,
+  keptNow,
+  ORIGIN
+} from './a-company-of-two-seats.test-support.js';
 import {
   acmeChain,
   aCompanyWhoseSignersChange,
@@ -73,7 +81,6 @@ import {
   paidOnChain,
   type Seat,
   sendAs,
-  store,
   VAULT
 } from './a-company-whose-signers-change-on-the-chain.test-support.js';
 import { chargingOn, type ClearRunAsked } from './a-run-charged-on-a-signers-device.test-support.js';
@@ -164,7 +171,7 @@ const checkedBy = new Map<string, ReturnType<typeof checkedHeadsInMemory>>();
 /** `s`'s device's whole company records: its directory, its people and runs, and the one-offs and payments it reads. */
 const payrollRecordsOf = (
   s: Seat
-): CompanyRecordsHere & { readonly proposals: () => ReturnType<ReturnType<typeof store>['listProposals']> } => {
+): CompanyRecordsHere & { readonly proposals: () => ReturnType<CompanyReads['listProposals']> } => {
   const checked = checkedBy.get(s.seat) ?? checkedBy.set(s.seat, checkedHeadsInMemory()).get(s.seat)!;
   const directory = (asked?: RecordsAsked) =>
     directoryHere(
@@ -179,8 +186,8 @@ const payrollRecordsOf = (
     ...oneOffRecordsOf(s),
     directory,
     people: () => readPeopleHere(peopleOn(s)),
-    runs: async () => await store().listRuns(CO),
-    proposals: async () => await store().listProposals(CO),
+    runs: async () => await keptNow.at(CO).read((r) => r.listRuns()),
+    proposals: async () => await keptNow.at(CO).read((r) => r.listProposals()),
     checked: async () => {
       await directory();
       return checked.read(CO);
