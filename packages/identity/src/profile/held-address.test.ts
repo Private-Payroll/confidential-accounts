@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { TEST_MNEMONIC } from '@midnight-ntwrk/testkit-js';
+import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import { identityFromWords } from '../keys/derivation.js';
 import { addressFor } from '../wallet/address.js';
 import { parseAsk } from './request.js';

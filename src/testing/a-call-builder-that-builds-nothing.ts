@@ -1,6 +1,6 @@
 /** The device's call builder as a test stands it in: each call it is asked for is handed to the test, and nothing is built. */
-import * as midnightTypes from '@midnight-ntwrk/midnight-js-types';
 import * as Ledger from '@midnightntwrk/ledger-v9';
+import * as midnightTypes from '@midnightntwrk/midnight-js-types';
 
 import type { ContractCalls } from '../../packages/web-shared/src/contract-call-built.js';
 import { TEST_SETTINGS } from './served-state.js';

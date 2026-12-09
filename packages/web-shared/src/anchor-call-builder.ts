@@ -3,6 +3,7 @@ import { messageOf } from '../../../src/core/what-was-thrown.js';
 import { HEX64 } from '../../../src/midnight/directory-change-shape.js';
 import type { BatchHolders } from '../../../src/midnight/record-manifest.js';
 import { AnchorNotBuilt, anchorPure, rootOfHex } from './account-anchors-read.js';
+import { COMPANY_ADDRESS_NOT_VALID } from './company-address-refused.js';
 import { SPENDS_NO_COIN } from './contract-call-built.js';
 import { bytesOf, digitsOf, governancePayloadOf, hexOf } from './governance-payload.js';
 import { type GovernedCallDeps, signersRecord, wipe } from './governed-call-builder.js';
@@ -144,8 +145,7 @@ async function buildAnAnchorCall(
 ): Promise<{ proven: Uint8Array; placement: AnchorPlacement }> {
   const recovery = circuit === 'recoverAnchor';
   const account = String(input.account).toLowerCase();
-  if (!HEX64.test(account))
-    throw new AnchorNotBuilt('this call is not for a company account this device can name', { recovery });
+  if (!HEX64.test(account)) throw new AnchorNotBuilt(COMPANY_ADDRESS_NOT_VALID, { recovery });
   anchorPure(deps);
   const previous = bytesOf('head', String(input.previous).toLowerCase());
   const batch = bytesOf('batch', String(input.batch).toLowerCase());

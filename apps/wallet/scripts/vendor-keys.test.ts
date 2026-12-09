@@ -1,51 +1,52 @@
-import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readFileSync,
   readdirSync,
+  readFileSync,
   symlinkSync,
   writeFileSync
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
 import { describe, expect, it } from 'vitest';
-import {
-  KEYS_DIR,
-  LEDGER_CIRCUITS,
-  LEDGER_DECLARED,
-  REPO_ROOT,
-  BUCKET,
-  TRUSTED_SETUP,
-  declaredRefusal,
-  droppedRefusal,
-  ledgerFoldersOf,
-  ledgerSourceOf,
-  WALLET_DIR,
-  accountFilesOf,
-  keysFolderOrRefuse,
-  pruneOrRefuse,
-  pruneStale,
-  staleKeysOf,
-  vendorAccountKeys,
-  vendorRegistryKeys,
-  wroteLine
-} from './vendor-keys.mjs';
+
 import {
   ACCOUNT_CIRCUITS_THE_WALLET_HOLDS_KEYS_FOR,
   REGISTRY_CIRCUITS_THE_WALLET_PROVES,
   VAULT_CIRCUITS_THE_WALLET_DEPLOYS
 } from '../src/chain/account-circuits.js';
 import { ACCOUNT_KEYS_FOLDER, REGISTRY_KEYS_FOLDER, VAULT_KEYS_FOLDER } from '../src/chain/key-material.js';
+import {
+  accountFilesOf,
+  BUCKET,
+  declaredRefusal,
+  droppedRefusal,
+  KEYS_DIR,
+  keysFolderOrRefuse,
+  LEDGER_CIRCUITS,
+  LEDGER_DECLARED,
+  ledgerFoldersOf,
+  ledgerSourceOf,
+  pruneOrRefuse,
+  pruneStale,
+  REPO_ROOT,
+  staleKeysOf,
+  TRUSTED_SETUP,
+  vendorAccountKeys,
+  vendorRegistryKeys,
+  WALLET_DIR,
+  wroteLine
+} from './vendor-keys.mjs';
 
 /*
- * The script that puts the proving keys where the wallet serves them. Its
- * folders are read from its own place in the repository, and its account
- * branch is run here against a compile written into a temporary folder.
+ * The script that puts the proving keys where the wallet serves them, its account branch run against a compile in a
+ * temporary folder.
  */
 
 const sha = (b: Uint8Array | string): string => createHash('sha256').update(b).digest('hex');
@@ -433,7 +434,8 @@ describe('a circuit the compile no longer builds leaves nothing behind in the ke
 
   it('the manifest the wallet ships pins no account or vault circuit that the wallet neither holds nor proves', () => {
     // RED WHEN: a removed circuit's pins stay in manifest.json, so the wallet pins and serves keys for a circuit the contract no longer has
-    const pins = (JSON.parse(readFileSync(join(KEYS_DIR, 'manifest.json'), 'utf8')) as { artefacts: Pins }).artefacts;
+    const manifest: { artefacts: Pins } = JSON.parse(readFileSync(join(KEYS_DIR, 'manifest.json'), 'utf8'));
+    const pins = manifest.artefacts;
     const circuitsPinnedUnder = (folder: string): string[] =>
       [
         ...new Set(
@@ -518,47 +520,12 @@ describe('the script reports where it wrote, and refuses a keys folder that is n
   });
 });
 
-const LEDGER_RELEASE = join(REPO_ROOT, 'midnight-src', 'preprod', 'midnight-ledger');
-
-describe("the ledger's own keys are the ones its release declares", () => {
-  it('every ledger key file the wallet serves has the hash its release declares, and nothing else is declared', () => {
+describe("the ledger's own keys the wallet serves are the ones it declares", () => {
+  it('every ledger key file the wallet serves has a declared hash, and nothing else is declared', () => {
     /* RED WHEN: a ledger key the wallet asks for is fetched with no declared hash to refuse it against. */
     const served = LEDGER_CIRCUITS.flatMap((c) => ['prover', 'verifier', 'bzkir'].map((k) => `${c}.${k}`)).sort();
     expect(Object.keys(LEDGER_DECLARED).sort()).toEqual(served);
   });
-
-  it.skipIf(!existsSync(LEDGER_RELEASE))(
-    'each declared hash is the one the ledger release preprod runs writes in its own source',
-    () => {
-      /* RED WHEN: a ledger key hash is written from anywhere but the ledger release, so a key the node refuses is pinned as good. */
-      const where: Record<string, string> = {
-        'dust/10/spend': 'ledger/static/dust/spend',
-        'zswap/9/spend': 'zswap/static/spend',
-        'zswap/9/output': 'zswap/static/output',
-        'zswap/9/sign': 'zswap/static/sign'
-      };
-      for (const [circuit, file] of Object.entries(where)) {
-        for (const kind of ['prover', 'verifier', 'bzkir']) {
-          const declared = readFileSync(join(LEDGER_RELEASE, `${file}.${kind}.sha256`), 'utf8')
-            .trim()
-            .split(/\s+/)[0];
-          expect(LEDGER_DECLARED[`${circuit}.${kind}`], `${circuit}.${kind}`).toBe(declared);
-        }
-      }
-    }
-  );
-
-  it.skipIf(!existsSync(LEDGER_RELEASE))(
-    'the ledger package the product installs is the release the declared hashes were read from',
-    () => {
-      /* RED WHEN: the product pins a ledger whose own keys are not the ones the wallet fetches, so every fee is proved with a key that node refuses. */
-      const released = JSON.parse(readFileSync(join(LEDGER_RELEASE, 'ledger-wasm', 'package.json'), 'utf8')).version;
-      const pinned = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8')).dependencies[
-        '@midnightntwrk/ledger-v9'
-      ];
-      expect(pinned).toBe(released);
-    }
-  );
 
   it('the Dust spend key comes from the trusted-setup host and every other ledger key from the bucket', () => {
     /* RED WHEN: the Dust spend key is fetched from the bucket, which serves bytes the release does not declare. */

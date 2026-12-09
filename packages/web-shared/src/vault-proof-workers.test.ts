@@ -12,7 +12,7 @@ import { whyItFailed } from './why-it-failed.js';
 import type { ProofWorkerLike } from './vault-proof-workers.js';
 
 /* The SDK's provider proves a transaction by calling back into the proving provider; a stand-in transaction here does the calling. */
-vi.mock('@midnight-ntwrk/midnight-js-types', async (original) => ({
+vi.mock('@midnightntwrk/midnight-js-types', async (original) => ({
   ...(await original<object>()),
   createLedger9ProofProvider: (provider: unknown) => ({
     proveTx: (tx: { prove(p: unknown): Promise<unknown> }) => tx.prove(provider)
@@ -743,7 +743,7 @@ describe('A PROOF IS GIVEN TEN MINUTES OF SILENCE, AND A REFUSED KEY IS SAID AS 
 describe('A TRANSACTION A BUILDER MADE IS PROVED AS MIDNIGHT.JS TAKES IT', () => {
   it('a ledger transaction is sealed into an unproven handle, a handle goes as it is, and the proven handle comes back', async () => {
     const [{ LedgerTransaction }, L] = await Promise.all([
-      import('@midnight-ntwrk/midnight-js-types'),
+      import('@midnightntwrk/midnight-js-types'),
       import('@midnightntwrk/ledger-v9')
     ]);
     const raw = L.Transaction.fromParts('undeployed');
@@ -779,7 +779,7 @@ describe('A TRANSACTION A BUILDER MADE IS PROVED AS MIDNIGHT.JS TAKES IT', () =>
       /is not a transaction, so nothing was proved or sent/
     );
     expect(asked).toEqual([]);
-    const { LedgerTransaction } = await import('@midnight-ntwrk/midnight-js-types');
+    const { LedgerTransaction } = await import('@midnightntwrk/midnight-js-types');
     const L = await import('@midnightntwrk/ledger-v9');
     /* RED WHEN: an answer that is not a transaction is passed on as one, and bytes nobody proved are sent. */
     await expect(

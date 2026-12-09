@@ -8,8 +8,8 @@
  */
 import * as L from '@midnightntwrk/ledger-v9';
 import * as runtime from '@midnight-ntwrk/compact-runtime';
-import * as midnightContracts from '@midnight-ntwrk/midnight-js-contracts';
-import * as types from '@midnight-ntwrk/midnight-js-types';
+import * as midnightContracts from '@midnightntwrk/midnight-js-contracts';
+import * as types from '@midnightntwrk/midnight-js-types';
 import { contractCallsOf, type ContractCalls } from '../../packages/web-shared/src/contract-call-built.js';
 import { transactionSettingsFor } from '../../src/midnight/providers.js';
 import { accountModuleFor } from '../../src/midnight/contract-modules.js';

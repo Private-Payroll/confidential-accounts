@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { ContractState } from '@midnight-ntwrk/compact-runtime';
-import { asContractAddress } from '@midnight-ntwrk/midnight-js-types';
+import { asContractAddress } from '@midnightntwrk/midnight-js-types';
 import { vaultsInAccountState } from 'midnight-identity/profile/account-state';
 import { buildCreationInsert } from 'midnight-identity/profile/contract-keys';
 
@@ -158,13 +158,13 @@ export function accountCreationExpectationsIn(root: string) {
       await Promise.all([
         import('@midnightntwrk/ledger-v9'),
         import('@midnight-ntwrk/compact-runtime'),
-        import('@midnight-ntwrk/midnight-js-contracts'),
-        import('@midnight-ntwrk/compact-js'),
+        import('@midnightntwrk/midnight-js-contracts'),
+        import('@midnightntwrk/compact-js'),
         import('../../contracts/managed/contract/index.js'),
         import('../../contracts/src/witnesses.js'),
-        import('@midnight-ntwrk/midnight-js-node-zk-config-provider'),
+        import('@midnightntwrk/midnight-js-node-zk-config-provider'),
         import('midnight-identity/profile/company-label'),
-        import('@midnight-ntwrk/midnight-js-types'),
+        import('@midnightntwrk/midnight-js-types'),
         import('../midnight/providers.js'),
         import('../midnight/contract-modules.js')
       ]);

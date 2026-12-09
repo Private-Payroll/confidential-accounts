@@ -23,10 +23,10 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 
-import * as CompiledContract from '@midnight-ntwrk/compact-js/effect/CompiledContract';
-import { StaticProofServerContainer } from '@midnight-ntwrk/testkit-js';
+import * as CompiledContract from '@midnightntwrk/compact-js/effect/CompiledContract';
+import { StaticProofServerContainer } from '@midnightntwrk/testkit-js';
 import { bringUpWallet } from './wallet-bringup.js';
-import type { MidnightProviders } from '@midnight-ntwrk/midnight-js-types';
+import type { MidnightProviders } from '@midnightntwrk/midnight-js-types';
 import { midnightProviders } from '../src/midnight/providers.js';
 import { contractStateAt } from '../src/midnight/contract-state-at.js';
 

@@ -1,9 +1,5 @@
-/**
- * THE CONTRACT'S SOURCE LIST, AND EVERY READER ON IT SEEING AN EDIT MADE ONLY IN A MODULE.
- *
- * Fixtures are written to a temporary folder, never into contracts/. The freshness check has the same
- * test in artifact-freshness.test.ts.
- */
+/** The contract's source list, every reader of it seeing an edit made only in a module, and the version built on it.
+ * Fixtures are written to a temporary folder, never into contracts/. */
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -12,14 +8,15 @@ import { fileURLToPath } from 'node:url';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { COMPACTC_REPORTS } from '../.github/checks/toolchain.mjs';
 import {
   CONTRACT_TABLE,
-  contractSourceText,
   contractSources,
+  contractSourceText,
   moduleStateOf,
   tableRefusals
 } from './contract-sources.mjs';
-import { codeHash, current, partHash, zkirFormat } from './contract-version.mjs';
+import { codeHash, compilerPin, current, partHash, parts } from './contract-version.mjs';
 import { scanSourceFile } from './disclose-scan.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -33,7 +30,7 @@ const refusal = (fn: () => unknown): string => {
   try {
     fn();
   } catch (e) {
-    return (e as Error).message;
+    return e instanceof Error ? e.message : String(e);
   }
   return 'no refusal';
 };
@@ -264,47 +261,57 @@ describe('the contract table refuses a row it cannot be read by', () => {
   });
 });
 
-describe('keys built in another key format never count as current', () => {
-  it('records the format, and a key build in the other format is stale while one recorded before the format was is not', () => {
-    const root = mkdtempSync(join(tmpdir(), 'contract-keys-format-'));
+describe('the compiler part follows the pin', () => {
+  const here = fileURLToPath(new URL('..', import.meta.url));
+  const dir = CONTRACT_TABLE.registry.compiled;
+  /** A copy of the contracts and the pin file, with the pin's compiler version rewritten as given. */
+  const aCopy = (pin: (text: string) => string): string => {
+    const copy = mkdtempSync(join(tmpdir(), 'contract-compiler-pin-'));
+    for (const f of [
+      ...new Set(Object.values(CONTRACT_TABLE).flatMap((c) => contractSources(here, c.source))),
+      'contracts/src/witnesses.ts',
+      '.github/checks/toolchain.mjs'
+    ]) {
+      mkdirSync(dirname(join(copy, f)), { recursive: true });
+      const text = readFileSync(join(here, f), 'utf8');
+      writeFileSync(join(copy, f), f.endsWith('toolchain.mjs') ? pin(text) : text);
+    }
+    mkdirSync(join(copy, dir), { recursive: true });
+    return copy;
+  };
+  const pinned = (version: string) => (text: string) =>
+    text.replace(/COMPACTC_VERSION = '[^']+'/u, `COMPACTC_VERSION = '${version}'`);
+
+  it('gives two pins two compiler parts, so keys built by the other compiler are not current', () => {
+    const other = COMPACTC_REPORTS.replace(/\d+$/u, (n) => String(Number(n) + 1));
+    const [a, b] = [aCopy(pinned(COMPACTC_REPORTS)), aCopy(pinned(other))];
     try {
-      const here = fileURLToPath(new URL('..', import.meta.url));
-      for (const f of [
-        ...new Set(Object.values(CONTRACT_TABLE).flatMap((c) => contractSources(here, c.source))),
-        'contracts/src/witnesses.ts',
-        '.github/checks/toolchain.mjs'
-      ]) {
-        mkdirSync(dirname(join(root, f)), { recursive: true });
-        writeFileSync(join(root, f), readFileSync(join(here, f)));
-      }
-      const dir = CONTRACT_TABLE.registry.compiled;
-      mkdirSync(join(root, dir), { recursive: true });
+      // RED WHEN: the compiler part is read from anything but the pin, so every pin gives the same part.
+      expect([compilerPin(a), compilerPin(b)]).toEqual([COMPACTC_REPORTS, other]);
+      expect(parts(a).compiler).not.toBe(parts(b).compiler);
       execFileSync('node', [
         fileURLToPath(new URL('./contract-version.mjs', import.meta.url)),
         '--root',
-        root,
+        a,
         '--record',
         dir
       ]);
-      const recorded = JSON.parse(readFileSync(join(root, dir, '.version'), 'utf8'));
-      expect([recorded.parts.zkir, zkirFormat({}), zkirFormat({ COMPACT_ZKIR_V3: '1' })]).toEqual([
-        'default',
-        'default',
-        'zkir-v3'
-      ]);
-      expect(current(root, dir)).toBe(0);
-      /* RED WHEN: the key format is left out of the fingerprint, so keys built in ZKIR version 3 are kept as this build's. */
-      writeFileSync(
-        join(root, dir, '.keys-version'),
-        JSON.stringify({ ...recorded, parts: { ...recorded.parts, zkir: 'zkir-v3' } })
-      );
-      expect(current(root, dir, '.keys-version')).toBe(1);
-      /* RED WHEN: a record written before the format was recorded is read as another format, and every kept key is set aside. */
-      const { zkir: _zkir, ...older } = recorded.parts;
-      writeFileSync(join(root, dir, '.keys-version'), JSON.stringify({ ...recorded, parts: older }));
-      expect(current(root, dir, '.keys-version')).toBe(0);
+      writeFileSync(join(b, dir, '.keys-version'), readFileSync(join(a, dir, '.version')));
+      expect(current(a, dir)).toBe(0);
+      // RED WHEN: keys recorded under one compiler count as current under another.
+      expect(current(b, dir, '.keys-version')).toBe(1);
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      for (const r of [a, b]) rmSync(r, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses a copy whose pin file names no compiler', () => {
+    const copy = aCopy((text) => text.replace(/export const COMPACTC_REPORTS\b/u, 'const COMPACTC_REPORTS'));
+    try {
+      // RED WHEN: a missing pin is read as some fixed value instead of refused.
+      expect(() => parts(copy)).toThrow(/exports no COMPACTC_REPORTS/u);
+    } finally {
+      rmSync(copy, { recursive: true, force: true });
     }
   });
 });

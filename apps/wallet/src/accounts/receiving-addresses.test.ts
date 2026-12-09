@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
 import { Buffer as PolyfillBuffer } from 'buffer/';
-import { TEST_MNEMONIC } from '@midnight-ntwrk/testkit-js';
+import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import { identityFromWords } from 'midnight-identity/keys/derivation';
 import { NETWORK } from 'midnight-identity/network';
 

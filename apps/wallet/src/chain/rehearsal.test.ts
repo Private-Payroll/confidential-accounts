@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { Buffer as PolyfillBuffer } from 'buffer/';
 import { firstValueFrom } from 'rxjs';
-import { TEST_MNEMONIC } from '@midnight-ntwrk/testkit-js';
+import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import { DefaultForkSchedule } from '@midnightntwrk/wallet-sdk';
 import { identityFromWords } from 'midnight-identity';
 import type { Identity } from 'midnight-identity';

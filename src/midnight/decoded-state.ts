@@ -8,7 +8,7 @@
  * reads every state with the ledger it signs with. Only types are imported, so the wallet, the vault worker, the
  * service and the scripts can all load it.
  */
-import type { SerializedContractState, StateDecoder } from '@midnight-ntwrk/midnight-js-types';
+import type { SerializedContractState, StateDecoder } from '@midnightntwrk/midnight-js-types';
 
 export const decodedState = <T>(served: SerializedContractState, decoder: StateDecoder<T>): T =>
   served.deserialize({ v9: decoder });

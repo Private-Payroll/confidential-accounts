@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { TEST_MNEMONIC } from '@midnight-ntwrk/testkit-js';
+import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import { identityFromSecret, identityFromWords, newSecret } from '../keys/derivation.js';
 import { AddressError, addressFor, payeeAddress } from './address.js';
 import { AddressShapeError, checkShieldedAddress, checkUnshieldedAddress } from './address-shape.js';

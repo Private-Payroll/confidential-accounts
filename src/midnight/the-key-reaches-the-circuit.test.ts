@@ -4,7 +4,7 @@
  */
 import { join } from 'node:path';
 
-import type { ProvableCircuitId } from '@midnight-ntwrk/compact-js/effect/Contract';
+import type { ProvableCircuitId } from '@midnightntwrk/compact-js/effect/Contract';
 import { describe, expect, it } from 'vitest';
 
 import type { Contract as AccountContract } from '../../contracts/managed/contract/index.js';
@@ -45,12 +45,12 @@ async function aSignersDevice(opts: { fileTheDeviceRecord?: boolean } = {}) {
 
   /* The network id is set before any coin public key is sampled or parsed: the SDK puts it in every address. */
 
-  const ledgerApi = await import('@midnight-ntwrk/midnight-js-protocol/v9');
+  const ledgerApi = await import('@midnightntwrk/midnight-js-protocol/v9');
   const witnessModule = await import('../../contracts/src/witnesses.js');
-  const CompiledContract = await import('@midnight-ntwrk/compact-js/effect/CompiledContract');
+  const CompiledContract = await import('@midnightntwrk/compact-js/effect/CompiledContract');
   const generated = await import('../../contracts/managed/contract/index.js');
-  const { NodeZkConfigProvider } = await import('@midnight-ntwrk/midnight-js-node-zk-config-provider');
-  const { createUnprovenDeployTx } = await import('@midnight-ntwrk/midnight-js-contracts');
+  const { NodeZkConfigProvider } = await import('@midnightntwrk/midnight-js-node-zk-config-provider');
+  const { createUnprovenDeployTx } = await import('@midnightntwrk/midnight-js-contracts');
 
   const { AccountService } = await import('../core/account.js');
   const { SimulatedLedger } = await import('../core/ledger.js');

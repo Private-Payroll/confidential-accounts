@@ -2,8 +2,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { CompiledContract } from '@midnight-ntwrk/compact-js';
 import * as runtime from '@midnight-ntwrk/compact-runtime';
+import { CompiledContract } from '@midnightntwrk/compact-js';
 import * as L from '@midnightntwrk/ledger-v9';
 import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
 import { NETWORK } from 'midnight-identity/network';
@@ -950,7 +950,7 @@ describe.skipIf(!ON_DISK)(
       builder = await import('../../../../packages/web-shared/src/vault-builder.js');
       calls = (await import('../../../../contracts/test/the-calls-the-product-builds.js')).callsTheProductBuilds();
       /* Which compiler built the keys, read from the build itself, so the deploy is built for this ledger. */
-      const { NodeZkConfigProvider } = await import('@midnight-ntwrk/midnight-js-node-zk-config-provider');
+      const { NodeZkConfigProvider } = await import('@midnightntwrk/midnight-js-node-zk-config-provider');
       const built = new NodeZkConfigProvider(join(KEYS, '..'));
       runtimeVersion = () => built.getArtifactRuntimeVersion();
     }, 120_000);

@@ -1,17 +1,18 @@
 /** A proposal raised or approved, built and proved on the signer's own device in the proving worker: each call is
  * handed a record composed for it alone, checked unchanged after it, and wiped. */
-import type {
-  CompactTypeBytes,
-  CompactTypeMerkleTreeDigest,
-  ContractState,
-  StateBoundedMerkleTree
+import {
+  canonicalContractAddress,
+  type CompactTypeBytes,
+  type CompactTypeMerkleTreeDigest,
+  type ContractState,
+  encodeContractAddress,
+  type StateBoundedMerkleTree
 } from '@midnight-ntwrk/compact-runtime';
 import type * as Ledger from '@midnightntwrk/ledger-v9';
 
 import type { ledger as accountLedgerOf } from '../../../contracts/managed/contract/index.js';
 import type { AccountPrivateState, PolicyOpening } from '../../../contracts/src/witnesses.js';
 import type { Hex } from '../../../src/core/crypto.js';
-import { HEX64 } from '../../../src/midnight/directory-change-shape.js';
 import { CIRCUITS_THAT_READ_NO_WITNESS } from '../../../src/midnight/governed-call.js';
 import type { DetailsOfKind } from '../../../src/midnight/payout-tree.js';
 import { policyOpeningFromWire } from '../../../src/midnight/spending-policy-record.js';
@@ -379,10 +380,7 @@ export async function buildGovernedCall(
     readonly opened: OpenedRound;
   }
 ): Promise<{ proven: Uint8Array }> {
-  const account = String(input.account).toLowerCase();
-  if (!HEX64.test(account)) {
-    throw new Error('this call is not for a company account this device can name, so nothing was built.');
-  }
+  const account = canonicalContractAddress(input.account);
   const circuit = input.order.circuit;
   if (!ACCOUNT_CIRCUITS_A_DEVICE_GOVERNS.includes(circuit) || CIRCUITS_THAT_READ_NO_WITNESS.has(circuit)) {
     throw new Error(
@@ -476,9 +474,7 @@ export async function buildSeatInvitedCall(
   deps: GovernedCallDeps,
   input: InvitedSeatInput
 ): Promise<{ proven: Uint8Array }> {
-  const account = String(input.account).toLowerCase();
-  if (!HEX64.test(account))
-    throw new Error('this seat is not taken on a company account this wallet can name, so nothing was built.');
+  const account = canonicalContractAddress(input.account);
   const record = signersRecord(
     signerHalfOf(input.material),
     { proposalSalt: bytesOf("proposal's salt", input.proposalSalt) },
@@ -542,9 +538,7 @@ export function seatOpeningsIn(
     );
   }
   const leafOf = deps.accountPure.signerLeaf.bind(deps.accountPure);
-  const account = String(input.account).toLowerCase();
-  if (!HEX64.test(account)) throw new AnchorNotBuilt('this call is not for a company account this device can name');
-  const a = bytesOf('account', account);
+  const a = encodeContractAddress(canonicalContractAddress(input.account));
   const openings = input.openings.map((o) => {
     try {
       const pk = bytesOf('public key', String(o.publicKey).toLowerCase());
@@ -579,11 +573,9 @@ export function anchorTagIn(
   material: Pick<SignerMaterial, 'signingSecret' | 'blinding'>
 ): string {
   const P = anchorPure(deps);
-  const a = String(account).toLowerCase();
-  if (!HEX64.test(a)) throw new AnchorNotBuilt('this call is not for a company account this device can name');
   return hexOf(
     P.anchorTagOf(
-      bytesOf('account', a),
+      encodeContractAddress(canonicalContractAddress(account)),
       P.signerPublicKey(bytesOf('signing secret', String(material.signingSecret).toLowerCase())),
       bytesOf('blinding', String(material.blinding).toLowerCase())
     )

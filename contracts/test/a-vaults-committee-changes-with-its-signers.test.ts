@@ -5,10 +5,10 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
-import { CompiledContract } from '@midnight-ntwrk/compact-js';
 import * as runtime from '@midnight-ntwrk/compact-runtime';
-import { NodeZkConfigProvider } from '@midnight-ntwrk/midnight-js-node-zk-config-provider';
+import { CompiledContract } from '@midnightntwrk/compact-js';
 import * as L from '@midnightntwrk/ledger-v9';
+import { NodeZkConfigProvider } from '@midnightntwrk/midnight-js-node-zk-config-provider';
 import express from 'express';
 import { identityFromWords, newWords } from 'midnight-identity';
 import { committeeKeyFor, committeeSigningKeyFor } from 'midnight-identity/profile/committee-key';

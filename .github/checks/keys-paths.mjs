@@ -22,6 +22,7 @@ export const KEYS_PATHS = Object.freeze([
   'scripts/compile-vault.sh',
   'scripts/contract-sources.mjs',
   'scripts/contract-version.mjs',
+  'scripts/contract-source-map.mjs',
   'scripts/fetch-proving-parameters.ts',
   'scripts/fetch-proving-parameters-rules.ts',
   'scripts/artifact-freshness.ts',

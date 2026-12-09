@@ -1,4 +1,6 @@
 /** Where each proposal stands on the chain, read from the account's history with the account's own ledger reader. */
+import { canonicalContractAddress, encodeContractAddress } from '@midnight-ntwrk/compact-runtime';
+
 import type { Ledger } from '../../../contracts/managed/contract/index.js';
 import { HEX64 } from '../../../src/midnight/directory-change-shape.js';
 import { callsOnTheAccountIn, type RoundOnChain } from './account-calls-read.js';
@@ -220,6 +222,17 @@ export function roundsOnChainIn(
   return out;
 }
 
+/** A seat's account address and signing secret as the bytes the account's derivations take. */
+function seatBytesOf(seat: { readonly account: string; readonly signingSecret: string }): {
+  readonly account: Uint8Array;
+  readonly secret: Uint8Array;
+} {
+  return {
+    account: encodeContractAddress(canonicalContractAddress(seat.account)),
+    secret: bytesOf('signing secret', String(seat.signingSecret).toLowerCase())
+  };
+}
+
 /**
  * One seat's approval marker in one account, made with the account's own `approvalNullifierOf`; refused where it lacks it.
  */
@@ -233,12 +246,8 @@ export function approvalMarkerOf(
       "this device was not given the account's function for an approval, so whether your approval is already counted was not read. Reload the page"
     );
   }
-  const account = String(seat.account).toLowerCase();
-  if (!HEX64.test(account))
-    throw new Error('whether your approval is already counted was asked about an account this device cannot name');
-  const a = bytesOf('account', account);
-  const sk = bytesOf('signing secret', String(seat.signingSecret).toLowerCase());
-  return (proposal) => derive.call(deps.accountPure, sk, a, proposal);
+  const { account, secret } = seatBytesOf(seat);
+  return (proposal) => derive.call(deps.accountPure, secret, account, proposal);
 }
 
 /**
@@ -250,9 +259,7 @@ function withdrawKeyMadeBy(
 ): ((proposal: Uint8Array) => Uint8Array) | undefined {
   const { withdrawSecretOf, withdrawKeyOf } = deps.accountPure;
   if (typeof withdrawSecretOf !== 'function' || typeof withdrawKeyOf !== 'function') return undefined;
-  const account = String(seat.account).toLowerCase();
-  if (!HEX64.test(account)) throw new Error('who raised a proposal was asked about an account this device cannot name');
-  const a = bytesOf('account', account);
-  const sk = bytesOf('signing secret', String(seat.signingSecret).toLowerCase());
-  return (proposal) => withdrawKeyOf.call(deps.accountPure, withdrawSecretOf.call(deps.accountPure, sk, a, proposal));
+  const { account, secret } = seatBytesOf(seat);
+  return (proposal) =>
+    withdrawKeyOf.call(deps.accountPure, withdrawSecretOf.call(deps.accountPure, secret, account, proposal));
 }

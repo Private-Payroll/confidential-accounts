@@ -380,7 +380,7 @@ describe('THE VAULT, READ ON THIS DEVICE', () => {
   });
 
   it("A CONTRACT'S STATE AND ITS DEPLOY ARE THE STATES THE INDEXER READ, DECODED HERE, AND ONE IT HOLDS NONE OF IS NOT READ YET", async () => {
-    const { SerializedContractState } = await import('@midnight-ntwrk/midnight-js-types');
+    const { SerializedContractState } = await import('@midnightntwrk/midnight-js-types');
     const held = new runtime.ContractState();
     const served = { protocolVersion: 1, contractState: SerializedContractState.fromBytes('v9', held.serialize()) };
     const asked: string[] = [];
@@ -1142,7 +1142,7 @@ describe('EVERY VAULT A STEP READS, READ TOGETHER ON THIS DEVICE', () => {
       ledgerParameters: hexOf(L.LedgerParameters.initialParameters().serialize())
     };
     /* The SDK's provider, its client answering its one query for a state alone as the indexer answers it. */
-    const { IndexerPublicDataProvider } = await import('@midnight-ntwrk/midnight-js-indexer-public-data-provider');
+    const { IndexerPublicDataProvider } = await import('@midnightntwrk/midnight-js-indexer-public-data-provider');
     const client = { query: async () => ({ data: { block, contract: { state } } }) };
     const alone = await contractStateAt(new IndexerPublicDataProvider({ client } as never, 1_000), VAULT);
     const answering = (async () =>

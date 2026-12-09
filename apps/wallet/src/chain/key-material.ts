@@ -1,5 +1,5 @@
 import type { KeyMaterialProvider } from '@midnightntwrk/zkir-v2';
-import { parseContractKeyLocation } from '@midnight-ntwrk/compact-js/effect/ContractKeyLocation';
+import { parseContractKeyLocation } from '@midnightntwrk/compact-js/effect/ContractKeyLocation';
 import { describeFailure } from '../lib/failure-text.js';
 import { ACCOUNT_CIRCUITS_EACH_VAULT_CIRCUIT_CALLS } from './account-circuits.js';
 import LEDGER_KEYS from './ledger-keys.json' with { type: 'json' };

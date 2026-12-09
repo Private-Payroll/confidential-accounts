@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { TEST_MNEMONIC } from '@midnight-ntwrk/testkit-js';
+import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import { Purposes, identityFromSecret, identityFromWords, newSecret } from '../keys/derivation.js';
 import { emptyProfile, selfAssert } from './model.js';
 import { GIVEN_NAME, REGISTRY } from './attributes.js';

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { TEST_NETWORK_COLOUR } from '../testing/a-test-network.js';
 vi.mock('midnight-identity/network', async (original) => (await import('../testing/a-test-network.js')).aBuildForTheTestNetwork(original));
-import { nativeToken } from '@midnight-ntwrk/midnight-js-protocol/v9';
+import { nativeToken } from '@midnightntwrk/midnight-js-protocol/v9';
 
 import { assetIdBytes, assets, ledgerTokenOf, NIGHT } from './assets.js';
 import { toHex } from './crypto.js';

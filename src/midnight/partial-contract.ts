@@ -61,7 +61,7 @@ import {
 import { buildCreationInsert, type CreationInsertPrimitives } from 'midnight-identity/profile/contract-keys';
 import { authorityIn } from 'midnight-identity/profile/contract-authority';
 import { ContractState } from '@midnight-ntwrk/compact-runtime';
-import { asContractAddress, type FinalizedTxRead } from '@midnight-ntwrk/midnight-js-types';
+import { asContractAddress, type FinalizedTxRead } from '@midnightntwrk/midnight-js-types';
 import { contractStateAt, servedContractStateAt } from './contract-state-at.js';
 import { networkIdOf } from './providers.js';
 
@@ -285,10 +285,10 @@ export async function submitPartialDeployTx(
   const authority = requireCreatableAuthority(options.maintenanceAuthority);
   assertCreationSteps();
 
-  const { createUnprovenDeployTx, submitTx } = await import('@midnight-ntwrk/midnight-js-contracts');
-  const { SucceedEntirely, LedgerTransaction } = await import('@midnight-ntwrk/midnight-js-types');
-  const { ttlOneHour, deserializeLedger9ContractState } = await import('@midnight-ntwrk/midnight-js-utils');
-  const { Intent, ContractDeploy, Transaction } = await import('@midnight-ntwrk/midnight-js-protocol/v9');
+  const { createUnprovenDeployTx, submitTx } = await import('@midnightntwrk/midnight-js-contracts');
+  const { SucceedEntirely, LedgerTransaction } = await import('@midnightntwrk/midnight-js-types');
+  const { ttlOneHour, deserializeLedger9ContractState } = await import('@midnightntwrk/midnight-js-utils');
+  const { Intent, ContractDeploy, Transaction } = await import('@midnightntwrk/midnight-js-protocol/v9');
   const networkId = networkIdOf(providers);
   /* Dynamic like every other WASM-adjacent import in this layer: the runtime
    * loads when a deploy actually runs, not when the module is looked at. */
@@ -419,10 +419,10 @@ export async function submitCreationInsertTx(
 ): Promise<{ inserted: string[]; public: Record<string, unknown> }> {
   const authority = requireCreatableAuthority(options.maintenanceAuthority);
   assertCreationSteps();
-  const { submitTx, TxFailedError } = await import('@midnight-ntwrk/midnight-js-contracts');
-  const { SucceedEntirely, LedgerTransaction } = await import('@midnight-ntwrk/midnight-js-types');
-  const { ttlOneHour } = await import('@midnight-ntwrk/midnight-js-utils');
-  const L = await import('@midnight-ntwrk/midnight-js-protocol/v9');
+  const { submitTx, TxFailedError } = await import('@midnightntwrk/midnight-js-contracts');
+  const { SucceedEntirely, LedgerTransaction } = await import('@midnightntwrk/midnight-js-types');
+  const { ttlOneHour } = await import('@midnightntwrk/midnight-js-utils');
+  const L = await import('@midnightntwrk/midnight-js-protocol/v9');
   const networkId = networkIdOf(providers);
 
   const state = await contractStateAt(providers.publicDataProvider, options.contractAddress);
@@ -503,7 +503,7 @@ export async function findDeployedPartialContract(
   },
 ): Promise<{ callTx: any }> {
   const { verifyContractState, createCircuitCallTxInterface } =
-    await import('@midnight-ntwrk/midnight-js-contracts');
+    await import('@midnightntwrk/midnight-js-contracts');
 
   const { compiledContract, contractAddress } = options;
   const served = await servedContractStateAt(providers.publicDataProvider, contractAddress);

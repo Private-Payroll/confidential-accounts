@@ -1,96 +1,66 @@
 /**
- * A LIVE WALLET, ADAPTED INTO THE TWO PARTIES THE PRODUCT KNOWS ABOUT.
- *
- * The product does not know what a wallet is. It knows a COMPANY - which
- * balances the legs it owns, signs them, and lets go of what it booked - and a
- * FEE PAYER, which balances the fee, submits, lets go of what it booked, and
- * says what it expected to pay and what it paid. Everything a wallet actually
- * is lives on this side of that line.
- *
- * -- WHY IT IS HERE AND NOT UNDER `src/` ------------------------------------
- *
- * Bringing a wallet up is the one procedure in this repository with a written
- * record of what happens when it exists twice: the second copy is missing a
- * line, reports plausible numbers, and fails four runs later somewhere else.
- * There is one bring-up, next door, and this adapter sits beside it rather than
- * inviting a second.
- *
- * -- THE ONE RULE THAT DECIDES WHETHER ANY OF THIS WORKS --------------------
- *
- * **THE TWO PARTIES' TOKEN KINDS MUST NOT OVERLAP.** Re-balancing a kind the
- * other has already balanced is a double spend and the node rejects the whole
- * transaction. Neither set is chosen here: both are constants owned by the
- * layers that use them, and this file passes neither an argument nor a default.
- *
- * -- WHAT IS DELIBERATELY NOT DECIDED HERE ----------------------------------
- *
- * **THE FEE PAYER'S OWN WALLET IS THE ONLY THING IN THE SYSTEM WITH SPEND
- * AUTHORITY**, so what it is allowed to be asked for is decided by the seam it
- * satisfies and not by what a facade happens to offer. Every member below
- * exists because that seam requires it. Nothing extra is exposed, and in
- * particular no method that could move a coin on anybody's instruction but the
- * product's.
+ * A live wallet adapted into the two parties the product knows: a company that balances, signs and lets go of its own
+ * legs, and a fee payer that balances the fee, submits, and says what it expected to pay and what it paid.
  */
-import type { WalletFacade } from '@midnightntwrk/wallet-sdk-facade';
-import { SponsoredCustomerWallet, type BalancingWallet } from '../src/midnight/wallet.js';
-import {
-  WalletFeeSponsor,
-  finalisedHandleFor,
-  type FeePayerView,
-  type SponsorWallet,
-  type SponsorWalletHeld
-} from '../src/midnight/sponsor.js';
-import { finalisedTransactionOf } from '../src/midnight/finalised-transaction.js';
-import { dustIndexerHttpOf, dustNumbers, dustProgressOf, networkHeightAt } from './dust-wallet.js';
-import { dustViewHeight } from '../src/midnight/sponsor.js';
-import type { SponsoredFeeSink } from '../src/midnight/sponsored-fees.js';
-import type { FeeCeiling } from '../src/midnight/fee-ceiling.js';
-import type { FundedParties } from '../src/wiring/write-capability-for-deployment.js';
+import type { PublicDataProvider } from '@midnightntwrk/midnight-js-types';
+import type { MidnightWalletProvider } from '@midnightntwrk/testkit-js';
+import { lifecycleEntriesOf, type WalletFacade } from '@midnightntwrk/wallet-sdk/facade';
+import { BlockHash } from '@midnightntwrk/wallet-sdk/indexer-client';
+import { HttpQueryClient } from '@midnightntwrk/wallet-sdk/indexer-client/effect';
+import { Effect, Predicate } from 'effect';
+import { firstValueFrom } from 'rxjs';
+
 import { NETWORK_IDS, networkRecord } from '../src/core/networks.js';
+import type { FeeCeiling } from '../src/midnight/fee-ceiling.js';
+import { finalisedTransactionOf } from '../src/midnight/finalised-transaction.js';
+import {
+  dustViewHeight,
+  type FeePayerView,
+  finalisedHandleFor,
+  type SponsorWallet,
+  type SponsorWalletHeld,
+  WalletFeeSponsor
+} from '../src/midnight/sponsor.js';
+import type { SponsoredFeeSink } from '../src/midnight/sponsored-fees.js';
+import { type BalancingWallet, SponsoredCustomerWallet } from '../src/midnight/wallet.js';
+import type { FundedParties } from '../src/wiring/write-capability-for-deployment.js';
+import { dustIndexerHttpOf, dustNumbers, dustProgressOf, networkHeightAt } from './dust-wallet.js';
 import type { FeePayerHolder } from './fee-payer-held.js';
 
-/**
- * What a bring-up hands over, in the terms this file needs.
- *
- * `provider` is the testkit's wallet provider and `facade` is the wallet inside
- * it. They are two objects because the SDK puts the keys and the public halves
- * on one and the balancing calls on the other, and pretending otherwise is how
- * a shape gets guessed.
- */
+/** What a bring-up hands over: the testkit's wallet provider, which holds the keys, and the facade inside it. */
 export interface LiveWalletParts {
-  readonly provider: any;
-  readonly facade: any;
+  readonly provider: Pick<MidnightWalletProvider, 'unshieldedKeystore' | 'getCoinPublicKey' | 'getEncryptionPublicKey'>;
+  readonly facade: WalletFacade;
   /** Reads the two balances, so the fee payer can report remaining capacity. */
   dust(): bigint;
   night(): bigint;
 }
 
 /**
- * What a submitted transaction actually cost, read from the chain.
+ * What a submitted transaction cost, read as the chain's `paidFees`: null for every failure, waiting too long included,
+ * because it runs after the money has moved and the indexer's wait never says no.
  *
- * **IT ANSWERS `null` FOR EVERY FAILURE, INCLUDING TAKING TOO LONG.** It runs
- * after the money has moved. The question it asks is answered by an indexer
- * that has to see the transaction in a block first, and the call it uses waits
- * indefinitely by its own contract - it can say *yes, eventually*, and it can
- * never say *no*. So it is bounded here, and a reading that did not arrive is
- * recorded as a reading that did not arrive.
- *
- * **THE NUMBER IS THE CHAIN'S `paidFees` AND NOTHING ELSE.** A difference of
- * wallet balances is not this number: it lags its own spend, dust regenerates
- * from held NIGHT while nothing is happening, and a second sponsored
- * transaction in the window contaminates it.
+ * @param publicDataProvider The indexer the transaction's record is read from.
+ * @param waitMs How long a reading may take.
+ * @returns A reader of a transaction's charged fee.
  */
-export function paidFeeFrom(publicDataProvider: any, waitMs = 60_000): (ref: string) => Promise<bigint | null> {
+export function paidFeeFrom(
+  publicDataProvider: Pick<PublicDataProvider, 'watchForTxData'>,
+  waitMs = 60_000
+): (ref: string) => Promise<bigint | null> {
   return async (ref: string) => {
     try {
       const answered = await Promise.race([
         publicDataProvider.watchForTxData(ref),
         new Promise<null>((resolve) => setTimeout(() => resolve(null), waitMs))
       ]);
-      const paid = (answered as any)?.fees?.paidFees;
-      if (paid === undefined || paid === null || paid === '') return null;
-      return BigInt(paid);
+      const fees = Predicate.hasProperty(answered, 'fees') ? answered.fees : undefined;
+      const paid = Predicate.hasProperty(fees, 'paidFees') ? fees.paidFees : undefined;
+      return typeof paid === 'bigint' || typeof paid === 'number' || (typeof paid === 'string' && paid !== '')
+        ? BigInt(paid)
+        : null;
     } catch {
+      /* A reading that did not arrive is recorded as one that did not arrive. */
       return null;
     }
   };
@@ -98,10 +68,15 @@ export function paidFeeFrom(publicDataProvider: any, waitMs = 60_000): (ref: str
 
 const views = new WeakMap<object, FeePayerView>();
 
+const sameAddress = (a: URL, b: URL): boolean =>
+  a.protocol === b.protocol && a.host === b.host && a.pathname === b.pathname;
+
 /**
- * The indexer's query address beside its subscription address, carrying the same query, a network's project
- * token among it. A subscription address a network record names gives that record's own query address; any
- * other is the same path over http without its `/ws`.
+ * The indexer's query address beside its subscription address, with the same query: a network record's own query
+ * address for a subscription address it names, otherwise the same path over http without its `/ws`.
+ *
+ * @param wsUrl The indexer's subscription address.
+ * @returns Its query address.
  */
 export const indexerHttpOf = (wsUrl: string): string => {
   const ws = new URL(wsUrl);
@@ -114,52 +89,61 @@ export const indexerHttpOf = (wsUrl: string): string => {
   return http.toString();
 };
 
-const sameAddress = (a: URL, b: URL): boolean =>
-  a.protocol === b.protocol && a.host === b.host && a.pathname === b.pathname;
-
 /**
- * The time of the newest block the indexer names, in milliseconds: the time the chain holds a transaction's
- * deadline to. Throws when the indexer does not answer it, so nothing is released on a guess.
+ * The time of the newest block the indexer names, in milliseconds: the time a transaction's deadline is held to.
+ *
+ * @param httpUrl The indexer's query address.
+ * @returns The block's time.
+ * @throws {Error} When the indexer does not answer within fifteen seconds, so nothing is released on a guess.
  */
-export async function newestBlockTimeAt(httpUrl: string, fetcher: typeof fetch = fetch): Promise<number> {
-  const answered = await fetcher(httpUrl, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ query: 'query { block { timestamp } }' }),
-    signal: AbortSignal.timeout(15_000)
-  });
-  if (!answered.ok) throw new Error(`the indexer answered ${answered.status} when asked for its newest block`);
-  const time = ((await answered.json()) as { data?: { block?: { timestamp?: unknown } | null } })?.data?.block
-    ?.timestamp;
-  if (!Number.isSafeInteger(time) || (time as number) <= 0) throw new Error('the indexer named no newest block');
-  return time as number;
+export async function newestBlockTimeAt(httpUrl: string): Promise<number> {
+  const { block } = await BlockHash.run({ offset: null }).pipe(
+    Effect.provide(HttpQueryClient.layer({ url: httpUrl })),
+    Effect.scoped,
+    Effect.timeout('15 seconds'),
+    Effect.runPromise
+  );
+  const time = block?.timestamp;
+  if (time === undefined || !Number.isSafeInteger(time) || time <= 0)
+    throw new Error('the indexer named no newest block');
+  return time;
 }
 
+/** The parts of a running wallet the fee payer's view reads. */
+interface ViewedWallet {
+  state(): { subscribe(observer: { next: (state: unknown) => void }): unknown };
+  queryTxHistoryByHash(hash: string): Promise<unknown>;
+  readonly dust: unknown;
+}
+
+const isViewedWallet = (x: unknown): x is ViewedWallet =>
+  typeof x === 'object' &&
+  x !== null &&
+  typeof Reflect.get(x, 'state') === 'function' &&
+  typeof Reflect.get(x, 'queryTxHistoryByHash') === 'function';
+
 /**
- * **THE FEE PAYER'S VIEW OF THE NETWORK'S DUST, ONE PER WALLET.**
+ * The fee payer's view of the network's DUST, one per wallet and shared by every fee payer built over it, because the
+ * last payment the network accepted belongs to the wallet.
  *
- * Every fee payer built over the same wallet shares it, because the last
- * payment the network accepted belongs to the wallet: a service that builds a
- * fee payer per request must still wait for the payment the previous one made.
- * Its facts come from the wallet's own state (how far its view has got, its
- * coins), from the wallet's own history (whether its view shows a payment), and
- * from the indexer the wallet syncs from (the newest block). How far the view
- * has got is judged as everywhere (`dustViewHeight`). Answers
- * nothing for an object that is not a running wallet, which then pays without
- * waiting.
+ * @param facade The running wallet.
+ * @param tipAt How the newest block's height is read from the indexer.
+ * @param note Where refusals are written down for the operator.
+ * @param blockTimeAt How the newest block's time is read from the indexer.
+ * @returns The view, or undefined for anything that is not a running wallet, which then pays without waiting.
  */
 export function feePayerViewOf(
-  facade: any,
+  facade: unknown,
   tipAt: (httpUrl: string) => Promise<bigint> = (url) => networkHeightAt(url),
   note: (line: string) => void = (line) => console.log(`      fee payer: ${line}`),
   blockTimeAt: (httpUrl: string) => Promise<number> = newestBlockTimeAt
 ): FeePayerView | undefined {
-  if (!facade || typeof facade !== 'object' || typeof facade.state !== 'function') return undefined;
+  if (!isViewedWallet(facade)) return undefined;
   const kept = views.get(facade);
   if (kept) return kept;
-  let latest: any = null;
+  let latest: unknown = null;
   facade.state().subscribe({
-    next: (s: any) => {
+    next: (s) => {
       latest = s;
     }
   });
@@ -175,7 +159,7 @@ export function feePayerViewOf(
     },
     shows: async (transactionHash: string) => {
       const entry = await facade.queryTxHistoryByHash(transactionHash);
-      return entry?.dust !== undefined && entry?.dust !== null;
+      return Predicate.hasProperty(entry, 'dust') && entry.dust !== undefined && entry.dust !== null;
     },
     numbers: () => dustNumbers(latest, lastTip),
     note,
@@ -190,43 +174,39 @@ export function feePayerViewOf(
 }
 
 /**
- * The fee payer's wallet.
+ * The fee payer's wallet, every member bound straight off the facade, so each step has the shape the SDK publishes.
  *
- * Every member is bound straight off the facade rather than re-wrapped in a
- * hand-written lambda, because the shapes the SDK publishes are real and three
- * of the bugs in this flow's first run were shapes somebody guessed while `any`
- * kept the compiler quiet.
+ * @param w The live wallet.
+ * @param paidFee How a submitted transaction's charged fee is read.
+ * @returns The wallet the fee payer pays with.
  */
 export function sponsorWalletOver(w: LiveWalletParts, paidFee: (ref: string) => Promise<bigint | null>): SponsorWallet {
-  const facade: WalletFacade = w.facade;
+  const facade = w.facade;
   return {
     handleOf: finalisedHandleFor(facade.adoptTransaction.bind(facade)),
     ledgerTransactionOf: finalisedTransactionOf,
     balanceFinalizedTransaction: facade.balanceFinalizedTransaction.bind(facade),
     finalizeRecipe: facade.finalizeRecipe.bind(facade),
     submitTransaction: facade.submitTransaction.bind(facade),
-    /* Releases what the fee payer booked and did not spend; nothing else does, by time or otherwise. */
+    /* Releases what the fee payer booked and nothing spent, through the wallet SDK. */
     revert: facade.revert.bind(facade),
     /* The whole fee, the leg the fee payer adds included: the cheaper call beside it prices the transaction alone. */
     estimateFee: (tx, ttl) => facade.estimateTransactionFee(tx, { ttl }),
     paidFee,
-    balances: async () => ({ dust: w.dust(), night: w.night() }),
+    balances: () => Promise.resolve({ dust: w.dust(), night: w.night() }),
+    lifecycle: async () => lifecycleEntriesOf(await firstValueFrom(facade.transactionLifecycleService.state())),
     view: feePayerViewOf(facade)
   };
 }
 
 /**
- * The company's wallet.
+ * The company's wallet: it balances only the legs the company owns, so the DUST key it is handed is never used.
  *
- * **IT IS HANDED A DUST KEY AND WILL NEVER USE ONE**, and that is worth a
- * sentence rather than a shrug: the secrets bag the balancing call takes has a
- * slot for one, and the kinds this side balances do not include dust, so the
- * slot is filled and the value is never read. The day this class needs a dust
- * key to work, fee sponsorship has failed and the design needs rewriting rather
- * than patching.
+ * @param w The live wallet.
+ * @returns The company's side of a sponsored transaction.
  */
 export function customerWalletOver(w: LiveWalletParts): SponsoredCustomerWallet {
-  const facade: WalletFacade = w.facade;
+  const facade = w.facade;
   const wallet: BalancingWallet = {
     adoptTransaction: facade.adoptTransaction.bind(facade),
     balanceUnboundTransaction: facade.balanceUnboundTransaction.bind(facade),
@@ -242,23 +222,15 @@ export function customerWalletOver(w: LiveWalletParts): SponsoredCustomerWallet 
 }
 
 /**
- * The fee payer over a live wallet, with its record and its ceiling.
+ * The fee payer over a live wallet; its record is required, because which company a fee was for cannot be read back
+ * off a shielded transaction, and its ceiling is the most one transaction may spend.
  *
- * **THE FEE RECORD IS REQUIRED HERE, AND THAT IS WHY THIS FUNCTION EXISTS.**
- * The fee payer takes its record as an optional argument, because a script
- * driving that seam by hand may have nowhere to put one. A process that pays
- * for the product's transactions is not that script: what each sponsored
- * transaction cost, and which company it was for, cannot be read back off a
- * shielded transaction afterwards, so a fee payer built without a record loses
- * it for good. Taking the record as a required parameter makes that a compile
- * error rather than a missing file noticed a month later.
- *
- * **THE CEILING IS REQUIRED TOO**, and the fee payer refuses to be built
- * without one: it is the most one transaction may spend from this wallet.
- *
- * **THE FEE PAYER IS `WalletFeeSponsor` AND NOTHING ELSE**, whose balancing
- * call names dust as the only kind it pays for. A hand-built fee payer here
- * would be one argument away from paying the company's own legs out of ours.
+ * @param payer The fee payer's live wallet.
+ * @param paidFee How a submitted transaction's charged fee is read.
+ * @param feeRecord Where each fee is recorded.
+ * @param onPay Told each fee paid and the DUST left.
+ * @param ceiling The most one transaction may spend.
+ * @returns The fee payer.
  */
 export function feePayerOver(
   payer: LiveWalletParts,
@@ -271,8 +243,15 @@ export function feePayerOver(
 }
 
 /**
- * The fee payer over a held wallet: the same sponsor, which pays with the wallet the holder hands over between two
- * payments and asks the holder to build it again when it finds it stuck or failing.
+ * The fee payer over a held wallet, which pays with the wallet the holder hands over between two payments and asks
+ * the holder to build it again when it finds it stuck or failing.
+ *
+ * @param holder Where the fee payer's wallet is held.
+ * @param paidFee How a submitted transaction's charged fee is read.
+ * @param feeRecord Where each fee is recorded.
+ * @param onPay Told each fee paid and the DUST left.
+ * @param ceiling The most one transaction may spend.
+ * @returns The fee payer.
  */
 export function feePayerHeldOver(
   holder: FeePayerHolder,
@@ -311,8 +290,13 @@ function sponsorOver(
 /**
  * Two live wallets, turned into the pair the product is handed.
  *
- * The fee payer is built by `feePayerOver` above, so the record and the
- * ceiling it requires are required here as well.
+ * @param payer The fee payer's live wallet.
+ * @param company The company's live wallet.
+ * @param paidFee How a submitted transaction's charged fee is read.
+ * @param feeRecord Where each fee is recorded.
+ * @param onPay Told each fee paid and the DUST left.
+ * @param ceiling The most one transaction may spend.
+ * @returns The company and its fee payer.
  */
 export function fundedPartiesOver(
   payer: LiveWalletParts,

@@ -1,5 +1,5 @@
 import * as __compactRuntime from '@midnight-ntwrk/compact-runtime';
-__compactRuntime.checkRuntimeVersion('0.21.0');
+__compactRuntime.checkRuntimeVersion('0.22.0');
 
 const _descriptor_0 = new __compactRuntime.CompactTypeUnsignedInteger(18446744073709551615n, 8);
 
@@ -119,14 +119,14 @@ export class Contract {
         if (!(typeof(contextOrig_0) === 'object' && contextOrig_0.callContext.currentQueryContext != undefined)) {
           __compactRuntime.typeError('touch',
                                      'argument 1 (as invoked from Typescript)',
-                                     'v.compact line 19 char 1',
+                                     'source.compact line 19 char 1',
                                      'CircuitContext',
                                      contextOrig_0)
         }
         if (!(typeof(n_0) === 'bigint' && n_0 >= 0n && n_0 <= 18446744073709551615n)) {
           __compactRuntime.typeError('touch',
                                      'argument 1 (argument 2 as invoked from Typescript)',
-                                     'v.compact line 19 char 1',
+                                     'source.compact line 19 char 1',
                                      'Uint<0..18446744073709551616>',
                                      n_0)
         }
@@ -787,9 +787,7 @@ const _emptyContext = {
 };
 const _dummyContract = new Contract({ });
 export const pureCircuits = {};
-export const expectedVk = {
-  'touch': 'c07a0a38859ff64cca872d644f252dae04c7ef6ebbca29223035c278ae180700',
-};
+export const expectedVk = {};
 
 export const circuitSignatures = {
   'touch': {pure: false, provable: true, argumentTypes: [{tag: 'Uint', maxval: '18446744073709551615'}], resultType: {tag: 'Tuple', types: []}},

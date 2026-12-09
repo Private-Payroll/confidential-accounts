@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ContractState as RuntimeState } from '@midnight-ntwrk/compact-runtime';
 import { ContractState as LedgerState } from '@midnightntwrk/ledger-v9';
 import { ContractState as EarlierLedgerState } from '@midnightntwrk/ledger-v8';
-import { SerializedContractState } from '@midnight-ntwrk/midnight-js-types';
+import { SerializedContractState } from '@midnightntwrk/midnight-js-types';
 import { decodedState } from './decoded-state.js';
 
 describe('THE ONE DECODE OF A STATE AS THE INDEXER SERVES IT', () => {

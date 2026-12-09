@@ -1,7 +1,7 @@
 /** A vault's secret is set from the device that holds it: the secret itself, the edge of its tree of copies, and the
  * earlier secret or none, read as the circuit gets them from a call builder that records what it was handed. */
-import { LedgerTransaction } from '@midnight-ntwrk/midnight-js-types';
 import * as L from '@midnightntwrk/ledger-v9';
+import { LedgerTransaction } from '@midnightntwrk/midnight-js-types';
 import { describe, expect, it } from 'vitest';
 
 import { workerDepsWith } from '../../../src/testing/a-worker-built-with-only-what-a-test-hands-it.js';

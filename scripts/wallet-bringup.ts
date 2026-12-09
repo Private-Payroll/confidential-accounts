@@ -22,7 +22,7 @@
  * and submit a dust registration — a SPEND, taken by a bring-up on nobody's
  * instruction.
  */
-import type { MidnightWalletProvider } from '@midnight-ntwrk/testkit-js';
+import type { MidnightWalletProvider } from '@midnightntwrk/testkit-js';
 import type { NetworkName } from '../src/midnight/network.js';
 import {
   buildWalletWithDust,
@@ -326,7 +326,7 @@ export async function bringUpWallet(
   options: BringUpOptions = {}
 ): Promise<LiveWallet> {
   const note = options.onNote ?? (() => {});
-  const { unshieldedToken } = await import('@midnight-ntwrk/midnight-js-protocol/v9');
+  const { unshieldedToken } = await import('@midnightntwrk/midnight-js-protocol/v9');
   const NIGHT = (unshieldedToken() as any).raw;
 
   let wallet: any = null;

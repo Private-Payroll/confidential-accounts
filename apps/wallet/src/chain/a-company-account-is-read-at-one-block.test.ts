@@ -11,7 +11,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as L from '@midnightntwrk/ledger-v9';
-import { SerializedContractState, SerializedLedgerParameters } from '@midnight-ntwrk/midnight-js-types';
+import { SerializedContractState, SerializedLedgerParameters } from '@midnightntwrk/midnight-js-types';
 import { CREATION_STEPS } from '../../../../src/midnight/deferral.js';
 
 const ACCOUNT = 'c0'.repeat(32);

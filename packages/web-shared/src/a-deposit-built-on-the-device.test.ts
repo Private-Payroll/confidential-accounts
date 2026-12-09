@@ -1,76 +1,44 @@
-/**
- * **A PRIVATE DEPOSIT FROM THE PAGE IS BUILT ON THE DEVICE, AND NOTHING IT SENDS
- * CARRIES THE NONCE, THE SECRET IT COMES FROM, OR THE UNPROVEN TRANSACTION.**
- *
- * The page's own private step (`depositIntoCompanyVault`, reached through
- * `depositFromSource` with the page's source) runs with the worker's
- * own handler (`answerVaultAsk`) behind the page's own client, the vault's real
- * compiled contract and verifier keys, and the ledger's own transaction
- * builder. Everything that leaves the page is caught: every call to the
- * product's service, every record filed or read through the records route,
- * and what the person's wallet is asked to pay for. Each is searched for the
- * deposit's nonce in hex and in bytes, for the key and the secret it is
- * derived from, for the signer's own keys, and for the unproven transaction.
- *
- * The prover is stood in, because a real proof needs the circuit's proving
- * keys and minutes per proof: it hands back bytes that stand for the proven
- * transaction, and the test checks those are what the service receives. The
- * deposit is built with ledger parameters that are not the ledger's starting
- * ones, and the builder is checked to have been given exactly those.
- *
- * What the proof leaves public is read off the same transaction with its
- * proofs erased, and the nonce is not in it. **That is the deposit before the
- * wallet balances it**, and its shielded offer states the token and the amount
- * as a public per-token delta. The person's wallet is stood in by the wallet
- * SDK's own shielded balancing, from the factory, coin choice and key
- * capability the product wallet's shielded wallet is built with, over coins
- * this test gives it: it balances that public part, and the finished
- * transaction the service is sent is read for what the chain sees of the
- * deposit's token and amount.
- *
- * **WHAT THIS DOES NOT SHOW**: a real proof, the wallet's screen, a browser, a
- * chain, the wallet's own path to that balancing (its facade, the token kinds
- * it asks to balance, its signing and finishing), the proofs the wallet adds to
- * what it balanced, the binding the wallet and the service apply, or the fee
- * the service adds afterwards. What the
- * chain sees is read here off proof-erased, unbound bytes.
- */
-import { describe, it, expect, beforeAll } from 'vitest';
-import { seatBarOf } from 'midnight-identity/profile/records-key';
-import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
-import * as L from '@midnightntwrk/ledger-v9';
+/** A private deposit from the page is built on the device, and nothing it sends carries the nonce, its secret or the
+ * unproven transaction; the prover and the wallet's balancing are stood in, and what the chain sees is read unbound. */
 import * as runtime from '@midnight-ntwrk/compact-runtime';
-import { CompiledContract } from '@midnight-ntwrk/compact-js';
-import * as contracts from '@midnight-ntwrk/midnight-js-contracts';
-import * as midnightTypes from '@midnight-ntwrk/midnight-js-types';
-import { contractCallsOf } from './contract-call-built.js';
-import { transactionSettingsFor } from '../../../src/midnight/providers.js';
-import { accountModuleFor } from '../../../src/midnight/contract-modules.js';
-import { NodeZkConfigProvider } from '@midnight-ntwrk/midnight-js-node-zk-config-provider';
-import * as vaultModule from '../../../contracts/managed-vault/contract/index.js';
-import { buildVaultDeploy, readTransaction, type VaultBuilderDeps } from './vault-builder.js';
-import { answerVaultAsk } from './vault-worker-entry.js';
-import { vaultBuilderOver, type VaultAnswer } from './vault-worker-client.js';
-import { openCompanyVaultPool } from './vault-pool-opened.js';
-import { type VaultChainView } from './vault-doors.js';
-import { type ServedVaultChain, type VaultService } from './vault-service.js';
-import { type DepositInFlight, type DepositsInFlight } from './vault-private-deposit.js';
-import { inFlightInMemory, sealedOnThisDevice, type InFlightRecords } from './in-flight-on-this-device.js';
-import { refusalForDeposit } from '../../../src/wiring/vault-submission.js';
-import { MemorySealedPoolStore } from '../../../src/midnight/vault-pool.js';
-import type { WireRecord } from '../../../src/midnight/sealed-record-wire.js';
-import {
-  openNonceSecrets,
-  recordsKeypairFrom,
-  currentDepositNonceKey
-} from '../../../src/midnight/company-nonce-secret.js';
-import { toHex, type Hex } from '../../../src/core/crypto.js';
-import { StaticAssetRegistry } from '../../../src/core/assets.js';
-import { depositFromSource, privateTokenFromTheWallet } from './deposit-source.js';
-import * as Shielded from '@midnightntwrk/wallet-sdk-shielded/v2';
+import { CompiledContract } from '@midnightntwrk/compact-js';
+import * as L from '@midnightntwrk/ledger-v9';
+import * as contracts from '@midnightntwrk/midnight-js-contracts';
+import { NodeZkConfigProvider } from '@midnightntwrk/midnight-js-node-zk-config-provider';
+import * as midnightTypes from '@midnightntwrk/midnight-js-types';
 import { chooseCoin } from '@midnightntwrk/wallet-sdk-capabilities';
+import * as Shielded from '@midnightntwrk/wallet-sdk-shielded/v2';
 import { Either } from 'effect';
+import { readAccountAddress, readCompanyLabel } from 'midnight-identity/profile/company-label';
+import { seatBarOf } from 'midnight-identity/profile/records-key';
+import { beforeAll, describe, expect, it } from 'vitest';
+
+import * as vaultModule from '../../../contracts/managed-vault/contract/index.js';
 import { keysOnDisk } from '../../../contracts/test/keys-on-disk.js';
+import { StaticAssetRegistry } from '../../../src/core/assets.js';
+import { type Hex, toHex } from '../../../src/core/crypto.js';
+import {
+  currentDepositNonceKey,
+  openNonceSecrets,
+  recordsKeypairFrom
+} from '../../../src/midnight/company-nonce-secret.js';
+import { accountModuleFor } from '../../../src/midnight/contract-modules.js';
+import { transactionSettingsFor } from '../../../src/midnight/providers.js';
+import type { WireRecord } from '../../../src/midnight/sealed-record-wire.js';
+import { MemorySealedPoolStore } from '../../../src/midnight/vault-pool.js';
+import { aWorkerOnThePageThread } from '../../../src/testing/a-worker-answering-on-the-page-thread.js';
+import { workerDepsWith } from '../../../src/testing/a-worker-built-with-only-what-a-test-hands-it.js';
+import { refusalForDeposit } from '../../../src/wiring/vault-submission.js';
+import { contractCallsOf } from './contract-call-built.js';
+import { depositFromSource, privateTokenFromTheWallet } from './deposit-source.js';
+import { inFlightInMemory, type InFlightRecords, sealedOnThisDevice } from './in-flight-on-this-device.js';
+import { buildVaultDeploy, readTransaction, type TransactionRead, type VaultBuilderDeps } from './vault-builder.js';
+import { type VaultChainView } from './vault-doors.js';
+import { openCompanyVaultPool } from './vault-pool-opened.js';
+import { type DepositInFlight, type DepositsInFlight } from './vault-private-deposit.js';
+import type { Provable } from './vault-proof-workers.js';
+import { type ServedVaultChain, type VaultService } from './vault-service.js';
+import { vaultBuilderOver } from './vault-worker-client.js';
 /** A test stand-in for what a chain read says: the device's view, the service's answer and the one knob the worker stand-in turns into `started`. */
 type TestView = VaultChainView & ServedVaultChain & { readonly started?: boolean };
 
@@ -86,8 +54,8 @@ const inFlightOver = (records: InFlightRecords, wrappingSecret: string): Deposit
 
 const NET = 'undeployed';
 /* The company's account, and the label it carries. */
-const ACCOUNT = 'c0'.repeat(32) as AccountAddress;
-const LABEL = `co_${'c1'.repeat(32)}` as CompanyLabel;
+const ACCOUNT = present(readAccountAddress('c0'.repeat(32)) ?? undefined);
+const LABEL = present(readCompanyLabel(`co_${'c1'.repeat(32)}`) ?? undefined);
 /* A token and an amount no other bytes in a transaction are likely to repeat, so finding either means it is there. */
 const TOKEN = Buffer.from(Array.from({ length: 32 }, (_, i) => (i * 29 + 7) & 0xff)).toString('hex');
 const OTHER_TOKEN = '5c'.repeat(32);
@@ -95,13 +63,7 @@ const VALUE = 0x3a7f19c2d4e5n;
 /* The transaction the vault's history names for the deposit, when the send itself named none. */
 const LANDED_IN = '7e'.repeat(32);
 
-/*
- * **THE DEPOSIT BELOW IS BUILT FROM THE VAULT'S VERIFIER KEYS, WHICH ONLY A FULL
- * VAULT COMPILE PRODUCES.** The general checks compile without them, so this is
- * skipped there by name, and the job that builds the keys runs this file by name.
- * Derived from this file's own location, not the working directory.
- */
-/* Every circuit of the account and of the vault has its verifier key on disk, and each is the key this build compiled. */
+/* The deposit is built from every verifier key this build compiled, which only a full vault compile produces. */
 const KEYS = keysOnDisk();
 const KEYS_ON_DISK = KEYS.ok;
 if (!KEYS_ON_DISK) {
@@ -111,7 +73,7 @@ if (!KEYS_ON_DISK) {
 }
 
 /** Every string and byte array inside a value, however deep, whatever holds it. */
-const leaves = (x: unknown, out: Array<string | Uint8Array> = []): Array<string | Uint8Array> => {
+const leaves = (x: unknown, out: (string | Uint8Array)[] = []): (string | Uint8Array)[] => {
   if (typeof x === 'string') out.push(x);
   else if (x instanceof Uint8Array) out.push(x);
   else if (x instanceof ArrayBuffer) out.push(new Uint8Array(x));
@@ -123,14 +85,8 @@ const leaves = (x: unknown, out: Array<string | Uint8Array> = []): Array<string 
   else if (x !== null && typeof x === 'object') Object.values(x).forEach((y) => leaves(y, out));
   return out;
 };
-/*
- * A 32-byte secret is searched for as every 16-byte run of it, forwards and
- * reversed, not only whole: the ledger writes a nonce into a transaction as a
- * field element, whose last byte is not beside the other thirty-one, so a
- * whole-value search would miss the nonce in the very transaction that
- * carries it (the control below). It is also searched for as a decimal number,
- * either way round.
- */
+/* A secret is searched for as every 16-byte run of it, either way round, and as a decimal number: the ledger writes a
+   nonce as a field element whose last byte is not beside the other thirty-one, so a whole-value search would miss it. */
 const WINDOW = 16;
 const runsOf = (secret: Uint8Array): Buffer[] => {
   if (secret.length > 32) return [Buffer.from(secret)];
@@ -168,15 +124,8 @@ const carries = (caught: unknown[], secret: Uint8Array): boolean => {
   );
 };
 
-/*
- * **EVERY PART OF THE UNPROVEN TRANSACTION THE PROOF DOES NOT LEAVE PUBLIC.**
- * Each 16-byte run of it that is not anywhere in its proof-erased form, nor in
- * what the service served the device to build it with (the vault's address, as
- * bytes and as text, its state and the ledger parameters), and is not a run of
- * a few repeated bytes that any bytes could hold. Searching for
- * these finds a piece of the unproven transaction however it was cut, not only
- * the whole of it or the runs of one secret.
- */
+/** Every 16-byte run of the unproven transaction found in none of `publicParts` and not a run of a few repeated bytes:
+ * the parts the proof hides, so a piece of it is found however it was cut. */
 const privateRunsOf = (unprovenTx: Uint8Array, publicParts: readonly Uint8Array[]): Set<string> => {
   const inPublic = new Set<string>();
   for (const publicPart of publicParts) {
@@ -211,12 +160,8 @@ const carriesAnyRun = (caught: unknown[], runs: ReadonlySet<string>): boolean =>
     )
   );
 };
-/*
- * An amount as the ledger may write it: its significant bytes and nothing
- * around them, either way round, as itself and as its 128-bit negative, and
- * as a decimal number. The amount chosen below has six significant bytes, so
- * a match is the amount and not a coincidence.
- */
+/* An amount as the ledger may write it: its significant bytes either way round, as itself and as its 128-bit negative,
+   and as a decimal; the amount chosen has six significant bytes, so a match is the amount and not a coincidence. */
 const significantBytesOf = (v: bigint): Buffer =>
   Buffer.from(v.toString(16).padStart(v.toString(16).length + (v.toString(16).length % 2), '0'), 'hex');
 const amountRunsOf = (value: bigint): Buffer[] =>
@@ -228,13 +173,8 @@ const holdsAmount = (bytes: Uint8Array, value: bigint): boolean =>
   amountRunsOf(value).some((r) => Buffer.from(bytes).indexOf(r) >= 0) ||
   Buffer.from(bytes).toString('latin1').includes(value.toString());
 
-/**
- * **THE PERSON'S WALLET, AS FAR AS ITS PRIVATE BALANCING GOES.** The wallet SDK's
- * shielded balancing, from the same factory, coin choice and key capability the
- * product wallet's shielded wallet is built with, over coins of the deposit's
- * token and one of another. It answers the deposit it was asked to pay for,
- * merged with what it added, as the wallet finishes a page's transaction.
- */
+/** The person's wallet as far as its private balancing goes: the wallet SDK's shielded balancing, built as the product
+ * wallet builds it, over coins of the deposit's token and one of another. */
 const aWalletHolding = (network: string) => {
   const keys = L.ZswapSecretKeys.fromSeed(new Uint8Array(32).map((_, i) => 91 + i));
   let wallet = Shielded.CoreWallet.initEmpty(keys, network);
@@ -255,7 +195,7 @@ const aWalletHolding = (network: string) => {
   const balancing = Shielded.Transacting.makeDefaultTransactingCapability({ networkId: network }, () => context);
   return {
     /** The deposit as the chain would receive it once this wallet has paid for it. */
-    payFor: (publicPart: any): any => {
+    payFor: (publicPart: L.Transaction<L.SignatureEnabled, L.NoProof, L.NoBinding>) => {
       const answered = balancing.balanceTransaction(keys, wallet, publicPart);
       if (Either.isLeft(answered)) throw answered.left;
       const [added] = answered.right;
@@ -269,7 +209,7 @@ describe.skipIf(!KEYS_ON_DISK)(
   'A DEPOSIT FROM THE PAGE, BUILT ON THE DEVICE [needs contracts/managed-vault/keys; `npm run compact:vault -- --full` builds them]',
   () => {
     const zk = new NodeZkConfigProvider(new URL('../../../contracts/managed-vault', import.meta.url).pathname);
-    const compiled = CompiledContract.make('Vault', (vaultModule as any).Contract).pipe(
+    const compiled = CompiledContract.make('Vault', vaultModule.Contract).pipe(
       CompiledContract.withWitnesses({
         noteToSpend: () => {
           throw new Error('a deposit spends no note');
@@ -277,7 +217,7 @@ describe.skipIf(!KEYS_ON_DISK)(
         nonceSecret: () => {
           throw new Error('a deposit spends no note');
         }
-      } as never)
+      })
     );
     const PROVEN = new Uint8Array(96).map((_, i) => (i * 37 + 11) & 0xff);
     /* Parameters the chain could hold that are not the ledger's starting ones: one field of them changed. */
@@ -287,40 +227,41 @@ describe.skipIf(!KEYS_ON_DISK)(
     let unproven: Uint8Array[];
     let erased: Uint8Array[];
     let builtWith: Uint8Array[];
-    const deps = (): VaultBuilderDeps & { vault: unknown } => ({
-      ledger: L,
-      vault: vaultModule,
-      runtimeState: (runtime as any).ContractState,
-      compiled,
-      zkConfig: zk,
-      network: NET,
-      contracts: (() => {
-        const real = contractCallsOf({
-          contracts,
-          types: midnightTypes,
-          ledger: L,
-          ContractState: runtime.ContractState,
-          settingsFor: transactionSettingsFor,
-          accountModuleFor
-        });
-        return {
-          ...real,
-          buildCall: (zkc: unknown, asked: Parameters<typeof real.buildCall>[1], enc: unknown) => {
-            builtWith.push(asked.read.parameters);
-            return real.buildCall(zkc, asked, enc);
-          }
-        };
-      })(),
-      prove: async (handed: any) => {
-        /* A call comes as Midnight.js's sealed handle, a deploy as the ledger's own transaction. */
-        const tx = midnightTypes.LedgerTransaction.isLedgerTransaction(handed)
-          ? (handed.deserialize({ v9: L.Transaction }) as any)
-          : handed;
-        unproven.push(tx.serialize());
-        erased.push(tx.eraseProofs().serialize());
-        return { serialize: () => PROVEN };
-      }
-    });
+    const deps = () =>
+      ({
+        ledger: L,
+        vault: vaultModule,
+        runtimeState: runtime.ContractState,
+        compiled,
+        zkConfig: zk,
+        network: NET,
+        contracts: (() => {
+          const real = contractCallsOf({
+            contracts,
+            types: midnightTypes,
+            ledger: L,
+            ContractState: runtime.ContractState,
+            settingsFor: transactionSettingsFor,
+            accountModuleFor
+          });
+          return {
+            ...real,
+            buildCall: (zkc: unknown, asked: Parameters<typeof real.buildCall>[1], enc: unknown) => {
+              builtWith.push(asked.read.parameters);
+              return real.buildCall(zkc, asked, enc);
+            }
+          };
+        })(),
+        prove: async (handed: Provable) => {
+          /* A call comes as Midnight.js's sealed handle, a deploy as the ledger's own transaction. */
+          const tx = midnightTypes.LedgerTransaction.isLedgerTransaction(handed)
+            ? handed.deserialize({ v9: L.Transaction })
+            : handed;
+          unproven.push(tx.serialize());
+          erased.push(tx.eraseProofs().serialize());
+          return { serialize: () => PROVEN };
+        }
+      }) satisfies VaultBuilderDeps & { vault: typeof vaultModule };
     let vault: Hex;
     let state: string;
     /* The vault's state with its commitment to `secret`: the vault holds the secret the company's records hold. */
@@ -330,39 +271,33 @@ describe.skipIf(!KEYS_ON_DISK)(
       unproven = [];
       erased = [];
       builtWith = [];
-      const built = await buildVaultDeploy({ ...deps(), prove: async (tx: any) => tx }, { account: ACCOUNT });
-      vault = built.vault as Hex;
-      const deploy = L.Transaction.deserialize('signature', 'pre-proof', 'pre-binding', built.proven) as any;
-      /*
-       * The vault as its account leaves it once it has adopted the vault and
-       * approved its first secret, every sealed copy written. A vault fresh from its
-       * deploy takes no money (`src/wiring/vault-submission.test.ts` pins that).
-       */
-      const initial = deploy.intents.values().next().value.actions[0].initialState.serialize();
+      const built = await buildVaultDeploy({ ...deps(), prove: async (tx) => tx }, { account: ACCOUNT });
+      vault = built.vault;
+      const deploy = L.Transaction.deserialize('signature', 'pre-proof', 'pre-binding', built.proven);
+      /* The vault as its account leaves it once adopted, its first secret approved and every sealed copy written; a vault
+         fresh from its deploy takes no money (`src/wiring/vault-submission.test.ts` pins that). */
+      const action = present([...(deploy.intents?.values() ?? [])][0]?.actions[0]);
+      if (!(action instanceof L.ContractDeploy)) throw new Error('the vault deploy carries no deploy');
+      const initial = action.initialState.serialize();
       stateHolding = (secret: string): string => {
-        const deployed: any = L.ContractState.deserialize(initial);
-        const fields = deployed.data.state.asArray();
-        const held = (vaultModule as any).pureCircuits.secretCommitmentOf(
-          Buffer.from(vault, 'hex'),
-          Buffer.from(secret, 'hex')
-        );
-        const commitment = (L as any).StateValue.newCell({ value: [held], alignment: fields[5].asCell().alignment });
-        let next = (L as any).StateValue.newArray();
-        /* And the mark the last sealed copy leaves, without which the vault still takes no money. */
-        const bytes32 = new (runtime as any).CompactTypeBytes(32);
+        const deployed = L.ContractState.deserialize(initial);
+        const fields = present(deployed.data.state.asArray());
+        const held = vaultModule.pureCircuits.secretCommitmentOf(Buffer.from(vault, 'hex'), Buffer.from(secret, 'hex'));
+        const bytes32 = new runtime.CompactTypeBytes(32);
         const aligned = (b: Uint8Array) => ({ value: bytes32.toValue(b), alignment: bytes32.alignment() });
-        const written = (L as any).StateValue.newMap(
-          (fields[7] as any)
-            .asMap()
-            .insert(
-              aligned((vaultModule as any).pureCircuits.copiesWrittenKey()),
-              (L as any).StateValue.newCell(aligned(held))
-            )
+        const commitment = L.StateValue.newCell(aligned(held));
+        let next = L.StateValue.newArray();
+        /* And the mark the last sealed copy leaves, without which the vault still takes no money. */
+        const written = L.StateValue.newMap(
+          present(present(fields[7]).asMap()).insert(
+            aligned(vaultModule.pureCircuits.copiesWrittenKey()),
+            L.StateValue.newCell(aligned(held))
+          )
         );
-        fields.forEach((f: unknown, i: number) => {
+        fields.forEach((f, i) => {
           next = next.arrayPush(i === 5 ? commitment : i === 7 ? written : f);
         });
-        deployed.data = new (L as any).ChargedState(next);
+        deployed.data = new L.ChargedState(next);
         return Buffer.from(deployed.serialize()).toString('base64');
       };
       state = stateHolding('51'.repeat(31) + '00');
@@ -374,48 +309,31 @@ describe.skipIf(!KEYS_ON_DISK)(
       builtWith = [];
       const wallet = aWalletHolding(NET);
       const finished: Uint8Array[] = [];
-      const caught: Array<{ to: string; what: unknown }> = [];
+      const caught: { to: string; what: unknown }[] = [];
       const catching = (to: string, what: unknown) => {
         caught.push({ to, what });
       };
 
       /* The worker's own handler behind the page's own client, on this device. */
-      const listeners: Array<(e: { data: unknown }) => void> = [];
       const builder = vaultBuilderOver(
-        {
-          addEventListener: (_t, l) => {
-            listeners.push(l);
-          },
-          postMessage: (message) => {
-            void answerVaultAsk(async () => deps() as never, message as never).then(
-              (a: VaultAnswer) => listeners.forEach((l) => l({ data: a })),
-              (e: Error) =>
-                listeners.forEach((l) =>
-                  l({ data: { id: (message as { id: number }).id, ok: false, error: e.message } })
-                )
-            );
-          }
-        },
+        aWorkerOnThePageThread(async () => workerDepsWith(deps())),
         NET
       );
       let chosen: { nonce: string; token: string; value: string } | null = null;
-      const reads: unknown[] = [];
-      /*
-       * The vault as this device's worker reads it at the wallet's indexer: the state above, held by the keys that hold
-       * the account as the wallet reads it, and the notes the chain shows. The read of a real state is
-       * `vault-on-chain-here.test.ts`'s.
-       */
+      const reads: (TransactionRead | null)[] = [];
+      const notes: string[] = [];
+      const sentToTheService: unknown[] = [];
+      const askedOfTheWallet: string[] = [];
+      /* The vault as this device's worker reads it at the wallet's indexer; the read of a real state is
+         `vault-on-chain-here.test.ts`'s. */
       const watched = {
         ...builder,
         deposit: async (i: Parameters<typeof builder.deposit>[0]) => {
           chosen = i.coin;
           return builder.deposit(i);
         },
-        /*
-         * Nothing here is proved, and the worker reads only a proved transaction: the product's own reader reads the
-         * deposit as the prover was given it, and what the wallet finished, with their proofs left out. The built one ends
-         * an hour on, as the call is built.
-         */
+        /* Nothing here is proved, so the product's own reader reads what the prover was given and what the wallet finished,
+           with their proofs left out; the built one ends an hour on, as the call is built. */
         readTransaction: async (i: { transaction: string }) => {
           const bytes =
             i.transaction === Buffer.from(PROVEN).toString('base64')
@@ -423,11 +341,11 @@ describe.skipIf(!KEYS_ON_DISK)(
               : Buffer.from(i.transaction, 'base64');
           const unproved = {
             Transaction: {
-              deserialize: (s: string, _p: string, _b: string, raw: Uint8Array) =>
-                L.Transaction.deserialize(s as never, 'no-proof', 'no-binding', raw)
+              deserialize: (s: 'signature', _p: 'proof', _b: 'binding' | 'pre-binding', raw: Uint8Array) =>
+                L.Transaction.deserialize(s, 'no-proof', 'no-binding', raw)
             }
           };
-          const read = readTransaction({ ledger: unproved } as never, bytes);
+          const read = readTransaction({ ledger: unproved }, bytes);
           reads.push(read);
           return read === null ? null : { ...read, timeToLive: Date.now() + 60 * 60_000 };
         },
@@ -462,7 +380,22 @@ describe.skipIf(!KEYS_ON_DISK)(
           throw new Error('no events');
         },
         /* The account's count of removals, read at the same block: none here. */
-        startStanding: async () => ({ standing: { adopted: true, removals: 0 } }) as never,
+        startStanding: async () => ({
+          standing: {
+            adopted: true,
+            removals: 0,
+            adoption: {
+              proposal: 'a0'.repeat(32),
+              open: false,
+              approvals: 1,
+              needed: 1,
+              stale: false,
+              payload: 'a1'.repeat(32),
+              named: vault,
+              salt: 'a2'.repeat(32)
+            }
+          }
+        }),
         /* The vault's history, asked by the output the send could not name: one transaction, which made it. */
         createdBy: async (i: { vault: string; commitment: string; indexer: unknown }) => {
           catching('device created-by', [i.vault, i.commitment, i.indexer]);
@@ -484,11 +417,11 @@ describe.skipIf(!KEYS_ON_DISK)(
         const s = kept.get(r) ?? kept.set(r, new MemorySealedPoolStore()).get(r)!;
         return new Proxy(s, {
           get: (target, p) => {
-            const v = (target as any)[p];
+            const v: unknown = Reflect.get(target, p);
             return typeof v === 'function'
               ? (...args: unknown[]) => {
                   catching(`records ${r} ${String(p)}`, args);
-                  return v.apply(target, args);
+                  return Reflect.apply(v, target, args);
                 }
               : v;
           }
@@ -496,7 +429,6 @@ describe.skipIf(!KEYS_ON_DISK)(
       };
 
       /* The product's service, which answers what the chain holds. */
-      const notes: string[] = [];
       const view = (): TestView => ({
         vault,
         onChain: true,
@@ -529,6 +461,7 @@ describe.skipIf(!KEYS_ON_DISK)(
         },
         deposit: async (v, tx) => {
           catching('service deposit', [v, tx]);
+          sentToTheService.push(tx);
           /* The chain shows the note: its held commitment, worked out by the test from what the device chose. */
           notes.push((await builder.commitments({ vault, coin: chosen! })).held);
           return { txRef: 'r1', transactionHash: null };
@@ -561,7 +494,7 @@ describe.skipIf(!KEYS_ON_DISK)(
       const wrapping = recordsKeypairFrom(companyKey);
       const me = { signerId: 'ada', wrappingSecret: wrapping.secret, companyKey };
       const doors = {
-        sleep: async () => {},
+        sleep: async () => undefined,
         waitMs: 3,
         everyMs: 1,
         service,
@@ -597,7 +530,7 @@ describe.skipIf(!KEYS_ON_DISK)(
           })
         },
         vault,
-        async () => {}
+        async () => undefined
       );
       /* The vault holds the secret the company's records now hold, as a started vault does: the worker checks it. */
       state = stateHolding(
@@ -610,10 +543,9 @@ describe.skipIf(!KEYS_ON_DISK)(
       const source = privateTokenFromTheWallet(
         async (ask) => {
           catching('wallet', ask);
-          /*
-           * The wallet is asked with the proven bytes, and pays for the transaction they stand for: the one the prover
-           * was given, whose public part is what a proof leaves for the chain.
-           */
+          askedOfTheWallet.push(ask.transaction);
+          /* The wallet is asked with the proven bytes, and pays for the transaction they stand for: the one the prover was
+             given, whose public part is what a proof leaves for the chain. */
           const paid = wallet.payFor(
             L.Transaction.deserialize('signature', 'no-proof', 'no-binding', erased[erased.length - 1]!)
           );
@@ -628,7 +560,7 @@ describe.skipIf(!KEYS_ON_DISK)(
             decimals: 0,
             enabled: true,
             sortOrder: 1,
-            ledger: { shielded: TOKEN, unshielded: null } as never
+            ledger: { shielded: TOKEN, unshielded: null }
           }
         ])
       );
@@ -654,17 +586,17 @@ describe.skipIf(!KEYS_ON_DISK)(
       /* RED WHEN: the ledger's own record of the coin built, read off what the wallet finished, is not the commitment this device worked out for it. */
       const own = (await builder.commitments({ vault, coin: chosen! })).output;
       /* Read twice: the deposit as built, and as the wallet handed it back with its own coins and change beside it. */
-      expect(reads.map((r) => (r as { coinsForContracts: unknown } | null)?.coinsForContracts)).toEqual([
+      expect(reads.map((r) => r?.coinsForContracts)).toEqual([
         [{ contract: vault.toLowerCase(), commitment: own.toLowerCase() }],
         [{ contract: vault.toLowerCase(), commitment: own.toLowerCase() }]
       ]);
       /* RED WHEN: a deposit whose send named no transaction is recorded without the one its own output was found in. */
       expect(done.note.createdIn).toBe(LANDED_IN);
       expect(unproven, 'the deposit was built once, on this device').toHaveLength(1);
-      const asked = caught.filter((c) => c.to === 'wallet').map((c) => (c.what as { transaction: string }).transaction);
+      const asked = askedOfTheWallet;
       /* RED WHEN: the builder hands back the unproven transaction, or the wallet is asked with anything but the proven one. */
       expect(asked).toEqual([Buffer.from(PROVEN).toString('base64')]);
-      const sent = caught.filter((c) => c.to === 'service deposit').map((c) => (c.what as unknown[])[1]);
+      const sent = sentToTheService;
       /* RED WHEN: the page sends the service anything but what the wallet answered. */
       expect(sent).toEqual([Buffer.from(finished[0]!).toString('base64')]);
       /* RED WHEN: the deposit is built with the ledger's starting parameters, or with anything but what the chain served. */
@@ -693,15 +625,16 @@ describe.skipIf(!KEYS_ON_DISK)(
       ]);
 
       /* ---- what the chain is sent states neither the deposit's token nor its amount ---- */
-      const onChain = L.Transaction.deserialize('signature', 'no-proof', 'no-binding', finished[0]!) as any;
-      const before = L.Transaction.deserialize('signature', 'no-proof', 'no-binding', erased[0]!) as any;
-      const deltasOf = (t: any) =>
+      const onChain = L.Transaction.deserialize('signature', 'no-proof', 'no-binding', finished[0]!);
+      const before = L.Transaction.deserialize('signature', 'no-proof', 'no-binding', erased[0]!);
+      type Unproved = L.Transaction<L.Signaturish, L.Proofish, L.Bindingish>;
+      const deltasOf = (t: Unproved) =>
         [t.guaranteedOffer, ...(t.fallibleOffer?.values() ?? [])]
-          .filter((o: any) => o !== undefined)
-          .flatMap((o: any) => [...o.deltas.entries()]);
-      const shieldedImbalancesOf = (t: any) =>
-        [0, ...(t.intents?.keys() ?? []), ...(t.fallibleOffer?.keys() ?? [])].flatMap((segment: number) =>
-          [...t.imbalances(segment).entries()].filter(([k]: any) => k.tag === 'shielded')
+          .filter((o) => o !== undefined)
+          .flatMap((o) => [...o.deltas.entries()]);
+      const shieldedImbalancesOf = (t: Unproved) =>
+        [0, ...(t.intents?.keys() ?? []), ...(t.fallibleOffer?.keys() ?? [])].flatMap((segment) =>
+          [...t.imbalances(segment).entries()].filter(([k]) => k.tag === 'shielded')
         );
       /* The control: before the wallet pays, the chain would see the token and the amount, and the searches below see them too. */
       expect(deltasOf(before), 'the deposit before the wallet pays states its token and amount').toEqual([
@@ -734,7 +667,7 @@ describe.skipIf(!KEYS_ON_DISK)(
         recordsKeypairFrom(companyKey)
       );
       const nonce = Buffer.from(done.note.nonce, 'hex');
-      const secrets: Array<[string, Uint8Array]> = [
+      const secrets: [string, Uint8Array][] = [
         ["the deposit's nonce", nonce],
         ['the key the nonce is derived from', currentDepositNonceKey(opened)],
         ...opened.secrets.map(
@@ -778,10 +711,8 @@ describe.skipIf(!KEYS_ON_DISK)(
         inTheClear.map((c) => c.to),
         'the deposit on its way is kept in the clear'
       ).toEqual([]);
-      /*
-       * RED WHEN: any request, record, wallet ask or wallet answer carries any part of the unproven transaction the
-       * proof does not leave public - the part that carries the nonce, or any other - cut anywhere, not only whole.
-       */
+      /* RED WHEN any request, record, wallet ask or answer carries any part of the unproven transaction the proof does not
+         leave public, cut anywhere, not only whole. */
       const privateRuns = privateRunsOf(unproven[0]!, [
         erased[0]!,
         Buffer.from(vault, 'hex'),
@@ -809,7 +740,7 @@ describe.skipIf(!KEYS_ON_DISK)(
         ],
         ['a piece around the nonce, in hex at an odd nibble', `f${Buffer.from(aroundTheNonce).toString('hex')}`],
         ['one hidden run from elsewhere in it, in base64url', Buffer.from(elsewhere, 'hex').toString('base64url')]
-      ] as Array<[string, unknown]>) {
+      ] as [string, unknown][]) {
         expect(carriesAnyRun([what], privateRuns), `the search cannot see ${how}`).toBe(true);
       }
       expect(
@@ -827,7 +758,7 @@ describe.skipIf(!KEYS_ON_DISK)(
         'the search cannot see inside base64'
       ).toBe(true);
       expect(carries([toHex(nonce).toUpperCase()], nonce), 'the search cannot see hex in capitals').toBe(true);
-      const controls: Array<[string, unknown]> = [
+      const controls: [string, unknown][] = [
         ['a decimal number', BigInt(`0x${toHex(nonce)}`)],
         [
           'a decimal number, the bytes reversed',

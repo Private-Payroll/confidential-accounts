@@ -69,10 +69,6 @@ MSG
   exit 1
 fi
 
-# Keys used to create and deploy are built under the default ZKIR; COMPACT_ZKIR_V3 is for measuring only.
-ZKIR_FLAG=()
-if [ -n "${COMPACT_ZKIR_V3:-}" ]; then ZKIR_FLAG=(--feature-zkir-v3); fi
-
 # Links each generated module a contract imports by folder name; relative, so it holds from any path.
 link_modules () { # <table row>
   local row="$1" field folder to target
@@ -91,15 +87,17 @@ compile_quick () { # <source> <compiled folder>
   if [ -d "$OUT/keys" ] && [ -f "$OUT/.keys-version" ]; then
     KEPT="$ROOT/contracts/.keys-kept-$(basename "$OUT")"; mv "$OUT/keys" "$KEPT"; cp "$OUT/.keys-version" "$KEPT.version"
   fi
-  "$COMPACTC" --skip-zk "$ROOT/$SRC" "$OUT" || { RC=$?; if [ -n "$KEPT" ]; then mv "$KEPT" "$OUT/keys"; fi; return $RC; }
-  node scripts/contract-version.mjs --record "$REL"
+  # A failed compile, map step or record puts the kept keys back before it stops.
+  { "$COMPACTC" --skip-zk "$ROOT/$SRC" "$OUT" && node scripts/contract-source-map.mjs "$REL" \
+      && node scripts/contract-version.mjs --record "$REL"; } \
+    || { RC=$?; if [ -n "$KEPT" ]; then mv "$KEPT" "$OUT/keys"; fi; return $RC; }
   if [ -n "$KEPT" ]; then
     cp "$KEPT.version" "$OUT/.keys-version"
     if node scripts/contract-version.mjs --current "$REL" .keys-version; then
       mv "$KEPT" "$OUT/keys"; echo "  the proving keys still match the code and are kept"
     else
       mkdir -p "$ROOT/_to_delete"; mv "$KEPT" "$ROOT/_to_delete/keys-$(basename "$OUT")-$(date +%s)"
-      echo "  the code, the compiler or the key format changed: the old proving keys are set aside; run the key build"
+      echo "  the code or the compiler changed: the old proving keys are set aside; run the key build"
     fi
     mv "$KEPT.version" "$ROOT/_to_delete/" 2>/dev/null || true
   fi
@@ -107,14 +105,9 @@ compile_quick () { # <source> <compiled folder>
 
 compile_full () { # <source> <compiled folder>
   local SRC="$1" REL="$2" OUT="$ROOT/$2"
-  if [ ${#ZKIR_FLAG[@]} -gt 0 ]; then
-    echo "compiling $SRC with proving keys, ZKIR v3 ($ACTUAL): for measuring only, never for creating or deploying"
-  else
-    echo "compiling $SRC with proving keys, default ZKIR ($ACTUAL)"
-  fi
-  # ${arr[@]+"${arr[@]}"}: an empty array under set -u is an unbound-variable
-  # error on the bash macOS ships; this expands to nothing instead.
-  "$COMPACTC" ${ZKIR_FLAG[@]+"${ZKIR_FLAG[@]}"} "$ROOT/$SRC" "$OUT" || return $?
+  echo "compiling $SRC with proving keys ($ACTUAL)"
+  "$COMPACTC" "$ROOT/$SRC" "$OUT" || return $?
+  node scripts/contract-source-map.mjs "$REL"
   node scripts/contract-version.mjs --record "$REL"; cp "$OUT/.version" "$OUT/.keys-version"
 }
 

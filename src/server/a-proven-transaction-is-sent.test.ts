@@ -4,8 +4,8 @@
  */
 import type { Server } from 'node:http';
 
-import { TEST_MNEMONIC } from '@midnight-ntwrk/testkit-js';
 import { signatureVerifyingKey } from '@midnightntwrk/ledger-v9';
+import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import { identityFromWords } from 'midnight-identity';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import { addressOfVerifyingKey, mint } from 'midnight-identity/profile/disclosure';

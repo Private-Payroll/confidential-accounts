@@ -339,7 +339,7 @@ export const STATES_AT_ONCE = 96;
 
 /** Refuses an address that is not a contract's, so no request names it: the indexer refuses a whole request for one. */
 const askable = async (address: string): Promise<void> => {
-  const utils = await import('@midnight-ntwrk/midnight-js-utils');
+  const utils = await import('@midnightntwrk/midnight-js-utils');
   const check: (a: string) => void = utils.assertIsContractAddress;
   try {
     check(address);
@@ -417,8 +417,8 @@ async function statesInOneRequest(
 
 /** Refuses a block whose ledger parameters are of another era than its protocol version, as the SDK's read of one state does. */
 async function parametersOfTheBlocksEra(block: IndexerBlock): Promise<void> {
-  const { protocolVersionToLedger } = await import('@midnight-ntwrk/midnight-js-protocol');
-  const { isHex, ledgerVersionOfLedgerParameters } = await import('@midnight-ntwrk/midnight-js-utils');
+  const { protocolVersionToLedger } = await import('@midnightntwrk/midnight-js-protocol');
+  const { isHex, ledgerVersionOfLedgerParameters } = await import('@midnightntwrk/midnight-js-utils');
   const era = protocolVersionToLedger(block.protocolVersion, 'read');
   const hex = block.ledgerParameters;
   if (typeof hex !== 'string' || !isHex(hex))
@@ -431,13 +431,13 @@ async function parametersOfTheBlocksEra(block: IndexerBlock): Promise<void> {
 
 /** One state, dated by the block's protocol version and decoded with the contract runtime, as the SDK's read of one state does. */
 async function datedState(hex: string, protocolVersion: number): Promise<{ serialize(): Uint8Array }> {
-  const { protocolVersionToLedger } = await import('@midnight-ntwrk/midnight-js-protocol');
+  const { protocolVersionToLedger } = await import('@midnightntwrk/midnight-js-protocol');
   protocolVersionToLedger(protocolVersion, 'read');
-  const { isHex, ledgerVersionOfContractState } = await import('@midnight-ntwrk/midnight-js-utils');
+  const { isHex, ledgerVersionOfContractState } = await import('@midnightntwrk/midnight-js-utils');
   if (!isHex(hex)) throw new Error('the indexer served a contract state that is not hex.');
   const bare = hex.replace(/^0x/u, '');
   const raw = Uint8Array.from(bare.match(/../gu) ?? [], (b) => parseInt(b, 16));
-  const { SerializedContractState } = await import('@midnight-ntwrk/midnight-js-types');
+  const { SerializedContractState } = await import('@midnightntwrk/midnight-js-types');
   const { ContractState } = await import('@midnight-ntwrk/compact-runtime');
   return decodedState(SerializedContractState.fromBytes(ledgerVersionOfContractState(raw), raw), ContractState);
 }

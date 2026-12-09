@@ -30,7 +30,7 @@ const ENC = 'bb'.repeat(32);
 describe('the mapping travels on the transaction context — against the real SDK', () => {
   it('the scope hands back exactly the map we gave it, through getAdditionalMappings()', async () => {
     const { withContractScopedTransaction } =
-      await import('@midnight-ntwrk/midnight-js-contracts');
+      await import('@midnightntwrk/midnight-js-contracts');
 
     const mappings = new Map([[COIN, ENC]]);
     let fromContext: unknown;
@@ -58,7 +58,7 @@ describe('the mapping travels on the transaction context — against the real SD
 
   it('a context built with no mappings hands back undefined, not an empty map', async () => {
     const { withContractScopedTransaction } =
-      await import('@midnight-ntwrk/midnight-js-contracts');
+      await import('@midnightntwrk/midnight-js-contracts');
     let fromContext: unknown = 'unset';
     await expect(withContractScopedTransaction(
       onLedger9() as never,

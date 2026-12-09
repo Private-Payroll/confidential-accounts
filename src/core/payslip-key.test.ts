@@ -1,5 +1,5 @@
 /** The payslip key is derived from the wallet and the company, never minted and kept, so a new device opens payslips issued before it existed. */
-import { TEST_MNEMONIC } from '@midnight-ntwrk/testkit-js';
+import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import { identityFromWords, newWords, Purposes } from 'midnight-identity';
 import { parseAsk } from 'midnight-identity/profile/request';
 import { unlockKeyFor } from 'midnight-identity/profile/unlock';

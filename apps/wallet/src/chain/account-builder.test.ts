@@ -1,25 +1,28 @@
 import { randomBytes } from 'node:crypto';
-import { describe, expect, it, vi } from 'vitest';
+
 import * as runtime from '@midnight-ntwrk/compact-runtime';
+import { describe, expect, it, vi } from 'vitest';
+
 import * as accountModule from '../../../../contracts/managed/contract/index.js';
 import { witnesses } from '../../../../contracts/src/witnesses.js';
-import { privateStateFor, leafOfDevice, COMPANY_LABEL } from '../../../../contracts/test/simulator.js';
-import { payKeyRoundOf } from '../../../../src/midnight/pay-key-round.js';
-import { newWrappingKeypair } from '../../../../src/core/crypto.js';
-import { ACCOUNT_CIRCUITS_THE_WALLET_PROVES } from './account-circuits.js';
+import { COMPANY_LABEL, leafOfDevice, privateStateFor } from '../../../../contracts/test/simulator.js';
 import {
-  accountBuilderDeps,
-  answerAccountAsk,
-  startAccountBuilder,
+  COMPANY_ADDRESS_NOT_VALID,
+  companyAddressRefusal
+} from '../../../../packages/web-shared/src/company-address-refused.js';
+import { newWrappingKeypair } from '../../../../src/core/crypto.js';
+import { payKeyRoundOf } from '../../../../src/midnight/pay-key-round.js';
+import {
   type AccountBuilderAsk,
-  type AccountBuildingDeps
+  accountBuilderDeps,
+  type AccountBuildingDeps,
+  answerAccountAsk,
+  startAccountBuilder
 } from './account-builder.js';
+import { ACCOUNT_CIRCUITS_THE_WALLET_PROVES } from './account-circuits.js';
 
-/*
- * The wallet's account builder, asked as its worker is asked. What it proves
- * with real keys is in `the-wallet-proves-the-pay-key.test.ts`; here, what it
- * reads, refuses and says, with no keys needed.
- */
+/* The wallet's account builder, asked as its worker is asked: what it reads, refuses and says, with no keys needed.
+ * What it proves with real keys is in `the-wallet-proves-the-pay-key.test.ts`. */
 
 const hex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
 
@@ -57,25 +60,26 @@ describe('the builder in its worker', () => {
         listener = l;
       },
       postMessage: (m: unknown) => {
-        events.push((m as { kind?: string }).kind ?? 'answer');
-        if ((m as { kind?: string }).kind === undefined) answers.push(m);
+        const kind = typeof m === 'object' && m !== null && 'kind' in m ? m.kind : undefined;
+        events.push(typeof kind === 'string' ? kind : 'answer');
+        if (kind === undefined) answers.push(m);
       }
     };
-    const deps = vi.fn(async () => ({}) as AccountBuildingDeps);
+    const deps = vi.fn(accountBuilderDeps());
     startAccountBuilder(scope, deps);
     expect(events).toEqual(['listening', 'account-builder-ready']);
     listener!({ data: { id: 1, ask: 'deploy' } });
     listener!({ data: { id: 2, ask: 'deploy' } });
     listener!({ data: 'not an ask' });
     await vi.waitFor(() => expect(answers).toHaveLength(2));
-    expect(answers.map((a) => (a as { id: number }).id)).toEqual([1, 2]);
+    expect(answers).toMatchObject([{ id: 1 }, { id: 2 }]);
     expect(answers[0]).toMatchObject({ ok: false, error: expect.stringMatching(/does not build/u) });
   });
 
   it('a call the builder refuses answers with its reason, and nothing is proved', async () => {
     // RED WHEN: a refused call escapes the builder instead of answering, so the starter waits for an answer that never comes
-    const prove = vi.fn();
-    const ask = {
+    const prove = vi.fn<AccountBuildingDeps['prove']>();
+    const ask: AccountBuilderAsk = {
       id: 7,
       ask: 'governed-call',
       network: 'undeployed',
@@ -83,17 +87,30 @@ describe('the builder in its worker', () => {
       order: { circuit: 'cancel', proposal: '00'.repeat(32) },
       material: { signingSecret: '01'.repeat(32), blinding: '02'.repeat(32), scope: '03'.repeat(32) },
       chain: { accountState: '', parameters: '' },
-      opened: {} as never
-    } as unknown as AccountBuilderAsk;
-    const answer = await answerAccountAsk(async () => ({ prove }) as unknown as AccountBuildingDeps, ask);
-    expect(answer).toMatchObject({ id: 7, ok: false, error: expect.stringMatching(/not for a company account/u) });
+      opened: { chainId: '00'.repeat(32), digest: '', vault: '', salt: '', summary: '' }
+    };
+    const real = await accountBuilderDeps()();
+    const answer = await answerAccountAsk(async () => ({ ...real, prove }), ask);
+    expect(answer).toEqual({ id: 7, ok: false, error: COMPANY_ADDRESS_NOT_VALID, name: 'CompanyAddressNotValid' });
     expect(prove).not.toHaveBeenCalled();
+  });
+
+  it("says a runtime refusal in the signer's words only when it refuses the address the ask named", () => {
+    // RED WHEN: any runtime refusal, or a refusal of an address that is a contract address, reads as the address refusal
+    const refusal = new runtime.CompactError('Value nobody is not a contract address');
+    expect(companyAddressRefusal('nobody', refusal)).toMatchObject({
+      message: COMPANY_ADDRESS_NOT_VALID,
+      cause: refusal
+    });
+    expect(companyAddressRefusal('c0'.repeat(32), new runtime.CompactError('failed assert: a check'))).toBeNull();
+    expect(companyAddressRefusal('nobody', new Error('another failure'))).toBeNull();
+    expect(companyAddressRefusal(undefined, refusal)).toBeNull();
   });
 
   it('reads where the pay-record key stands from the account state it is handed, and seals the key to the wrapping key named', async () => {
     // RED WHEN: the standing is worked out from another key than the pay-record key asked about, so the proposal it names is not the company's
     const founder = privateStateFor(1);
-    const init = await new (accountModule as any).Contract(witnesses).initialState(
+    const init = await new accountModule.Contract(witnesses).initialState(
       runtime.createConstructorContext(founder, '0'.repeat(64)),
       leafOfDevice(founder),
       COMPANY_LABEL
@@ -110,7 +127,7 @@ describe('the builder in its worker', () => {
       wrappingPublicKey: newWrappingKeypair().publicKey
     });
     if (!answer.ok || answer.ask !== 'pay-key-standing') throw new Error(`no standing: ${JSON.stringify(answer)}`);
-    const round = payKeyRoundOf((accountModule as any).pureCircuits, key as never);
+    const round = payKeyRoundOf(accountModule.pureCircuits, key);
     expect(answer.standing.round).toMatchObject({
       proposal: round.proposal,
       commitment: round.commitment,
@@ -119,7 +136,7 @@ describe('the builder in its worker', () => {
     });
     expect(answer.standing.committed).toBeNull();
     expect(answer.standing.sealedMine).toBe(false);
-    expect(answer.standing.noVault).toBe(hex((accountModule as any).pureCircuits.noVault()));
+    expect(answer.standing.noVault).toBe(hex(accountModule.pureCircuits.noVault()));
     expect(answer.standing.wrap).toHaveLength(4);
   });
 });

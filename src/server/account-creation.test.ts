@@ -6,9 +6,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import * as runtime from '@midnight-ntwrk/compact-runtime';
-import { NodeZkConfigProvider } from '@midnight-ntwrk/midnight-js-node-zk-config-provider';
-import { TEST_MNEMONIC } from '@midnight-ntwrk/testkit-js';
 import * as L from '@midnightntwrk/ledger-v9';
+import { NodeZkConfigProvider } from '@midnightntwrk/midnight-js-node-zk-config-provider';
+import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import express from 'express';
 import { identityFromWords } from 'midnight-identity';
 import { committeeKeyFor, committeeSigningKeyFor } from 'midnight-identity/profile/committee-key';

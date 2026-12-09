@@ -103,7 +103,7 @@ import {
 } from './partial-contract.js';
 import { assertVaultLedgerIsThisBuilds } from './vault-ledger-shape.js';
 import { ContractState } from '@midnight-ntwrk/compact-runtime';
-import { asContractAddress } from '@midnight-ntwrk/midnight-js-types';
+import { asContractAddress } from '@midnightntwrk/midnight-js-types';
 import { servedContractStateAt } from './contract-state-at.js';
 import { networkIdOf } from './providers.js';
 
@@ -460,7 +460,7 @@ export async function deployVaultContract(
 
   const account = accountToMarryOrRefuse(options.accountAddress);
 
-  const { deployContract } = await import('@midnight-ntwrk/midnight-js-contracts');
+  const { deployContract } = await import('@midnightntwrk/midnight-js-contracts');
 
   /* Every circuit's key on disk, asked before a fee is spent. */
   await vaultVerifierKeysOrRefuse(providers);
@@ -531,7 +531,7 @@ export async function findDeployedVaultContract(
   addressVaultPrivateState(providers, contractAddress);
 
   const { verifyContractState, createCircuitCallTxInterface } =
-    await import('@midnight-ntwrk/midnight-js-contracts');
+    await import('@midnightntwrk/midnight-js-contracts');
 
   const served = await servedContractStateAt(providers.publicDataProvider, contractAddress);
   const state = served === null ? null : served.deserialize({ v9: ContractState });
@@ -1147,12 +1147,12 @@ export async function resolveVaultDeployPrimitives(
     : await import('@midnight-ntwrk/compact-runtime');
   const protocol = injected?.Intent && injected?.ContractDeploy
     ? { Intent: injected.Intent, ContractDeploy: injected.ContractDeploy }
-    : await import('@midnight-ntwrk/midnight-js-protocol/v9');
+    : await import('@midnightntwrk/midnight-js-protocol/v9');
   const ledger = injected?.Transaction
     ? { Transaction: injected.Transaction }
-    : await import('@midnight-ntwrk/midnight-js-protocol/v9');
-  const types = await import('@midnight-ntwrk/midnight-js-types');
-  const utils = await import('@midnight-ntwrk/midnight-js-utils');
+    : await import('@midnightntwrk/midnight-js-protocol/v9');
+  const types = await import('@midnightntwrk/midnight-js-types');
+  const utils = await import('@midnightntwrk/midnight-js-utils');
   const vault = injected?.readVaultLedger
     ? { ledger: injected.readVaultLedger }
     : await import('../../contracts/managed-vault/contract/index.js');
@@ -1204,7 +1204,7 @@ export async function submitHandBuiltVaultDeployTx(
 
   const account = accountToMarryOrRefuse(options.accountAddress);
 
-  const { createUnprovenDeployTx, submitTx } = await import('@midnight-ntwrk/midnight-js-contracts');
+  const { createUnprovenDeployTx, submitTx } = await import('@midnightntwrk/midnight-js-contracts');
   const networkId = networkIdOf(providers);
 
   const prims = await resolveVaultDeployPrimitives(injected);

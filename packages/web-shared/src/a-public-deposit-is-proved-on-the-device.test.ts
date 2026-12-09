@@ -31,14 +31,14 @@ import express from 'express';
 import { IDBFactory } from 'fake-indexeddb';
 import * as L from '@midnightntwrk/ledger-v9';
 import * as runtime from '@midnight-ntwrk/compact-runtime';
-import { CompiledContract } from '@midnight-ntwrk/compact-js';
-import * as contracts from '@midnight-ntwrk/midnight-js-contracts';
+import { CompiledContract } from '@midnightntwrk/compact-js';
+import * as contracts from '@midnightntwrk/midnight-js-contracts';
 import { contractCallsOf } from './contract-call-built.js';
 import { transactionSettingsFor } from '../../../src/midnight/providers.js';
 import { accountModuleFor } from '../../../src/midnight/contract-modules.js';
-import { NodeZkConfigProvider } from '@midnight-ntwrk/midnight-js-node-zk-config-provider';
-import * as midnightTypes from '@midnight-ntwrk/midnight-js-types';
-import { createLedger9ProofProvider, LedgerTransaction } from '@midnight-ntwrk/midnight-js-types';
+import { NodeZkConfigProvider } from '@midnightntwrk/midnight-js-node-zk-config-provider';
+import * as midnightTypes from '@midnightntwrk/midnight-js-types';
+import { createLedger9ProofProvider, LedgerTransaction } from '@midnightntwrk/midnight-js-types';
 import * as vaultModule from '../../../contracts/managed-vault/contract/index.js';
 import {
   buildPublicDeposit,

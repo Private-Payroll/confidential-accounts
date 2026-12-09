@@ -1,28 +1,28 @@
-import type { WalletFacade } from '@midnightntwrk/wallet-sdk';
-import type { BalancingRecipe, CombinedTokenTransfer } from '@midnightntwrk/wallet-sdk-facade';
-import { MidnightBech32m, ShieldedAddress, UnshieldedAddress } from '@midnightntwrk/wallet-sdk-address-format';
 import { nativeToken, shieldedToken } from '@midnightntwrk/ledger-v9';
-import { TTL_SETTLE_MARGIN_MS, outcomeOfAnswer } from './pending.js';
-import type { ChainAnswer, PendingOutcome } from './pending.js';
+import type { WalletFacade } from '@midnightntwrk/wallet-sdk';
+import { classifySubmissionFailure, SubmissionFailure } from '@midnightntwrk/wallet-sdk/capabilities/submission';
+import type { BalancingRecipe, CombinedTokenTransfer } from '@midnightntwrk/wallet-sdk/facade';
+import { MidnightBech32m, ShieldedAddress, UnshieldedAddress } from '@midnightntwrk/wallet-sdk-address-format';
+import { Predicate } from 'effect';
+import { firstValueFrom } from 'rxjs';
+
+import { causesOf, submissionRejectionOf } from '../../../../src/midnight/wallet-sdk-failure.js';
 import { describeFailure } from '../lib/failure-text.js';
-import { feeFromRecipe, identifiersOf, unshieldedStarsTo, unsignedUnshieldedInputs } from './send-recipe.js';
-import { recipientBech32 } from './send.js';
+import type { ChainAnswer, PendingOutcome } from './pending.js';
+import { outcomeOfAnswer, TTL_SETTLE_MARGIN_MS } from './pending.js';
 import type { SendDoors, SendFacts, SendPlan, SendStage, SendState } from './send.js';
+import { recipientBech32 } from './send.js';
+import { feeFromRecipe, identifiersOf, unshieldedStarsTo, unsignedUnshieldedInputs } from './send-recipe.js';
 
 /*
- * THE SEND ENGINE'S STEPS, in the order a payment takes them: balance it and
- * ask the person, then sign and prove it, then write it down and submit it
- * and watch the chain for its answer. Each step returns what the next one
- * needs, or null once it has told the screen why the payment stopped.
+ * The send engine's steps in order: balance and ask, sign and prove, write down, submit and watch the chain.
+ * Each returns what the next needs, or null once it has told the screen why the payment stopped.
  */
 
-/** How long a silent submission is given before the middle is named out
- * loud. The same figure as the balance engines' give-up — one
- * project, one patience. */
+/** How long a silent submission is given before the screen says the outcome is not known yet. */
 export const SUBMIT_QUIET_MS = 45_000;
 
-/** One send's own state: what it tells the screen, its clock, the person's
- * choice and the watch on the chain. */
+/** One send's own state: what it tells the screen, its clock, the person's choice and the watch on the chain. */
 export interface SendRun {
   readonly tell: (state: SendState) => void;
   readonly enterStage: (stage: SendStage) => void;
@@ -42,10 +42,8 @@ export function sendRun(onState: (state: SendState) => void): SendRun {
   let decided: 'confirm' | 'cancel' | null = null;
   let decide: ((choice: 'confirm' | 'cancel') => void) | null = null;
 
-  /* THE WATCH ON THE MIDDLE. Started the moment the outcome stops
-   * being known; stopped only by an answer or by the screen leaving (the
-   * record in storage keeps the question alive either way — the home screen
-   * and every future start resolve it without being asked). */
+  /* The watch on the chain, from the moment the outcome is not known until an answer or the screen leaving;
+   * the stored record keeps the question for the home screen either way. */
   let watcher: ReturnType<typeof setInterval> | null = null;
   const stopWatching = (): void => {
     if (watcher) {
@@ -54,10 +52,8 @@ export function sendRun(onState: (state: SendState) => void): SendRun {
     }
   };
 
-  /* THE ENGINE'S OWN CLOCK. Every working stage re-announces itself
-   * every second with its elapsed time, from here, not from the SDK: the
-   * lesson taught is that the SDK does not always report its own
-   * silence, so the wallet must. */
+  /* Each working stage re-announces itself every second from this clock, because the wallet SDK does not always
+   * report its own silence. */
   let ticker: ReturnType<typeof setInterval> | null = null;
   const tell = (state: SendState): void => {
     if (!detached) onState(state);
@@ -113,12 +109,7 @@ export interface Confirmed {
   readonly ttl: Date;
 }
 
-/** The one output the plan pays, in the facade's own transfer shape. */
-/**
- * Reads the transaction the coins were booked for; a read that throws releases
- * the booking before the refusal goes on, so the coins are not held until the
- * transaction's time-to-live for a send that never happened.
- */
+/** Reads the transaction the coins were booked for; a read that throws releases the booking, as nothing was sent. */
 const readOrRelease = async <T>(
   facade: WalletFacade,
   booked: Parameters<WalletFacade['revert']>[0],
@@ -134,6 +125,7 @@ const readOrRelease = async <T>(
   }
 };
 
+/** The one output the plan pays, in the facade's own transfer shape. */
 const outputOf = (plan: SendPlan): CombinedTokenTransfer => {
   return plan.recipient.kind === 'unshielded'
     ? {
@@ -164,24 +156,18 @@ const outputOf = (plan: SendPlan): CombinedTokenTransfer => {
       };
 };
 
-/** Balances the payment, reads back what it will do and asks the person;
- * null when it was refused or cancelled. */
+/** Balances the payment, reads back what it will do and asks the person; null when it was refused or cancelled. */
 export async function balancedAndConfirmed(run: SendRun, doors: SendDoors, plan: SendPlan): Promise<Confirmed | null> {
   const { tell, enterStage, leaveStages } = run;
-  /* THE DOUBLE-SEND GUARD — the oldest money-loss shape in
-   * this product: a person who believes a payment failed sends
-   * it again. While THIS payment — same recipient, same exact amount —
-   * sits unresolved, the engine refuses at the door, before any wallet
-   * is even dialled. */
+  /* A person who believes a payment failed sends it again: while the same recipient and amount is unresolved,
+   * the payment is refused before any wallet is reached. */
   if (doors.pending?.duplicateUnresolved(recipientBech32(plan.recipient), plan.stars)) {
     tell({
       name: 'refused',
       message:
-        'this exact payment — the same recipient, the same amount — was ' +
-        'already handed to the network and its outcome is not known yet. ' +
-        'Sending it again now is how money gets sent twice. This wallet is ' +
-        'watching the first attempt (the home screen carries it); when it ' +
-        'settles as sent or failed, this payment can be made again.'
+        'You already sent this exact payment, to the same person for the same amount, and its result is not known ' +
+        'yet. Sending it again could pay twice. This wallet is watching the first one and it shows on the home ' +
+        'screen. When it shows as sent or failed, you can send this payment again.'
     });
     return null;
   }
@@ -197,16 +183,10 @@ export async function balancedAndConfirmed(run: SendRun, doors: SendDoors, plan:
       : (before.shielded.balances[shieldedToken().raw] ?? 0n);
   const dustBefore = before.dust.balance(now);
 
-  /* BALANCING — the facade builds and balances in one call
-   * (`transferTransaction(outputs, {ttl})`) with the keys it was started
-   * with; the recipe that comes back is the fact the confirmation is read
-   * from. */
+  /* The confirmation is read from the recipe the facade builds and balances. */
   enterStage('balancing');
   const output = outputOf(plan);
-  /* The TTL is one hour from the facade's own clock, the facade's own
-   * default, unless a test shortens it — and it is ALSO the middle's own
-   * exit: a transaction not on chain past its TTL can never land, which is
-   * what lets "unknown" end as a fact. */
+  /* A transaction not on chain past its TTL can never land, which is what lets an unknown outcome end as a fact. */
   const ttl = new Date(facade.clock.now().getTime() + (doors.ttlMs ?? 60 * 60 * 1000));
   const recipe = await facade.transferTransaction([output], { ttl });
 
@@ -218,10 +198,8 @@ export async function balancedAndConfirmed(run: SendRun, doors: SendDoors, plan:
     const to = plan.recipient.hex;
     stars = await readOrRelease(facade, recipe, () => unshieldedStarsTo(recipe, to));
     readBack = 'transaction';
-    /* THE TRIPWIRE: if the transaction does not say what the plan said,
-     * the confirmation must not be shown at all — a mismatch here is a
-     * defect in this wallet, and no person should be asked to approve
-     * a defect. The booked coins are released before refusing. */
+    /* A transaction that does not pay what the plan said is a defect in this wallet, and no person is asked to
+     * approve it. */
     if (stars !== plan.stars) {
       await facade.revert(recipe).catch(() => {
         /* release is best effort */
@@ -235,8 +213,6 @@ export async function balancedAndConfirmed(run: SendRun, doors: SendDoors, plan:
       });
       return null;
     }
-    /* The whole flow of NIGHT, cross-checked: what leaves equals what
-     * arrives plus change (the fee leaves in DUST, not NIGHT). */
   }
   const facts: SendFacts = {
     kind: plan.recipient.kind,
@@ -250,9 +226,7 @@ export async function balancedAndConfirmed(run: SendRun, doors: SendDoors, plan:
     dustAfter: dustBefore - feeSpecks
   };
 
-  /* CONFIRM — a person decides. Nothing is signed, proved or sent yet,
-   * and cancelling releases the coins the balancer booked
-   * (`facade.revert(recipe)`). */
+  /* Nothing is signed, proved or sent yet, so cancelling releases the coins the balancer booked. */
   leaveStages();
   tell({ name: 'confirm', facts });
   const choice = await run.choice();
@@ -272,33 +246,15 @@ export interface Proven {
   readonly finalized: Awaited<ReturnType<WalletFacade['finalizeRecipe']>>;
 }
 
-/** Signs, counts the signatures, proves and checks the payment; null when it
- * stopped, with the coins released. */
+/** Signs, counts the signatures, proves and checks the payment; null when it stopped, with the coins released. */
 export async function authorisedAndProven(
   run: SendRun,
   doors: SendDoors,
   { facade, recipe }: Confirmed
 ): Promise<Proven | null> {
   const { tell, enterStage, leaveStages } = run;
-  /* SIGNING, and the reason this stage exists at all.
-   *
-   * An unshielded input is authorised by a signature over its intent's
-   * own `signatureData`, and `transferTransaction` signs nothing. Signing is
-   * a SEPARATE CALL — `signRecipe(recipe, signSegment)` — and an unshielded
-   * transfer that skips it is refused by the chain at the last gate:
-   *
-   *     unshielded offer action validation error: mismatch between
-   *     number of inputs (1) and signatures (0)
-   *
-   * IT HAPPENS HERE, AFTER THE PERSON SAYS YES AND BEFORE PROVING, and
-   * both halves of that are load-bearing. After the confirmation,
-   * because a signature IS the authorisation and this wallet does not
-   * authorise anything the person has not agreed to. Before proving,
-   * because adding a signature is refused on an intent that is already
-   * bound and `finalizeRecipe` binds — after proving it is too late, and the
-   * SDK's own registration path signs at the same point, one step before it
-   * finalizes. The fee is computed by the balancer BEFORE this, which is
-   * also the SDK's own order, so nothing the person was shown changes here. */
+  /* Signed after the person says yes, since a signature is the authorisation, and before proving, since
+   * `finalizeRecipe` binds the intent and a bound intent takes no signature. */
   enterStage('signing');
   let signed: BalancingRecipe;
   try {
@@ -317,13 +273,8 @@ export async function authorisedAndProven(
     return null;
   }
 
-  /* AND THEN COUNT, rather than trust the call. The rehearsal chain
-   * accepts an unshielded transfer with no signatures at all — measured:
-   * `validateTransaction` with `verifySignatures: true` passes it and
-   * the simulator submits it — so a green suite is not evidence that
-   * this worked. The wallet checks the property itself, in the same
-   * terms the real chain refused it in, and refuses BEFORE spending
-   * minutes on a proof that cannot be submitted. */
+  /* Counted, not trusted: the simulator accepts an unshielded transfer with no signatures, which the chain refuses,
+   * so the wallet checks before spending minutes on a proof. */
   const unsigned = unsignedUnshieldedInputs(signed);
   if (unsigned > 0) {
     leaveStages();
@@ -341,12 +292,7 @@ export async function authorisedAndProven(
     return null;
   }
 
-  /* PROVING — `finalizeRecipe` hands the transaction to the injected
-   * proving service and binds the result. Under the simulator this is
-   * milliseconds; under the WASM prover it may be minutes, which is why the
-   * stage has its own clock. A proving failure reverts the wallets'
-   * bookkeeping inside the facade itself — nothing was sent, and the state
-   * says so. */
+  /* A proof that fails is released by the facade itself, so nothing is released here. */
   enterStage('proving');
   let finalized;
   try {
@@ -362,10 +308,7 @@ export async function authorisedAndProven(
     return null;
   }
 
-  /* The facade's own pre-submit check, with every check it offers on,
-   * reusing the block data the balancer already fetched. A transaction that fails here is refused
-   * LOUDLY AND EARLY — before submission, while "nothing moved" is
-   * still a true sentence. */
+  /* Checked before submission, with every check the facade offers, while nothing moved is still true. */
   try {
     await facade.validateTransaction(finalized, {
       flags: { enforceBalancing: true, verifySignatures: true, enforceLimits: true },
@@ -387,8 +330,7 @@ export async function authorisedAndProven(
   return { signed, finalized };
 }
 
-/** Writes the payment down before the network is touched; false, with the
- * coins released and the screen told, when it could not be written. */
+/** Writes the payment down before the network is touched; false, with the coins released, when it could not be. */
 async function writtenDownFirst(
   run: SendRun,
   doors: SendDoors,
@@ -399,10 +341,6 @@ async function writtenDownFirst(
   ttlAt: number
 ): Promise<boolean> {
   const { tell, leaveStages } = run;
-  /* WRITTEN DOWN FIRST — synchronously, before the network is touched.
-   * If writing fails, the send is refused: a payment this wallet cannot
-   * remember is a payment it must not make (the forgotten middle IS the
-   * defect). */
   if (doors.pending) {
     try {
       doors.pending.write({
@@ -421,10 +359,9 @@ async function writtenDownFirst(
       tell({
         name: 'refused',
         message:
-          'this payment could not be written down before submission ' +
-          `(${describeFailure(e)}), and a payment this wallet cannot remember is one ` +
-          'it must not make: if the tab died mid-send, nobody would ever know ' +
-          'to ask whether the money moved. It was NOT submitted; nothing moved.'
+          'This payment was not sent because this wallet could not save a record of it first. Without that ' +
+          'record nobody could tell later whether the money moved. Nothing moved.',
+        details: describeFailure(e)
       });
       return false;
     }
@@ -441,18 +378,8 @@ export async function submittedAndWatched(
   { finalized }: Proven
 ): Promise<void> {
   const { tell, enterStage, leaveStages, stopWatching } = run;
-  /* SUBMITTING — and the middle. From here on "nothing moved" can stop
-   * being true without this wallet hearing about it, so the reporting
-   * changes shape: the identifiers come off the transaction BEFORE the
-   * attempt, THE PAYMENT IS WRITTEN DOWN BEFORE THE ATTEMPT (a
-   * killed tab must keep the question), the engine's clock names a
-   * silence that goes on too long, and a failure is reported as UNKNOWN,
-   * never as "it failed" — the facade throws on a rejected submission
-   * but a transaction can be accepted and the answer lost.
-   * `submitTransaction` also reverts the wallets' local bookkeeping when
-   * it throws, so the balances shown
-   * afterwards may read as if nothing left — the unknown state says so
-   * rather than letting a reassuring number stand unchallenged. */
+  /* From here a transaction can land without this wallet hearing: a failure the wallet SDK finds in no block is told
+   * as failed, any other as not known yet, its coins held. */
   enterStage('submitting');
   const quietMs = doors.submitQuietMs ?? SUBMIT_QUIET_MS;
   const identifiers = await readOrRelease(facade, finalized, () => identifiersOf(finalized));
@@ -460,15 +387,11 @@ export async function submittedAndWatched(
   const pendingKey = identifiers[0] ?? '';
   if (!(await writtenDownFirst(run, doors, plan, { facade, facts }, finalized, identifiers, ttlAt))) return;
 
-  /* THE WATCH: once the outcome is in doubt, the engine asks
-   * the chain by identifier until an answer exists, on its own clock,
-   * with nobody pressing anything. Found → sent or failed as the chain
-   * says; not found past the transaction's own TTL → failed, as a fact.
-   * Leaving the screen stops THIS watcher only — the written record
-   * keeps the question, and the home screen watches it to its answer. */
+  /* Once the outcome is not known, the chain is asked by identifier until it answers or the TTL has passed;
+   * leaving the screen stops only this watcher, and the home screen carries on. */
   const settleMargin = doors.settleMarginMs ?? TTL_SETTLE_MARGIN_MS;
   const sendFacts = facts;
-  const settleAs = (outcome: PendingOutcome): void => {
+  const settleAs = (outcome: PendingOutcome, details?: string): void => {
     stopWatching();
     leaveStages();
     try {
@@ -483,7 +406,8 @@ export async function submittedAndWatched(
         name: 'failed',
         identifiers,
         facts: sendFacts,
-        message: `this payment did not go through: ${outcome.reason}`
+        message: outcome.reason.charAt(0).toUpperCase() + outcome.reason.slice(1),
+        ...(details === undefined ? {} : { details })
       });
     }
   };
@@ -525,14 +449,10 @@ export async function submittedAndWatched(
       facts: sendFacts,
       stillWaiting: true,
       message:
-        `the network has not answered in ${Math.round(quietMs / 1000)} ` +
-        'seconds. The transaction was signed, proved and handed over, so it may ' +
-        'be on its way, already accepted, or lost — this wallet does not know ' +
-        'YET, and it keeps asking the chain by identifier until it does; the ' +
-        'payment is also written down and carried on the home screen, so the ' +
-        'answer arrives even if this screen is closed. Do not send this ' +
-        'payment again — the wallet will refuse it while this one is ' +
-        'unresolved.'
+        `The network has not answered in ${Math.round(quietMs / 1000)} seconds. The payment was handed over and ` +
+        'may still go through. This wallet keeps checking and will show the result here and on the home screen, ' +
+        'even if you close this page. Do not send this payment again: the wallet will refuse it until the result ' +
+        'is known.'
     });
     startWatching();
   }, quietMs);
@@ -549,22 +469,51 @@ export async function submittedAndWatched(
     tell({ name: 'sent', txId, facts: sendFacts });
   } catch (e) {
     clearTimeout(quiet);
+    const rejection = submissionRejectionOf(e);
+    if (SubmissionFailure.$is('NotIncluded')(classifySubmissionFailure(rejection))) {
+      const back = e === rejection && (await releasedByTheWallet(facade, identifiers));
+      settleAs({ name: 'failed', at: Date.now(), reason: notIncludedWords(rejection, back) }, describeFailure(e));
+      return;
+    }
     tell({
       name: 'unknown',
       identifiers,
       facts: sendFacts,
       stillWaiting: true,
       message:
-        `the submission failed after the proof succeeded: ${describeFailure(e)}. ` +
-        'Whether the money moved is NOT KNOWN from here YET: a transaction can ' +
-        'reach the network and the answer be lost. The balances on the home ' +
-        'screen may show the money still here — that is this wallet’s own ' +
-        'bookkeeping being reset, not the chain’s answer. This wallet keeps ' +
-        'asking the chain by identifier until the answer exists — sent, or ' +
-        'failed with nothing moved — and the payment is written down and ' +
-        'carried on the home screen either way. Do not send this payment ' +
-        'again; the wallet will refuse it while this one is unresolved.'
+        'This payment was handed to the network, but no answer came back. Whether the money moved is not known ' +
+        'yet. The money for this payment stays held in this wallet until the answer is known, so your balance may ' +
+        'leave it out for now. This wallet keeps checking with the network until it knows, and the payment stays on ' +
+        'the home screen either way. Do not send this payment again: the wallet will refuse it while this one is ' +
+        'waiting for its answer.',
+      details: describeFailure(e)
     });
     startWatching();
   }
+}
+
+/** Whether the wallet SDK gave back what a send booked: its lifecycle record for these identifiers reads reverted. */
+async function releasedByTheWallet(facade: WalletFacade, identifiers: readonly string[]): Promise<boolean> {
+  if (identifiers.length === 0) return false;
+  try {
+    const { lifecycle } = await firstValueFrom(facade.state());
+    return lifecycle.some(
+      (entry) => entry.status._tag === 'Reverted' && identifiers.every((id) => entry.identifiers.includes(id))
+    );
+  } catch {
+    /* A record that cannot be read never says the money is back. */
+    return false;
+  }
+}
+
+/** What the person is told when no block holds the payment: refused or never sent, and whether the money is back. */
+function notIncludedWords(rejection: unknown, back: boolean): string {
+  const neverReached = causesOf(rejection).some((cause) => Predicate.isTagged(cause, 'ConnectionError'));
+  const what = neverReached
+    ? 'This wallet could not reach the network, so the payment was never sent and nothing moved.'
+    : 'The network did not accept this payment, so nothing moved.';
+  return back
+    ? `${what} The money is back in this wallet.`
+    : `${what} The money for it stays held in this wallet until the network's final answer is known, so your ` +
+        'balance may leave it out for now.';
 }

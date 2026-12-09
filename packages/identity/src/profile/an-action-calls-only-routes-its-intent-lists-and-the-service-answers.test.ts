@@ -424,6 +424,15 @@ describe('an action asks the service only for the routes its intent lists', () =
     }
   });
   const NAMED_IN_THE_ACTION = ['claim-by-address', 'join-by-code', 'seat-invited', 'finish-company'];
+  /* The action each file is part of: its own, or that of the action file importing it as `<action>-<part>`. */
+  const OWNER = new Map<string, string>();
+  for (const [file, code] of sources) {
+    const action = file.replace(/\.tsx?$/u, '');
+    for (const m of code.matchAll(/from '\.\/([a-z-]+)\.js'/gu)) {
+      if (m[1]!.startsWith(`${action}-`)) OWNER.set(`${m[1]!}.ts`, action);
+    }
+  }
+  const ownerOf = (file: string): string => OWNER.get(file) ?? file.replace(/\.tsx?$/u, '');
   /*
    * The head every reach of a company runs asks in its own file for what any reaching action may owe, so its asks are
    * held to the list of every intent whose action reaches a company, each intent's action read from the wallet's registry.
@@ -442,13 +451,24 @@ describe('an action asks the service only for the routes its intent lists', () =
   };
   /* The action a file's asks are made for: its own name, or, for a proposal kind's file, the action that runs the kind. */
   const KIND_OF: Readonly<Record<string, string>> = { 'pay-key-kind': 'approve-proposal' };
-  const actionOf = (file: string): string => KIND_OF[file.replace(/\.tsx?$/u, '')] ?? file.replace(/\.tsx?$/u, '');
+  const actionOf = (file: string): string => KIND_OF[file.replace(/\.tsx?$/u, '')] ?? ownerOf(file);
+
+  it('a part of an action, a file the action imports by its name, is read as that action', () => {
+    /* RED WHEN: a file an action is split into is read on its own, so its routes are held to no list or to the wrong one. */
+    expect(
+      [...OWNER]
+        .filter(([, action]) => action === 'seat-invited')
+        .map(([file]) => file)
+        .sort()
+    ).toEqual(['seat-invited-pinned.ts', 'seat-invited-reach.ts', 'seat-invited-seat-found.ts']);
+    expect([...OWNER.values()].filter((action) => !sources.has(`${action}.ts`))).toEqual([]);
+  });
 
   it('claims, joins, seats by invitation and finishing a company ask for exactly the routes they list, no more and no fewer', () => {
     /* RED WHEN: a wallet action asks the service for a route its list does not name, or its list names one it never asks. */
     for (const name of NAMED_IN_THE_ACTION) {
       const listed = [...listedBy(name).keys()].sort();
-      const calls = CALLED.get(`${name}.ts`) ?? [];
+      const calls = [...CALLED].filter(([file]) => ownerOf(file) === name).flatMap(([, routes]) => routes);
       expect(listed.length, `${name} lists no calls`).toBeGreaterThan(0);
       expect([...new Set(calls)].sort(), name).toEqual(listed);
     }
@@ -498,9 +518,7 @@ describe('an action asks the service only for the routes its intent lists', () =
 
   it('no other action writes a call in its own file, since only these are held to their file', () => {
     /* RED WHEN: an action starts asking the service by a call written in its own file and no check holds it to its list. */
-    expect([...WRITTEN.keys()].filter((f) => !NAMED_IN_THE_ACTION.includes(f.replace(/\.tsx?$/u, ''))).sort()).toEqual(
-      []
-    );
+    expect([...WRITTEN.keys()].filter((f) => !NAMED_IN_THE_ACTION.includes(ownerOf(f))).sort()).toEqual([]);
   });
 
   it('every other action that asks through a named ask in its own file asks only for routes its intent lists', () => {
@@ -510,7 +528,7 @@ describe('an action asks the service only for the routes its intent lists', () =
       NAMED_IN_THE_ACTION.length
     );
     const unlisted = [...CALLED]
-      .filter(([f]) => !NAMED_IN_THE_ACTION.includes(f.replace(/\.tsx?$/u, '')))
+      .filter(([f]) => !NAMED_IN_THE_ACTION.includes(ownerOf(f)))
       .flatMap(([f, calls]) =>
         (f === REACH_HEAD ? reaching : [actionOf(f)]).flatMap((a) =>
           calls.filter((c) => !listedBy(a).has(c)).map((c) => `${f === REACH_HEAD ? `${f} for ${a}` : f}: ${c}`)

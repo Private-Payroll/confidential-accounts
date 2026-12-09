@@ -24,7 +24,7 @@ vi.mock('../../../src/core/crypto.js', async (original) => {
     }
   };
 });
-import { TEST_MNEMONIC } from '@midnight-ntwrk/testkit-js';
+import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import { x25519 } from '@noble/curves/ed25519.js';
 import { identityFromWords } from 'midnight-identity';
 import { ACT_CALL_SCHEMA, ACT_CALLED_SCHEMA, ACT_ENDED_SCHEMA, READY_PING } from 'midnight-identity/profile/channel';

@@ -1,43 +1,11 @@
 /**
- * WATCHES EVERY RULE IN THIS DIRECTORY REFUSE.
- *
- *   node .github/checks/watch-rules-refuse.mjs
- *
- * `commit.test.mjs` and `toolchain.test.mjs` show that the rules accept what
- * they should and refuse what they should. This shows something they cannot:
- * that each case is refused BECAUSE OF the clause it names. A test can pass by
- * measuring a constant against itself, or by tripping a different clause than
- * the one it was written for, and both look exactly like a test that works.
- *
- * So each clause is taken out, one at a time, on a COPY, and the run has to go
- * red. A clause whose removal changes nothing is a clause nothing is holding.
- *
- * -- TWO PROPERTIES THIS HAS THAT MATTER MORE THAN THE COUNT ------------------
- *
- * NOTHING IS WRITTEN INSIDE THE REPOSITORY. Every mutation is applied to a copy
- * in a temporary directory, made with symlinks resolved rather than followed,
- * and removed afterwards. A run that is killed leaves this tree untouched.
- *
- * A MUTATION THAT MATCHES NOTHING IS A REFUSAL RATHER THAN A PASS. When a rule
- * is rewritten, the mutation aimed at it stops matching; scored as a kill, this
- * program would then report that a clause nothing tests any more is well
- * covered. It says REFUSED instead, and exits non-zero.
- *
- * A RUN THAT COLLECTED NOTHING IS ALSO A REFUSAL, AND THIS IS THE ONE THAT HAS
- * TO BE SAID OUT LOUD BECAUSE IT LOOKS EXACTLY LIKE SUCCESS. A mutation can
- * break the file so badly that the module will not parse. The run is then red,
- * every case in it is red, and a program that scored on "did anything fail"
- * would call that a kill: the clause is reported as held by a test when what
- * actually happened is that nothing was tested. So every run is scored on the
- * COUNT OF CASES IT COLLECTED as well as on what failed, and a run that
- * collected none is named as such and never counted. The baseline is held to
- * the same question, which is why it asserts a number and not an absence.
+ * Takes each clause out of the rules on a temporary copy and requires the cases to go red; a mutation that matches
+ * nothing, or a run that collects no cases, is refused rather than scored as a kill.
  */
 import { execFileSync } from 'node:child_process';
-import { cpSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-
 import { fileURLToPath } from 'node:url';
 
 /** The directory this file is in, unless one is named, so it usually needs no argument. */
@@ -189,6 +157,12 @@ const M = [
     'if (false) {'
   ],
   [
+    'a compiler speaking another language accepted',
+    'toolchain.mjs',
+    "  if (typeof language !== 'string' || language.trim() !== COMPACT_LANGUAGE_VERSION) {",
+    '  if (false) {'
+  ],
+  [
     'a compiler that says nothing accepted',
     'toolchain.mjs',
     "return 'the compiler did not say which version it is, so it cannot be the pinned one';",
@@ -226,32 +200,20 @@ const M = [
   ]
 ];
 
-/**
- * What a run of the cases did: how many it COLLECTED, and which of them failed.
- *
- * The count comes from the runner's own summary rather than from counting the
- * lines that failed, because those are the same number when nothing ran.
- */
+/** What a run of the cases did: how many it collected, from the runner's own summary, and which of them failed. */
 const run = (dir) => {
-  let out = '';
+  let out;
   try {
     out = execFileSync(
       process.execPath,
-      // TAP, NAMED RATHER THAN LEFT TO THE DEFAULT. Node 24's default reporter
-      // prints neither "# pass N" nor "not ok N - name" when its output is not
-      // a terminal, so read with the default this run counted no cases at all.
+      // Node 24's default reporter prints no "# pass N" when not on a terminal, so TAP is named.
       ['--test', '--test-reporter=tap', join(dir, 'commit.test.mjs'), join(dir, 'toolchain.test.mjs')],
       { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
     );
   } catch (e) {
     out = `${e.stdout ?? ''}`;
   }
-  // A case that failed by NAME. A line naming a FILE instead is the runner
-  // reporting one it could not load, which is not a case at all.
-  //
-  // Matched on being an absolute path to one of these files, and not on
-  // containing a slash: two of the case names below carry one, and filtering on
-  // that hid two real kills the first time this was written.
+  // A line naming an absolute .mjs path is a file the runner could not load, not a case; two case names carry a slash.
   const red = [...out.matchAll(/^not ok \d+ - (.+)$/gm)]
     .map((m) => m[1].trim())
     .filter((name) => !(name.startsWith('/') && name.endsWith('.mjs')));
@@ -295,9 +257,7 @@ for (const [name, file, from, to] of M) {
   const after = run(dir);
   rmSync(dir, { recursive: true, force: true });
   if (after.collected < clean.collected || after.broke) {
-    // THE ONE THAT LOOKS LIKE SUCCESS. The run is red and no case decided it:
-    // the mutation broke the file rather than the rule, so this says nothing
-    // about whether anything holds that clause.
+    // Red with no case deciding it: the mutation broke the file, not the rule.
     console.log(
       `REFUSED  ${name}\n` +
         `         it broke the file rather than the rule: ${after.collected} of ${clean.collected} cases even ran, ` +

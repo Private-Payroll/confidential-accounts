@@ -8,7 +8,7 @@
  * seat's own press repairs the roster.
  */
 import { describe, expect, it } from 'vitest';
-import { TEST_MNEMONIC } from '@midnight-ntwrk/testkit-js';
+import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import { identityFromWords } from 'midnight-identity';
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';

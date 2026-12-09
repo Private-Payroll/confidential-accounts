@@ -1,7 +1,7 @@
 {
   "version": 9,
-  "generatedAt": "2026-11-22T02:21:14.260Z",
-  "lastVendoredAt": "2026-11-24T16:55:42.682Z",
+  "generatedAt": "2026-12-08T04:39:27.821Z",
+  "lastVendoredAt": "2026-12-08T04:42:28.998Z",
   "sources": {
     "circuits": [
       "https://midnight-s3-fileshare-dev-eu-west-1.s3.eu-west-1.amazonaws.com",
@@ -257,20 +257,20 @@
       "sha256": "39f8cc298a525d8ef11f071a98572583fd831c77c6e4e0da23aeb576f70a3c98"
     },
     "vault/deposit.prover": {
-      "bytes": 22550417,
-      "sha256": "5b79713b310ee10eb40b82da563393c5da4bfff2c28ffe0d5cd3d6b587dacdc0"
+      "bytes": 22550548,
+      "sha256": "54592d8466e7d474da71638b361266404ee43c4071e00130505bfcf213e223af"
     },
     "vault/deposit.verifier": {
       "bytes": 2121,
-      "sha256": "a305e9ddedd5b31896585b75823d08d1cbd157dbe1aa715445190265de6a56a8"
+      "sha256": "84fcbe9d31c9c863c08929b374affc1b89235c1e997b6425cb63fefa95044852"
     },
     "vault/deposit.bzkir": {
-      "bytes": 1665,
-      "sha256": "ad0490dfdbca67a4c3b1d15d855faa6ccf050d1ebb141ccf5a45485872de76df"
+      "bytes": 1796,
+      "sha256": "307b08f7b38b960ea6f60a20c03cfc1e10a9a4a245d9cd431e77c484e49a6510"
     },
     "vault/batchPayout.verifier": {
       "bytes": 2121,
-      "sha256": "4f8fc8450b99eb66615a88fe0a8a6cbb29c0b7483fc8bf42082566ca6116d5df"
+      "sha256": "7e87e32f82ec64b3c3864dfedf32041461a097a1e618498ca2908b682b695a75"
     },
     "vault/depositUnshielded.verifier": {
       "bytes": 1353,
@@ -282,11 +282,11 @@
     },
     "vault/mergeNotes.verifier": {
       "bytes": 2121,
-      "sha256": "a8fc5fb4f70cf0a755632ac221a87bc814f884aa74987ea17e5d6175e60a031f"
+      "sha256": "d498ae69be6faefdb081624b6aee5f8fd84f711ce7cd2ea786338e8fedac928b"
     },
     "vault/payout.verifier": {
       "bytes": 2121,
-      "sha256": "72bdbe90b1c35780fe3e311d05e400a7a50647d8f4e8196648b034e2c5642cd2"
+      "sha256": "33a7708337e01dfa2ec1e00963f13d38761e10d0eb12697838535aec8748fa0a"
     },
     "vault/payoutUnshielded.verifier": {
       "bytes": 2121,
@@ -298,7 +298,7 @@
     },
     "vault/splitNote.verifier": {
       "bytes": 2121,
-      "sha256": "74192378e5dc0a70a43d10ee203c34d6ec745f331ba9b688e75499806630522b"
+      "sha256": "de0ef31226724515d433d203b6fb8c1c7a669ff736b69cb84c08771f5b215dd0"
     },
     "account/clearRun.prover": {
       "bytes": 90193318,
@@ -325,12 +325,12 @@
       "sha256": "a006043bbc194f7f6f012148b6b51b0fd08a38b47b48f4ddc90004833bc72ae2"
     },
     "vault/payout.prover": {
-      "bytes": 90191490,
-      "sha256": "42699c0904772638cd3ed1c64e563856841fb418a65ae5bb60a1ec8d23ad6cfd"
+      "bytes": 90192169,
+      "sha256": "dc3d8ca8587d24d2e84ffd0447766865a99f1b0cc663d0be76aff870026d0f77"
     },
     "vault/payout.bzkir": {
-      "bytes": 9586,
-      "sha256": "98b5af4ab777082cafa718854fb80387a4443efcd60538ca93f994e54ebb6885"
+      "bytes": 10265,
+      "sha256": "269e0bf3e0478fed8d777628f3dd3815cf6b6294e03fc467a9e4e0fceecf5ab9"
     },
     "vault/payoutUnshielded.prover": {
       "bytes": 22554796,
@@ -365,12 +365,12 @@
       "sha256": "dcb05c94d411da7424aaf5d2f9ceba83dcf9e3c0b78cae174a9fa7cb0d95b84a"
     },
     "vault/mergeNotes.prover": {
-      "bytes": 90189601,
-      "sha256": "bc65259e316baeb0fee24a2c8556db5419de7b14c6c88d2d3c4705943e8569c0"
+      "bytes": 90190403,
+      "sha256": "c6aa2953b201a6f593124f771ddf247c571912f126659c5cf2239e426e0adabe"
     },
     "vault/mergeNotes.bzkir": {
-      "bytes": 7697,
-      "sha256": "8c9e7091d24cca75c45bbb69353bf55188b6cfbbdb2dc81fe3c3efbbf5583bd7"
+      "bytes": 8499,
+      "sha256": "c2e7f62b93e5393f3b039aeefee3ba49295d167e11232213ef7d339b2299d2b8"
     },
     "dust/10/spend.prover": {
       "bytes": 2175878,

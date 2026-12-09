@@ -1,29 +1,13 @@
 #!/usr/bin/env node
-/**
- * THE CONTRACT'S VERSION, BY ITS CODE.
- *
- * A contract is its ledger, circuits, constructor, witnesses, types and constants, compiled by one
- * compiler. Its version is a fingerprint of exactly that: the code of every contract in the table
- * (`CONTRACT_TABLE` in scripts/contract-sources.mjs), each with every file it brings in, and
- * contracts/src/witnesses.ts, with comments and spacing taken out, plus the compiler version pinned
- * in .github/checks/toolchain.mjs and the format keys are built in (`zkirFormat`).
- * A comment, spacing or save-time change is never a new version and never asks for a compile or a key
- * build; a change to the code always is, and says so.
- *
- *   node scripts/contract-version.mjs                              each part's fingerprint and the version
- *   node scripts/contract-version.mjs --record <dir>               after a compile: write <dir>/.version
- *   node scripts/contract-version.mjs --current <dir> [record]     exit 0 if <dir> (or its keys, with
- *                                                                  .keys-version) was built from this code,
- *                                                                  in this key format
- *   node scripts/contract-version.mjs --since <file>               compare with a recorded version; say what changed
- *   node scripts/contract-version.mjs --record-shipped <file>      write the version and parts to <file>
- * Each takes --root <folder> first to read another copy of the repository (the tests' fixtures).
- */
+/** The contracts' version: a fingerprint of their code and the pinned compiler, so a compile records what it built from.
+ * Commands, each after an optional --root <folder>: none, --record <dir>, --current <dir> [record], --since <file>, --record-shipped <file>. */
 import { createHash } from 'node:crypto';
-import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CONTRACTS, CONTRACT_TABLE, WITNESSES, codeOf, contractSources } from './contract-sources.mjs';
+
+import { codeOf, CONTRACT_TABLE, CONTRACTS, contractSources, WITNESSES } from './contract-sources.mjs';
 
 export { codeOf };
 
@@ -31,18 +15,8 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const PARTS = { ...CONTRACTS, witnesses: WITNESSES };
 /** Which parts each compiled folder is built from, read off the contract table. */
 export const FOR_DIR = Object.fromEntries(Object.values(CONTRACT_TABLE).map((c) => [c.compiled, c.builtFrom]));
-/** The parts that change the compiled circuits and keys: every contract, the compiler and the key
- * format. The witnesses run on the device and are not compiled into a key, so a witness-only change is
- * a new version with nothing to rebuild. */
-export const COMPILED = new Set([...Object.keys(CONTRACT_TABLE), 'compiler', 'zkir']);
-
-/**
- * The format keys are built in: ZKIR version 3 when COMPACT_ZKIR_V3 is set, else the default. Keys
- * built in one format never count as current in the other. A record written before the format was
- * recorded was built in the default, which is what it is read as.
- */
-const DEFAULT_ZKIR = 'default';
-export const zkirFormat = (env = process.env) => (env.COMPACT_ZKIR_V3 ? 'zkir-v3' : DEFAULT_ZKIR);
+/** The parts compiled into circuits and keys: every contract and the compiler; a witness-only change rebuilds nothing. */
+export const COMPILED = new Set([...Object.keys(CONTRACT_TABLE), 'compiler']);
 
 const short = (s) => createHash('sha256').update(s).digest('hex').slice(0, 16);
 
@@ -52,30 +26,34 @@ export const codeHash = (path) => short(codeOf(readFileSync(path, 'utf8')));
 /** The files one part is compiled from: a contract's main file and what it brings in; a witnesses file alone. */
 export const filesOf = (root, rel) => (rel.endsWith('.compact') ? contractSources(root, rel) : [rel]);
 
-/**
- * One part's fingerprint over all its files. A part of one file keeps that file's fingerprint, so a
- * contract with nothing brought in has the version it always had; every further file adds its path and
- * its code, so a helper moved from one file to another is a new version.
- */
+/** One part's fingerprint over all its files: each file after the first adds its path, so a helper moved between
+ * files is a new version, and a part of one file keeps that file's fingerprint. */
 export function partHash(root, rel) {
-  const [main, ...more] = filesOf(root, rel);
+  const [first, ...more] = filesOf(root, rel);
   const code = [
-    codeOf(readFileSync(join(root, main), 'utf8')),
+    codeOf(readFileSync(join(root, first), 'utf8')),
     ...more.map((f) => `${f} ${codeOf(readFileSync(join(root, f), 'utf8'))}`)
   ];
   return short(code.join(' '));
 }
 
-function compiler(root) {
-  const t = readFileSync(join(root, '.github/checks/toolchain.mjs'), 'utf8');
-  return /COMPACTC_REPORTS\s*=\s*['"]([^'"]+)/.exec(t)?.[1] ?? 'unknown';
+const PIN = '.github/checks/toolchain.mjs';
+const load = createRequire(import.meta.url);
+
+/**
+ * The compiler the copy of the repository at `root` pins, read from its own pin file.
+ * @throws {Error} when that file exports no compiler, so no version can say which compiler built it
+ */
+export function compilerPin(root) {
+  const pin = load(join(root, PIN)).COMPACTC_REPORTS;
+  if (typeof pin !== 'string' || pin === '') throw new Error(`${join(root, PIN)} exports no COMPACTC_REPORTS`);
+  return pin;
 }
 
 export function parts(root = ROOT) {
   const p = {};
   for (const [k, v] of Object.entries(PARTS)) p[k] = partHash(root, v);
-  p.compiler = short(compiler(root));
-  p.zkir = zkirFormat();
+  p.compiler = short(compilerPin(root));
   return p;
 }
 
@@ -94,17 +72,15 @@ const changed = (old, now) =>
     .filter((k) => old[k] !== now[k]);
 
 /**
- * 0 when the compiled folder `dir` (or its keys, with `.keys-version`) was built from this code, by
- * this compiler, in this key format; 1 when not; 2 when it holds no record.
+ * 0 when the compiled folder `dir` (or its keys, with `.keys-version`) was built from this code by
+ * this compiler; 1 when not; 2 when it holds no record.
  */
 export function current(root, dir, rec = '.version') {
   const f = join(root, dir, rec);
   if (!existsSync(f)) return 2;
-  const old = { zkir: DEFAULT_ZKIR, ...(JSON.parse(readFileSync(f, 'utf8')).parts ?? {}) };
+  const old = JSON.parse(readFileSync(f, 'utf8')).parts ?? {};
   const mine = new Set(FOR_DIR[dir.replace(/\/$/, '')] ?? []);
-  const need = changed(old, parts(root)).filter(
-    (k) => COMPILED.has(k) && (k === 'compiler' || k === 'zkir' || mine.has(k))
-  );
+  const need = changed(old, parts(root)).filter((k) => COMPILED.has(k) && (k === 'compiler' || mine.has(k)));
   return need.length ? 1 : 0;
 }
 
@@ -139,7 +115,7 @@ function main(args) {
       return 2;
     }
     const rec0 = JSON.parse(readFileSync(f, 'utf8'));
-    const ch = changed({ zkir: DEFAULT_ZKIR, ...(rec0.parts ?? {}) }, p);
+    const ch = changed(rec0.parts ?? {}, p);
     if (ch.length === 0) {
       console.log(`  contract version ${v}: unchanged`);
       return 0;

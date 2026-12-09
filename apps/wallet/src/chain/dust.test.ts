@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import { Buffer as PolyfillBuffer } from 'buffer/';
-import { TEST_MNEMONIC } from '@midnight-ntwrk/testkit-js';
+import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import { DustSecretKey } from '@midnightntwrk/ledger-v9';
 import { DustAddress, MidnightBech32m } from '@midnightntwrk/wallet-sdk-address-format';
 import { identityFromWords } from 'midnight-identity';

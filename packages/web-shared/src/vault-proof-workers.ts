@@ -27,7 +27,7 @@
 import { proverKindOf, type KeyMaterialSource } from '../../../src/midnight/wasm-proving.js';
 import { PROOF_CEILING_MS } from './proof-ceiling.js';
 import type { UnprovenTransaction } from '@midnightntwrk/ledger-v9';
-import type { UnprovenTx } from '@midnight-ntwrk/midnight-js-types';
+import type { UnprovenTx } from '@midnightntwrk/midnight-js-types';
 
 type FromAProofWorker =
   | { readonly op: 'ready' }
@@ -359,7 +359,7 @@ export const provedTransaction = async (
   prover: TransactionProver,
   unproven: unknown
 ): Promise<{ serialize(): Uint8Array }> => {
-  const { LedgerTransaction } = await import('@midnight-ntwrk/midnight-js-types');
+  const { LedgerTransaction } = await import('@midnightntwrk/midnight-js-types');
   const serializable = (x: unknown): x is { serialize(): Uint8Array } =>
     typeof x === 'object' && x !== null && typeof (x as { serialize?: unknown }).serialize === 'function';
   let handle: unknown = unproven;
@@ -390,7 +390,7 @@ export async function proofProviderOnWorkers(
   inThread: () => Promise<TransactionProver>
 ): Promise<TransactionProver> {
   if (typeof scope.Worker !== 'function') return inThread();
-  const { createLedger9ProofProvider } = await import('@midnight-ntwrk/midnight-js-types');
+  const { createLedger9ProofProvider } = await import('@midnightntwrk/midnight-js-types');
   const cores = scope.navigator?.hardwareConcurrency;
   const cap =
     typeof cores === 'number' && Number.isInteger(cores) && cores >= 1 ? Math.min(cores, MOST_PROOF_THREADS) : 2;

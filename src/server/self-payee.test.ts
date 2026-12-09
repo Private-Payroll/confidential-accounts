@@ -10,7 +10,7 @@ vi.mock('midnight-identity/network', async (original) =>
 );
 import type { Server } from 'node:http';
 
-import { TEST_MNEMONIC } from '@midnight-ntwrk/testkit-js';
+import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import { addressFor, identityFromWords } from 'midnight-identity';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 

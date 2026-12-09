@@ -1,21 +1,14 @@
-import { describe, expect, it } from 'vitest';
-import { Data, Effect } from 'effect';
-import { SyncProgress as PublicProgress } from '@midnightntwrk/wallet-sdk-unshielded-wallet/v1';
-import type { PaymentFailure } from 'midnight-identity/profile/channel';
 import * as L from '@midnightntwrk/ledger-v9';
-import {
-  BalanceRefused,
-  CHAIN_SILENCE_GIVE_UP_MS,
-  CHAIN_WENT_QUIET,
-  CHAIN_WOULD_NOT_ANSWER,
-  ChainUnread,
-  NotHandedOver,
-  PAGE_TOKEN_KINDS,
-  base64FromBytes,
-  payForThePage,
-  readWhatThePageAsks,
-  whyThePaymentFailed
-} from './balance-for-page.js';
+import { DefaultForkSchedule } from '@midnightntwrk/wallet-sdk';
+import { InsufficientFundsError as BalancerInsufficientFunds } from '@midnightntwrk/wallet-sdk/capabilities/balancer';
+import { WalletError } from '@midnightntwrk/wallet-sdk/dust/v2';
+import { SyncProgress as PublicProgress } from '@midnightntwrk/wallet-sdk-unshielded-wallet/v1';
+import { Effect, Predicate } from 'effect';
+import type { PaymentFailure } from 'midnight-identity/profile/channel';
+import { of } from 'rxjs';
+import { describe, expect, it, vi } from 'vitest';
+
+import { messageOf } from '../../../../src/core/what-was-thrown.js';
 import type {
   BalanceDoors,
   FacadeForBalancing,
@@ -23,8 +16,36 @@ import type {
   UnboundTransactionLike,
   WalletPartForBalancing
 } from './balance-for-page.js';
-import { of } from 'rxjs';
-import { DefaultForkSchedule } from '@midnightntwrk/wallet-sdk';
+import {
+  BalanceRefused,
+  base64FromBytes,
+  CHAIN_SILENCE_GIVE_UP_MS,
+  CHAIN_WENT_QUIET,
+  CHAIN_WOULD_NOT_ANSWER,
+  ChainUnread,
+  NotHandedOver,
+  PAGE_TOKEN_KINDS,
+  payForThePage,
+  readWhatThePageAsks,
+  whyThePaymentFailed
+} from './balance-for-page.js';
+
+const FACADE_CALLS = [
+  'state',
+  'adoptTransaction',
+  'balanceUnboundTransaction',
+  'signRecipe',
+  'finalizeRecipe',
+  'revert'
+];
+
+/** A fake facade, held to having every call the press makes. */
+const facadeOf = (fake: Record<string, unknown>): FacadeForBalancing => {
+  const hasEveryCall = (x: Record<string, unknown>): x is Record<string, unknown> & FacadeForBalancing =>
+    FACADE_CALLS.every((k) => typeof x[k] === 'function');
+  if (!hasEveryCall(fake)) throw new Error('the fake facade lacks a call the press makes');
+  return fake;
+};
 
 /** A part of the wallet that has already read the chain to the end, and answers so the moment it is asked, as the SDK's replayed state does. */
 const aPartThatHasRead = (): WalletPartForBalancing & { readonly unsubscribed: number } => {
@@ -92,7 +113,7 @@ const handTimers = () => {
       return id;
     },
     clear: (id: unknown) => {
-      pending.delete(id as number);
+      if (typeof id === 'number') pending.delete(id);
     },
     fireAll: () => {
       for (const [id, run] of [...pending]) {
@@ -127,7 +148,7 @@ const TX = base64FromBytes(new Uint8Array([1, 2, 3]));
 const intoTheVault = { inputs: [], outputs: [{ contractAddress: VAULT }], transients: [] };
 const txOf = (
   actions: unknown[],
-  imbalances: Array<[{ tag: string; raw?: string }, bigint]>,
+  imbalances: [{ tag: string; raw?: string }, bigint][],
   segments: number[] = [1],
   shape: Partial<UnboundTransactionLike> = {}
 ): UnboundTransactionLike => ({
@@ -164,7 +185,7 @@ describe('WHAT THE WALLET READS BEFORE A PERSON IS SHOWN ANYTHING', () => {
     const ledger = ledgerReturning(txOf([deposit], [[{ tag: 'shielded', raw: GBP }, -1000n]]));
     readWhatThePageAsks(ledger, TX, VAULT);
     expect(ledger.asked[0]!.slice(0, 3)).toEqual(['signature', 'proof', 'pre-binding']);
-    expect(Array.from(ledger.asked[0]![3] as Uint8Array)).toEqual([1, 2, 3]);
+    expect(ledger.asked[0]![3]).toEqual(new Uint8Array([1, 2, 3]));
   });
 
   it('what leaves is what the transaction consumes beyond what it supplies, and DUST is never on the list', () => {
@@ -187,7 +208,7 @@ describe('WHAT THE WALLET READS BEFORE A PERSON IS SHOWN ANYTHING', () => {
   });
 
   it("A COIN FOR ANYONE BUT THE VAULT IS REFUSED, AND SO IS PUBLIC MONEY, A SPEND OF THE PAGE'S OWN, OR A SECOND COIN", () => {
-    const owes: Array<[{ tag: string; raw?: string }, bigint]> = [[{ tag: 'shielded', raw: GBP }, -1000n]];
+    const owes: [{ tag: string; raw?: string }, bigint][] = [[{ tag: 'shielded', raw: GBP }, -1000n]];
     const read = (shape: Partial<UnboundTransactionLike>, imbalances = owes) =>
       refusal(() => readWhatThePageAsks(ledgerReturning(txOf([deposit], imbalances, [1], shape)), TX, VAULT));
     /* A coin for the page itself, beside the deposit, paid for by this wallet. */
@@ -235,7 +256,7 @@ describe('WHAT THE WALLET READS BEFORE A PERSON IS SHOWN ANYTHING', () => {
   });
 
   it('A CALL INTO ANYTHING BUT THE NAMED VAULT IS REFUSED, AND SO IS A DEPLOY OR A RULES CHANGE', () => {
-    const owes: Array<[{ tag: string; raw?: string }, bigint]> = [[{ tag: 'shielded', raw: GBP }, -1n]];
+    const owes: [{ tag: string; raw?: string }, bigint][] = [[{ tag: 'shielded', raw: GBP }, -1n]];
     expect(
       refusal(() =>
         readWhatThePageAsks(ledgerReturning(txOf([{ address: OTHER, entryPoint: 'deposit' }], owes)), TX, VAULT)
@@ -277,7 +298,7 @@ describe('WHAT THE WALLET READS BEFORE A PERSON IS SHOWN ANYTHING', () => {
   });
 
   it('with the real ledger: bytes that are not a proven transaction are refused, and so is an unproven deploy', () => {
-    const real = L as unknown as LedgerForBalancing;
+    const real: LedgerForBalancing = L;
     expect(refusal(() => readWhatThePageAsks(real, TX, VAULT))).toMatch(/not a proven transaction/u);
     const deploy = L.Transaction.fromParts(
       'undeployed',
@@ -296,7 +317,7 @@ describe('THE PRESS', () => {
   const doorsWith = (facade: Record<string, unknown>, log: string[]): BalanceDoors => ({
     ledger: async () => ledgerReturning(tx),
     facade: async () =>
-      ({
+      facadeOf({
         state: () => of({ activeProtocolVersion: DefaultForkSchedule.v9 }),
         adoptTransaction: (_bytes: Uint8Array, stage: string) => `${stage} handle`,
         balanceUnboundTransaction: async (_t: unknown, options: BalanceOptions) => {
@@ -317,9 +338,9 @@ describe('THE PRESS', () => {
         shielded: aPartThatHasRead(),
         unshielded: aPartThatHasRead(),
         ...facade
-      }) as unknown as FacadeForBalancing,
-    dustKeys: () => ({}) as never,
-    signSegment: () => async () => ({}) as never,
+      }),
+    dustKeys: vi.fn<BalanceDoors['dustKeys']>(),
+    signSegment: vi.fn<BalanceDoors['signSegment']>(),
     now: () => 1_000
   });
 
@@ -461,7 +482,7 @@ describe('THE WALLET READS THE CHAIN BEFORE IT PAYS', () => {
   const doorsOver = (parts: Record<string, unknown>, log: string[]): BalanceDoors => ({
     ledger: async () => ledgerReturning(tx),
     facade: async () =>
-      ({
+      facadeOf({
         state: () => of({ activeProtocolVersion: DefaultForkSchedule.v9 }),
         adoptTransaction: (_bytes: Uint8Array, stage: string) => `${stage} handle`,
         balanceUnboundTransaction: async (_t: unknown, o: BalanceOptions) => {
@@ -480,9 +501,9 @@ describe('THE WALLET READS THE CHAIN BEFORE IT PAYS', () => {
           log.push('revert');
         },
         ...parts
-      }) as unknown as FacadeForBalancing,
-    dustKeys: () => ({}) as never,
-    signSegment: () => async () => ({}) as never,
+      }),
+    dustKeys: vi.fn<BalanceDoors['dustKeys']>(),
+    signSegment: vi.fn<BalanceDoors['signSegment']>(),
     now: () => 1_000
   });
 
@@ -562,7 +583,7 @@ describe('THE WALLET READS THE CHAIN BEFORE IT PAYS', () => {
     const e = await paid;
     /* RED WHEN: a wallet that never reached the chain goes on to balance, or fails for a reason nobody can act on. */
     expect(e).toBeInstanceOf(ChainUnread);
-    expect((e as Error).message).toBe(CHAIN_WOULD_NOT_ANSWER);
+    expect(messageOf(e)).toBe(CHAIN_WOULD_NOT_ANSWER);
     expect(CHAIN_WOULD_NOT_ANSWER).toMatch(
       /could not reach the network to find your coins, so it paid nothing\. Check your connection and try again.*Nothing has been paid\.$/u
     );
@@ -625,7 +646,7 @@ describe('THE WALLET READS THE CHAIN BEFORE IT PAYS', () => {
     const e = await paid;
     /* RED WHEN: a read that stopped part of the way through waits for ever, balances anyway, or reads as never having connected. */
     expect(e).toBeInstanceOf(ChainUnread);
-    expect((e as Error).message).toBe(CHAIN_WENT_QUIET);
+    expect(messageOf(e)).toBe(CHAIN_WENT_QUIET);
     expect(whyThePaymentFailed(e)).toBe('chain-unreadable');
     expect(log).toEqual([]);
   });
@@ -646,7 +667,7 @@ describe('THE WALLET READS THE CHAIN BEFORE IT PAYS', () => {
     const e = await paid;
     /* RED WHEN: the choice of words reads the part's connection now rather than whether it ever heard the network, so a
      * restored read that stalls is told the wallet could not reach the network. */
-    expect((e as Error).message).toBe(CHAIN_WENT_QUIET);
+    expect(messageOf(e)).toBe(CHAIN_WENT_QUIET);
     expect(log).toEqual([]);
   });
 
@@ -656,7 +677,7 @@ describe('THE WALLET READS THE CHAIN BEFORE IT PAYS', () => {
       state: {
         subscribe: (o) => {
           observer = o;
-          return { unsubscribe: () => {} };
+          return { unsubscribe: () => undefined };
         }
       }
     };
@@ -719,10 +740,10 @@ describe('THE WALLET READS THE CHAIN BEFORE IT PAYS', () => {
       const e = await paid;
       /* RED WHEN: a read that failed or ended early is treated as a finished one, left waiting for ever, or reaches the person in the SDK's words. */
       expect(e, how).toBeInstanceOf(ChainUnread);
-      expect((e as Error).message, how).toMatch(
+      expect(messageOf(e), how).toMatch(
         /^this wallet stopped reading the network before it had found your coins, so it paid nothing\..*Nothing has been paid\.$/u
       );
-      expect((e as Error).message, how).not.toMatch(/socket closed/u);
+      expect(messageOf(e), how).not.toMatch(/socket closed/u);
       expect(log, how).toEqual([]);
     }
   });
@@ -751,47 +772,29 @@ describe('THE WALLET READS THE CHAIN BEFORE IT PAYS', () => {
     expect(log).toEqual([]);
   });
 
-  it('WHICH OF FOUR THINGS STOPPED IT, AND ONLY THAT', async () => {
-    /* The SDK's own shape: a tagged error, failed through Effect and handed to a promise, as the wallet's parts do. */
-    class InsufficientFunds extends Data.TaggedError('Wallet.InsufficientFunds')<{ readonly message: string }> {}
-    const asTheWalletThrowsIt = await Effect.runPromise(
-      Effect.fail(new InsufficientFunds({ message: 'Insufficient funds' }))
-    ).then(
+  it('which of four things stopped it, and only that', async () => {
+    const notEnough = new WalletError.InsufficientFundsError({ message: 'Insufficient funds', tokenType: 'dust' });
+    /* The SDK's own failure as the wallet's parts hand it to a promise: wrapped by Effect, with no tag of its own. */
+    const asTheWalletThrowsIt = await Effect.runPromise(Effect.fail(notEnough)).then(
       () => null,
       (e: unknown) => e
     );
-    /* The control: what reaches here carries no tag of its own, as measured in a real browser. */
-    expect((asTheWalletThrowsIt as { _tag?: unknown })._tag).toBeUndefined();
-    expect((asTheWalletThrowsIt as Error).name).toBe('(FiberFailure) Wallet.InsufficientFunds');
-    const cases: Array<[unknown, PaymentFailure]> = [
+    expect(Predicate.isTagged(asTheWalletThrowsIt, 'Wallet.InsufficientFunds')).toBe(false);
+    const cases: [unknown, PaymentFailure][] = [
       [asTheWalletThrowsIt, 'not-enough'],
-      [{ name: '(FiberFailure) Wallet.InsufficientFunds' }, 'not-enough'],
-      [
-        {
-          name: 'Error',
-          [Symbol.for('effect/Runtime/FiberFailure/Cause')]: {
-            _tag: 'Fail',
-            error: { _tag: 'Wallet.InsufficientFunds' }
-          }
-        },
-        'not-enough'
-      ],
-      [{ name: '(FiberFailure) Wallet.SomethingElse' }, 'did-not-finish'],
-      [new ChainUnread('x'), 'chain-unreadable'],
-      [{ _tag: 'Wallet.InsufficientFunds', message: 'Insufficient funds' }, 'not-enough'],
-      [Object.assign(new Error('Insufficient funds'), { name: 'Wallet.InsufficientFunds' }), 'not-enough'],
-      [new Error('wrapped', { cause: { _tag: 'Wallet.InsufficientFunds' } }), 'not-enough'],
+      [notEnough, 'not-enough'],
+      [new BalancerInsufficientFunds('dust'), 'not-enough'],
+      [new Error('wrapped', { cause: notEnough }), 'not-enough'],
       [
         new AggregateError(
-          [
-            Object.assign(new Error('Insufficient funds'), { name: 'Wallet.InsufficientFunds' }),
-            new Error('the give-back failed')
-          ],
+          [asTheWalletThrowsIt, new Error('the give-back failed')],
           'the payment and its give-back failed'
         ),
         'not-enough'
       ],
       [new AggregateError([new Error('the give-back failed'), new Error('another')], 'both failed'), 'did-not-finish'],
+      [{ name: '(FiberFailure) Wallet.InsufficientFunds' }, 'did-not-finish'],
+      [new ChainUnread('x'), 'chain-unreadable'],
       [new Error('Insufficient funds'), 'did-not-finish'],
       [new BalanceRefused('this wallet could not read its own public address'), 'did-not-finish'],
       [new Error('the proof would not build'), 'did-not-finish'],
@@ -799,7 +802,7 @@ describe('THE WALLET READS THE CHAIN BEFORE IT PAYS', () => {
     ];
     for (const [e, why] of cases) {
       /* RED WHEN: a failure is named as another, or the SDK's own not-enough is missed where it arrives wrapped, in a cause or in an aggregate's list of errors. */
-      expect(whyThePaymentFailed(e), String((e as Error)?.message ?? e)).toBe(why);
+      expect(whyThePaymentFailed(e), messageOf(e)).toBe(why);
     }
   });
 });

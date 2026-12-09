@@ -1,28 +1,24 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen } from '../testing/render.js';
+import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import { Buffer as PolyfillBuffer } from 'buffer/';
-import { TEST_MNEMONIC } from '@midnight-ntwrk/testkit-js';
-import { addressFor, identityFromWords, newSecret, secretFromWords } from 'midnight-identity';
 import type { Identity, Secret } from 'midnight-identity';
-import { NETWORK } from '../config.js';
+import { addressFor, identityFromWords, newSecret, secretFromWords } from 'midnight-identity';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { NETWORK_IDS, networkRecord } from '../../../../src/core/networks.js';
-import { unshieldedKeystoreFor } from '../chain/unshielded.js';
-import { dustAddressFor } from '../chain/dust.js';
 import { saveLastUsedWallet } from '../accounts/storage.js';
-import { SendContext } from '../chain/send-context.js';
-import type { SendWiring } from '../chain/send-context.js';
+import { dustAddressFor } from '../chain/dust.js';
 import type { SendDoors, SendFacts, SendPlan, SendState } from '../chain/send.js';
+import type { SendWiring } from '../chain/send-context.js';
+import { SendContext } from '../chain/send-context.js';
+import { unshieldedKeystoreFor } from '../chain/unshielded.js';
+import { NETWORK } from '../config.js';
+import { act, cleanup, fireEvent, render, screen } from '../testing/render.js';
 import { Send } from './send.js';
 
 /*
- * THE SEND SCREEN, SENTENCE BY SENTENCE — the sending rules are
- * interface rules, so they are pinned at the interface: what each state
- * SAYS, what the confirmation SHOWS, what is present before a send and —
- * just as deliberately — ABSENT after one. The engine behind the screen is
- * a fake here, exactly as the balance card's tests fake its engines: the
- * real engine has its own suite (`send.test.ts`) where it drives a real
- * facade over a real simulated chain.
+ * The send screen's sentences, confirmation and states, pinned at the interface with a fake engine; the real engine has
+ * its own suite (`send.test.ts`).
  */
 
 (globalThis as { Buffer?: unknown }).Buffer = PolyfillBuffer;
@@ -30,6 +26,12 @@ import { Send } from './send.js';
 const ours: Identity = identityFromWords(TEST_MNEMONIC);
 const shieldedRecipient = addressFor(ours.moneyAt(2).zswap, NETWORK).bech32;
 const unshieldedRecipient = unshieldedKeystoreFor(ours, 2).getBech32Address().asString();
+
+const scenarioPicker = (): HTMLFieldSetElement => {
+  const found = document.querySelector<HTMLFieldSetElement>('fieldset[data-scenarios]');
+  if (found === null) throw new Error('the screen shows no scenario picker');
+  return found;
+};
 
 interface FakeWiring {
   readonly wiring: SendWiring;
@@ -43,10 +45,8 @@ interface FakeWiring {
 }
 
 /**
- * By default the fake wiring has NO live half, so the screen opens straight
- * into the rehearsal mode the earlier tests were written against — those tests are
- * deliberately untouched (the seam's promise). Tests of the LIVE surface
- * pass `live: true` and, optionally, their own terms door.
+ * The fake wiring has no live half by default, so the screen opens in rehearsal mode; `live: true` gives the live
+ * surface, with its own terms door when asked.
  */
 function fakeWiring(
   options: {
@@ -335,12 +335,10 @@ describe('the endings say exactly what is known — and no more', () => {
       stillWaiting: true,
       message: 'the network has not answered in 45 seconds. Do not send again on the assumption it failed.'
     });
-    expect(screen.getByText(/Whether this sent is not known\./u)).toBeTruthy();
+    expect(screen.getByText(/We do not know yet whether this payment went through\./u)).toBeTruthy();
     expect(screen.getByText('id-one')).toBeTruthy();
     expect(screen.getByText('id-two')).toBeTruthy();
-    /* The middle is WATCHED — the screen says the wallet is watching
-     * and that the question is carried on the home screen; the copy button
-     * is a courtesy, never the remedy. */
+    /* The screen says the wallet is watching and the question is carried on the home screen; the copy button is a courtesy. */
     expect(screen.getByText(/Still confirming/u)).toBeTruthy();
     expect(screen.getByText(/watching the chain/u)).toBeTruthy();
     expect(screen.getByText(/carried on the home\s*screen/u)).toBeTruthy();
@@ -380,11 +378,8 @@ describe('the rehearsal is said out loud, and the paying wallet is named', () =>
     expect(screen.getByText(/A rehearsal, not a real send/u)).toBeTruthy();
     expect(screen.getByText(/pretend chain/u)).toBeTruthy();
     expect(screen.getByText(/no real money can move/iu)).toBeTruthy();
-    /* THE SAME THING IN A NEW PLACE. The restyle moved the picker off
-     * `app.css` and onto the kit, so its handle is `data-scenarios` rather
-     * than the `send-scenarios` class. The assertion is unchanged: the
-     * FIELDSET is enabled before a send and disabled once one is in flight. */
-    const fieldset = document.querySelector('fieldset[data-scenarios]') as HTMLFieldSetElement;
+    /* The picker is a FIELDSET, enabled before a send and disabled once one is in flight. */
+    const fieldset = scenarioPicker();
     expect(fieldset.disabled).toBe(false);
     typeRecipient(unshieldedRecipient);
     typeAmount('1');
@@ -419,10 +414,7 @@ describe('the live surface — real by default, rehearsal one quiet click away',
     const fake = fakeWiring({ live: true });
     renderSend(fake.wiring);
     expect(screen.getByText(/This is a test network\./u)).toBeTruthy();
-    /* The hosts, named before anything is pressed. The key
-     * material is OURS — vendored, pinned, served from this wallet's own
-     * origin — so the Foundation's bucket is no longer a host a
-     * send can dial and must NOT be named as one. */
+    /* The hosts are named before anything is pressed; the key material is this wallet's own, so the Foundation's bucket is not named as one. */
     expect(screen.getByText(/own origin/u)).toBeTruthy();
     expect(screen.getByText(/pinned fingerprints/u)).toBeTruthy();
     expect(screen.queryByText(/midnight-s3-fileshare/u)).toBeNull();
@@ -432,9 +424,7 @@ describe('the live surface — real by default, rehearsal one quiet click away',
   });
 
   it('names its network only as the network record does, never by a name written in the screen', () => {
-    /* RED WHEN the live notice writes a network's name itself - a literal `stagenet`
-     * in its sentences - instead of the record's label, which is the one wording that
-     * is true on whichever network this wallet is built for. */
+    /* RED WHEN the live notice writes a network's name itself instead of the record's label, which is true on whichever network this wallet is built for. */
     renderSend(fakeWiring({ live: true }).wiring);
     const notice = document.querySelector('section[aria-label^="This is a test network."]');
     const label = networkRecord(NETWORK).label;
@@ -481,7 +471,8 @@ describe("the network's terms — shown once, recorded, blocking nothing", () =>
     /* Recorded: the card is a network fact, keyed by the network. */
     const raw = localStorage.getItem(`midnight-identity:terms:${NETWORK}`);
     expect(raw).toBeTruthy();
-    expect(JSON.parse(raw as string).hash).toBe('ab12'.repeat(16));
+    const record: unknown = JSON.parse(raw ?? '');
+    expect(record).toMatchObject({ hash: 'ab12'.repeat(16) });
   });
 
   it('a second visit shows no terms card at all', async () => {
@@ -524,17 +515,8 @@ describe("the network's terms — shown once, recorded, blocking nothing", () =>
 });
 
 /*
- * ===========================================================================
- * STAY ON THIS SCREEN, AWAKE
- * ===========================================================================
- *
- * A proof runs in a worker; the worker dies with the page;
- * on a phone, backgrounding the browser suspends JavaScript. **The record covers a
- * SUBMITTED transaction surviving a dead tab. It does not cover an IN-PROGRESS
- * PROOF**, which has no record anywhere until there is something to record.
- * Four things follow and each is pinned below: honest progress with one named
- * duration, a wake-lock whose refusal is a STATE, the truth for the tab that
- * dies anyway, and the warning said BEFORE somebody is trapped.
+ * A proof runs in a worker that dies with the page, and a record covers only a submitted transaction: so the screen
+ * shows honest progress, treats a refused wake lock as a state, tells the truth for a dying tab and warns before anyone is trapped.
  */
 
 /** A wake lock that answers, and a record of what was asked of it. */
@@ -602,12 +584,7 @@ describe('§1 — the waiting behaviour: stay on this screen, awake', () => {
     vi.restoreAllMocks();
   });
 
-  /**
-   * HONEST PROGRESS, AND NO PERCENTAGE. THE RULE: *"the stage, the
-   * clock, and how long this usually takes — not a bar that pretends to know a
-   * percentage."* Nothing on this screen can know one: the prover does not
-   * report progress.
-   */
+  /** Honest progress and no percentage: the prover reports none, so the screen shows the stage, the clock and a usual duration. */
   it('says how long this usually takes, whose measurement it is, and shows no bar', async () => {
     noWakeLockAtAll();
     const fake = started();
@@ -621,17 +598,12 @@ describe('§1 — the waiting behaviour: stay on this screen, awake', () => {
     expect(document.querySelector('progress')).toBeNull();
   });
 
-  /**
-   * ONE NAMED CONSTANT, AND THE TEST IS THAT THE TWO PLACES AGREE. *"When the
-   * number lands it is one edit."* Two hardcoded numbers would drift, and the
-   * cheapest way to find that out is to make the screen say the same duration
-   * before the send and during it.
-   */
+  /** The duration before the send and the one during it come from one constant: two hardcoded numbers would drift. */
   it('the duration before the send and the duration during it are the same number', async () => {
     const fake = fakeWiring({ live: true });
     renderSend(fake.wiring);
     const before = screen.getByText(/Pick a moment when you can leave this open/u).textContent ?? '';
-    const stated = /(\d+m \d\ds|\d+s)/u.exec(before)?.[1];
+    const stated = /(\d+m \d\ds|\d+s)/u.exec(before)?.[1] ?? '';
     expect(stated).toBeTruthy();
 
     typeRecipient(unshieldedRecipient);
@@ -639,14 +611,10 @@ describe('§1 — the waiting behaviour: stay on this screen, awake', () => {
     fireEvent.click(checkButton());
     fake.emit({ name: 'working', stage: 'proving', forMs: 1_000 });
     await settle();
-    expect(screen.getByText(/On a laptop this usually finishes in around/u).textContent).toContain(stated as string);
+    expect(screen.getByText(/On a laptop this usually finishes in around/u).textContent).toContain(stated);
   });
 
-  /**
-   * TOLD BEFORE THEY START, NOT AFTER THEY ARE TRAPPED. Both doors: the live
-   * banner, which is on screen before anything is typed, and the confirmation,
-   * which is the last thing read before the button.
-   */
+  /** Both doors say the screen has to stay open: the live banner before anything is typed, and the confirmation before the button. */
   it('the live screen says you have to stay on it, before anything is typed', () => {
     const fake = fakeWiring({ live: true });
     renderSend(fake.wiring);
@@ -663,9 +631,7 @@ describe('§1 — the waiting behaviour: stay on this screen, awake', () => {
     fake.emit({ name: 'confirm', facts });
     const wait = screen.getByText(/this screen has to stay open the whole time/u);
     const undo = screen.getByText(/cannot be undone/u);
-    /* Two different sentences: the irreversibility line is §4's and says
-     * nothing about time; the waiting line is the new one and says nothing about
-     * refunds. Collapsing them would lose one of the two. */
+    /* Two different sentences: the irreversibility line says nothing about time, and the waiting line nothing about refunds. */
     expect(wait).not.toBe(undo);
     expect(undo.textContent).not.toMatch(/stay open/u);
     expect(wait.textContent).not.toMatch(/cannot be undone/u);
@@ -675,13 +641,7 @@ describe('§1 — the waiting behaviour: stay on this screen, awake', () => {
     expect(undo.compareDocumentPosition(send) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  /**
-   * THE TAB THAT DIES ANYWAY GETS THE TRUTH, AND TODAY IT IS THAT IT DID NOT
-   * HAPPEN. *"Do not imply it might still land — the entire value of the record's
-   * pending record is that it distinguishes submitted from never started, and
-   * this state is firmly the second."* Pinned by what it says AND by what it
-   * refuses to say.
-   */
+  /** The tab that dies anyway gets the truth, that it did not happen: pinned by what the screen says and by what it refuses to say. */
   it('while proving, says nothing was sent, nothing is pending, and nothing may still land', async () => {
     noWakeLockAtAll();
     const fake = started();
@@ -766,12 +726,7 @@ describe('§1 — the waiting behaviour: stay on this screen, awake', () => {
     expect(leaving.releases).toHaveLength(1);
   });
 
-  /**
-   * THE REFUSAL PATH, WHICH IS THE ONE THE DESIGN ASKS FOR BY NAME:
-   * *"the wake-lock's REFUSAL path exercised, not just its happy one."* A
-   * browser that says no still proves and still sends; the screen says the
-   * true thing instead of pretending it has been handled.
-   */
+  /** A refused wake lock is a sentence, not an error: a browser that says no still proves and still sends. */
   it('A REFUSED lock is a sentence, not an error — and the send still completes', async () => {
     refusingWakeLock();
     const fake = started();
@@ -806,21 +761,13 @@ describe('§1 — the waiting behaviour: stay on this screen, awake', () => {
 });
 
 /*
- * ===========================================================================
- * THE STEP ORDER IS A SECURITY PROPERTY, NOT A LAYOUT
- * ===========================================================================
- *
- * THE RULE: *"the ordering defects live in the sequence. Places
- * are data, flows are not — a flow's steps may not be reordered to read
- * better."* Nothing pinned that on this screen, so a restyle could have
- * reordered the confirmation's facts or let the form stand beside the work and
- * every one of the 774 tests would have stayed green. These are the tests that
- * would have gone red.
+ * The order of the confirmation's facts, and of the form beside the work, is a security property: a restyle must not
+ * reorder it.
  */
 describe('the order of things, pinned', () => {
   const positionsOf = (...texts: readonly (string | RegExp)[]): number[] =>
     texts.map((text) => {
-      const found = screen.getByText(text as RegExp);
+      const found = screen.getByText(text);
       return [...document.querySelectorAll('*')].indexOf(found);
     });
 
@@ -834,41 +781,35 @@ describe('the order of things, pinned', () => {
     return fake;
   };
 
-  /**
-   * THE FOUR FACTS, IN THE ORDER SOMEBODY CHECKS THEM IN: who is being paid,
-   * how much, what it costs, and what is left. Reordering them to look better
-   * is the thing the design forbids by name.
-   */
+  /** The four facts in the order somebody checks them: who is paid, how much, the fee, and what is left. */
   it('the confirmation reads To, then Amount, then the fee, then what is left', () => {
     toConfirm();
-    const [to, amount, fee, after] = positionsOf(/^To$/u, /^Amount$/u, /^The fee, in DUST$/u, /afterwards$/u);
-    expect(to).toBeLessThan(amount as number);
-    expect(amount as number).toBeLessThan(fee as number);
-    expect(fee as number).toBeLessThan(after as number);
+    const [to = -1, amount = -1, fee = -1, after = -1] = positionsOf(
+      /^To$/u,
+      /^Amount$/u,
+      /^The fee, in DUST$/u,
+      /afterwards$/u
+    );
+    expect(to).toBeLessThan(amount);
+    expect(amount).toBeLessThan(fee);
+    expect(fee).toBeLessThan(after);
   });
 
-  /** And the two things said BEFORE the button are before the button, in the
-   * document as well as on the screen — which is what makes it true of a
-   * keyboard and a screen reader too. */
+  /** The two things said before the button come before it in the document too, for a keyboard and a screen reader. */
   it('everything a person is told comes before the control they are told about', () => {
     toConfirm();
-    const [after, undo, wait] = positionsOf(
+    const [after = -1, undo = -1, wait = -1] = positionsOf(
       /afterwards$/u,
       /cannot be undone/u,
       /this screen has to stay open the whole time/u
     );
     const send = [...document.querySelectorAll('*')].indexOf(screen.getByText('Send it'));
-    expect(after as number).toBeLessThan(undo as number);
-    expect(undo as number).toBeLessThan(wait as number);
-    expect(wait as number).toBeLessThan(send);
+    expect(after).toBeLessThan(undo);
+    expect(undo).toBeLessThan(wait);
+    expect(wait).toBeLessThan(send);
   });
 
-  /**
-   * THE FORM IS GONE WHILE A SEND CAN STILL CHANGE THE WORLD. Not styling: a
-   * form standing beside a running send is a second door onto the engine while
-   * the first one is still open, and *one surface approves anything that moves
-   * money* is the rule the whole architecture hangs off.
-   */
+  /** The form is gone while a send can still change the world: a form beside a running send is a second door onto the engine. */
   it('the form is not on screen while anything is in flight', () => {
     const fake = fakeWiring();
     renderSend(fake.wiring);
@@ -896,7 +837,7 @@ describe('the order of things, pinned', () => {
     typeRecipient(unshieldedRecipient);
     typeAmount('250');
     fireEvent.click(checkButton());
-    const picker = (): HTMLFieldSetElement => document.querySelector('fieldset[data-scenarios]') as HTMLFieldSetElement;
+    const picker = scenarioPicker;
     fake.emit({ name: 'confirm', facts });
     expect(picker().disabled).toBe(true);
     fake.emit({

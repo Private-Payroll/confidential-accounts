@@ -2,10 +2,10 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { CompiledContract } from '@midnight-ntwrk/compact-js';
 import * as runtime from '@midnight-ntwrk/compact-runtime';
-import { TEST_MNEMONIC } from '@midnight-ntwrk/testkit-js';
+import { CompiledContract } from '@midnightntwrk/compact-js';
 import * as L from '@midnightntwrk/ledger-v9';
+import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { Buffer as PolyfillBuffer } from 'buffer/';
 import { identityFromWords, secretFromWords } from 'midnight-identity/keys/derivation';
@@ -93,7 +93,7 @@ beforeAll(async () => {
     'buildAccountDeploy'
   );
   /* Which compiler built the keys is read through the node provider: it reads one small file, which works under a DOM. */
-  const { NodeZkConfigProvider } = await import('@midnight-ntwrk/midnight-js-node-zk-config-provider');
+  const { NodeZkConfigProvider } = await import('@midnightntwrk/midnight-js-node-zk-config-provider');
   const built = new NodeZkConfigProvider(join(KEYS, '..'));
   const made = await buildAccountDeploy(
     {

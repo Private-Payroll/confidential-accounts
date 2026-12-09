@@ -2,7 +2,7 @@
  * The ledger, proof server and commitment scheme the product uses against the real chain; reads always, writes only with a funded pair.
  * Warning: never imported by a module the page loads (it reaches the contract's WebAssembly runtime); one-wiring-point.test.ts holds that.
  */
-import { type FinalizedTx, LedgerTransaction } from '@midnight-ntwrk/midnight-js-types';
+import { type FinalizedTx, LedgerTransaction } from '@midnightntwrk/midnight-js-types';
 
 import { WRITE_OVERDUE_AFTER_MS } from '../core/chain-write-bound.js';
 import type { Hex } from '../core/crypto.js';

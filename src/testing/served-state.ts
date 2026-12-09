@@ -7,7 +7,7 @@
 import * as L from '@midnightntwrk/ledger-v9';
 import {
   SerializedContractState, SerializedLedgerParameters, SerializedZswapChainState,
-} from '@midnight-ntwrk/midnight-js-types';
+} from '@midnightntwrk/midnight-js-types';
 
 /** The transaction settings a test's provider bundle carries, as `midnightProviders` builds them. */
 export const TEST_SETTINGS = { networkId: 'undeployed', ttlSeconds: 1800 } as const;

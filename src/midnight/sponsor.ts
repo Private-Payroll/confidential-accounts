@@ -1,56 +1,20 @@
 /**
- * The fee payer: the one component that spends, paying the DUST fee of
- * transactions other people built and signed.
- *
- * This is the whole SaaS story in one file. DUST is non-transferable, so it
- * cannot be topped up into a customer's account — which sounds like a problem
- * and is actually the feature. The protocol's answer is two-phase balancing:
- * the customer balances the shielded and unshielded legs of their transaction
- * and signs it, and a sponsor balances only the dust leg and submits. **The
- * customer wallet never has to hold NIGHT or register for DUST generation at
- * all.**
- *
- * So the customer never sees a token, never funds anything, never learns what
- * DUST is. We hold NIGHT, generate DUST, and pay. That is a SaaS invoice
- * instead of a crypto onboarding, and it is the difference between a product a
- * finance team will use and one they will not.
- *
- * THE ONE RULE THAT MATTERS: the token kinds must not overlap. Re-balancing a
- * kind the other party has already balanced is a double spend, and the node
- * rejects the whole transaction. The customer takes `['shielded','unshielded']`
- * and the sponsor takes `['dust']`, and neither takes `'all'`.
- *
- * Verified against the installed `@midnightntwrk/wallet-sdk-facade`, not
- * against a document:
- *
- *   balanceFinalizedTransaction(tx, { ttl, tokenKindsToBalance? })
- *     -> { type: 'FINALIZED_TRANSACTION', originalTransaction, balancingTransaction }
- *   finalizeRecipe(recipe) -> FinalizedTransaction     // proves and merges
- *
- * `balancingTransaction` comes back UNPROVEN. `finalizeRecipe` is what proves
- * it and merges it with the customer's, which is why this class calls both and
- * a caller cannot skip the second.
- *
- * **ONE FEE AT A TIME, FROM A VIEW THAT IS CURRENT.** The DUST spend is proved
- * against this wallet's own copy of the network's DUST trees and checked by the
- * node against the network's. So before it balances, the fee payer waits until
- * its view covers the newest block the indexer holds, read fresh, and shows
- * its own last accepted payment; a view that does not get there in time is a
- * refusal with nothing sent. A spend proof the node refuses at admission (170)
- * is answered once: the view is waited for again and the fee is balanced again
- * with a fresh proof. Any other refusal at admission is answered as nothing
- * sent, because a transaction the node refused there never entered its pool.
+ * The fee payer: it pays the DUST fee of transactions other people built, balanced and signed, by balancing the DUST
+ * leg only and submitting.
  */
-import type { WalletFacade } from '@midnightntwrk/wallet-sdk-facade';
-import { WalletTransaction, type FinalizedTx } from '@midnightntwrk/wallet-sdk-abstractions';
-import type { FeeSponsor } from './ledger.js';
-import { CUSTOMER_TOKEN_KINDS, SPONSOR_TOKEN_KINDS, type Booking } from './wallet.js';
-import type { TxRef } from '../core/ledger.js';
-import type { SponsoredFeeSink } from './sponsored-fees.js';
-import {
-  FeeRefused, dustSpentBy, refusalForCommitted, refusalForExpected, type FeeCeiling,
-} from './fee-ceiling.js';
+import { type FinalizedTx, WalletTransaction } from '@midnightntwrk/wallet-sdk';
+import { classifySubmissionFailure, SubmissionFailure } from '@midnightntwrk/wallet-sdk/capabilities/submission';
+import { isAwaiting, type LifecycleEntry, type WalletFacade } from '@midnightntwrk/wallet-sdk/facade';
+import { Predicate } from 'effect';
+
 import { NothingWasSent, saysNothingWasSent } from '../core/jobs.js';
+import type { TxRef } from '../core/ledger.js';
+import { messageOf } from '../core/what-was-thrown.js';
+import { dustSpentBy, type FeeCeiling, FeeRefused, refusalForCommitted, refusalForExpected } from './fee-ceiling.js';
+import type { FeeSponsor } from './ledger.js';
+import type { SponsoredFeeSink } from './sponsored-fees.js';
+import { type Booking, CUSTOMER_TOKEN_KINDS, SPONSOR_TOKEN_KINDS } from './wallet.js';
+import { causesOf, submissionRejectionOf } from './wallet-sdk-failure.js';
 
 /** The codes a fee payer's refusal carries beside its words, so a page can say why in its own words. */
 export type FeeAnswerCode = 'fee-not-paid' | 'network-refused';
@@ -58,125 +22,134 @@ export type FeeAnswerCode = 'fee-not-paid' | 'network-refused';
 /** No fee was paid and nothing was sent: the fee payer could not pay this one now. The step can be tried again. */
 export class FeeNotPaid extends NothingWasSent {
   readonly code: FeeAnswerCode = 'fee-not-paid';
-  constructor(message: string) {
+  /**
+   * @param message What the person is told.
+   * @param cause What the operator reads: the failure or the numbers behind it.
+   */
+  constructor(message: string, cause?: unknown) {
     super(message);
     this.name = 'FeeNotPaid';
+    if (cause !== undefined) this.cause = cause;
   }
 }
 
-/** The node refused the transaction at admission, so it never entered the pool and cannot land. */
+/** The network did not take the transaction in, so it cannot land. */
 export class NetworkRefused extends NothingWasSent {
   readonly code: FeeAnswerCode = 'network-refused';
-  constructor(message: string) {
+  /**
+   * @param message What the person is told.
+   * @param cause What the operator reads: the network's own answer.
+   */
+  constructor(message: string, cause?: unknown) {
     super(message);
     this.name = 'NetworkRefused';
+    if (cause !== undefined) this.cause = cause;
+  }
+}
+
+/** The transaction was handed to the network once already, so it was not sent again; the first may have landed. */
+export class AlreadyHandedIn extends Error {
+  constructor() {
+    super(
+      'this step was already sent to the network once, so it was not sent again. ' +
+        'It may have gone through: check whether it did before trying again.'
+    );
+    this.name = 'AlreadyHandedIn';
   }
 }
 
 /** The fee payer's code on an error that says nothing was sent, or null for any other error. */
 export const feeAnswerCodeOf = (e: unknown): FeeAnswerCode | null => {
-  if (!e || typeof e !== 'object' || (e as { nothingWasSent?: unknown }).nothingWasSent !== true) return null;
-  const code = (e as { code?: unknown }).code;
-  return code === 'fee-not-paid' || code === 'network-refused' ? code : null;
+  if (!saysNothingWasSent(e) || typeof e !== 'object' || e === null || !('code' in e)) return null;
+  return e.code === 'fee-not-paid' || e.code === 'network-refused' ? e.code : null;
 };
 
 /** The node's code for a DUST spend proof that does not verify against the network's DUST state. */
-export const DUST_SPEND_PROOF_REFUSED = 170;
-/**
- * The node's code, when it checks a transaction before its pool, for an intent
- * the chain already holds: the same step may already have landed.
- */
-export const INTENT_ALREADY_ON_CHAIN = 244;
-/** The code the same words carry when a transaction is malformed; never read as nothing sent either. */
-export const INTENT_ALREADY_EXISTS = 230;
+const DUST_SPEND_PROOF_REFUSED = 170;
+/** The node's codes for an intent the chain may already hold: such a refusal is never read as nothing sent. */
+const INTENT_ALREADY_ON_CHAIN = 244;
+const INTENT_ALREADY_EXISTS = 230;
 
-/** A refusal at the node's door: the JSON-RPC code (1010 invalid, 1002 could not be checked) and its custom code. */
+/** The network's refusal of a transaction it did not take in: the node's custom code, when it gave one, and its words. */
 export interface PoolRefusal {
-  readonly rpcCode: 1010 | 1002;
   readonly custom: number | null;
   readonly text: string;
 }
 
-const FIBER_FAILURE_CAUSE = Symbol.for('effect/Runtime/FiberFailure/Cause');
+/** A JSON-RPC answer from the node: a numeric code and its words. */
+const isNodeAnswer = (x: unknown): x is { code: number; message: string } =>
+  Predicate.hasProperty(x, 'code') &&
+  typeof x.code === 'number' &&
+  Predicate.hasProperty(x, 'message') &&
+  typeof x.message === 'string';
+
+/** The node's custom code in a refusal's data; the wallet SDK gives it no typed field. */
+const customCodeOf = (data: unknown): number | null => {
+  const m = typeof data === 'string' ? /^Custom error: (\d+)$/u.exec(data.trim()) : null;
+  return m ? Number(m[1]) : null;
+};
 
 /**
- * The node's refusal at admission, read from the error a submission threw, or null.
+ * The network's refusal, read from the error a submission threw, or null when a block may hold the transaction.
  *
- * The wallet library rethrows a submission error with only its own words, so
- * the node's answer is found by walking the causes it keeps: its failure
- * cause, then each error's own cause. Only the JSON-RPC codes the node returns
- * when it validates a transaction before taking it into its pool count: 1010
- * (invalid) and 1002 (it could not check it). Every other code, a failure after
- * admission, and a dropped connection give null, because the transaction may
- * then be in the pool. A 1010 naming an intent the chain already holds (244,
- * or 230) gives null too: the same step may already have landed.
+ * @param e What the submission rejected with.
+ * @returns The refusal when the wallet SDK finds the transaction in no block and the chain does not already hold its
+ *   intent; otherwise null.
  */
 export function poolRefusalOf(e: unknown): PoolRefusal | null {
-  const seen = new Set<unknown>();
-  const queue: unknown[] = [e];
-  while (queue.length > 0 && seen.size < 64) {
-    const x = queue.shift();
-    if (x === null || typeof x !== 'object' || seen.has(x)) continue;
-    seen.add(x);
-    const o = x as Record<PropertyKey, unknown>;
-    if ((o.code === 1010 || o.code === 1002) && typeof o.message === 'string') {
-      const data = typeof o.data === 'string' ? o.data.trim() : '';
-      const m = /^Custom error: (\d+)$/u.exec(data);
-      const custom = m ? Number(m[1]) : null;
-      if (o.code === 1010 && (custom === INTENT_ALREADY_ON_CHAIN || custom === INTENT_ALREADY_EXISTS)) return null;
-      return { rpcCode: o.code, custom, text: o.message.slice(0, 240) };
-    }
-    queue.push(o[FIBER_FAILURE_CAUSE], o.cause, o.error, o.defect, o.left, o.right);
-  }
-  return null;
+  const rejection = submissionRejectionOf(e);
+  if (SubmissionFailure.$is('Undetermined')(classifySubmissionFailure(rejection))) return null;
+  const answer = causesOf(rejection).find(isNodeAnswer);
+  const custom = answer && Predicate.hasProperty(answer, 'data') ? customCodeOf(answer.data) : null;
+  if (custom === INTENT_ALREADY_ON_CHAIN || custom === INTENT_ALREADY_EXISTS) return null;
+  return { custom, text: messageOf(answer ?? rejection).slice(0, 240) };
 }
 
-/*
- * HOW FAR A DUST WALLET'S VIEW OF THE NETWORK HAS GOT, JUDGED ONE WAY EVERYWHERE.
- *
- * The DUST wallet syncs by projections: each pass asks the indexer for the newest block, reads this wallet's own
- * DUST up to it, checks both tree roots against that block, and records the block's height. Its other progress
- * numbers count tree indices and nullifier scans, and a pass reports some of them before its state update lands, so
- * they say nothing about which block the view has reached. The height a finished pass recorded does.
- */
+/* The wallet SDK's tags for DUST trees at no recent block and a wallet holding no keys; it exports neither as a check. */
+const STUCK_TAGS = [
+  'DustTreesNotAtBlock',
+  '@midnightntwrk/wallet-sdk-runtime/abstractions/StartMaterial/MissingStartAuxError'
+] as const;
+
+/** Whether a balancing failed for one of the two reasons a rebuilt wallet clears. */
+const dustWalletStuck = (e: unknown): boolean =>
+  causesOf(submissionRejectionOf(e)).some((c) => STUCK_TAGS.some((tag) => Predicate.isTagged(c, tag)));
+
 /** A DUST wallet's sync progress, as the wallet library reports it. */
 interface DustProgress {
   readonly highestIndex?: bigint | number;
-  isStrictlyComplete?(): boolean;
+  isStrictlyComplete(): boolean;
 }
 
+const isDustProgress = (p: unknown): p is DustProgress =>
+  typeof p === 'object' &&
+  p !== null &&
+  'isStrictlyComplete' in p &&
+  typeof p.isStrictlyComplete === 'function' &&
+  (!('highestIndex' in p) || ['bigint', 'number', 'undefined'].includes(typeof p.highestIndex));
+
 /**
- * The block height a DUST view covers: the height its last finished pass recorded, while the view reports itself
- * complete and connected. None for a view part-way through catching up, disconnected, or that has never finished a
- * pass, and none for anything unreadable.
+ * The block height a DUST view covers: the height its last finished pass recorded, while it reports itself complete.
+ *
+ * @param progress The DUST wallet's sync progress.
+ * @returns The height, or null for a view catching up, disconnected, never synced or unreadable.
  */
 export const dustViewHeight = (progress: unknown): bigint | null => {
-  const p = progress as DustProgress | null | undefined;
   try {
-    if (!p || typeof p.isStrictlyComplete !== 'function' || !p.isStrictlyComplete()) return null;
-    const height = BigInt(p.highestIndex ?? 0);
+    if (!isDustProgress(progress) || !progress.isStrictlyComplete()) return null;
+    const height = BigInt(progress.highestIndex ?? 0);
     return height > 0n ? height : null;
   } catch {
-    /* A progress that cannot be read gives no height, which every caller reads as a view that has not caught up. */
+    /* Every caller reads no height as a view that has not caught up. */
     return null;
   }
 };
 
-/** The wallet SDK's words when the DUST part cannot date a spend because its trees are not at a recent block. */
-const SYNC_FAILURE = /can be dated|holds no key material/u;
-
-/** How long a fee handed back to be sent elsewhere may still land: no rebuilt wallet takes over inside it. */
-export const HANDED_BACK_WINDOW_MS = 4 * 60_000;
-
 /** Whether a view covering `covered` (from dustViewHeight) has reached block `height`. */
-export const dustViewCovers = (covered: bigint | null, height: bigint): boolean => covered !== null && covered >= height;
+export const dustViewCovers = (covered: bigint | null, height: bigint): boolean =>
+  covered !== null && covered >= height;
 
-/**
- * **THE FEE PAYER'S OWN VIEW OF THE NETWORK'S DUST, READ BEFORE EVERY FEE.**
- *
- * One per wallet, shared by every fee payer built over it, because the last
- * accepted payment belongs to the wallet and not to the object that sent it.
- */
+/** The fee payer's own view of the network's DUST, one per wallet and shared by every fee payer built over it. */
 export interface FeePayerView {
   /** The block height this wallet's DUST view covers (`dustViewHeight`), or null while it covers none. */
   applied(): bigint | null;
@@ -190,17 +163,11 @@ export interface FeePayerView {
   note(line: string): void;
   /** The hash of the last payment the network accepted from this wallet and the view has not shown yet. */
   lastAccepted: string | null;
-  /**
-   * The time of the newest finalized block, in milliseconds, read now: what a transaction's deadline is held to.
-   * Absent, this view cannot say whether a deadline has passed on the chain.
-   */
+  /** The time of the newest finalized block in milliseconds, which a deadline is held to; absent, none can be judged. */
   chainTime?(): Promise<number>;
 }
 
-/**
- * Where the fee payer's wallet is held, when something holds it: the one place that says which wallet pays. The
- * sponsor asks it for a wallet built again, and tells it when the wallet it pays with is found stuck or failing.
- */
+/** Where the fee payer's wallet is held, when something can build it again. */
 export interface SponsorWalletHeld {
   /** A wallet built again since the last payment, handed over between two payments; null when there is none. */
   next(): SponsorWallet | null;
@@ -220,285 +187,159 @@ export interface ViewTiming {
   sleep(ms: number): Promise<void>;
 }
 
-/**
- * **45 SECONDS, UNDER THE LIMIT AFTER WHICH A WRITE COUNTS AS OVERDUE.** A
- * payment answered once after a refused spend proof waits twice, so the second
- * wait is cut to what is left of the write's limit once a second send's time
- * is kept back. The limit is the lane's own (four of the slowest recorded
- * writes and the waits between them), and a test holds the two equal.
- */
+/** The fee payer's timing; the write limit is the lane's own (four of the slowest writes and the waits between them). */
 export const VIEW_TIMING: ViewTiming = {
   waitMs: 45_000,
   pollMs: 1_000,
   writeLimitMs: 4 * 34_700 + 5_000 + 10_000 + 15_000,
   sendReserveMs: 35_000,
   now: () => Date.now(),
-  sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+  sleep: (ms) => new Promise((r) => setTimeout(r, ms))
+};
+
+/** What a method of an unknown transaction answers, or undefined when it has none or it throws. */
+const askedOf = (tx: unknown, method: string): unknown => {
+  const read = Predicate.hasProperty(tx, method) ? tx[method] : undefined;
+  if (typeof read !== 'function') return undefined;
+  try {
+    const answer: unknown = Reflect.apply(read, tx, []);
+    return answer;
+  } catch {
+    /* An unreadable answer is not known, never guessed. */
+    return undefined;
+  }
 };
 
 const hashOf = (tx: unknown): string | null => {
-  try {
-    const h = (tx as { transactionHash?: () => unknown } | null)?.transactionHash?.();
-    return h === undefined || h === null ? null : String(h);
-  } catch {
-    return null;
-  }
+  const h = askedOf(tx, 'transactionHash');
+  return h === undefined || h === null ? null : String(h);
+};
+
+const identifiersOf = (tx: unknown): string[] => {
+  const ids = askedOf(tx, 'identifiers');
+  return Array.isArray(ids) ? ids.filter((id: unknown): id is string => typeof id === 'string') : [];
 };
 
 const isObject = (x: unknown): x is object => x !== null && (typeof x === 'object' || typeof x === 'function');
 
-/**
- * **WHAT A SPONSOR NEEDS FROM A FUNDED WALLET, AND NOTHING MORE. THIS IS THE
- * SEAM.**
- *
- * The party that pays is the only component in this system with spend
- * authority, so what it is allowed to ask a wallet for is worth deciding once
- * rather than growing a method at a time. Every member below is here because
- * paying for somebody else's transaction cannot be done without it:
- *
- *   `balanceFinalizedTransaction`  add the fee leg to a transaction that is
- *                                  already balanced, signed and finalised by
- *                                  its owner. **The FINALIZED method and not
- *                                  the unbound one**, and that is a custody
- *                                  decision rather than a preference: the
- *                                  unbound form mutates, re-signs and re-binds
- *                                  the transaction it is given, so a sponsor
- *                                  using it could alter the legs it is paying
- *                                  for. This one cannot.
- *   `finalizeRecipe`               the fee leg comes back unproven. Skipping
- *                                  this hands a recipe to a node instead of a
- *                                  transaction, and the failure surfaces from
- *                                  inside the vendor SDK naming none of this.
- *   `submitTransaction`            whoever pays the fee submits.
- *   `revert`                       **release coins this wallet booked and did
- *                                  not spend.** See below for why it is
- *                                  required.
- *   `estimateFee`                  what the transaction is about to cost,
- *                                  read BEFORE anything is booked. It is the
- *                                  vendor's own pre-spend control at this exact
- *                                  call site, and it is the only moment the
- *                                  expected cost exists at all.
- *   `paidFee`                      what it actually cost, or `null` when that
- *                                  cannot be said. Answers rather than throws:
- *                                  it runs after the money has moved.
- *   `balances`                     what is left to pay with, so an operator
- *                                  learns the fee budget is running out before
- *                                  customers start failing.
- *   the two keys                   what the balancing call is given.
- *
- * **WHY `revert` IS REQUIRED AND NOT OPTIONAL.** Balancing marks coins as
- * in-flight in the wallet's own state. Nothing releases them by time - the
- * vendor's sweep for that is documented as a no-op - and nothing releases them
- * on failure, because a transaction that was balanced and never submitted never
- * acquires a result for the vendor's own cleanup to act on. **So a booking made
- * by a call that then threw stands for ever, and the next attempt balances onto
- * a fresh coin set because the first one is filtered out as pending.** The
- * balance quietly falls with each failure and nothing anywhere says why. An
- * optional member would mean a wallet could be wired in with no way to release.
- *
- * **WHAT IS DELIBERATELY NOT HERE, SO THAT ADDING IT LATER IS A DECISION AND
- * NOT A DISCOVERY.** The vendor offers a sponsor two spend controls at exactly
- * this call site - checking that what it is about to pay for was actually
- * signed, and estimating the fee before committing to it. **The second is here
- * and the first is not.** The signature check produces a verdict about the
- * company's half, and the fee payer's exposure does not depend on it: what the
- * fee payer can lose on one transaction is bounded by the ceiling below whether
- * or not the other half is well signed.
- *
- * **WHAT A SPONSOR PAYS IS CAPPED, AND THE CAP IS IN THE CLASS BELOW RATHER
- * THAN IN THIS INTERFACE.** The fee follows the transaction's complexity and
- * somebody else composes the transaction, so without a cap the failure is a
- * bill. The class refuses before booking when the estimate is already over the
- * ceiling, and refuses again - releasing what it booked - when the balanced
- * transaction declares more DUST spent than the ceiling allows. The second
- * check reads the transaction itself, so it needs nothing more from a wallet
- * than this interface already asks for.
- */
+/** What a fee payer may ask of the funded wallet it pays with, and nothing more. */
 export interface SponsorWallet {
-  /**
-   * The wallet's sealed handle for a finalised transaction it is handed: the handle itself, or the transaction's
-   * bytes adopted by this wallet (`finalisedHandleFor`). Refuses anything that is not a transaction.
-   */
+  /** The wallet's sealed handle for a finalised transaction (`finalisedHandleFor`); refuses anything else. */
   handleOf(tx: unknown): FinalizedTx;
   /** The ledger's own transaction a handle carries, which the fee ceiling and the hash are read from; null if none. */
   ledgerTransactionOf(tx: FinalizedTx): unknown;
-  /** Balances the fee payer's DUST leg only: its options name the token kinds, typed by the facade itself. */
+  /** Adds the DUST leg to a transaction its owner already balanced and signed, leaving the other legs as they are. */
   balanceFinalizedTransaction: WalletFacade['balanceFinalizedTransaction'];
   finalizeRecipe: WalletFacade['finalizeRecipe'];
+  /** Submits; on failure the wallet SDK releases the booking only for a first send it finds in no block. */
   submitTransaction: WalletFacade['submitTransaction'];
-  /**
-   * Release coins booked by a balance that was not spent.
-   *
-   * Takes whatever the balancing produced - the recipe, or the transaction it
-   * became - because which of the two is in hand depends on how far the attempt
-   * got, and a release that could only be given one of them would be a release
-   * that cannot run at the point it is needed.
-   */
+  /** Releases coins a balance booked and nothing spent: a recipe or the transaction it became. */
   revert: WalletFacade['revert'];
-  /**
-   * What this transaction is expected to cost, before anything is committed to.
-   *
-   * **IT IS THE VENDOR'S OWN PRE-SPEND CONTROL AT EXACTLY THIS CALL SITE**, and
-   * it is here now because the number it produces cannot be recovered
-   * afterwards: it is the fee the balance below is ABOUT to converge on, and
-   * the balancing call returns the transaction without it. Read after the fact
-   * you get what was charged; read here you get what could have been decided
-   * on.
-   *
-   * **IT ESTIMATES THE FEE INCLUDING THE BALANCING LEG.** The cheaper call
-   * next to it in the vendor's interface prices the transaction alone and says
-   * in its own docstring that it lacks the fees of the balancing transaction -
-   * which, for a fee payer that adds nothing but a fee leg, is the only leg it
-   * is paying for. **The cheap one is the wrong number, not a rough one.**
-   *
-   * **IT IS A FIRST CHECK AND NOT THE DECIDING ONE.** Over the ceiling, the
-   * payment is refused before anything is booked. Unread, the payment goes on
-   * to the balance, and the amount read off the balanced transaction decides.
-   */
+  /** The fee expected with the balancing leg included, read before anything is booked. */
   estimateFee(tx: FinalizedTx, ttl: Date): Promise<bigint>;
-  /**
-   * What a submitted transaction actually cost, or `null` when it cannot be
-   * said.
-   *
-   * **IT ANSWERS `null` RATHER THAN THROWING, AND `null` RATHER THAN
-   * GUESSING.** The charged fee is on the chain rather than in the wallet, so
-   * reading it is a question asked of something that may not answer in time,
-   * on a path where the money has already moved. A reading that did not come
-   * back is not a failure of the payment and must never be reported as one -
-   * and it is not a zero either.
-   *
-   * **THE OBVIOUS SUBSTITUTE IS REFUSED HERE RATHER THAN LEFT TO BE TRIED: a
-   * difference of wallet balances is not this number.** The balance lags the
-   * spend it is meant to show, dust regenerates continuously from held NIGHT so
-   * the figure moves for reasons that have nothing to do with this
-   * transaction, and any second sponsored transaction in the window
-   * contaminates it.
-   */
+  /** The fee the chain charged, or null when it cannot be said; never a difference of balances. */
   paidFee(ref: string): Promise<bigint | null>;
-  /**
-   * The wallet's own view of the network's DUST. A wallet that has none (a
-   * stand-in in a test, a script driving this seam by hand) pays without
-   * waiting; every wallet a deployment pays with has one.
-   */
+  /** The wallet SDK's lifecycle records: each transaction it holds coins for, and whether it still awaits an answer. */
+  lifecycle(): Promise<readonly LifecycleEntry[]>;
+  /** The wallet's own view of the network's DUST; a wallet without one pays without waiting. */
   view?: FeePayerView;
   balances(): Promise<{ dust: bigint; night: bigint }>;
 }
 
-/**
- * The token kinds each party balances. Deliberately constants rather than
- * arguments: this is the invariant, not a tuning knob, and a caller who could
- * pass `'all'` here could create a double spend from a plausible-looking call.
- */
+/** The token kinds each party balances: constants, so no caller can widen either into a double spend. */
 export const CUSTOMER_BALANCES = CUSTOMER_TOKEN_KINDS;
 export const SPONSOR_BALANCES = SPONSOR_TOKEN_KINDS;
 
 /**
- * The sealed handle for a finalised transaction, for a fee payer's wallet: a handle this wallet SDK sealed is
- * used as it is, and anything else that writes itself out as bytes is adopted by the wallet, which stamps it with
- * the protocol version it acts at. Anything else is refused with nothing paid and nothing sent.
+ * The sealed handle for a finalised transaction: a handle this wallet SDK sealed as it is, and anything that writes
+ * itself out as bytes adopted by the wallet.
+ *
+ * @param adopt The wallet's own adoption of a transaction's bytes.
+ * @returns A function that gives the handle for what it is handed.
+ * @throws {FeeNotPaid} When it is handed something that is not a transaction.
  */
-export const finalisedHandleFor = (adopt: WalletFacade['adoptTransaction']) => (tx: unknown): FinalizedTx => {
-  if (WalletTransaction.is(tx)) {
-    const finalised = WalletTransaction.atStage(tx, 'Finalized');
-    if (finalised._tag === 'Some') return finalised.value;
-  }
-  const serialize = (tx as { serialize?: unknown } | null | undefined)?.serialize;
-  if (typeof serialize !== 'function') {
-    throw new FeeNotPaid('the fee payer was handed something that is not a finalised transaction, so no fee was paid and nothing was sent.');
-  }
-  return adopt(serialize.call(tx), 'Finalized');
+export const finalisedHandleFor =
+  (adopt: WalletFacade['adoptTransaction']) =>
+  (tx: unknown): FinalizedTx => {
+    if (WalletTransaction.is(tx)) {
+      const finalised = WalletTransaction.atStage(tx, 'Finalized');
+      if (finalised._tag === 'Some') return finalised.value;
+    }
+    const serialize = typeof tx === 'object' && tx !== null && 'serialize' in tx ? tx.serialize : undefined;
+    if (typeof serialize !== 'function') {
+      throw new FeeNotPaid(
+        'the fee payer was handed something that is not a finalised transaction, so no fee was paid and nothing was sent.'
+      );
+    }
+    return adopt(serialize.call(tx), 'Finalized');
+  };
+
+/** A refusal at the network's door, and whether the wallet SDK still holds the fee booked for it. */
+interface Refused {
+  readonly refusal: PoolRefusal;
+  readonly held: boolean;
+}
+
+/**
+ * What a person is told after a refusal: `what` says what happened; a fee still held stops every other fee until the
+ * step's deadline, so they are told to wait for it rather than that nothing was lost.
+ */
+const refusedWords = (what: string, held: boolean, minutesLeft: number | null): string => {
+  if (!held) return `${what} No fee was paid, so nothing was lost: try the step again.`;
+  const when =
+    minutesLeft === null ? 'in a few minutes' : `in about ${minutesLeft} minute${minutesLeft === 1 ? '' : 's'}`;
+  return (
+    `${what} No fee was paid, but the fee set aside for it stays held until the step's deadline passes ${when}, ` +
+    'and the fee service cannot pay another fee until then: try the step again after that.'
+  );
 };
 
-/** What a person is told when the node refused the transaction at admission. */
-const refusedWords = (r: PoolRefusal, afterOneMore: boolean): string =>
-  `the network refused this transaction before taking it in (${r.text})${afterOneMore ? ', and refused it again after the fee was paid with a fresh proof' : ''}, `
-  + 'so it was not sent and cannot land. No fee was paid, so nothing was lost: try the step again.';
+const NOT_TAKEN_IN = 'the network did not take this step in, so it was not sent and cannot land.';
 
+/** Pays the DUST fee of one operation at a time, checked against a ceiling, and submits it. */
 export class WalletFeeSponsor implements FeeSponsor {
-  /**
-   * The company the transaction in flight belongs to, and the estimate taken
-   * for it.
-   *
-   * **TWO FIELDS ON AN OBJECT THAT PAYS FOR OTHER PEOPLE'S TRANSACTIONS, AND
-   * BOTH ARE THERE BECAUSE THE INFORMATION EXISTS NOWHERE ELSE BY THE TIME IT
-   * IS WANTED.** The company is told to this object and cannot be derived from
-   * what it is handed; the estimate is read before the balance and is gone
-   * once the balance has run. The company decides nothing. The estimate is
-   * compared with the ceiling once, before the balance, and is otherwise a
-   * record.
-   *
-   * **THEY REST ON ONE OPERATION AT A TIME**, which is the same property the
-   * provider bundle above this already rests on and states. Two operations
-   * through one fee payer at once would make the record wrong rather than
-   * absent, and the fix is a fee payer per operation.
-   */
+  /* The company and estimate of the transaction in flight, known nowhere else when the fee is recorded. */
   private company: string | null = null;
   private estimated: bigint | null = null;
-  /**
-   * What each finalised transaction was made from, so a spend proof the node
-   * refuses can be balanced again from the same transaction with a fresh one.
-   */
+  /** What each finalised transaction was made from, so a refused spend proof can be paid again with a fresh one. */
   private readonly madeFrom = new WeakMap<object, { customerFinalised: unknown; ttl: Date }>();
-  /** Every transaction already handed to the network: a refusal of a second copy says nothing about the first. */
-  private readonly handedIn = new WeakSet<object>();
   /** Which company each finalised transaction's fee was paid for, and its estimate, for the record when it lands. */
   private readonly paidFor = new WeakMap<object, { company: string | null; estimated: bigint | null }>();
   /** Every transaction whose fee is already in the sponsored-fee record. */
   private readonly recorded = new WeakSet<object>();
   /** The wallet that booked each recipe and finished transaction: a booking is given back by the wallet that holds it. */
   private readonly bookedBy = new WeakMap<object, SponsorWallet>();
-  /** Fees finished and not yet recorded or given back, with when: a rebuilt wallet does not take over while one may still land. */
-  private readonly unsettled = new Map<object, number>();
+  /** Every transaction already handed to the network: a refusal of a second copy says nothing about the first. */
+  private readonly handedIn = new WeakSet<object>();
   /** When the write this fee payer is paying for began: the lane names the company at the start of every write. */
   private writeStartedAt: number | null = null;
 
+  /**
+   * Pays with `wallet`, at most `ceiling` per transaction (refusing to be built without one), telling `onPay` and
+   * recording in `fees` each fee paid; `held` hands over a rebuilt wallet.
+   */
   constructor(
     private wallet: SponsorWallet,
-    /**
-     * The most one transaction may spend from this wallet's DUST.
-     *
-     * **REQUIRED, AND CHECKED HERE**, because a fee payer built without one pays
-     * whatever it is handed, and the place that would notice is an invoice.
-     */
     private ceiling: FeeCeiling,
-    /**
-     * Told when the sponsor pays, and how much capacity is left.
-     *
-     * Not optional in spirit: this component is the only one in the system that
-     * spends, so an operator who cannot see it spending finds out that DUST ran
-     * out when customers start failing.
-     */
     private onPay?: (info: { fee?: bigint; remaining?: bigint }) => void,
-    /**
-     * Where the record of this payment goes: which company, expected, actual.
-     *
-     * Optional only because a script driving this seam by hand has nowhere to
-     * put one. Every deployment supplies one, and the reason it is taken at all
-     * is that attribution cannot be extracted from a shielded transaction after
-     * the fact.
-     */
     private fees?: SponsoredFeeSink,
-    /** How long a fee waits for the view to be current, and the clock it waits by. */
     private timing: ViewTiming = VIEW_TIMING,
-    /** Where the wallet is held, when something builds it again; absent, this fee payer pays with `wallet` for good. */
-    private held?: SponsorWalletHeld,
+    private held?: SponsorWalletHeld
   ) {
     if (!ceiling || typeof ceiling.perTransaction !== 'bigint' || ceiling.perTransaction <= 0n) {
       throw new Error(
-        'a fee payer was about to be built with no ceiling on what one transaction may spend, '
-        + 'so it was not built. Without one it pays whatever it is handed.');
+        'a fee payer was about to be built with no ceiling on what one transaction may spend, ' +
+          'so it was not built. Without one it pays whatever it is handed.'
+      );
     }
     const view = wallet.view;
     if (view) this.landed = (tx, deadline) => this.landedOnTheChain(this.wallet.view ?? view, tx, deadline);
   }
 
   /**
-   * Which company the next transaction is for.
+   * Names the company the next transaction is for, and clears the last estimate so it is never filed against this one.
    *
-   * It clears the previous estimate at the same time, and that pairing is the
-   * point: an estimate belongs to one transaction, and an estimate left
-   * standing from the previous one would be filed against this one as though it
-   * had been measured for it.
+   * @param accountId The company's account.
    */
   payingFor(accountId: string): void {
     this.company = accountId;
@@ -507,17 +348,8 @@ export class WalletFeeSponsor implements FeeSponsor {
   }
 
   /**
-   * Waits until the view covers the newest block the indexer holds, read
-   * now (`dustViewCovers`), and shows the last payment the network accepted from this wallet.
-   *
-   * Refuses with `FeeNotPaid` when it does not get there within the bound, or
-   * when the indexer cannot be asked, so nothing is booked and nothing is sent.
-   * The last payment is remembered only once its hand-in returned, which the
-   * wallet library does only when the transaction is final on the chain; a
-   * hand-in that failed (refused, dropped, timed out) is never waited for. A
-   * history that never shows a remembered payment (its write can fail and is
-   * only logged) refuses one fee: the payment is then forgotten, which is
-   * written down, and the next fee waits on the view alone.
+   * Waits until the view covers the indexer's newest block and shows the last payment the network accepted.
+   * A history that never shows it refuses one fee, then the payment is forgotten and the next fee waits on the view.
    */
   private async waitForTheView(waitMs: number): Promise<void> {
     const view = this.wallet.view;
@@ -528,12 +360,12 @@ export class WalletFeeSponsor implements FeeSponsor {
     try {
       tip = await view.tip();
     } catch (e) {
-      throw this.notPaid(view, `the indexer could not say how far the network's DUST has got (${String((e as Error)?.message ?? e)})`);
+      throw this.notPaid(view, `the indexer could not say how far the network's DUST has got (${messageOf(e)})`);
     }
     for (;;) {
       const atTheTip = dustViewCovers(view.applied(), tip);
       const last = view.lastAccepted;
-      const shown = last === null || await view.shows(last).catch(() => false);
+      const shown = last === null || (await view.shows(last).catch(() => false));
       if (atTheTip && shown) {
         if (last !== null && view.lastAccepted === last) view.lastAccepted = null;
         return;
@@ -542,47 +374,49 @@ export class WalletFeeSponsor implements FeeSponsor {
         if (!atTheTip) this.held?.recover(`its view of the network's DUST stayed behind the indexer's block ${tip}`);
         if (atTheTip && last !== null) {
           if (view.lastAccepted === last) view.lastAccepted = null;
-          view.note(`THE WALLET'S HISTORY NEVER SHOWED ITS LAST PAYMENT ${last}: it is no longer waited for, and the next fee waits on the view alone`);
+          view.note(
+            `THE WALLET'S HISTORY NEVER SHOWED ITS LAST PAYMENT ${last}: it is no longer waited for, and the next fee waits on the view alone`
+          );
         }
-        throw this.notPaid(view, atTheTip
-          ? 'its view of the network\'s DUST does not show its own last payment yet'
-          : `its view of the network's DUST is behind the indexer's block ${tip}`);
+        throw this.notPaid(
+          view,
+          atTheTip
+            ? "its view of the network's DUST does not show its own last payment yet"
+            : `its view of the network's DUST is behind the indexer's block ${tip}`
+        );
       }
       await sleep(pollMs);
     }
   }
 
   /**
-   * A wallet built again since the last payment takes over here, before a payment starts and never during one, so no
-   * payment is balanced by one wallet and finished by another. The last payment the old view had not shown yet is
-   * carried over, so the new view still waits for it.
+   * A rebuilt wallet takes over between two payments, once the old wallet awaits no answer for anything it sent, and
+   * keeps waiting for the last payment the old view had not shown; a lifecycle that cannot be read keeps the old one.
    */
-  private takeHandOver(): void {
-    const now = this.timing.now();
-    for (const [tx, at] of this.unsettled) if (now - at >= HANDED_BACK_WINDOW_MS) this.unsettled.delete(tx);
-    if (this.unsettled.size > 0) return;
-    const next = this.held?.next();
+  private async takeHandOver(): Promise<void> {
+    if (!this.held) return;
+    const awaiting = await this.wallet.lifecycle().then(
+      (entries) => entries.some(isAwaiting),
+      () => true
+    );
+    if (awaiting) return;
+    const next = this.held.next();
     if (!next) return;
     if (next.view && this.wallet.view) next.view.lastAccepted = this.wallet.view.lastAccepted;
     this.wallet = next;
   }
 
-  /** The refusal for a fee not paid, written down for the operator with the view's numbers. */
+  /** The refusal for a fee not paid; why, with the view's numbers, is for the operator alone. */
   private notPaid(view: FeePayerView, why: string): FeeNotPaid {
-    const numbers = view.numbers();
-    view.note(`a fee was not paid: ${why} (${numbers})`);
+    const details = `a fee was not paid: ${why} (${view.numbers()})`;
+    view.note(details);
     return new FeeNotPaid(
-      `the fee payer did not pay this fee: ${why} (${numbers}). No fee was paid and nothing was sent, `
-      + 'so nothing was lost: try the step again in a minute.');
+      'the fee service could not pay this fee because its view of the network is not up to date. No fee was paid and nothing was sent, so nothing was lost: try the step again in a minute.',
+      details
+    );
   }
 
-  /**
-   * Phase 2: balance the dust leg only, then prove and merge.
-   *
-   * The customer has already balanced their own legs and signed. This waits
-   * for the view to be current, adds the fee and hands back something
-   * submittable.
-   */
+  /** Adds the DUST fee to a transaction its owner balanced and signed, proves it and hands back what to submit. */
   async addFeeAndFinalise(customerFinalised: unknown, ttl: Date): Promise<unknown> {
     this.writeStartedAt ??= this.timing.now();
     return this.payFee(customerFinalised, ttl, this.timing.waitMs);
@@ -590,79 +424,43 @@ export class WalletFeeSponsor implements FeeSponsor {
 
   /** Waits for the view for at most `waitMs`, then balances, proves and checks the fee against the ceiling. */
   private async payFee(customerFinalised: unknown, ttl: Date, waitMs: number): Promise<unknown> {
-    this.takeHandOver();
+    await this.takeHandOver();
     await this.waitForTheView(waitMs);
-    /*
-     * **READ BEFORE ANYTHING IS BOOKED.** This is the only moment the expected
-     * cost exists: it is the fee the balance below is about to converge on,
-     * and the balance hands back a transaction rather than a price.
-     *
-     * **OVER THE CEILING, IT STOPS HERE, WITH NOTHING TO RELEASE.** A reading
-     * that did not come back does not stop anything: an instrument failing is
-     * not a reason to refuse, and the amount read off the balanced transaction
-     * below decides either way. **What is not read is recorded as not read.**
-     */
     const handle = this.wallet.handleOf(customerFinalised);
+    /* Read before anything is booked: an estimate that does not come back stops nothing, the committed amount decides. */
     this.estimated = await this.wallet.estimateFee(handle, ttl).catch(() => null);
     const tooDear = refusalForExpected(this.estimated, this.ceiling);
     if (tooDear) throw new FeeRefused(tooDear);
 
-    const recipe = await this.wallet.balanceFinalizedTransaction(
-      handle,
-      /*
-       * **DUST ONLY, ALWAYS, AND NEVER THE ARGUMENT'S OWN DEFAULT.** Anything
-       * wider re-balances what the customer already balanced, which the node
-       * reads as a double spend. And the default if this were omitted is
-       * *everything*: the sponsor would quietly pay the customer's shielded and
-       * unshielded legs out of its own coins, with no error and no warning.
-       * **A constant rather than an argument, so no caller can widen it.**
-       */
-      { ttl, tokenKindsToBalance: [...SPONSOR_BALANCES] },
-    ).catch((e: unknown) => {
-      /* A balance that could not be made is written down with the numbers that explain it, then raised as it came. */
-      this.wallet.view?.note(`a fee could not be balanced: ${String((e as Error)?.message ?? e).slice(0, 200)} (${this.wallet.view.numbers()})`);
-      if (SYNC_FAILURE.test(String((e as Error)?.message ?? e))) this.held?.recover('its DUST could not date a spend');
-      throw e;
-    });
+    const recipe = await this.wallet
+      .balanceFinalizedTransaction(
+        handle,
+        /* Never the option's default, which balances every kind and would pay the owner's legs from this wallet. */
+        { ttl, tokenKindsToBalance: [...SPONSOR_BALANCES] }
+      )
+      .catch((e: unknown) => {
+        this.wallet.view?.note(
+          `a fee could not be balanced: ${messageOf(e).slice(0, 200)} (${this.wallet.view.numbers()})`
+        );
+        if (dustWalletStuck(e)) this.held?.recover('its DUST could not date a spend');
+        throw e;
+      });
 
-    /*
-     * **FROM THIS LINE THE COINS ARE BOOKED**, so every way out of the rest of
-     * this method has to release them. Nothing else will: time does not, and
-     * the vendor's own cleanup never sees a transaction that was balanced and
-     * not submitted.
-     *
-     * `balancingTransaction` arrives unproven. Skipping the call below produces
-     * a recipe rather than a transaction, and the failure lands at submission
-     * as a type error from inside the SDK — which names none of this.
-     */
-    let finalised: FinalizedTx;
-    try {
-      finalised = await this.wallet.finalizeRecipe(recipe);
-    } catch (e) {
-      /* Swallowed HERE and not inside the release: `e` is the error naming what
-       * actually happened, and a complaint about tidying up in its place sends
-       * whoever reads it to the wrong layer. */
-      try { await this.release(recipe); } catch { /* see above */ }
-      throw e;
-    }
+    /* From here the coins are booked; a proof that fails is given back by the wallet SDK itself. */
+    const finalised = await this.wallet.finalizeRecipe(recipe);
 
-    /*
-     * **THE CHECK THAT DECIDES, ON THE TRANSACTION THAT WOULD BE SENT.** The
-     * DUST it declares it will spend is the most the chain can take from this
-     * wallet for it. Over the ceiling, or unreadable, the booking is released
-     * and nothing is handed back to submit. The release target is the
-     * transaction, as it is on the submit path below, because that is what the
-     * booking has become.
-     */
     const overCeiling = refusalForCommitted(dustSpentBy(this.wallet.ledgerTransactionOf(finalised)), this.ceiling);
     if (overCeiling) {
-      try { await this.release(finalised); } catch { /* the refusal is the error that matters */ }
+      try {
+        await this.release(finalised);
+      } catch {
+        /* the refusal is the error to raise */
+      }
       throw new FeeRefused(overCeiling);
     }
     if (isObject(recipe)) this.bookedBy.set(recipe, this.wallet);
     if (isObject(finalised)) {
       this.bookedBy.set(finalised, this.wallet);
-      this.unsettled.set(finalised, this.timing.now());
       this.madeFrom.set(finalised, { customerFinalised, ttl });
       this.paidFor.set(finalised, { company: this.company, estimated: this.estimated });
     }
@@ -670,89 +468,73 @@ export class WalletFeeSponsor implements FeeSponsor {
   }
 
   /**
-   * Balances a refused spend proof's transaction again, with a fresh proof.
-   *
-   * The wait for the view is cut to what is left of the write's limit once a
-   * second send's time is kept back, and with nothing left it does not pay
-   * again. Every way this can fail is nothing sent, because the first copy
-   * never entered the pool and the second has not been handed in: a refusal
-   * that already says so (a view still behind, a fee over the ceiling, which
-   * keeps its own words) is raised as it is, and anything else (a balance that
-   * cannot be made) as `FeeNotPaid`.
+   * Pays a refused spend proof's transaction again with a fresh proof, waiting no longer than the write has left.
+   * Neither copy reached the pool, so every failure here says nothing was sent.
    */
-  private async payAgain(made: { customerFinalised: unknown; ttl: Date }, refusal: PoolRefusal): Promise<unknown> {
+  private async payAgain(made: { customerFinalised: unknown; ttl: Date }, first: Refused): Promise<unknown> {
     const { now, writeLimitMs, sendReserveMs, waitMs } = this.timing;
     const left = writeLimitMs - (now() - (this.writeStartedAt ?? now())) - sendReserveMs;
+    const minutes = this.minutesLeft(made.ttl);
     if (left <= 0) {
-      throw new FeeNotPaid(
-        `the network refused the fee's proof (${refusal.text}), and no time is left in this write to pay it again, `
-        + 'so it was not sent. No fee was paid, so nothing was lost: try the step again.');
+      const what =
+        "the network did not accept this step's fee, and no time was left to pay it again, so it was not sent.";
+      throw new FeeNotPaid(refusedWords(what, first.held, minutes), first.refusal.text);
     }
     try {
       return await this.payFee(made.customerFinalised, made.ttl, Math.min(waitMs, left));
     } catch (e) {
-      throw saysNothingWasSent(e) ? e : new FeeNotPaid(String((e as Error)?.message ?? e));
+      if (saysNothingWasSent(e)) throw e;
+      const what = "the network did not accept this step's fee, and it could not be paid again, so it was not sent.";
+      throw new FeeNotPaid(refusedWords(what, first.held, minutes), e);
     }
   }
 
+  /** Whole minutes, at least one, until a deadline; null when none is known. */
+  private minutesLeft(ttl: Date | undefined): number | null {
+    return ttl === undefined ? null : Math.max(1, Math.ceil((ttl.getTime() - this.timing.now()) / 60_000));
+  }
+
   /**
-   * Hands one transaction to the network. Answers its reference, or the node's
-   * refusal at admission when that is what the error was; any other error is
-   * raised as it came, because the transaction may then be in the pool.
-   *
-   * The booking is released on every error. The wallet library usually has
-   * released it already, and a second release then frees nothing, so releasing
-   * is always safe. A copy
-   * already handed in before is never read as refused at admission, because a
-   * refusal of the second copy can mean the first one landed.
+   * Hands one transaction to the network once: its reference, the network's refusal, or the error as it came when a
+   * block may hold it. A second hand-in of the same transaction is refused, since its refusal could mean it landed.
    */
-  private async handIn(tx: unknown): Promise<{ ref: string } | { refusal: PoolRefusal }> {
-    const again = isObject(tx) && this.handedIn.has(tx);
-    if (isObject(tx)) this.handedIn.add(tx);
+  private async handIn(tx: unknown): Promise<{ ref: string } | Refused> {
+    if (isObject(tx)) {
+      if (this.handedIn.has(tx)) throw new AlreadyHandedIn();
+      this.handedIn.add(tx);
+    }
     const handle = this.wallet.handleOf(tx);
     try {
       return { ref: String(await this.wallet.submitTransaction(handle)) };
     } catch (e) {
-      /* Swallowed here: `e` names what happened, and a failed release must not replace it. */
-      try { await this.release(handle); } catch { /* see above */ }
-      const refusal = again ? null : poolRefusalOf(e);
+      const refusal = poolRefusalOf(e);
       if (refusal === null) throw e;
       const view = this.wallet.view;
       view?.note(`the network refused a payment at admission: ${refusal.text} (${view.numbers()})`);
-      return { refusal };
+      return { refusal, held: await this.stillHeld(handle) };
     }
   }
 
   /**
-   * Phase 3: whoever pays the fee submits.
-   *
-   * **A THROW HERE IS NOT PROOF THE TRANSACTION DID NOT LAND**, and this method
-   * does not pretend otherwise: it releases the booking and re-raises, and what
-   * the state machine above makes of that is the state machine's business. What
-   * it must not do is leave the coins booked on the one path where the outcome
-   * is unknown, because that is the path most likely to be tried again.
-   *
-   * **AND THE COMPANY'S SIDE OF THE SAME WINDOW DOES THE OPPOSITE, DELIBERATELY
-   * — SAID HERE SO THAT NEITHER HALF READS AS THE ONLY ANSWER.** The layer that
-   * links the two callbacks forgets the company's booking without releasing it,
-   * because the vendor's release on a transaction that DID land destroys the
-   * pending entry chain sync would have used to repair the local state. **These
-   * coins are ours and a resync is a thing we do; the company's wallet is on a
-   * device we do not operate**, so what is worth protecting there is the
-   * self-healing path rather than the booking. Both decisions are written down
-   * with what they cost.
-   *
-   * **A REFUSAL AT ADMISSION IS NOTHING SENT, AND A REFUSED SPEND PROOF IS
-   * ANSWERED ONCE.** The node validates a transaction before it takes it into
-   * its pool, so one it refused there cannot land. A refused DUST spend proof
-   * (170) is balanced again from the same transaction, after the view is waited
-   * for, with a fresh proof and both ceiling checks, and handed in once more;
-   * only one of the two can land, because the first never entered the pool.
-   * Any other refusal at admission, or a second 170, is `NetworkRefused`; a
-   * second fee that cannot be paid, or no time left in the write to pay it, is
-   * `FeeNotPaid`, because neither copy reached the pool.
-   * When the second copy is the one that landed, its hash comes back with the
-   * reference, because it is not the hash of the transaction this was given.
+   * Whether the wallet SDK still holds a refused transaction's booking: it keeps one that shares an earlier send's
+   * identifiers until its deadline. A record that cannot be read or matched counts as held.
+   */
+  private async stillHeld(handle: FinalizedTx): Promise<boolean> {
+    const ids = identifiersOf(this.wallet.ledgerTransactionOf(handle));
+    if (ids.length === 0) return true;
+    const own = (entry: LifecycleEntry) => ids.every((id) => entry.identifiers.includes(id));
+    return this.wallet.lifecycle().then(
+      (entries) => entries.some((entry) => isAwaiting(entry) && own(entry)),
+      () => {
+        /* Records that cannot be read never say the fee was let go. */
+        return true;
+      }
+    );
+  }
+
+  /**
+   * Submits, paying a refused spend proof once more; `NetworkRefused` and `FeeNotPaid` mean nothing was sent, and any
+   * other error is raised unchanged because a block may hold the transaction, whose coins then stay booked.
    */
   async submit(finalisedTransaction: unknown): Promise<TxRef> {
     let landed = finalisedTransaction;
@@ -763,82 +545,54 @@ export class WalletFeeSponsor implements FeeSponsor {
     } else {
       const made = isObject(finalisedTransaction) ? this.madeFrom.get(finalisedTransaction) : undefined;
       if (first.refusal.custom !== DUST_SPEND_PROOF_REFUSED || made === undefined) {
-        throw new NetworkRefused(refusedWords(first.refusal, false));
+        throw new NetworkRefused(
+          refusedWords(NOT_TAKEN_IN, first.held, this.minutesLeft(made?.ttl)),
+          first.refusal.text
+        );
       }
-      const again = await this.payAgain(made, first.refusal);
+      const again = await this.payAgain(made, first);
       const second = await this.handIn(again);
-      if (!('ref' in second)) throw new NetworkRefused(refusedWords(second.refusal, true));
+      if (!('ref' in second)) {
+        throw new NetworkRefused(
+          refusedWords(NOT_TAKEN_IN, second.held, this.minutesLeft(made.ttl)),
+          second.refusal.text
+        );
+      }
       ref = second.ref;
       landed = again;
     }
     const transactionHash = this.hashOfTransaction(landed);
     if (this.wallet.view) this.wallet.view.lastAccepted = transactionHash;
-    /*
-     * **EVERYTHING FROM HERE IS AFTER THE MONEY HAS MOVED, SO NOTHING FROM HERE
-     * MAY THROW.** A transaction that settled and then reported a failure is
-     * the worst answer available on this path: whoever reads it raises the same
-     * run again, which is how a payroll gets paid twice.
-     */
+    /* The money has moved: nothing from here may throw, or the same run is raised again and paid twice. */
     const at = new Date().toISOString();
-    const actual = await this.wallet.paidFee(String(ref)).catch(() => null);
+    const actual = await this.wallet.paidFee(ref).catch(() => null);
     if (isObject(landed)) this.recorded.add(landed);
-    if (isObject(finalisedTransaction)) this.unsettled.delete(finalisedTransaction);
     if (this.fees) {
       try {
-        this.fees.record({
-          at,
-          company: this.company,
-          estimated: this.estimated,
-          actual,
-          ref: String(ref),
-        });
-      } catch { /* a record must never turn a payment that landed into a failure */ }
+        this.fees.record({ at, company: this.company, estimated: this.estimated, actual, ref });
+      } catch {
+        /* a record must never turn a payment that landed into a failure */
+      }
     }
     if (this.onPay) {
-      const { dust } = await this.wallet.balances().catch(() => ({ dust: undefined as any }));
-      /*
-       * **THE FEE HERE IS THE ONE THE CHAIN CHARGED, OR ABSENT.** What it
-       * is NOT is a difference of the balance below against a previous one:
-       * that figure lags its own spend, dust regenerates from held NIGHT while
-       * nothing is happening, and a second sponsored transaction in the window
-       * contaminates it.
-       */
-      this.onPay({ fee: actual ?? undefined, remaining: dust });
+      const balances = await this.wallet.balances().catch(() => null);
+      this.onPay({ fee: actual ?? undefined, remaining: balances?.dust });
     }
-    return landed === finalisedTransaction || transactionHash === null
-      ? { ref: String(ref), at }
-      : { ref: String(ref), at, transactionHash };
+    return landed === finalisedTransaction || transactionHash === null ? { ref, at } : { ref, at, transactionHash };
   }
 
   /**
-   * **IT RAISES THE WALLET'S FAILURE.** A caller with an original failure to
-   * protect swallows it at its own call site, by name, so the error naming what
-   * happened is never replaced by a complaint about tidying up; any other
-   * caller learns the release did not happen, so a count of releases is a
-   * count of coins let go.
-   *
-   * **IT IS PUBLIC BECAUSE THE WINDOW IT GUARDS IS NOT INSIDE THIS CLASS.** The
-   * two methods above are called by the SDK at two separate times, and what
-   * goes wrong between them goes wrong where neither of them is running. So
-   * whoever owns both phases has to be able to say *let that go*, and that is
-   * what the interface member this satisfies is for.
+   * Releases coins this fee payer booked and did not spend, through the wallet that booked them; a failure to
+   * release is raised, so a caller that counts releases counts coins let go.
    */
   async release(booking: Booking): Promise<void> {
-    const owner = isObject(booking) ? this.bookedBy.get(booking) ?? this.wallet : this.wallet;
-    if (isObject(booking)) this.unsettled.delete(booking);
+    const owner = isObject(booking) ? (this.bookedBy.get(booking) ?? this.wallet) : this.wallet;
     await owner.revert(booking);
   }
 
-
   /**
-   * Whether the chain shows a transaction this sponsor finalised, read through
-   * the wallet's view: true when the wallet's history shows it; false only when
-   * it can no longer land - the view has applied the indexer's tip, the history
-   * does not show it, and the newest finalized block's time is past `deadline`,
-   * the transaction's own deadline, which the chain holds to block time; null
-   * otherwise, or when a read fails. Shown, it is the last payment the next fee
-   * waits for, and its fee goes in the sponsored-fee record once, as a fee this
-   * sponsor submitted does. Set only for a wallet with a view.
+   * Whether the chain shows a transaction this fee payer finalised: true when the wallet's history shows it; false
+   * only once the view is at the tip and the chain's time is past `deadline`; null otherwise. Only with a view.
    */
   readonly landed?: (finalisedTransaction: unknown, deadline: Date) => Promise<boolean | null>;
 
@@ -851,7 +605,11 @@ export class WalletFeeSponsor implements FeeSponsor {
     }
   }
 
-  private async landedOnTheChain(view: FeePayerView, finalisedTransaction: unknown, deadline: Date): Promise<boolean | null> {
+  private async landedOnTheChain(
+    view: FeePayerView,
+    finalisedTransaction: unknown,
+    deadline: Date
+  ): Promise<boolean | null> {
     const hash = this.hashOfTransaction(finalisedTransaction);
     if (hash === null) return null;
     try {
@@ -862,38 +620,41 @@ export class WalletFeeSponsor implements FeeSponsor {
       }
       const tip = await view.tip();
       if (!dustViewCovers(view.applied(), tip)) return null;
-      if (view.chainTime === undefined || await view.chainTime() <= deadline.getTime()) return null;
+      if (view.chainTime === undefined || (await view.chainTime()) <= deadline.getTime()) return null;
       if (await view.shows(hash)) {
         await this.recordLanded(finalisedTransaction, hash);
         return true;
       }
       return false;
     } catch {
+      /* A read that fails says nothing about the chain. */
       return null;
     }
   }
 
   /* A fee added and handed back is in the record once its transaction lands, as a fee submitted here is. */
   private async recordLanded(finalised: unknown, hash: string): Promise<void> {
-    if (isObject(finalised)) this.unsettled.delete(finalised);
     if (!isObject(finalised) || this.recorded.has(finalised) || !this.fees) return;
     this.recorded.add(finalised);
     const paid = this.paidFor.get(finalised);
     const actual = await this.wallet.paidFee(hash).catch(() => null);
     try {
       this.fees.record({
-        at: new Date().toISOString(), company: paid?.company ?? this.company, estimated: paid?.estimated ?? null, actual, ref: hash,
+        at: new Date().toISOString(),
+        company: paid?.company ?? this.company,
+        estimated: paid?.estimated ?? null,
+        actual,
+        ref: hash
       });
-    } catch { /* a record must never turn a payment that landed into a failure */ }
+    } catch {
+      /* a record must never turn a payment that landed into a failure */
+    }
   }
 
   /**
-   * Remaining capacity, so we alarm before customers start failing.
+   * Remaining capacity, both numbers: DUST regenerates from held NIGHT, so running out is a rate, not a balance.
    *
-   * DUST regenerates from held NIGHT rather than being bought, so "running out"
-   * is a rate problem, not a balance problem: a burst of customer activity can
-   * outrun generation while the NIGHT balance looks perfectly healthy. Both
-   * numbers are reported for that reason.
+   * @returns The wallet's DUST and NIGHT.
    */
   async capacity(): Promise<{ dust: bigint; night: bigint }> {
     return this.wallet.balances();

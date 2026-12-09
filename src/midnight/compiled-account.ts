@@ -41,7 +41,7 @@ export type ArtifactsPath = string;
  */
 export async function compiledAccountContract(artifacts: ArtifactsPath): Promise<unknown> {
   const [CompiledContract, generated, witnessModule] = await Promise.all([
-    import('@midnight-ntwrk/compact-js/effect/CompiledContract'),
+    import('@midnightntwrk/compact-js/effect/CompiledContract'),
     import('../../contracts/managed/contract/index.js'),
     import('../../contracts/src/witnesses.js'),
   ]);

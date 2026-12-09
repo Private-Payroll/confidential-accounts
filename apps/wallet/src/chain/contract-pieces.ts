@@ -23,11 +23,11 @@ export const contractPieces = async () => {
     await Promise.all([
       import('@midnightntwrk/ledger-v9'),
       import('@midnight-ntwrk/compact-runtime'),
-      import('@midnight-ntwrk/midnight-js-contracts'),
-      import('@midnight-ntwrk/compact-js'),
+      import('@midnightntwrk/midnight-js-contracts'),
+      import('@midnightntwrk/compact-js'),
       import('../../../../contracts/managed/contract/index.js'),
       import('../../../../contracts/src/witnesses.js'),
-      import('@midnight-ntwrk/midnight-js-types'),
+      import('@midnightntwrk/midnight-js-types'),
       import('../../../../src/midnight/providers.js'),
       import('../../../../src/midnight/contract-modules.js')
     ]);

@@ -1,56 +1,27 @@
 import type { DustKeysByEpoch, SignSegment, WalletFacade } from '@midnightntwrk/wallet-sdk';
+import { InsufficientFundsError } from '@midnightntwrk/wallet-sdk/capabilities/balancer';
+import { Predicate } from 'effect';
 import type { LeavesTheWallet } from 'midnight-identity/profile/balance';
 import type { PaymentFailure } from 'midnight-identity/profile/channel';
+
+import { causesOf } from '../../../../src/midnight/wallet-sdk-failure.js';
+import {
+  carriesDustActions,
+  everyCallIsThePublicDeposit,
+  readThePublicDeposit
+} from './a-public-deposit-read-for-itself.js';
 import { carriedBy, NOT_ON_THIS_WALLETS_LEDGER, readOnThisWalletsLedger } from './carried.js';
+import { fieldOf } from './fields-read-off-unknown-values.js';
 
 /*
- * PAYING FOR THE COIN LEGS OF A DEPOSIT INTO A COMPANY'S VAULT.
- *
- * A deposit is a proven call into the company's vault that needs this wallet
- * to put in the coins it consumes. A public one a company's page builds and
- * asks this wallet to pay (the balance ask); a private one this wallet builds
- * itself, in its private deposit action, and pays through the same steps. A
- * balance ask for a private deposit a page built is refused
- * (`readWhatThePageAsksToBalance`). This file is the whole of what the wallet
- * does to pay, in order:
- *
- *  1. READ the transaction for itself. It must be a proven, unbound
- *     transaction whose every action is a call into the one vault the ask
- *     names. A deploy, a maintenance update, or a call into anything else is
- *     refused before a person is shown anything. It must create exactly one
- *     coin, owned by that vault, spend nothing, and move no public money.
- *  2. WORK OUT WHAT LEAVES THIS WALLET from the transaction's own imbalances:
- *     the one shielded token the coin is made of, and how much of it the
- *     transaction consumes beyond what it supplies. That figure is what the
- *     person approves. Nothing the page says about an amount is read.
- *  3. ON A PRESS, wait until the part of this wallet that pays has read the
- *     chain (below), then balance the shielded leg only, sign what was
- *     added, and finish the transaction. **DUST is never balanced here**: the
- *     network fee is the company's fee payer's, and this wallet does not need
- *     to hold NIGHT or be registered for DUST to answer.
- *  4. If signing or finishing fails, what the balance booked is let go.
- *
- * **A PUBLIC DEPOSIT IS THE ONE OTHER ASK THIS WALLET PAYS.** A call to the
- * vault's public deposit that creates no coin and asks, in its own declared
- * effects, for one public token and one amount: step 1 reads exactly that, step
- * 2 names that token and amount as leaving this wallet's PUBLIC balance, and
- * step 3 balances the public leg only, then checks that what it added spends
- * exactly that amount of that token and pays nothing to anyone but this
- * wallet's own change, before anything is signed. The screen says the deposit
- * is public before the press. Nothing else public is ever paid for a page.
- *
- * What this does NOT decide: whether the vault is really the company's. The
- * company's own service, and only it, refuses to send a deposit unless it saw
- * the vault created held by the company's committee and pinned to the
- * company's account; it does not look at who holds the vault's rules now. A
- * page behind another service gives no such check. This wallet can only show
- * the vault's address.
+ * Pays the coin legs of a deposit into a company's vault: reads what leaves this wallet, then balances, signs and finishes
+ * it on the press. DUST is never balanced here, and whether the vault is the company's is checked only by its service.
  */
 
 /** The ledger objects this file reads, structurally, so a test can hand in the real ones. */
 export interface LedgerForBalancing {
   Transaction: {
-    deserialize(s: 'signature', p: 'proof', b: 'pre-binding', raw: Uint8Array): unknown;
+    deserialize(s: 'signature', p: 'proof', b: 'pre-binding' | 'binding', raw: Uint8Array): unknown;
   };
 }
 
@@ -74,6 +45,7 @@ export interface UnboundTransactionLike {
       actions?: readonly unknown[];
       guaranteedUnshieldedOffer?: PublicOfferLike;
       fallibleUnshieldedOffer?: PublicOfferLike;
+      dustActions?: { spends?: readonly unknown[]; registrations?: readonly unknown[] } | null;
     }
   >;
   guaranteedOffer?: ShieldedOfferLike;
@@ -107,11 +79,8 @@ export interface WalletPartForBalancing {
 }
 
 /**
- * The facade's own calls the wallet pays with, in the SDK's own types, so the
- * type checker holds every call to the facade's real signature: `shielded` and
- * `unshielded` are the parts holding this wallet's private and public coins,
- * and `dust`, `estimateTransactionFee` and `submitTransaction` are what a call
- * sent straight to the chain works out and pays its own fee with, and is sent with.
+ * The facade's own calls the wallet pays with, in the SDK's own types: `shielded` and `unshielded` hold this wallet's
+ * private and public coins, and the rest pay a call's own fee and send it.
  */
 export type FacadeForBalancing = Pick<
   WalletFacade,
@@ -196,19 +165,8 @@ export class NotHandedOver extends BalanceRefused {
 }
 
 /**
- * **HOW LONG THE WALLET'S READ MAY GO WITHOUT MOVING BEFORE IT GIVES UP.** It
- * is a silence and not a total: every report that shows the read has moved -
- * connected, applied further, or heard of more - starts it again, so a long
- * read that keeps moving is never cut short, and a read that has stopped is
- * given up on however far it got. The wallet's reading retries a lost
- * connection by itself and never says so, which without this clock would be a
- * wait that does not end. Measured once, on 27 Sep, from one machine: a wallet
- * started from nothing was still hearing nothing on its private part 20 seconds
- * in and had its first answer by 30. The clock is set well clear of that so a
- * wallet that is only slow to hear back is not told it could not reach the
- * network. It is sound only while the read is behind or not yet connected - a
- * wallet that has caught up hears nothing from a quiet chain either - and that
- * is exactly the span this clock covers: it stops when the read is complete.
+ * How long the read may go without moving before the wallet gives up; every report that moved restarts it. Set well
+ * clear of the 30 s a wallet started from nothing may take to hear its first answer.
  */
 export const CHAIN_SILENCE_GIVE_UP_MS = 120_000;
 
@@ -234,12 +192,7 @@ export interface WaitingForTheChain {
   readonly onBalancing?: () => void;
   /** Asked after the wait and before anything is booked: false stops here. */
   readonly stillWanted?: () => boolean;
-  /**
-   * **HANDS THE FINISHED TRANSACTION TO THE PAGE, AND SAYS WHETHER IT WENT.**
-   * Called once, with what is booked still booked. `false` - the page had
-   * already been answered - lets the booked coins go and refuses, so a
-   * transaction nobody will send never reads as paid.
-   */
+  /** Hands the finished transaction to the page and says whether it went; `false` (the page was answered already) lets the booked coins go. */
   readonly handOver?: (finished: string) => boolean;
   readonly giveUpMs?: number;
   readonly timers?: {
@@ -248,29 +201,19 @@ export interface WaitingForTheChain {
   };
 }
 
+const isTimer = (handle: unknown): handle is ReturnType<typeof setTimeout> =>
+  typeof handle === 'number' || (typeof handle === 'object' && handle !== null);
+
 const realTimers = {
   set: (run: () => void, ms: number): unknown => setTimeout(run, ms),
   clear: (handle: unknown): void => {
-    clearTimeout(handle as ReturnType<typeof setTimeout>);
+    if (isTimer(handle)) clearTimeout(handle);
   }
 };
 
 /**
- * **THE WALLET READS THE CHAIN BEFORE IT PAYS.** A wallet started on the press
- * holds nothing until it has read the chain, and balancing on it then answers
- * that there is not enough. So this resolves only once EVERY part that will
- * pay reports itself connected and read to the end, which is the condition
- * each part's own wait for its synced state uses; and it refuses, with nothing
- * booked, if the chain stays silent past `giveUpMs`, or a part's reports end
- * or fail before that.
- *
- * **WHAT "READ TO THE END" DOES NOT COVER.** It is the end of what the indexer
- * has served. A payment another window of this wallet built, and that is sent
- * but not yet served, still reads here as unspent, and this wallet can build on
- * the same coins; the chain then refuses one of the two. And the wallet's own
- * reading retries a lost connection by itself without saying so, so once every
- * part has connected, a lost network shows as a wait that does not end. The
- * person can still choose not to pay while it lasts.
+ * Resolves once every part that will pay is connected and read to the end; refuses, nothing booked, if the chain stays
+ * silent past `giveUpMs` or a part's reports end or fail. Read to the end is only what the indexer has served.
  */
 export function untilItHasReadTheChain(
   parts: readonly (WalletPartForBalancing | undefined)[],
@@ -326,14 +269,7 @@ export function untilItHasReadTheChain(
     const heard = (i: number, progress: ReadingProgress): void => {
       seen[i] = progress;
       if (progress.isConnected) everConnected = true;
-      /*
-       * **MOVED MEANS IT SAYS SOMETHING NEW**: connected or not, how far it has
-       * applied, the furthest it has heard of - each part in its own words (the
-       * private part's indices, the public part's transaction ids). The network
-       * repeats a public part's progress on a timer while nothing moves, so a
-       * report that says the same thing again is silence, and so is one that
-       * says nothing at all after the first.
-       */
+      /* Moved means it says something new, in the part's own words: a report that repeats itself is silence. */
       const at = `${String(progress.isConnected)}|${String(progress.appliedIndex ?? progress.appliedId)}|${String(progress.highestIndex ?? progress.highestTransactionId)}`;
       const moved = at !== where[i];
       where[i] = at;
@@ -362,43 +298,15 @@ export function untilItHasReadTheChain(
   });
 }
 
-/*
- * **HOW THE SDK'S "NOT ENOUGH" ARRIVES HERE, MEASURED IN A REAL BROWSER.** The
- * wallet's parts run on Effect and hand their failures to a promise, so what is
- * thrown is Effect's wrapper: its name reads `(FiberFailure) Wallet.InsufficientFunds`,
- * it carries no `_tag` of its own, and the tagged error sits in the cause the
- * wrapper keeps under Effect's own symbol.
- */
-const FIBER_FAILURE_CAUSE = Symbol.for('effect/Runtime/FiberFailure/Cause');
-const NOT_ENOUGH = 'Wallet.InsufficientFunds';
-const namesNotEnough = (name: unknown): boolean =>
-  typeof name === 'string' &&
-  (name === NOT_ENOUGH || name.endsWith(` ${NOT_ENOUGH}`) || name === 'InsufficientFundsError');
-
-/** True when the SDK said the wallet does not hold enough, however the error reached here: wrapped, in a cause, or among the errors an AggregateError holds. */
+/** True when the wallet SDK said the wallet does not hold enough: its tagged error, or the balancer's own, at any depth. */
 const saysNotEnough = (e: unknown): boolean => {
-  const next: unknown[] = [e];
-  for (let looked = 0; next.length > 0 && looked < 12; looked += 1) {
-    const at = next.shift();
-    if (at === null || typeof at !== 'object') continue;
-    const o = at as {
-      _tag?: unknown;
-      name?: unknown;
-      cause?: unknown;
-      error?: unknown;
-      errors?: unknown;
-      [FIBER_FAILURE_CAUSE]?: unknown;
-    };
-    if (o._tag === NOT_ENOUGH || namesNotEnough(o.name)) return true;
-    next.push(o[FIBER_FAILURE_CAUSE], o.error, o.cause, ...(Array.isArray(o.errors) ? o.errors : []));
-  }
-  return false;
+  const thrown: unknown[] = e instanceof AggregateError ? e.errors : [e];
+  return thrown.some((each) =>
+    causesOf(each).some((c) => Predicate.isTagged(c, 'Wallet.InsufficientFunds') || c instanceof InsufficientFundsError)
+  );
 };
 
-/**
- * **WHICH OF FOUR THINGS STOPPED A PAYMENT THE PERSON APPROVED**, for the page
- * that asked. Only the word crosses; the person reads the whole reason here.
- */
+/** Which of four things stopped a payment the person approved, for the page that asked: only the word crosses. */
 export function whyThePaymentFailed(e: unknown): PaymentFailure {
   if (e instanceof ChainUnread) return 'chain-unreadable';
   if (e instanceof NotAsApproved) return 'not-as-approved';
@@ -423,6 +331,17 @@ export const base64FromBytes = (bytes: Uint8Array): string => {
 
 const sameAddress = (a: unknown, b: string): boolean =>
   typeof a === 'string' && a.toLowerCase().replace(/^0x/u, '') === b.toLowerCase();
+
+const NOT_A_PROVEN_TRANSACTION =
+  'what the page sent is not a proven transaction this wallet can read, so there is nothing ' +
+  'to pay for. Nothing has been paid.';
+
+const isUnboundTransaction = (value: unknown): value is UnboundTransactionLike =>
+  typeof value === 'object' && value !== null;
+
+/** A value as a transaction whose parts are read where they are there, or null where it is not an object. */
+const asTransaction = (value: unknown): Partial<UnboundTransactionLike> | null =>
+  typeof value === 'object' && value !== null ? value : null;
 
 /** The one coin a private deposit creates in the vault and the one token it owes; refuses anything else. */
 function readThePrivateDeposit(
@@ -487,28 +406,22 @@ function readThePrivateDeposit(
 }
 
 /**
- * STEP 1 AND STEP 2. Reads the transaction and says what leaves this wallet, or
- * refuses by throwing `BalanceRefused` with the reason a person can read.
+ * Reads the transaction and says what leaves this wallet.
+ * @throws BalanceRefused with a reason a person can read, when it is not a deposit this wallet pays.
  */
 export function readWhatThePageAsks(
   ledger: LedgerForBalancing,
   transaction: string,
   vault: string
 ): { tx: UnboundTransactionLike; leaves: LeavesTheWallet[]; pays: PageAskPays } {
-  let tx: UnboundTransactionLike;
+  let read: unknown;
   try {
-    tx = ledger.Transaction.deserialize(
-      'signature',
-      'proof',
-      'pre-binding',
-      bytesFromBase64(transaction)
-    ) as UnboundTransactionLike;
+    read = ledger.Transaction.deserialize('signature', 'proof', 'pre-binding', bytesFromBase64(transaction));
   } catch {
-    throw new BalanceRefused(
-      'what the page sent is not a proven transaction this wallet can read, so there is nothing ' +
-        'to pay for. Nothing has been paid.'
-    );
+    throw new BalanceRefused(NOT_A_PROVEN_TRANSACTION);
   }
+  if (!isUnboundTransaction(read)) throw new BalanceRefused(NOT_A_PROVEN_TRANSACTION);
+  const tx = read;
   if (!(tx.intents instanceof Map) || tx.intents.size === 0) {
     throw new BalanceRefused(
       'what the page sent calls nothing, so there is nothing for this wallet to pay into. ' + 'Nothing has been paid.'
@@ -517,14 +430,14 @@ export function readWhatThePageAsks(
   let calls = 0;
   for (const intent of tx.intents.values()) {
     for (const action of intent.actions ?? []) {
-      const call = action as { address?: unknown; entryPoint?: unknown };
-      if (call.entryPoint === undefined || call.address === undefined) {
+      const address = fieldOf(action, 'address');
+      if (fieldOf(action, 'entryPoint') === undefined || address === undefined) {
         throw new BalanceRefused(
           'what the page sent does something other than call a contract - it deploys one or ' +
             "changes one's rules - and this wallet only pays into a call. Nothing has been paid."
         );
       }
-      if (!sameAddress(call.address, vault)) {
+      if (!sameAddress(address, vault)) {
         throw new BalanceRefused(
           'what the page sent calls a contract other than the vault it names, so what you would ' +
             'be approving is not what the page says. Nothing has been paid.'
@@ -537,12 +450,8 @@ export function readWhatThePageAsks(
     throw new BalanceRefused('what the page sent calls nothing. Nothing has been paid.');
   }
   /*
-   * **WHERE THE MONEY GOES IS READ FROM THE COINS THE TRANSACTION CREATES, NOT
-   * FROM WHAT IT CALLS.** Everything this wallet adds pays for every coin the
-   * page put in, so a coin the page made for itself beside the deposit would be
-   * paid for from here while the screen named only the vault. A deposit creates
-   * exactly one coin, owned by the vault, spends nothing of the page's, and
-   * moves no public money.
+   * Where the money goes is read from the coins the transaction creates, not from what it calls: a coin the page made
+   * for itself beside the deposit would be paid for from here.
    */
   for (const intent of tx.intents.values()) {
     for (const offer of [intent.guaranteedUnshieldedOffer, intent.fallibleUnshieldedOffer]) {
@@ -568,9 +477,8 @@ export const A_PRIVATE_DEPOSIT_IS_ASKED_BY_INTENT =
   'proves it and signs its records itself, asked for as one action. The page asks for that action instead. Nothing has been paid.';
 
 /**
- * What a page's balance ask pays for, read as `readWhatThePageAsks` reads it, refused when it is a private deposit:
- * a page asks this wallet to make a private deposit whole (the `private-deposit` action), never to pay for one it
- * built, whose coin it chose and whose records it would sign. A public deposit is read and paid as before.
+ * What a page's balance ask pays for, as `readWhatThePageAsks` reads it, refused when it is a private deposit: the page
+ * asks for the `private-deposit` action instead, never for this wallet to pay a coin the page chose.
  */
 export function readWhatThePageAsksToBalance(
   ledger: LedgerForBalancing,
@@ -582,160 +490,19 @@ export function readWhatThePageAsksToBalance(
   return read;
 }
 
-const carriesDustActions = (tx: UnboundTransactionLike): boolean => {
-  for (const intent of tx.intents?.values() ?? []) {
-    const d = (intent as { dustActions?: { spends?: readonly unknown[]; registrations?: readonly unknown[] } | null })
-      .dustActions;
-    if (
-      d !== undefined &&
-      d !== null &&
-      ((d.spends?.length ?? 0) > 0 ||
-        (d.registrations?.length ?? 0) > 0 ||
-        !Array.isArray(d.spends) ||
-        !Array.isArray(d.registrations))
-    )
-      return true;
-  }
-  return false;
-};
-
-const entryPointName = (e: unknown): string => (e instanceof Uint8Array ? new TextDecoder().decode(e) : String(e));
-
-const everyCallIsThePublicDeposit = (tx: UnboundTransactionLike): boolean => {
-  let calls = 0;
-  for (const intent of tx.intents?.values() ?? []) {
-    for (const action of intent.actions ?? []) {
-      if (entryPointName((action as { entryPoint?: unknown }).entryPoint) !== 'depositUnshielded') return false;
-      calls += 1;
-    }
-  }
-  return calls > 0;
-};
-
 /**
- * A PUBLIC DEPOSIT, READ FOR ITSELF. One call, asking in its own declared
- * effects for one public token and one amount and for nothing else, and owing
- * exactly that amount of that token and nothing private.
- */
-function readThePublicDeposit(tx: UnboundTransactionLike): { leaves: LeavesTheWallet[] } {
-  /*
-   * **NOTHING ABOUT FEES OR DUST MAY RIDE ALONG.** This wallet signs every part
-   * of the transaction its public coins are in, and that signature also
-   * authorises any DUST spend or registration the page put there. A deposit
-   * carries none: the company's fee payer adds the fee after this wallet is done.
-   */
-  if (carriesDustActions(tx)) {
-    throw new BalanceRefused(
-      'what the page sent also spends or registers DUST, and a deposit into a vault does neither: the company ' +
-        'pays the network fee after this wallet is done. Nothing has been paid.'
-    );
-  }
-  const actions = [...(tx.intents?.values() ?? [])].flatMap((i) => [...(i.actions ?? [])]);
-  if (actions.length !== 1) {
-    throw new BalanceRefused(
-      "what the page sent calls the vault's public deposit more than once, and a deposit is one call. " +
-        'Nothing has been paid.'
-    );
-  }
-  const call = actions[0] as {
-    guaranteedTranscript?: { effects?: unknown } | null;
-    fallibleTranscript?: { effects?: unknown } | null;
-  };
-  const unreadable = new BalanceRefused(
-    "this wallet could not read what the page's public deposit asks for, so it will not pay for it. " +
-      'Nothing has been paid.'
-  );
-  const asks = new Map<string, bigint>();
-  let transcripts = 0;
-  for (const transcript of [call.guaranteedTranscript, call.fallibleTranscript]) {
-    if (transcript === undefined || transcript === null) continue;
-    transcripts += 1;
-    const e = transcript.effects as Record<string, unknown> | undefined | null;
-    if (e === undefined || e === null) throw unreadable;
-    for (const k of ['claimedNullifiers', 'claimedShieldedReceives', 'claimedShieldedSpends', 'claimedContractCalls']) {
-      if (!Array.isArray(e[k])) throw unreadable;
-      if ((e[k] as unknown[]).length !== 0) {
-        throw new BalanceRefused(
-          'what the page sent asks for more than public money going into the vault. Nothing has been paid.'
-        );
-      }
-    }
-    for (const k of [
-      'shieldedMints',
-      'unshieldedMints',
-      'unshieldedOutputs',
-      'claimedUnshieldedSpends',
-      'unshieldedInputs'
-    ]) {
-      if (!(e[k] instanceof Map)) throw unreadable;
-      if (k !== 'unshieldedInputs' && (e[k] as Map<unknown, unknown>).size !== 0) {
-        throw new BalanceRefused(
-          'what the page sent asks for more than public money going into the vault. Nothing has been paid.'
-        );
-      }
-    }
-    for (const [type, value] of e.unshieldedInputs as Map<{ tag?: unknown; raw?: unknown } | null, unknown>) {
-      if (type?.tag !== 'unshielded' || typeof value !== 'bigint') throw unreadable;
-      const k = String(type.raw).toLowerCase();
-      asks.set(k, (asks.get(k) ?? 0n) + value);
-    }
-  }
-  if (transcripts === 0) throw unreadable;
-  if (asks.size !== 1) {
-    throw new BalanceRefused(
-      'what the page sent asks for more than one public token, and a public deposit is one. Nothing has been paid.'
-    );
-  }
-  const [token, amount] = [...asks.entries()][0]!;
-  if (!(amount > 0n)) {
-    throw new BalanceRefused(
-      'what the page sent asks for nothing, so there is nothing to approve. Nothing has been paid.'
-    );
-  }
-  /* What the transaction owes must be exactly what the vault asks for: this token, this amount, nothing private. */
-  const owed = new Map<string, bigint>();
-  for (const segment of [0, ...(tx.intents?.keys() ?? [])]) {
-    for (const [t, imbalance] of tx.imbalances(segment)) {
-      if (imbalance >= 0n || t.tag === 'dust') continue;
-      if (t.tag !== 'unshielded') {
-        throw new BalanceRefused(
-          'what the page sent needs private money from this wallet as well, and a public deposit needs none. ' +
-            'Nothing has been paid.'
-        );
-      }
-      const k = String(t.raw).toLowerCase();
-      owed.set(k, (owed.get(k) ?? 0n) - imbalance);
-    }
-  }
-  if (owed.size !== 1 || owed.get(token) !== amount) {
-    throw new BalanceRefused(
-      'what the page sent owes something other than what it puts into the vault, and this wallet pays only ' +
-        'for what the vault receives. Nothing has been paid.'
-    );
-  }
-  return { leaves: [{ token, amount: amount.toString(), kind: 'unshielded' }] };
-}
-
-/**
- * **WHAT A PUBLIC DEPOSIT'S BALANCING ADDED, CHECKED BEFORE ANYTHING IS SIGNED.**
- * The public coins added must spend exactly the approved amount of the approved
- * token, net of change, and every public coin made must come back to this
- * wallet's own address; nothing else may have been added.
+ * Why what a public deposit's balancing added is not what was approved, or null when it is: it spends exactly the
+ * approved amount of the approved token, net of change, and every public coin made comes back to `own`.
  */
 export function whyThePublicBalancingIsNotWhatWasApproved(
   recipe: unknown,
   approved: LeavesTheWallet,
   own: string
 ): string | null {
-  const r = recipe as { baseTransaction?: unknown; balancingTransaction?: unknown } | null;
-  const base =
-    r === null || typeof r !== 'object'
-      ? null
-      : (carriedBy(r.baseTransaction) as UnboundTransactionLike | null | undefined);
-  if (base === null || base === undefined || typeof base !== 'object') {
-    return 'this wallet could not read what it was about to add';
-  }
-  if (r!.balancingTransaction !== undefined && r!.balancingTransaction !== null) {
+  const base = asTransaction(carriedBy(fieldOf(recipe, 'baseTransaction')));
+  if (base === null) return 'this wallet could not read what it was about to add';
+  const balancing = fieldOf(recipe, 'balancingTransaction');
+  if (balancing !== undefined && balancing !== null) {
     return 'this wallet was about to add more to it than this deposit';
   }
   if (
@@ -750,15 +517,19 @@ export function whyThePublicBalancingIsNotWhatWasApproved(
   for (const intent of base.intents?.values() ?? []) {
     for (const offer of [intent.guaranteedUnshieldedOffer, intent.fallibleUnshieldedOffer]) {
       if (offer === undefined || offer === null) continue;
-      for (const input of (offer.inputs ?? []) as { type?: unknown; value?: unknown }[]) {
-        if (typeof input?.value !== 'bigint') return 'this wallet could not read what it was about to add';
-        net.set(bare(input.type), (net.get(bare(input.type)) ?? 0n) + input.value);
+      for (const input of offer.inputs ?? []) {
+        const value = fieldOf(input, 'value');
+        if (typeof value !== 'bigint') return 'this wallet could not read what it was about to add';
+        const type = bare(fieldOf(input, 'type'));
+        net.set(type, (net.get(type) ?? 0n) + value);
       }
-      for (const output of (offer.outputs ?? []) as { type?: unknown; value?: unknown; owner?: unknown }[]) {
-        if (typeof output?.value !== 'bigint') return 'this wallet could not read what it was about to add';
-        if (bare(output.owner) !== bare(own))
+      for (const output of offer.outputs ?? []) {
+        const value = fieldOf(output, 'value');
+        if (typeof value !== 'bigint') return 'this wallet could not read what it was about to add';
+        if (bare(fieldOf(output, 'owner')) !== bare(own))
           return 'this wallet was about to pay public money to someone other than itself';
-        net.set(bare(output.type), (net.get(bare(output.type)) ?? 0n) - output.value);
+        const type = bare(fieldOf(output, 'type'));
+        net.set(type, (net.get(type) ?? 0n) - value);
       }
     }
   }
@@ -775,13 +546,13 @@ export function whyThePublicBalancingIsNotWhatWasApproved(
 }
 
 /**
- * STEP 3 AND STEP 4. Called on the person's press, with what step 1 read.
- * Answers the finished transaction, as base64.
+ * Pays on the person's press what `readWhatThePageAsks` read, and answers the finished transaction as base64.
+ * @throws BalanceRefused when it cannot pay as approved; what it booked is let go.
  */
 export async function payForThePage(
   doors: BalanceDoors,
   tx: UnboundTransactionLike,
-  /** What step 1 read, when it read a public deposit. Absent, only private money is paid. */
+  /** What `readWhatThePageAsks` read, when it read a public deposit. Absent, only private money is paid. */
   approved?: { readonly pays: PageAskPays; readonly leaves: readonly LeavesTheWallet[] },
   watch: WaitingForTheChain = {}
 ): Promise<string> {

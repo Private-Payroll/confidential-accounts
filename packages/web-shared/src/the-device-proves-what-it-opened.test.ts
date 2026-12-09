@@ -5,9 +5,9 @@
 import { createHash } from 'node:crypto';
 
 import { ContractState } from '@midnight-ntwrk/compact-runtime';
-import { LedgerTransaction } from '@midnight-ntwrk/midnight-js-types';
 import * as Ledger from '@midnightntwrk/ledger-v9';
 import { Transaction } from '@midnightntwrk/ledger-v9';
+import { LedgerTransaction } from '@midnightntwrk/midnight-js-types';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import { describe, expect, it } from 'vitest';
 

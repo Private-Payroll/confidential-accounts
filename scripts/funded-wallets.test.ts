@@ -1,25 +1,28 @@
-/**
- * **THE PAIR A SERVER IS HANDED PAYS DUST ONLY AND RECORDS WHAT IT PAID.**
- *
- * `fundedPartiesOver` is the one construction the stagenet launcher uses. These
- * cases drive the fee payer it builds with a wallet double and read what that
- * fee payer asked the wallet for and what it filed.
- */
-import { describe, it, expect } from 'vitest';
+/** The pair a server is handed pays DUST only, records what it paid, and follows the wallet its holder hands over. */
+import { createServer } from 'node:http';
+
 import { Intent, Transaction } from '@midnightntwrk/ledger-v9';
+import { of } from 'rxjs';
+import { describe, expect, it } from 'vitest';
+
+import { endpointsOf, NETWORK_IDS, networkRecord } from '../src/core/networks.js';
+import { dustCannotDate } from '../src/midnight/fee-payer-stand-ins.test-support.js';
+import type { SponsoredFee } from '../src/midnight/sponsored-fees.js';
+import type { FeePayerHolder } from './fee-payer-held.js';
 import {
   feePayerHeldOver,
-  fundedPartiesOver,
   feePayerViewOf,
+  fundedPartiesOver,
   indexerHttpOf,
-  sponsorWalletOver,
-  type LiveWalletParts
+  type LiveWalletParts,
+  newestBlockTimeAt,
+  sponsorWalletOver
 } from './funded-wallets.js';
-import type { FeePayerHolder } from './fee-payer-held.js';
-import { NETWORK_IDS, endpointsOf, networkRecord } from '../src/core/networks.js';
-import type { SponsoredFee } from '../src/midnight/sponsored-fees.js';
 
-type Call = { method: string; args: unknown[] };
+interface Call {
+  method: string;
+  args: unknown[];
+}
 
 /** A finalised transaction with one intent and no DUST spends, as the ledger shapes one. */
 const spendsNoDust = () =>
@@ -28,18 +31,20 @@ const spendsNoDust = () =>
 /** A transaction as the company's side hands it over: something that writes itself out as bytes. */
 const companyTx = { serialize: () => Uint8Array.of(1) };
 
-const live = (calls: Call[], label: string): LiveWalletParts => {
+const isLiveWalletParts = (parts: object): parts is LiveWalletParts =>
+  ['provider', 'facade'].every((part) => typeof Reflect.get(parts, part) === 'object') &&
+  typeof Reflect.get(parts, 'dust') === 'function';
+
+/** A recording stand-in for a live wallet; `extra` adds members to its facade. */
+const live = (calls: Call[], label: string, extra: object = {}): LiveWalletParts => {
   const rec =
-    (method: string, answer: (...a: any[]) => unknown) =>
-    async (...args: unknown[]) => {
+    (method: string, answer: (...a: unknown[]) => unknown) =>
+    (...args: unknown[]): Promise<unknown> => {
       calls.push({ method: `${label}.${method}`, args });
-      return answer(...args);
+      return Promise.resolve(answer(...args));
     };
-  return {
+  const parts = {
     provider: {
-      zswapSecretKeys: `${label}-shielded`,
-      dustSecretKey: `${label}-dust`,
-      submitTx: rec('submitTx', () => 'ref-1'),
       unshieldedKeystore: { signDataAsync: rec('signDataAsync', () => 'sig') },
       getCoinPublicKey: () => `${label}-coin`,
       getEncryptionPublicKey: () => `${label}-enc`
@@ -51,16 +56,19 @@ const live = (calls: Call[], label: string): LiveWalletParts => {
       },
       submitTransaction: rec('submitTransaction', () => 'ref-1'),
       estimateTransactionFee: rec('estimateTransactionFee', () => 700n),
-      balanceFinalizedTransaction: rec('balanceFinalizedTransaction', (tx: unknown) => ({ recipe: tx })),
-      balanceUnboundTransaction: rec('balanceUnboundTransaction', (tx: unknown) => ({ recipe: tx })),
-      /* A balanced transaction declares what it spends from DUST. */
+      balanceFinalizedTransaction: rec('balanceFinalizedTransaction', (tx) => ({ recipe: tx })),
+      balanceUnboundTransaction: rec('balanceUnboundTransaction', (tx) => ({ recipe: tx })),
       finalizeRecipe: rec('finalizeRecipe', () => spendsNoDust()),
-      signRecipe: rec('signRecipe', (r: unknown) => r),
-      revert: rec('revert', () => undefined)
+      signRecipe: rec('signRecipe', (r) => r),
+      revert: rec('revert', () => undefined),
+      transactionLifecycleService: { state: () => of({ records: [] }) },
+      ...extra
     },
     dust: () => 1n,
     night: () => 1n
   };
+  if (!isLiveWalletParts(parts)) throw new Error('the stand-in lacks a part of a live wallet');
+  return parts;
 };
 
 const sink = (records: SponsoredFee[]) => ({
@@ -68,137 +76,90 @@ const sink = (records: SponsoredFee[]) => ({
     records.push(e);
   }
 });
+const nothingPaid = () => Promise.resolve(null);
+const unheard = () => undefined;
 
-/** Above what the double below estimates, so the cases that are not about the ceiling pass. */
+/** Above what the stand-in estimates, so the cases that are not about the ceiling pass. */
 const CEILING = { perTransaction: 1_000n };
 
 describe('the fee payer handed to the server', () => {
-  /*
-   * RED WHEN: the fee payer's balancing call omits `tokenKindsToBalance`, or
-   * widens it past dust - which pays the company's own legs out of ours - or
-   * when `fundedPartiesOver` builds a fee payer that is not `WalletFeeSponsor`.
-   */
+  /* RED WHEN: the fee payer's balancing widens past DUST or leaves the kinds to the default, or touches the company. */
   it('asks the paying wallet to balance dust and nothing else', async () => {
     const calls: Call[] = [];
     const parties = fundedPartiesOver(
       live(calls, 'payer'),
       live(calls, 'company'),
-      async () => 650n,
+      nothingPaid,
       sink([]),
-      () => {},
+      unheard,
       CEILING
     );
     await parties.sponsor.addFeeAndFinalise(companyTx, new Date(Date.now() + 60_000));
-
-    const balance = calls.find((c) => c.method === 'payer.balanceFinalizedTransaction');
-    expect(balance, 'the paying wallet was never asked to balance').toBeDefined();
-    const options = balance!.args[1] as { tokenKindsToBalance?: unknown };
-    expect(options.tokenKindsToBalance, 'the argument was left to its default').toBeDefined();
-    expect(options.tokenKindsToBalance).toEqual(['dust']);
-    expect(
-      calls.some((c) => c.method.startsWith('company.')),
-      'the company wallet was touched while the fee was paid'
-    ).toBe(false);
+    const balance = calls.filter((c) => c.method === 'payer.balanceFinalizedTransaction').map((c) => c.args[1]);
+    expect(balance).toMatchObject([{ tokenKindsToBalance: ['dust'] }]);
+    expect(calls.filter((c) => c.method.startsWith('company.'))).toEqual([]);
   });
 
-  /*
-   * RED WHEN: the record is not passed through to the fee payer, or the
-   * company, the estimate or the chain's figure is lost on the way.
-   */
+  /* RED WHEN: the record is not passed through, or the company, the estimate or the chain's figure is lost. */
   it('files one row per payment with the company, the estimate and the actual', async () => {
     const records: SponsoredFee[] = [];
-    const calls: Call[] = [];
     const parties = fundedPartiesOver(
-      live(calls, 'payer'),
-      live(calls, 'company'),
-      async () => 650n,
+      live([], 'payer'),
+      live([], 'company'),
+      () => Promise.resolve(650n),
       sink(records),
-      () => {},
+      unheard,
       CEILING
     );
     parties.sponsor.payingFor('acc_demo');
-    const finalised = await parties.sponsor.addFeeAndFinalise(companyTx, new Date(Date.now() + 60_000));
-    await parties.sponsor.submit(finalised);
-
-    expect(records).toHaveLength(1);
-    expect(records[0]!.company).toBe('acc_demo');
-    expect(String(records[0]!.estimated)).toBe('700');
-    expect(String(records[0]!.actual)).toBe('650');
-    expect(records[0]!.ref).toBe('ref-1');
+    await parties.sponsor.submit(await parties.sponsor.addFeeAndFinalise(companyTx, new Date(Date.now() + 60_000)));
+    expect(records).toEqual([
+      { at: expect.any(String), company: 'acc_demo', estimated: 700n, actual: 650n, ref: 'ref-1' }
+    ]);
   });
 
   /* RED WHEN: the refusal for a missing record is removed. */
   it('refuses to build a fee payer with nowhere to record what it pays', () => {
+    const nowhere = { record: undefined };
     expect(() =>
       fundedPartiesOver(
         live([], 'payer'),
         live([], 'company'),
-        async () => null,
-        undefined as never,
-        () => {},
+        nothingPaid,
+        Object.assign(sink([]), nowhere),
+        unheard,
         CEILING
       )
     ).toThrow(/nowhere to record what it pays/);
   });
 
-  /*
-   * RED WHEN: the two halves are built over the wrong wallets - the company
-   * half reporting the paying wallet's keys would put the company's legs in
-   * the hands of the only wallet with spend authority.
-   */
+  /* RED WHEN: the company half is built over the paying wallet, the only one with spend authority. */
   it("the company half carries the company wallet's keys", () => {
-    const parties = fundedPartiesOver(
-      live([], 'payer'),
-      live([], 'company'),
-      async () => null,
-      sink([]),
-      () => {},
-      CEILING
-    );
-    expect(parties.customer.coinPublicKey()).toBe('company-coin');
-    expect(parties.customer.encryptionPublicKey()).toBe('company-enc');
+    const parties = fundedPartiesOver(live([], 'payer'), live([], 'company'), nothingPaid, sink([]), unheard, CEILING);
+    expect([parties.customer.coinPublicKey(), parties.customer.encryptionPublicKey()]).toEqual([
+      'company-coin',
+      'company-enc'
+    ]);
   });
 
-  /*
-   * RED WHEN: `fundedPartiesOver` or `feePayerOver` stops passing the ceiling
-   * through, so the pair a server is handed pays whatever it is given.
-   */
-  it('the fee payer it builds refuses above the ceiling it was given', async () => {
+  /* RED WHEN: the ceiling is not passed through, so the pair a server is handed pays whatever it is given. */
+  it('the fee payer it builds refuses above the ceiling it was given, and is not built without one', async () => {
     const calls: Call[] = [];
-    const parties = fundedPartiesOver(
-      live(calls, 'payer'),
-      live(calls, 'company'),
-      async () => null,
-      sink([]),
-      () => {},
-      { perTransaction: 699n }
-    );
+    const parties = fundedPartiesOver(live(calls, 'payer'), live(calls, 'company'), nothingPaid, sink([]), unheard, {
+      perTransaction: 699n
+    });
     await expect(parties.sponsor.addFeeAndFinalise(companyTx, new Date(Date.now() + 60_000))).rejects.toThrow(
       /expected to cost 700 SPECKs/
     );
-    expect(
-      calls.some((c) => c.method === 'payer.balanceFinalizedTransaction'),
-      'coins were booked above the ceiling'
-    ).toBe(false);
-  });
-
-  /* RED WHEN: the ceiling argument is dropped on the way to the fee payer. */
-  it('and is not built without one', () => {
+    expect(calls.filter((c) => c.method === 'payer.balanceFinalizedTransaction')).toEqual([]);
     expect(() =>
-      fundedPartiesOver(
-        live([], 'payer'),
-        live([], 'company'),
-        async () => null,
-        sink([]),
-        () => {},
-        undefined as never
-      )
+      fundedPartiesOver(live([], 'payer'), live([], 'company'), nothingPaid, sink([]), unheard, { perTransaction: 0n })
     ).toThrow(/no ceiling/);
   });
 });
 
 describe('the fee payer over a held wallet', () => {
-  /** A holder over `first` that hands over `next` once a payment has been made, and writes down every rebuild asked for. */
+  /** A holder over `first` that hands over `next` once rebuilt, and writes down every rebuild asked for. */
   const holderOf = (first: LiveWalletParts, next: LiveWalletParts) => {
     let current = first;
     let waiting: LiveWalletParts | null = null;
@@ -214,8 +175,8 @@ describe('the fee payer over a held wallet', () => {
         waiting = null;
         return current;
       },
-      save: async () => undefined,
-      watchHeight: () => () => undefined
+      save: () => Promise.resolve(),
+      watchHeight: () => unheard
     };
     return {
       holder,
@@ -226,17 +187,11 @@ describe('the fee payer over a held wallet', () => {
     };
   };
 
-  /* RED WHEN: the fee payer keeps paying, after a payment has been sent, with the wallet the holder has replaced. */
+  /* RED WHEN: the fee payer keeps paying, after a payment, with the wallet the holder has replaced. */
   it('pays with the wallet the holder hands over between two payments', async () => {
     const calls: Call[] = [];
     const { holder, rebuilt } = holderOf(live(calls, 'old'), live(calls, 'new'));
-    const sponsor = feePayerHeldOver(
-      holder,
-      async () => null,
-      sink([]),
-      () => {},
-      CEILING
-    );
+    const sponsor = feePayerHeldOver(holder, nothingPaid, sink([]), unheard, CEILING);
     await sponsor.submit(await sponsor.addFeeAndFinalise(companyTx, new Date(Date.now() + 60_000)));
     rebuilt();
     await sponsor.addFeeAndFinalise(companyTx, new Date(Date.now() + 60_000));
@@ -246,22 +201,29 @@ describe('the fee payer over a held wallet', () => {
     ]);
   });
 
+  /* RED WHEN: the old wallet's lifecycle is not read, so a rebuilt wallet takes over while a fee may still land. */
+  it('keeps paying with the old wallet while its lifecycle still awaits an answer', async () => {
+    const calls: Call[] = [];
+    const awaiting = {
+      records: [{ identifiers: ['h1'], state: { _tag: 'Submitted' }, submittedAt: [], protocolVersion: [] }]
+    };
+    const old = live(calls, 'old', { transactionLifecycleService: { state: () => of(awaiting) } });
+    const { holder, rebuilt } = holderOf(old, live(calls, 'new'));
+    const sponsor = feePayerHeldOver(holder, nothingPaid, sink([]), unheard, CEILING);
+    rebuilt();
+    await sponsor.addFeeAndFinalise(companyTx, new Date(Date.now() + 60_000));
+    expect(calls.filter((c) => c.method.endsWith('.balanceFinalizedTransaction')).map((c) => c.method)).toEqual([
+      'old.balanceFinalizedTransaction'
+    ]);
+  });
+
   /* RED WHEN: a balancing the wallet cannot date leaves the holder unasked, so nothing builds the wallet again. */
   it('asks the holder to build the wallet again when its DUST cannot date a spend', async () => {
-    const calls: Call[] = [];
-    const old = live(calls, 'old');
-    old.facade.balanceFinalizedTransaction = async () => {
-      throw new Error('Wallet.Sync: No Dust spend can be dated yet');
-    };
-    const { holder, recovered } = holderOf(old, live(calls, 'new'));
-    const sponsor = feePayerHeldOver(
-      holder,
-      async () => null,
-      sink([]),
-      () => {},
-      CEILING
-    );
-    await expect(sponsor.addFeeAndFinalise(companyTx, new Date(Date.now() + 60_000))).rejects.toThrow(/can be dated/);
+    const cannotDate = await dustCannotDate();
+    const old = live([], 'old', { balanceFinalizedTransaction: () => Promise.reject(cannotDate) });
+    const { holder, recovered } = holderOf(old, live([], 'new'));
+    const sponsor = feePayerHeldOver(holder, nothingPaid, sink([]), unheard, CEILING);
+    await expect(sponsor.addFeeAndFinalise(companyTx, new Date(Date.now() + 60_000))).rejects.toBe(cannotDate);
     expect(recovered).toEqual(['its DUST could not date a spend']);
   });
 });
@@ -272,58 +234,45 @@ describe("the fee payer's view of the network's DUST", () => {
     state: () => ({
       subscribe: ({ next }: { next: (s: unknown) => void }) => {
         next({ dust: { progress: { highestIndex: 41n, isStrictlyComplete: () => complete } } });
-        return { unsubscribe() {} };
+        return { unsubscribe: unheard };
       }
     }),
-    queryTxHistoryByHash: async (h: string) => history[h],
+    queryTxHistoryByHash: (h: string) => Promise.resolve(history[h]),
     dust: { constructor: { configuration: { indexerClientConnection: { indexerHttpUrl: 'https://indexer/graphql' } } } }
   });
 
-  /*
-   * RED WHEN: each fee payer built over a wallet has its own view, so a service that builds one per request forgets
-   * the last payment the network accepted.
-   */
+  /* RED WHEN: each fee payer built over a wallet has its own view, so one built per request forgets the last payment. */
   it('is one per wallet, shared by every fee payer built over it', () => {
-    const facade = running({});
-    const parts = { ...live([], 'payer'), facade: { ...live([], 'payer').facade } };
-    Object.assign(parts.facade, facade);
-    const first = sponsorWalletOver(parts, async () => null).view;
+    const parts = live([], 'payer', running({}));
+    const first = sponsorWalletOver(parts, nothingPaid).view;
     expect(first).toBeDefined();
-    expect(sponsorWalletOver(parts, async () => null).view).toBe(first);
+    expect(sponsorWalletOver(parts, nothingPaid).view).toBe(first);
   });
 
-  /*
-   * RED WHEN: the view says it shows a payment its own history holds without its DUST side.
-   * RED WHEN: the network's newest block is asked of anything but the installed DUST wallet's indexer, or the view is
-   * judged by anything but the block a finished pass reached.
-   */
+  /* RED WHEN: a payment shows without its DUST side, or the newest block is asked of anything but the wallet's indexer. */
   it("shows a payment only when the wallet's history holds its DUST side, and asks the wallet's own indexer", async () => {
     const asked: string[] = [];
     const view = feePayerViewOf(
       running({ shown: { dust: { spentUtxos: [] } }, partly: { unshielded: {} } }),
-      async (url) => {
+      (url) => {
         asked.push(url);
-        return 50n;
+        return Promise.resolve(50n);
       },
-      () => {}
-    )!;
-    expect(await view.shows('shown')).toBe(true);
-    expect(await view.shows('partly')).toBe(false);
-    expect(await view.shows('unknown')).toBe(false);
-    expect(view.applied()).toBe(41n);
-    expect(await view.tip()).toBe(50n);
+      unheard
+    );
+    expect(await view?.shows('shown')).toBe(true);
+    expect(await view?.shows('partly')).toBe(false);
+    expect(await view?.shows('unknown')).toBe(false);
+    expect(view?.applied()).toBe(41n);
+    expect(await view?.tip()).toBe(50n);
     expect(asked).toEqual(['https://indexer/graphql']);
-    expect(view.numbers()).toMatch(/^dust view at block 41 of 50;/);
+    expect(view?.numbers()).toMatch(/^dust view at block 41 of 50;/);
   });
 
   /* RED WHEN: a view part-way through a pass is said to cover the block its last pass reached. */
   it('covers no block while the wallet is part-way through catching up', () => {
-    const view = feePayerViewOf(
-      running({}, false),
-      async () => 50n,
-      () => {}
-    )!;
-    expect(view.applied()).toBeNull();
+    const view = feePayerViewOf(running({}, false), () => Promise.resolve(50n), unheard);
+    expect(view?.applied()).toBeNull();
   });
 
   /* RED WHEN: an object that is not a running wallet is given a view that waits on nothing it can read. */
@@ -334,21 +283,47 @@ describe("the fee payer's view of the network's DUST", () => {
 });
 
 describe('the indexer the fee payer asks for the newest block', () => {
+  /* RED WHEN: the query address is cut from the subscription address by hand, losing a project token or a path. */
   it("IS THE RECORD'S OWN QUERY ADDRESS, CARRYING THE SUBSCRIPTION'S PROJECT TOKEN", () => {
-    for (const id of NETWORK_IDS.filter((n) => networkRecord(n).endpoints !== null)) {
-      const asking = networkRecord(id).endpoints!.projectToken !== null;
+    for (const id of NETWORK_IDS) {
+      const record = networkRecord(id).endpoints;
+      if (record === null) continue;
       const e = endpointsOf(id, () => 'aProjectToken42');
-      /* RED WHEN the query address is cut out of the subscription address by hand, which loses or garbles
-       * the token on a network that asks for one and misses a path that does not end in `/ws`. */
       expect(indexerHttpOf(e.indexerWs), id).toBe(e.indexer);
-      if (asking)
+      if (record.projectToken !== null) {
         expect(new URL(indexerHttpOf(e.indexerWs)).searchParams.get('project_id'), id).toBe('aProjectToken42');
+      }
     }
   });
 
+  /* RED WHEN: an unrecorded subscription address loses its query or keeps its `/ws`. */
   it('an address no record names is the same path over http, without its /ws and with its query kept', () => {
-    /* RED WHEN an unrecorded subscription address loses its query or keeps its `/ws`. */
     expect(indexerHttpOf('wss://indexer.example/graphql/ws?key=k')).toBe('https://indexer.example/graphql?key=k');
     expect(indexerHttpOf('ws://localhost:1/graphql/ws')).toBe('http://localhost:1/graphql');
+  });
+
+  /* RED WHEN: the newest block is asked for by another query than the wallet SDK's, or its time read from another field. */
+  it("reads the newest block's time through the wallet SDK's own block query", async () => {
+    const asked: unknown[] = [];
+    const server = createServer((req, res) => {
+      let body = '';
+      req.on('data', (chunk: Buffer) => (body += chunk.toString()));
+      req.on('end', () => {
+        asked.push(JSON.parse(body));
+        res.setHeader('content-type', 'application/json');
+        res.end(JSON.stringify({ data: { block: { height: 7, hash: 'ab', timestamp: 1_800_000_000_000 } } }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const address = server.address();
+      const port = typeof address === 'object' && address !== null ? address.port : 0;
+      expect(await newestBlockTimeAt(`http://127.0.0.1:${port}/graphql`)).toBe(1_800_000_000_000);
+      expect(asked).toMatchObject([
+        { variables: { offset: null }, query: expect.stringMatching(/query BlockHash\(/u) }
+      ]);
+    } finally {
+      server.close();
+    }
   });
 });

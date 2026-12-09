@@ -257,33 +257,37 @@ const send = (data: unknown, source: unknown): void => {
   Object.defineProperties(event, { data: { value: data }, origin: { value: ASKER }, source: { value: source } });
   window.dispatchEvent(event);
 };
-const page = {
-  postMessage: (m: Record<string, unknown>) => {
-    posted.push(m);
-    if (m['schema'] === READY_PING && asking !== null) {
-      const sending = asking;
-      setTimeout(() => send(sending, page), 0);
+/* One page per test: a reply the last test's page still has in flight is then not from this window's opener. */
+const aPageOpeningTheWindow = () => {
+  const page = {
+    postMessage: (m: Record<string, unknown>) => {
+      posted.push(m);
+      if (m['schema'] === READY_PING && asking !== null) {
+        const sending = asking;
+        setTimeout(() => send(sending, page), 0);
+      }
+      if (m['schema'] === ACT_RELAY_SCHEMA) {
+        const n = Number(m['n']);
+        const reply = (outcome: 'relayed' | 'refused') =>
+          send({ schema: ACT_RELAYED_SCHEMA, nonce: m['nonce'], n, outcome }, page);
+        const doing = answer(n);
+        if (doing === 'hold') held.push(() => reply('relayed'));
+        else setTimeout(() => reply(doing), 0);
+      }
+      if (m['schema'] === ACT_CALL_SCHEMA) {
+        const sending = {
+          schema: ACT_CALLED_SCHEMA,
+          nonce: m['nonce'],
+          n: m['n'],
+          outcome: 'answered',
+          status: 200,
+          body: {}
+        };
+        setTimeout(() => send(sending, page), 0);
+      }
     }
-    if (m['schema'] === ACT_RELAY_SCHEMA) {
-      const n = Number(m['n']);
-      const reply = (outcome: 'relayed' | 'refused') =>
-        send({ schema: ACT_RELAYED_SCHEMA, nonce: m['nonce'], n, outcome }, page);
-      const doing = answer(n);
-      if (doing === 'hold') held.push(() => reply('relayed'));
-      else setTimeout(() => reply(doing), 0);
-    }
-    if (m['schema'] === ACT_CALL_SCHEMA) {
-      const sending = {
-        schema: ACT_CALLED_SCHEMA,
-        nonce: m['nonce'],
-        n: m['n'],
-        outcome: 'answered',
-        status: 200,
-        body: {}
-      };
-      setTimeout(() => send(sending, page), 0);
-    }
-  }
+  };
+  return page;
 };
 const of = (schema: string) => posted.filter((m) => m['schema'] === schema);
 
@@ -338,7 +342,7 @@ beforeEach(async () => {
   gate.built = [];
   gate.wait = Promise.resolve();
   window.location.hash = '#/approve';
-  Object.defineProperty(window, 'opener', { configurable: true, value: page });
+  Object.defineProperty(window, 'opener', { configurable: true, value: aPageOpeningTheWindow() });
   await putWallet();
 });
 

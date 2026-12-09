@@ -25,7 +25,6 @@ contracts/src/witnesses.ts
 # them; that change formats each and takes its line off. One shipped file per line, each one the formatter would change.
 apps/wallet/src/actions/a-page-that-files-past-256-records-anchors-them.test.ts
 apps/wallet/src/actions/actions-each-count-file-runs.test-support.ts
-apps/wallet/src/actions/own-wallet-double.test-support.ts
 apps/wallet/src/actions/seats-the-words-make.test-support.ts
 contracts/test/payroll-is-approved-by-two-of-five-seats.test.ts
 contracts/test/vault-client.test.ts
@@ -76,7 +75,6 @@ src/core/jobs.ts
 src/core/ledger-token.test.ts
 src/core/networks.test.ts
 src/core/networks.ts
-src/core/nothing-else-reads-the-network.test.ts
 src/core/payable-days.ts
 src/core/payee-keys.ts
 src/core/payslip-key.ts
@@ -104,7 +102,6 @@ src/core/wallet-sign-in-ask.ts
 src/core/wallet-unlock.ts
 src/core/what-a-record-pays-is-what-its-address-names.test.ts
 src/db/company-record-kinds.test.ts
-src/fee-payer/service.test.ts
 src/fee-payer/service.ts
 src/midnight/a-coin-a-vault-never-claims-is-refused.test.ts
 src/midnight/a-company-is-created-in-two-steps.test.ts
@@ -114,7 +111,6 @@ src/midnight/a-failed-parameter-fetch-reads-as-it-happened.test.ts
 src/midnight/a-fee-payer-registers-only-its-own-night.test.ts
 src/midnight/a-ledger-on-a-fake-chain.test-support.ts
 src/midnight/a-transaction-is-built-for-the-recorded-network.test.ts
-src/midnight/a-vault-calls-only-its-own-company-account.test.ts
 src/midnight/a-vault-ledger-on-a-fake-chain.test-support.ts
 src/midnight/a-vault-payment-is-affordable-and-leaves-by-the-right-door.test.ts
 src/midnight/account-deploy.ts
@@ -140,7 +136,6 @@ src/midnight/contract-actions.ts
 src/midnight/contract-authority-read.ts
 src/midnight/contract-history.test.ts
 src/midnight/contract-history.ts
-src/midnight/contract-modules.ts
 src/midnight/contract-state-at.ts
 src/midnight/contract-state-fields.ts
 src/midnight/decoded-state.test.ts
@@ -167,7 +162,6 @@ src/midnight/job-runner.test.ts
 src/midnight/job-runner.ts
 src/midnight/ledger.ts
 src/midnight/maintenance-plan.ts
-src/midnight/network.test.ts
 src/midnight/network.ts
 src/midnight/no-refusal-names-a-project-token.test.ts
 src/midnight/note-index-against-the-chain.test.ts
@@ -178,8 +172,6 @@ src/midnight/one-off-record.ts
 src/midnight/one-run-pays-one-token-in-one-form.test.ts
 src/midnight/partial-contract.ts
 src/midnight/pay-key-commitment.ts
-src/midnight/pay-key-round.test.ts
-src/midnight/pay-key-round.ts
 src/midnight/payment-plan.test.ts
 src/midnight/payment-plan.ts
 src/midnight/payout-tree.test.ts
@@ -229,13 +221,10 @@ src/midnight/signed-change-fold.ts
 src/midnight/spending-policy-record.test.ts
 src/midnight/spending-policy-record.ts
 src/midnight/spending-policy.test.ts
-src/midnight/sponsor.test.ts
-src/midnight/sponsor.ts
 src/midnight/sponsored-fees.test.ts
 src/midnight/sponsored-fees.ts
 src/midnight/super-admin-request.ts
 src/midnight/the-company-chooses-the-service-its-calls-go-through.test.ts
-src/midnight/the-company-lets-go.test.ts
 src/midnight/the-fee-payer-never-spends-its-own-night.test.ts
 src/midnight/the-history-check-is-the-ledgers.test.ts
 src/midnight/the-indexer-is-read-in-the-form-5-takes.test.ts
@@ -252,7 +241,6 @@ src/midnight/vault-coins.test.ts
 src/midnight/vault-coins.ts
 src/midnight/vault-committee.test.ts
 src/midnight/vault-committee.ts
-src/midnight/vault-contract.test.ts
 src/midnight/vault-contract.ts
 src/midnight/vault-details.ts
 src/midnight/vault-info-record.test.ts
@@ -271,8 +259,6 @@ src/midnight/vault-refusals.ts
 src/midnight/vault-start.test.ts
 src/midnight/vault-start.ts
 src/midnight/vault-step-notes.ts
-src/midnight/vault-witness-binding.test.ts
-src/midnight/wallet.ts
 src/midnight/what-a-balance-books.test.ts
 src/midnight/what-a-device-may-persist.test.ts
 src/midnight/what-a-device-may-persist.ts
@@ -306,7 +292,6 @@ src/testing/writes-over-a-send.ts
 src/wiring/a-fee-payers-merge-keeps-the-deposits-identifiers.test.ts
 src/wiring/a-public-deposit-is-exactly-what-was-asked.test.ts
 src/wiring/chain-refuses-writes.test.ts
-src/wiring/chain-sends-a-vault-transaction.test.ts
 src/wiring/chain-writes-one-at-a-time.test.ts
 src/wiring/handed-in-wallets.ts
 src/wiring/money-goes-only-into-contracts-born-held.test.ts

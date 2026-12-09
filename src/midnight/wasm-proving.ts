@@ -2,9 +2,9 @@
  * Proving in this process, with no proof server, so the private input never leaves the device that builds it.
  * Each key location goes to exactly one prover (zkir-v3 for a contract's circuits, zkir-v2 for the network's), here or in a browser.
  */
-import { parseContractKeyLocation } from '@midnight-ntwrk/compact-js/effect/ContractKeyLocation';
-import type { ProofProvider } from '@midnight-ntwrk/midnight-js-types';
+import { parseContractKeyLocation } from '@midnightntwrk/compact-js/effect/ContractKeyLocation';
 import type { ProvingProvider } from '@midnightntwrk/ledger-v9';
+import type { ProofProvider } from '@midnightntwrk/midnight-js-types';
 
 import { messageOf } from '../core/what-was-thrown.js';
 
@@ -153,7 +153,7 @@ export function provingProviderFor(source: KeyMaterialSource, engines: ZkirEngin
 
 /** A proof provider that proves in this process, with the prover choice above. */
 export async function wasmProofProvider(source: KeyMaterialSource): Promise<ProofProvider> {
-  const { createLedger9ProofProvider } = await import('@midnight-ntwrk/midnight-js-types');
+  const { createLedger9ProofProvider } = await import('@midnightntwrk/midnight-js-types');
   return createLedger9ProofProvider(provingProviderFor(source));
 }
 

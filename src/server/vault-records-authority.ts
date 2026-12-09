@@ -1,7 +1,7 @@
 // Who may read and file a vault's records: a member of the checked company that keeps the vault and whose account it pins.
 // Every other answer is no, and a chain that cannot be read is thrown, never answered as a no.
 import type { ContractState } from '@midnight-ntwrk/compact-runtime';
-import type { PublicDataProvider } from '@midnight-ntwrk/midnight-js-types';
+import type { PublicDataProvider } from '@midnightntwrk/midnight-js-types';
 import express from 'express';
 
 import type { Hex } from '../core/crypto.js';

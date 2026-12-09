@@ -83,7 +83,7 @@ const providersFor = (state: unknown) => {
  * The SDK seam, mirrored. `findDeployedPartialContract` imports the module
  * dynamically at call time, so `vi.doMock` here governs it.
  */
-vi.doMock('@midnight-ntwrk/midnight-js-contracts', () => ({
+vi.doMock('@midnightntwrk/midnight-js-contracts', () => ({
   verifyContractState: async (verifierKeys: Array<[string, Uint8Array]>, servedState: any) => {
     const state = servedState.deserialize();
     const bad = verifierKeys

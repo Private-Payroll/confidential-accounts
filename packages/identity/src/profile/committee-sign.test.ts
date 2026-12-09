@@ -1,5 +1,5 @@
-import { TEST_MNEMONIC } from '@midnight-ntwrk/testkit-js';
 import * as L from '@midnightntwrk/ledger-v9';
+import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import { describe, expect, it } from 'vitest';
 
 import type { Identity } from '../keys/derivation.js';

@@ -9,7 +9,7 @@ import {
   asContractAddress,
   type PublicDataProvider,
   type SerializedContractState,
-} from '@midnight-ntwrk/midnight-js-types';
+} from '@midnightntwrk/midnight-js-types';
 import { decodedState } from './decoded-state.js';
 
 /** Which block to read at, as the indexer takes it; the newest when left out. */

@@ -268,6 +268,19 @@ describe("WHERE A PROPOSAL STANDS, READ FROM THE ACCOUNT'S HISTORY IN THE WORKER
     expect([asA[hex(byA.id)]!.raisedHere, asB[hex(byB.id)]!.raisedHere]).toEqual([true, true]);
     /* RED WHEN: a seat that approved, or never touched, another seat's proposal is read as its raiser - the wallet then builds a withdrawal the account refuses. */
     expect([asA[hex(byB.id)]!.raisedHere, asB[hex(byA.id)]!.raisedHere]).toEqual([false, false]);
+    const mixed = [...account].map((c, i) => (i % 2 === 0 ? c.toUpperCase() : c)).join('');
+    /* RED WHEN: the spelling asked with is the account's own, so no other spelling is tried. */
+    expect(mixed).not.toBe(account);
+    /* RED WHEN: the witness hashes the account's address as anything but its 32 bytes, so a raise's withdraw key changes. */
+    expect(hex(sim.ledger.proposalHolds.lookup(byA.id).withdrawKey)).toBe(
+      hex(pureCircuits.withdrawKeyOf(pureCircuits.withdrawSecretOf(A.secretKey, sim.selfBytes(), byA.id)))
+    );
+    const mixedA = await roundsAsked(history, ids, { account: mixed, signingSecret: hex(A.secretKey) });
+    /* RED WHEN: a seat asked about its account in another spelling makes another withdraw key than its witness made. */
+    expect(mixedA[hex(byA.id)]!.raisedHere).toBe(true);
+    const mixedB = await roundsAsked(history, ids, { account: mixed, signingSecret: hex(B.secretKey) });
+    /* RED WHEN: a seat's approval marker over its account in another spelling is not the one over the account's own. */
+    expect([mixedB[hex(byA.id)]!.approvedHere, asB[hex(byA.id)]!.approvedHere]).toEqual([true, true]);
     const elsewhere = await roundsAsked(history, ids, { account: 'ad'.repeat(32), signingSecret: hex(A.secretKey) });
     /* RED WHEN: the withdraw key is made over another account than the one asked about. */
     expect(elsewhere[hex(byA.id)]!.raisedHere).toBe(false);

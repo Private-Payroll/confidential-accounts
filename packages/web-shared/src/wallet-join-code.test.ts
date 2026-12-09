@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
-import { TEST_MNEMONIC } from '@midnight-ntwrk/testkit-js';
+import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import { identityFromWords } from 'midnight-identity';
 import { parseAsk, type JoinCodeRequest } from 'midnight-identity/profile/request';
 import { joinCodeAnswerFor, signJoinCode } from 'midnight-identity/profile/join-code';

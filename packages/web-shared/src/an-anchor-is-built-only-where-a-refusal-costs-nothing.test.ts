@@ -26,6 +26,7 @@ import { readRoutesOver } from '../../../src/testing/service-routes-in-memory.js
 import { viewOver } from '../../../src/testing/writes-over-a-send.js';
 import { anchorPlacementOf, buildAnchorCall, buildRecoverAnchorCall } from './anchor-call-builder.js';
 import { anchorServiceThrough } from './anchored-through-the-view.js';
+import { COMPANY_ADDRESS_NOT_VALID } from './company-address-refused.js';
 import {
   accountDeployedIn,
   anchorHeadsAfter,
@@ -155,7 +156,6 @@ describe('ONE ANCHOR CALL', () => {
     for (const bad of [
       { previous: 'ab' },
       { batch: 'cd'.repeat(31) },
-      { account: 'nobody' },
       /* RED WHEN: a call naming no approvals, or no root, is built: it would bind nothing the batch was judged against. */
       { held: { ...HELD, approvals: 0 } },
       { held: { ...HELD, signerRoot: 'zz' } }
@@ -172,6 +172,17 @@ describe('ONE ANCHOR CALL', () => {
         })
       ).rejects.toThrow();
     }
+    /* RED WHEN: an account that is not a contract address is refused in other words than the signer's, or after building. */
+    await expect(
+      buildAnchorCall(depsWith(log, txOf({ entryPoint: 'anchor' })), {
+        account: 'nobody',
+        material,
+        chain,
+        previous: PREVIOUS,
+        batch: BATCH,
+        held: HELD
+      })
+    ).rejects.toThrow(COMPANY_ADDRESS_NOT_VALID);
     expect(log).toEqual([]);
   });
 });

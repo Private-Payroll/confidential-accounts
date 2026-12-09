@@ -6,7 +6,7 @@
  * their own reader. It imports nothing but the reader's type, so a service or a
  * wallet screen can use it without loading the worker.
  */
-import type { PublicDataProvider } from '@midnight-ntwrk/midnight-js-types';
+import type { PublicDataProvider } from '@midnightntwrk/midnight-js-types';
 
 /** The vault, the commitment tree, the ledger's parameters and the account, as one block holds them. */
 export interface VaultAtOneBlock {
