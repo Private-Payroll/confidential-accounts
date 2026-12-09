@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '../testing/render.js';
 import { Buffer as PolyfillBuffer } from 'buffer/';
 import * as L from '@midnightntwrk/ledger-v9';
-import { TEST_MNEMONIC } from '@midnight-ntwrk/testkit-js';
+import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import { identityFromWords, newWords, secretFromWords } from 'midnight-identity/keys/derivation';
 import { parseAsk } from 'midnight-identity/profile/request';
 import type { CommitteeRequest } from 'midnight-identity/profile/request';

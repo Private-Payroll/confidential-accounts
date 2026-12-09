@@ -1,36 +1,22 @@
 /**
- * The Compact compiler this repository is written against, where to get it, and the proof server image that
- * goes with it. The compiled contracts are build output and the compiler is a release asset, one per machine,
- * so a clone needs one written-down version to fetch; a contract built by another compiler expects another
- * runtime and the chain only says so at a deploy. Kept apart from the program that fetches it so the choice
- * can be read and checked without downloading anything.
+ * The Compact compiler this repository is written against, where to get it, and the proof server that goes with it.
+ * A contract built by another compiler expects another runtime, and the chain only says so at a deploy.
  */
 
 /** The pinned release. */
-export const COMPACTC_VERSION = '0.36.1';
+export const COMPACTC_VERSION = '0.37.0';
+
+/** What the compiler reports when asked: the release without any candidate suffix. */
+export const COMPACTC_REPORTS = COMPACTC_VERSION.replace(/-.*$/, '');
+
+/** The Compact language the pinned compiler accepts, which every contract's `pragma language_version` names exactly. */
+export const COMPACT_LANGUAGE_VERSION = '0.29.0';
 
 /**
- * What the compiler reports when asked. It is not always the release name: a
- * candidate suffix is part of how a release is published and not part of what
- * the binary calls itself, so the two are written down separately rather than
- * derived from one another and hoped about.
- *
- * They are the same string for this release. They stay two constants because
- * the day a candidate is pinned again they differ again, and a single constant
- * would have to be split under pressure.
+ * The proof server image every script and door starts, built from the same ledger release as the compiler's keys.
+ * It proves with the ZKIR the compiler builds circuit keys with; the prove-every-circuit check confirms they agree.
  */
-export const COMPACTC_REPORTS = '0.36.1';
-
-/**
- * The proof server image every script and door starts, and the one the version check compares a running server
- * against. It is the image the pinned ledger release builds, so it lives here beside the compiler and nowhere else:
- * a script that needs it asks the maintainer's pin script for `PROOF_SERVER_IMAGE`.
- *
- * This server proves with an older ZKIR (3.2.0) than the one the compiler builds circuit keys with (3.2.1). The two
- * are not guaranteed to agree on every circuit, so a circuit the server cannot prove with its key is only found by
- * proving each one; the prove-every-circuit check is what confirms the keys and this server agree.
- */
-export const PROOF_SERVER_IMAGE = 'midnightntwrk/proof-server:9.0.1';
+export const PROOF_SERVER_IMAGE = 'midnightntwrk/proof-server:9.0.2';
 
 const RELEASE = 'https://github.com/LFDT-Minokawa/compact/releases/download';
 
@@ -43,11 +29,9 @@ const TARGETS = {
 };
 
 /**
- * The release target for a machine, or a refusal naming what would resolve it.
- *
- * A machine with no published compiler is a real answer rather than an error:
- * there is a way through it, and the refusal says what it is instead of leaving
- * somebody to find out that the environment variable exists.
+ * The release target for a machine.
+ * @param {string} platform @param {string} arch as Node names them
+ * @returns {string} @throws {Error} when no compiler is published for that machine, naming the way through
  */
 export function targetFor(platform, arch) {
   const target = TARGETS[`${platform}/${arch}`];
@@ -61,37 +45,35 @@ export function targetFor(platform, arch) {
   return target;
 }
 
-/** The asset that target is published as. */
+/**
+ * The asset that target is published as.
+ * @param {string} platform @param {string} arch @returns {string}
+ */
 export function releaseAsset(platform, arch) {
   return `compactc_v${COMPACTC_VERSION}_${targetFor(platform, arch)}.zip`;
 }
 
-/** Where that asset is published. */
+/**
+ * Where that asset is published.
+ * @param {string} asset @returns {string}
+ */
 export function releaseUrl(asset) {
   return `${RELEASE}/compactc-v${COMPACTC_VERSION}/${asset}`;
 }
 
 /**
- * Where a fetched compiler is unpacked.
- *
- * Under the directory the Compact devtools already use, and laid out the way
- * they lay it out, so a compiler fetched here is found by every build step
- * without anything being told where it went. The version is in the path, so a
- * second version installed later neither overwrites this one nor is mistaken
- * for it.
+ * Where a fetched compiler is unpacked, laid out as the Compact devtools lay it out, the version in the path.
+ * @param {string} home @param {string} platform @param {string} arch @returns {string}
  */
 export function installDir(home, platform, arch) {
   return `${home}/.compact/versions/${COMPACTC_VERSION}/${targetFor(platform, arch)}`;
 }
 
 /**
- * What is wrong with the version a compiler reports, or null if nothing is.
- *
- * Matched on what the binary says rather than on the release name, because
- * those differ, and by containment rather than equality, because a build
- * carrying extra words about itself is still that build.
+ * What is wrong with a compiler's version (a build may add words about itself) or the language every pragma names.
+ * @param {unknown} reported `compactc --version` @param {unknown} language `--language-version` @returns {string | null}
  */
-export function versionProblem(reported) {
+export function versionProblem(reported, language) {
   if (typeof reported !== 'string' || reported.trim() === '') {
     return 'the compiler did not say which version it is, so it cannot be the pinned one';
   }
@@ -100,6 +82,12 @@ export function versionProblem(reported) {
       `this repository is written against Compact compiler ${COMPACTC_VERSION} and found "${reported.trim()}". ` +
       'A contract built by another compiler expects another runtime, and nothing says so until it is deployed. ' +
       'Remove the fetched compiler and fetch it again, or point COMPACT_HOME at one of the pinned version.'
+    );
+  }
+  if (typeof language !== 'string' || language.trim() !== COMPACT_LANGUAGE_VERSION) {
+    return (
+      `the contracts are written in Compact language ${COMPACT_LANGUAGE_VERSION} and the compiler speaks ` +
+      `"${String(language ?? '').trim()}", so it refuses every contract's pragma.`
     );
   }
   return null;

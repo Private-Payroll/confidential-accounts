@@ -1,19 +1,4 @@
-/**
- * **EVERY VERSION OF THE CONTRACTS THIS PRODUCT HAS RELEASED, NEWEST FIRST.**
- *
- * Built into the wallet's own release and never fetched, so a contract on chain
- * is judged against what this code itself says was released. Each version holds
- * the digest of every verifier key of the company's account, its vaults and the
- * registry, by circuit and by key slot; the versions a contract may be updated
- * to it from; whether runs still open must finish before that update; and
- * whether the version is withdrawn. A version's number is written here and
- * nowhere else.
- *
- * Each digest is SHA-256 over the key file exactly as the compiler wrote it,
- * header included, which is also exactly what the ledger hands back for the slot
- * holding it. The newest entry is this build, held equal to its compiled keys by
- * `apps/wallet/the-newest-released-version-is-this-build.test.ts`.
- */
+// Every version of the contracts this product has released, newest first, each key held by the SHA-256 of its file.
 
 /** A verifier-key slot of an operation: `v2` for a key of the older proving system, `v3` for the newer. */
 export type KeySlot = 'v2' | 'v3';
@@ -68,16 +53,16 @@ export const RELEASED_VERSIONS: readonly ReleasedVersion[] = [
         setVaultThreshold: { v3: '6ed1104fe5e007166c7cf1e7d0da39ae659198a40635eb7ea87db222710ff54e' }
       },
       vault: {
-        batchPayout: { v3: '4f8fc8450b99eb66615a88fe0a8a6cbb29c0b7483fc8bf42082566ca6116d5df' },
-        deposit: { v3: 'a305e9ddedd5b31896585b75823d08d1cbd157dbe1aa715445190265de6a56a8' },
+        batchPayout: { v3: '7e87e32f82ec64b3c3864dfedf32041461a097a1e618498ca2908b682b695a75' },
+        deposit: { v3: '84fcbe9d31c9c863c08929b374affc1b89235c1e997b6425cb63fefa95044852' },
         depositUnshielded: { v3: 'c6e0c00de8be264e091c2bf8ddfdc68661ca14f2d68fb6769f455dfaba5f13bc' },
         forgetUnshielded: { v3: '3939a6d3152125bbc1b9a1538421159a47034cb9663a1d30e09ca771fc7d5495' },
-        mergeNotes: { v3: 'a8fc5fb4f70cf0a755632ac221a87bc814f884aa74987ea17e5d6175e60a031f' },
-        payout: { v3: '72bdbe90b1c35780fe3e311d05e400a7a50647d8f4e8196648b034e2c5642cd2' },
+        mergeNotes: { v3: 'd498ae69be6faefdb081624b6aee5f8fd84f711ce7cd2ea786338e8fedac928b' },
+        payout: { v3: '33a7708337e01dfa2ec1e00963f13d38761e10d0eb12697838535aec8748fa0a' },
         payoutUnshielded: { v3: '8963859292daaaa873e7f980c4eebb3ddbacbc3262791bad6ce6f2a9670e9bb8' },
         retire: { v3: 'ea2af724a821a53e55eec4abd5515549fd7735d2b8fc8d56e3d61214e6f83904' },
         setNonceSecret: { v3: '93fa853ae4b424bfb10c8dc367417d33ff62318ac03f1402a82d9258b6d3d263' },
-        splitNote: { v3: '74192378e5dc0a70a43d10ee203c34d6ec745f331ba9b688e75499806630522b' },
+        splitNote: { v3: 'de0ef31226724515d433d203b6fb8c1c7a669ff736b69cb84c08771f5b215dd0' },
         writeSecretCopy: { v3: '8a14bdfaccb660d5e15afd47be62031dc501527469eb2ad7a1e8dfb8ce3f1289' }
       },
       registry: {
@@ -112,10 +97,9 @@ export function expectedKeysOf(
 const DIGEST = /^[0-9a-f]{64}$/u;
 
 /**
- * What is wrong with a released list, or nothing: a version number used twice,
- * a list not newest first, a version reached from one that is not older and
- * listed, a contract with no circuits, or a circuit with no slot or a digest
- * that is not one.
+ * What is wrong with a released list: a repeated or out-of-order version, an unknown or newer source, or an empty or malformed key.
+ * @param list the released versions, newest first
+ * @returns each refusal, or none
  */
 export function releasedListRefusals(list: readonly ReleasedVersion[]): string[] {
   const out: string[] = [];

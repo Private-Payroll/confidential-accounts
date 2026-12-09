@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { TEST_MNEMONIC } from '@midnight-ntwrk/testkit-js';
+import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import { identityFromWords } from 'midnight-identity';
 import { generateMnemonic } from '@scure/bip39';
 import { wordlist } from '@scure/bip39/wordlists/english.js';

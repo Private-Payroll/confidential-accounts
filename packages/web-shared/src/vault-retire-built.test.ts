@@ -1,7 +1,7 @@
 /** A vault's retire is built from the device against the proposal its signers approved and its salt, proved against
  * the account's state at the block read, with a call builder and prover that record what they were handed. */
-import { LedgerTransaction } from '@midnight-ntwrk/midnight-js-types';
 import * as L from '@midnightntwrk/ledger-v9';
+import { LedgerTransaction } from '@midnightntwrk/midnight-js-types';
 import { describe, expect, it } from 'vitest';
 
 import { workerDepsWith } from '../../../src/testing/a-worker-built-with-only-what-a-test-hands-it.js';

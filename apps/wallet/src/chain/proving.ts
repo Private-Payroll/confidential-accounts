@@ -8,7 +8,7 @@ import type {
 import type { KeyMaterialProvider } from '@midnightntwrk/zkir-v2';
 import { makePinnedKeyMaterialProvider } from './key-material.js';
 import { describeFailure } from '../lib/failure-text.js';
-import { createLedger9ProofProvider } from '@midnight-ntwrk/midnight-js-types';
+import { createLedger9ProofProvider } from '@midnightntwrk/midnight-js-types';
 import { provedTransaction, type Provable } from '../../../../packages/web-shared/src/vault-proof-workers.js';
 
 /**

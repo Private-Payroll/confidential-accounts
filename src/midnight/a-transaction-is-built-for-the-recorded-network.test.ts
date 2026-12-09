@@ -7,7 +7,7 @@ import { describe, it, expect } from 'vitest';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { assertValidMidnightConfig } from '@midnight-ntwrk/midnight-js-utils';
+import { assertValidMidnightConfig } from '@midnightntwrk/midnight-js-utils';
 import { midnightProviders, transactionSettingsFor } from './providers.js';
 import { accountModuleFor } from './contract-modules.js';
 import { INTENT_LIFETIME_MS } from './intent-lifetime.js';

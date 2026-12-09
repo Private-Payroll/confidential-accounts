@@ -1,13 +1,14 @@
 import type { ReactNode } from 'react';
 import { Button, Card, CardContent, Section } from 'vaults-ui';
+
 import { dustFromSpecks, nightFromStars } from '../chain/amount.js';
-import { STAGE_WORDS } from '../chain/send.js';
 import type { SendState } from '../chain/send.js';
-import { CopyButton } from '../components/ui.js';
+import { STAGE_WORDS } from '../chain/send.js';
 import { StatusAlert } from '../components/status.js';
+import { CopyButton } from '../components/ui.js';
 import { GLYPH, Glyph } from '../glyphs.js';
 import type { WakeState } from './send-hooks.js';
-import { Bytes, PROVING_USUALLY_MS, Refusal, asClock, shortUnshieldedOrPayee } from './send-parts.js';
+import { asClock, Bytes, PROVING_USUALLY_MS, Refusal, shortUnshieldedOrPayee } from './send-parts.js';
 
 type Stage<N extends SendState['name']> = Extract<SendState, { readonly name: N }>;
 
@@ -46,14 +47,7 @@ export function WorkingCard({
     >
       <Card>
         <CardContent className="flex flex-col gap-3">
-          {/* The wallet's own clock, on screen. Never a still frame:
-           * the engine re-emits every second and this line moves. */}
-          {/* `data-clock` is a HANDLE, not a style. The screenshot driver has
-           * to wait for the clock to reach a minute to photograph the
-           * waiting screen a minute in, and a duration went in the prose
-           * beside it — so a walker matching the page for the text `1m`
-           * now matches the sentence instead of the clock, instantly, and
-           * photographs zero seconds while reporting a minute. */}
+          {/* `data-clock` is how a screenshot driver finds the clock: the prose beside it also names durations. */}
           <p
             data-clock=""
             className="m-0 font-mono text-3xl tracking-tight tabular-nums text-foreground"
@@ -66,24 +60,14 @@ export function WorkingCard({
           </p>
           {engineState.stage === 'proving' && (
             <>
-              {/* HONEST PROGRESS: how long this usually takes, and where the
-               * number came from. Never a bar pretending to know a
-               * percentage — nothing on this screen can know one. */}
+              {/* A proof reports no progress, so the screen gives the usual time and no percentage. */}
               <p className="m-0 text-sm text-muted-foreground">
                 On a laptop this usually finishes in around {asClock(PROVING_USUALLY_MS)}. A phone has never been
                 measured and may be several times that. There is no percentage to show you — a proof does not report its
                 own progress — so the clock above is the honest one.
               </p>
               <WakeNote wake={wake} />
-              {/*
-               * THE TAB THAT DIES ANYWAY GETS THE TRUTH, AND TODAY THE
-               * TRUTH IS THAT IT DID NOT HAPPEN. Nothing is submitted
-               * while a proof is being built, so no money moved and
-               * nothing is pending. The record's whole value is that it
-               * distinguishes SUBMITTED from NEVER STARTED, and this
-               * state is firmly the second — so the screen says so rather
-               * than implying it might still land.
-               */}
+              {/* Nothing is submitted while the proof is built, so a closed tab means the payment never happened. */}
               <StatusAlert tone="warning" role={null} title="Stay on this screen.">
                 <p className="m-0">
                   Nothing has been sent yet. If this tab closes, or the browser is put to sleep or switched away from on
@@ -99,12 +83,7 @@ export function WorkingCard({
   );
 }
 
-/**
- * WHETHER THE BROWSER IS KEEPING THE SCREEN ON — and the refusal is a
- * SENTENCE, never a silence. THE RULE: *"its absence is a state, not
- * an error."* A browser that will not hold the lock still proves, so the
- * screen asks the person to do the one thing the browser would not.
- */
+/** Whether the browser keeps the screen awake; one that will not still proves, so the person is asked to keep it awake. */
 function WakeNote({ wake }: { readonly wake: WakeState }): ReactNode {
   if (wake === 'held') {
     return (
@@ -124,6 +103,12 @@ function WakeNote({ wake }: { readonly wake: WakeState }): ReactNode {
     );
   }
   return null;
+}
+
+/** The failure as it came, for the person's records and for support; nothing when there is none. */
+function FailureDetails({ details }: { readonly details: string | undefined }): ReactNode {
+  if (details === undefined) return null;
+  return <p className="m-0 text-xs text-muted-foreground break-all">Details, for support: {details}</p>;
 }
 
 function CancelledCard({ reset }: { readonly reset: () => void }): ReactNode {
@@ -156,9 +141,9 @@ function RefusedCard({
     <Section list={false} box={false} aria-label="This payment was refused." title="This payment was refused.">
       <Card>
         <CardContent className="flex flex-col gap-4">
-          {/* The engine's message says what happened and that nothing moved —
-           * verbatim, never rewritten (§3, an old habit). */}
+          {/* The engine's message is shown as it came: it says what happened and that nothing moved. */}
           <Refusal>{engineState.message}</Refusal>
+          <FailureDetails details={engineState.details} />
           <p className="m-0">
             <Button type="button" variant="outline" onClick={reset}>
               Start again
@@ -186,8 +171,6 @@ function FailedCard({
     >
       <Card>
         <CardContent className="flex flex-col gap-4">
-          {/* A RESOLVED middle — the chain itself answered, so unlike
-           * the unknown state this one is allowed the word "failed". */}
           <Refusal>{engineState.message}</Refusal>
           <div>
             <p className="m-0 text-sm text-muted-foreground">
@@ -196,6 +179,7 @@ function FailedCard({
             {engineState.identifiers.map((id) => (
               <Bytes key={id}>{id}</Bytes>
             ))}
+            <FailureDetails details={engineState.details} />
           </div>
           <p className="m-0">
             <Button type="button" variant="outline" onClick={reset}>
@@ -255,8 +239,8 @@ function UnknownCard({ engineState }: { readonly engineState: Stage<'unknown'> }
     <Section
       list={false}
       box={false}
-      aria-label="Whether this sent is not known."
-      title="Whether this sent is not known."
+      aria-label="We do not know yet whether this payment went through."
+      title="We do not know yet whether this payment went through."
     >
       <StatusAlert tone="warning" role="alert">
         <div className="flex flex-col gap-3 text-foreground">
@@ -267,10 +251,9 @@ function UnknownCard({ engineState }: { readonly engineState: Stage<'unknown'> }
               <Bytes key={id}>{id}</Bytes>
             ))}
             <CopyButton kit text={engineState.identifiers.join('\n')} label="Copy the identifiers" />
+            <FailureDetails details={engineState.details} />
           </div>
-          {/* The middle is WATCHED, always — stillWaiting can no
-           * longer be false, and the copy button above is a courtesy,
-           * never the remedy. */}
+          {/* The unknown state is always watched; copying the identifiers is a courtesy, never the remedy. */}
           <p className="m-0 text-sm" role="status" aria-live="polite">
             Still confirming — this wallet is watching the chain and will say sent or failed on its own. This payment is
             also carried on the home screen until it settles. Do not send it again.

@@ -95,7 +95,7 @@ export function indexerNoteEvents(
  * that answers.
  */
 async function servedEventsOf(where: string, served: unknown): Promise<ServedEvent[]> {
-  const { Event } = await import('@midnight-ntwrk/midnight-js-protocol/v9');
+  const { Event } = await import('@midnightntwrk/midnight-js-protocol/v9');
   if (!Array.isArray(served)) {
     throw new NoteIndexUnreadable(
       `the indexer's answer about ${where} carries no event list. Nothing is recorded.`);

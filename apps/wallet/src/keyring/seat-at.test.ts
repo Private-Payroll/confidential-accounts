@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { TEST_MNEMONIC } from '@midnight-ntwrk/testkit-js';
+import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import { identityFromWords } from 'midnight-identity/keys/derivation';
 import type { CompanyLabel } from 'midnight-identity/profile/company-label';
 import type { Hex } from '../../../../src/core/crypto.js';

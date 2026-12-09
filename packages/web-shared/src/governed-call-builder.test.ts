@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-import { ContractState } from '@midnight-ntwrk/compact-runtime';
+import { CompactError, ContractState } from '@midnight-ntwrk/compact-runtime';
 import * as Ledger from '@midnightntwrk/ledger-v9';
 import { describe, expect, it } from 'vitest';
 
@@ -617,9 +617,11 @@ describe('ONE GOVERNED CALL', () => {
       expect(log).toEqual([]);
     }
     const log: string[] = [];
-    await expect(
-      build(depsWith(log, []), { account: 'c0'.repeat(31), order: approve, material, chain })
-    ).rejects.toThrow(/not for a company account/u);
+    /* RED WHEN: an account that is not a contract address is refused by anything but the runtime's address check, or after building. */
+    const notAnAccount = build(depsWith(log, []), { account: 'c0'.repeat(31), order: approve, material, chain });
+    await expect(notAnAccount).rejects.toThrow(CompactError);
+    await expect(notAnAccount).rejects.toThrow(/^Value (?:c0){31} is not a contract address$/u);
+    expect(log).toEqual([]);
     const { scope: _s, ...before } = material;
     await expect(
       build(depsWith(log, []), { account: ACCOUNT, order: approve, material: before, chain })

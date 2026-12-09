@@ -32,6 +32,7 @@ test('the list is every file a key test loads, this workflow and this list', () 
       'scripts/compile-vault.sh',
       'scripts/contract-sources.mjs',
       'scripts/contract-version.mjs',
+      'scripts/contract-source-map.mjs',
       'scripts/fetch-proving-parameters.ts',
       'scripts/fetch-proving-parameters-rules.ts',
       'scripts/artifact-freshness.ts',

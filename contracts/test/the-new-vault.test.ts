@@ -348,7 +348,7 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
       const tree = treeOf(commitment, [copyFor(1)]);
       const run = await w.approved(secretLeaf(w.self, ZERO, commitment, tree, 9), [0n], 409);
       await w.call('setNonceSecret', run.runOf(0), ZERO, commitment, tree.root, tree.count, tree.edge, SECRET, ZERO);
-      const L: any = await import('@midnight-ntwrk/midnight-js-protocol/v9');
+      const L: any = await import('@midnightntwrk/midnight-js-protocol/v9');
       const changeColour = L.rawTokenType(V.changeReceiptTag(), w.addr);
       const payColour = L.rawTokenType(V.paymentReceiptTag(), w.addr);
       /* RED WHEN the run mints any other token or amount. */
@@ -746,7 +746,7 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
       /* RED WHEN the payment's receipt is not minted, or is the change receipt. */
       expect(mints(w)).toEqual([[hex(V.paymentReceiptTag()), 1n]]);
       /* RED WHEN the receipt is claimed for anybody but the company's account: the vault itself, a user, or nobody. */
-      const L: any = await import('@midnight-ntwrk/midnight-js-protocol/v9');
+      const L: any = await import('@midnightntwrk/midnight-js-protocol/v9');
       expect(receiptsSent(w)).toEqual([
         ['unshielded', L.rawTokenType(V.paymentReceiptTag(), w.addr), 'contract', String(w.sim.address), 1n]
       ]);
@@ -1086,7 +1086,7 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
       /* RED WHEN the account's half is not reached. */
       expect(w.sim.adopted(w.self)).toBe(false);
       expect(w.sim.ledger.retiredAt.member(w.self)).toBe(true);
-      const L: any = await import('@midnight-ntwrk/midnight-js-protocol/v9');
+      const L: any = await import('@midnightntwrk/midnight-js-protocol/v9');
       /* RED WHEN the retirement mints any other token or amount: a payment's or a change's receipt. */
       expect(mints(w)).toEqual([[hex(V.retireReceiptTag()), 1n]]);
       /* RED WHEN the receipt is claimed for anybody but the account, or in a colour read from the first secret

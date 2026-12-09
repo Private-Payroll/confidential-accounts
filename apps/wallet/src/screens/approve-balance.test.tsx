@@ -4,7 +4,7 @@ import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/com
 import type { LabelReader } from './company-on-chain.js';
 import { cleanup, fireEvent, render, screen } from '../testing/render.js';
 import { Buffer as PolyfillBuffer } from 'buffer/';
-import { TEST_MNEMONIC } from '@midnight-ntwrk/testkit-js';
+import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import { identityFromWords, secretFromWords } from 'midnight-identity/keys/derivation';
 import { parseAsk } from 'midnight-identity/profile/request';
 import type { BalanceRequest } from 'midnight-identity/profile/request';

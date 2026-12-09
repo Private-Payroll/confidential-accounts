@@ -12,7 +12,7 @@
  * Every script that brings up a wallet goes through here, so anything they all
  * do lives in one module.
  */
-import { EnvVarRemoteTestEnvironment } from '@midnight-ntwrk/testkit-js';
+import { EnvVarRemoteTestEnvironment } from '@midnightntwrk/testkit-js';
 
 import { shownAddress } from '../src/core/networks.js';
 import { type NetworkName, exportTestkitEnv } from '../src/midnight/network.js';

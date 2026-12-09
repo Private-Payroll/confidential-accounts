@@ -34,7 +34,7 @@ vi.mock('./dust-wallet.js', () => ({
     installs.push({ how: installHow, options: args[5] });
     if (installHow === 'unbuilt')
       throw new Error('the wallet configuration carries no history store, so no wallet was built');
-    const { MidnightWalletProvider } = (await import('@midnight-ntwrk/testkit-js')) as any;
+    const { MidnightWalletProvider } = (await import('@midnightntwrk/testkit-js')) as any;
     const wallet = await MidnightWalletProvider.build();
     return {
       wallet,
@@ -88,7 +88,7 @@ let dustPerBuild: bigint[] = [];
 let shieldedCaught = true;
 let builds = 0;
 
-vi.mock('@midnight-ntwrk/testkit-js', () => ({
+vi.mock('@midnightntwrk/testkit-js', () => ({
   MidnightWalletProvider: {
     build: async () => {
       const mine = builds++;
@@ -141,7 +141,7 @@ vi.mock('@midnight-ntwrk/testkit-js', () => ({
   }
 }));
 
-vi.mock('@midnight-ntwrk/midnight-js-protocol/v9', () => ({
+vi.mock('@midnightntwrk/midnight-js-protocol/v9', () => ({
   unshieldedToken: () => ({ raw: 'NIGHT_TOKEN' })
 }));
 

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { AccountAddress, CompanyLabel, VaultAddress } from 'midnight-identity/profile/company-label';
-import { TEST_MNEMONIC } from '@midnight-ntwrk/testkit-js';
+import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import { identityFromWords } from 'midnight-identity';
 import { parseAsk, type HoldersRequest, type RecordsKeyRequest } from 'midnight-identity/profile/request';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';

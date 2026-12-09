@@ -21,7 +21,7 @@ let built: {
 let historyStore: unknown = "THE WALLET'S OWN STORE";
 let restoreThrows: string | null = null;
 
-vi.mock('@midnight-ntwrk/testkit-js', () => ({
+vi.mock('@midnightntwrk/testkit-js', () => ({
   FluentWalletBuilder: {
     forEnvironment: () => ({
       config: {
@@ -126,7 +126,7 @@ vi.mock('@midnightntwrk/wallet-sdk/dust/v2', () => ({
   V2Builder: Recorder,
   SyncService: { makeEventLessSyncService: 'PROJECTIONS', makeEventLessSyncCapability: 'PROJECTIONS-APPLY' }
 }));
-vi.mock('@midnight-ntwrk/midnight-js-protocol/v9', () => ({
+vi.mock('@midnightntwrk/midnight-js-protocol/v9', () => ({
   LedgerParameters: { initialParameters: () => ({ dust: 'dust-params' }) }
 }));
 vi.mock('@midnightntwrk/wallet-sdk/dust/v1', () => ({ V1Builder: Recorder }));
@@ -627,7 +627,7 @@ describe('the shielded and unshielded wallets, cached beside the DUST wallet', (
         },
         serializeState: async () => 'SHIELDED AT THE TIP'
       };
-      const { WalletFactory } = (await import('@midnight-ntwrk/testkit-js')) as any;
+      const { WalletFactory } = (await import('@midnightntwrk/testkit-js')) as any;
       const original = WalletFactory.createShieldedWallet;
       WalletFactory.createShieldedWallet = async () => shielded;
       try {

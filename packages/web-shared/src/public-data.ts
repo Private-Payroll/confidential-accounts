@@ -36,7 +36,7 @@
  * `public-data.test.ts` is where the measurement above is kept so that it is a
  * fact somebody watched rather than a paragraph.
  */
-import type { PublicDataProvider as IndexerReader } from '@midnight-ntwrk/midnight-js-types';
+import type { PublicDataProvider as IndexerReader } from '@midnightntwrk/midnight-js-types';
 
 /**
  * What a wallet reports about where to read.
@@ -120,7 +120,7 @@ export const refuseEndpointsThatCannotWork = (endpoints: IndexerEndpoints): void
 export const publicDataProviderFor = async (endpoints: IndexerEndpoints): Promise<PublicDataProvider> => {
   refuseEndpointsThatCannotWork(endpoints);
 
-  const { indexerPublicDataProvider } = await import('@midnight-ntwrk/midnight-js-indexer-public-data-provider');
+  const { indexerPublicDataProvider } = await import('@midnightntwrk/midnight-js-indexer-public-data-provider');
 
   /*
    * **THE OPTIONS-OBJECT FORM, AND IT IS DELIBERATELY NOT THE POSITIONAL ONE

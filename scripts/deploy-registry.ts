@@ -13,8 +13,8 @@
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { StaticProofServerContainer } from '@midnight-ntwrk/testkit-js';
-import type { UnprovenTx } from '@midnight-ntwrk/midnight-js-types';
+import { StaticProofServerContainer } from '@midnightntwrk/testkit-js';
+import type { UnprovenTx } from '@midnightntwrk/midnight-js-types';
 import { heldStateFromTheStart } from '../src/midnight/held-from-the-start.js';
 import { readContractAuthority } from '../src/midnight/contract-authority-read.js';
 import { contractStateAt } from '../src/midnight/contract-state-at.js';
@@ -57,13 +57,13 @@ async function proofServerAnswers(port: number): Promise<boolean> {
 /** The unproven deploy of the registry held by no one, sealed as Midnight.js submits it, and its address. */
 async function registryDeploy(): Promise<{ address: string; unprovenTx: UnprovenTx }> {
   const [L, runtime, contracts, compactJs, registry, zk, types] = await Promise.all([
-    import('@midnight-ntwrk/midnight-js-protocol/v9'),
+    import('@midnightntwrk/midnight-js-protocol/v9'),
     import('@midnight-ntwrk/compact-runtime'),
-    import('@midnight-ntwrk/midnight-js-contracts'),
-    import('@midnight-ntwrk/compact-js'),
+    import('@midnightntwrk/midnight-js-contracts'),
+    import('@midnightntwrk/compact-js'),
     import('../contracts/managed-registry/contract/index.js'),
-    import('@midnight-ntwrk/midnight-js-node-zk-config-provider'),
-    import('@midnight-ntwrk/midnight-js-types'),
+    import('@midnightntwrk/midnight-js-node-zk-config-provider'),
+    import('@midnightntwrk/midnight-js-types'),
   ]);
   const { CompiledContract } = compactJs;
   const compiled = CompiledContract.make(CONTRACT_TABLE.registry.name, registry.Contract).pipe(CompiledContract.withVacantWitnesses);
@@ -83,10 +83,10 @@ async function registryDeploy(): Promise<{ address: string; unprovenTx: Unproven
 /** Proves the deploy on the proof server, has the wallet pay its fee, sends it, and waits until it lands. */
 async function sendDeploy(live: LiveWallet, cfg: { proofServer: string; indexer: string; indexerWS: string }, unprovenTx: UnprovenTx) {
   const [{ submitTx }, { SucceedEntirely }, { httpClientProofProvider }, zk] = await Promise.all([
-    import('@midnight-ntwrk/midnight-js-contracts'),
-    import('@midnight-ntwrk/midnight-js-types'),
-    import('@midnight-ntwrk/midnight-js-http-client-proof-provider'),
-    import('@midnight-ntwrk/midnight-js-node-zk-config-provider'),
+    import('@midnightntwrk/midnight-js-contracts'),
+    import('@midnightntwrk/midnight-js-types'),
+    import('@midnightntwrk/midnight-js-http-client-proof-provider'),
+    import('@midnightntwrk/midnight-js-node-zk-config-provider'),
   ]);
   const publicDataProvider = await publicDataProviderAt({ indexerUrl: cfg.indexer, indexerWsUrl: cfg.indexerWS });
   const zkConfigProvider = new zk.NodeZkConfigProvider(COMPILED);

@@ -6,7 +6,7 @@
 import { describe, it, expect } from 'vitest';
 import * as L from '@midnightntwrk/ledger-v9';
 import * as runtime from '@midnight-ntwrk/compact-runtime';
-import * as midnightTypes from '@midnight-ntwrk/midnight-js-types';
+import * as midnightTypes from '@midnightntwrk/midnight-js-types';
 import { contractCallsOf, SPENDS_NO_COIN, type CallMakers } from './contract-call-built.js';
 import { transactionSettingsFor } from '../../../src/midnight/providers.js';
 import { accountModuleFor } from '../../../src/midnight/contract-modules.js';

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as L from '@midnightntwrk/ledger-v9';
-import { TEST_MNEMONIC } from '@midnight-ntwrk/testkit-js';
+import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import { identityFromWords } from '../keys/derivation.js';
 import { committeeKeyFor } from './committee-key.js';
 import { REQUEST_SCHEMA, RequestError, parseAsk, type SuperAdminRequestAsk } from './request.js';

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { TEST_MNEMONIC, WalletSeeds } from '@midnight-ntwrk/testkit-js';
+import { TEST_MNEMONIC, WalletSeeds } from '@midnightntwrk/testkit-js';
 import { DustSecretKey, ZswapSecretKeys } from '@midnightntwrk/ledger-v9';
 import {
   MidnightBech32m,

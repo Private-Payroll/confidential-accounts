@@ -87,7 +87,7 @@ describe('the guard passes only what a compile would have left behind', () => {
   });
 });
 
-describe('BY THE CODE ONCE THE COMPILE RECORDED WHAT IT COMPILED', () => {
+describe('by the code once the compile recorded what it compiled', () => {
   // The compile writes <compiled folder>/.version with each source's code fingerprint. With it, a source
   // saved again with only its comments, spacing or save time changed is current; a code change is stale.
   const record = (): string => join(dirname(dirname(artifactPath())), '.version');
@@ -117,7 +117,7 @@ describe('BY THE CODE ONCE THE COMPILE RECORDED WHAT IT COMPILED', () => {
   });
 });
 
-describe('A FILE THE CONTRACT BRINGS IN IS CHECKED WITH IT', () => {
+describe('a file the contract brings in is checked with it', () => {
   // The main file imports a module by path; an edit made only in the module must turn the pair stale.
   const modulePath = (): string => join(root, 'contracts/src/modules/Part.compact');
   const record = (): string => join(dirname(dirname(artifactPath())), '.version');
@@ -162,7 +162,7 @@ describe('A FILE THE CONTRACT BRINGS IN IS CHECKED WITH IT', () => {
   });
 });
 
-describe('THE REFUSAL FIRES — the whole reason this file exists', () => {
+describe('the refusal fires, the whole reason this file exists', () => {
   it('refuses when the source is touched one second past the artifact', () => {
     setMtime(sourcePath(), 1_000_061);
 
@@ -175,12 +175,12 @@ describe('THE REFUSAL FIRES — the whole reason this file exists', () => {
     expect(refusals[0]!.artifactMs).toBe(1_000_060_000);
   });
 
-  it('THROWS rather than warns, so a caller cannot carry on past it', () => {
+  it('throws rather than warns, so a caller cannot carry on past it', () => {
     setMtime(sourcePath(), 1_000_061);
     expect(() => assertArtifactsFresh(root, [PAIR])).toThrow(/THE SUITE DID NOT RUN/);
   });
 
-  it('names the file and the DOOR, which is what a refusal owes the person', () => {
+  it('names the file and the script, which is what a refusal owes the person', () => {
     setMtime(sourcePath(), 1_000_061);
     const text = refusalText(findRefusals(root, [PAIR]));
     expect(text).toContain(PAIR.source);
@@ -190,7 +190,7 @@ describe('THE REFUSAL FIRES — the whole reason this file exists', () => {
     expect(text).not.toMatch(/export |environment variable|SKIP|set [A-Z_]+=/);
   });
 
-  it('SHOWS ITS WORKING — BOTH stamps it compared, distinguishable, in IST', () => {
+  it('shows its working, both stamps it compared, distinguishable, in IST', () => {
     // The refusal shows both times it compared, each asserted, in different minutes so neither line can stand
     // in for the other.
 
@@ -223,7 +223,7 @@ describe('THE REFUSAL FIRES — the whole reason this file exists', () => {
     expect(text).toContain(PAIR.door);
   });
 
-  it('refuses when the SOURCE is gone, and says no door resolves that', () => {
+  it('refuses when the source is gone, and says no script resolves that', () => {
     // A renamed `.compact` must not silently retire the pair that guards it.
     rmSync(sourcePath());
     const refusals = findRefusals(root, [PAIR]);
@@ -234,9 +234,9 @@ describe('THE REFUSAL FIRES — the whole reason this file exists', () => {
     expect(text).not.toContain(`Run ${PAIR.door}`);
   });
 
-  it('reports EVERY stale pair, not the first one it meets', () => {
-    // A guard that stops at the first refusal sends a person through one door,
-    // and the next run stops them at the second. Both doors, once.
+  it('reports every stale pair, not the first one it meets', () => {
+    // A guard that stops at the first refusal makes a person fix one script, rerun, and meet the second;
+    // each script is named once.
     const second: ArtifactPair = {
       source: 'contracts/src/Other.compact',
       artifact: 'contracts/managed-other/contract/index.js',
@@ -255,7 +255,7 @@ describe('THE REFUSAL FIRES — the whole reason this file exists', () => {
     expect(text).toContain(`Run ${PAIR.door} and ${second.door}, then run this again.`);
   });
 
-  it('names each door ONCE when two stale pairs share one', () => {
+  it('names each script once when two stale pairs share one', () => {
     // "Run npm run compact:vault and npm run compact:vault" is a refusal a
     // person reads twice to check they read it right.
     const sibling: ArtifactPair = { ...PAIR, source: 'contracts/src/Sibling.compact' };
@@ -275,10 +275,10 @@ describe('THE REFUSAL FIRES — the whole reason this file exists', () => {
   });
 });
 
-describe('the guard is WIRED IN, and is pointed at the artifacts the tests import', () => {
-  it('vitest.config.ts really HOLDS the globalSetup value — read, not grepped', async () => {
+describe('the guard is wired in, and is pointed at the artifacts the tests import', () => {
+  it('vitest.config.ts really holds the globalSetup value, read, not grepped', async () => {
     // Imported as a module, so a commented-out key is `undefined` rather than a
-    // regex match. This is the assertion the first way of disarming the guard walked past.
+    // regex match.
     const config = (await import('../vitest.config.ts')).default as {
       test?: { globalSetup?: string | string[]; include?: string[] };
     };
@@ -290,7 +290,7 @@ describe('the guard is WIRED IN, and is pointed at the artifacts the tests impor
     expect(config.test?.include).toContain('scripts/**/*.test.ts');
   });
 
-  it('THE WIRED MODULE ITSELF REFUSES — its default export, called, over a stale tree', async () => {
+  it('the wired module itself refuses, its default export, called, over a stale tree', async () => {
     // The module vitest loads, called as vitest calls it, so a try/catch or an environment gate around it is seen.
     const mod = await import('./artifact-freshness.globalSetup.js');
     expect(typeof mod.default).toBe('function');
@@ -304,7 +304,7 @@ describe('the guard is WIRED IN, and is pointed at the artifacts the tests impor
       const account = CONTRACT_ARTIFACTS[0]!;
       setMtime(join(tree, account.source), 1_000_061);
       // The first argument is vitest's and is ignored; the second is the fixture root. The message must name this
-      // source and this door.
+      // source and this script.
       expect(() => mod.default(undefined, tree)).toThrow(new RegExp(`was edited after[\\s\\S]*${account.door}`));
       expect(() => mod.default(undefined, tree)).toThrow(new RegExp(account.source.replace(/[.]/g, '\\.')));
     } finally {
@@ -323,7 +323,7 @@ describe('the guard is WIRED IN, and is pointed at the artifacts the tests impor
     expect(() => readFileSync(join(ROOT, 'package.json'), 'utf8')).not.toThrow();
   });
 
-  it('THE LIVE DEFAULT is bound to the real table — no pairs argument, real paths', () => {
+  it('the live default is bound to the real table, no pairs argument, real paths', () => {
     // The default binding to CONTRACT_ARTIFACTS, which every other test bypasses by passing `pairs`.
 
     // The loop cannot see the table shrink, so its length is pinned here and its contents by the triples below.
@@ -345,8 +345,8 @@ describe('the guard is WIRED IN, and is pointed at the artifacts the tests impor
     }
   });
 
-  it('pairs each source with the door that rebuilds THAT artifact, not just a door', () => {
-    // Each pair names the door that resolves it.
+  it('pairs each source with the script that rebuilds that artifact, not just a script', () => {
+    // Each pair names the script that rebuilds it.
     expect(CONTRACT_ARTIFACTS.map((p) => [p.source, p.artifact, p.door])).toEqual([
       ['contracts/src/ConfidentialAccount.compact', 'contracts/managed/contract/index.js', 'npm run compact:fast'],
       ['contracts/src/Vault.compact', 'contracts/managed-vault/contract/index.js', 'npm run compact:fast'],
@@ -354,8 +354,8 @@ describe('the guard is WIRED IN, and is pointed at the artifacts the tests impor
     ]);
   });
 
-  it('every named door is one a reader of this repository can open, and every named source is here', () => {
-    // Each door is a script in package.json and each source exists, so a refusal is one a person can act on.
+  it('every named script is one a reader of this repository can open, and every named source is here', () => {
+    // Each named script is in package.json and each source exists, so a refusal is one a person can act on.
     const pkg: { scripts: Record<string, string> } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
     for (const pair of CONTRACT_ARTIFACTS) {
       const named = /^npm run ([A-Za-z0-9:_-]+)$/.exec(pair.door);
@@ -592,6 +592,7 @@ describe('the guard is WIRED IN, and is pointed at the artifacts the tests impor
     'scripts/compile-vault.sh',
     'scripts/contract-sources.mjs',
     'scripts/contract-version.mjs',
+    'scripts/contract-source-map.mjs',
     'scripts/fetch-proving-parameters.ts',
     'scripts/fetch-proving-parameters-rules.ts',
     'scripts/artifact-freshness.ts',
@@ -826,7 +827,7 @@ describe('the guard is WIRED IN, and is pointed at the artifacts the tests impor
 
   const WORKFLOW = () => readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8');
 
-  it('THE ASSERTIONS THAT NEED PROVING KEYS ARE STILL MADE SOMEWHERE, or this goes red', () => {
+  it('the assertions that need proving keys are still made somewhere, or this goes red', () => {
     const gated = gatedOnKeys();
     // The walk decides which files a copy has, so every gated file must be named here and the names are
     // intersected with what the walk found; the emptiness refusal stops it passing over nothing.
@@ -966,7 +967,7 @@ describe('the guard is WIRED IN, and is pointed at the artifacts the tests impor
     expect(isGatedOnKeys(`import { keysOnDisk } from './${KEYS_HELPER}.js';\n`, ACCOUNT_AND_VAULT_KEYS)).toBe(false);
     /* RED WHEN: a key-gated test placed in the identity package is never looked for, so it can stop running in every job unnoticed. */
     expect(KEY_ROOTS).toContain('packages/identity/src');
-    /* RED WHEN: a tree the key gate used to read is no longer read, so a test in it can drop out of the list silently. */
+    /* RED WHEN: a tree the key gate reads is dropped from its list, so a test in it can leave the list silently. */
     for (const old of [
       'src',
       'scripts',

@@ -83,8 +83,8 @@ const modulesBuiltWith = () =>
   Promise.all([
     import('@midnightntwrk/ledger-v9'),
     import('@midnight-ntwrk/compact-runtime'),
-    import('@midnight-ntwrk/midnight-js-contracts'),
-    import('@midnight-ntwrk/compact-js'),
+    import('@midnightntwrk/midnight-js-contracts'),
+    import('@midnightntwrk/compact-js'),
     import('../../../contracts/managed-vault/contract/index.js'),
     import('../../../src/midnight/wasm-proving.js'),
     import('../../../contracts/managed/contract/index.js'),
@@ -92,7 +92,7 @@ const modulesBuiltWith = () =>
     import('../../../contracts/managed-vault/compiler/contract-manifest.json'),
     import('../../../contracts/managed/compiler/contract-manifest.json'),
     import('../../../apps/wallet/public/keys/manifest.json'),
-    import('@midnight-ntwrk/midnight-js-types'),
+    import('@midnightntwrk/midnight-js-types'),
     import('../../../src/midnight/providers.js'),
     import('../../../src/midnight/contract-modules.js')
   ]);

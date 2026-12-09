@@ -16,7 +16,7 @@ import {
   type MidnightProvider,
   type MidnightProviders,
   type WalletProvider,
-} from '@midnight-ntwrk/midnight-js-types';
+} from '@midnightntwrk/midnight-js-types';
 import type { ContractModuleProvider } from '@midnight-ntwrk/compact-runtime';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import { networkRecord } from '../core/networks.js';
@@ -248,7 +248,7 @@ export type ServiceProviders = MidnightProviders & Pick<SponsoredProviders, 'rel
 export async function publicDataProviderAt(
   indexer: Pick<MidnightConfig, 'indexerUrl' | 'indexerWsUrl'>,
 ): Promise<MidnightProviders['publicDataProvider']> {
-  const { indexerPublicDataProvider } = await import('@midnight-ntwrk/midnight-js-indexer-public-data-provider');
+  const { indexerPublicDataProvider } = await import('@midnightntwrk/midnight-js-indexer-public-data-provider');
   return indexerPublicDataProvider({ queryURL: indexer.indexerUrl, subscriptionURL: indexer.indexerWsUrl });
 }
 
@@ -264,9 +264,9 @@ export async function contractProviders(b: ContractProviderBundle): Promise<Cont
     { levelPrivateStateProvider },
     publicDataProvider,
   ] = await Promise.all([
-    import('@midnight-ntwrk/midnight-js-node-zk-config-provider'),
-    import('@midnight-ntwrk/midnight-js-http-client-proof-provider'),
-    import('@midnight-ntwrk/midnight-js-level-private-state-provider'),
+    import('@midnightntwrk/midnight-js-node-zk-config-provider'),
+    import('@midnightntwrk/midnight-js-http-client-proof-provider'),
+    import('@midnightntwrk/midnight-js-level-private-state-provider'),
     publicDataProviderAt(b.config),
   ]);
 

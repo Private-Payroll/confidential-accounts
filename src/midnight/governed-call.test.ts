@@ -279,7 +279,7 @@ describe('the find requires the answer and hands back an interface that refuses'
   const findWith = async (privateStateId: string | null) => {
     vi.resetModules();
     const built: unknown[] = [];
-    vi.doMock('@midnight-ntwrk/midnight-js-contracts', () => ({
+    vi.doMock('@midnightntwrk/midnight-js-contracts', () => ({
       verifyContractState: async () => {},
       createCircuitCallTxInterface: (
         _p: unknown, _c: unknown, _a: unknown, key: unknown,

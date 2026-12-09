@@ -337,7 +337,7 @@ export class VaultLedger implements PaysFromAVault {
   private async connect(address: string, witnesses: unknown) {
     const [{ findDeployedVaultContract }, CompiledContract] = await Promise.all([
       import('./vault-contract.js'),
-      import('@midnight-ntwrk/compact-js').then(m => (m as any).CompiledContract),
+      import('@midnightntwrk/compact-js').then(m => (m as any).CompiledContract),
     ]);
     const withWitnesses = CompiledContract.withWitnesses(this.compiled as any, witnesses as any);
     return findDeployedVaultContract(await this.providers() as any, {
@@ -623,7 +623,7 @@ export class VaultLedger implements PaysFromAVault {
   protected async scopedCall(
     fn: (txCtx: unknown, ...args: unknown[]) => Promise<unknown>, plan: CallPlan,
   ): Promise<any> {
-    const { withContractScopedTransaction } = await import('@midnight-ntwrk/midnight-js-contracts');
+    const { withContractScopedTransaction } = await import('@midnightntwrk/midnight-js-contracts');
     return withContractScopedTransaction(
       await this.providers() as any,
       (async (txCtx: unknown) => { await fn(txCtx, ...plan.args); }) as any,

@@ -53,7 +53,7 @@
  * module - ten megabytes of WebAssembly - into whatever loads this. The casts
  * below are that same identity, without the import.
  */
-import type { ProverKey, VerifierKey, ZKConfig, ZKConfigProvider, ZKIR } from '@midnight-ntwrk/midnight-js-types';
+import type { ProverKey, VerifierKey, ZKConfig, ZKConfigProvider, ZKIR } from '@midnightntwrk/midnight-js-types';
 
 import type { ArtefactKind, ArtefactSource } from './key-material.js';
 

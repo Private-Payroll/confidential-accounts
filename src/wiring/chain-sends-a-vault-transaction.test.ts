@@ -1,59 +1,87 @@
-import { describe, it, expect } from 'vitest';
-import { ChainLedger, vaultTransactionReader } from './chain.js';
-import { readFinishedTransaction, readProvenTransaction } from './proven-submission.js';
-import { saysNothingWasSent, NothingWasSent } from '../core/jobs.js';
-import { FeeNotPaid, NetworkRefused, WalletFeeSponsor, feeAnswerCodeOf } from '../midnight/sponsor.js';
+import { Intent, Transaction } from '@midnightntwrk/ledger-v9';
+import { describe, expect, it } from 'vitest';
+
+import { NothingWasSent, saysNothingWasSent } from '../core/jobs.js';
 import { FeeRefused } from '../midnight/fee-ceiling.js';
-import type { Deployment } from './deployment.js';
-import type { WriteCapability } from './write-capability.js';
-import { NETWORK } from 'midnight-identity/network';
+import { refusedAtTheDoor } from '../midnight/fee-payer-stand-ins.test-support.js';
+import type { FeeSponsor } from '../midnight/ledger.js';
+import { feeAnswerCodeOf, FeeNotPaid, NetworkRefused, WalletFeeSponsor } from '../midnight/sponsor.js';
+import { aLaneThrough, aWalletTheFeePayerDrives } from '../server/company-vaults.test-support.js';
+import { vaultTransactionReader } from './chain.js';
+import { readFinishedTransaction, readProvenTransaction } from './proven-submission.js';
 
-/*
- * `ChainLedger.sendVault`: a transaction a device built for a vault, paid for
- * by the fee payer alone, through the one lane every write takes.
- */
-const DEPLOYMENT = { network: NETWORK, indexerUrl: 'x', indexerWsUrl: 'x' } as unknown as Deployment;
+/* `ChainLedger.sendVault`: a transaction a device built for a vault, paid for by the fee payer alone, in the one lane. */
 
-interface Tx { bound: boolean; hash: string; log: string[] }
+interface Tx {
+  bound: boolean;
+  hash: string;
+  log: string[];
+}
 
-const setUp = (payer: Partial<WriteCapability['sponsor']> = {}) => {
+const setUp = (payer: Partial<FeeSponsor> = {}) => {
   const log: string[] = [];
-  const sponsor = {
-    addFeeAndFinalise: async (tx: Tx) => { log.push(`fee bound=${tx.bound}`); return { ...tx, transactionHash: () => tx.hash }; },
-    submit: async () => { log.push('submit'); return { ref: 'ref-1', at: 'now' }; },
-    release: async () => { log.push('release'); },
-    payingFor: (id: string) => { log.push(`paying for ${id}`); },
-    capacity: async () => ({ dust: 1n, night: 1n }),
-    ...payer,
-  } as unknown as WriteCapability['sponsor'];
-  const ledger = new ChainLedger({} as never, DEPLOYMENT, {
-    maintenanceAuthority: { kind: 'unmaintainable' } as never,
-    compiled: {},
-    customer: {
-      coinPublicKey: () => '', encryptionPublicKey: () => '', release: async () => {},
-      balanceOwnLegs: async () => { log.push('THE COMPANY SIDE WAS ASKED'); return null as never; },
+  const sponsor: FeeSponsor = {
+    addFeeAndFinalise: async (tx: Tx) => {
+      log.push(`fee bound=${tx.bound}`);
+      return { ...tx, transactionHash: () => tx.hash };
     },
-    sponsor,
-    storagePassword: async () => 'x',
+    submit: async () => {
+      log.push('submit');
+      return { ref: 'ref-1', at: 'now' };
+    },
+    release: async () => {
+      log.push('release');
+    },
+    payingFor: (id: string) => {
+      log.push(`paying for ${id}`);
+    },
+    capacity: async () => ({ dust: 1n, night: 1n }),
+    ...payer
+  };
+  const ledger = aLaneThrough(sponsor, {
+    coinPublicKey: () => '',
+    encryptionPublicKey: () => '',
+    release: async () => undefined,
+    balanceOwnLegs: () => {
+      log.push('THE COMPANY SIDE WAS ASKED');
+      return Promise.reject(new Error('the company side was asked'));
+    }
   });
-  const unbound = (): Tx & { bind(): Tx } => ({ bound: false, hash: 'h1', log, bind: () => ({ bound: true, hash: 'h1', log }) });
+  const unbound = (): Tx & { bind(): Tx } => ({
+    bound: false,
+    hash: 'h1',
+    log,
+    bind: () => ({ bound: true, hash: 'h1', log })
+  });
   return { ledger, log, unbound };
 };
 
 describe('A VAULT TRANSACTION A DEVICE SENT', () => {
   it('moving nothing: read, checked, BOUND HERE, paid for by the fee payer alone, and sent - with its hash', async () => {
     const { ledger, log, unbound } = setUp();
-    const sent = await ledger.sendVault('acc_1', 'deploying a vault', 'proven-moving-nothing', new Uint8Array([1]),
-      () => null, async () => unbound());
+    const sent = await ledger.sendVault(
+      'acc_1',
+      'deploying a vault',
+      'proven-moving-nothing',
+      new Uint8Array([1]),
+      () => null,
+      async () => unbound()
+    );
     expect(sent).toEqual({ ref: 'ref-1', at: 'now', transactionHash: 'h1' });
     expect(log).toEqual(['paying for acc_1', 'fee bound=true', 'submit']);
   });
 
-  it('moving only the vault\'s own coins: read, checked, BOUND HERE, and paid for by the fee payer alone', async () => {
+  it("moving only the vault's own coins: read, checked, BOUND HERE, and paid for by the fee payer alone", async () => {
     /* RED WHEN: only 'proven-moving-nothing' is bound here - a payment out then reaches the fee payer unbound. */
     const { ledger, log, unbound } = setUp();
-    const sent = await ledger.sendVault('acc_1', 'a private payment out of a vault', 'proven-moving-the-vaults-own-coins',
-      new Uint8Array([1]), () => null, async () => unbound());
+    const sent = await ledger.sendVault(
+      'acc_1',
+      'a private payment out of a vault',
+      'proven-moving-the-vaults-own-coins',
+      new Uint8Array([1]),
+      () => null,
+      async () => unbound()
+    );
     expect(sent).toEqual({ ref: 'ref-1', at: 'now', transactionHash: 'h1' });
     expect(log).toEqual(['paying for acc_1', 'fee bound=true', 'submit']);
     expect(log).not.toContain('THE COMPANY SIDE WAS ASKED');
@@ -61,37 +89,85 @@ describe('A VAULT TRANSACTION A DEVICE SENT', () => {
 
   it('finished by the depositor: already bound, so it is handed to the fee payer as it came', async () => {
     const { ledger, log } = setUp();
-    await ledger.sendVault('acc_1', 'a deposit', 'finished-by-the-depositor', new Uint8Array([1]),
-      () => null, async () => ({ bound: true, hash: 'h2', log }));
+    await ledger.sendVault(
+      'acc_1',
+      'a deposit',
+      'finished-by-the-depositor',
+      new Uint8Array([1]),
+      () => null,
+      async () => ({ bound: true, hash: 'h2', log })
+    );
     expect(log).toEqual(['paying for acc_1', 'fee bound=true', 'submit']);
     expect(log).not.toContain('THE COMPANY SIDE WAS ASKED');
   });
 
   it('A REFUSAL, A TRANSACTION THAT CANNOT BE READ, OR A FEE THAT FAILS: NOTHING WAS SENT, AND IT SAYS SO', async () => {
     const refused = setUp();
-    const e1 = await refused.ledger.sendVault('acc_1', 'x', 'proven-moving-nothing', new Uint8Array([1]),
-      () => 'not this. Nothing was sent.', async () => refused.unbound()).catch((e) => e);
+    const e1 = await refused.ledger
+      .sendVault(
+        'acc_1',
+        'x',
+        'proven-moving-nothing',
+        new Uint8Array([1]),
+        () => 'not this. Nothing was sent.',
+        async () => refused.unbound()
+      )
+      .catch((e) => e);
     expect(saysNothingWasSent(e1)).toBe(true);
     expect(e1.message).toBe('not this. Nothing was sent.');
     expect(refused.log).toEqual(['paying for acc_1']);
 
     const unreadable = setUp();
-    const e2 = await unreadable.ledger.sendVault('acc_1', 'a deposit', 'finished-by-the-depositor', new Uint8Array([1]),
-      () => null, async () => { throw new Error('garbage'); }).catch((e) => e);
+    const e2 = await unreadable.ledger
+      .sendVault(
+        'acc_1',
+        'a deposit',
+        'finished-by-the-depositor',
+        new Uint8Array([1]),
+        () => null,
+        async () => {
+          throw new Error('garbage');
+        }
+      )
+      .catch((e) => e);
     expect(saysNothingWasSent(e2)).toBe(true);
     expect(unreadable.log).not.toContain('submit');
 
-    const noFee = setUp({ addFeeAndFinalise: async () => { throw new Error('over the ceiling'); } });
-    const e3 = await noFee.ledger.sendVault('acc_1', 'x', 'proven-moving-nothing', new Uint8Array([1]),
-      () => null, async () => noFee.unbound()).catch((e) => e);
+    const noFee = setUp({
+      addFeeAndFinalise: async () => {
+        throw new Error('over the ceiling');
+      }
+    });
+    const e3 = await noFee.ledger
+      .sendVault(
+        'acc_1',
+        'x',
+        'proven-moving-nothing',
+        new Uint8Array([1]),
+        () => null,
+        async () => noFee.unbound()
+      )
+      .catch((e) => e);
     expect(saysNothingWasSent(e3)).toBe(true);
     expect(e3.message).toMatch(/over the ceiling/);
   });
 
   it('A SUBMISSION THAT FAILS MAY HAVE LANDED, AND IS NOT MARKED AS NOTHING SENT', async () => {
-    const { ledger, unbound } = setUp({ submit: async () => { throw new Error('the node did not answer'); } });
-    const e = await ledger.sendVault('acc_1', 'x', 'proven-moving-nothing', new Uint8Array([1]),
-      () => null, async () => unbound()).catch((err) => err);
+    const { ledger, unbound } = setUp({
+      submit: async () => {
+        throw new Error('the node did not answer');
+      }
+    });
+    const e = await ledger
+      .sendVault(
+        'acc_1',
+        'x',
+        'proven-moving-nothing',
+        new Uint8Array([1]),
+        () => null,
+        async () => unbound()
+      )
+      .catch((err) => err);
     expect(e.message).toBe('the node did not answer');
     expect(saysNothingWasSent(e)).toBe(false);
   });
@@ -100,16 +176,40 @@ describe('A VAULT TRANSACTION A DEVICE SENT', () => {
    * RED WHEN: a fee the fee payer refused reaches the person without the code that says the fee was not paid.
    */
   it('a fee that was not paid says so with its code, whatever stopped it, and nothing is sent', async () => {
-    const ceiling = setUp({ addFeeAndFinalise: async () => { throw new NothingWasSent('over the ceiling'); } });
-    const e1 = await ceiling.ledger.sendVault('acc_1', 'x', 'proven-moving-nothing', new Uint8Array([1]),
-      () => null, async () => ceiling.unbound()).catch((e) => e);
+    const ceiling = setUp({
+      addFeeAndFinalise: async () => {
+        throw new NothingWasSent('over the ceiling');
+      }
+    });
+    const e1 = await ceiling.ledger
+      .sendVault(
+        'acc_1',
+        'x',
+        'proven-moving-nothing',
+        new Uint8Array([1]),
+        () => null,
+        async () => ceiling.unbound()
+      )
+      .catch((e) => e);
     expect(feeAnswerCodeOf(e1)).toBe('fee-not-paid');
     expect(e1.message).toBe('over the ceiling');
     expect(ceiling.log).not.toContain('submit');
 
-    const behind = setUp({ addFeeAndFinalise: async () => { throw new FeeNotPaid('the view is behind'); } });
-    const e2 = await behind.ledger.sendVault('acc_1', 'x', 'proven-moving-nothing', new Uint8Array([1]),
-      () => null, async () => behind.unbound()).catch((e) => e);
+    const behind = setUp({
+      addFeeAndFinalise: async () => {
+        throw new FeeNotPaid('the view is behind');
+      }
+    });
+    const e2 = await behind.ledger
+      .sendVault(
+        'acc_1',
+        'x',
+        'proven-moving-nothing',
+        new Uint8Array([1]),
+        () => null,
+        async () => behind.unbound()
+      )
+      .catch((e) => e);
     expect(feeAnswerCodeOf(e2)).toBe('fee-not-paid');
     expect(e2.message).toBe('the view is behind');
   });
@@ -122,29 +222,54 @@ describe('A VAULT TRANSACTION A DEVICE SENT', () => {
     const SECRET = 'SECRET123';
     const at = `could not reach wss://node.example.org/ws?project_id=${SECRET} in time`;
     const shown = 'could not reach wss://node.example.org/ws in time';
-    const run = async (payer: Partial<WriteCapability['sponsor']>) => {
+    const run = async (payer: Partial<FeeSponsor>) => {
       const { ledger, unbound } = setUp(payer);
-      return ledger.sendVault('acc_1', 'x', 'proven-moving-nothing', new Uint8Array([1]), () => null, async () => unbound()).catch((e) => e);
+      return ledger
+        .sendVault(
+          'acc_1',
+          'x',
+          'proven-moving-nothing',
+          new Uint8Array([1]),
+          () => null,
+          async () => unbound()
+        )
+        .catch((e) => e);
     };
     const refused = new FeeNotPaid(at);
-    const before = await run({ addFeeAndFinalise: async () => { throw refused; } });
+    const before = await run({
+      addFeeAndFinalise: async () => {
+        throw refused;
+      }
+    });
     expect(before.message).toBe(shown);
     expect(before).toBe(refused);
     expect(before).toBeInstanceOf(FeeNotPaid);
     expect(saysNothingWasSent(before)).toBe(true);
     expect(feeAnswerCodeOf(before)).toBe('fee-not-paid');
 
-    const plainBefore = await run({ addFeeAndFinalise: async () => { throw new Error(at); } });
+    const plainBefore = await run({
+      addFeeAndFinalise: async () => {
+        throw new Error(at);
+      }
+    });
     expect(plainBefore.message).toBe(shown);
     expect(saysNothingWasSent(plainBefore)).toBe(true);
 
-    const door = await run({ submit: async () => { throw new NetworkRefused(at); } });
+    const door = await run({
+      submit: async () => {
+        throw new NetworkRefused(at);
+      }
+    });
     expect(door.message).toBe(shown);
     expect(door).toBeInstanceOf(NetworkRefused);
     expect(feeAnswerCodeOf(door)).toBe('network-refused');
 
     const after = new Error(at);
-    const sending = await run({ submit: async () => { throw after; } });
+    const sending = await run({
+      submit: async () => {
+        throw after;
+      }
+    });
     expect(sending).toBe(after);
     expect(sending.message).toBe(shown);
     expect(saysNothingWasSent(sending)).toBe(false);
@@ -156,10 +281,29 @@ describe('A VAULT TRANSACTION A DEVICE SENT', () => {
    */
   it('an error whose message cannot be rewritten leaves as it is, with its mark and its code', async () => {
     const frozen = Object.freeze(new FeeNotPaid('could not reach wss://node.example.org/ws?project_id=SECRET123'));
-    const getter = Object.defineProperty(new NetworkRefused('x'), 'message', { get: () => 'refused', configurable: false });
-    for (const [e, code] of [[frozen, 'fee-not-paid'], [getter, 'network-refused']] as const) {
-      const { ledger, unbound } = setUp({ addFeeAndFinalise: async () => { throw e; } });
-      const left = await ledger.sendVault('acc_1', 'x', 'proven-moving-nothing', new Uint8Array([1]), () => null, async () => unbound()).catch((err) => err);
+    const getter = Object.defineProperty(new NetworkRefused('x'), 'message', {
+      get: () => 'refused',
+      configurable: false
+    });
+    for (const [e, code] of [
+      [frozen, 'fee-not-paid'],
+      [getter, 'network-refused']
+    ] as const) {
+      const { ledger, unbound } = setUp({
+        addFeeAndFinalise: async () => {
+          throw e;
+        }
+      });
+      const left = await ledger
+        .sendVault(
+          'acc_1',
+          'x',
+          'proven-moving-nothing',
+          new Uint8Array([1]),
+          () => null,
+          async () => unbound()
+        )
+        .catch((err) => err);
       expect(left).toBe(e);
       expect(left).not.toBeInstanceOf(TypeError);
       expect(saysNothingWasSent(left)).toBe(true);
@@ -175,8 +319,21 @@ describe('A VAULT TRANSACTION A DEVICE SENT', () => {
     const at = 'could not reach wss://node.example.org/ws?project_id=SECRET123 in time';
     const shown = 'could not reach wss://node.example.org/ws in time';
     const run = async (e: Error) => {
-      const { ledger, unbound } = setUp({ addFeeAndFinalise: async () => { throw e; } });
-      return ledger.feeAddedTo('acc_1', 'x', 'proven-moving-nothing', new Uint8Array([1]), () => null, async () => unbound()).catch((err) => err);
+      const { ledger, unbound } = setUp({
+        addFeeAndFinalise: async () => {
+          throw e;
+        }
+      });
+      return ledger
+        .feeAddedTo(
+          'acc_1',
+          'x',
+          'proven-moving-nothing',
+          new Uint8Array([1]),
+          () => null,
+          async () => unbound()
+        )
+        .catch((err) => err);
     };
     const refused = new FeeNotPaid(at);
     const kept = await run(refused);
@@ -193,9 +350,21 @@ describe('A VAULT TRANSACTION A DEVICE SENT', () => {
    * RED WHEN: a transaction the node refused at its door is reported as one that may have landed.
    */
   it('a submission the node refused at its door is nothing sent, with its code', async () => {
-    const { ledger, unbound } = setUp({ submit: async () => { throw new NetworkRefused('refused at the door'); } });
-    const e = await ledger.sendVault('acc_1', 'x', 'proven-moving-nothing', new Uint8Array([1]),
-      () => null, async () => unbound()).catch((err) => err);
+    const { ledger, unbound } = setUp({
+      submit: async () => {
+        throw new NetworkRefused('refused at the door');
+      }
+    });
+    const e = await ledger
+      .sendVault(
+        'acc_1',
+        'x',
+        'proven-moving-nothing',
+        new Uint8Array([1]),
+        () => null,
+        async () => unbound()
+      )
+      .catch((err) => err);
     expect(saysNothingWasSent(e)).toBe(true);
     expect(feeAnswerCodeOf(e)).toBe('network-refused');
   });
@@ -204,9 +373,17 @@ describe('A VAULT TRANSACTION A DEVICE SENT', () => {
    * RED WHEN: the page is handed the hash of a transaction that was refused, instead of the one the fee payer sent again.
    */
   it('when the fee payer sent the transaction again with a fresh proof, the hash returned is the one it sent', async () => {
-    const { ledger, unbound } = setUp({ submit: async () => ({ ref: 'ref-2', at: 'later', transactionHash: 'h-again' }) });
-    const sent = await ledger.sendVault('acc_1', 'x', 'proven-moving-nothing', new Uint8Array([1]),
-      () => null, async () => unbound());
+    const { ledger, unbound } = setUp({
+      submit: async () => ({ ref: 'ref-2', at: 'later', transactionHash: 'h-again' })
+    });
+    const sent = await ledger.sendVault(
+      'acc_1',
+      'x',
+      'proven-moving-nothing',
+      new Uint8Array([1]),
+      () => null,
+      async () => unbound()
+    );
     expect(sent).toEqual({ ref: 'ref-2', at: 'later', transactionHash: 'h-again' });
   });
 
@@ -214,9 +391,21 @@ describe('A VAULT TRANSACTION A DEVICE SENT', () => {
    * RED WHEN: a fee over the ceiling is given the code that tells the person to try again, though every try is refused.
    */
   it('a fee over the ceiling keeps its own words and carries no code', async () => {
-    const dear = setUp({ addFeeAndFinalise: async () => { throw new FeeRefused('this transaction would spend more DUST than one may'); } });
-    const e = await dear.ledger.sendVault('acc_1', 'x', 'proven-moving-nothing', new Uint8Array([1]),
-      () => null, async () => dear.unbound()).catch((err) => err);
+    const dear = setUp({
+      addFeeAndFinalise: async () => {
+        throw new FeeRefused('this transaction would spend more DUST than one may');
+      }
+    });
+    const e = await dear.ledger
+      .sendVault(
+        'acc_1',
+        'x',
+        'proven-moving-nothing',
+        new Uint8Array([1]),
+        () => null,
+        async () => dear.unbound()
+      )
+      .catch((err) => err);
     expect(saysNothingWasSent(e)).toBe(true);
     expect(e).toBeInstanceOf(FeeRefused);
     expect(feeAnswerCodeOf(e)).toBeNull();
@@ -227,52 +416,75 @@ describe('A VAULT TRANSACTION A DEVICE SENT', () => {
    * submission that may have landed.
    */
   it('a refused spend proof whose fee cannot be balanced again is nothing sent, through the real fee payer', async () => {
-    const refusal = Object.assign(new Error('Transaction submission error'), {
-      cause: { code: 1010, message: '1010: Invalid Transaction: Custom error: 170', data: 'Custom error: 170' },
-    });
+    const refusal = await refusedAtTheDoor(1010, 'Custom error: 170');
     let balanced = 0;
-    const payer = new WalletFeeSponsor(<never>{
-      handleOf: (tx: unknown) => tx as never, ledgerTransactionOf: (tx: unknown) => tx,
-      balanceFinalizedTransaction: async (tx: unknown) => { balanced += 1; if (balanced > 1) throw new Error('could not balance dust'); return { tx }; },
-      finalizeRecipe: async () => ({ intents: new Map(), transactionHash: () => 'h1' }),
-      submitTransaction: async () => { throw refusal; },
-      revert: async () => {},
-      estimateFee: async () => 1n,
-      paidFee: async () => null,
-      balances: async () => ({ dust: 1n, night: 1n }),
-    }, { perTransaction: 1_000n });
+    const payer = new WalletFeeSponsor(
+      aWalletTheFeePayerDrives({
+        balance: (tx) => {
+          balanced += 1;
+          return balanced > 1 ? Promise.reject(new Error('could not balance dust')) : Promise.resolve({ tx });
+        },
+        handIn: () => Promise.reject(refusal)
+      }),
+      { perTransaction: 1_000n }
+    );
     const { unbound } = setUp();
-    const ledger = new ChainLedger({} as never, DEPLOYMENT, {
-      maintenanceAuthority: { kind: 'unmaintainable' } as never, compiled: {},
-      customer: { coinPublicKey: () => '', encryptionPublicKey: () => '', release: async () => {}, balanceOwnLegs: async () => null as never },
-      sponsor: payer as never, storagePassword: async () => 'x',
-    });
-    const e = await ledger.sendVault('acc_1', 'x', 'proven-moving-nothing', new Uint8Array([1]),
-      () => null, async () => unbound()).catch((err) => err);
+    const ledger = aLaneThrough(payer);
+    const e = await ledger
+      .sendVault(
+        'acc_1',
+        'x',
+        'proven-moving-nothing',
+        new Uint8Array([1]),
+        () => null,
+        async () => unbound()
+      )
+      .catch((err) => err);
     expect(balanced).toBe(2);
     expect(saysNothingWasSent(e)).toBe(true);
     expect(feeAnswerCodeOf(e)).toBe('fee-not-paid');
   });
 
   it('a transaction with no hash is still sent, and says it has none', async () => {
-    const { ledger } = setUp({ addFeeAndFinalise: async (tx: unknown) => tx } as never);
-    const sent = await ledger.sendVault('acc_1', 'x', 'finished-by-the-depositor', new Uint8Array([1]),
-      () => null, async () => ({ transactionHash: () => { throw new Error('unproven'); } }));
+    const { ledger } = setUp({ addFeeAndFinalise: async (tx: unknown) => tx });
+    const sent = await ledger.sendVault(
+      'acc_1',
+      'x',
+      'finished-by-the-depositor',
+      new Uint8Array([1]),
+      () => null,
+      async () => ({
+        transactionHash: () => {
+          throw new Error('unproven');
+        }
+      })
+    );
     expect(sent.transactionHash).toBeNull();
   });
 
   it('a deployment that cannot write sends nothing, and says so', async () => {
-    const ledger = new ChainLedger({} as never, DEPLOYMENT, undefined);
+    const ledger = aLaneThrough(undefined);
     let read = false;
-    const e = await ledger.sendVault('acc_1', 'deploying a vault', 'proven-moving-nothing', new Uint8Array([1]),
-      () => null, async () => { read = true; return null; }).catch((err) => err);
+    const e = await ledger
+      .sendVault(
+        'acc_1',
+        'deploying a vault',
+        'proven-moving-nothing',
+        new Uint8Array([1]),
+        () => null,
+        async () => {
+          read = true;
+          return null;
+        }
+      )
+      .catch((err) => err);
     expect(saysNothingWasSent(e)).toBe(true);
     expect(read).toBe(false);
   });
 });
 
 describe('THE SERVICE READS ONLY PROVEN TRANSACTIONS', () => {
-  it('reads what a depositor\'s wallet finished as finished, and everything else a device sends as proven', () => {
+  it("reads what a depositor's wallet finished as finished, and everything else a device sends as proven", () => {
     /* RED WHEN: a payment out is read as finished - it arrives proven and unbound, and would not be read at all. */
     expect(vaultTransactionReader('finished-by-the-depositor')).toBe(readFinishedTransaction);
     expect(vaultTransactionReader('proven-moving-nothing')).toBe(readProvenTransaction);
@@ -280,10 +492,12 @@ describe('THE SERVICE READS ONLY PROVEN TRANSACTIONS', () => {
   });
 
   it('refuses an unproven deposit, which would carry its coin in the material its proof is made from', async () => {
-    const { readFinishedTransaction, readProvenTransaction } = await import('./proven-submission.js');
-    const L: any = await import('@midnightntwrk/ledger-v9');
-    const unproven = L.Transaction.fromParts('undeployed', undefined, undefined,
-      L.Intent.new(new Date(Date.now() + 60_000)));
+    const unproven = Transaction.fromParts(
+      'undeployed',
+      undefined,
+      undefined,
+      Intent.new(new Date(Date.now() + 60_000))
+    );
     await expect(readProvenTransaction(unproven.serialize())).rejects.toThrow();
     await expect(readFinishedTransaction(unproven.bind().serialize())).rejects.toThrow();
   });

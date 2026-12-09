@@ -29,7 +29,7 @@
 import { existsSync, readFileSync, mkdirSync, appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { StaticProofServerContainer } from '@midnight-ntwrk/testkit-js';
+import { StaticProofServerContainer } from '@midnightntwrk/testkit-js';
 
 import { fileFeeSink } from '../src/midnight/sponsored-fees.js';
 import { theNetwork, ENDPOINTS, type NetworkName } from '../src/midnight/network.js';

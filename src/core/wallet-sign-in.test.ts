@@ -1,8 +1,8 @@
 /**
  * Signing in with the wallet and its four bindings, with every sign-in minted and verified by the wallet's own package against real origins.
  */
-import { TEST_MNEMONIC } from '@midnight-ntwrk/testkit-js';
 import { signatureVerifyingKey } from '@midnightntwrk/ledger-v9';
+import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import { identityFromWords } from 'midnight-identity';
 import { NETWORK as WALLET_NETWORK } from 'midnight-identity/network';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';

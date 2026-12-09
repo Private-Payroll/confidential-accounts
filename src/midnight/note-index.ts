@@ -164,7 +164,7 @@ export function everyThingSaid(errors: readonly unknown[]): string {
  * `notes` commitment, which adds a blinding and never appears in an event.
  */
 export async function vaultNoteCommitment(coin: NoteCoin, vault: Hex): Promise<string> {
-  const { ZswapOutput } = await import('@midnight-ntwrk/midnight-js-protocol/v9');
+  const { ZswapOutput } = await import('@midnightntwrk/midnight-js-protocol/v9');
   const output = ZswapOutput.newContractOwned(
     { type: bare(coin.token), nonce: bare(coin.nonce), value: coin.value },
     0,

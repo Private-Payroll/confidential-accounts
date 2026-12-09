@@ -1,11 +1,6 @@
-/**
- * The company's wallet when it balances its own legs of a transaction the service builds: the shielded and
- * unshielded coins it holds, and never DUST, which the fee payer adds afterwards. Written against the wallet
- * SDK's own `WalletFacade` methods, so the token kinds each balance may touch are checked by the type checker.
- * The two sets of token kinds never overlap: a kind balanced by both sides is spent twice, and the node refuses
- * the transaction. A booking this wallet makes is released whenever signing or finalising fails.
- */
-import type { WalletFacade } from '@midnightntwrk/wallet-sdk-facade';
+/** The company's wallet: it balances its own shielded and unshielded legs, never DUST, which the fee payer adds. */
+import type { WalletFacade } from '@midnightntwrk/wallet-sdk/facade';
+
 import type { CustomerWallet, Serializable } from './providers.js';
 
 /**
@@ -40,7 +35,7 @@ export class SponsoredCustomerWallet implements CustomerWallet {
   constructor(
     private wallet: BalancingWallet,
     private sign: SegmentSigner,
-    private keys: { coinPublicKey: string; encryptionPublicKey: string },
+    private keys: { coinPublicKey: string; encryptionPublicKey: string }
   ) {}
 
   coinPublicKey(): string {
@@ -52,30 +47,32 @@ export class SponsoredCustomerWallet implements CustomerWallet {
   }
 
   /**
-   * Balances the company's shielded and unshielded legs of `tx`, signs them and finalises, answering the sealed
-   * handle the fee payer adds DUST to. The balance books the company's coins; if signing or finalising then
-   * fails, the booking is released before the failure is passed on, so no coin is left marked as spent.
+   * Balances, signs and finalises the company's legs of `tx`, answering the sealed handle the fee payer adds DUST to.
+   * A signing that fails releases the booking here; a finalising that fails is released by the wallet SDK itself.
    */
   async balanceOwnLegs(tx: Serializable, ttl: Date): Promise<Serializable> {
     const handle = this.wallet.adoptTransaction(tx.serialize(), 'Unbound');
     const recipe = await this.wallet.balanceUnboundTransaction(handle, {
       ttl,
-      tokenKindsToBalance: [...CUSTOMER_TOKEN_KINDS],
+      tokenKindsToBalance: [...CUSTOMER_TOKEN_KINDS]
     });
+    let signed: Awaited<ReturnType<BalancingWallet['signRecipe']>>;
     try {
-      const signed = await this.wallet.signRecipe(recipe, this.sign);
-      return await this.wallet.finalizeRecipe(signed);
+      signed = await this.wallet.signRecipe(recipe, this.sign);
     } catch (e) {
-      // The failure above is what is passed on; a release that also fails must not replace it.
-      try { await this.wallet.revert(recipe); } catch { /* the original failure is rethrown below */ }
+      try {
+        await this.wallet.revert(recipe);
+      } catch {
+        /* the signing failure is the one passed on */
+      }
       throw e;
     }
+    return this.wallet.finalizeRecipe(signed);
   }
 
   /**
-   * Releases a booking this wallet made, for the layer that holds both the company's and the fee payer's
-   * phases and abandons an attempt between them. Reports its own failure: the callers that have an original
-   * failure to protect swallow it there.
+   * Releases a booking this wallet made, for the layer that abandons an attempt between the company's phase and the
+   * fee payer's. Raises its own failure; callers with an earlier failure to protect swallow it.
    */
   async release(booking: Booking): Promise<void> {
     await this.wallet.revert(booking);

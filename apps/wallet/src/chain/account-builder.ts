@@ -8,6 +8,7 @@ import {
   buildAnchorCall,
   buildRecoverAnchorCall
 } from '../../../../packages/web-shared/src/anchor-call-builder.js';
+import { companyAddressRefusal } from '../../../../packages/web-shared/src/company-address-refused.js';
 import { once } from '../../../../packages/web-shared/src/company-view-doors.js';
 import type { ContractCalls } from '../../../../packages/web-shared/src/contract-call-built.js';
 import {
@@ -460,6 +461,10 @@ const creationAnswered = async (
   }
 };
 
+/** The company account or registry address an ask names, or undefined when it names none. */
+const addressNamedBy = (ask: AccountBuilderAsk): unknown =>
+  'account' in ask ? ask.account : 'registry' in ask ? ask.registry : undefined;
+
 /** The answer to an ask this builder does not build. */
 const notBuilt = (ask: { readonly id: number }): AccountBuilderAnswer => ({
   id: ask.id,
@@ -534,6 +539,8 @@ export const answerAccountAsk = async (
         return notBuilt(ask);
     }
   } catch (e) {
+    const refused = companyAddressRefusal(addressNamedBy(ask), e);
+    if (refused !== null) return { id: ask.id, ok: false, error: refused.message, name: refused.name };
     const name = typeof e === 'object' && e !== null && 'name' in e ? e.name : undefined;
     return {
       id: ask.id,

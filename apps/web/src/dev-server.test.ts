@@ -11,21 +11,15 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { chromium, type Browser } from 'playwright';
+
+import { type Browser, chromium } from 'playwright';
 import { createServer, type ViteDevServer } from 'vite';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
 import config, { REFUSED_NAMES, SERVED_FROM, WASM_PACKAGES, WORKERS } from '../vite.config.js';
 
-/*
- * THE DEVELOPMENT SERVER SERVES THE KIT'S FONT AND EACH WORKER, AND OPENS
- * NOTHING WIDER. The kit's stylesheet names the Inter package, installed at
- * the top of the repository; a server that may not serve it shows a fallback
- * font. A worker's entry is asked for by its path, so the server must be
- * allowed its folder, or creating a vault never starts. The three packages
- * that carry WebAssembly are fetched from the modules folder by the worker, so
- * the server must be allowed exactly those three folders, where they really
- * are, and no other package beside them.
- */
+// The development server serves the kit's font, each worker's folder and the folders of the packages that carry
+// WebAssembly, where they really are, and nothing wider: without them the font falls back or a vault never starts.
 const APP = fileURLToPath(new URL('../', import.meta.url)).replace(/\/$/, '');
 const REPO = fileURLToPath(new URL('../../../', import.meta.url)).replace(/\/$/, '');
 const FONT = `${REPO}/node_modules/@fontsource-variable/inter`;
@@ -36,6 +30,8 @@ const preparedFolder = (name: string): string => {
 };
 /** Where a package of the modules folder really is, whether the modules folder is the repository's own or a link to a shared one. */
 const folderOf = (name: string): string => realpathSync(`${REPO}/node_modules/${name}`);
+/** The names in a folder, or none when the folder is not there. */
+const readdirOf = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir) : []);
 const ENTRIES = Object.keys(WORKERS).map((e) => fileURLToPath(new URL(e, new URL('../', import.meta.url))));
 
 describe('the development server: what it may serve', () => {
@@ -197,10 +193,10 @@ describe('the development server, running', () => {
   it("serves each WebAssembly package's .wasm file as WebAssembly, and a package beside them not at all", async () => {
     const answers: string[] = [];
     for (const name of WASM_PACKAGES) {
-      const folder = folderOf(name);
-      const wasm = readdirSync(folder).filter((f) => f.endsWith('.wasm'));
+      const wasmFolder = folderOf(name);
+      const wasm = readdirSync(wasmFolder).filter((f) => f.endsWith('.wasm'));
       expect(wasm).toHaveLength(1);
-      const r = await fetch(`${base}/@fs${folder}/${wasm[0]}`);
+      const r = await fetch(`${base}/@fs${wasmFolder}/${wasm[0]}`);
       const head = [...new Uint8Array(await r.arrayBuffer()).slice(0, 4)]
         .map((b) => b.toString(16).padStart(2, '0'))
         .join('');
@@ -209,7 +205,7 @@ describe('the development server, running', () => {
     expect(answers).toEqual(WASM_PACKAGES.map((name) => `200 ${name} 0061736d`));
     const beside = [
       '@midnight-ntwrk/compact-runtime/package.json',
-      '@midnight-ntwrk/compact-js/package.json',
+      '@midnightntwrk/compact-js/package.json',
       '@midnightntwrk/wallet-sdk/package.json',
       'vite/package.json'
     ].filter((f) => existsSync(`${REPO}/node_modules/${f}`));
@@ -232,14 +228,8 @@ describe('the development server, running', () => {
   });
 });
 
-/*
- * THE WORKERS START IN A BROWSER. A file the server serves is not a worker
- * that runs: the ledger, the on-chain runtime and the circuit checker are
- * WebAssembly, and each ships a loader that starts it as the loader is read.
- * The server's preparation of dependencies once broke those loaders, and every
- * file was still served with a 200. So this loads each worker in Chromium, as
- * the page does, and asks it something.
- */
+// A served file is not a running worker: each WebAssembly package's loader starts it as it is read, and preparing
+// dependencies can break that with every file still served, so each worker is started in Chromium and asked.
 const CHROMIUM = process.env.CHROMIUM_PATH ?? chromium.executablePath();
 
 describe.skipIf(!existsSync(CHROMIUM))(
@@ -301,10 +291,13 @@ describe.skipIf(!existsSync(CHROMIUM))(
               done(said);
             };
             w.onmessage = (e) => {
-              const data = e.data as { kind?: string; id?: number; ok?: boolean; error?: string };
-              if (data.kind === 'vault-worker-ready') w.postMessage({ id: 1, ask: 'nothing', network: 'undeployed' });
-              else if (data.id === 1) {
-                said.push(`answer ${data.ok} ${data.error ?? ''}`);
+              const data: unknown = e.data;
+              if (typeof data !== 'object' || data === null) return;
+              const error = 'error' in data && typeof data.error === 'string' ? data.error : '';
+              if ('kind' in data && data.kind === 'vault-worker-ready')
+                w.postMessage({ id: 1, ask: 'nothing', network: 'undeployed' });
+              else if ('id' in data && data.id === 1) {
+                said.push(`answer ${String('ok' in data ? data.ok : undefined)} ${error}`);
                 done(said);
               }
             };
@@ -335,14 +328,22 @@ describe.skipIf(!existsSync(CHROMIUM))(
               done(said);
             };
             w.onmessage = (e) => {
-              const data = e.data as { op?: string; error?: string; askId?: number };
+              const data: unknown = e.data;
+              if (typeof data !== 'object' || data === null) return;
+              const op = 'op' in data ? data.op : undefined;
+              const error = 'error' in data && typeof data.error === 'string' ? data.error : '';
               /* The request names one of the network's own circuits, which is proved with the WebAssembly prover; the worker asks for its key, and this page, standing in for the vault worker, has none to give. */
-              if (data.op === 'ready')
+              if (op === 'ready')
                 w.postMessage({ op: 'check', keyLocation: 'midnight/zswap/spend', preimage: new Uint8Array(8) });
-              else if (data.op === 'lookupKey')
-                w.postMessage({ op: 'answer', askId: data.askId, ok: false, error: 'this page holds no keys' });
-              else if (data.op === 'failure' || data.op === 'result') {
-                said.push(`${data.op} ${data.error ?? ''}`);
+              else if (op === 'lookupKey')
+                w.postMessage({
+                  op: 'answer',
+                  askId: 'askId' in data ? data.askId : undefined,
+                  ok: false,
+                  error: 'this page holds no keys'
+                });
+              else if (op === 'failure' || op === 'result') {
+                said.push(`${op} ${error}`);
                 done(said);
               }
             };
@@ -368,5 +369,3 @@ describe.skipIf(!existsSync(CHROMIUM))(
     });
   }
 );
-
-const readdirOf = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir) : []);

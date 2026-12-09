@@ -2,10 +2,10 @@
  * made or checked and no fee balanced: whether a refused call is charged is read from where it lands and the result type. */
 import { readFileSync } from 'node:fs';
 
-import { CompiledContract } from '@midnight-ntwrk/compact-js';
 import * as runtime from '@midnight-ntwrk/compact-runtime';
-import { NodeZkConfigProvider } from '@midnight-ntwrk/midnight-js-node-zk-config-provider';
+import { CompiledContract } from '@midnightntwrk/compact-js';
 import * as L from '@midnightntwrk/ledger-v9';
+import { NodeZkConfigProvider } from '@midnightntwrk/midnight-js-node-zk-config-provider';
 import { anchorPlacementOf } from 'vaults-web-shared/anchor-call-builder.js';
 import { type SignerMaterial } from 'vaults-web-shared/governed-call-builder.js';
 import type { Provable } from 'vaults-web-shared/vault-proof-workers.js';

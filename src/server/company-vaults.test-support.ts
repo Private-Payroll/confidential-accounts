@@ -10,7 +10,8 @@ import { NothingWasSent } from '../core/jobs.js';
 import type { SealedAccount } from '../core/types.js';
 import type { VaultKey } from '../core/vault-keys.js';
 import { PostgresStore } from '../db/postgres-store.js';
-import { MidnightLedger } from '../midnight/ledger.js';
+import { refusedAtTheDoor, sponsorWalletStandIn } from '../midnight/fee-payer-stand-ins.test-support.js';
+import { type FeeSponsor, MidnightLedger } from '../midnight/ledger.js';
 import { type SponsorWallet, WalletFeeSponsor } from '../midnight/sponsor.js';
 import { keyFileAround, operationHolding } from '../testing/an-operation-holding.js';
 import { freshDatabase } from '../testing/fresh-store.js';
@@ -18,22 +19,11 @@ import { keptNowIn } from '../testing/kept-now.js';
 import { portOf } from '../testing/port-of.js';
 import { signedInByTheTestHeader } from '../testing/signed-in-here.js';
 import { ChainLedger } from '../wiring/chain.js';
+import type { WriteCapability } from '../wiring/write-capability.js';
 import { type CompanyVaultDeps, companyVaultRoutes } from './company-vaults.js';
 import { companyCheck } from './readers-route.js';
 import { servedStateBytes } from './vault-chain.js';
 
-const isSponsorWallet = (wallet: object): wallet is SponsorWallet =>
-  [
-    'handleOf',
-    'ledgerTransactionOf',
-    'balanceFinalizedTransaction',
-    'finalizeRecipe',
-    'submitTransaction',
-    'revert',
-    'estimateFee',
-    'paidFee',
-    'balances'
-  ].every((step) => typeof Reflect.get(wallet, step) === 'function');
 /** The wallet the fee payer drives, stood in: its balance and its hand-in are the test's, every other step is a plain answer. */
 export const aWalletTheFeePayerDrives = ({
   balance: balancing,
@@ -55,39 +45,45 @@ export const aWalletTheFeePayerDrives = ({
     revert: revert ?? (async () => undefined),
     estimateFee: async () => 1n,
     paidFee: async () => null,
-    balances: async () => ({ dust: 1n, night: 1n })
+    balances: async () => ({ dust: 1n, night: 1n }),
+    lifecycle: async () => []
   };
-  if (!isSponsorWallet(wallet)) throw new Error('the stand-in wallet lacks a step the fee payer takes');
-  return wallet;
+  return sponsorWalletStandIn(wallet);
 };
-/** The real lane over a stand-in chain, writing through the given fee payer. */
-export const aLaneThrough = (payer: WalletFeeSponsor): ChainLedger =>
+const A_DEPLOYMENT = {
+  network: 'stagenet',
+  contractAddress: null,
+  indexerUrl: 'x',
+  indexerWsUrl: 'x',
+  nodeUrl: 'x',
+  proverUrl: 'x',
+  sealedStateRoot: 'x',
+  privateStateId: 'x',
+  zkConfigPath: 'x',
+  vaultZkConfigPath: 'x'
+} as const;
+
+const OWN_LEGS: WriteCapability['customer'] = {
+  coinPublicKey: () => '',
+  encryptionPublicKey: () => '',
+  release: async () => undefined,
+  balanceOwnLegs: async (tx) => tx
+};
+
+/** The real lane over a stand-in chain, writing through the given fee payer; with none, a deployment that cannot write. */
+export const aLaneThrough = (payer: FeeSponsor | undefined, customer = OWN_LEGS): ChainLedger =>
   new ChainLedger(
     Object.create(MidnightLedger.prototype),
-    {
-      network: 'stagenet',
-      contractAddress: null,
-      indexerUrl: 'x',
-      indexerWsUrl: 'x',
-      nodeUrl: 'x',
-      proverUrl: 'x',
-      sealedStateRoot: 'x',
-      privateStateId: 'x',
-      zkConfigPath: 'x',
-      vaultZkConfigPath: 'x'
-    },
-    {
-      maintenanceAuthority: { kind: 'unmaintainable' },
-      compiled: {},
-      customer: {
-        coinPublicKey: () => '',
-        encryptionPublicKey: () => '',
-        release: async () => undefined,
-        balanceOwnLegs: async (tx) => tx
-      },
-      sponsor: payer,
-      storagePassword: async () => 'x'
-    }
+    A_DEPLOYMENT,
+    payer === undefined
+      ? undefined
+      : {
+          maintenanceAuthority: { kind: 'unmaintainable' },
+          compiled: {},
+          customer,
+          sponsor: payer,
+          storagePassword: async () => 'x'
+        }
   );
 
 /**
@@ -95,9 +91,6 @@ export const aLaneThrough = (payer: WalletFeeSponsor): ChainLedger =>
  * balance cannot be made, as `sendVault` for a route; each read transaction is taken as finished.
  */
 export const aRefusedSpendProofThatCannotBePaidAgain = (): CompanyVaultDeps['ledger']['sendVault'] => {
-  const refusal = Object.assign(new Error('Transaction submission error'), {
-    cause: { code: 1010, message: '1010: Invalid Transaction: Custom error: 170', data: 'Custom error: 170' }
-  });
   let balanced = 0;
   const payer = new WalletFeeSponsor(
     aWalletTheFeePayerDrives({
@@ -107,7 +100,7 @@ export const aRefusedSpendProofThatCannotBePaidAgain = (): CompanyVaultDeps['led
         return { tx };
       },
       handIn: async () => {
-        throw refusal;
+        throw await refusedAtTheDoor(1010, 'Custom error: 170');
       }
     }),
     { perTransaction: 1_000n }

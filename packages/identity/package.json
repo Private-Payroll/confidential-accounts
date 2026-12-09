@@ -157,9 +157,9 @@
     "@fontsource-variable/jetbrains-mono": "5.3.0",
     "@hugeicons/core-free-icons": "4.3.0",
     "@hugeicons/react": "1.1.9",
-    "@midnightntwrk/ledger-v9": "1.0.1",
-    "@midnightntwrk/wallet-sdk": "2.0.0",
-    "@midnightntwrk/wallet-sdk-address-format": "4.0.0",
+    "@midnightntwrk/ledger-v9": "1.0.2",
+    "@midnightntwrk/wallet-sdk": "2.0.1",
+    "@midnightntwrk/wallet-sdk-address-format": "4.0.1",
     "@midnightntwrk/wallet-sdk-hd": "4.0.0",
     "@noble/ciphers": "2.3.0",
     "@noble/curves": "2.3.0",
@@ -177,12 +177,7 @@
     "tailwind-merge": "3.6.0"
   },
   "devDependencies": {
-    "@midnight-ntwrk/testkit-js": "5.0.0",
-    "@midnightntwrk/wallet-sdk-capabilities": "4.0.0",
-    "@midnightntwrk/wallet-sdk-dust-wallet": "5.0.0",
-    "@midnightntwrk/wallet-sdk-facade": "5.0.0",
-    "@midnightntwrk/wallet-sdk-indexer-client": "2.0.0",
-    "@midnightntwrk/wallet-sdk-unshielded-wallet": "4.0.0",
+    "@midnightntwrk/testkit-js": "6.0.0",
     "@midnightntwrk/zkir-v2": "2.2.0",
     "@scure/bip32": "2.3.0",
     "@swc/core": "1.12.14",
@@ -210,7 +205,7 @@
   },
   "overrides": {
     "@midnightntwrk/ledger-v9": "$@midnightntwrk/ledger-v9",
-    "@midnightntwrk/onchain-runtime-v4": "4.0.1",
+    "@midnightntwrk/onchain-runtime-v4": "4.0.2",
     "@midnightntwrk/zkir-v3": "3.2.1"
   },
   "engines": {

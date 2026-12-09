@@ -2,7 +2,7 @@
  * A vault's public balance is read as the vault holds it now, not as it was deployed; zero is an answer, an unreadable balance is not.
  */
 import * as runtime from '@midnight-ntwrk/compact-runtime';
-import { deserializeLedger9CompactContractState } from '@midnight-ntwrk/midnight-js-utils';
+import { deserializeLedger9CompactContractState } from '@midnightntwrk/midnight-js-utils';
 import { describe, expect, it } from 'vitest';
 
 import type { Hex } from '../core/crypto.js';

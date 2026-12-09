@@ -27,7 +27,7 @@
  * cannot.** What is written here is the bookkeeping.
  */
 import { describe, it, expect } from 'vitest';
-import { LedgerTransaction } from '@midnight-ntwrk/midnight-js-types';
+import { LedgerTransaction } from '@midnightntwrk/midnight-js-types';
 import { CostModel, Intent, Transaction } from '@midnightntwrk/ledger-v9';
 import { sponsoredProviders } from './providers.js';
 import { SponsoredCustomerWallet } from './wallet.js';

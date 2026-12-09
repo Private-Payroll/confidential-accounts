@@ -7,7 +7,7 @@ import {
   MIN_PASSWORD_LENGTH,
   PasswordValidationError,
   validatePassword
-} from '@midnight-ntwrk/midnight-js-utils';
+} from '@midnightntwrk/midnight-js-utils';
 
 import { refuseInACompanyTransaction } from '../db/postgres-store.js';
 import { feePayerFrom } from '../fee-payer/client.js';

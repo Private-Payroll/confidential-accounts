@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { LedgerTransaction } from '@midnight-ntwrk/midnight-js-types';
+import { LedgerTransaction } from '@midnightntwrk/midnight-js-types';
 import * as L from '@midnightntwrk/ledger-v9';
 import {
   browserProvingProvider,

@@ -1,25 +1,9 @@
-/**
- * **THE COMPANY'S PAY-RECORD KEY ON ITS ACCOUNT**: the proposal that commits the
- * account to the key, and each signer's sealed copy of it.
- *
- * The key is made with the company, on its founding signer's device, and kept
- * sealed in the company's first state. On the chain the account holds two
- * things about it: a commitment to the key, written once under a proposal its
- * signers approved, and for each signer four entries that only that signer can
- * open, under keys only they can work out. A device checks the key it opened
- * against the commitment before it derives anything from it.
- *
- * **THE PROPOSAL IS THE SAME PROPOSAL ON EVERY DEVICE.** Its salt is worked out from
- * the commitment, so the proposal's identity follows from the key alone and a
- * device that stopped half way, or another of the founding signer's devices,
- * raises, approves and carries out the same proposal rather than a second one.
- *
- * Pure: the contract's own functions are handed in, and this file loads no
- * WebAssembly.
- */
+/** The proposal that commits a company's account to its pay-record key, and each signer's sealed copy of that key. */
+import { canonicalContractAddress, encodeContractAddress } from '@midnight-ntwrk/compact-runtime';
 import { sha256 } from '@noble/hashes/sha2.js';
-import { fromHex, toHex, utf8, type Hex } from '../core/crypto.js';
-import { standingOf, type AccountLedgerForAStart, type RoundStanding } from './vault-start.js';
+
+import { fromHex, type Hex, toHex, utf8 } from '../core/crypto.js';
+import { type AccountLedgerForAStart, type RoundStanding, standingOf } from './vault-start.js';
 
 const HEX32 = /^[0-9a-f]{64}$/u;
 const PAY_KEY_SALT = utf8('confidential-accounts/pay-record-key-proposal/salt/v1');
@@ -55,13 +39,16 @@ const bytes32 = (name: string, h: string): Uint8Array => {
   return fromHex(h.toLowerCase());
 };
 
+/** The proposal for `key`: its salt follows from the commitment, so every device raises the same proposal. */
 export function payKeyRoundOf(P: PayKeyPure, key: Hex): PayKeyRound {
   const commitment = P.payKeyCommitmentOf(bytes32('pay-record key', key));
   const payload = P.payKeyPayload(commitment);
   const salt = sha256(new Uint8Array([...PAY_KEY_SALT, ...commitment]));
   return {
-    commitment: toHex(commitment), payload: toHex(payload), salt: toHex(salt),
-    proposal: toHex(P.proposalIdOf(payload, P.noVault(), salt)),
+    commitment: toHex(commitment),
+    payload: toHex(payload),
+    salt: toHex(salt),
+    proposal: toHex(P.proposalIdOf(payload, P.noVault(), salt))
   };
 }
 
@@ -72,16 +59,17 @@ export interface PayKeyRoles {
 }
 
 /**
- * **ONE SIGNER'S SEALED COPY OF THE PAY-RECORD KEY, AS THE ACCOUNT AT `address`
- * HOLDS IT**: its four entries, under the keys the contract derives from that
- * address's thirty-two bytes and the signer's secret key, or null when they
- * have sealed none. The secret key only works the keys out; it is not looked
- * up and goes nowhere.
+ * One signer's sealed copy of the pay-record key on the account at `address`, or null when they sealed none.
+ * The secret key only works out the entries' keys; it is not looked up and goes nowhere.
  */
-export function sealedPayKeyIn(P: Pick<PayKeyPure, 'payKeyWrapKeyOf'>, roles: PayKeyRoles, address: string, secretKey: Hex): Hex[] | null {
-  const self = fromHex(String(address).toLowerCase().replace(/^0x/u, ''));
-  if (self.length !== 32) throw new Error(`this account's address is not 32 bytes: ${address}`);
-  const sk = bytes32('signer\'s secret key', secretKey);
+export function sealedPayKeyIn(
+  P: Pick<PayKeyPure, 'payKeyWrapKeyOf'>,
+  roles: PayKeyRoles,
+  address: string,
+  secretKey: Hex
+): Hex[] | null {
+  const self = encodeContractAddress(canonicalContractAddress(address));
+  const sk = bytes32("signer's secret key", secretKey);
   const keys = Array.from({ length: PAY_KEY_PARTS }, (_, i) => P.payKeyWrapKeyOf(self, sk, BigInt(i)));
   if (!roles.member(keys[0]!)) return null;
   return keys.map((k) => toHex(roles.lookup(k)));
@@ -106,22 +94,29 @@ export interface PayKeyStanding {
 }
 
 /** The parts of the account's ledger the pay-record key's standing reads. */
-export type AccountLedgerForThePayKey =
-  Pick<AccountLedgerForAStart, 'threshold' | 'openProposals' | 'approvalCounts' | 'proposalHolds'> & {
-    readonly signerRoles: PayKeyRoles;
-    /** Every approval ever given, as the account's approval markers. */
-    readonly approvals: { member(marker: Uint8Array): boolean };
-  };
+export type AccountLedgerForThePayKey = Pick<
+  AccountLedgerForAStart,
+  'threshold' | 'openProposals' | 'approvalCounts' | 'proposalHolds'
+> & {
+  readonly signerRoles: PayKeyRoles;
+  /** Every approval ever given, as the account's approval markers. */
+  readonly approvals: { member(marker: Uint8Array): boolean };
+};
 
+/** Where the pay-record key stands on the account at `input.address`, for the signer whose secret key is given. */
 export function payKeyStandingOf(
   P: PayKeyPure,
-  input: { readonly address: string; readonly account: AccountLedgerForThePayKey; readonly key: Hex; readonly secretKey: Hex },
+  input: {
+    readonly address: string;
+    readonly account: AccountLedgerForThePayKey;
+    readonly key: Hex;
+    readonly secretKey: Hex;
+  }
 ): PayKeyStanding {
   const round = payKeyRoundOf(P, input.key);
   const committed = payKeyCommitmentIn(P, input.account.signerRoles);
-  const self = fromHex(String(input.address).toLowerCase().replace(/^0x/u, ''));
-  if (self.length !== 32) throw new Error(`this account's address is not 32 bytes: ${input.address}`);
-  const sk = bytes32('signer\'s secret key', input.secretKey);
+  const self = encodeContractAddress(canonicalContractAddress(input.address));
+  const sk = bytes32("signer's secret key", input.secretKey);
   /* The asking seat's approval marker, made with the account's own derivation over this account. */
   const mine = (id: Uint8Array): boolean => input.account.approvals.member(P.approvalNullifierOf(sk, self, id));
   const standing = standingOf(P, input.account, round.proposal, input.account.threshold, false, mine);
@@ -129,6 +124,6 @@ export function payKeyStandingOf(
     committed,
     isThisKey: committed !== null && committed === round.commitment,
     sealedMine: sealedPayKeyIn(P, input.account.signerRoles, input.address, input.secretKey) !== null,
-    round: { ...round, ...standing, approvedHere: standing.approvedHere === true },
+    round: { ...round, ...standing, approvedHere: standing.approvedHere === true }
   };
 }

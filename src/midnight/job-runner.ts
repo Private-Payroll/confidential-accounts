@@ -241,7 +241,7 @@ export class MidnightJobRunner implements JobRunner {
       plan.circuit, plan.privateStateId, this.deps.circuitsThatReadNoWitness);
 
     const [{ createUnprovenCallTx, createCallTxOptions }] = await Promise.all([
-      import('@midnight-ntwrk/midnight-js-contracts'),
+      import('@midnightntwrk/midnight-js-contracts'),
     ]);
 
     const options = (createCallTxOptions as any)(

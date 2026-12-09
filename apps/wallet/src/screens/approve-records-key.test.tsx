@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { act, cleanup, fireEvent, render } from '../testing/render.js';
 import { Buffer as PolyfillBuffer } from 'buffer/';
-import { TEST_MNEMONIC } from '@midnight-ntwrk/testkit-js';
+import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import { identityFromSecret, identityFromWords } from 'midnight-identity/keys/derivation';
 import { parseAsk } from 'midnight-identity/profile/request';
 import type { RecordsKeyRequest } from 'midnight-identity/profile/request';

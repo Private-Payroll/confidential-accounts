@@ -1,32 +1,18 @@
 /**
- * **THE PAGE'S VAULT OPERATIONS NEVER LOAD THE NOTE INDEX, WHICH LOADS THE
- * LEDGER.**
- *
- * The vault operations (`VAULT_OPERATIONS` below) run on the payroll page, and the page does not carry
- * the ledger's WebAssembly. The note index (`src/midnight/note-index.ts`)
- * loads the ledger, so whatever it judges is asked of the vault worker, which
- * does carry it.
- *
- * A build of a whole page lists the modules that arrived; it says WHAT
- * arrived, not by which import. This file names the
- * one route by which it arrived before: any import, static, re-exported or
- * dynamic, from any of the vault operations or anything they import, that reaches the
- * note index. An `import type` is erased and is not followed.
- *
- * Each file is parsed by the parser the page's own build uses, rather than
- * searched with a pattern, so an import is found however it is written and a
- * comment or a string is never mistaken for one. The build in the sibling file remains the
- * evidence of what the page carries.
+ * The page's vault operations never load the note index or a ledger package, since the page carries no ledger: every
+ * run-time import from them is parsed, by the page's own build parser, and followed.
  */
-import { describe, it, expect } from 'vitest';
 import { readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
 import { parseSync } from 'vite';
+import { describe, expect, it } from 'vitest';
 
 const REPO = fileURLToPath(new URL('../../..', import.meta.url));
 const NOTE_INDEX = 'src/midnight/note-index.ts';
-const LEDGER_PACKAGES = /^@midnight-ntwrk\/midnight-js-protocol\/ledger$|^@midnightntwrk\/ledger-v\d+/u;
+const LEDGER_PACKAGES = /^@midnightntwrk\/ledger-v\d+$/u;
+const PROTOCOL = '@midnightntwrk/midnight-js-protocol';
 /** The files that create a vault and move money in and out of it from the page. */
 const VAULT_OPERATIONS = [
   'vault-step-reads',
@@ -93,7 +79,7 @@ const reachedFrom = (entry: string, root = REPO, sources = onDisk): { files: Set
     const name = relative(root, file).replace(/\\/gu, '/');
     if (files.has(name)) continue;
     files.add(name);
-    if (!/\.(?:ts|tsx|js|mjs)$/u.test(file) || file.includes('/node_modules/')) continue;
+    if (!/\.(?:ts|tsx|js|mjs)$/u.test(file) || name.includes('node_modules/')) continue;
     for (const specifier of loadedSpecifiers(sources.read(file), file)) {
       if (!specifier.startsWith('.')) {
         packages.add(specifier);
@@ -106,6 +92,27 @@ const reachedFrom = (entry: string, root = REPO, sources = onDisk): { files: Set
   return { files, packages };
 };
 
+const isRecord = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null;
+
+/** Each entry of the installed protocol package whose own files load a ledger package, read off its exports and dist. */
+const protocolEntriesLoadingALedger = (): Set<string> => {
+  const root = join(REPO, 'node_modules', PROTOCOL);
+  const manifest: unknown = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+  const entries = isRecord(manifest) && isRecord(manifest.exports) ? manifest.exports : {};
+  const found = new Set<string>();
+  for (const [subpath, target] of Object.entries(entries)) {
+    const file = typeof target === 'string' ? target : isRecord(target) ? (target.import ?? target.default) : undefined;
+    if (typeof file !== 'string' || !file.endsWith('.js')) continue;
+    if (![...reachedFrom(file, root).packages].some((p) => LEDGER_PACKAGES.test(p))) continue;
+    found.add(subpath === '.' ? PROTOCOL : `${PROTOCOL}/${subpath.slice(2)}`);
+  }
+  return found;
+};
+const LEDGER_ENTRIES = protocolEntriesLoadingALedger();
+
+/** Whether loading `specifier` loads a ledger: a ledger package, or an entry of the protocol package that loads one. */
+const loadsALedger = (specifier: string): boolean => LEDGER_PACKAGES.test(specifier) || LEDGER_ENTRIES.has(specifier);
+
 describe("the page's vault operations and the ledger", () => {
   it.each(VAULT_OPERATIONS)(
     'NOTHING %s LOADS, DIRECTLY OR THROUGH ANOTHER FILE, IS THE NOTE INDEX OR A LEDGER PACKAGE',
@@ -116,27 +123,22 @@ describe("the page's vault operations and the ledger", () => {
         [...files].filter((f) => f === NOTE_INDEX),
         'the note index loads the ledger, which the page does not carry: ask the vault worker instead'
       ).toEqual([]);
-      expect([...packages].filter((p) => LEDGER_PACKAGES.test(p))).toEqual([]);
+      expect([...packages].filter(loadsALedger)).toEqual([]);
     }
   );
 
   it('THE SAME WALK FROM THE VAULT WORKER DOES REACH THE NOTE INDEX AND A LEDGER PACKAGE, so the walk is not blind', () => {
     const { files, packages } = reachedFrom('packages/web-shared/src/vault-worker-entry.ts');
     expect(files.has(NOTE_INDEX)).toBe(true);
-    expect([...packages].some((p) => LEDGER_PACKAGES.test(p))).toBe(true);
-    expect(
-      ['@midnight-ntwrk/midnight-js-protocol/ledger', '@midnightntwrk/ledger-v9'].filter((p) =>
-        LEDGER_PACKAGES.test(p)
-      ),
-      'both names the ledger is loaded under'
-    ).toHaveLength(2);
+    expect([...packages].some(loadsALedger)).toBe(true);
+    // RED WHEN the protocol package is read blind: each entry below loads a ledger, and its errors entry loads none.
+    const entries = ['', '/prove', '/transaction', '/v8', '/v8/engine', '/v9'].map((e) => `${PROTOCOL}${e}`);
+    expect([...entries, '@midnightntwrk/ledger-v9'].filter((p) => !loadsALedger(p))).toEqual([]);
+    expect(loadsALedger(`${PROTOCOL}/errors`)).toBe(false);
   });
 
-  /*
-   * The dynamic-import keyword is spelt in two halves in the fixtures below, so the
-   * repository's own import walker does not read these sample lines as real imports
-   * of files that do not exist. The text each test reads is unchanged.
-   */
+  // The dynamic-import keyword is spelt in two halves below, so the repository's own import walker does not read
+  // these sample lines as imports of files that do not exist.
   const DYN = 'imp' + 'ort';
 
   it('follows a route through other files, and not one that is only a type', () => {

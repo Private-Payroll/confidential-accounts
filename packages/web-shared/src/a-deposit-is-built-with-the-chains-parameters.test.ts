@@ -1,7 +1,7 @@
 /** A deposit is built with the ledger parameters the chain holds now and no others: the ledger's starting parameters
  * refuse to be asked, and the call builder and prover are stand-ins that record what they were handed. */
-import { LedgerTransaction } from '@midnight-ntwrk/midnight-js-types';
 import * as L from '@midnightntwrk/ledger-v9';
+import { LedgerTransaction } from '@midnightntwrk/midnight-js-types';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { workerDepsWith } from '../../../src/testing/a-worker-built-with-only-what-a-test-hands-it.js';

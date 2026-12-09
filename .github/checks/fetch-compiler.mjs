@@ -1,35 +1,10 @@
 /**
- * FETCHES THE PINNED COMPACT COMPILER IF IT IS NOT ALREADY ON THIS MACHINE.
- *
- *   node .github/checks/fetch-compiler.mjs
- *
- * Prints exactly one line on standard output:
- *
- *   COMPACT_HOME=/path/to/the/directory/holding/compactc
- *
- * and everything it has to say about what it did on standard error. That split
- * is what lets the same program serve two callers: a workflow appends the line
- * to the file that carries variables between its steps, and a person runs
- * `export $(node .github/checks/fetch-compiler.mjs)` and has a compiler.
- *
- * -- WHAT IT WILL NOT DO ------------------------------------------------------
- *
- * It will not accept a compiler of the wrong version, and it will not accept
- * one that runs and says nothing, which is a real state a broken unpack leaves
- * behind and which used to look like success. Either is a refusal naming what
- * resolves it, because a wrong compiler produces contracts that are wrong in a
- * way nothing here can see and the chain reports at a deploy.
- *
- * It downloads only when there is no working compiler already: an existing
- * COMPACT_HOME wins, and a compiler unpacked by an earlier run is reused. So a
- * second run costs one process and no network.
- *
- * The choice of version, machine and URL is in `toolchain.mjs`, which is pure
- * and is checked directly. What is here is the part that touches the world.
+ * Fetches the pinned Compact compiler unless a working one of that version and language is already here, printing
+ * only `COMPACT_HOME=<dir>` on standard output, for a workflow's variables or `export $(node <this file>)`.
  */
 
-import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -44,35 +19,37 @@ const refuse = (line) => {
 };
 
 /**
- * What a candidate compiler reports, or null if it is not one.
- *
- * Verified by RUNNING it rather than by its path existing. The devtools lay
- * down an entry point that resolves its own directory without following
- * symlinks, so a path that exists and is executable is not yet a compiler.
+ * What a candidate compiler answers to one question, run rather than trusted by its path, which may not resolve.
+ * @param {string} candidate @param {string} flag @returns {string | null} null when it is missing or does not run
  */
-function reports(candidate) {
+function reports(candidate, flag = '--version') {
   if (!existsSync(candidate)) {
     return null;
   }
   try {
-    return execFileSync(candidate, ['--version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    return execFileSync(candidate, [flag], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
   } catch {
     return null;
   }
 }
 
-/** A directory already holding a working compiler of the pinned version, or null. */
-function alreadyHere(dir) {
+/** A directory's compiler and what is wrong with it, asking it each question once. @param {string} dir */
+const compilerAt = (dir) => {
   const reported = reports(join(dir, 'compactc'));
-  return reported !== null && versionProblem(reported) === null ? reported : null;
-}
+  return { reported, problem: versionProblem(reported, reports(join(dir, 'compactc'), '--language-version')) };
+};
+
+/** A directory already holding a working compiler of the pinned version and language, or null. */
+const alreadyHere = (dir) => {
+  const { reported, problem } = compilerAt(dir);
+  return problem === null ? reported : null;
+};
 
 const given = process.env.COMPACT_HOME;
 if (given !== undefined && given !== '') {
   const reported = alreadyHere(given);
   if (reported === null) {
-    const problem = versionProblem(reports(join(given, 'compactc')) ?? '');
-    refuse(`COMPACT_HOME names ${given}, and ${problem}`);
+    refuse(`COMPACT_HOME names ${given}, and ${compilerAt(given).problem}`);
   }
   say(`  the compiler named by COMPACT_HOME is the pinned one: ${reported.trim()}`);
   process.stdout.write(`COMPACT_HOME=${given}\n`);
@@ -102,12 +79,7 @@ if (!response.ok) {
 }
 const bytes = Buffer.from(await response.arrayBuffer());
 
-// THE DIGEST IS PRINTED RATHER THAN COMPARED, AND THAT IS A GAP RATHER THAN A
-// DESIGN. Comparing it against a written-down value is what would make this
-// step tamper-evident, and no such value has been read off this asset by
-// anything yet. Printing it is how one gets read off it: the first run of this
-// records the number, and the number can then be written above this line and
-// compared here.
+// Printed, not compared: no digest of this asset is written down yet, so the download is not tamper-evident.
 const digest = createHash('sha256').update(bytes).digest('hex');
 say(`    ${bytes.length} bytes, sha256 ${digest}`);
 
@@ -127,9 +99,7 @@ try {
   );
 }
 
-// The archive sometimes carries a directory of its own. Flatten it, so what is
-// at COMPACT_HOME is the compiler and the tools that sit beside it rather than
-// a folder containing them.
+// The archive sometimes carries a folder of its own; flattened, so COMPACT_HOME holds the compiler itself.
 if (!existsSync(join(dir, 'compactc'))) {
   const inner = readdirSync(dir).find((name) => {
     const at = join(dir, name);
@@ -143,8 +113,7 @@ if (!existsSync(join(dir, 'compactc'))) {
   }
 }
 
-// The archive ships everything read-only, which is fine for running and not for
-// anything that has to rewrite it later.
+// The archive ships everything read-only, and a later fetch must be able to rewrite it.
 for (const name of readdirSync(dir)) {
   try {
     chmodSync(join(dir, name), 0o755);
@@ -153,14 +122,13 @@ for (const name of readdirSync(dir)) {
   }
 }
 
-const reported = reports(join(dir, 'compactc'));
+const { reported, problem } = compilerAt(dir);
 if (reported === null) {
   refuse(
     `the compiler was unpacked into ${dir} and did not run. ` +
       'Remove that directory and try again, or unpack the asset by hand and point COMPACT_HOME at it.'
   );
 }
-const problem = versionProblem(reported);
 if (problem !== null) {
   refuse(problem);
 }

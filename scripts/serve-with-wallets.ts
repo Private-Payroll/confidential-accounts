@@ -5,7 +5,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { StaticProofServerContainer } from '@midnight-ntwrk/testkit-js';
+import { StaticProofServerContainer } from '@midnightntwrk/testkit-js';
 
 import { messageOf } from '../src/core/what-was-thrown.js';
 import { loadEnvFile } from '../src/db/connect.js';

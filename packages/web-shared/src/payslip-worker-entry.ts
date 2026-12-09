@@ -2,7 +2,7 @@
  * The thread a payee's device reads its company's contract on, where the WebAssembly reader and decoder may load. It
  * reads only from the indexer the payee's wallet named, and only the contract's address goes to it.
  */
-import { asContractAddress } from '@midnight-ntwrk/midnight-js-types';
+import { asContractAddress } from '@midnightntwrk/midnight-js-types';
 import { ensureBuffer } from 'midnight-identity/browser';
 import { z } from 'zod';
 

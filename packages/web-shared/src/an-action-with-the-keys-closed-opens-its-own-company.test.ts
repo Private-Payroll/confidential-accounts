@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { TEST_MNEMONIC } from '@midnight-ntwrk/testkit-js';
+import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import { x25519 } from '@noble/curves/ed25519.js';
 import { identityFromWords } from 'midnight-identity';
 import { ACT_ENDED_SCHEMA, READY_PING } from 'midnight-identity/profile/channel';

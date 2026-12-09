@@ -9,7 +9,7 @@
  * This file names Midnight.js's types and loads none of its code: the worker hands every module in.
  */
 import type { ContractModuleProvider } from '@midnight-ntwrk/compact-runtime';
-import type { MidnightConfig, PublicStatesRead, UnprovenTx } from '@midnight-ntwrk/midnight-js-types';
+import type { MidnightConfig, PublicStatesRead, UnprovenTx } from '@midnightntwrk/midnight-js-types';
 
 /**
  * Said of a call that spends no coin of the chain's, in place of the chain's commitment tree. Every call names one or
@@ -99,9 +99,9 @@ export interface ContractCalls {
   ): Promise<DeployBuilt>;
 }
 
-type MidnightContracts = typeof import('@midnight-ntwrk/midnight-js-contracts');
+type MidnightContracts = typeof import('@midnightntwrk/midnight-js-contracts');
 type MidnightTypes = Pick<
-  typeof import('@midnight-ntwrk/midnight-js-types'),
+  typeof import('@midnightntwrk/midnight-js-types'),
   'SerializedContractState' | 'SerializedLedgerParameters' | 'SerializedZswapChainState'
 >;
 type CallOptions = Parameters<MidnightContracts['createLedger9UnprovenCallTxFromInitialStates']>[1];

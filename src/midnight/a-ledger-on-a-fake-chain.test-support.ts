@@ -181,7 +181,7 @@ vi.doMock('../../contracts/managed/contract/index.js', () => ({
   ledger: (d: any) => d,
   pureCircuits,
 }));
-vi.doMock('@midnight-ntwrk/midnight-js-contracts', () => ({
+vi.doMock('@midnightntwrk/midnight-js-contracts', () => ({
   findDeployedContract: async (providers: any) => ({ callTx: callTxOf(providers) }),
 }));
 /*

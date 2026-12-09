@@ -1,34 +1,34 @@
 /**
- * **THE VAULT WORKER PROVES ONLY WITH THE KEYS THIS BUILD WAS COMPILED WITH.**
- *
- * The service hands the worker every file a proof needs. These tests serve the
- * real compiled files of this build, then the same files with one byte changed,
- * through the one source the worker composes, and through the worker's own
- * loader, and show that only this build's bytes are ever used.
+ * The vault worker proves only with the keys this build was compiled with: the real compiled files are served, then the
+ * same files with one byte changed, through the worker's one source and its own loader.
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, it, expect } from 'vitest';
-import { loadDeps, thisBuildsSources, type ThisBuild } from './vault-worker-entry.js';
-import { MemoryArtefactCache, ProvingMaterialRefused } from './key-material.js';
-import { byCircuitName, zkConfigOver } from './zk-config.js';
-import { VAULT_CIRCUITS } from '../../../src/midnight/vault-contract.js';
-import * as vaultModule from '../../../contracts/managed-vault/contract/index.js';
+
+import { describe, expect, it } from 'vitest';
+
+import networkKeys from '../../../apps/wallet/public/keys/manifest.json';
+import accountManifest from '../../../contracts/managed/compiler/contract-manifest.json';
 import * as accountModule from '../../../contracts/managed/contract/index.js';
 import vaultManifest from '../../../contracts/managed-vault/compiler/contract-manifest.json';
-import accountManifest from '../../../contracts/managed/compiler/contract-manifest.json';
-import networkKeys from '../../../apps/wallet/public/keys/manifest.json';
+import * as vaultModule from '../../../contracts/managed-vault/contract/index.js';
+import { VAULT_CIRCUITS } from '../../../src/midnight/vault-contract.js';
+import { MemoryArtefactCache, ProvingMaterialRefused } from './key-material.js';
+import { loadDeps, type ThisBuild, thisBuildsSources } from './vault-worker-entry.js';
+import { byCircuitName, runtimeVersionOf, zkConfigOver } from './zk-config.js';
 
 const ROOT = join(import.meta.dirname, '..', '..', '..');
 const BUILD: ThisBuild = {
-  vault: { expectedVk: (vaultModule as any).expectedVk, manifest: vaultManifest as any },
-  account: { expectedVk: (accountModule as any).expectedVk, manifest: accountManifest as any },
-  network: networkKeys as any
+  vault: { expectedVk: vaultModule.expectedVk, manifest: vaultManifest },
+  account: { expectedVk: accountModule.expectedVk, manifest: accountManifest },
+  network: networkKeys
 };
 const vk = (which: 'vault' | 'account', c: string): string => BUILD[which].expectedVk[c]!;
 const at = (circuit: string, which: 'vault' | 'account' = 'vault'): string =>
   `contract:${'ab'.repeat(32)}/${circuit}?vk=${vk(which, circuit)}`;
 
+/* Where this build's wallet carries the network's shielded circuits once they are fetched and checked against its pins. */
+const NETWORK_KEYS = 'apps/wallet/public/keys/zswap/9';
 /* The contract files this application's service would serve, read from this build's own folders. */
 const fileFor = (url: string): string | null => {
   const m = /^\/artefacts\/vault(\/account)?\/(keys|zkir)\/(\w+\.(?:prover|verifier|bzkir))$/u.exec(url);
@@ -38,8 +38,6 @@ const fileFor = (url: string): string | null => {
   if (network) return join(ROOT, NETWORK_KEYS, network[1]!);
   return null;
 };
-/* Where this build's wallet carries the network's shielded circuits once they are fetched and checked against its pins. */
-const NETWORK_KEYS = 'apps/wallet/public/keys/zswap/9';
 const HAS_KEYS =
   Object.keys(BUILD.vault.expectedVk).length > 0 &&
   existsSync(join(ROOT, 'contracts', 'managed-vault', 'keys', 'payout.prover')) &&
@@ -52,14 +50,15 @@ const HAS_NETWORK_KEYS =
 const aService = () => {
   const changed = new Set<string>();
   const fetched: string[] = [];
-  const fetchImpl = (async (url: string) => {
+  const fetchImpl: typeof fetch = async (input: RequestInfo | URL) => {
+    const url = String(input);
     fetched.push(url);
     const file = fileFor(url);
-    if (file === null || !existsSync(file)) return { ok: false, status: 404 } as Response;
+    if (file === null || !existsSync(file)) return new Response(null, { status: 404 });
     const bytes = new Uint8Array(readFileSync(file));
     if (changed.has(url)) bytes[bytes.length - 1] = bytes[bytes.length - 1]! ^ 1;
     return new Response(bytes, { headers: { 'content-length': String(bytes.length) } });
-  }) as unknown as typeof fetch;
+  };
   return { changed, fetched, fetchImpl };
 };
 
@@ -69,14 +68,27 @@ const refused = async (work: Promise<unknown>, kind: string): Promise<void> => {
     (x: unknown) => x
   );
   expect(e, `proved with what should have been refused as ${kind}`).toBeInstanceOf(ProvingMaterialRefused);
-  expect((e as ProvingMaterialRefused).kind).toBe(kind);
+  expect(e instanceof ProvingMaterialRefused ? e.kind : e).toBe(kind);
+};
+
+/** A verifying-key provider, as the worker's loader hands back its own. */
+const isVerifierKeyProvider = (x: unknown): x is { getVerifierKey(circuitId: string): Promise<unknown> } =>
+  typeof x === 'object' && x !== null && 'getVerifierKey' in x && typeof x.getVerifierKey === 'function';
+
+/** An artefact store that will not open, so every artefact is fetched. */
+const noStore = {
+  open: () => {
+    const r: { onerror?: () => void } = {};
+    queueMicrotask(() => r.onerror?.());
+    return r;
+  }
 };
 
 describe("THE NETWORK'S SHIELDED CIRCUITS AND THE PUBLIC PARAMETERS THE WORKER PROVES WITH", () => {
   it("are checked against the network's own pins and Midnight's published digests, so other bytes are refused", async () => {
     /* RED WHEN: the worker's source proves a shielded circuit or with public parameters it has not checked. */
-    const served = (async () =>
-      new Response(new Uint8Array([1, 2, 3]), { headers: { 'content-length': '3' } })) as unknown as typeof fetch;
+    const served: typeof fetch = async () =>
+      new Response(new Uint8Array([1, 2, 3]), { headers: { 'content-length': '3' } });
     const { source } = thisBuildsSources({ fetchImpl: served, cache: new MemoryArtefactCache() }, BUILD);
     await refused(source.lookupKey('midnight/zswap/spend'), 'other-bytes-served');
     await refused(source.getParams(9), 'other-bytes-served');
@@ -117,7 +129,7 @@ describe.skipIf(!HAS_KEYS)(
       const zk = zkConfigOver(
         thisBuildsSources({ fetchImpl: s.fetchImpl, cache: new MemoryArtefactCache() }, BUILD).source,
         byCircuitName,
-        '0.21.0'
+        runtimeVersionOf(vaultManifest, 'the vault')
       );
       const keys = await zk.getVerifierKeys([...VAULT_CIRCUITS]);
       expect(keys.map(([c]) => c)).toEqual([...VAULT_CIRCUITS]);
@@ -127,7 +139,7 @@ describe.skipIf(!HAS_KEYS)(
       const zkChanged = zkConfigOver(
         thisBuildsSources({ fetchImpl: t.fetchImpl, cache: new MemoryArtefactCache() }, BUILD).source,
         byCircuitName,
-        '0.21.0'
+        runtimeVersionOf(vaultManifest, 'the vault')
       );
       await refused(zkChanged.getVerifierKeys([...VAULT_CIRCUITS]), 'other-bytes-served');
     });
@@ -137,15 +149,10 @@ describe.skipIf(!HAS_KEYS)(
       const s = aService();
       s.changed.add('/artefacts/vault/keys/payout.verifier');
       s.changed.add('/artefacts/vault/account/keys/adopt.verifier');
-      const noStore = {
-        open: () => {
-          const r: any = {};
-          queueMicrotask(() => r.onerror?.());
-          return r;
-        }
-      };
-      const deps = await loadDeps({ indexedDB: noStore, fetch: s.fetchImpl, console: { warn: () => {} } })();
-      await refused((deps as any).zkConfig.getVerifierKey('payout'), 'other-bytes-served');
+      const deps = await loadDeps({ indexedDB: noStore, fetch: s.fetchImpl, console: { warn: () => undefined } })();
+      const { zkConfig } = deps;
+      expect(isVerifierKeyProvider(zkConfig)).toBe(true);
+      if (isVerifierKeyProvider(zkConfig)) await refused(zkConfig.getVerifierKey('payout'), 'other-bytes-served');
       await refused(deps.vaultKeys.getVerifierKey('payout'), 'other-bytes-served');
       await refused(deps.accountKeys.getVerifierKey('adopt'), 'other-bytes-served');
       expect((await deps.vaultKeys.getVerifierKey('retire')).length).toBeGreaterThan(0);
@@ -157,18 +164,13 @@ describe.skipIf(!HAS_KEYS)(
         /* RED WHEN: the files fetched right after sign-in are read through a source that does not check them against this build. */
         const s = aService();
         s.changed.add('/artefacts/vault/keys/deposit.prover');
-        /*
-         * Reading a circuit's size means parsing it, over a minute in a browser, so every circuit answers here with
-         * nothing. It answers only once every key the warm-up asked for has been fetched and checked, so the changed
-         * key's refusal is the first failure on any machine, however slow. The worker says it is busy as each artefact
-         * is asked for and again as it settles: the asks are all made before the first fetch, and every key has settled
-         * when the words after them number the keys fetched.
-         */
+        // Each circuit answers with nothing, and only once every key the warm-up asked for has settled (the busy words
+        // after the asks number the keys fetched), so the changed key's refusal comes first on any machine.
         let words = 0;
         let asked: number | null = null;
         let keysFetched = 0;
         let released = false;
-        const held: Array<() => void> = [];
+        const held: (() => void)[] = [];
         const releaseOnceTheKeysSettle = (): void => {
           if (released || asked === null || keysFetched + held.length !== asked || words - asked !== keysFetched)
             return;
@@ -178,20 +180,15 @@ describe.skipIf(!HAS_KEYS)(
           }, 0);
         };
         const scope = {
-          indexedDB: {
-            open: () => {
-              const r: any = {};
-              queueMicrotask(() => r.onerror?.());
-              return r;
-            }
-          },
-          console: { warn: () => {} },
+          indexedDB: noStore,
+          console: { warn: () => undefined },
           postMessage: (word: { kind?: unknown }) => {
             if (word?.kind !== 'vault-worker-busy') return;
             words += 1;
             releaseOnceTheKeysSettle();
           },
-          fetch: async (url: string) => {
+          fetch: async (input: RequestInfo | URL) => {
+            const url = String(input);
             asked ??= words;
             if (!url.includes('/zkir/')) {
               keysFetched += 1;
@@ -203,7 +200,7 @@ describe.skipIf(!HAS_KEYS)(
                 releaseOnceTheKeysSettle();
               });
             }
-            return { ok: false, status: 404 } as Response;
+            return new Response(null, { status: 404 });
           }
         };
         const deps = await loadDeps(scope)();
@@ -215,7 +212,7 @@ describe.skipIf(!HAS_KEYS)(
           (x: unknown) => x
         );
         expect(e).toBeInstanceOf(ProvingMaterialRefused);
-        expect([(e as ProvingMaterialRefused).kind, (e as ProvingMaterialRefused).keyLocation]).toEqual([
+        expect(e instanceof ProvingMaterialRefused ? [e.kind, e.keyLocation] : e).toEqual([
           'other-bytes-served',
           'deposit'
         ]);

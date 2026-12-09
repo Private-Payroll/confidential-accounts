@@ -1,34 +1,21 @@
-/**
- * A PAYMENT IS RECORDED ONLY WHEN A VAULT REALLY PAID IT.
- *
- * The account records a payment only in `recordPaymentFromVault`, and only with
- * a receipt: one unit of `tokenType(paymentReceiptTag(), payingVault)`, which
- * only that vault can mint, received by the account in the same transaction. A
- * call with nothing minted behind it leaves that token one short, and the
- * network's balancing check refuses the transaction.
- *
- * **WHAT THIS SIMULATOR CAN AND CANNOT SHOW.** The runtime simulator does not run
- * the network's balancing check, so a receipt with no mint behind it is accepted
- * by `AccountSimulator`. The first block below therefore builds the real
- * transaction a direct call makes, with the SDK's own builder, and asks the
- * ledger what it leaves unbalanced. The contract's own refusals - the vault it
- * names, whether that vault was ever adopted, the stricter-vault refusal - are
- * asserts, and the simulator runs those.
- *
- * Every assertion names the change that turns it red.
- */
+/** A payment is recorded only when a vault really paid it: the account takes the paying vault's receipt token, which
+ * the simulator cannot balance-check, so the first block builds the real transaction and asks the ledger. */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import * as runtime from '@midnight-ntwrk/compact-runtime';
+import { CompiledContract } from '@midnightntwrk/compact-js';
+import * as L from '@midnightntwrk/ledger-v9';
+import { NodeZkConfigProvider } from '@midnightntwrk/midnight-js-node-zk-config-provider';
 import { describe, expect, it } from 'vitest';
 
-import { AccountSimulator, change, privateStateFor, type Change, payoutTreeOf, sumArgsOf } from './simulator.js';
+import { contractSources, contractSourceText } from '../../scripts/contract-sources.mjs';
+import { fromHex, toHex } from '../../src/core/crypto.js';
+import type { buildPayoutTree, PayoutLeafInput } from '../../src/midnight/payout-tree.js';
 import { Contract, pureCircuits } from '../managed/contract/index.js';
 import { witnesses } from '../src/witnesses.js';
-import { buildPayoutTree, type PayoutLeafInput } from '../../src/midnight/payout-tree.js';
-import { fromHex, toHex } from '../../src/core/crypto.js';
 import { keysOnDisk } from './keys-on-disk.js';
-import { contractSourceText, contractSources } from '../../scripts/contract-sources.mjs';
+import { AccountSimulator, type Change, change, payoutTreeOf, privateStateFor, sumArgsOf } from './simulator.js';
 import { callsTheProductBuilds, readFrom } from './the-calls-the-product-builds.js';
 
 const A = privateStateFor(1);
@@ -101,8 +88,17 @@ const live = async (devices = [A, B], threshold = 2n) => {
   return sim;
 };
 
+/** Every token a transaction leaves out of balance, in the guaranteed segment and in each intent's own, as [token, amount]. */
+const outOfBalance = (tx: L.Transaction<L.Signaturish, L.Proofish, L.Bindingish>): [string, bigint][] =>
+  [0, ...(tx.intents?.keys() ?? [])].flatMap((segment) =>
+    [...tx.imbalances(segment, 0n)]
+      .filter(([, v]) => v !== 0n)
+      .map(([t, v]): [string, bigint] => [`${t.tag}:${'raw' in t ? t.raw : ''}`, v])
+  );
+
 /** The unshielded tokens an effects map records, as [raw token type, amount]. */
-const unshielded = (m: Map<any, bigint>) => [...m].map(([t, v]) => [typeof t === 'string' ? t : (t.raw ?? t), v]);
+const unshielded = (m: ReadonlyMap<string | { readonly raw?: string }, bigint>) =>
+  [...m].map(([t, v]) => [typeof t === 'string' ? t : (t.raw ?? t), v]);
 
 /* ------------------------------------------------------------------ */
 
@@ -119,29 +115,20 @@ const BUILDS_HERE = ON_DISK.ok && STAND_IN_KEY !== undefined;
 describe.skipIf(!BUILDS_HERE)(
   "a direct call, built as the real transaction, leaves the vault's receipt unbalanced [needs every verifier key in contracts/managed/keys and contracts/managed-vault/keys, pinned by its module, and the stand-in signing key; `npm run compact` then `npm run compact:vault -- --full` build the keys]",
   () => {
-    /*
-     * The transaction is built by the product's own call builder over the SDK
-     * against this contract's compiled circuit, exactly as a caller holding every
-     * argument would build it, and nothing is minted in it. The ledger's own
-     * `imbalances` then says what the balancing check would find. No proof is made:
-     * a verifier key already on disk stands in for each operation's key, because an
-     * unproven transaction only needs one to name its key location.
-     */
+    /* Built by the product's own call builder with nothing minted, and never proved: an unproven transaction needs a
+       verifier key only to name its key location, so one key on disk stands in for every operation's. */
     const build = async (sim: AccountSimulator, args: unknown[], circuitId = 'recordPaymentFromVault') => {
-      const L: any = await import('@midnight-ntwrk/midnight-js-protocol/v9');
-      const rt: any = await import('@midnight-ntwrk/compact-runtime');
-      const { CompiledContract } = await import('@midnight-ntwrk/compact-js');
-      const { NodeZkConfigProvider } = await import('@midnight-ntwrk/midnight-js-node-zk-config-provider');
       const built = new NodeZkConfigProvider(join(KEYS, '..'));
       const key = new Uint8Array(readFileSync(join(KEYS, STAND_IN_KEY!)));
-      const state: any = sim.contractStateForCall;
+      const state = sim.contractStateForCall;
+      if (!(state instanceof runtime.ContractState)) throw new Error('the simulator handed back no contract state');
       for (const n of state.operations()) {
-        const op = new rt.ContractOperation();
+        const op = new runtime.ContractOperation();
         op.verifierKey = key;
         state.setOperation(n, op);
       }
-      const compiled = CompiledContract.make('ConfidentialAccount', Contract as any).pipe(
-        CompiledContract.withWitnesses(witnesses as never)
+      const compiled = CompiledContract.make('ConfidentialAccount', Contract).pipe(
+        CompiledContract.withWitnesses(witnesses)
       );
       const zk = {
         getVerifierKey: async () => key,
@@ -165,7 +152,9 @@ describe.skipIf(!BUILDS_HERE)(
         },
         hex(bytes(8))
       );
-      return { tx: out.private.transaction as any, L };
+      const tx = out.private.transaction;
+      if (!(tx instanceof L.Transaction)) throw new Error('the call built no ledger transaction');
+      return tx;
     };
 
     /* The SDK reads the wall clock for the block time, so this run's window is around it. */
@@ -194,7 +183,7 @@ describe.skipIf(!BUILDS_HERE)(
       );
       await sim.as(sim.applying(B, c)).approve(id);
 
-      const { tx, L } = await build(sim, [
+      const tx = await build(sim, [
         id,
         PAYROLL,
         PAYROLL,
@@ -212,19 +201,9 @@ describe.skipIf(!BUILDS_HERE)(
       ]);
       /* The ledger's own derivation of the vault's token, not the contract's. */
       const receipt = L.rawTokenType(pureCircuits.paymentReceiptTag(), hex(PAYROLL));
-      const owed = new Map<string, bigint>();
-      for (const [token, amount] of tx.imbalances(0, 0n) as Map<{ tag: string; raw?: string }, bigint>) {
-        owed.set(`${token.tag}:${token.raw ?? ''}`, amount);
-      }
-      /*
-       * RED WHEN the account stops receiving the receipt (the `receiveUnshielded` line
-       * removed): nothing is owed, the transaction balances, and a payment is recorded
-       * with no vault's payment behind it. Also RED WHEN it receives a token keyed on
-       * anything but the paying vault's address, or more than one unit.
-       */
-      expect(owed.get(`unshielded:${receipt}`)).toBe(-1n);
-      /* And nothing else in it is short: the one missing unit is the whole refusal. */
-      expect([...owed].filter(([k, v]) => v !== 0n && k !== `unshielded:${receipt}`)).toEqual([]);
+      /* RED WHEN the account stops receiving the receipt, receives a token keyed on anything but the paying vault, or
+         more than one unit, or anything else is short in any segment: a payment would be recorded with no vault paying. */
+      expect(outOfBalance(tx)).toEqual([[`unshielded:${receipt}`, -1n]]);
     });
 
     it("A DIRECT RETIREMENT, with the approved round and its salt but no vault, leaves the vault's retirement receipt one short", async () => {
@@ -237,15 +216,10 @@ describe.skipIf(!BUILDS_HERE)(
       const id = sim.proposalId(payload, c.salt);
       await sim.as(sim.applying(B, c)).approve(id);
 
-      const { tx, L } = await build(sim, [id, PAYROLL, c.salt], 'retireVault');
+      const tx = await build(sim, [id, PAYROLL, c.salt], 'retireVault');
       const receipt = L.rawTokenType(pureCircuits.retireReceiptTag(), hex(PAYROLL));
-      const owed = new Map<string, bigint>();
-      for (const [token, amount] of tx.imbalances(0, 0n) as Map<{ tag: string; raw?: string }, bigint>) {
-        owed.set(`${token.tag}:${token.raw ?? ''}`, amount);
-      }
       /* RED WHEN `retireVault` stops receiving the vault's receipt: a vault would be left unmarked as retired, still taking deposits. */
-      expect(owed.get(`unshielded:${receipt}`)).toBe(-1n);
-      expect([...owed].filter(([k, v]) => v !== 0n && k !== `unshielded:${receipt}`)).toEqual([]);
+      expect(outOfBalance(tx)).toEqual([[`unshielded:${receipt}`, -1n]]);
     });
   }
 );
@@ -254,13 +228,8 @@ describe.skipIf(!BUILDS_HERE)(
 
 describe('the roads a payment could be recorded on without a vault paying, each refused', () => {
   it('A CALL THROUGH noVault(): a governance proposal carrying a run payload pays nobody, even with noVault() adopted', async () => {
-    /*
-     * The route: a governance proposal names `noVault()`, and its payload can be
-     * any 32 bytes, so a signer can raise one whose payload IS a run's. Once
-     * approved, its id recomputes exactly as a run naming `noVault()` would. And
-     * `adopt` refuses nothing about the vault it is handed, so here `noVault()`
-     * has even been adopted, which leaves this step's own refusal as the only one.
-     */
+    /* A governance proposal's payload can be any 32 bytes, so one can be a run's and recompute as a run naming
+       `noVault()`; with `noVault()` adopted too, this step's own refusal is the only one left. */
     const sim = await live();
     const noVault = pureCircuits.noVault();
     await sim.adoptVault(noVault, [A, B]);
@@ -279,11 +248,8 @@ describe('the roads a payment could be recorded on without a vault paying, each 
   });
 
   it('A CONTRACT THE ACCOUNT NEVER ADOPTED: a run naming it is approved, and the payment is still refused', async () => {
-    /*
-     * Anybody can deploy a contract that mints its own token, so a receipt proves
-     * only that the named contract took part. A run approved while naming such a
-     * contract, through a deceived approval screen say, must pay nobody.
-     */
+    /* Anybody can deploy a contract that mints its own token, so a receipt proves only that the named contract took
+       part; a run approved naming such a contract must pay nobody. */
     const sim = await live();
     const payments = oneRun(3);
     const c = change(0n, 31);
@@ -310,7 +276,7 @@ describe('the roads a payment could be recorded on without a vault paying, each 
   });
 
   it('THE OLD STEP IS GONE: the account compiles no `recordPayment`, only the step that takes a receipt', () => {
-    const circuits = Object.keys(new Contract(witnesses as any).impureCircuits);
+    const circuits = Object.keys(new Contract(witnesses).impureCircuits);
     /* RED WHEN a `recordPayment` circuit is added back beside the new one. */
     expect(circuits).not.toContain('recordPayment');
     expect(circuits).toContain('recordPaymentFromVault');
@@ -357,11 +323,8 @@ describe('adopting and retiring a vault', () => {
 
 describe('which vault may pay', () => {
   it('A RETIRED VAULT STILL PAYS: "ever adopted", never "adopted now"', async () => {
-    /*
-     * A funded vault can be dropped from `vaults` by a governed retire. If only a
-     * vault adopted NOW could record a payment, that vault's money would be frozen
-     * until it was adopted again.
-     */
+    /* A funded vault can be dropped from `vaults` by a governed retire; if only a vault adopted now could record a
+       payment, its money would be frozen until it was adopted again. */
     const sim = await live();
     await sim.adoptVault(PAYROLL, [A, B]);
     const payments = oneRun(5);
@@ -400,7 +363,7 @@ describe('which vault may pay', () => {
     const payments = oneRun(7);
     const c = change(0n, 71);
     const run = await approvedRun(sim, PAYROLL, payments, c);
-    const out: any = await sim.as(sim.applying(A, c)).recordPaymentFromVault(claim(run, payments, PAYROLL, c, 0));
+    const out = await sim.as(sim.applying(A, c)).recordPaymentFromVault(claim(run, payments, PAYROLL, c, 0));
     /* RED WHEN the step returns any address but its own. */
     expect(hex(out.bytes)).toBe(String(sim.address));
   });
@@ -413,7 +376,6 @@ describe('which vault may pay', () => {
     const run = await approvedRun(sim, PAYROLL, payments, c);
     await sim.as(sim.applying(A, c)).recordPaymentFromVault(claim(run, payments, PAYROLL, c, 0));
     const fx = sim.lastEffects;
-    const L: any = await import('@midnight-ntwrk/midnight-js-protocol/v9');
     const receipt = L.rawTokenType(pureCircuits.paymentReceiptTag(), hex(PAYROLL));
     /* RED WHEN the receipt's amount or its token changes. */
     expect(unshielded(fx.unshieldedInputs)).toEqual([[receipt, 1n]]);
@@ -464,7 +426,6 @@ describe('a company-wide run: any vault ever adopted may pay its own leaf, never
     const { args, c, payments } = await companyRun(sim, PAYROLL, 9);
     await sim.as(sim.applying(A, c)).recordPaymentFromVault(args);
     expect(sim.ledger.movements.member(pureCircuits.paidOnceOf(fromHex(payments[0]!.nonce)))).toBe(true);
-    const L: any = await import('@midnight-ntwrk/midnight-js-protocol/v9');
     const receipt = L.rawTokenType(pureCircuits.paymentReceiptTag(), hex(PAYROLL));
     /* RED WHEN the receipt is keyed on the run's vault instead of the paying vault. */
     expect(unshielded(sim.lastEffects.unshieldedInputs)).toEqual([[receipt, 1n]]);
@@ -507,12 +468,8 @@ describe('a company-wide run: any vault ever adopted may pay its own leaf, never
   });
 
   it('A LEAF NOT BOUND TO A VAULT PAYS NOBODY, so no vault can spend a leaf made for another', async () => {
-    /*
-     * The attack the binding closes: a company-wide run's leaf made from details that
-     * name no vault. Without the account binding the leaf to the vault paying it,
-     * ANY vault ever adopted could spend it - and a salt holder, a removed signer
-     * among them, could spend every vault's leaf through whichever vault they liked.
-     */
+    /* Without the leaf bound to the vault paying it, any vault ever adopted could spend a company-wide run's leaf, and a
+       salt holder, a removed signer among them, could spend every vault's leaf through whichever vault they liked. */
     const sim = await live();
     await sim.adoptVault(PAYROLL, [A, B]);
     await sim.adoptVault(TREASURY, [A, B], 393);
@@ -560,11 +517,8 @@ describe('what the payment step publishes', () => {
 });
 
 describe('the account moves no money of its own', () => {
-  /*
-   * The receipt is only worth anything while nobody else can hold the vault's token.
-   * The vault mints it only inside its payment, straight to the account, and the
-   * account must never send it on - or mint, claim or receive anything else.
-   */
+  /* The receipt is worth something only while nobody else can hold the vault's token, so the account must never send
+     it on, nor mint, claim or receive anything else. */
   const MONEY =
     /\b(receiveUnshielded|sendUnshielded|mintUnshieldedToken|receiveShielded|sendShielded|sendImmediateShielded|mintShieldedToken|mergeCoin|mergeCoinImmediate|createZswapInput|createZswapOutput|kernel\.(?:mint\w*|claim\w*|inc\w*))\b/g;
 
@@ -582,9 +536,8 @@ describe('the account moves no money of its own', () => {
       const hits = [...body.matchAll(MONEY)].map((h) => h[1]!);
       if (hits.length) touched[(m[1] ?? m[2])!] = hits;
     });
-    /* RED WHEN any circuit, or the constructor, gains a line that moves money, or `retireVault` stops
-       taking the retiring vault's receipt. The two payment steps, one payee and a batch, receive their
-       receipt in the checks they share. */
+    /* RED WHEN any circuit, or the constructor, gains a line that moves money, or `retireVault` stops taking the
+       retiring vault's receipt; both payment steps receive theirs in the checks they share. */
     expect(touched).toEqual({
       requirePayable: ['receiveUnshielded'],
       approveVaultChange: ['receiveUnshielded'],

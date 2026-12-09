@@ -252,7 +252,9 @@ const THE_CODES_OWN_ASKS =
 const INVITEE_DOOR_USE_BY: Readonly<
   Record<string, ReadonlyMap<string, { readonly times: number; readonly why: string }>>
 > = Object.freeze({
-  filings: new Map([['apps/wallet/src/actions/seat-invited.ts', { times: 1, why: A_SEAT_THE_CHAIN_REMOVED }]]),
+  filings: new Map([
+    ['apps/wallet/src/actions/seat-invited-seat-found.ts', { times: 1, why: A_SEAT_THE_CHAIN_REMOVED }]
+  ]),
   offer: new Map([
     ['apps/wallet/src/actions/claim-by-address.ts', { times: 1, why: AN_INVITEE_ASKS }],
     ['apps/wallet/src/actions/join-by-code.ts', { times: 1, why: AN_INVITEE_ASKS }],

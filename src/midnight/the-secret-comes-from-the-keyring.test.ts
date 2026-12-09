@@ -4,7 +4,8 @@
  */
 import { join } from 'node:path';
 
-import type { ProvableCircuitId } from '@midnight-ntwrk/compact-js/effect/Contract';
+import { canonicalContractAddress } from '@midnight-ntwrk/compact-runtime';
+import type { ProvableCircuitId } from '@midnightntwrk/compact-js/effect/Contract';
 import {
   type AccountHalfStore,
   derivedPrivateState,
@@ -45,12 +46,12 @@ const bytes32 = (seed: number): Uint8Array => {
 async function aDeviceWithAKeyring(opts: { stageTheAccountHalf?: boolean } = {}) {
   const stageTheAccountHalf = opts.stageTheAccountHalf ?? true;
 
-  const ledgerApi = await import('@midnight-ntwrk/midnight-js-protocol/v9');
+  const ledgerApi = await import('@midnightntwrk/midnight-js-protocol/v9');
   const witnessModule = await import('../../contracts/src/witnesses.js');
-  const CompiledContract = await import('@midnight-ntwrk/compact-js/effect/CompiledContract');
+  const CompiledContract = await import('@midnightntwrk/compact-js/effect/CompiledContract');
   const generated = await import('../../contracts/managed/contract/index.js');
-  const { NodeZkConfigProvider } = await import('@midnight-ntwrk/midnight-js-node-zk-config-provider');
-  const { createUnprovenDeployTx } = await import('@midnight-ntwrk/midnight-js-contracts');
+  const { NodeZkConfigProvider } = await import('@midnightntwrk/midnight-js-node-zk-config-provider');
+  const { createUnprovenDeployTx } = await import('@midnightntwrk/midnight-js-contracts');
 
   const { AccountService } = await import('../core/account.js');
   const { SimulatedLedger } = await import('../core/ledger.js');
@@ -108,7 +109,11 @@ async function aDeviceWithAKeyring(opts: { stageTheAccountHalf?: boolean } = {})
     }
   };
 
-  const provider = derivedPrivateState({ signerMaterial: (id) => held.for(id), accountHalf });
+  const provider = derivedPrivateState({
+    signerMaterial: (id) => held.for(id),
+    accountHalf,
+    canonicalAddress: canonicalContractAddress
+  });
 
   const walletProvider = {
     supportedEras: ['v9'] as const,

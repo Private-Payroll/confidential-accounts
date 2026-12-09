@@ -37,7 +37,7 @@ const sdk = {
     public: {},
   })),
 };
-vi.mock('@midnight-ntwrk/midnight-js-contracts', () => sdk);
+vi.mock('@midnightntwrk/midnight-js-contracts', () => sdk);
 
 beforeEach(() => {
   sdk.createUnprovenCallTx.mockClear();

@@ -332,9 +332,9 @@ export async function buildWalletWithDust(
   options: { note?: (line: string) => void } = {}
 ): Promise<WalletWithDust> {
   const note = options.note ?? ((line: string) => console.log(line));
-  const tk: any = await import('@midnight-ntwrk/testkit-js');
+  const tk: any = await import('@midnightntwrk/testkit-js');
   const sdk: any = await import('@midnightntwrk/wallet-sdk');
-  const { LedgerParameters } = await import('@midnight-ntwrk/midnight-js-protocol/v9');
+  const { LedgerParameters } = await import('@midnightntwrk/midnight-js-protocol/v9');
   const builder = tk.FluentWalletBuilder.forEnvironment(cfg);
   const baseConfig = builder?.config;
   if (!baseConfig) throw new Error("could not read the wallet configuration off the testkit's builder");

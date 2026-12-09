@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { sampleContractAddress } from '@midnightntwrk/ledger-v9';
-import { TEST_MNEMONIC } from '@midnight-ntwrk/testkit-js';
+import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import { identityFromWords } from '../keys/derivation.js';
 import { FingerprintError, addressFingerprint, companyFingerprint, tidyFingerprint } from './fingerprint.js';
 import { addressFor } from '../index.js';

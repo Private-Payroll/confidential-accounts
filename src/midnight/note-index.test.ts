@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   LedgerState, Transaction, TransactionContext, WellFormedStrictness, ZswapOffer, ZswapOutput,
   createShieldedCoinInfo, sampleCoinPublicKey, sampleEncryptionPublicKey, sampleRawTokenType,
-} from '@midnight-ntwrk/midnight-js-protocol/v9';
+} from '@midnightntwrk/midnight-js-protocol/v9';
 
 import {
   NoteIndexRefused, NoteIndexUnaskable, NoteIndexUnreadable, creatingTransactionsAmong, transactionThatCreatedOutput,

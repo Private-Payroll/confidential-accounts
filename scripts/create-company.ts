@@ -5,7 +5,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { StaticProofServerContainer } from '@midnight-ntwrk/testkit-js';
+import { StaticProofServerContainer } from '@midnightntwrk/testkit-js';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import type { Sql } from 'postgres';
 
