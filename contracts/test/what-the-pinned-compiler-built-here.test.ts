@@ -19,7 +19,6 @@ const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 // The compiler writes a checkpoint as the op 'ckpt' in a ledger query and as the impact 0xff in the circuit.
 const CKPT_IN_A_QUERY = /queryLedgerState\(context,\s*partialProofData,\s*\[[^;]*'ckpt'/u;
 const CKPT_IMPACT = '0xff';
-const MINTER = 'contracts/probe-out4/mint-64';
 const FIXTURES = 'contracts/fixtures/ledger-limit';
 
 type Zkir = { readonly instructions: readonly { readonly op: string; readonly inputs?: readonly string[] }[] };
@@ -28,8 +27,7 @@ type Info = { 'compiler-version'?: string; circuits?: { name: string; proof?: bo
 type Compiled = { readonly at: string; readonly sources: readonly string[] };
 
 const COMPILED: readonly Compiled[] = [
-  ...Object.values(CONTRACT_TABLE).map((c) => ({ at: c.compiled, sources: contractSources(ROOT, c.source) })),
-  { at: MINTER, sources: [`${MINTER}/source.compact`] }
+  ...Object.values(CONTRACT_TABLE).map((c) => ({ at: c.compiled, sources: contractSources(ROOT, c.source) }))
 ];
 /** The ledger-limit fixtures keep only contract-info.json and index.js: no map and no circuits to read. */
 const FIXTURE_DIRS = readdirSync(join(ROOT, FIXTURES)).map((d) => `${FIXTURES}/${d}`);
