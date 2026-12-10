@@ -228,7 +228,7 @@ jobs:
         # Credentials are not kept: nothing here pushes, and a change from outside brings files that run here.
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -249,7 +249,7 @@ jobs:
         # Credentials are not kept: nothing here pushes, and a change from outside brings files that run here.
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version-file: .nvmrc
       # Passed through the environment so nothing a title says becomes part of the command.
