@@ -15,6 +15,7 @@ import {
   FOUNDING_SEALING_KEY,
   seatLeaves
 } from '../../contracts/test/a-founding-seat-that-sealed.js';
+import { provingKeysHere } from '../../contracts/test/keys-on-disk.js';
 import { privateStateFor } from '../../contracts/test/simulator.js';
 import { toHex } from '../core/crypto.js';
 import { VAULT_CIRCUITS } from '../midnight/vault-contract.js';
@@ -44,6 +45,8 @@ groups.forEach((group, at) => {
 });
 const anotherBuilds = new ContractState();
 anotherBuilds.data = new ChargedState(fewer);
+
+const HAS_KEYS = provingKeysHere();
 
 const chain = await vaultChainFromTheIndexer({
   url: 'http://127.0.0.1:9/nothing-here',
@@ -199,48 +202,51 @@ describe('A COMPANY THE SERVICE READS FINISHED STAYS FINISHED', () => {
   });
 });
 
-describe('the verifier keys the service judges a contract by', () => {
-  const BUILT = fileURLToPath(new URL('../../contracts/', import.meta.url));
-  /* A root holding this build's own manifest and verifier keys for `names`, the key of `swapped` changed on disk. */
-  const rootWith = (folder: string, names: readonly string[], swapped?: string) => {
-    const root = mkdtempSync(join(tmpdir(), 'keys-root-'));
-    const dir = join(root, 'contracts', folder);
-    for (const d of ['keys', 'compiler']) mkdirSync(join(dir, d), { recursive: true });
-    copyFileSync(
-      join(BUILT, folder, 'compiler', 'contract-manifest.json'),
-      join(dir, 'compiler', 'contract-manifest.json')
-    );
-    for (const n of names) {
-      const key = readFileSync(join(BUILT, folder, 'keys', `${n}.verifier`));
-      writeFileSync(join(dir, 'keys', `${n}.verifier`), n === swapped ? Buffer.concat([key, Buffer.from([0])]) : key);
-    }
-    return root;
-  };
-  const builtKey = (folder: string, n: string) => [...readFileSync(join(BUILT, folder, 'keys', `${n}.verifier`))];
+describe.skipIf(!HAS_KEYS)(
+  'the verifier keys the service judges a contract by [needs contracts/managed/keys and contracts/managed-vault/keys; `npm run compact` then `npm run compact:vault -- --full` build them]',
+  () => {
+    const BUILT = fileURLToPath(new URL('../../contracts/', import.meta.url));
+    /* A root holding this build's own manifest and verifier keys for `names`, the key of `swapped` changed on disk. */
+    const rootWith = (folder: string, names: readonly string[], swapped?: string) => {
+      const root = mkdtempSync(join(tmpdir(), 'keys-root-'));
+      const dir = join(root, 'contracts', folder);
+      for (const d of ['keys', 'compiler']) mkdirSync(join(dir, d), { recursive: true });
+      copyFileSync(
+        join(BUILT, folder, 'compiler', 'contract-manifest.json'),
+        join(dir, 'compiler', 'contract-manifest.json')
+      );
+      for (const n of names) {
+        const key = readFileSync(join(BUILT, folder, 'keys', `${n}.verifier`));
+        writeFileSync(join(dir, 'keys', `${n}.verifier`), n === swapped ? Buffer.concat([key, Buffer.from([0])]) : key);
+      }
+      return root;
+    };
+    const builtKey = (folder: string, n: string) => [...readFileSync(join(BUILT, folder, 'keys', `${n}.verifier`))];
 
-  it('reads each account key through the compiled manifest, and refuses a key file the manifest does not certify', async () => {
-    expect([...(await accountVerifierKeysIn(rootWith('managed', ['approve']))(['approve'])).get('approve')!]).toEqual(
-      builtKey('managed', 'approve')
-    );
-    /* RED WHEN: a key file swapped on disk is read as this build's key, and a contract holding it is judged this build's. */
-    await expect(
-      accountVerifierKeysIn(rootWith('managed', ['approve'], 'approve'))(['approve'])
-    ).rejects.toBeInstanceOf(ZkArtifactIntegrityError);
-  });
+    it('reads each account key through the compiled manifest, and refuses a key file the manifest does not certify', async () => {
+      expect([...(await accountVerifierKeysIn(rootWith('managed', ['approve']))(['approve'])).get('approve')!]).toEqual(
+        builtKey('managed', 'approve')
+      );
+      /* RED WHEN: a key file swapped on disk is read as this build's key, and a contract holding it is judged this build's. */
+      await expect(
+        accountVerifierKeysIn(rootWith('managed', ['approve'], 'approve'))(['approve'])
+      ).rejects.toBeInstanceOf(ZkArtifactIntegrityError);
+    });
 
-  it("reads the vault's keys the same way", async () => {
-    expect((await vaultVerifierKeysIn(rootWith('managed-vault', VAULT_CIRCUITS))()).size).toBe(VAULT_CIRCUITS.length);
-    /* RED WHEN: the vault's keys are read past the manifest, so a swapped vault key file passes. */
-    await expect(
-      vaultVerifierKeysIn(rootWith('managed-vault', VAULT_CIRCUITS, VAULT_CIRCUITS[0]))()
-    ).rejects.toBeInstanceOf(ZkArtifactIntegrityError);
-  });
+    it("reads the vault's keys the same way", async () => {
+      expect((await vaultVerifierKeysIn(rootWith('managed-vault', VAULT_CIRCUITS))()).size).toBe(VAULT_CIRCUITS.length);
+      /* RED WHEN: the vault's keys are read past the manifest, so a swapped vault key file passes. */
+      await expect(
+        vaultVerifierKeysIn(rootWith('managed-vault', VAULT_CIRCUITS, VAULT_CIRCUITS[0]))()
+      ).rejects.toBeInstanceOf(ZkArtifactIntegrityError);
+    });
 
-  it("refuses a manifest other than the one this build's release pins, though every key matches it", async () => {
-    const root = rootWith('managed', ['approve']);
-    const manifest = join(root, 'contracts', 'managed', 'compiler', 'contract-manifest.json');
-    writeFileSync(manifest, `${readFileSync(manifest, 'utf8')}\n`);
-    /* RED WHEN: the keys are read through whatever manifest sits beside them, not the one this build's release names. */
-    await expect(accountVerifierKeysIn(root)(['approve'])).rejects.toBeInstanceOf(ZkArtifactIntegrityError);
-  });
-});
+    it("refuses a manifest other than the one this build's release pins, though every key matches it", async () => {
+      const root = rootWith('managed', ['approve']);
+      const manifest = join(root, 'contracts', 'managed', 'compiler', 'contract-manifest.json');
+      writeFileSync(manifest, `${readFileSync(manifest, 'utf8')}\n`);
+      /* RED WHEN: the keys are read through whatever manifest sits beside them, not the one this build's release names. */
+      await expect(accountVerifierKeysIn(root)(['approve'])).rejects.toBeInstanceOf(ZkArtifactIntegrityError);
+    });
+  }
+);

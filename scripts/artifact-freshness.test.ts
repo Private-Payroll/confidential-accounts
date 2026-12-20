@@ -866,6 +866,7 @@ describe('the guard is wired in, and is pointed at the artifacts the tests impor
       'src/midnight/a-contracts-maintenance-authority-is-read-planned-and-refused.test.ts',
       'src/server/account-creation.test.ts',
       'src/wiring/vault-submission.test.ts',
+      'src/server/vault-chain.test.ts',
       'apps/wallet/src/chain/this-builds-account-keys.test.ts',
       'apps/wallet/src/chain/account-as-constructed.test.ts',
       'apps/wallet/src/chain/the-wallet-proves-the-pay-key.test.ts',
@@ -925,7 +926,8 @@ describe('the guard is wired in, and is pointed at the artifacts the tests impor
       'contracts/test/the-compiled-keys-are-the-keys-on-disk.test.ts',
       'apps/wallet/src/chain/the-wallet-builds-a-vault-with-its-own-keys.test.ts',
       'src/server/account-creation.test.ts',
-      'packages/web-shared/src/a-private-deposit-is-built-where-there-is-no-buffer.test.ts'
+      'packages/web-shared/src/a-private-deposit-is-built-where-there-is-no-buffer.test.ts',
+      'src/server/vault-chain.test.ts'
     ];
     const vaultGated = gatedOnKeys([VAULT_KEY_DIR]);
     expect(

@@ -141,7 +141,7 @@ jobs:
             files: apps/wallet/src/chain/the-wallet-proves-the-pay-key.test.ts
           - group: device-and-service
             about: the device's and the service's proofs
-            files: src/server/proving-parameters.test.ts packages/web-shared/src/a-deposit-built-on-the-device.test.ts src/server/account-creation.test.ts packages/web-shared/src/a-vault-is-read-as-it-was-born.test.ts packages/web-shared/src/the-worker-builds-an-account-only-with-this-builds-keys.test.ts packages/web-shared/src/the-device-proves-only-with-this-builds-keys.test.ts packages/web-shared/src/a-public-deposit-is-proved-on-the-device.test.ts packages/web-shared/src/vault-on-chain-here.test.ts packages/web-shared/src/vault-worker-client.test.ts packages/web-shared/src/a-private-deposit-is-built-where-there-is-no-buffer.test.ts
+            files: src/server/proving-parameters.test.ts packages/web-shared/src/a-deposit-built-on-the-device.test.ts src/server/account-creation.test.ts packages/web-shared/src/a-vault-is-read-as-it-was-born.test.ts packages/web-shared/src/the-worker-builds-an-account-only-with-this-builds-keys.test.ts packages/web-shared/src/the-device-proves-only-with-this-builds-keys.test.ts packages/web-shared/src/a-public-deposit-is-proved-on-the-device.test.ts packages/web-shared/src/vault-on-chain-here.test.ts packages/web-shared/src/vault-worker-client.test.ts packages/web-shared/src/a-private-deposit-is-built-where-there-is-no-buffer.test.ts src/server/vault-chain.test.ts
     # One proof of a full-size account circuit takes minutes on one thread.
     timeout-minutes: 45
     steps:

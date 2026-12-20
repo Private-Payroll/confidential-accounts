@@ -26,7 +26,11 @@ writeFileSync(
 );
 writeFileSync(join(dir, 'tsconfig.json'), JSON.stringify({ compilerOptions: { strict: true, lib: ['es2022'] } }));
 const typed = new RuleTester({
-  languageOptions: { parser: tseslint.parser, parserOptions: { project: './tsconfig.json', tsconfigRootDir: dir } }
+  languageOptions: {
+    parser: tseslint.parser,
+    // Each case gives the file new text, which a single-run program, chosen when CI is set, would never read.
+    parserOptions: { project: './tsconfig.json', tsconfigRootDir: dir, disallowAutomaticSingleRunInference: true }
+  }
 });
 const filename = join(dir, 'file.ts');
 after(() => rmSync(dir, { recursive: true }));
