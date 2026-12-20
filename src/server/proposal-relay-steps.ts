@@ -6,7 +6,7 @@ import express from 'express';
 import { z } from 'zod';
 
 import { WRITE_OVERDUE_AFTER_MS } from '../core/chain-write-bound.js';
-import type { Hex } from '../core/crypto.js';
+import { type Hex, HEX64 } from '../core/crypto.js';
 import { NothingWasSent, saysNothingWasSent } from '../core/jobs.js';
 import type { Ledger, LedgerStatus } from '../core/ledger.js';
 import { withTheChainsCount } from '../core/proposal-standing.js';
@@ -69,8 +69,6 @@ export interface ProposalRelayDeps {
   readonly chainTimeOf?: (accountId: string) => Promise<number>;
 }
 
-/** A vault, an asset or a token: thirty-two bytes as sixty-four lower-case hexadecimal characters. */
-export const HEX64 = /^[0-9a-f]{64}$/u;
 /** The filing key of the seat a device acts from, which it sends with every relay: the seat is found by its person and this key. */
 export const FILER = z.string().regex(HEX64);
 /** One proven transaction, as base64, held under the body limit. */
@@ -270,3 +268,5 @@ export function relaySteps(deps: ProposalRelayDeps) {
 }
 
 export type RelaySteps = ReturnType<typeof relaySteps>;
+
+export { HEX64 };

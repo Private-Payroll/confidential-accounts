@@ -8,23 +8,44 @@ import {
   encodeContractAddress,
   type StateBoundedMerkleTree
 } from '@midnight-ntwrk/compact-runtime';
+import type { Contract as CompiledCircuits } from '@midnightntwrk/compact-js';
 import type * as Ledger from '@midnightntwrk/ledger-v9';
 
-import type { ledger as accountLedgerOf } from '../../../contracts/managed/contract/index.js';
+import type {
+  Contract as AccountContract,
+  ledger as accountLedgerOf,
+  pureCircuits
+} from '../../../contracts/managed/contract/index.js';
 import type { AccountPrivateState, PolicyOpening } from '../../../contracts/src/witnesses.js';
 import type { Hex } from '../../../src/core/crypto.js';
 import { CIRCUITS_THAT_READ_NO_WITNESS } from '../../../src/midnight/governed-call.js';
+import {
+  cellsOf,
+  maybeCellsOf,
+  SEALED_KEY_BYTES,
+  sealedPayKeyFrom,
+  SEALING_KEY_BYTES,
+  sealingKeyFrom
+} from '../../../src/midnight/on-chain-seal.js';
+import { newestPayKeyEpochIn } from '../../../src/midnight/pay-key-commitment.js';
 import type { DetailsOfKind } from '../../../src/midnight/payout-tree.js';
 import { policyOpeningFromWire } from '../../../src/midnight/spending-policy-record.js';
 import { ACCOUNT_CIRCUITS_A_DEVICE_GOVERNS } from '../../../src/midnight/vault-contract.js';
 import type { AccountStartPure, VaultStartPure } from '../../../src/midnight/vault-start.js';
-import { SIGNER_ONLY_FIELDS } from '../../../src/midnight/what-a-device-may-persist.js';
 import { AnchorNotBuilt, anchorPure } from './account-anchors-read.js';
+import { anchorHeadIn } from './account-anchors-read.js';
+import { ABSENT_FROM_A_SIGNERS_CALL, payKeysAtFounding, recordAnswering, signersRecord } from './account-record.js';
 import { type ContractCalls, SPENDS_NO_COIN } from './contract-call-built.js';
-import { bytesOf, digitsOf, governancePayloadOf, hexOf, invitationThresholdOf } from './governance-payload.js';
-import { argumentsBuilt, deadlineOf } from './governed-call-arguments.js';
 import {
-  type ACCOUNT_FIELDS,
+  bytesOf,
+  digitsOf,
+  governancePayloadOf,
+  hexOf,
+  invitationThresholdOf,
+  refuseAnAssetBlindingNotOfThePayKey
+} from './governance-payload.js';
+import { argumentsBuilt, raiseTailOf } from './governed-call-arguments.js';
+import {
   NotReadByAnApproval,
   RecordChangedByTheCall,
   refuseARaisePastItsTime,
@@ -36,6 +57,7 @@ import {
 } from './governed-call-refusals.js';
 import { type AccountCallChain, type GovernedCallOrder, type OpenedRound, raisesARun } from './governed-call-wire.js';
 import { signerHalfOf, type SignerMaterial } from './private-state.js';
+import { refuseARunWindowPastTheCap } from './run-window-refused.js';
 import { throwawayKeys } from './vault-builder.js';
 import type { Provable } from './vault-proof-workers.js';
 import { refuseWhatThisDeviceDidNotMake } from './what-this-device-made.js';
@@ -50,7 +72,6 @@ export {
   batchHoldersIn,
   type HeadStepAsked,
   lastRecoveryIn,
-  OPEN_PROPOSALS_FIELD,
   seatsNamedBy,
   signerRootOf,
   signersMakeTheirRoot
@@ -123,31 +144,35 @@ export interface GovernedCallDeps {
     retrySaltOf?(legRoot: Uint8Array, fresh: Uint8Array): Uint8Array;
     signerInvitePayload(address: Uint8Array, scope: Uint8Array, threshold: bigint): Uint8Array;
     /** Present where a signer's removal is built; asked for only then. */
-    removeAndSetThresholdPayload?(leaf: Uint8Array, threshold: bigint): Uint8Array;
+    removeAndSetThresholdPayload?(leaf: Uint8Array, threshold: bigint, retirement: Uint8Array): Uint8Array;
     setThresholdPayload(threshold: bigint): Uint8Array;
     /** Present where a vault's own approvals needed are changed; asked for only then. */
     setVaultThresholdPayload?(vault: Uint8Array, threshold: bigint): Uint8Array;
     /** Present where a vault's adoption is built; asked for only then. */
     adoptVaultPayload?(vault: Uint8Array): Uint8Array;
     /** Present where a vault's retire is built; asked for only then. */
-    retireVaultPayload?(vault: Uint8Array): Uint8Array;
+    vaultChangePayload?: (typeof pureCircuits)['vaultChangePayload'];
     /** Present where the pay-record key's round is built; asked for only then. */
     payKeyPayload?(commitment: Uint8Array): Uint8Array;
-    /** The commitment to a pay-record key, and where the account keeps it; asked for only when a payroll run is approved. */
+    /** The commitment to a pay-record key; asked for only when a payroll run is approved. */
     payKeyCommitmentOf?(key: Uint8Array): Uint8Array;
-    payKeyCommitmentKey?(): Uint8Array;
     /** Where the account marks a vault that pays only runs cleared against its spending policy. */
     policyOnKeyOf?(vault: Uint8Array): Uint8Array;
     /** Present where a spending policy or the approvals a policy change needs are set; asked for only then. */
     setPolicyPayload?(vault: Uint8Array, assetKey: Uint8Array, commitment: Uint8Array): Uint8Array;
     setPolicyBarPayload?(bar: bigint): Uint8Array;
     assetKeyOf?(asset: Uint8Array, blinding: Uint8Array): Uint8Array;
+    assetBlindingOf?: (typeof pureCircuits)['assetBlindingOf'];
     policyCommitmentOf?(policy: PolicyOpening): Uint8Array;
     /** Where the chain keeps a vault's policy for one currency, and the approvals a policy change needs. */
     policyKeyOf?(vault: Uint8Array, assetKey: Uint8Array): Uint8Array;
     policyBarKey?(): Uint8Array;
+    /** Where the account records the retirement of a seat it removed; asked for only where a directory is believed. */
+    retiredSeatKeyOf?(leaf: Uint8Array): Uint8Array;
     /** The approvals a run of a total needs under a policy's bands: the first band its total fits. */
     bandApprovals?(bands: PolicyOpening['terms']['bands'], total: bigint): bigint;
+    /** Whether a total fits a band of a policy's bands; one above every band is never charged. */
+    fitsABand: (typeof pureCircuits)['fitsABand'];
     noVault(): Uint8Array;
     /** Where the account keeps its record anchor, and the head after one batch; asked for only where records are anchored. */
     anchorKey?(): Uint8Array;
@@ -166,10 +191,15 @@ export interface GovernedCallDeps {
     anchorTagOf?(account: Uint8Array, pk: Uint8Array, blinding: Uint8Array): Uint8Array;
     anchorSeatKey?(): Uint8Array;
     /**
-     * What a quorum approves to recover the record anchor from a head its devices checked, before a latest time,
-     * while the head the latest recovery carried out wrote is `lastRecovery`.
+     * What a quorum approves to recover the record anchor from a head its devices checked to `batch`, before a latest
+     * time, while the head the latest recovery carried out wrote is `lastRecovery`.
      */
-    recoverAnchorPayload?(resumesFrom: Uint8Array, latest: bigint, lastRecovery: Uint8Array): Uint8Array;
+    recoverAnchorPayload?(
+      resumesFrom: Uint8Array,
+      latest: bigint,
+      lastRecovery: Uint8Array,
+      batch: Uint8Array
+    ): Uint8Array;
     /** Where the account keeps the head the latest recovery carried out wrote. */
     lastRecoveryKey?(): Uint8Array;
     /** A seat's public key on the account, from its secret, and the leaf its key, blinding and scope make. */
@@ -178,14 +208,8 @@ export interface GovernedCallDeps {
     /** The leaf a removed signer's slot holds, and the slot a signer's path leads to. */
     vacantSlot?(): Uint8Array;
     slotOf?(path: unknown): bigint;
-    /** What a run's entry among the open proposals is overwritten with once it is charged to its period. */
-    clearedMark?(): Uint8Array;
-    /** The mark a run's hold carries once a payment or a change from it has landed (`markPaidFrom`). */
-    paidFromMark?(): Uint8Array;
     /** The entry the account records among its `movements` once the payment of one leaf has landed. */
     paidMovementOf?(leaf: Uint8Array): Uint8Array;
-    /** The key the account's count of signers removed is held under, among its proposals' holds. */
-    removalCountKey?(): Uint8Array;
     /** One seat's approval marker for one proposal in one account, as the account writes it into `approvals`. */
     approvalNullifierOf?(sk: Uint8Array, account: Uint8Array, proposal: Uint8Array): Uint8Array;
     /**
@@ -222,92 +246,6 @@ export interface GovernedCallDeps {
   readonly now?: () => number;
 }
 
-/** A field of the account's record that one call is either handed or refuses. */
-type AccountField = (typeof ACCOUNT_FIELDS)[number];
-
-/** Every field of the account's record, keyed by the type's own, so one the type gains and this lacks fails the typecheck. */
-const EVERY_ACCOUNT_FIELD = {
-  ...SIGNER_ONLY_FIELDS,
-  invite: true,
-  runOpenings: true,
-  assetBlinding: true,
-  assetId: true,
-  proposalSalt: true,
-  changeAmount: true,
-  changeBatchDigest: true,
-  pinnedPath: true,
-  pinAnyLeaf: true,
-  policy: true,
-  periodSpent: true,
-  legTaken: true
-} as const satisfies { readonly [F in keyof AccountPrivateState]-?: true };
-
-/** A field of the account's record that a record may leave absent. */
-type OptionalAccountField = {
-  [F in keyof AccountPrivateState]-?: undefined extends AccountPrivateState[F] ? F : never;
-}[keyof AccountPrivateState];
-
-/** The optional fields a signer's call reads as absent when it is not handed them. */
-const ABSENT_FROM_A_SIGNERS_CALL = [
-  'rights',
-  'invite',
-  'runOpenings',
-  'pinAnyLeaf',
-  'policy',
-  'periodSpent',
-  'legTaken'
-] as const satisfies readonly OptionalAccountField[];
-
-const isAccountField = (k: string): k is keyof AccountPrivateState => Object.hasOwn(EVERY_ACCOUNT_FIELD, k);
-
-/** Makes each field of the account's record that `record` does not answer, but those in `absent`, throw what `refusal`
- * makes when read; such a field is left out of every copy. */
-function refuseWhatIsNotAnswered(
-  record: Partial<AccountPrivateState>,
-  absent: readonly OptionalAccountField[],
-  refusal: (field: keyof AccountPrivateState) => Error
-): asserts record is AccountPrivateState {
-  const answered = new Set(
-    Object.entries(record)
-      .filter(([, value]) => value !== undefined)
-      .map(([field]) => field)
-  );
-  for (const field of Object.keys(EVERY_ACCOUNT_FIELD).filter(isAccountField)) {
-    if (answered.has(field) || absent.some((f) => f === field)) continue;
-    Object.defineProperty(record, field, {
-      enumerable: false,
-      get: () => {
-        throw refusal(field);
-      }
-    });
-  }
-}
-
-/**
- * A record of the account holding `answers`; every other field throws what `refusal` makes for it when read, and is left
- * out of every copy, but those in `absent`, which read as absent.
- */
-export const recordAnswering = (
-  answers: Partial<AccountPrivateState>,
-  refusal: (field: keyof AccountPrivateState) => Error,
-  absent: readonly OptionalAccountField[] = []
-): AccountPrivateState => {
-  const record = { ...answers };
-  refuseWhatIsNotAnswered(record, absent, refusal);
-  return record;
-};
-
-/**
- * The record one call is handed: the signer's three, no pinned path, and each field `answers` holds; reading any other
- * field of the account's own throws what `refusal` makes for it, and a copy never reads it.
- */
-export const signersRecord = (
-  signer: Pick<AccountPrivateState, 'secretKey' | 'blinding' | 'scope'>,
-  answers: Partial<Pick<AccountPrivateState, AccountField>>,
-  refusal: (field: keyof AccountPrivateState) => Error
-): AccountPrivateState =>
-  recordAnswering({ ...signer, pinnedPath: null, ...answers }, refusal, ABSENT_FROM_A_SIGNERS_CALL);
-
 /**
  * The record for one call, used once: the signer's three, the account's half this device opened for a raise, the
  * salt a carried-out proposal names; every other account field refuses. No membership path is taken from anything handed in.
@@ -315,7 +253,8 @@ export const signersRecord = (
 export function recordForOneCall(
   order: GovernedCallOrder,
   material: SignerMaterial,
-  opened?: OpenedRound
+  opened?: OpenedRound,
+  newestEpoch?: bigint
 ): AccountPrivateState {
   refuseAWalletsCoinKey(material, opened);
   const signer = signerHalfOf(material);
@@ -336,20 +275,19 @@ export function recordForOneCall(
     order.circuit === 'removeSignerAndSetThreshold' ||
     order.circuit === 'setThreshold' ||
     order.circuit === 'adopt' ||
-    order.circuit === 'sealPayKey' ||
     order.circuit === 'setVaultThreshold' ||
     order.circuit === 'setPolicy' ||
-    order.circuit === 'setPolicyBar'
+    order.circuit === 'setPolicyBar' ||
+    order.circuit === 'rotateCompanyKeys'
       ? bytesOf("proposal's salt", opened?.salt ?? order.proposalSalt)
       : null;
-  /* Setting a policy reads the currency and the account's blinding its key is made with, and the policy's opening. */
-  const policyFields: Partial<Pick<AccountPrivateState, 'assetId' | 'assetBlinding'>> =
+  /* Setting a policy reads the currency, the epoch-0 pay key the currency's key is derived from, and the policy's opening. */
+  const policyFields: Partial<Pick<AccountPrivateState, 'assetId' | 'payKeys'>> =
     order.circuit === 'setPolicy'
-      ? {
-          assetId: bytesOf('currency', order.asset),
-          assetBlinding: bytesOf("account's asset blinding", order.assetBlinding)
-        }
-      : {};
+      ? { assetId: bytesOf('currency', order.asset), payKeys: payKeysAtFounding(bytesOf('pay key', order.payKey)) }
+      : order.circuit === 'rotateCompanyKeys'
+        ? { payKeys: rotationKeysOf(order, newestEpoch) }
+        : {};
   const record = withNoInvitation(
     signersRecord(
       signer,
@@ -361,6 +299,22 @@ export function recordForOneCall(
     Object.defineProperty(record, 'policy', { enumerable: true, value: policyOpeningFromWire(order.policy) });
   }
   return record;
+}
+
+/**
+ * The two keys a change of the pay key reads: the chain's newest epoch's, which it masks, and the next epoch's new one.
+ * @throws when the chain's newest epoch was not read
+ */
+function rotationKeysOf(
+  order: Extract<GovernedCallOrder, { readonly circuit: 'rotateCompanyKeys' }>,
+  newestEpoch: bigint | undefined
+): NonNullable<AccountPrivateState['payKeys']> {
+  if (newestEpoch === undefined)
+    throw new Error("the account's newest pay key was not read, so the pay key was not changed. Nothing was built.");
+  return {
+    [String(newestEpoch)]: bytesOf('pay key in force', order.previousPayKey),
+    [String(newestEpoch + 1n)]: bytesOf('new pay key', order.payKey)
+  };
 }
 
 /** Overwrites the signer's three in a record that is finished with. */
@@ -384,10 +338,14 @@ export async function buildGovernedCall(
   const circuit = input.order.circuit;
   if (!ACCOUNT_CIRCUITS_A_DEVICE_GOVERNS.includes(circuit) || CIRCUITS_THAT_READ_NO_WITNESS.has(circuit)) {
     throw new Error(
-      `a device here raises, approves and withdraws proposals, seats signers, changes the company's or a vault's threshold, adopts a vault, seals the pay-record key and sets a vault's spending policy and the approvals a policy change needs, and "${String(circuit)}" is none of those. Nothing was built.`
+      `a device here raises, approves and withdraws proposals, seats signers, changes the company's or a vault's threshold, adopts a vault, seals and changes the pay-record key and sets a vault's spending policy and the approvals a policy change needs, and "${String(circuit)}" is none of those. Nothing was built.`
     );
   }
+  if (input.order.circuit === 'setPolicy') {
+    refuseAnAssetBlindingNotOfThePayKey(deps, input.order.payKey, input.order.assetBlinding);
+  }
   const parts = argumentsBuilt(deps, input.order);
+  if (raisesARun(input.order)) refuseARunWindowPastTheCap(deps, input.order.run.closesAt);
   /* What this device opened first, so a value the service handed over that is not in the company's records is named. */
   refuseWhatThisDeviceDidNotOpen(deps, input.order, input.opened);
   /* An approval of a run or a vault's first secret is proved only for what this device made again itself. */
@@ -413,38 +371,19 @@ export async function buildGovernedCall(
     );
   }
   refuseARaiseThatIsNotTheRecordedOne(deps, input.order);
-  /* A raise's deadline is the one read from its record; past it by this device's clock, nothing is built. */
-  const args = circuit === 'propose' ? [...parts, deadlineOf(input.opened.raiseBy)] : parts;
+  /* A raise's deadline is the one read from its record; past it by this device's clock, nothing is built. It passes
+   * the record anchor's head it read the chain at. */
+  const head = anchorHeadIn(deps, input.chain.accountState);
+  const args = circuit === 'propose' ? [...parts, ...raiseTailOf(input.opened.raiseBy, bytesOf('head', head))] : parts;
   if (circuit === 'propose') refuseARaisePastItsTime(deps, input.opened.raiseBy!);
   /*
    * Frozen, so a circuit that tried to write into the record it was handed
    * fails there rather than changing what the next check compares.
    */
-  const record = Object.freeze(recordForOneCall(input.order, input.material, input.opened));
+  const newest = circuit === 'rotateCompanyKeys' ? newestEpochIn(deps, input.chain) : undefined;
+  const record = Object.freeze(recordForOneCall(input.order, input.material, input.opened, newest));
   try {
-    const { coinPublicKey, encryptionPublicKey } = throwawayKeys(deps);
-    const built = await deps.contracts
-      .buildCall(
-        deps.accountZkConfig,
-        {
-          compiledContract: deps.accountCompiled,
-          circuitId: circuit,
-          contractAddress: account,
-          coinPublicKey,
-          /* A raise and an approval move no coin, so the builder is given no commitment tree to read. */
-          network: deps.network,
-          read: { contract: input.chain.accountState, zswap: SPENDS_NO_COIN, parameters: input.chain.parameters },
-          initialPrivateState: record,
-          args
-        },
-        encryptionPublicKey
-      )
-      .catch((e: unknown) => {
-        throw theWitnessSaid(circuit, e);
-      });
-    if (built.private.nextPrivateState !== record) throw new RecordChangedByTheCall(circuit);
-    const proven = await deps.prove(built.private.unprovenTx, circuit);
-    return { proven: proven.serialize() };
+    return await accountCallProved(deps, { circuitId: circuit, account, args, record, chain: input.chain });
   } finally {
     wipe(record);
   }
@@ -463,7 +402,50 @@ export interface InvitedSeatInput {
   readonly intoVacatedSlot: boolean;
   /** The threshold the invitation sets once the seat is taken, as digits; "0" keeps the one in force. */
   readonly newThreshold: string;
+  /** The new seat's sealing key, as hex: published by the call that seats it. */
+  readonly sealingKey: string;
   readonly chain: AccountCallChain;
+}
+
+type AccountArgumentsOf<K extends CompiledCircuits.ProvableCircuitId<AccountContract>> =
+  CompiledCircuits.CircuitParameters<AccountContract, K>;
+
+/** A seat's own call with the arguments the compiled account types for it, or a governed call with its order's. */
+type ArgumentsHanded =
+  | { readonly circuitId: 'seatInvited'; readonly args: AccountArgumentsOf<'seatInvited'> }
+  | { readonly circuitId: 'sealToSeat'; readonly args: AccountArgumentsOf<'sealToSeat'> }
+  | { readonly circuitId: GovernedCallOrder['circuit']; readonly args: readonly unknown[] };
+
+/** Builds and proves one call on the account with `record` as its private state, refused when the call changed it. */
+async function accountCallProved(
+  deps: GovernedCallDeps,
+  call: ArgumentsHanded & { readonly account: string; readonly record: object; readonly chain: AccountCallChain }
+): Promise<{ proven: Uint8Array }> {
+  const { circuitId, chain, record } = call;
+  /* The throwaway keys are cleared as they are made, and hold nothing of the wallet's. */
+  const keys = throwawayKeys(deps);
+  const built = await deps.contracts
+    .buildCall(
+      deps.accountZkConfig,
+      {
+        compiledContract: deps.accountCompiled,
+        circuitId,
+        contractAddress: call.account,
+        coinPublicKey: keys.coinPublicKey,
+        /* These calls move no coin, so the builder is given no commitment tree to read. */
+        network: deps.network,
+        read: { contract: chain.accountState, zswap: SPENDS_NO_COIN, parameters: chain.parameters },
+        initialPrivateState: record,
+        args: call.args
+      },
+      keys.encryptionPublicKey
+    )
+    .catch((e: unknown) => {
+      throw theWitnessSaid(circuitId, e);
+    });
+  if (built.private.nextPrivateState !== record) throw new RecordChangedByTheCall(circuitId);
+  const proven = await deps.prove(built.private.unprovenTx, circuitId);
+  return { proven: proven.serialize() };
 }
 
 /**
@@ -475,6 +457,12 @@ export async function buildSeatInvitedCall(
   input: InvitedSeatInput
 ): Promise<{ proven: Uint8Array }> {
   const account = canonicalContractAddress(input.account);
+  const args: AccountArgumentsOf<'seatInvited'> = [
+    bytesOf('proposal', String(input.proposal).toLowerCase()),
+    input.intoVacatedSlot,
+    invitationThresholdOf(input.newThreshold),
+    cellsOf(sealingKeyFrom(input.sealingKey), SEALING_KEY_BYTES)
+  ];
   const record = signersRecord(
     signerHalfOf(input.material),
     { proposalSalt: bytesOf("proposal's salt", input.proposalSalt) },
@@ -489,35 +477,69 @@ export async function buildSeatInvitedCall(
   };
   record.invite = invite;
   try {
-    /* The throwaway keys are cleared as they are made, and hold nothing of the wallet's. */
-    const keys = throwawayKeys(deps);
-    const built = await deps.contracts
-      .buildCall(
-        deps.accountZkConfig,
-        {
-          compiledContract: deps.accountCompiled,
-          circuitId: 'seatInvited',
-          contractAddress: account,
-          coinPublicKey: keys.coinPublicKey,
-          network: deps.network,
-          read: { contract: input.chain.accountState, zswap: SPENDS_NO_COIN, parameters: input.chain.parameters },
-          initialPrivateState: record,
-          args: [
-            bytesOf('proposal', String(input.proposal).toLowerCase()),
-            input.intoVacatedSlot,
-            invitationThresholdOf(input.newThreshold)
-          ]
-        },
-        keys.encryptionPublicKey
-      )
-      .catch((e: unknown) => {
-        throw theWitnessSaid('seatInvited', e);
-      });
-    const proven = await deps.prove(built.private.unprovenTx, 'seatInvited');
-    return { proven: proven.serialize() };
+    return await accountCallProved(deps, { circuitId: 'seatInvited', account, args, record, chain: input.chain });
   } finally {
     wipe(record);
     invite.coinSecretKey.fill(0);
+  }
+}
+
+/** What `sealToSeat` publishes or seals: the seat's own sealing key, a pay key sealed to a seat, or both. */
+export interface SealToSeatInput {
+  readonly account: string;
+  readonly material: SignerMaterial;
+  /** The calling seat's own sealing key, as hex, published once. */
+  readonly sealingKey?: string;
+  /** The account's newest pay key sealed to `recipient`, with that key, which the caller proves it holds. */
+  readonly wrap?: {
+    readonly recipient: string;
+    readonly sealed: string;
+    readonly payKey: string;
+  };
+  readonly chain: AccountCallChain;
+}
+
+/** The newest pay-key epoch of the account state handed in, the one `sealToSeat` seals. @throws when it holds none */
+function newestEpochIn(deps: GovernedCallDeps, chain: AccountCallChain): bigint {
+  if (deps.accountLedger === undefined)
+    throw new Error("this device was not given the account's reader, so no pay key was sealed. Nothing was built.");
+  const epoch = newestPayKeyEpochIn(deps.accountLedger(deps.runtimeState.deserialize(chain.accountState).data));
+  if (epoch === null) throw new Error('the account holds no pay key yet, so there is none to seal. Nothing was built.');
+  return epoch;
+}
+
+/** Builds and proves one `sealToSeat` call; the seat's secrets stay in the record it is built with, wiped after. */
+export async function buildSealToSeatCall(
+  deps: GovernedCallDeps,
+  input: SealToSeatInput
+): Promise<{ proven: Uint8Array }> {
+  const { sealingKey, wrap } = input;
+  if (sealingKey === undefined && wrap === undefined)
+    throw new Error(
+      'a seal to a seat publishes a sealing key or seals a pay key, and this does neither. Nothing was built.'
+    );
+  const account = canonicalContractAddress(input.account);
+  const args: AccountArgumentsOf<'sealToSeat'> = [
+    maybeCellsOf(sealingKey === undefined ? null : sealingKeyFrom(sealingKey), SEALING_KEY_BYTES),
+    wrap === undefined ? ZERO_32 : bytesOf('seat', wrap.recipient),
+    maybeCellsOf(wrap === undefined ? null : sealedPayKeyFrom(wrap.sealed), SEALED_KEY_BYTES)
+  ];
+  const payKeys =
+    wrap === undefined
+      ? {}
+      : { payKeys: { [String(newestEpochIn(deps, input.chain))]: bytesOf('pay key', wrap.payKey) } };
+  const record = withNoInvitation(
+    recordAnswering(
+      { ...signerHalfOf(input.material), pinnedPath: null, ...payKeys },
+      (field) =>
+        new Error(`sealing to a seat read "${field}" from this wallet, and it never needs it. Nothing was built.`),
+      ABSENT_FROM_A_SIGNERS_CALL
+    )
+  );
+  try {
+    return await accountCallProved(deps, { circuitId: 'sealToSeat', account, args, record, chain: input.chain });
+  } finally {
+    wipe(record);
   }
 }
 

@@ -1,90 +1,60 @@
-import { privateAmount, type PrivateAmount } from 'vaults-ui';
-import { assets, type AssetRegistry } from '../../../../src/core/assets.js';
-import type { SealedAccount } from '../../../../src/core/types.js';
-import type { Hex } from '../../../../src/core/crypto.js';
-import { SealedNotePool } from '../../../../src/midnight/vault-pool.js';
+import { type AccountAddress, type CompanyLabel, readAccountAddress } from 'midnight-identity/profile/company-label';
+import { type CopyHandedIn, MOST_COPIES } from 'midnight-identity/profile/request';
+import { type PrivateAmount, privateAmount } from 'vaults-ui';
+import type { CompanyKeyHere } from 'vaults-web-shared/company-key-here.js';
+import type { DeviceRecords, DeviceSigner } from 'vaults-web-shared/deposit-on-device.js';
 import { deviceVaultHoldings } from 'vaults-web-shared/device-vault-holdings.js';
 import {
   FilingNotBelieved,
   type FreshJudge,
   type ReadsThroughTheView
 } from 'vaults-web-shared/http-sealed-pool-store.js';
-import type { VaultRecordAsked } from 'vaults-web-shared/records-source.js';
-import type { VaultsReadOnce } from 'vaults-web-shared/vaults-read-in-the-view.js';
-import { companyKeyReleasedFor, seatShownHere, type OpenedAccount } from 'vaults-web-shared/keyring.js';
 import { browserInFlightRecords } from 'vaults-web-shared/in-flight-in-this-browser.js';
 import {
-  deviceSignerFrom,
-  readersIn,
-  recordsReadHere,
-  type DirectoryRead
-} from 'vaults-web-shared/vault-page-doors.js';
-import type { DeviceRecords, DeviceSigner } from 'vaults-web-shared/deposit-on-device.js';
-import type { CompanyKeyHere } from 'vaults-web-shared/company-key-here.js';
-import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
-import { unnamedKeptIn, vaultNotesHere } from 'vaults-web-shared/vault-notes-here.js';
-import { wireOf } from 'vaults-web-shared/vault-payment-in-flight.js';
+  companyKeyReleasedFor,
+  type OpenedAccount,
+  ownCopyReleasedFor,
+  seatShownHere
+} from 'vaults-web-shared/keyring.js';
+import type { VaultRecordAsked } from 'vaults-web-shared/records-source.js';
 import { coinsKeptOnThisDevice } from 'vaults-web-shared/vault-coins-kept-here.js';
-import { Fault, FAULT } from '../faults.js';
-import { ACT_REFUSAL, refusalOf, type ActRefusal } from './refusals.js';
-import { keyringFor } from './keyring-person.js';
+import { unnamedKeptIn, vaultNotesHere } from 'vaults-web-shared/vault-notes-here.js';
+import {
+  deviceSignerFrom,
+  type DirectoryRead,
+  readersIn,
+  recordsReadHere
+} from 'vaults-web-shared/vault-page-doors.js';
+import { wireOf } from 'vaults-web-shared/vault-payment-in-flight.js';
+import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
+import type { VaultsReadOnce } from 'vaults-web-shared/vaults-read-in-the-view.js';
+
+import { type AssetRegistry, assets } from '../../../../src/core/assets.js';
+import type { Hex } from '../../../../src/core/crypto.js';
+import type { SealedAccount } from '../../../../src/core/types.js';
+import { SealedNotePool } from '../../../../src/midnight/vault-pool.js';
+import { FAULT, Fault } from '../faults.js';
 import {
   companyKeysFor,
   directoryHereFor,
   filingJudgeFor,
   openedHere,
-  storeReachIn,
+  type PageView,
   sealedIn,
+  storeReachIn,
   vaultOnChainIn,
-  walletIndexerIn,
-  type PageView
+  walletIndexerIn
 } from './filing-judge.js';
-import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
+import { keyringFor } from './keyring-person.js';
+import { ACT_REFUSAL, type ActRefusal, refusalOf } from './refusals.js';
 import { theVaultBuilder } from './vault-builder.js';
 
-/*
- * WHAT A VAULT HOLDS PRIVATELY, READ ON THIS DEVICE, HANDED TO A SCREEN AS
- * AMOUNTS.
- *
- * A vault's private money is its notes, and the record of them is sealed so
- * that only a signer's own key opens it; so it is read here or nowhere. The
- * reader is the one the payments page uses
- * (`deviceVaultHoldings`), given the same doors: the vault's pool opened with
- * the records key this signer's wallet released for the company, filed under
- * their seat, the seats the company's directory names as the ones the pool is
- * wrapped to, the vault's notes read off the chain in the page's vault worker
- * at the indexer the person's own wallet names, and each note's commitment
- * worked out in the same worker. The pool is believed only when a seat the company's
- * directory names filed it, checked against a fresh read by the person's own
- * wallet. Every read first rebuilds the vault's notes (`vaultNotesHere`): a
- * note the chain holds that the vault's journals, the chain's split journal or
- * the coins this device keeps name is counted; a note nothing names is not
- * counted. The read files nothing and signs nothing: what it finds owed (a
- * rebuilt pool, a record not yet sealed to a new signer) is filed by a seat
- * action in a signer's wallet. The notes are summed only when the pool and the
- * chain agree both ways. Nothing it reads leaves this device; the vault's
- * address goes out to ask the chain.
- * The signer's seat, keys and records come from `seatAndRecordsHere`: the
- * seat's public half and records that refuse to file, never the seat's secrets.
- * "Check my last deposit" reads through it too; a private deposit is made whole
- * in the person's wallet.
- *
- * The read says which of four things it found, and a screen says each in its
- * own words: the amounts held, nothing held yet (the vault's pool was never
- * opened and the chain holds no note for it), a record that was not believed
- * (no seat of the company signed it, or the chain does not agree with it), or
- * that it could not be read, with which of a few reasons. A reason is told by
- * the kind of failure, never by the reader's words.
- *
- * Each amount is made with `privateAmount`, from the decimals and symbol of the
- * asset whose private token it is, so a screen never holds a number it could
- * show as money. None of the reader's words are handed on. The read never asks
- * the wallet to release the company key: with none released in this tab it
- * says so.
- */
+/* What a vault holds privately, read on this device from its sealed pool and the chain and handed to a screen as
+ * amounts; a read of the money signs nothing and asks the wallet for nothing. */
 
-/** The pool's record, and the form private money takes on the ledger: the shared code's names, passed and never shown. */
-const LEDGER = { pool: 'pool', shielded: 'shielded', theNewest: 'the-newest' } as const;
+/** The pool's record, the answer that the pool read is the newest, and the commitment a seat's copy is read under: the
+ * shared code's names, passed and never shown. */
+const LEDGER = { pool: 'pool', theNewest: 'the-newest', copyUnder: 'commitment' } as const;
 
 /** Which of the four things a read of a vault's private money found. */
 export const PRIVATE_MONEY = {
@@ -94,7 +64,8 @@ export const PRIVATE_MONEY = {
   unreadable: 'unreadable'
 } as const;
 
-/** Why a vault's private money could not be read: no company key released in this tab, the wallet did not answer the ask of who holds the company, the chain or the indexer could not be reached, the chain's ledger is not the shape this build reads, this device has no record of notes the chain holds, or something else stopped the read. */
+/** Why a vault's private money could not be read: no company key here, the wallet did not answer, the chain or indexer
+ * not reached, a ledger of another shape, no record of notes the chain holds, or anything else. */
 export const COULD_NOT_READ = {
   noKeys: 'no-keys',
   walletRefused: 'wallet-refused',
@@ -105,11 +76,8 @@ export const COULD_NOT_READ = {
 } as const;
 type CouldNotRead = (typeof COULD_NOT_READ)[keyof typeof COULD_NOT_READ];
 
-/**
- * What a read of a vault's private money found, as a screen shows it. When held: one amount for each token the
- * registry names that the vault holds any of, in the registry's order, and how many other tokens it holds a note
- * of, counted and never shown as a figure because with no registry record there are no decimals to write one with.
- */
+/** What a read of a vault's private money found: when held, one amount for each listed token it holds, in the registry's
+ * order, and a count of unlisted tokens, which have no decimals to be shown with. */
 export type VaultPrivateMoney =
   | {
       readonly of: typeof PRIVATE_MONEY.held;
@@ -140,17 +108,8 @@ function readFailed(e: unknown): VaultPrivateMoney {
   return unreadable(WALLET_DID_NOT_ANSWER.has(refusalOf(e)) ? COULD_NOT_READ.walletRefused : COULD_NOT_READ.other);
 }
 
-/**
- * WHAT A SIGNER'S SEAT ON THIS DEVICE GIVES A READ OF A VAULT'S PRIVATE MONEY:
- * the company as the service hands it and as it opened here, the vault worker,
- * the company key this tab's wallet released, this signer's seat as the
- * company's believed directory names it for the seat's signing public key, and
- * the records key that wraps their copy of a vault's records, the company's
- * directory, the seats it names as the ones a vault's records are wrapped to,
- * and the records believed only when a seat the directory names filed them.
- * Nothing here is a seat's secret, and the records refuse to file: a read signs
- * nothing, and a private deposit is made whole in the person's wallet.
- */
+/** What a signer's seat on this device gives a read of a vault's private money: the company, its key, the seat, its
+ * directory and records believed only when a seat it names filed them; nothing secret, and nothing here files. */
 export interface SeatAndRecordsHere {
   /** The company's view every read here was made through, and every read that follows is. */
   readonly view: PageView;
@@ -172,22 +131,27 @@ export interface SeatAndRecordsHere {
   readonly judge: FreshJudge;
   readonly readers: ReturnType<typeof readersIn>;
   readonly records: DeviceRecords;
+  /** Each vault whose copy this call's gather could not read off the chain, with why; empty when nothing was gathered. */
+  readonly unread: ReadonlyMap<string, unknown>;
 }
 
-/**
- * THE SEAT, KEYS AND RECORDS A READ OF THE PERSON `personId` FOR THE COMPANY
- * `view` READS USES ON THIS DEVICE, each read through that view, or why not: nobody or somebody else is
- * signed in, this device holds no keys for the company, the company did not
- * open here or has no account on the chain, or the believed directory names no
- * seat for this signer's public key. Without a company key released in this tab
- * it refuses, unless `release` is given: then the wallet is asked to release
- * it, once, and a refusal there is thrown as the wallet's own. A read of a
- * vault's money passes no `release`, so it asks the wallet for nothing.
- */
+/** What one gather of this seat's copies found: the copies to hand in, and each vault whose copy could not be read. */
+interface Gathered {
+  readonly copies: readonly CopyHandedIn[];
+  readonly unread: ReadonlyMap<string, unknown>;
+}
+
+const NOTHING_GATHERED: Gathered = { copies: [], unread: new Map() };
+
+/* Per company, the vaults this tab's last gather could not read: the next gather that may ask asks for them again. */
+const notGathered = new Map<string, ReadonlyMap<string, unknown>>();
+
+/** The seat, keys and records `personId` reads `view`'s company with here, or why not. With `release`, a missing key or
+ * vault secrets are asked of the wallet once, with this seat's copies read off the chain; without it, nothing is asked. */
 export async function seatAndRecordsHere(
   personId: string,
   view: PageView,
-  release?: () => Promise<unknown>
+  release?: (copies: readonly CopyHandedIn[]) => Promise<unknown>
 ): Promise<SeatAndRecordsHere | ActRefusal> {
   const companyId = view.company;
   if (!(await keyringFor(personId))) return ACT_REFUSAL.notSignedIn;
@@ -198,12 +162,8 @@ export async function seatAndRecordsHere(
   if (opened === null) return ACT_REFUSAL.didNotFinish;
   const builder = await theVaultBuilder();
   const company = (sealed.companyLabel ?? null) as CompanyLabel | null;
-  const account = (sealed.contractAddress ?? null) as AccountAddress | null;
+  const account = readAccountAddress(sealed.contractAddress);
   if (company === null || account === null) return ACT_REFUSAL.didNotFinish;
-  /* The company key this tab's wallet already released, or released now when the caller may ask for it. */
-  if (companyKeyReleasedFor(companyId) === null && release !== undefined) await release();
-  const companyKey = companyKeyReleasedFor(companyId);
-  if (companyKey === null) return ACT_REFUSAL.noKeysHere;
   /* Believed only when a seat the directory names filed it, checked against a fresh read by this person's own wallet. */
   const viewingKey = await companyKeysFor(view, sealed, shown);
   const judge = filingJudgeFor(view, company, account, viewingKey, async () => opened);
@@ -218,7 +178,19 @@ export async function seatAndRecordsHere(
   }
   const own = here.dir.seats.find((x) => x.signingKey.toLowerCase() === shown.signingPublicKey);
   if (own === undefined) return ACT_REFUSAL.noSeat;
-  const mine = deviceSignerFrom(own.seat, companyKey);
+  /* The company key and opened copies this tab's wallet already released, or asked for now when the caller may ask:
+     every vault again while one is not yet gathered, since a release opens only the copies it was handed. */
+  const held = companyKeyReleasedFor(companyId) !== null;
+  const { copies, unread } =
+    release === undefined ||
+    (held && ownCopyReleasedFor(companyId) !== undefined && (notGathered.get(companyId)?.size ?? 0) === 0)
+      ? NOTHING_GATHERED
+      : await ownCopiesOnTheChain(view, builder, own.seat);
+  if (release !== undefined) notGathered.set(companyId, unread);
+  if (release !== undefined && (!held || copies.length > 0)) await release(copies);
+  const companyKey = companyKeyReleasedFor(companyId);
+  if (companyKey === null) return ACT_REFUSAL.noKeysHere;
+  const mine = deviceSignerFrom(own.seat, companyKey, ownCopyReleasedFor(companyId));
   const readers = readersIn(directory);
   const records = recordsReadHere(judge, storeReachIn(view));
   return {
@@ -235,8 +207,34 @@ export async function seatAndRecordsHere(
     directory,
     judge,
     readers,
-    records
+    records,
+    unread
   };
+}
+
+/** This seat's sealed copy of each adopted vault's secret, read off the chain at the person's own wallet's indexer; a
+ * vault that cannot be read is named with why, and the others are still read. */
+async function ownCopiesOnTheChain(view: PageView, builder: VaultBuilderClient, leaf: string): Promise<Gathered> {
+  const indexer = await walletIndexerIn(view);
+  if (indexer === null || builder.ownChainCopy === undefined) return NOTHING_GATHERED;
+  const reader = leaf.toLowerCase();
+  const vaults = (await view.holders()).adoptedVaults.slice(0, MOST_COPIES);
+  const read = await Promise.allSettled(
+    vaults.map(async (vault) => {
+      const onChain = await vaultOnChainIn(view, vault, indexer);
+      if (!onChain.onChain) return null;
+      const copy = await builder.ownChainCopy?.({ vault, state: onChain.state, reader, of: LEDGER.copyUnder });
+      return copy?.parts ?? null;
+    })
+  );
+  const copies: CopyHandedIn[] = [];
+  const unread = new Map<string, unknown>();
+  read.forEach((r, at) => {
+    const vault = vaults[at]!.toLowerCase();
+    if (r.status === 'rejected') unread.set(vault, r.reason);
+    else if (r.value !== null) copies.push({ vault, reader, parts: r.value.map((p) => p.toLowerCase()) });
+  });
+  return { copies, unread };
 }
 
 /*
@@ -249,22 +247,14 @@ const MONEY_READ = {
   layer: 'vault-private-money:'
 } as const;
 
-/**
- * The seat and records a vault's private money is read with, made once for every vault read through one view, or why
- * this seat cannot read any. `records` are the vault records as this view reads them (`vaultRecordsJoinedIn`).
- */
+/** The seat and records a vault's private money is read with, made once for every vault read through one view, or why
+ * this seat cannot read any; `records` are the vault records as this view reads them. */
 type MoneyReadInTheView =
   | { readonly refused: ActRefusal; readonly here?: never }
   | { readonly refused?: never; readonly here: SeatAndRecordsHere; readonly records: DeviceRecords };
 
-/**
- * THE VAULT RECORDS OF EVERY VAULT THE ACCOUNT ADOPTED, READ IN ONE ASK: each
- * is named to the view's held read (`declare`) so one held read proves them all,
- * and read together the first time any is asked. A record of a vault not
- * adopted, or a list of every version, is read through the view as it is
- * asked. If the joined read fails, each record is then asked alone, one after
- * another, so a fault of one vault's read fails only that vault's tile.
- */
+/** Every adopted vault's records, declared to the view and read together at the first ask; if that read fails, each is
+ * asked alone in turn, so one vault's fault fails only its tile. */
 function vaultRecordsJoinedIn(view: PageView, adopted: readonly string[]): ReadsThroughTheView {
   const reach = storeReachIn(view);
   const asked: VaultRecordAsked[] = adopted.flatMap((v) =>
@@ -301,11 +291,8 @@ function vaultRecordsJoinedIn(view: PageView, adopted: readonly string[]): Reads
   return { ...reach, vaultRecord };
 }
 
-/**
- * THE SEAT AND THE VAULT RECORDS A READ OF ANY VAULT'S PRIVATE MONEY USES,
- * made once in the view (`layer`) for the person `personId`, so every tile of
- * one opening shares them and they go when the view ends.
- */
+/** The seat and vault records every read of private money uses, made once in the view's layer for `personId`, so the
+ * tiles of one opening share them and they go when the view ends. */
 const moneyReadIn = (personId: string, view: PageView): Promise<MoneyReadInTheView> =>
   view.layer(MONEY_READ.layer + personId, async () => {
     const here = await seatAndRecordsHere(personId, view);
@@ -314,30 +301,15 @@ const moneyReadIn = (personId: string, view: PageView): Promise<MoneyReadInTheVi
     return { here, records: recordsReadHere(here.judge, joined) };
   });
 
-/**
- * The vault's state on the chain as a rebuild of its notes reads it, through the view's one read of every adopted
- * vault in `round`. The rebuild reads no circuits, so the account a read names is not asked for: what it is answered
- * is the same read with the account's circuits left out.
- */
+/** The vault's state on the chain as a rebuild reads it, through the view's one read of every adopted vault in `round`;
+ * the rebuild reads no circuits, so nothing more is declared. */
 const chainReadIn = (view: PageView, round: number): VaultsReadOnce => ({
-  declare: () => {},
+  declare: () => undefined,
   read: (v, indexer) => vaultOnChainIn(view, v, indexer, round)
 });
 
-/**
- * WHAT THE VAULT `vault` OF THE COMPANY `companyId` HOLDS PRIVATELY, for the
- * person `personId`, and which of four things the read found: the amounts
- * held; nothing held yet, when the vault's pool was never opened and the chain
- * holds no note for it; a record not believed, when no seat of the company
- * signed the pool or the chain contradicts it; or that it could not be read,
- * with why (no keys in this tab, the wallet did not answer, the chain could
- * not be asked, the chain's ledger is not the shape this build reads, no
- * record of notes the chain holds, or anything else). What could not be read
- * is never shown as nothing held. A token it holds none of is not listed, and
- * a token the registry does not name is counted. `registry` names the tokens
- * (the build's own when not given); `round` is 0, or a round the view handed
- * out for a press to read the vault again (`vaultReadAgainIn`).
- */
+/** What `vault` holds privately for `personId`: the amounts, nothing yet, a record not believed, or unreadable with why,
+ * never shown as nothing held; `round` is 0 or one the view handed out to read again. */
 export async function readVaultPrivateMoney(
   personId: string,
   view: PageView,
@@ -378,12 +350,8 @@ export async function readVaultPrivateMoney(
       /* The pool opened with this signer's key, or null when the company's records hold none for the vault: a pool that is filed and cannot be opened or is not believed throws, and is never null. */
       pool: async (v) => ((await poolStore.get(v)) === null ? null : (await pool.load(v)).notes),
       heldCommitmentOf: async (v, note) => (await builder.commitments({ vault: v, coin: wireOf(note) })).held,
-      /*
-       * The vault's notes rebuilt on this device before they are summed: a pool a seat that left filed past its boundary,
-       * which the chain vouches for, filed again under this signer's own seat; every note the chain holds that the
-       * journals, the chain's split journal or the coins this device keeps name, filed where this seat may file and
-       * counted either way; the vault read at the indexer and through the holders this person's own wallet names.
-       */
+      /* The vault's notes rebuilt here before they are summed, filed again where this seat may file and counted either
+       * way, read at the indexer and through the holders this person's own wallet names. */
       fileAgain: async (v) => {
         const rebuilt = await vaultNotesHere(
           {
@@ -421,9 +389,8 @@ export async function readVaultPrivateMoney(
         throw new Fault(FAULT.vaultPaymentsNotAsked);
       }
     });
-    const tokens: string[] = [];
     const assetsOf = registry.all().filter((asset) => typeof asset.ledger.shielded === 'string');
-    for (const asset of assetsOf) tokens.push(asset.ledger.shielded as string);
+    const tokens = assetsOf.map((asset) => asset.ledger.shielded).filter((t): t is string => typeof t === 'string');
     if (new Set(tokens.map((t) => t.toLowerCase())).size !== tokens.length) return unreadable(COULD_NOT_READ.other);
     const found = await holdings.privateNotes(vault, tokens);
     switch (found.of) {

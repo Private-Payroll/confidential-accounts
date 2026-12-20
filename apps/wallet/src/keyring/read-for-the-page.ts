@@ -1,45 +1,67 @@
+/* What a page is given of the person's saved keys: nothing secret of the keys, only public halves, believed viewing
+ * keys, vaults' secrets and pay keys opened from copies asked, the parts that open nothing, a public name and what did not read. */
 import type { Identity } from 'midnight-identity/keys/derivation';
 import type { KeyringRequest } from 'midnight-identity/profile/request';
-import { keyringHolderFor, type KeysRead } from 'midnight-identity/profile/unlock';
+import { keyringHolderFor, type KeysRead, MOST_UNREAD_NAMED, unreadNameFor } from 'midnight-identity/profile/unlock';
+
 import {
+  type Keyring,
   metadataOf,
   sealedDigestOf,
   seatsOf,
-  tidiedWith,
+  type ServedKeys,
   servedKeysOpenedFrom,
-  type Keyring,
-  type ServedKeys
+  tidiedWith
 } from '../../../../packages/web-shared/src/keyring-blob.js';
-import { openHeldKeyring, type HeldKeyring, type KeyringMarks } from './held-keyring.js';
+import type { Hex } from '../../../../src/core/crypto.js';
+import { type HeldHere, type KeyringMarks, openHeldKeyring } from './held-keyring.js';
+import { ownCopiesOpenedFrom, ownPayKeysOpenedFrom } from './own-copy-opener.js';
 
-/**
- * **WHAT A PAGE IS GIVEN OF THE PERSON'S SAVED KEYS: NOTHING SECRET.** This wallet opens the saved keys the page
- * handed in and reads for it each seat's public halves and scope, each company's viewing key it opened with the
- * seat's wrapping secret and believed (`servedKeysOpenedFrom`: only a key that makes the company's inbox public key), the
- * parts that open nothing (`metadataOf`), and its own public name for this person (`keyringHolderFor`). No signing
- * secret, wrapping secret, blinding or keyring key is in it.
- *
- * The creation changes the page asked for are made only where the saved keys agree (`tidiedWith`); when one was
- * made, or the copy handed in was sealed under the old key (`held-keyring.ts`), the saved keys sealed again under the
- * key no page had come back for the page to write over the copy it handed in. No seat is made again for it. This
- * wallet does not hear whether the page kept that copy. A tidy of a copy already under the new key raises nothing: the
- * mark rises the next time that copy is opened. A copy that was under the old key is different: once the answer with it
- * re-sealed has gone (`handedOver`), the mark is raised to that copy with `under: 2`, as an action's keep raises it, so
- * this device opens no copy under the old key again. If the page then fails to keep it, this device refuses the old
- * copy from then on and says so; the copy the page was handed is the one to keep.
- */
+/** The read of `k` for the page, naming every entry `held` kept unread and whether it is held to read only. */
 export function readFor(
   identity: Identity,
-  request: Pick<KeyringRequest, 'requester' | 'person' | 'served'>,
+  request: Pick<KeyringRequest, 'requester' | 'person' | 'served' | 'copies' | 'payKeyCopies'> &
+    Partial<Pick<KeyringRequest, 'company' | 'account'>>,
   k: Keyring,
+  held: Pick<HeldHere, 'unread' | 'readOnly'>,
   extra: readonly ServedKeys[] = []
 ): Omit<KeysRead, 'resealed'> {
   return Object.freeze({
     seats: seatsOf(k),
     viewing: servedKeysOpenedFrom(k, [...(request.served ?? []), ...extra]),
-    metadata: metadataOf(k) as unknown as Readonly<Record<string, unknown>>,
-    holder: keyringHolderFor(identity, request)
+    metadata: { ...metadataOf(k) },
+    holder: keyringHolderFor(identity, request),
+    unread: Object.freeze(
+      held
+        .unread()
+        .slice(0, MOST_UNREAD_NAMED)
+        .map((n) => unreadNameFor(n.part, n.name))
+    ),
+    readOnly: held.readOnly === true,
+    ...(request.copies === undefined || request.company === undefined || request.company === null
+      ? {}
+      : { copies: Object.freeze(ownCopiesOpenedFrom(identity, request.company, k, request.copies)) }),
+    ...payKeysFor(identity, request, k)
   });
+}
+
+/* The pay keys the seat opens from the copies asked, only for a named company on the chain; nothing when none were asked. */
+function payKeysFor(
+  identity: Identity,
+  request: Pick<KeyringRequest, 'payKeyCopies'> & Partial<Pick<KeyringRequest, 'company' | 'account'>>,
+  k: Keyring
+): Pick<KeysRead, 'payKeys'> {
+  const { payKeyCopies, company, account } = request;
+  if (
+    payKeyCopies === undefined ||
+    company === undefined ||
+    company === null ||
+    account === undefined ||
+    account === null
+  )
+    return {};
+  const at = { label: company, account: account.toLowerCase() as Hex };
+  return { payKeys: Object.freeze(ownPayKeysOpenedFrom(identity, at, k, payKeyCopies)) };
 }
 
 /** The read for the page, and what to do once the answer carrying it has gone. */
@@ -49,7 +71,10 @@ export interface KeysReadHere {
   handedOver(): void;
 }
 
-/** The read for a keyring ask that handed the saved keys in, or null when it handed none. */
+/**
+ * The read for a keyring ask that handed the saved keys in, or null when it handed none. The tidy asked for is made, and
+ * a copy under the old key moved to the new one, only on keys this wallet may save over; a read-only copy is read as it is.
+ */
 export function keysReadForThePage(input: {
   readonly identity: Identity;
   readonly request: KeyringRequest;
@@ -57,7 +82,7 @@ export function keysReadForThePage(input: {
 }): KeysReadHere | null {
   const { identity, request } = input;
   if (request.keyring === undefined) return null;
-  const held: HeldKeyring = openHeldKeyring({
+  const held = openHeldKeyring({
     identity,
     ask: { requester: request.requester, person: request.person },
     handedIn: request.keyring,
@@ -65,20 +90,20 @@ export function keysReadForThePage(input: {
   });
   try {
     const before = held.read();
-    const tidy = request.tidy ?? [];
+    const tidy = held.readOnly === true ? [] : (request.tidy ?? []);
     const after = tidiedWith(before, tidy);
-    /* Saved keys sealed under the old key come back sealed under the new one, every seat as it was, even when nothing
-     * else changed: the page writes this copy over the one it handed in, and the old key opens it no more. */
+    /* A copy under the old key is sealed under the new one even when nothing else changed, so the old key opens it no more. */
     const fromTheOldKey = held.underTheOldKey === true;
     const again = after === before && !fromTheOldKey ? null : held.seal((current) => tidiedWith(current, tidy));
     const resealed = again === null ? null : Object.freeze({ sealed: again.sealed, ifVersion: again.ifVersion });
+    /* Raised only once the answer has gone, so this device opens no copy under the old key again. */
     const mark =
       again === null || !fromTheOldKey
         ? null
         : Object.freeze({ counter: again.counter, digest: sealedDigestOf(again.sealed), under: 2 as const });
     let handed = false;
     return Object.freeze({
-      read: Object.freeze({ ...readFor(identity, request, after), resealed }),
+      read: Object.freeze({ ...readFor(identity, request, after, held), resealed }),
       handedOver: (): void => {
         if (handed || mark === null) return;
         handed = true;

@@ -23,7 +23,8 @@ import {
 import { afterAll, beforeAll, expect, onTestFinished, vi } from 'vitest';
 
 import { newStateBlinding, sealState } from '../core/account.js';
-import { type Hex, newSigningKeypair, newSymmetricKey } from '../core/crypto.js';
+import { companyKeyOfPayKey } from '../core/company-key.js';
+import { type Hex, newSigningKeypair } from '../core/crypto.js';
 import { signedFoundingState } from '../core/founding-state.js';
 import { invitationIdOf, newInvitationToken, type SeatByAddressChange } from '../core/invitation.js';
 import type { SignerRole } from '../core/roles.js';
@@ -36,9 +37,11 @@ import type { CompanyOps } from '../db/company-store/operations.js';
 import { type PostgresStore } from '../db/postgres-store.js';
 import type { CompanyWriteScopeOf } from '../db/scopes.js';
 import type { PostgresCompanyRecords } from '../db/vault-records.js';
+import { assetBlindingOf } from '../midnight/commitments.js';
 import { companyRecordEntry, type ManifestEntry, type ManifestEntryBody } from '../midnight/record-manifest.js';
 import type { TreeHeader } from '../midnight/record-tree.js';
 import type { RecordsAsked } from '../midnight/records-held.js';
+import { retirementDigestOf } from '../midnight/retirement-digest.js';
 import {
   type CompanyRecordKind,
   type PersonStanding,
@@ -47,7 +50,7 @@ import {
   toCompanyWire,
   type WireRecord
 } from '../midnight/sealed-record-wire.js';
-import type { ChainHolders, DirectoryEntry, DirectoryFiling } from '../midnight/seat-directory.js';
+import type { ChainHolders, DirectoryEntry, DirectoryFiling, RetireChange } from '../midnight/seat-directory.js';
 import { directoryEntryMade } from '../midnight/seat-directory.js';
 import { MemorySealedPoolStore, type SealedPoolStore } from '../midnight/vault-pool.js';
 import { aServiceMethodOf } from '../testing/a-service-method.js';
@@ -89,7 +92,9 @@ export const LABEL = companyLabelFrom(`co_${'a7'.repeat(32)}`);
 export const OTHER_LABEL = companyLabelFrom(`co_${'a8'.repeat(32)}`);
 export const ADDRESS = accountAddressFrom('b7'.repeat(32));
 export const OTHER_ADDRESS = accountAddressFrom('b8'.repeat(32));
-export const KEY = newSymmetricKey();
+/** The company's first pay key, and its first company key derived from it, as its founding seat's device makes them. */
+export const FIRST_PAY_KEY = `${'2a'.repeat(31)}00` as Hex;
+export const KEY = companyKeyOfPayKey(FIRST_PAY_KEY);
 export const ORIGIN = 'https://payroll.example';
 
 export interface Seat extends InvitingSeat {
@@ -446,6 +451,24 @@ const chainNow = (id: string): ChainHolders | null => {
   const c = chains.has(id) ? chains.get(id)! : chain;
   return c === null ? null : { ...c };
 };
+/** The digest each account recorded for a seat's retirement as it carried that seat's removal, by seat. */
+export const retiredOnTheChain = new Map<string, string>();
+const recordedFor = (seat: string): string | null => retiredOnTheChain.get(seat.toLowerCase()) ?? null;
+/** `change` as the chain carried its seat's removal: the account stops holding the seat and records the retirement's digest. */
+export const carriedOnTheChain = <C extends RetireChange>(company: string, change: C): C => {
+  const { statement, threshold } = change;
+  const before = chainNow(company);
+  if (before !== null) {
+    const off = {
+      ...before,
+      seats: { ...before.seats, seats: before.seats.seats.filter((x) => x.toLowerCase() !== change.seat.toLowerCase()) }
+    };
+    if (chains.has(company)) chains.set(company, off);
+    else chain = off;
+  }
+  retiredOnTheChain.set(change.seat.toLowerCase(), retirementDigestOf(company, change.seat, { statement, threshold }));
+  return change;
+};
 /*
  * The server's read of who holds each account, as the service's own read of the contract answers it: of the seats it is
  * asked about only, those an entry names and those a route asks of. The server never opens an entry, so it needs no leaf.
@@ -455,7 +478,11 @@ export const chainRead: DirectoryChainRead = async (id, asked) => {
   const of = new Set(asked.map((x) => x.toLowerCase()));
   return c === null
     ? null
-    : { ...c, seats: { ...c.seats, seats: c.seats.seats.filter((x) => of.has(x.toLowerCase())) } };
+    : {
+        ...c,
+        seats: { ...c.seats, seats: c.seats.seats.filter((x) => of.has(x.toLowerCase())) },
+        retiredOnChain: (seat) => (of.has(seat.toLowerCase()) ? recordedFor(seat) : null)
+      };
 };
 
 /** Mounts the vault record routes over these stores as the server mounts them, its authority's checks and all. */
@@ -524,6 +551,8 @@ const { seatsInvitedIn } = await import('vaults-web-shared/seats-invited-in.js')
 const { pureCircuits } = await import('../../contracts/managed/contract/index.js');
 
 export const acmeReads = {
+  /* What the account recorded for each seat's retirement, as a device's own wallet reads it. */
+  retiredOnChain: async (seats: readonly string[]) => new Map(seats.map((s) => [s, recordedFor(s)] as const)),
   /*
    * The seat each invitation by address took, as the account's history shows it, looked up as a device's vault worker
    * looks it up: one identity that is not thirty-two bytes refuses the whole ask.
@@ -663,7 +692,7 @@ export const onlyTheAccountAtABlock = (account: string, who: string) => ({
 /** Acme's first state, as Ada's founding device made and signed it. */
 export const ACME_STATE = signedFoundingState(
   CO,
-  sealState({ entries: [] }, newStateBlinding(), KEY, 0),
+  sealState({ entries: [] }, newStateBlinding(assetBlindingOf, FIRST_PAY_KEY), KEY, 0),
   ADA.signingSecret as Hex
 );
 

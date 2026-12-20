@@ -17,6 +17,7 @@
     "../../scripts/dispatch-ceiling.ts",
     "../../contracts/managed-vault/compiler/contract-manifest.json",
     "../../contracts/managed/compiler/contract-manifest.json",
+    "../../contracts/managed/compiler/contract-info.json",
     "../../apps/wallet/public/keys/manifest.json",
     "../../apps/wallet/src/keyring/seal-key.ts"
   ],
@@ -26,6 +27,7 @@
     "../../**/*.test-support.ts",
     "../../src/testing/test-database*.ts",
     "../../src/testing/fresh-store.ts",
-    "../../src/testing/an-account-harness.ts"
+    "../../src/testing/an-account-harness.ts",
+    "../../src/testing/a-vault-that-takes-a-deposit.ts"
   ]
 }

@@ -5,7 +5,7 @@ import { identityFromSecret } from 'midnight-identity';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
 import { signDirectoryEntry, signRecordsKey } from 'midnight-identity/profile/records-key';
 import type * as CompanyJudges from 'vaults-web-shared/company-judges.js';
-import { ViewEnded } from 'vaults-web-shared/company-view.js';
+import { ViewEnded } from 'vaults-web-shared/company-view-probe.js';
 import type * as DirectoryFiledHere from 'vaults-web-shared/directory-filed-here.js';
 import type * as Keyring from 'vaults-web-shared/keyring.js';
 import type * as RosterFiledHere from 'vaults-web-shared/roster-filed-here.js';
@@ -355,7 +355,8 @@ vi.mock('vaults-web-shared/vault-worker-client.js', () => ({
     anchorsOnChain: async () => ({
       landed: [],
       now: { approvals: 1, signerRoot: '00'.repeat(32), signers: ['00'.repeat(32)] },
-      seatsNow: ['00'.repeat(32)]
+      seatsNow: ['00'.repeat(32)],
+      removals: {}
     }),
     /* The value a company-wide run names, which the vault check counts as one of the company's vaults. */
     companyWide: async () => 'cc'.repeat(32),
@@ -409,15 +410,17 @@ vi.mock('vaults-web-shared/vault-worker-client.js', () => ({
     },
     startStanding: async (input: { secret?: string; window?: unknown }) => {
       const st = kr.start;
-      /* This signer's own copy, sealed as the vault worker seals it, so the press finds a copy its own key opens. */
-      const { sealSecretCopy } = await import('../../../../src/midnight/sealed-secret-copy.js');
-      const { recordsKeypairFrom: keysOf } = await import('../../../../src/midnight/company-nonce-secret.js');
-      const { fromHex: bytes, toHex: hexOf } = await import('../../../../src/core/crypto.js');
-      const reader = keysOf(bytes('11'.repeat(32))).publicKey;
+      /* One seat's copy, sealed to the key it published as the vault worker seals it. */
+      const { sealSecretCopy } = await import('../../../../src/midnight/on-chain-seal.js');
+      const { aSeat } = await import('../../../../src/testing/a-seat-that-opens-its-own-copy.js');
+      const { toHex: hexOf } = await import('../../../../src/core/crypto.js');
+      const { seat: reader, sealingKey } = aSeat(0x11);
       const parts =
         input.secret === undefined
           ? []
-          : sealSecretCopy({ vault: VAULT, secret: input.secret as Hex, reader: reader as Hex }).map((p) => hexOf(p));
+          : sealSecretCopy({ vault: VAULT, secret: input.secret as Hex, reader: reader as Hex, sealingKey }).map((p) =>
+              hexOf(p)
+            );
       const round = {
         proposal: 'a1'.repeat(32),
         payload: 'a2'.repeat(32),
@@ -516,7 +519,6 @@ const rosterWith = (mine: { tag: string; value: string } | null) => ({
   ],
   notBelieved: [] as string[]
 });
-const COMMITTEE = { committee: [MINE], threshold: 1 };
 
 async function load() {
   vi.resetModules();
@@ -634,7 +636,6 @@ beforeEach(async () => {
     blockHash: 'b'
   };
   kr.answers[`PUT ${ROUTE('/vault-keys')}`] = { given: true };
-  kr.answers[`GET ${ROUTE('/vault-keys')}`] = { committee: COMMITTEE, why: null, readers: [MY_RECORDS_KEY] };
   /* The approvals the account and its vaults need, as the wallet reads the account: one, everywhere. */
   kr.vaultThresholds = [];
 });
@@ -857,17 +858,16 @@ describe('whether a vault can be created', () => {
     kr.answers[`GET ${ROUTE('/vault-keys/offers')}`] = { offers: [] };
   });
 
-  /* RED WHEN: a committee the service reports makes a vault ready while a signer's own vault-key offer is not there (the committee exists from the day the company is made), or one that is there is not counted. */
-  it('is ready when every signer has an offer the device can open, whatever committee the service reports', async () => {
+  /* RED WHEN: a vault is ready while a signer's own vault-key offer is not there, or one that is there is not counted. */
+  it('is ready when every signer has an offer the device can open', async () => {
     const m = await load();
-    kr.answers[`GET ${ROUTE('/vault-keys')}`] = { committee: COMMITTEE, why: null, readers: [] };
     /* Folded into the roster: the offer this signer made earlier. */
     expect(await m.readVaultReadiness('u1', aViewOf('c1'))).toEqual({ of: 'ready' });
     /* Still open on the service. */
     kr.roster = mineUnfolded();
     kr.answers[`GET ${ROUTE('/vault-keys/offers')}`] = { offers: [offerOf('s1', SEAT, FILING)] };
     expect(await m.readVaultReadiness('u1', aViewOf('c1'))).toEqual({ of: 'ready' });
-    /* A committee reported with this signer's offer nowhere: their keys are missing, not the vault ready. */
+    /* This signer's offer nowhere: their keys are missing, not the vault ready. */
     kr.answers[`GET ${ROUTE('/vault-keys/offers')}`] = { offers: [] };
     expect(await m.readVaultReadiness('u1', aViewOf('c1'))).toEqual({ of: 'yours-missing' });
   });
@@ -889,14 +889,14 @@ describe('whether a vault can be created', () => {
     }
   });
 
-  /* RED WHEN: a vault is ready while another active signer the device believes has given no keys, or whose offer names a seat the device does not believe in the company's directory, or is told as this signer's own missing. */
-  it('is not ready while another signer has no offer it can open, or none on a seat it believes', async () => {
+  /* RED WHEN: a vault waits on another active signer who has given no keys, or whose offer names a seat the device does not believe in the company's directory, or that is told as this signer's own missing. */
+  it('is ready while another signer has no offer it can open, or none on a seat it believes: they are given the secret later', async () => {
     const m = await load();
     kr.roster = withOther(rosterWith(MINE));
-    expect(await m.readVaultReadiness('u1', aViewOf('c1'))).toEqual({ of: 'others-missing' });
+    expect(await m.readVaultReadiness('u1', aViewOf('c1'))).toEqual({ of: 'ready' });
     /* An offer that opens and is theirs, on a seat the company's directory holds no entry for. */
     kr.answers[`GET ${ROUTE('/vault-keys/offers')}`] = { offers: [offerOf('s2', '99'.repeat(32), OTHER)] };
-    expect(await m.readVaultReadiness('u1', aViewOf('c1'))).toEqual({ of: 'others-missing' });
+    expect(await m.readVaultReadiness('u1', aViewOf('c1'))).toEqual({ of: 'ready' });
     /* This signer's own are missing too: it is theirs that is said. */
     kr.roster = withOther(mineUnfolded());
     expect(await m.readVaultReadiness('u1', aViewOf('c1'))).toEqual({ of: 'yours-missing' });
@@ -909,16 +909,17 @@ describe('whether a vault can be created', () => {
     expect(await m.readVaultReadiness('u1', aViewOf('c1'))).toEqual({ of: 'yours-missing' });
   });
 
-  /* RED WHEN: a vault is said ready while the first secret's own check of the signers against the account would refuse: the account seats a signer the roster does not name (a); an open offer the fold would refuse counts (b); a signer's records key is signed for a seat the account no longer holds, though another row attests the seat (c). */
-  describe("says ready only when the first secret's own check would pass", () => {
-    it('(a) is not ready while the account seats a signer the roster does not name', async () => {
-      const m = await load();
-      expect(await m.readVaultReadiness('u1', aViewOf('c1'))).toEqual({ of: 'ready' });
-      kr.seatsAlso = ['98'.repeat(32)];
-      expect(await m.readVaultReadiness('u1', aViewOf('c1'))).toEqual({ of: 'others-missing' });
-    });
+  /* RED WHEN: a vault waits on a seat the account holds that the roster does not name yet, though every signer it names has given keys. */
+  it('is ready while the account seats a signer the roster does not name yet', async () => {
+    const m = await load();
+    expect(await m.readVaultReadiness('u1', aViewOf('c1'))).toEqual({ of: 'ready' });
+    kr.seatsAlso = ['98'.repeat(32)];
+    expect(await m.readVaultReadiness('u1', aViewOf('c1'))).toEqual({ of: 'ready' });
+  });
 
-    it('(b) counts no open offer the fold would refuse, here one for a seat the directory holds for another person', async () => {
+  /* RED WHEN: a vault is said ready while the first secret's own check of the signers against the account would refuse: an open offer the fold would refuse counts (a); a signer's records key is signed for a seat the account no longer holds, though another row attests the seat (b). */
+  describe("says ready only when the first secret's own check would pass", () => {
+    it('(a) counts no open offer the fold would refuse, here one for a seat the directory holds for another person', async () => {
       const m = await load();
       kr.roster = mineUnfolded('u9');
       kr.answers[`GET ${ROUTE('/vault-keys/offers')}`] = { offers: [offerOf('s1', SEAT, FILING)] };
@@ -927,7 +928,7 @@ describe('whether a vault can be created', () => {
       expect(await m.readVaultReadiness('u1', aViewOf('c1'))).toEqual({ of: 'ready' });
     });
 
-    it("(c) is not ready when a signer's records key is signed for a seat the account no longer holds, though another row attests the seat", async () => {
+    it("(b) is not ready when a signer's records key is signed for a seat the account no longer holds, though another row attests the seat", async () => {
       const m = await load();
       const OLD = '97'.repeat(32);
       const oldStatement = signRecordsKey(ME, LABEL, COMPANY, fromHex('11'.repeat(32)), OLD);
@@ -952,7 +953,7 @@ describe('whether a vault can be created', () => {
           { ...roster.signers[0]!, id: 's0', status: 'removed', leafCommitment: null }
         ]
       };
-      expect(await m.readVaultReadiness('u1', aViewOf('c1'))).toEqual({ of: 'others-missing' });
+      expect(await m.readVaultReadiness('u1', aViewOf('c1'))).toEqual({ of: 'roster-refused' });
     });
   });
 
@@ -965,8 +966,8 @@ describe('whether a vault can be created', () => {
     kr.answers[ROUTE('/authority')] = {};
     expect(await m.readVaultReadiness('u1', aViewOf('c1'))).toEqual({ of: 'ready' });
     /* RED WHEN: a company whose record names no account address is read on as though it named one. */
-    kr.answers[ROUTE()] = { id: 'c1', companyLabel: LABEL, contractAddress: 'not-an-address' };
-    expect(await m.readVaultReadiness('u1', aViewOf('c1'))).toEqual({ of: 'not-on-chain' });
+    kr.answers[ROUTE()] = { id: 'c1', companyLabel: LABEL, contractAddress: null };
+    expect(await m.readVaultReadiness('u1', aViewOf('c1'))).toEqual({ of: 'refused', why: 'did-not-finish' });
     kr.answers[ROUTE()] = new TypeError('fetch failed');
     expect(await m.readVaultReadiness('u1', aViewOf('c1'))).toEqual({ of: 'refused', why: 'unreachable' });
   });

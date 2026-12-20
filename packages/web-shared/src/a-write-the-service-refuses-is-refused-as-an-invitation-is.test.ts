@@ -43,6 +43,19 @@ describe("A WRITE OF THE COMPANY'S THE SERVICE REFUSES IS REFUSED AS AN INVITATI
     expect(refused).toMatchObject({ status: 409, refused: 'version-already-filed', body });
   });
 
+  it('reads a refusal as nothing sent only by the mark the service gives, never by its words', () => {
+    const thrown = (body: unknown): unknown => {
+      try {
+        return takenOrThrown({ status: 409, body });
+      } catch (e) {
+        return e;
+      }
+    };
+    /* RED WHEN: a refusal whose words say nothing was sent, with no mark, is read as safe to send again. */
+    expect(thrown({ error: 'refused. Nothing was sent.' })).toMatchObject({ nothingWasSent: false });
+    expect(thrown({ error: 'refused.', nothingWasSent: true })).toMatchObject({ nothingWasSent: true });
+  });
+
   it('says the service said nothing when its refusal carries no words, and passes on anything that is not a refusal', async () => {
     const e = await writtenOrRefused(over({ status: 500, body: {} }).writes, 'acc_1', {
       to: 'self-payee',

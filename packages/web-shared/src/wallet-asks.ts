@@ -1,15 +1,11 @@
-/**
- * The asks this page makes of the person's own wallet, and the way it shows that it is waiting for one. A press opens
- * the wallet's window before the page does anything else, the screen draws "waiting for your wallet" while any ask is
- * open, and the window is put away when the ask fails. Here are the wallet's asks that need no more of the page than
- * that: put coins into a vault, sign a change to who holds a company's rules, sign the records key, and read who holds
- * a company now.
- */
+/** The asks this page makes of the person's own wallet that need no more of it than a press, and how the page
+ * shows it is waiting for one: the window opens in the press and is put away when the ask fails. */
 import type { AccountAddress, CompanyLabel, VaultAddress } from 'midnight-identity/profile/company-label';
+
 import { sessionIsLive } from './service-transport.js';
-import { openWalletDialog, US_TO_A_WALLET, type Openable, type WalletDialog } from './wallet-sign-in.js';
 import { askWalletToPay } from './wallet-balance.js';
 import { askWalletToSignCommittee, type CommitteeAsked } from './wallet-committee.js';
+import { walletInThisPage, walletQuietlyInThisPage } from './wallet-frame.js';
 import {
   askWalletToSignRecordsKey,
   askWalletWhoHolds,
@@ -18,22 +14,10 @@ import {
   type RecordsKeyAsked,
   type RecordsKeySigned
 } from './wallet-records-key.js';
-import { walletInThisPage, walletQuietlyInThisPage } from './wallet-frame.js';
+import { type Openable, openWalletDialog, US_TO_A_WALLET, type WalletDialog } from './wallet-sign-in.js';
 
-/**
- * **THE PAGE BEHIND THE DIALOG HAS TO SHOW THAT IT IS WAITING.**
- *
- * A person who presses a button, sees nothing change, and cannot see the window
- * that opened behind their browser presses it again — and a second press is a
- * second ask. So every wallet ask opens its dialog through `openTheWallet`, here
- * and in the other modules that ask the wallet, and so announces itself: the
- * screen subscribes once, draws *waiting for your wallet* while a dialog is
- * open, and offers the way out that `WalletDialog.giveUp` is.
- *
- * It is a subscription rather than a parameter because the asks are started
- * from four different places on three different screens, and a callback
- * threaded through all of them is a callback one of them forgets.
- */
+/* A person who sees nothing change after a press presses again, and a second press is a second ask: every ask opens its
+ * dialog through `openTheWallet`, so the screen, subscribed once, draws the wait and its way out. */
 type WalletWaiting = (dialog: WalletDialog | null) => void;
 
 const watching = new Set<WalletWaiting>();
@@ -50,15 +34,8 @@ const nowWaiting = (dialog: WalletDialog | null): void => {
   for (const watch of watching) watch(dialog);
 };
 
-/**
- * **THE WINDOW IS OPENED HERE, AND EVERY CALLER CALLS THIS BEFORE ITS FIRST
- * `await`.** That is the whole repair, and it is one line at each of
- * the four call sites rather than a rule written down somewhere.
- *
- * `already` is the dialog a longer journey opened in its own click — creating a
- * company opens the wallet in the press, then talks to this server, then asks
- * the wallet — so the second half does not open a second window.
- */
+/** Opens the wallet's window; every caller calls this before its first `await`. `already` is the dialog a longer
+ * journey opened in its own press, so its second half opens no second window. */
 export function openTheWallet(view: Openable, walletOrigin: string, already?: WalletDialog): WalletDialog {
   const dialog = already ?? openWalletDialog(view, walletOrigin);
   nowWaiting(dialog);
@@ -70,36 +47,20 @@ export const doneWaiting = (): void => {
   nowWaiting(null);
 };
 
-/**
- * **A JOURNEY THAT OPENS ITS OWN DIALOG ANNOUNCES IT HERE.** Accepting an
- * invitation drives two asks through one dialog it owns, so it does not come
- * through `openTheWallet` - and a wallet shown with no dialog announced has a
- * *Stop waiting* that can hide the wallet but cannot refuse the ask in flight.
- * Returns the way to stop announcing; call it when the journey ends.
- */
+/** Announces a dialog a journey opened itself, so its wait offers a stop that refuses the ask in flight.
+ * @returns the way to stop announcing; call it when the journey ends. */
 export function showWaitingFor(dialog: WalletDialog): () => void {
   nowWaiting(dialog);
   return doneWaiting;
 }
 
-/**
- * **A JOURNEY THAT FAILED PUTS ITS WALLET AWAY BEFORE IT STOPS SAYING IT IS WAITING.**
- *
- * Every wallet journey opens the wallet in the press and then talks to this
- * server. When that talk fails the ask never ran, so nothing closed the wallet
- * - and `doneWaiting` then removed the one control that could, leaving a wallet
- * on screen with nothing able to put it away. `giveUp` is safe after anything:
- * an ask that already ended has already closed it, and a second close is not a
- * second event.
- */
+/** Puts a failed journey's wallet away before the page stops saying it waits; safe after anything, since a second
+ * close is not a second event. */
 export const putAway = (dialog: WalletDialog): void => {
   dialog.giveUp();
 };
 
-/**
- * **ASKS THIS PERSON'S WALLET TO PUT IN THE COINS A DEPOSIT NEEDS.** Opened in
- * the press, like every wallet journey; see `wallet-balance.ts`.
- */
+/** Asks this person's wallet to put in the coins a deposit needs, opened in the press. */
 export async function payIntoAVaultFromTheWallet(
   walletOrigin: string,
   ask: { company: CompanyLabel; account: AccountAddress; vault: VaultAddress; transaction: string },
@@ -129,11 +90,7 @@ export async function payIntoAVaultFromTheWallet(
   }
 }
 
-/**
- * **ASKS THIS PERSON'S WALLET TO SIGN A CHANGE TO WHO HOLDS THEIR COMPANY'S
- * RULES.** Opened in the press, like every wallet journey; see
- * `wallet-committee.ts`.
- */
+/** Asks this person's wallet to sign a change to who holds their company's rules, opened in the press. */
 export async function signCommitteeChangeFromTheWallet(
   walletOrigin: string,
   ask: Pick<CommitteeAsked, 'company' | 'account' | 'to' | 'contracts'>,
@@ -163,16 +120,8 @@ export async function signCommitteeChangeFromTheWallet(
   }
 }
 
-/**
- * **THIS PERSON'S RECORDS KEY FOR THEIR SEAT, SIGNED BY THEIR OWN WALLET, AND WHO
- * HOLDS THE COMPANY'S ACCOUNT NOW AS THAT WALLET READ IT.** Asked right before a
- * vault's secret is approved, so what it is checked against is read then.
- * With `firstSecret`, asked before a vault's first secret, the wallet also
- * shows the person that vault and every reader its secret will be sealed to:
- * a confirmation for the person, not a lock, since the chain accepts the
- * approval on the seat's proof this page makes.
- * Opened in the press, like every wallet journey; see `wallet-records-key.ts`.
- */
+/** This person's records key for their seat, signed by their own wallet, with who holds the account as it read it,
+ * asked right before a vault's secret is approved; with `firstSecret` the wallet also shows every reader first. */
 export async function recordsKeyFromTheWallet(
   walletOrigin: string,
   ask: Pick<RecordsKeyAsked, 'company' | 'account' | 'seat' | 'vault' | 'signingKey' | 'invitedBy' | 'firstSecret'>,
@@ -202,10 +151,7 @@ export async function recordsKeyFromTheWallet(
   }
 }
 
-/**
- * The indexer this person's wallet last named in an answer it gave in this tab: the wallet names it only with an
- * answer it completes, never with a refusal. Null until it has named one.
- */
+/** The indexer this person's wallet last named in an answer it completed in this tab, or null until it names one. */
 let walletsIndexer: { readonly indexerUri: string; readonly indexerWsUri: string } | null = null;
 
 /** The indexer this person's wallet last named in this tab, or null until it has named one. */
@@ -216,16 +162,11 @@ export const forgetTheWalletsIndexer = (): void => {
   walletsIndexer = null;
 };
 
-/**
- * **WHO HOLDS THE COMPANY NOW, AS THIS PERSON'S OWN WALLET READS THE CHAIN**, with
- * no press. Asked afresh for every read that believes a filing; see
- * `wallet-records-key.ts`. Nothing is shown and nothing is unlocked: the wallet
- * is asked in a frame of its own that nobody sees (`walletQuietlyInThisPage`),
- * and the page says it is waiting for nothing.
- */
+/** Who holds the company now, as this person's own wallet reads the chain: asked with no press in a frame nobody sees,
+ * afresh for every read that believes a filing. */
 export async function holdersFromTheWallet(
   walletOrigin: string,
-  ask: Pick<HoldersAsked, 'company' | 'account' | 'movements' | 'roles'>,
+  ask: Pick<HoldersAsked, 'company' | 'account' | 'foundingSealed' | 'roles'>,
   view: Openable = walletQuietlyInThisPage(window),
   atOrigin: string = window.location.origin
 ): Promise<HoldersRead> {

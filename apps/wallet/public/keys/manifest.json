@@ -1,7 +1,7 @@
 {
   "version": 9,
-  "generatedAt": "2026-12-08T04:39:27.821Z",
-  "lastVendoredAt": "2026-12-08T04:42:28.998Z",
+  "generatedAt": "2026-12-16T06:42:49.690Z",
+  "lastVendoredAt": "2026-12-19T03:54:09.648Z",
   "sources": {
     "circuits": [
       "https://midnight-s3-fileshare-dev-eu-west-1.s3.eu-west-1.amazonaws.com",
@@ -89,288 +89,272 @@
       "sha256": "e8436dc5d8b598f169c127c745135d889744007e6d384ff126df8d1332522f86"
     },
     "account/propose.prover": {
-      "bytes": 90191416,
-      "sha256": "7aff4d3474001ae54e2ef7f3ab919bdb0ce0af302c7c35a43cf5dfa18ab1db0a"
+      "bytes": 90193022,
+      "sha256": "0504a4a94b6d489f9ab83d6e14cd100828168718dff4fb24249367ad2c4ce48d"
     },
     "account/propose.verifier": {
       "bytes": 2121,
-      "sha256": "1f7987f1bbd8955f2d6ea68dd3842fd56b37f78359c8d8d2b880d46e745717dc"
+      "sha256": "9df9e4198a50128c47ce783bac7331690f5a6d794d98c9d70f416bf0994bbf91"
     },
     "account/propose.bzkir": {
-      "bytes": 9512,
-      "sha256": "87fbd98100ab5bfb0c41048cbb03d986ba71e397e0de7bd9e382cc471fbd3abb"
+      "bytes": 11118,
+      "sha256": "aa8e6473234b1382e4a8173a55c606aac904f5a51eb64493b822b2a807eb7db6"
     },
     "account/approve.prover": {
-      "bytes": 45099661,
-      "sha256": "20d26ed29330c5a7de574ad09beb9a2224b113a8d125147dc38738b1b0da3e03"
+      "bytes": 45100100,
+      "sha256": "5b3904d9601f144ce6f95a6137eb23391d8a6381a0b0ce9719fc71c97fcbd30a"
     },
     "account/approve.verifier": {
       "bytes": 2121,
-      "sha256": "1c3d454df17d9ff3eca3baca7ad8ea14e9053ae1de3e9f15b6159c1237edb3bc"
+      "sha256": "7d90120b1da02e423a7849fff70417c36d2df1a5eaa71d7e9324990dbd47a7d1"
     },
     "account/approve.bzkir": {
-      "bytes": 6525,
-      "sha256": "760641004ec8b0abdbd10acdb042f151413c57862729a7689edfe2d262f8376b"
+      "bytes": 6964,
+      "sha256": "9abfec149efe1aa2ffa9147229463036f4b779213d9bac11a0dbc56ca11c24bf"
     },
     "account/setThreshold.prover": {
-      "bytes": 45098926,
-      "sha256": "bad4d39e22df9076349d0bcd5f48a90e2aed89ddaa54ad45e45291db07dd69c0"
+      "bytes": 45100143,
+      "sha256": "f0c88e06a7706be675c063ff86f1186ac1be99844cc8e231f15ffaefc59fea2b"
     },
     "account/setThreshold.verifier": {
       "bytes": 2121,
-      "sha256": "d7f72c019c7996d6509a942ac1dd746fba1569e2bbf2de5789ded16c30ebddf8"
+      "sha256": "cc586bb2fc2cbfe721719a99ec44e46790d599210180b2cf5b1bc5f3db6ab4d9"
     },
     "account/setThreshold.bzkir": {
-      "bytes": 5790,
-      "sha256": "1e1c2cd8f243234e68ec529eaa34bb50c288cd394d601386bbdf713ac7b6551f"
+      "bytes": 7007,
+      "sha256": "77338b2e612f10194f8184742891825c3607cca3a18d38d58ce25f229664047d"
     },
     "account/adopt.prover": {
-      "bytes": 45098912,
-      "sha256": "d104924db9ad37807dd9181c2071a21812263186b3b57ab0696d2ad7a10a6bae"
+      "bytes": 45100102,
+      "sha256": "31f40af5c7b5229fdf47c987a3abdb3b18e9e98b1250b26ce0dc4975891d90e5"
     },
     "account/adopt.verifier": {
       "bytes": 2121,
-      "sha256": "a45b20d8d74a80cec2e409e96f8a81c7f695316b9481ccb5389291de16f09045"
+      "sha256": "3b3b125e1f9c0394a61673dc1c6d056eb2e52e202aa6a48fe5a4d00b037face2"
     },
     "account/adopt.bzkir": {
-      "bytes": 5776,
-      "sha256": "5365a1fdb5f13fd56433c2e6e869edbfdc5fe7a7452d74a281d35bda2d5834fd"
-    },
-    "account/sealPayKey.prover": {
-      "bytes": 45101736,
-      "sha256": "e84bf8176dafc54e3b3605d29ba22f7a12b7a2a04544deeb06ddb84d95488b71"
-    },
-    "account/sealPayKey.verifier": {
-      "bytes": 2121,
-      "sha256": "deacf6b6f6c83a51767c7f8dbbd376000340fac45f776fc00a59ee4d1f78e1e5"
-    },
-    "account/sealPayKey.bzkir": {
-      "bytes": 8600,
-      "sha256": "631e533bc7c84586e9979e99507bb1dbdae49b1de71ce6e8a1949c26d0681fe1"
+      "bytes": 6966,
+      "sha256": "67c4ca8518c9093c6fa691bc4dd02ff93f7eeaab4f9442fae3488b7b04cdf3fd"
     },
     "account/cancel.prover": {
-      "bytes": 22553632,
-      "sha256": "0d776fb73f86edb53f39baacc98cb5ff572acc0deb076b3de203ea8917a0cd2b"
+      "bytes": 22553801,
+      "sha256": "1e98960f1c043fa0c6ce8dc51fea808e8bf5431b24934b31183e704e2ab17df2"
     },
     "account/cancel.verifier": {
       "bytes": 2121,
-      "sha256": "c2f049a1362b2d2ae9844e8e2c2fa1f58beac495f1dcc917a8aedce46d30661f"
+      "sha256": "1a4e98d6d014ce4c0f7258c79014e5e8d373417bcb551dda0d6ea1acef806d2c"
     },
     "account/cancel.bzkir": {
-      "bytes": 4880,
-      "sha256": "f3cdedeb9369048aa905128f617de79e2b15bcd394da6f3e42bdfdf3101fe41d"
+      "bytes": 5049,
+      "sha256": "2ab602d4084e914b04aa0b844513176e052e53a9261b8bbeec557bcdad3311e1"
     },
     "account/setVaultThreshold.prover": {
-      "bytes": 45103581,
-      "sha256": "6e7db0f5a64cff9c07c265df2d1b3b7b629071cdb04c7c445b704fb1a9558b7b"
+      "bytes": 45105061,
+      "sha256": "474b6d06332b9fed34e2d3a82b546a64b8a17524f636d81fc7108b0e83a6d715"
     },
     "account/setVaultThreshold.verifier": {
       "bytes": 2121,
-      "sha256": "6ed1104fe5e007166c7cf1e7d0da39ae659198a40635eb7ea87db222710ff54e"
+      "sha256": "b9bf0f57e50b059adc3ea061949adcfa96b59791735430f4df590760c339bebc"
     },
     "account/setVaultThreshold.bzkir": {
-      "bytes": 10445,
-      "sha256": "77876bb16c1af6906778ae228baa8d23e1bb3965aae6626c0561f1ed72e41ae9"
+      "bytes": 11925,
+      "sha256": "b0472acc3709d1ff78abad47cb147abf60aad35c926a2fce7e6d1cc69c605911"
     },
     "account/setPolicy.prover": {
-      "bytes": 90191863,
-      "sha256": "abe6b17dcb8d8c47fdb56b8f4a84cb6fe95b8f74e179cdccd3dab958a7225c0a"
+      "bytes": 90193835,
+      "sha256": "a49c77a62daad75f801065335a7a8a5ad0258506716e27ba631b88beebe60edb"
     },
     "account/setPolicy.verifier": {
       "bytes": 2121,
-      "sha256": "ebd41775a67f4440e34e19656558d728d531e35fa9089fb02b8dab20e282fc75"
+      "sha256": "940bea40e421260953cd18b6aed6aefa0d534f3589f16a2edde8ee19699e8f21"
     },
     "account/setPolicy.bzkir": {
-      "bytes": 9959,
-      "sha256": "bf0e5a1d16a718e6920b832826a0e2e57eeb7bc4f5584fdcb43896e9f5a0f1d8"
+      "bytes": 11931,
+      "sha256": "9d9989d2cc04c6de1a714de5940e81e282f5e230e4a41fe51d9eb98caa1a70e2"
     },
     "account/setPolicyBar.prover": {
-      "bytes": 45099805,
-      "sha256": "b45457a0905cf30c8de21a470114f943ffc3e18001a4fac830d93b3e3eba2e4f"
+      "bytes": 45101091,
+      "sha256": "55bc14de51c5b78b55d41a132b481f27fca66ae6f50300dd119fc3e16c61e068"
     },
     "account/setPolicyBar.verifier": {
       "bytes": 2121,
-      "sha256": "bbc873c2b27601c8bf27ede44bc7b8140a5517331ce7433741aaad5a6bf49b68"
+      "sha256": "2f9185b456c86b373013848886629aeab9703ceb0c68cd4f6057744ce9335756"
     },
     "account/setPolicyBar.bzkir": {
-      "bytes": 6669,
-      "sha256": "b2b1008bbcff84930d7f4ed2f26cfb2b4ef8e10fc0c957b586733eac7e00855d"
+      "bytes": 7955,
+      "sha256": "a851c623d09977a92173f53570e375475dcd9561c75038ba6978c876546ae1f6"
     },
     "account/anchor.prover": {
-      "bytes": 45098336,
-      "sha256": "3d90e09563b1a7c3225a2bac2205bc0e6b2d9d45cd1218460f573083426ce569"
+      "bytes": 45098462,
+      "sha256": "932b229b1ae4c791134b9544bff787cfceadc169a96e6003dbdca636038ba0f0"
     },
     "account/anchor.verifier": {
       "bytes": 2121,
-      "sha256": "b3e172c04c487b92fa55005edc507837f5abb15b8af50174be3c374c8e3b81bd"
+      "sha256": "d8bbf2bc207b877e71bb844e4f1e0ed352da18465bb2d3f3dac404f7816e19fc"
     },
     "account/anchor.bzkir": {
-      "bytes": 5200,
-      "sha256": "ad378a5df5f5d9575d5260c027565045727835483254ad00a94bc2d06f9c22ef"
+      "bytes": 5326,
+      "sha256": "8f9671e8c538756df349675c8b7461c0d1217810f1c25e4d9b856d7c6aad5bef"
     },
     "account/recoverAnchor.prover": {
-      "bytes": 90192162,
-      "sha256": "d2ee7dc57e239d3d7105798c11b21114909a1b4de187502d0169bffdd1e6e515"
+      "bytes": 90193619,
+      "sha256": "f588b533f589efdd289a155adbbf649b9d4daace403e2875cec860cf0197cee2"
     },
     "account/recoverAnchor.verifier": {
       "bytes": 2121,
-      "sha256": "da6d3434dc4df16a1e5b3f93314f8cf22ab7d89e6a0074addde733ba9a125be9"
+      "sha256": "17d295cd10ffb026b897bacced96fe63089079bd35e79367a4bc890eebf4ee44"
     },
     "account/recoverAnchor.bzkir": {
-      "bytes": 10258,
-      "sha256": "f815d721b2a70945de0acf24577ec3504a864961100b1125cddac9021dfbc7d4"
+      "bytes": 11715,
+      "sha256": "03e363e9311ff11efa975592e21afb3a5a59c0ae523cb293afe7803869486ef8"
     },
     "account/approveVaultChange.prover": {
-      "bytes": 90196970,
-      "sha256": "f5003a1191183d1877a1bd19603fc36ef76c4b761aea985a35578d17d9b5bea0"
+      "bytes": 45108387,
+      "sha256": "2eea167c4e6b4f0a64a5a4344bffbd112b903036fea1d218fef68502aec7d78e"
     },
     "account/approveVaultChange.verifier": {
       "bytes": 2121,
-      "sha256": "d4d75c740601ee394b60d206cf4eec3a9c4a333b16bb9bcb2295cdb21e390dcf"
+      "sha256": "a46d25ada1cc14991b402d1d0975519d2ae3b148994bc2e6ec01df461f4b4d81"
     },
     "account/approveVaultChange.bzkir": {
-      "bytes": 15066,
-      "sha256": "1c24f0999f24db2a503bef6da7f7ba5a0cef471bbb163f2005611231689531fd"
+      "bytes": 15251,
+      "sha256": "4f705c424c7b41aaa4a2e1b57d700e40608acadc3159f534968e069916e0aaf8"
     },
     "vault/setNonceSecret.prover": {
-      "bytes": 90195032,
-      "sha256": "9d5e41fd8cf6e89ed2dde86b8cf084549f00e8bc97812ca849c92fdd7429300b"
+      "bytes": 49299042,
+      "sha256": "e319e202c957f8f977773c4d64bb3ebb94369cf67cf2aa6322904e97dcf72824"
     },
     "vault/setNonceSecret.verifier": {
-      "bytes": 2121,
-      "sha256": "93fa853ae4b424bfb10c8dc367417d33ff62318ac03f1402a82d9258b6d3d263"
+      "bytes": 2313,
+      "sha256": "d8cca3e679061c5622289365968cdaf6320035b6bdd9ef0a4c908a28ed4d66e6"
     },
     "vault/setNonceSecret.bzkir": {
-      "bytes": 13128,
-      "sha256": "a63eae7e86c269432c88844ffb3bf4d56739f5e290146542e3869b3f46bf3dce"
+      "bytes": 11202,
+      "sha256": "79ef02a227e15e3dcf0833b507b76f9111e9d740bd042d319d0ce0ed2b00e326"
     },
     "vault/writeSecretCopy.prover": {
-      "bytes": 45098774,
-      "sha256": "811e530119b60a641bde31e8b3d9850160113efdfb9515555989af296ae503a4"
+      "bytes": 90190549,
+      "sha256": "cec038a791dae4e403a77587da4d48c12e789bf46785d9cd029daaa3bbd7c07e"
     },
     "vault/writeSecretCopy.verifier": {
       "bytes": 2121,
-      "sha256": "8a14bdfaccb660d5e15afd47be62031dc501527469eb2ad7a1e8dfb8ce3f1289"
+      "sha256": "2a6340fc471941035019f839cdec65440677673d3b85c6bd6c9012383a86d6dd"
     },
     "vault/writeSecretCopy.bzkir": {
-      "bytes": 5638,
-      "sha256": "39f8cc298a525d8ef11f071a98572583fd831c77c6e4e0da23aeb576f70a3c98"
+      "bytes": 8645,
+      "sha256": "7f16b1f700da4985848b89586dd277ea13dd2251ba9b5875051050a1ca568a19"
     },
     "vault/deposit.prover": {
-      "bytes": 22550548,
-      "sha256": "54592d8466e7d474da71638b361266404ee43c4071e00130505bfcf213e223af"
+      "bytes": 49295471,
+      "sha256": "f8a832a46631368fff8f4323038517e27623f3a15ab987b04319afb3bc682969"
     },
     "vault/deposit.verifier": {
-      "bytes": 2121,
-      "sha256": "84fcbe9d31c9c863c08929b374affc1b89235c1e997b6425cb63fefa95044852"
+      "bytes": 2313,
+      "sha256": "3f7cc1bec3879f6cc5e1d8c0b7bb4b9786395c449f0e7b35e28ae5c433d14cf8"
     },
     "vault/deposit.bzkir": {
-      "bytes": 1796,
-      "sha256": "307b08f7b38b960ea6f60a20c03cfc1e10a9a4a245d9cd431e77c484e49a6510"
+      "bytes": 7631,
+      "sha256": "74d788512e4230b42c7ca9226506cb3c2ecb6ecebb21264547fc57ed7394e413"
     },
     "vault/batchPayout.verifier": {
       "bytes": 2121,
-      "sha256": "7e87e32f82ec64b3c3864dfedf32041461a097a1e618498ca2908b682b695a75"
+      "sha256": "4ba3a3e9ba7917970a5788eef2f657973ee257e7c236871cdc49ad47df383aa2"
     },
     "vault/depositUnshielded.verifier": {
       "bytes": 1353,
-      "sha256": "c6e0c00de8be264e091c2bf8ddfdc68661ca14f2d68fb6769f455dfaba5f13bc"
-    },
-    "vault/forgetUnshielded.verifier": {
-      "bytes": 1353,
-      "sha256": "3939a6d3152125bbc1b9a1538421159a47034cb9663a1d30e09ca771fc7d5495"
+      "sha256": "876b038f20b98ada14065981bd79754692d4fd1f4f9b079cc16586950af5fedf"
     },
     "vault/mergeNotes.verifier": {
       "bytes": 2121,
-      "sha256": "d498ae69be6faefdb081624b6aee5f8fd84f711ce7cd2ea786338e8fedac928b"
+      "sha256": "b72295050d2abc903b4f888dd7dc6a40f5c279ace8456a3214c7273a5967b2d7"
     },
     "vault/payout.verifier": {
       "bytes": 2121,
-      "sha256": "33a7708337e01dfa2ec1e00963f13d38761e10d0eb12697838535aec8748fa0a"
+      "sha256": "e1db2afad280b4aac28c985bc471568b4df283f9659db3e77427fed8f1638b18"
     },
     "vault/payoutUnshielded.verifier": {
       "bytes": 2121,
-      "sha256": "8963859292daaaa873e7f980c4eebb3ddbacbc3262791bad6ce6f2a9670e9bb8"
+      "sha256": "109f5a48f9ced47ef8801074ecb67ec9ea917632c712dd900defe0ff0a5aba2d"
     },
     "vault/retire.verifier": {
-      "bytes": 2121,
-      "sha256": "ea2af724a821a53e55eec4abd5515549fd7735d2b8fc8d56e3d61214e6f83904"
+      "bytes": 1353,
+      "sha256": "a4a6b3434de3120a960f0b58e114845ff651f3a8ddce6489366d2e290c5df103"
     },
     "vault/splitNote.verifier": {
       "bytes": 2121,
-      "sha256": "de0ef31226724515d433d203b6fb8c1c7a669ff736b69cb84c08771f5b215dd0"
+      "sha256": "b51a01c5adce573affb63976e625a4deab46e7e4d0db5b6907dbcf8a0d15ee58"
     },
     "account/clearRun.prover": {
-      "bytes": 90193318,
-      "sha256": "81664d74e7e9cd4f0e88dacd045cf9c1d79b4f94541902b63f29ca7e1fbf269b"
+      "bytes": 90194467,
+      "sha256": "6f2aa35abdc343f25032bbd1f1a3739500ad57b778ebda0795749c2a00ea195c"
     },
     "account/clearRun.verifier": {
       "bytes": 2121,
-      "sha256": "fefcc492aec2edf6c043e353c6c1ffe4d7df9df62a7bc271db54fe274dda71d3"
+      "sha256": "15fb8832e72cfa0fed57bf476ea06bcc20c87ca2e0b918b0cfb120cf3cdb4b19"
     },
     "account/clearRun.bzkir": {
-      "bytes": 11414,
-      "sha256": "507c0f1f5e9324e600392c0561beb5e24948ab85409fc191918a8bedc8dcecc4"
+      "bytes": 12563,
+      "sha256": "9df45a90170accb28d2ed3e43e90ff09f53d322420f476a5da489d8e4f62c8e3"
     },
     "account/recordPaymentFromVault.prover": {
-      "bytes": 90197073,
-      "sha256": "ef9536982a4bf14cbd54ad2824db0bc39924fdd9ef43bcf0847e5dae75fc05fa"
+      "bytes": 90198960,
+      "sha256": "edc8d5a28b2b9248a13d587541e602bb51129651131d16543f4db63331bfa85c"
     },
     "account/recordPaymentFromVault.verifier": {
       "bytes": 2121,
-      "sha256": "4a3cc39b99dbfbdf9c87c03805cf158d789b57c27ce79ca8771c70315d0187d3"
+      "sha256": "226e1950e8f3dd3c2b25dc7b982109a90f5e6fb2352e1cab6955c4073193914e"
     },
     "account/recordPaymentFromVault.bzkir": {
-      "bytes": 15169,
-      "sha256": "a006043bbc194f7f6f012148b6b51b0fd08a38b47b48f4ddc90004833bc72ae2"
+      "bytes": 17054,
+      "sha256": "3ce597f4dac540c79150194694d7854eb87919d547857086c27ee2307f92253f"
     },
     "vault/payout.prover": {
-      "bytes": 90192169,
-      "sha256": "dc3d8ca8587d24d2e84ffd0447766865a99f1b0cc663d0be76aff870026d0f77"
+      "bytes": 90191360,
+      "sha256": "39911a23a2684754118e64a0cba9f2449fd60311a1bd58271a1647f93e020b04"
     },
     "vault/payout.bzkir": {
-      "bytes": 10265,
-      "sha256": "269e0bf3e0478fed8d777628f3dd3815cf6b6294e03fc467a9e4e0fceecf5ab9"
+      "bytes": 9456,
+      "sha256": "9f6dbaa02810ece48852f2728e3d28fb2ceab28036d748355700434781dc4cab"
     },
     "vault/payoutUnshielded.prover": {
-      "bytes": 22554796,
-      "sha256": "fb67321814b6d04b49502b49f3c4986694bd6e52c24e309e9f8ba6ef8a1c1688"
+      "bytes": 22553613,
+      "sha256": "abf20dc5a49d21afa83e4f8780ab60464756e6e4c5c596d043497c0a84e46b7a"
     },
     "vault/payoutUnshielded.bzkir": {
-      "bytes": 6044,
-      "sha256": "ac3ac990ae2b325dcc8f6e6628df288dd703c124ed6c5bce208e973b16d3c637"
+      "bytes": 4861,
+      "sha256": "cdbc790262809ab3be53b3a8928b4f9ea4ec614dc30dd5b269473cc7098213da"
     },
     "account/seatInvited.prover": {
-      "bytes": 90192417,
-      "sha256": "05987c61b90675d4475db9ee9d9620a41122c1f1169b5e70ae58d49732ff9dac"
+      "bytes": 90198292,
+      "sha256": "7936bca43ae583db9ca24397d90ede1de62dd99560439c97b2186483cc3c2628"
     },
     "account/seatInvited.verifier": {
       "bytes": 2121,
-      "sha256": "79af6b9f8343c9e8f55bab9ebd09f8e43c2e6145ecd757e07895a2514e1f42e6"
+      "sha256": "bd26218e948ad79691bb71af686ea68501574af01ff3b3ceeb5107cc40ec3df8"
     },
     "account/seatInvited.bzkir": {
-      "bytes": 10513,
-      "sha256": "85cede0ae39e6b163ac4bd43a4f72fff519d41391a9cd8c502575522d9d7ed2c"
+      "bytes": 16386,
+      "sha256": "44cec8dd3a4d6b1321c15a986a68b3be34051293b471c43e74d4d049bd734576"
     },
     "account/removeSignerAndSetThreshold.prover": {
-      "bytes": 45105389,
-      "sha256": "240b53cb71207f335e00b119cd05816e23ed84ab7bcb1e0481017ab41ed8c1a2"
+      "bytes": 45107011,
+      "sha256": "5bdac45f36bfec3779fb5b85271cddcbd6826708586aa46199bf79a5e0d12756"
     },
     "account/removeSignerAndSetThreshold.verifier": {
       "bytes": 2121,
-      "sha256": "f108b243c5b07b7a479f473d228bb632338bb9d534bf55e7031d724d3090b0ea"
+      "sha256": "86a0925f44576e8d00a6c5604f40544ce1b4e393abef5288f4e5ebf97dfa05fe"
     },
     "account/removeSignerAndSetThreshold.bzkir": {
-      "bytes": 12253,
-      "sha256": "dcb05c94d411da7424aaf5d2f9ceba83dcf9e3c0b78cae174a9fa7cb0d95b84a"
+      "bytes": 13875,
+      "sha256": "ecd37fe08a99ec9766bf4517197d39c9f112a6080f2231960a9b14b1d2e99c40"
     },
     "vault/mergeNotes.prover": {
-      "bytes": 90190403,
-      "sha256": "c6aa2953b201a6f593124f771ddf247c571912f126659c5cf2239e426e0adabe"
+      "bytes": 90191083,
+      "sha256": "1b709c2e3070fbdf913ffd5b58b2ca3dae122b91f3ea30caf658c6305b1f9e8d"
     },
     "vault/mergeNotes.bzkir": {
-      "bytes": 8499,
-      "sha256": "c2e7f62b93e5393f3b039aeefee3ba49295d167e11232213ef7d339b2299d2b8"
+      "bytes": 9179,
+      "sha256": "c5aace4c28cf3690d01a1dadf68d54c822febf839178a9f877e13b61cea974c5"
     },
     "dust/10/spend.prover": {
       "bytes": 2175878,
@@ -384,25 +368,13 @@
       "bytes": 2584,
       "sha256": "d211cacb22391b9db60f945787d98c16d344cbb4790246132117084c080399c1"
     },
-    "account/retireVault.prover": {
-      "bytes": 22552594,
-      "sha256": "963b6759c57b0bb3d3ec9dbc2a3c18a1338adcab745b3ee7777e3c0490b641f0"
-    },
-    "account/retireVault.verifier": {
-      "bytes": 2121,
-      "sha256": "073211ecc25ddbc6913d78fe23e13c769f9f2443485b020369cbbbcd17fdcefd"
-    },
-    "account/retireVault.bzkir": {
-      "bytes": 3842,
-      "sha256": "b9055830a0bbdd851cb560794ad28d0de126bbfc60ef98402cd7f0ab30134bb6"
-    },
     "vault/retire.prover": {
-      "bytes": 11278597,
-      "sha256": "458b48a8e31d2a829b6d37f63edab7c81580366e9c8c3433c472834741d39e73"
+      "bytes": 446077,
+      "sha256": "6b94cfe8fe8f43e4c8d1d52d079e7f953463ebfdc1f1f8428f51f5c28a70f454"
     },
     "vault/retire.bzkir": {
-      "bytes": 2037,
-      "sha256": "4ff8492dfef56d0500d7d658030b51c4a7a0a3a031f3b72d20b2845770ed53db"
+      "bytes": 941,
+      "sha256": "31d5a5d6311a51564060deb2afc43323acfef2103c8e12aed01916393440939d"
     },
     "registry/put.prover": {
       "bytes": 888342,
@@ -415,6 +387,78 @@
     "registry/put.bzkir": {
       "bytes": 838,
       "sha256": "d1d28e50db8db4001e6b7184a0e9fd3adcbef7c64d1326707a372f4cca085375"
+    },
+    "account/sealToSeat.prover": {
+      "bytes": 45106230,
+      "sha256": "77f5697316076e3e3de8d3b75b29139fe65f097086a4df02cf9e97d339180061"
+    },
+    "account/sealToSeat.verifier": {
+      "bytes": 2121,
+      "sha256": "1bc832ebeb5c601649842eaede8377ef67e9a3b97447fa69c37987f32fbd2a16"
+    },
+    "account/sealToSeat.bzkir": {
+      "bytes": 13094,
+      "sha256": "424279ddbc49528ddd094a2777665465c333a8ab78745092fc0d7145e2381889"
+    },
+    "account/removalCount.prover": {
+      "bytes": 58213,
+      "sha256": "0134dbc85e27c6322847c5de087e7406a9cb38e41d5ac851f6d33c3abbb9b4b5"
+    },
+    "account/removalCount.verifier": {
+      "bytes": 1353,
+      "sha256": "9303c7a96089f6382780e7ea44ff931afa90789b989ec19816142b62928e3849"
+    },
+    "account/removalCount.bzkir": {
+      "bytes": 149,
+      "sha256": "294c56da0175c693ea6087db2b9375ed8e6c5bccc04dd23f0a7c270e2f31222e"
+    },
+    "account/vaultGovernance.prover": {
+      "bytes": 22555042,
+      "sha256": "fddd1d210f312d0356a9f33006b4be0769a4a01cdf3600c4b43946dbfbacef83"
+    },
+    "account/vaultGovernance.verifier": {
+      "bytes": 2121,
+      "sha256": "a4d311b9b6e39c42c1c5a4d2b5a898c630d34157282952b49f33906fe08b3a5a"
+    },
+    "account/vaultGovernance.bzkir": {
+      "bytes": 6290,
+      "sha256": "3c0059fde7371a2cc0fce835c8867f8dfc5b0e022cc83b2f30935f0083c0485f"
+    },
+    "vault/setConverter.verifier": {
+      "bytes": 2121,
+      "sha256": "e0ebafad9bfaec00a31c0bf25bf6d84be0016706a7e7e345baeea7fa38bf0a3a"
+    },
+    "account/rotateCompanyKeys.prover": {
+      "bytes": 90190503,
+      "sha256": "e9a8b90897960b519582151f68f0fd099934e0f102656fa8db34edb040e0e80a"
+    },
+    "account/rotateCompanyKeys.verifier": {
+      "bytes": 2121,
+      "sha256": "8b6e2bf177cc718fb1a67285c817d6f863bd8c57f0c65da21736d75975c400c2"
+    },
+    "account/rotateCompanyKeys.bzkir": {
+      "bytes": 8599,
+      "sha256": "0d2998403fc85219f21d4ba3bc644121f675b9b9c60b33ddf123c7b22170db60"
+    },
+    "account/closeDeadProposal.prover": {
+      "bytes": 448691,
+      "sha256": "b360c403f2ed26a53ce7e9e134c09ab538d36db3fcaa2a03dd071e36b7326d98"
+    },
+    "account/closeDeadProposal.verifier": {
+      "bytes": 1353,
+      "sha256": "3868862f7b990968a5cac67350d79ba935909678e945162a5316b590916cfdd4"
+    },
+    "account/closeDeadProposal.bzkir": {
+      "bytes": 3555,
+      "sha256": "5398668c964bb8fc2e112b6906db72312af54165cdb1900d643ec3ea3a8ff583"
+    },
+    "bls_midnight_2p6": {
+      "bytes": 12676,
+      "sha256": "cf2ad6be7d0fedf5bec2aaa35f6be4aca33053d74268fdf5aa54fcb2891ea6df"
+    },
+    "bls_midnight_2p9": {
+      "bytes": 98692,
+      "sha256": "b9009f1098bcefffec3c461ab3a5e3a17f7e5599f0f08c70fcdc55a89227bcbd"
     }
   }
 }

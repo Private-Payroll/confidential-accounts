@@ -1,13 +1,13 @@
 /**
- * Every frozen fact of the build on disk, worked out from the compiled contracts themselves: each contract's
- * `contract-info.json` (its fields, witnesses and the circuits it calls), its constructor (how a new contract
- * stores each field), its pure circuits on two fixed input sets, its compiled JavaScript (which fields each proving
- * circuit writes), what a device keeps for it, its own compiled code at fixed addresses, and the wallet's side of the
- * registry.
+ * Every frozen fact of the build on disk, worked out from the compiled contracts themselves: their field tables, new
+ * states, pure circuits, compiled code, device state, code at fixed addresses, and the wallet's side of the registry.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import type { StateValue } from '@midnight-ntwrk/compact-runtime';
+
+import { fieldPathsOf } from '../../packages/web-shared/src/ledger-field-paths.js';
 import { CONTRACT_TABLE } from '../../scripts/contract-sources.mjs';
 import { addressFactsOf } from './facts-at-an-address.js';
 import type {
@@ -20,7 +20,7 @@ import type {
 } from './frozen-facts.js';
 import { registryFactsInTheWallet } from './registry-facts-in-the-wallet.js';
 import { DEVICE_STATE, initialStateOf, PURE } from './the-compiled-contracts.js';
-import { fixedInputsOf, fromJson, INPUT_SETS, toJson, type CompiledType, type JsonValue } from './values-in-json.js';
+import { type CompiledType, fixedInputsOf, fromJson, INPUT_SETS, type JsonValue, toJson } from './values-in-json.js';
 import { writesOfCircuits } from './writes-in-the-compiled-code.js';
 
 const ROOT = join(import.meta.dirname, '..', '..');
@@ -58,11 +58,14 @@ function infoOf(contract: RecordedContract): CompiledInfo {
   return info;
 }
 
-/** How a new contract stores each field, in order: a cell, a map, an array or a tree. */
-async function slotsOf(contract: RecordedContract): Promise<string[]> {
-  const fields = (await initialStateOf(contract)).data.state.asArray();
-  if (fields === undefined) throw new Error(`a new ${contract}'s state is not an array of fields`);
-  return fields.map((f) => f.type());
+/** How a new contract stores each field, in the order of its field table: a cell, a map, an array or a tree. */
+async function slotsOf(contract: RecordedContract, info: CompiledInfo): Promise<string[]> {
+  const root = (await initialStateOf(contract)).data.state;
+  return fieldPathsOf(info).map(({ name, path }) => {
+    const slot = path.reduce<StateValue | undefined>((at, step) => at?.asArray()?.[step], root);
+    if (slot === undefined) throw new Error(`a new ${contract}'s state holds nothing at ${name}'s place`);
+    return slot.type();
+  });
 }
 
 /** One derivation run on its inputs: what it returned, or the words it refused with. */
@@ -126,13 +129,9 @@ async function contractFactsOf(contract: RecordedContract, recorded?: ContractFa
   const proving = info.circuits.filter((c) => c.proof).map((c) => c.name);
   return {
     fields,
-    slots: await slotsOf(contract),
+    slots: await slotsOf(contract, info),
     derivations: derivationsOf(contract, info, recorded),
-    writes: writesOfCircuits(
-      compiledFile(contract, 'contract/index.js'),
-      proving,
-      fields.map((f) => f.name)
-    ),
+    writes: writesOfCircuits(compiledFile(contract, 'contract/index.js'), proving, fieldPathsOf(info)),
     witnesses: info.witnesses,
     calls: info.contracts,
     device: deviceOf(contract)

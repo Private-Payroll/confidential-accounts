@@ -1,90 +1,150 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import express from 'express';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { request, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { vaultArtefactFile, vaultArtefactPlaces, vaultArtefactRoutes } from './vault-artefacts.js';
+
+import express from 'express';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
 import { DEPLOYED_CIRCUITS } from '../midnight/deferral.js';
+import { vaultArtefactFile, vaultArtefactPlaces, vaultArtefactRoutes } from './vault-artefacts.js';
 
 /* Only the files a device proves a vault's transactions with; nothing else by any spelling. */
 const places = vaultArtefactPlaces('/repo', {});
 
 describe('THE PROVING MATERIAL A DEVICE MAY FETCH', () => {
-  it('names the vault\'s own circuits, the network\'s shielded circuits and the public parameters', () => {
+  it("names the vault's own circuits, the network's shielded circuits and the public parameters", () => {
     expect(vaultArtefactFile(places, '/keys/deposit.prover')).toBe('/repo/contracts/managed-vault/keys/deposit.prover');
-    expect(vaultArtefactFile(places, '/keys/payout.verifier')).toBe('/repo/contracts/managed-vault/keys/payout.verifier');
+    expect(vaultArtefactFile(places, '/keys/payout.verifier')).toBe(
+      '/repo/contracts/managed-vault/keys/payout.verifier'
+    );
     expect(vaultArtefactFile(places, '/zkir/deposit.bzkir')).toBe('/repo/contracts/managed-vault/zkir/deposit.bzkir');
     expect(vaultArtefactFile(places, '/params/bls_midnight_2p13')).toBe('/repo/.midnight/params/bls_midnight_2p13');
-    expect(vaultArtefactFile(places, '/builtin/zswap/9/keys/output.prover')).toBe('/repo/.midnight/params/zswap/9/output.prover');
-    expect(vaultArtefactFile(places, '/builtin/zswap/9/zkir/output.bzkir')).toBe('/repo/.midnight/params/zswap/9/output.bzkir');
+    expect(vaultArtefactFile(places, '/builtin/zswap/9/keys/output.prover')).toBe(
+      '/repo/.midnight/params/zswap/9/output.prover'
+    );
+    expect(vaultArtefactFile(places, '/builtin/zswap/9/zkir/output.bzkir')).toBe(
+      '/repo/.midnight/params/zswap/9/output.bzkir'
+    );
     /* RED WHEN: the network's spend or sign circuit is not served, so a private payment cannot be proved on a device. */
     for (const name of ['spend', 'sign']) {
-      expect(vaultArtefactFile(places, `/builtin/zswap/9/keys/${name}.prover`)).toBe(`/repo/.midnight/params/zswap/9/${name}.prover`);
-      expect(vaultArtefactFile(places, `/builtin/zswap/9/zkir/${name}.bzkir`)).toBe(`/repo/.midnight/params/zswap/9/${name}.bzkir`);
+      expect(vaultArtefactFile(places, `/builtin/zswap/9/keys/${name}.prover`)).toBe(
+        `/repo/.midnight/params/zswap/9/${name}.prover`
+      );
+      expect(vaultArtefactFile(places, `/builtin/zswap/9/zkir/${name}.bzkir`)).toBe(
+        `/repo/.midnight/params/zswap/9/${name}.bzkir`
+      );
     }
     /* RED WHEN: a circuit of the network's that no device proves here is served beside the three that are. */
     expect(vaultArtefactFile(places, '/builtin/zswap/9/keys/dust.prover')).toBeNull();
-    expect(vaultArtefactFile(vaultArtefactPlaces('/repo', { MIDNIGHT_PARAMS_DIR: '/params' }), '/params/bls_midnight_2p9'))
-      .toBe('/params/bls_midnight_2p9');
+    expect(
+      vaultArtefactFile(vaultArtefactPlaces('/repo', { MIDNIGHT_PARAMS_DIR: '/params' }), '/params/bls_midnight_2p9')
+    ).toBe('/params/bls_midnight_2p9');
   });
 
-  it('A VAULT CALL ALSO PROVES THE ACCOUNT\'S recordPaymentFromVault, approveVaultChange OR retireVault, AND A SIGNER\'S DEVICE PROVES propose, approve, cancel, removeSignerAndSetThreshold, setThreshold, setVaultThreshold, adopt, setPolicy, setPolicyBar, clearRun, anchor AND recoverAnchor ARE SERVED, AND THE ACCOUNT\'S CIRCUITS NO DEVICE PROVES ARE NOT (THE WHOLE SERVED LIST IS PINNED IN vault-worker-routing.test.ts)', () => {
+  it("A VAULT CALL ALSO PROVES THE ACCOUNT'S recordPaymentFromVault, approveVaultChange OR vaultGovernance, AND A SIGNER'S DEVICE PROVES propose, approve, cancel, removeSignerAndSetThreshold, setThreshold, setVaultThreshold, adopt, setPolicy, setPolicyBar, rotateCompanyKeys, clearRun, anchor AND recoverAnchor, AND ANY DEVICE'S closeDeadProposal, ARE SERVED, AND THE ACCOUNT'S CIRCUITS NO DEVICE PROVES ARE NOT (THE WHOLE SERVED LIST IS PINNED IN vault-worker-routing.test.ts)", () => {
     /* RED WHEN: the account's folder is not served (a payment out, a raise, an approval, a seat or a threshold change then cannot be
      * proved on a device, nor a vault's adoption when it is created), or it serves any other circuit of the account's, or a vault name reaches it. */
     /* A withdrawal, a vault's own approvals needed, a vault's spending policy and the approvals a policy change needs are proved on a signer's device too: RED WHEN any is not served. */
     /* Charging an approved run to its vault's period is proved on the paying signer's device: RED WHEN clearRun is not served. */
+    /* A change of the pay key is carried out on a signer's device: RED WHEN rotateCompanyKeys is not served. */
     /* The company's record anchor and its recovery are proved on a signer's device: RED WHEN anchor or recoverAnchor is not served. */
-    /* A vault's retire calls the account's retireVault in the same transaction: RED WHEN it is not served, so no retire is proved on a device. */
-    for (const circuit of ['recordPaymentFromVault', 'approveVaultChange', 'retireVault', 'propose', 'approve', 'cancel', 'removeSignerAndSetThreshold', 'setThreshold', 'setVaultThreshold', 'adopt', 'setPolicy', 'setPolicyBar', 'clearRun', 'anchor', 'recoverAnchor']) {
-      expect(vaultArtefactFile(places, `/account/keys/${circuit}.prover`)).toBe(`/repo/contracts/managed/keys/${circuit}.prover`);
-      expect(vaultArtefactFile(places, `/account/keys/${circuit}.verifier`)).toBe(`/repo/contracts/managed/keys/${circuit}.verifier`);
-      expect(vaultArtefactFile(places, `/account/zkir/${circuit}.bzkir`)).toBe(`/repo/contracts/managed/zkir/${circuit}.bzkir`);
+    /* A vault's retire calls the account's vaultGovernance in the same transaction: RED WHEN it is not served, so no retire is proved on a device. */
+    for (const circuit of [
+      'recordPaymentFromVault',
+      'approveVaultChange',
+      'vaultGovernance',
+      'propose',
+      'approve',
+      'cancel',
+      'removeSignerAndSetThreshold',
+      'setThreshold',
+      'setVaultThreshold',
+      'adopt',
+      'setPolicy',
+      'setPolicyBar',
+      'rotateCompanyKeys',
+      'clearRun',
+      'anchor',
+      'recoverAnchor',
+      'closeDeadProposal'
+    ]) {
+      expect(vaultArtefactFile(places, `/account/keys/${circuit}.prover`)).toBe(
+        `/repo/contracts/managed/keys/${circuit}.prover`
+      );
+      expect(vaultArtefactFile(places, `/account/keys/${circuit}.verifier`)).toBe(
+        `/repo/contracts/managed/keys/${circuit}.verifier`
+      );
+      expect(vaultArtefactFile(places, `/account/zkir/${circuit}.bzkir`)).toBe(
+        `/repo/contracts/managed/zkir/${circuit}.bzkir`
+      );
     }
     for (const path of [
-      '/account/keys/closeExpiredRun.prover', '/account/keys/holdRun.prover',
-      '/account/keys/payout.prover', '/account/keys/recordPayment.prover',
-      '/account/zkir/recordPayment.prover', '/account/keys/recordPayment.bzkir', '/account/keys/../keys/recordPayment.prover',
-      '/keys/recordPayment.prover', '/keys/propose.prover', '/keys/approve.prover',
-      '/account/params/bls_midnight_2p13', '/account/keys/recordpayment.prover', '/account/keys/Propose.prover',
+      '/account/keys/holdRun.prover',
+      '/account/keys/payout.prover',
+      '/account/keys/recordPayment.prover',
+      '/account/zkir/recordPayment.prover',
+      '/account/keys/recordPayment.bzkir',
+      '/account/keys/../keys/recordPayment.prover',
+      '/keys/recordPayment.prover',
+      '/keys/propose.prover',
+      '/keys/approve.prover',
+      '/account/params/bls_midnight_2p13',
+      '/account/keys/recordpayment.prover',
+      '/account/keys/Propose.prover',
       /* A circuit that is served, asked for under the wrong kind of file. */
-      '/account/keys/propose.bzkir', '/account/zkir/propose.prover',
+      '/account/keys/propose.bzkir',
+      '/account/zkir/propose.prover'
     ]) {
       expect(vaultArtefactFile(places, path), path).toBeNull();
     }
   });
 
-  it('EVERY ONE OF THE ACCOUNT\'S VERIFYING KEYS IS SERVED, FOR THE FOUNDING SIGNER\'S DEVICE TO DEPLOY THE ACCOUNT WITH, AND NO MORE PROVING MATERIAL', () => {
+  it("EVERY ONE OF THE ACCOUNT'S VERIFYING KEYS IS SERVED, FOR THE FOUNDING SIGNER'S DEVICE TO DEPLOY THE ACCOUNT WITH, AND NO MORE PROVING MATERIAL", () => {
     /* RED WHEN a verifying key the account's deploy or its second step carries cannot be fetched by the device. */
     for (const circuit of DEPLOYED_CIRCUITS) {
-      expect(vaultArtefactFile(places, `/account/keys/${circuit}.verifier`), circuit).toBe(`/repo/contracts/managed/keys/${circuit}.verifier`);
+      expect(vaultArtefactFile(places, `/account/keys/${circuit}.verifier`), circuit).toBe(
+        `/repo/contracts/managed/keys/${circuit}.verifier`
+      );
     }
     /* RED WHEN serving every verifying key also serves proving material for a circuit no device proves. */
-    for (const path of ['/account/keys/holdRun.prover', '/account/zkir/holdRun.bzkir', '/account/keys/recordPayment.verifier']) {
+    for (const path of [
+      '/account/keys/holdRun.prover',
+      '/account/zkir/holdRun.bzkir',
+      '/account/keys/recordPayment.verifier'
+    ]) {
       expect(vaultArtefactFile(places, path), path).toBeNull();
     }
   });
 
   it('REFUSES EVERY OTHER NAME: another circuit, another folder, a mismatched kind, or a way out', () => {
     for (const path of [
-      '/keys/../../.env', '/keys/deposit.prover/../x', '/keys/notACircuit.prover', '/keys/deposit.bzkir',
-      '/zkir/deposit.prover', '/params/../wallet.seed', '/params/bls_midnight_2p', '/params/seed',
-      '/builtin/zswap/9/keys/../../../wallet.seed', '/builtin/dust/9/keys/spend.prover',
-      '/builtin/zswap/9/keys/sign.bzkir', '/builtin/zswap/8/keys/output.prover', '/', '',
-      '/keys/Deposit.prover', '/keys/deposit.prover?x',
+      '/keys/../../.env',
+      '/keys/deposit.prover/../x',
+      '/keys/notACircuit.prover',
+      '/keys/deposit.bzkir',
+      '/zkir/deposit.prover',
+      '/params/../wallet.seed',
+      '/params/bls_midnight_2p',
+      '/params/seed',
+      '/builtin/zswap/9/keys/../../../wallet.seed',
+      '/builtin/dust/9/keys/spend.prover',
+      '/builtin/zswap/9/keys/sign.bzkir',
+      '/builtin/zswap/8/keys/output.prover',
+      '/',
+      '',
+      '/keys/Deposit.prover',
+      '/keys/deposit.prover?x'
     ]) {
       expect(vaultArtefactFile(places, path), path).toBeNull();
     }
   });
 });
 
-/*
- * THE ROUTE ITSELF, OVER REAL FILES AND REAL HTTP. The assertions above say which file a name maps to;
- * these say the file actually arrives. The public parameters live in a folder whose name starts with a
- * dot, and a file that is found but never sent reaches a browser as a "404".
- */
+/* The route itself, over real files and real HTTP: the file actually arrives, the parameters' dot-named folder
+   included, since a file found but never sent reaches a browser as a "404". */
 const sha256 = (b: Uint8Array): string => createHash('sha256').update(b).digest('hex');
 const bytes = (label: string): Buffer => Buffer.from(`${label}:${'x'.repeat(64)}`);
 
@@ -96,7 +156,11 @@ const OUTPUT = bytes('shielded output proving key');
 const SECRET = bytes('seed words');
 
 /* The only parameters this checkout knows as genuine. The real table is Midnight's; this one names test bytes. */
-const KNOWN: Readonly<Record<string, string>> = { bls_midnight_2p0: sha256(PARAMS), bls_midnight_2p1: sha256(PARAMS), bls_midnight_2p17: sha256(PARAMS) };
+const KNOWN: Readonly<Record<string, string>> = {
+  bls_midnight_2p0: sha256(PARAMS),
+  bls_midnight_2p1: sha256(PARAMS),
+  bls_midnight_2p17: sha256(PARAMS)
+};
 const known = (name: string): string | undefined => KNOWN[name];
 
 const lay = (root: string, files: Record<string, Uint8Array>): void => {
@@ -106,10 +170,17 @@ const lay = (root: string, files: Record<string, Uint8Array>): void => {
   }
 };
 
+/** The port a listening server took; a server not listening on a port is refused. */
+const portOf = (server: Server): AddressInfo => {
+  const at = server.address();
+  if (at === null || typeof at === 'string') throw new Error('the test server is not listening on a port');
+  return at;
+};
+
 /* A raw request: the path goes on the wire exactly as written, with no client tidying a way out of the folder. */
 const get = (server: Server, path: string): Promise<{ status: number; body: Buffer }> =>
   new Promise((resolve, reject) => {
-    const { port } = server.address() as AddressInfo;
+    const { port } = portOf(server);
     const req = request({ host: '127.0.0.1', port, path, method: 'GET' }, (res) => {
       const parts: Buffer[] = [];
       res.on('data', (c: Buffer) => parts.push(c));
@@ -122,7 +193,9 @@ const get = (server: Server, path: string): Promise<{ status: number; body: Buff
 const serve = async (root: string): Promise<Server> => {
   const app = express();
   app.use(vaultArtefactRoutes(vaultArtefactPlaces(root, {}), known));
-  return new Promise<Server>((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+  return new Promise<Server>((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
 };
 
 describe('THE ROUTE HANDS THE FILE OVER, NOT ONLY FINDS IT', () => {
@@ -139,7 +212,7 @@ describe('THE ROUTE HANDS THE FILE OVER, NOT ONLY FINDS IT', () => {
       '.midnight/params/seed': SECRET,
       '.midnight/params/.env': SECRET,
       'contracts/managed-vault/keys/deposit.prover': PROVER,
-      '.env': SECRET,
+      '.env': SECRET
     };
     lay(root, tree);
     /* The same checkout, placed inside a folder whose own name starts with a dot. */
@@ -147,7 +220,10 @@ describe('THE ROUTE HANDS THE FILE OVER, NOT ONLY FINDS IT', () => {
     plain = await serve(root);
     dotted = await serve(join(root, '.apps', 'checkout'));
   });
-  afterAll(() => { plain?.close(); dotted?.close(); });
+  afterAll(() => {
+    plain?.close();
+    dotted?.close();
+  });
 
   it('a public parameter file kept in a dot-named folder arrives, byte for byte', async () => {
     /* RED WHEN: the file is handed to the sender as a path with a dot-named folder in it and the sender's
@@ -157,7 +233,7 @@ describe('THE ROUTE HANDS THE FILE OVER, NOT ONLY FINDS IT', () => {
     expect(sha256(got.body)).toBe(sha256(PARAMS));
   });
 
-  it('THE NETWORK\'S OWN SHIELDED-OUTPUT CIRCUIT, KEPT BESIDE THE PARAMETERS, ARRIVES TOO', async () => {
+  it("THE NETWORK'S OWN SHIELDED-OUTPUT CIRCUIT, KEPT BESIDE THE PARAMETERS, ARRIVES TOO", async () => {
     /* RED WHEN: as above - it sits under the same dot-named folder. */
     const got = await get(plain, '/artefacts/vault/builtin/zswap/9/keys/output.prover');
     expect(got.status).toBe(200);
@@ -194,7 +270,7 @@ describe('THE ROUTE HANDS THE FILE OVER, NOT ONLY FINDS IT', () => {
       '/artefacts/vault/keys/../../../../.env',
       '/artefacts/vault/builtin/zswap/9/keys/../../../seed',
       '/artefacts/vault/.env',
-      '/artefacts/vault/params/.env',
+      '/artefacts/vault/params/.env'
     ]) {
       for (const server of [plain, dotted]) {
         const got = await get(server, path);
@@ -208,7 +284,7 @@ describe('THE ROUTE HANDS THE FILE OVER, NOT ONLY FINDS IT', () => {
 /* The status and the caching header of one response, as a browser would receive them. */
 const head = (server: Server, path: string): Promise<{ status: number; cache: string | undefined }> =>
   new Promise((resolve, reject) => {
-    const { port } = server.address() as AddressInfo;
+    const { port } = portOf(server);
     const req = request({ host: '127.0.0.1', port, path, method: 'GET' }, (res) => {
       res.resume();
       res.on('end', () => resolve({ status: res.statusCode ?? 0, cache: res.headers['cache-control'] }));
@@ -217,13 +293,8 @@ const head = (server: Server, path: string): Promise<{ status: number; cache: st
     req.end();
   });
 
-/*
- * **A REFUSAL A BROWSER IS ALLOWED TO KEEP IS A REFUSAL IT REPLAYS.** A browser
- * that is told a response may be kept for an hour does not ask again for an
- * hour, whatever has changed here since. A refusal that carried that permission
- * went on being served from the browser's own cache after the file it refused
- * was being handed over, and the request never reached this server.
- */
+/* A refusal a browser may keep is one it replays from its own cache, never asking again after the file is
+   handed over. */
 describe('A REFUSAL IS NEVER KEPT BY A BROWSER, AND A FILE THAT IS SENT MAY BE', () => {
   let server: Server;
   let root: string;
@@ -232,13 +303,16 @@ describe('A REFUSAL IS NEVER KEPT BY A BROWSER, AND A FILE THAT IS SENT MAY BE',
     lay(root, {
       '.midnight/params/bls_midnight_2p0': PARAMS,
       '.midnight/params/bls_midnight_2p1': SWAPPED,
-      'contracts/managed-vault/keys/deposit.prover': PROVER,
+      'contracts/managed-vault/keys/deposit.prover': PROVER
     });
     /* A name that is on the list and is there, but cannot be sent: a folder where the file should be. */
     mkdirSync(join(root, 'contracts', 'managed-vault', 'keys', 'deposit.verifier'), { recursive: true });
     server = await serve(root);
   });
-  afterAll(() => { server?.close(); if (root) rmSync(root, { recursive: true, force: true }); });
+  afterAll(() => {
+    server?.close();
+    if (root) rmSync(root, { recursive: true, force: true });
+  });
 
   it('A FILE THAT IS FOUND AND THEN CANNOT BE SENT IS REFUSED WITH NOTHING A BROWSER MAY KEEP', async () => {
     /* RED WHEN: the refusal a failed send turns into does not say it must not be kept. With the one-hour header
@@ -255,7 +329,7 @@ describe('A REFUSAL IS NEVER KEPT BY A BROWSER, AND A FILE THAT IS SENT MAY BE',
       '/artefacts/vault/keys/nothing.prover',
       '/artefacts/vault/zkir/deposit.bzkir',
       '/artefacts/vault/params/bls_midnight_2p1',
-      '/artefacts/vault/params/bls_filecoin_2p0',
+      '/artefacts/vault/params/bls_filecoin_2p0'
     ]) {
       const got = await head(server, path);
       expect(got.status, path).toBe(404);
@@ -268,9 +342,12 @@ describe('A REFUSAL IS NEVER KEPT BY A BROWSER, AND A FILE THAT IS SENT MAY BE',
     for (const name of ['bls_midnight_2p17', 'bls_midnight_2p1']) {
       const got = await get(server, `/artefacts/vault/params/${name}`);
       expect(got.status, name).toBe(404);
-      const said = JSON.parse(got.body.toString('utf8')).error as string;
+      const body: unknown = JSON.parse(got.body.toString('utf8'));
+      const said = typeof body === 'object' && body !== null ? String(Reflect.get(body, 'error')) : '';
       expect(said, name).toContain(`the public parameters ${name} are not on this server`);
-      expect(said, name).toMatch(/fetches and checks them each time it starts: let it reach its parameter source, or set MIDNIGHT_PARAM_SOURCE .* and restart it/u);
+      expect(said, name).toMatch(
+        /fetches and checks them each time it starts: let it reach its parameter source, or set MIDNIGHT_PARAM_SOURCE .* and restart it/u
+      );
       expect((await head(server, `/artefacts/vault/params/${name}`)).cache, name).toBe('no-store');
     }
     /* RED WHEN: a name nothing publishes is answered as if it were parameters, and so named back to whoever asked. */

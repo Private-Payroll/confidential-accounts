@@ -1,12 +1,12 @@
-import { describe, expect, it } from 'vitest';
 import { fileURLToPath } from 'node:url';
-import { contractSourceText, contractSources } from '../../../scripts/contract-sources.mjs';
+
+import { describe, expect, it } from 'vitest';
+
+import { contractSources, contractSourceText } from '../../../scripts/contract-sources.mjs';
 import { PROPOSAL_CLOSING_CIRCUITS } from './governed-call-builder.js';
 
-/* The history reader binds a seat to an invitation only when the block that closed its proposal holds no other call
- * that closes a proposal (`seatsInvitedIn`). The steps it reads carry no call's arguments, so it knows such a call
- * only by its circuit's name. Every circuit of the account that reaches `closeProposal` must be named, or a block
- * where one of them closed this proposal beside another's seating binds that seating's leaf to this invitation. */
+// The history reader knows a call that closes a proposal only by its circuit's name, so every circuit of the account
+// that reaches `closeOpen` must be named, or a seating in the same block binds to the wrong invitation.
 
 /** The source with every line and block comment blanked, so a circuit or a call named only in a comment is not read as code. */
 const withoutComments = (text: string): string => {
@@ -47,7 +47,7 @@ const withoutComments = (text: string): string => {
   return out;
 };
 
-/** The exported circuits that reach `closeProposal`, by name, read from the source's code and not its comments. */
+/** The exported circuits that reach `closeOpen`, by name, read from the source's code and not its comments. */
 const exportedClosersOf = (compact: string): string[] => {
   const source = withoutComments(compact);
   const defs = [...source.matchAll(/(export\s+)?circuit\s+(\w+)\s*[(<]/gu)].map((m) => ({
@@ -58,7 +58,7 @@ const exportedClosersOf = (compact: string): string[] => {
   const bodies = new Map(
     defs.map((d, i) => [d.name, { exported: d.exported, body: source.slice(d.at, defs[i + 1]?.at ?? source.length) }])
   );
-  const closers = new Set(['closeProposal']);
+  const closers = new Set(['closeOpen']);
   for (let grew = true; grew;) {
     grew = false;
     for (const [name, { body }] of bodies) {
@@ -91,12 +91,12 @@ describe('every circuit of the account that closes a proposal is one the history
     /* RED WHEN: a circuit or a call that appears only in a comment is counted as one that closes a proposal. */
     const exported = exportedClosersOf(
       [
-        'circuit closeProposal(id: Bytes<32>): [] { remove(id); }',
-        'export circuit real(id: Bytes<32>): [] { closeProposal(id); }',
-        'export circuit quiet(id: Bytes<32>): [] { /* closeProposal(id); */ // closeProposal(id);',
+        'circuit closeOpen(id: Bytes<32>): [] { remove(id); }',
+        'export circuit real(id: Bytes<32>): [] { closeOpen(id); }',
+        'export circuit quiet(id: Bytes<32>): [] { /* closeOpen(id); */ // closeOpen(id);',
         '}',
-        '// export circuit ghost(id: Bytes<32>): [] { closeProposal(id); }',
-        '/* export circuit hidden(id: Bytes<32>): [] { closeProposal(id); } */'
+        '// export circuit ghost(id: Bytes<32>): [] { closeOpen(id); }',
+        '/* export circuit hidden(id: Bytes<32>): [] { closeOpen(id); } */'
       ].join('\n')
     );
     expect(exported).toEqual(['real']);

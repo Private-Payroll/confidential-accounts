@@ -1,9 +1,4 @@
-/**
- * The frozen facts that depend on a contract's own address, worked out by the build's own compiled code at fixed
- * addresses: the derivations inside the account's circuits that approvals, holds, run ids and batch payees are keyed
- * on, each place a circuit derives a key from the account's address, and the colour of each receipt a vault mints.
- * None of these is a pure circuit the contract exports, so each is reached by its compiled name.
- */
+/** The frozen facts that hang on a contract's own address, worked out by the build's compiled code at fixed addresses. */
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -11,12 +6,11 @@ import { join } from 'node:path';
 import { createCircuitContext } from '@midnight-ntwrk/compact-runtime';
 
 import { CONTRACT_TABLE } from '../../scripts/contract-sources.mjs';
-import { pureCircuits as Vault } from '../managed-vault/contract/index.js';
 import type { AccountPrivateState } from '../src/witnesses.js';
 import { callSitesOf } from './call-sites-in-the-compiled-code.js';
 import type { AddressFacts, CallSiteFact, DerivationFact } from './frozen-facts.js';
-import { compiledCall, DEVICE, initialStateOf, newAccount, newVault, NO_KEY, PURE } from './the-compiled-contracts.js';
-import { fromJson, toJson, type JsonValue } from './values-in-json.js';
+import { compiledCall, DEVICE, initialStateOf, newAccount, NO_KEY, PURE } from './the-compiled-contracts.js';
+import { fromJson, type JsonValue, toJson } from './values-in-json.js';
 
 const ACCOUNT_AT = '11'.repeat(32);
 const VAULT_AT = '22'.repeat(32);
@@ -101,18 +95,6 @@ function callSitesFor(derivation: string): CallSiteFact[] {
   });
 }
 
-/** The colour of a receipt minted under `tag` by the vault at `vault`, as one build's compiled code works it out. */
-export async function receiptColourIn(
-  build: 'account' | 'vault',
-  tag: Uint8Array,
-  vault: string = VAULT_AT
-): Promise<string> {
-  const contract = build === 'vault' ? newVault() : newAccount();
-  const colour = toJson(await compiledCall(contract, '_tokenType_0', [tag, { bytes: fromJson(`0x${vault}`) }]));
-  if (typeof colour !== 'string') throw new Error("a receipt's colour is 32 bytes");
-  return colour;
-}
-
 /** Every fact that depends on a contract's own address; given the recorded ones, each runs on its recorded inputs. */
 export async function addressFactsOf(recorded?: AddressFacts): Promise<AddressFacts> {
   const internal: Record<string, DerivationFact> = {};
@@ -122,11 +104,6 @@ export async function addressFactsOf(recorded?: AddressFacts): Promise<AddressFa
     account: ACCOUNT_AT,
     vault: VAULT_AT,
     internal,
-    callSites: { holderKeyOf: callSitesFor('holderKeyOf'), anchorTagOf: callSitesFor('anchorTagOf') },
-    receiptColours: {
-      payment: await receiptColourIn('vault', Vault.paymentReceiptTag()),
-      change: await receiptColourIn('vault', Vault.changeReceiptTag()),
-      retire: await receiptColourIn('vault', Vault.retireReceiptTag())
-    }
+    callSites: { holderKeyOf: callSitesFor('holderKeyOf'), anchorTagOf: callSitesFor('anchorTagOf') }
   };
 }

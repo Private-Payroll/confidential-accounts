@@ -5,13 +5,18 @@ import * as runtime from '@midnight-ntwrk/compact-runtime';
 import { deserializeLedger9CompactContractState } from '@midnightntwrk/midnight-js-utils';
 import { describe, expect, it } from 'vitest';
 
+import type { Contract as Vault } from '../../contracts/managed-vault/contract/index.js';
 import type { Hex } from '../core/crypto.js';
 import { aSponsorRefusing } from '../testing/a-sponsor-refusing.js';
+import { providersAnswering } from '../testing/account-providers-a-test-hands.js';
 import { unshieldedPayeeFor } from '../testing/payees.js';
 import { served } from '../testing/served-state.js';
-import { CFG } from './a-ledger-on-a-fake-chain.test-support.js';
+import { CFG } from '../testing/the-service-settings-a-test-hands.js';
+import { UNBOUND_VAULT } from '../testing/the-unbound-vault.js';
 import { heldOf, PublicBalanceUnreadable, publicHoldingsOf } from './public-balance.js';
-import { type NotePool, VaultCannotAfford, VaultChainUnreadable, VaultLedger } from './vault-ledger.js';
+import { VaultLedger } from './vault-ledger.js';
+import type { NotePool } from './vault-note-pool.js';
+import { VaultCannotAfford, VaultChainUnreadable } from './vault-refusals.js';
 
 const VAULT: Hex = 'e3'.repeat(32) as Hex;
 const NIGHT = 'ab'.repeat(32) as Hex;
@@ -54,13 +59,14 @@ function vaultAfterAPublicDeposit(deposited: bigint) {
     ],
     [[{ tag: 'dust' }, 3n]]
   );
-  const providers = async () => ({
-    publicDataProvider: {
-      queryUnshieldedBalances: async () => deployed,
-      queryContractState: async () => served(now)
-    }
-  });
-  return new VaultLedger(CFG, noSponsor, providers, {}, refusingPool, VAULT_ARTEFACTS);
+  const providers = async () =>
+    providersAnswering<Vault<unknown>>({
+      publicDataProvider: {
+        queryUnshieldedBalances: async () => deployed,
+        queryContractState: async () => served(now)
+      }
+    });
+  return new VaultLedger(CFG, noSponsor, providers, UNBOUND_VAULT, refusingPool, VAULT_ARTEFACTS);
 }
 
 describe('§1 after a public deposit into a vault that held nothing at deploy', () => {
@@ -157,10 +163,11 @@ describe('§2 zero is an answer and a balance that cannot be read is not', () =>
   });
 
   it('and the vault client carries that refusal as UNREADABLE, never as zero', async () => {
-    const providers = async () => ({
-      publicDataProvider: { queryContractState: async () => served({ balance: undefined }) }
-    });
-    const ledger = new VaultLedger(CFG, noSponsor, providers, {}, refusingPool, VAULT_ARTEFACTS);
+    const providers = async () =>
+      providersAnswering<Vault<unknown>>({
+        publicDataProvider: { queryContractState: async () => served({ balance: undefined }) }
+      });
+    const ledger = new VaultLedger(CFG, noSponsor, providers, UNBOUND_VAULT, refusingPool, VAULT_ARTEFACTS);
     /* RED WHEN the reader turns a state it could not read into 0n. */
     await expect(ledger.unshieldedBalance(VAULT, NIGHT)).rejects.toThrow(VaultChainUnreadable);
   });

@@ -1,20 +1,24 @@
 // @vitest-environment jsdom
-import { aViewOf } from './page-view.test-support.js';
-import { RECOVERY_WINDOW_RANGE } from '../../../../src/midnight/recovery-window-record.js';
-import { describe, expect, it, vi } from 'vitest';
+/** The recovery adapter: what the wallet is asked, the file made from what it tells and opened again, and what the chain is read for. */
+import type * as KeyringModule from 'vaults-web-shared/keyring.js';
 import { recoveryFileTextOf } from 'vaults-web-shared/recovery-in-the-wallet.js';
-import { ACT_REFUSAL } from './refusals.js';
+import type * as ServiceTransportModule from 'vaults-web-shared/service-transport.js';
+import { describe, expect, it, vi } from 'vitest';
 
-/*
- * THE RECOVERY ADAPTER: what is asked of the person's wallet to raise, approve and carry out a recovery, the file made from what the
- * wallet tells, the file opened again, what the chain is read for, and what a stop of the wallet comes to.
- */
+import { RECOVERY_WINDOW_RANGE } from '../../../../src/midnight/recovery-window-record.js';
+import type * as FilingJudgeModule from './filing-judge.js';
+import type * as KeyringPersonModule from './keyring-person.js';
+import { aViewOf } from './page-view.test-support.js';
+import { ACT_REFUSAL } from './refusals.js';
+import type * as VaultBuilderModule from './vault-builder.js';
+
+const LABEL = `co_${'c1'.repeat(32)}`;
 const ACCOUNT = 'c0'.repeat(32);
 const kr = vi.hoisted(() => ({
   user: { id: 'u1' } as { id: string } | null,
   acts: [] as Record<string, string>[],
   ended: { of: 'done', steps: 1, relayed: 0 } as unknown,
-  named: { companyLabel: 'label-1', contractAddress: 'c0'.repeat(32) } as unknown,
+  named: { companyLabel: `co_${'c1'.repeat(32)}`, contractAddress: 'c0'.repeat(32) } as unknown,
   throws: null as Error | null,
   rounds: {} as Record<string, unknown>,
   asked: [] as unknown[],
@@ -22,9 +26,9 @@ const kr = vi.hoisted(() => ({
   readThrows: false
 }));
 vi.mock('vaults-web-shared/keyring.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/keyring.js')>()),
+  ...(await real<typeof KeyringModule>()),
   currentUser: () => kr.user,
-  forgetLocally: () => {},
+  forgetLocally: () => undefined,
   resumeSession: async () => null,
   actOnACompanyInTheWallet: async (intent: Record<string, string>) => {
     kr.acts.push(intent);
@@ -34,12 +38,12 @@ vi.mock('vaults-web-shared/keyring.js', async (real) => ({
 }));
 vi.mock('vaults-web-shared/service-transport.js', async (real) =>
   (await import('./service-in-memory.test-support.js')).withTheView({
-    ...(await real<typeof import('vaults-web-shared/service-transport.js')>()),
+    ...(await real<typeof ServiceTransportModule>()),
     api: async () => kr.named
   })
 );
 vi.mock('./vault-builder.js', async (real) => ({
-  ...(await real<typeof import('./vault-builder.js')>()),
+  ...(await real<typeof VaultBuilderModule>()),
   theVaultBuilder: async () => ({
     roundsOnChain: async (ask: unknown) => {
       kr.asked.push(ask);
@@ -57,18 +61,24 @@ const rs = vi.hoisted(() => ({
   asked: [] as unknown[]
 }));
 vi.mock('./keyring-person.js', async (real) => ({
-  ...(await real<typeof import('./keyring-person.js')>()),
+  ...(await real<typeof KeyringPersonModule>()),
   keysOnTheWayIn: async () => rs.keys
 }));
 vi.mock('./filing-judge.js', async (real) => ({
-  ...(await real<typeof import('./filing-judge.js')>()),
+  ...(await real<typeof FilingJudgeModule>()),
   walletIndexerIn: async () => kr.indexer,
   openedHere: async () => rs.opened,
   companyKeysFor: async () => ({ current: 'key' }),
   directoryWithItsRecordsFor:
     (...args: unknown[]) =>
     async (asked: unknown) => {
-      rs.asked.push([(args[0] as { company: string }).company, args[1], args[2], asked]);
+      const first = args[0];
+      rs.asked.push([
+        typeof first === 'object' && first !== null && 'company' in first ? first.company : undefined,
+        args[1],
+        args[2],
+        asked
+      ]);
       if (rs.throws) throw new Error('behind');
       return rs.here;
     }
@@ -81,7 +91,7 @@ async function load() {
   rs.keys = { signingPublicKey: 'k' };
   rs.opened = { signers: [] };
   rs.asked = [];
-  kr.named = { companyLabel: 'label-1', contractAddress: 'c0'.repeat(32) };
+  kr.named = { companyLabel: LABEL, contractAddress: 'c0'.repeat(32) };
   kr.acts = [];
   kr.asked = [];
   kr.throws = null;
@@ -100,6 +110,8 @@ const told = (over: Record<string, string | number> = {}) => ({
   salt: 'bb'.repeat(32),
   latest: String(NOW / 1000 + 86400),
   lastRecovery: 'cc'.repeat(32),
+  batch: 'ab'.repeat(32),
+  raisedAt: '1793700000000',
   resumesFrom: 'dd'.repeat(32),
   root: 'ee'.repeat(32),
   seq: 4,
@@ -136,7 +148,7 @@ describe('raising a recovery', () => {
       {
         name: 'recovery',
         record: 'c-1',
-        company: 'label-1',
+        company: LABEL,
         account: ACCOUNT,
         step: 'raise',
         latest: String(NOW / 1000 + 3 * 86400)
@@ -146,7 +158,8 @@ describe('raising a recovery', () => {
       expect(w.seconds).toBeGreaterThan(0);
       expect(w.seconds).toBeLessThanOrEqual(RECOVERY_WINDOW_RANGE.longest);
     }
-    expect((await m.raiseRecovery('u1', aViewOf('c-1'), 'nope' as never, undefined, () => NOW)).of).toBe('refused');
+    // @ts-expect-error: a choice the page does not offer, as a tampered page could send it
+    expect((await m.raiseRecovery('u1', aViewOf('c-1'), 'nope', undefined, () => NOW)).of).toBe('refused');
     expect(kr.acts).toHaveLength(1);
   });
 
@@ -156,7 +169,7 @@ describe('raising a recovery', () => {
     kr.ended = { of: 'done', steps: 3, relayed: 0, outcome: told() };
     const raised = await m.raiseRecovery('u1', aViewOf('c-1'), 'day', undefined, () => NOW);
     expect(raised).toMatchObject({ of: 'done', act: 'raise', state: 'waiting-for-approvals', approvals: 1, needed: 2 });
-    const held = (raised as { held: Awaited<ReturnType<typeof here>> }).held;
+    const held = raised.of === 'done' ? raised.held : undefined;
     expect(held).toEqual({
       parts: {
         company: 'c-1',
@@ -165,6 +178,8 @@ describe('raising a recovery', () => {
         salt: 'bb'.repeat(32),
         latest: String(NOW / 1000 + 86400),
         lastRecovery: 'cc'.repeat(32),
+        batch: 'ab'.repeat(32),
+        raisedAt: '1793700000000',
         resumesFrom: { seq: 4, head: 'dd'.repeat(32), root: 'ee'.repeat(32) }
       },
       until: new Date(NOW + 86400_000).toISOString(),
@@ -178,7 +193,7 @@ describe('raising a recovery', () => {
     kr.ended = stopped('act.recovery.why.no-dust', { outcome: told() });
     const raised = await m.raiseRecovery('u1', aViewOf('c-1'), 'day', undefined, () => NOW);
     expect(raised).toMatchObject({ of: 'stopped', act: 'raise', why: 'no-dust', partial: false });
-    expect((raised as { held: unknown }).held).not.toBeNull();
+    expect(raised.of === 'stopped' ? raised.held : undefined).not.toBeNull();
     kr.ended = stopped('act.recovery.why.no-dust');
     expect(await m.raiseRecovery('u1', aViewOf('c-1'), 'day', undefined, () => NOW)).toMatchObject({
       of: 'stopped',
@@ -212,7 +227,7 @@ describe('raising a recovery', () => {
       of: 'refused',
       why: ACT_REFUSAL.didNotFinish
     });
-    kr.named = { companyLabel: 'label-1', contractAddress: ACCOUNT };
+    kr.named = { companyLabel: LABEL, contractAddress: ACCOUNT };
     expect(kr.acts).toEqual([]);
   });
 });
@@ -235,13 +250,15 @@ describe('approving and carrying out', () => {
       {
         name: 'approve-proposal',
         record: 'c-1',
-        company: 'label-1',
+        company: LABEL,
         account: ACCOUNT,
         proposal: 'aa'.repeat(32),
         kind: 'recovery',
         salt: 'bb'.repeat(32),
         latest: String(NOW / 1000 + 86400),
         lastRecovery: 'cc'.repeat(32),
+        batch: 'ab'.repeat(32),
+        raisedAt: '1793700000000',
         resumesFrom: 'dd'.repeat(32),
         root: 'ee'.repeat(32),
         seq: '4'
@@ -268,13 +285,15 @@ describe('approving and carrying out', () => {
       {
         name: 'recovery',
         record: 'c-1',
-        company: 'label-1',
+        company: LABEL,
         account: ACCOUNT,
         step: 'carry',
         proposal: 'aa'.repeat(32),
         salt: 'bb'.repeat(32),
         latest: String(NOW / 1000 + 86400),
         lastRecovery: 'cc'.repeat(32),
+        batch: 'ab'.repeat(32),
+        raisedAt: '1793700000000',
         resumesFrom: 'dd'.repeat(32),
         root: 'ee'.repeat(32),
         seq: '4'
@@ -286,7 +305,7 @@ describe('approving and carrying out', () => {
   it("asks the wallet nothing for a recovery that is not this company's", async () => {
     const m = await load();
     const held = await here(m);
-    kr.named = { companyLabel: 'label-1', contractAddress: 'd1'.repeat(32) };
+    kr.named = { companyLabel: LABEL, contractAddress: 'd1'.repeat(32) };
     expect(await m.approveRecovery('u1', aViewOf('c-1'), held)).toEqual({
       of: 'refused',
       why: ACT_REFUSAL.didNotFinish
@@ -350,7 +369,7 @@ describe('opening a saved file', () => {
     const addSigner = JSON.stringify({ ...JSON.parse(file), change: { kind: 'threshold', threshold: 2 } });
     expect(await m.openRecoveryFile(aViewOf('c-1'), addSigner)).toEqual({ of: 'refused', why: 'not-a-recovery' });
     expect(await m.openRecoveryFile(aViewOf('c-2'), file)).toEqual({ of: 'refused', why: 'not-this-company' });
-    kr.named = { companyLabel: 'label-1', contractAddress: 'd1'.repeat(32) };
+    kr.named = { companyLabel: LABEL, contractAddress: 'd1'.repeat(32) };
     expect(await m.openRecoveryFile(aViewOf('c-1'), file)).toEqual({ of: 'refused', why: 'not-this-company' });
     kr.named = null;
     expect(await m.openRecoveryFile(aViewOf('c-1'), file)).toEqual({ of: 'refused', why: 'company-unread' });
@@ -406,7 +425,6 @@ describe("what the company's records stand at", () => {
   const directory = (over: Record<string, unknown> = {}, records: Record<string, unknown> = {}) => ({
     records: { reached: { seq: 7 }, stopped: null, notYetAnchored: [], ...records },
     passedOver: [],
-    refiledRefused: [],
     ...over
   });
 
@@ -415,7 +433,7 @@ describe("what the company's records stand at", () => {
     const m = await load();
     const stop = { stop: 'not-given', seq: 7, what: 'x', movedBy: 'ab'.repeat(32), anchorsInBlock: 2 };
     rs.here = directory(
-      { passedOver: [{ version: 3 }, { version: 5 }], refiledRefused: [{ version: 6, signedAt: 4, why: 'x' }] },
+      { passedOver: [{ version: 3 }, { version: 5 }] },
       {
         stopped: stop,
         checkedFrom: { by: 'vouched', seq: 2, head: 'h', run: 'r', at: 9 },
@@ -431,11 +449,10 @@ describe("what the company's records stand at", () => {
         checkedFrom: { by: 'vouched', seq: 2, head: 'h', run: 'r', at: 9 },
         recovered: { resumedFrom: 4, gaveUpTo: 6 },
         notYetAnchored: 3,
-        passedOver: [3, 5],
-        notApplied: [6]
+        passedOver: [3, 5]
       }
     });
-    expect(rs.asked).toEqual([['c-1', 'label-1', ACCOUNT, {}]]);
+    expect(rs.asked).toEqual([['c-1', LABEL, ACCOUNT, {}]]);
   });
 
   /* RED WHEN: a read with nothing wrong shows a state, or a read that cannot be made (the wallet's indexer behind, the service withholding a record) throws out of the page instead of being told as unread. */
@@ -450,8 +467,7 @@ describe("what the company's records stand at", () => {
         checkedFrom: null,
         recovered: null,
         notYetAnchored: 0,
-        passedOver: [],
-        notApplied: []
+        passedOver: []
       }
     });
     rs.throws = true;

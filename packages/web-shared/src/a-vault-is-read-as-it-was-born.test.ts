@@ -1,41 +1,47 @@
-import { beforeAll, describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { sha256 } from '@noble/hashes/sha2.js';
-import * as L from '@midnightntwrk/ledger-v9';
+
 import * as runtime from '@midnight-ntwrk/compact-runtime';
 import { CompiledContract } from '@midnightntwrk/compact-js';
+import * as L from '@midnightntwrk/ledger-v9';
 import * as contracts from '@midnightntwrk/midnight-js-contracts';
-import * as midnightTypes from '@midnightntwrk/midnight-js-types';
-import { contractCallsOf } from './contract-call-built.js';
-import { transactionSettingsFor } from '../../../src/midnight/providers.js';
-import { accountModuleFor } from '../../../src/midnight/contract-modules.js';
 import { NodeZkConfigProvider } from '@midnightntwrk/midnight-js-node-zk-config-provider';
-import * as vaultModule from '../../../contracts/managed-vault/contract/index.js';
-import { keysOnDisk, VAULT_KEYS } from '../../../contracts/test/keys-on-disk.js';
-import type { Committee } from '../../../src/midnight/vault-committee.js';
-import { buildVaultBornHeld, type VaultBuilderDeps } from './vault-builder.js';
-import { checkedAccountKeys } from './vault-worker-entry.js';
-import { vaultAsDeployed } from './vault-as-deployed.js';
-import { keyFileAround } from '../../../src/testing/an-operation-holding.js';
+import * as midnightTypes from '@midnightntwrk/midnight-js-types';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { beforeAll, describe, expect, it } from 'vitest';
 
-/*
- * A vault, built on the device held by the company's committee from its first
- * transaction, and read on a signer's device from the deploy its address was
- * made from, before it is adopted or set up. Real transactions, built by
- * the device's own builder; nothing is sent.
- */
+import * as vaultModule from '../../../contracts/managed-vault/contract/index.js';
+import { provingKeysHere } from '../../../contracts/test/keys-on-disk.js';
+import { accountModuleFor } from '../../../src/midnight/contract-modules.js';
+import { transactionSettingsFor } from '../../../src/midnight/providers.js';
+import type { Committee } from '../../../src/midnight/vault-committee.js';
+import { keyFileAround } from '../../../src/testing/an-operation-holding.js';
+import { contractCallsOf } from './contract-call-built.js';
+import { vaultAsDeployed } from './vault-as-deployed.js';
+import { buildVaultBornHeld, type VaultBuilderDeps } from './vault-builder.js';
+import type { Provable } from './vault-proof-workers.js';
+import { checkedAccountKeys } from './vault-worker-entry.js';
+
+/* A vault built on the device, held by the company's committee from its first transaction, and read on a signer's device. */
 const NET = 'undeployed';
 const ACCOUNT = 'c0'.repeat(32);
 const MANAGED = join(import.meta.dirname, '../../../contracts/managed-vault');
-const KEYS = keysOnDisk([VAULT_KEYS]).ok;
+const KEYS = provingKeysHere();
 const vk = (n: number) => L.signatureVerifyingKey(L.signingKeyFromBip340(new Uint8Array(32).fill(n)));
 const committee: Committee = { committee: [vk(1), vk(2)].sort((a, b) => (a.value < b.value ? -1 : 1)), threshold: 2 };
 const keyFile = async (c: string) => new Uint8Array(readFileSync(join(MANAGED, 'keys', `${c}.verifier`)));
-const expected = (vaultModule as unknown as { expectedVk: Record<string, string> }).expectedVk;
+const neverAsked: L.ProvingProvider = {
+  check: async () => {
+    throw new Error('asked to check');
+  },
+  prove: async () => {
+    throw new Error('asked to prove');
+  },
+  lookupKey: async () => undefined
+};
 const deps = (): VaultBuilderDeps => ({
   ledger: L,
-  runtimeState: (runtime as any).ContractState,
+  runtimeState: runtime.ContractState,
   network: NET,
   contracts: contractCallsOf({
     contracts,
@@ -45,7 +51,7 @@ const deps = (): VaultBuilderDeps => ({
     settingsFor: transactionSettingsFor,
     accountModuleFor
   }),
-  compiled: CompiledContract.make('Vault', (vaultModule as any).Contract).pipe(
+  compiled: CompiledContract.make('Vault', vaultModule.Contract).pipe(
     CompiledContract.withWitnesses({
       noteToSpend: () => {
         throw new Error('no');
@@ -53,44 +59,32 @@ const deps = (): VaultBuilderDeps => ({
       nonceSecret: () => {
         throw new Error('no');
       }
-    } as never)
+    })
   ),
   zkConfig: new NodeZkConfigProvider(MANAGED),
-  prove: async (tx: any) =>
-    tx.prove(
-      {
-        check: async () => {
-          throw new Error('asked to check');
-        },
-        prove: async () => {
-          throw new Error('asked to prove');
-        },
-        lookupKey: async () => undefined
-      } as never,
-      L.CostModel.initialCostModel()
-    )
+  prove: async (handed: Provable) => {
+    if (midnightTypes.LedgerTransaction.isLedgerTransaction(handed)) throw new Error('a deploy is not sealed');
+    return handed.prove(neverAsked, L.CostModel.initialCostModel());
+  }
 });
 /** The state a built deploy leaves at its own address, as the chain records it: what the indexer serves for the vault's deploy. */
-const deployStateOf = (proven: Uint8Array): unknown => {
-  const tx = L.Transaction.deserialize('signature', 'proof', 'pre-binding', proven) as {
-    intents?: Map<unknown, { actions?: Array<{ initialState?: unknown }> }>;
-  };
-  return [...(tx.intents?.values() ?? [])][0]?.actions?.[0]?.initialState;
+const deployStateOf = (proven: Uint8Array): L.ContractState | undefined => {
+  const [intent] = L.Transaction.deserialize('signature', 'proof', 'pre-binding', proven).intents?.values() ?? [];
+  const [action] = intent?.actions ?? [];
+  return action instanceof L.ContractDeploy ? action.initialState : undefined;
 };
 /** The indexer the wallet names, standing in: it holds `deploys` by address, and nothing else. */
 const chainHolding = (deploys: Record<string, Uint8Array>, now: Record<string, Uint8Array> = deploys) => ({
-  deployState: async (address: string) => (deploys[address] === undefined ? null : deployStateOf(deploys[address]!)),
+  deployState: async (address: string) => (deploys[address] === undefined ? null : deployStateOf(deploys[address])),
   /* The vault's state now: by default the one its deploy left; with `now`, a state held as another build's deploy left it. */
-  contractState: async (address: string) =>
-    now[address] === undefined ? null : (deployStateOf(now[address]!) as never)
+  contractState: async (address: string) => (now[address] === undefined ? null : (deployStateOf(now[address]) ?? null))
 });
-const reader = (fetchKey = keyFile) =>
-  ({
-    ledger: L,
-    runtimeState: (runtime as any).ContractState,
-    vault: vaultModule,
-    vaultKeys: checkedAccountKeys(fetchKey, expected, sha256, 'the vault')
-  }) as never;
+const reader = (fetchKey = keyFile) => ({
+  ledger: L,
+  runtimeState: runtime.ContractState,
+  vault: vaultModule,
+  vaultKeys: checkedAccountKeys(fetchKey, vaultModule.expectedVk, sha256, 'the vault')
+});
 
 describe.skipIf(!KEYS)(
   'A VAULT READ AS IT WAS BORN [needs contracts/managed-vault/keys; `npm run compact:vault -- --full` builds them]',
@@ -115,13 +109,13 @@ describe.skipIf(!KEYS)(
     });
 
     it('A DEPLOY ONE OF WHOSE CIRCUITS HIDES A SECOND KEY IN ITS OTHER SLOT IS REFUSED, AND THE CIRCUIT IS NAMED', async () => {
-      const state = L.ContractState.deserialize((deployStateOf(born.proven) as L.ContractState).serialize());
+      const state = L.ContractState.deserialize(deployStateOf(born.proven)!.serialize());
       const op = state.operation('payout')!;
       op.verifierKey = keyFileAround('a key nobody compiled', 'older');
       state.setOperation('payout', op);
       const hidden = { deployState: async () => state, contractState: async () => null };
       /* RED WHEN: the deploy's circuits are judged by the one key the ledger's own reading shows. */
-      expect(await vaultAsDeployed(reader(), ask(), hidden as never)).toMatch(
+      expect(await vaultAsDeployed(reader(), ask(), hidden)).toMatch(
         /its 'payout' circuit is not the one this service's build compiled/
       );
     });
@@ -184,7 +178,7 @@ describe.skipIf(!KEYS)(
       const moved = { committee: [vk(3)], threshold: 1 };
       /* The super admins changed: the vault, born held by the first committee, is held now as the change left it. */
       const changed = chainHolding({ [born.address]: born.proven }, { [born.address]: other.proven });
-      /* RED WHEN: a retired vault adopted again is held to the committee of its deploy, which no change since can ever match, so the money paid into it is reached by no device. */
+      /* RED WHEN: a retired vault adopted again is held to its deploy's committee, which no change since can match. */
       expect(await vaultAsDeployed(reader(), ask({ holders: moved, again: true }), changed)).toBeNull();
       /* RED WHEN: a first adoption is no longer held to its deploy's committee. */
       expect(await vaultAsDeployed(reader(), ask({ holders: moved }), changed)).toMatch(

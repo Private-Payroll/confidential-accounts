@@ -48,7 +48,7 @@ describe("A COMPANY'S ACCOUNT SERVED AS SOMETHING ELSE", () => {
       signingSecret: 'cd'.repeat(32),
       label: companyLabelFrom(`co_${'a7'.repeat(32)}`),
       account: accountAddressFrom('ef'.repeat(32)),
-      reads: { filings: notAsked, holders: notAsked, anchored: notAsked, leaves: notAsked },
+      reads: { filings: notAsked, holders: notAsked, anchored: notAsked, leaves: notAsked, retiredOnChain: notAsked },
       entered: { enter: notAsked },
       view: { current: () => view }
     }).catch((e: unknown) => e);

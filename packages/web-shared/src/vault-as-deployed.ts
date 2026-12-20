@@ -38,10 +38,7 @@ export const vaultAsDeployed = async (
       holders: ask.holders,
       verifierKeys,
       startingLedgerOf: (state) =>
-        startingLedgerFrom(
-          d.vault.ledger(d.runtimeState.deserialize(bytesOfState(state)).data),
-          d.vault.pureCircuits.copiesWrittenKey()
-        )
+        startingLedgerFrom(d.vault.ledger(d.runtimeState.deserialize(bytesOfState(state)).data))
     },
     what,
     now === undefined ? undefined : { state: now }

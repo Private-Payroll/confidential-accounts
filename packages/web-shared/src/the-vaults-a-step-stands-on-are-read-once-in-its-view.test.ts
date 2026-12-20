@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import { accountAddressFrom } from '../../../src/testing/branded-ids.js';
-import { companyViewFor, ViewEnded, viewHeldOver } from './company-view.js';
+import { companyViewFor, viewHeldOver } from './company-view.js';
 import { aService, aView, COMPANY, holdersOf, NO_HELD, reasonOf, seated } from './company-view.test-support.js';
+import { ViewEnded } from './company-view-probe.js';
 import { serviceSource } from './records-source.js';
 import { vaultStandingHere } from './vault-read-here.js';
 import type { VaultOnChainOnTheWire } from './vault-worker-client.js';
@@ -57,7 +58,7 @@ describe('THE VAULTS A STEP STANDS ON ARE READ ONCE FOR IT, IN ITS VIEW', () => 
     });
   };
 
-  it('READS EVERY VAULT ASKED IN ONE TURN AND EVERY VAULT DECLARED IN ONE ASK, AND ASKS NONE OF THEM AGAIN UNTIL THE VIEW WRITES', async () => {
+  it('READS EVERY VAULT ASKED IN ONE TURN AND EVERY VAULT DECLARED IN ONE ASK, AND ASKS NONE OF THEM AGAIN UNTIL THE VIEW SENDS TO THE CHAIN', async () => {
     const { view } = aView();
     const b = aBuilder();
     const vaults = vaultsReadInTheView(() => view, b);
@@ -72,7 +73,11 @@ describe('THE VAULTS A STEP STANDS ON ARE READ ONCE FOR IT, IN ITS VIEW', () => 
     expect(b.asked).toHaveLength(1);
     await view.write([{ to: 'vault-record', vault: 'v1', record: 'pool', version: 1, body: {} }]);
     await vaults.read('v1', INDEXER, ACCOUNT);
-    /* RED WHEN: a read kept from before the view wrote is served after it. */
+    /* RED WHEN: a write that sends nothing to the chain makes a vault already read in this view be asked again. */
+    expect(b.asked).toHaveLength(1);
+    await view.write([{ to: 'proven', tx: 'ab' }]);
+    await vaults.read('v1', INDEXER, ACCOUNT);
+    /* RED WHEN: a read kept from before a call of the view's own reached the chain is served after it. */
     expect(b.asked).toEqual([
       ['v1', 'v3', 'v2'],
       ['v1', 'v3']
@@ -91,9 +96,9 @@ describe('THE VAULTS A STEP STANDS ON ARE READ ONCE FOR IT, IN ITS VIEW', () => 
     expect(reasonOf(read[1]!)).toEqual(new Error('vault v2 could not be read'));
     /* RED WHEN: the vaults are read one by one when nothing failed. */
     expect(b.asked).toEqual([['v1', 'v2', 'v3'], ['v1'], ['v2'], ['v3']]);
-    /* RED WHEN: a vault whose read failed is asked again within the same view, so a builder that fails is asked once more for every later read. */
     await expect(vaults.read('v2', INDEXER, ACCOUNT)).rejects.toThrow(/v2 could not be read/u);
-    expect(b.asked).toHaveLength(4);
+    /* RED WHEN: a failed vault read is answered again from the view's reads without asking the chain, or is asked with the others. */
+    expect(b.asked).toEqual([['v1', 'v2', 'v3'], ['v1'], ['v2'], ['v3'], ['v2']]);
     const page = aBuilder();
     page.unreadable.add('v1');
     const shown = await Promise.allSettled(
@@ -103,7 +108,7 @@ describe('THE VAULTS A STEP STANDS ON ARE READ ONCE FOR IT, IN ITS VIEW', () => 
     expect(shown.map((r) => r.status)).toEqual(['rejected', 'fulfilled']);
   });
 
-  it('A BUILDER THAT FAILS EVERY ASK IS ASKED ONCE FOR THE VIEW AND ONCE FOR EACH VAULT, HOWEVER MANY READS THE VIEW MAKES', async () => {
+  it('A BUILDER THAT FAILS EVERY ASK IS ASKED ONCE FOR THE VIEW, THEN ONLY FOR EACH VAULT READ, ALONE', async () => {
     const { view } = aView();
     const b = aBuilder();
     for (const v of ['v1', 'v2', 'v3']) b.unreadable.add(v);
@@ -111,8 +116,8 @@ describe('THE VAULTS A STEP STANDS ON ARE READ ONCE FOR IT, IN ITS VIEW', () => 
     vaults.declare(['v1', 'v2', 'v3']);
     await expect(vaults.read('v1', INDEXER, ACCOUNT)).rejects.toThrow(/v1 could not be read/u);
     await expect(vaults.read('v2', INDEXER, ACCOUNT)).rejects.toThrow(/v2 could not be read/u);
-    /* RED WHEN: each read of the same view asks every vault again, 2 x (1 + 3) asks where 1 + 3 is the cost. */
-    expect(b.asked).toEqual([['v1', 'v2', 'v3'], ['v1'], ['v2'], ['v3']]);
+    /* RED WHEN: a read after a failure asks every vault again, or joins the vaults that failed, where only the vault read is asked. */
+    expect(b.asked).toEqual([['v1', 'v2', 'v3'], ['v1'], ['v2'], ['v3'], ['v2']]);
   });
 
   it("A HEALTHY VAULT'S READ DOES NOT WAIT ON A VAULT THAT FAILED", async () => {
@@ -139,7 +144,7 @@ describe('THE VAULTS A STEP STANDS ON ARE READ ONCE FOR IT, IN ITS VIEW', () => 
     expect(asksOfV2).toBe(1);
   });
 
-  it("A VAULT THAT DOES NOT ANSWER HOLDS UP NO HEALTHY VAULT'S READ, BEFORE OR AFTER THE VIEW WRITES", async () => {
+  it("A VAULT THAT DOES NOT ANSWER HOLDS UP NO HEALTHY VAULT'S READ, BEFORE OR AFTER THE VIEW SENDS TO THE CHAIN", async () => {
     const { view } = aView();
     const b = aBuilder();
     /* Every ask naming 'v2' waits until the test runs out its bound, as an indexer that never answers does. */
@@ -176,18 +181,21 @@ describe('THE VAULTS A STEP STANDS ON ARE READ ONCE FOR IT, IN ITS VIEW', () => 
     expect(await settledSoon(one)).toBe('settled');
     expect(b.asked).toEqual([['v1', 'v2', 'v3'], ['v1'], ['v2'], ['v3']]);
     waiting.shift()!();
-    await expect(vaults.read('v2', INDEXER, ACCOUNT)).rejects.toThrow(/ran out of time/u);
-    await view.write([{ to: 'vault-record', vault: 'v1', record: 'pool', version: 1, body: {} }]);
+    const second = vaults.read('v2', INDEXER, ACCOUNT);
+    await tick();
+    waiting.shift()!();
+    await expect(second).rejects.toThrow(/ran out of time/u);
+    await view.write([{ to: 'proven', tx: 'ab' }]);
     const again = vaults.read('v2', INDEXER, ACCOUNT);
-    /* RED WHEN: after a write the vault that did not answer is joined with the healthy vaults again, so each of their reads waits out its bound once more. */
+    /* RED WHEN: after a call reached the chain the vault that did not answer is joined with the healthy vaults again, so each of their reads waits out its bound once more. */
     expect(await settledSoon(vaults.read('v3', INDEXER, ACCOUNT))).toBe('settled');
-    /* RED WHEN: the vault that failed is not asked again after the write, or is asked with the others. */
-    expect(b.asked.slice(4)).toEqual([['v2'], ['v1', 'v3']]);
+    /* RED WHEN: the vault that failed is not asked again after the call reached the chain, or is asked with the others. */
+    expect(b.asked.slice(5)).toEqual([['v2'], ['v1', 'v3']]);
     waiting.shift()!();
     await expect(again).rejects.toThrow(/ran out of time/u);
   });
 
-  it('TAKES NO ANSWER THAT LEFT A VAULT OUT, KEEPS A FAILED READ ONLY FOR ITS VIEW, AND NOTHING FROM A VIEW THAT ENDED', async () => {
+  it('TAKES NO ANSWER THAT LEFT A VAULT OUT, KEEPS NO FAILED READ, AND NOTHING FROM A VIEW THAT ENDED', async () => {
     const { view } = aView();
     const b = aBuilder();
     const vaults = vaultsReadInTheView(() => view, b);
@@ -199,12 +207,15 @@ describe('THE VAULTS A STEP STANDS ON ARE READ ONCE FOR IT, IN ITS VIEW', () => 
     b.asked.length = 0;
     b.fail = true;
     await expect(vaults.read('v3', INDEXER, ACCOUNT)).rejects.toThrow(/did not answer/u);
-    await expect(vaults.read('v3', INDEXER, ACCOUNT)).rejects.toThrow(/did not answer/u);
-    expect(b.asked).toEqual([['v3']]);
-    /* RED WHEN: a failed read is served past its view: the next view asks the chain again. */
+    /* RED WHEN: a failed read is kept as the vault's answer, so the chain answering again is never seen. */
+    expect((await vaults.read('v3', INDEXER, ACCOUNT)).onChain).toBe(true);
+    expect(b.asked).toEqual([['v3'], ['v3']]);
+    await vaults.read('v3', INDEXER, ACCOUNT);
+    /* RED WHEN: a vault read alone after its failure is asked of the chain again, though its good answer is kept in the view. */
+    expect(b.asked).toEqual([['v3'], ['v3']]);
     const next = vaultsReadInTheView(() => aView().view, b);
     expect((await next.read('v3', INDEXER, ACCOUNT)).onChain).toBe(true);
-    expect(b.asked).toEqual([['v3'], ['v3']]);
+    expect(b.asked).toEqual([['v3'], ['v3'], ['v3']]);
     view.end('a reload');
     await expect(vaults.read('v1', INDEXER, ACCOUNT)).rejects.toBeInstanceOf(ViewEnded);
   });

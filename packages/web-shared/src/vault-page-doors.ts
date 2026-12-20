@@ -1,75 +1,19 @@
 /**
- * **WHAT THE VAULT SCREEN HANDS THE VAULT OPERATIONS**, assembled from this
- * page's own session: the company's seat directory as this device believes it,
- * the company's records over the mounted records route, and the roster this
- * device opened.
+ * What the vault screen hands the vault operations, from this page's own session: the seat directory this device
+ * believes, the company's records over the mounted records route, and the roster this device opened.
  */
-import {
-  directoryReplaysInMemory,
-  type DirectoryReplaysKept,
-  type KeptReplay,
-  type StartedFrom
-} from './tree-kept-here.js';
-import { notAppliedIn, refiledRefusedIn, refilerOf, servedAtLeastAnchored } from './directory-refiled-here.js';
-import { canonical, fromHex, type Hex } from '../../../src/core/crypto.js';
-import { keysByPurpose, type HeldForReading } from './keys-by-purpose.js';
-import type { Account, SealedProposal, SealedRun } from '../../../src/core/types.js';
-import { digestOfBody, type WireRecord } from '../../../src/midnight/sealed-record-wire.js';
-import type { PoolSigner } from '../../../src/midnight/vault-pool.js';
-import { recordsKeypairFrom } from '../../../src/midnight/company-nonce-secret.js';
-import {
-  HttpSealedPoolStore,
-  RecordWithheld,
-  type FilingJudge,
-  type FreshJudge,
-  type ReadsThroughTheView,
-  type ThroughTheView
-} from './http-sealed-pool-store.js';
-import {
-  asAMember,
-  DIRECTORY_REFUSAL,
-  directoryReplayed,
-  FILING_REFUSAL,
-  proofsOpenedWith,
-  type EntryJudge,
-  filingRefusalOf,
-  notOnTheChainNow,
-  seatsWithAnotherRecordsKey,
-  statementsCountedFor,
-  type AccountHeld,
-  type DirectoryRefusalCode,
-  type DirectoryReplayed,
-  type QuorumChange,
-  type CommitteeKey,
-  type Directory,
-  type DirectoryFiling,
-  type DirectorySeat,
-  type FiledKind
-} from '../../../src/midnight/seat-directory.js';
-import type { AccountHoldersRead, RecordsKeyStatement } from 'midnight-identity/profile/records-key';
-import type { LeafOf, SeatOpening } from '../../../src/core/seat-opening.js';
-import {
-  approvedInvitationOf,
-  approvedInvitationRefusal,
-  proposalsTheirSaltsMake,
-  seatInvitationRefusal,
-  type ProposalIdentityOf,
-  type SignedSeatInvitation
-} from '../../../src/core/invitation.js';
-import { seatsTakenAsked, type InvitedSeatsRead } from './seat-not-read-on-the-chain.js';
-
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
-import type { DeviceRecords, DeviceSigner } from './deposit-on-device.js';
-import type { AccountDeployed } from './governed-call-builder.js';
-import {
-  companyRecordEntry,
-  directoryEntry,
-  proposalEntry,
-  recordKeyOf,
-  runEntry,
-  type RecordRead
-} from '../../../src/midnight/record-manifest.js';
-import { transitionStopSaid, type CheckedHead, type TransitionStop } from '../../../src/midnight/record-tree.js';
+import type { AccountHoldersRead, RecordsKeyStatement } from 'midnight-identity/profile/records-key';
+
+import { fromHex, type Hex } from '../../../src/core/crypto.js';
+import { type ProposalIdentityOf } from '../../../src/core/invitation.js';
+import type { LeafOf, SeatOpening } from '../../../src/core/seat-opening.js';
+import type { Account } from '../../../src/core/types.js';
+import { messageOf } from '../../../src/core/what-was-thrown.js';
+import { recordsKeypairFrom } from '../../../src/midnight/company-nonce-secret.js';
+import type { OwnCopyOpener } from '../../../src/midnight/on-chain-seal.js';
+import { directoryEntry, type RecordRead } from '../../../src/midnight/record-manifest.js';
+import { type CheckedHead } from '../../../src/midnight/record-tree.js';
 import {
   askedFor,
   DIRECTORY,
@@ -79,30 +23,78 @@ import {
   type RecordsAsked,
   type RecordsHeld
 } from '../../../src/midnight/records-held.js';
-import type { SealedCompanyRecord } from '../../../src/midnight/sealed-record-wire.js';
-import { ROSTER_ID } from '../../../src/core/roster-record.js';
-import { FOUNDING_KEY_EPOCH, stateRecordId } from '../../../src/core/founding-state.js';
+import { type SealedCompanyRecord, type WireRecord } from '../../../src/midnight/sealed-record-wire.js';
+import {
+  type AccountHeld,
+  type CommitteeKey,
+  type Directory,
+  type DirectoryFiling,
+  type DirectorySeat,
+  type FiledKind,
+  FILING_REFUSAL,
+  notOnTheChainNow,
+  type RetiredOnChain
+} from '../../../src/midnight/seat-directory.js';
+import { statementsCountedFor } from '../../../src/midnight/seat-records-keys.js';
+import type { PoolSigner } from '../../../src/midnight/vault-pool.js';
+import type { DeviceRecords, DeviceSigner } from './deposit-on-device.js';
+import { believedIn, memberHere, replaysOf } from './directory-replayed-here.js';
+import { type DirectoryReplaysKept } from './directory-replays-kept.js';
+import type { AccountDeployed } from './governed-call-builder.js';
+import {
+  type FilingJudge,
+  type FreshJudge,
+  HttpSealedPoolStore,
+  type ReadsThroughTheView,
+  RecordWithheld,
+  type ThroughTheView
+} from './http-sealed-pool-store.js';
+import { type HeldForReading } from './keys-by-purpose.js';
+import {
+  ANCHOR_REFUSAL,
+  type ListedOf,
+  type ListedStore,
+  NO_SIGNATURE,
+  olderKeyRefusal,
+  otherBytesRefusal,
+  pastAStop,
+  pastItsBoundaryHere,
+  RECORDS_KEY_NOT_ATTESTED,
+  refusalHere,
+  SEALED_UNDER_AN_OLDER_KEY,
+  withheldRefusal
+} from './record-refused-here.js';
+import { type InvitedSeatsRead } from './seat-not-read-on-the-chain.js';
+import { type StartedFrom } from './tree-kept-here.js';
 
 /**
- * **THIS DEVICE AS A SIGNER OF THE COMPANY'S VAULTS: ITS SEAT, AND THE RECORDS
- * KEY ITS WALLET GIVES FOR THE COMPANY.** A vault's pool and journals are
- * wrapped to the records key in each signer's own directory entry and filed
- * under their seat, so this device opens its copy with the records key worked
- * out from the company key its wallet released - never with a key the roster
- * names, which the service opens with a key it holds.
+ * This device as a signer of the company's vaults: its seat, and the records key worked out from the company key its
+ * wallet released, never from a key the roster names.
  */
-export const deviceSignerFrom = (seat: string, companyKey: Hex): DeviceSigner => {
+export const deviceSignerFrom = (seat: string, companyKey: Hex, ownCopy?: OwnCopyOpener): DeviceSigner => {
   const key = fromHex(companyKey);
-  return { signerId: seat.toLowerCase(), wrappingSecret: recordsKeypairFrom(key).secret, companyKey: key };
+  return {
+    signerId: seat.toLowerCase(),
+    wrappingSecret: recordsKeypairFrom(key).secret,
+    companyKey: key,
+    ...(ownCopy === undefined ? {} : { ownCopy })
+  };
 };
 
 /**
- * **WHO A VAULT'S POOL AND JOURNALS ARE WRAPPED TO: EVERY SEAT THIS DEVICE
- * BELIEVES NOW**, read afresh for each write - an entry its own wallet signed,
- * whose opening proves that wallet's key for its seat, for a records key that
- * wallet attested, not retired, and its seat held - each under its seat, to the
- * records key its entry names. A seat with no entry yet is given no copy; it
- * is wrapped in on the first write after its entry is filed.
+ * Why this device does not believe a seat now, or null: its records key attested by its own wallet, not retired, and the
+ * seat held. The one rule for who vault records and secrets go to, and whose wallet raised an invitation.
+ */
+export const seatNotBelievedHere = (here: DirectoryHere, seat: DirectorySeat): string | null => {
+  if (here.another.has(seat.seat)) return 'its own wallet has not attested the records key its directory entry names';
+  if (seat.retired !== null) return 'it has retired';
+  const off = notOnTheChainNow(seat, here.holders);
+  return off === null ? null : FILING_REFUSAL[off].replace(/^it is signed by a seat /u, 'it is a seat ');
+};
+
+/**
+ * Who a vault's pool and journals are wrapped to, read afresh for each write: every seat this device believes now, under
+ * its seat, to the records key its entry names; a seat with no entry yet is wrapped in at the first write after it.
  */
 export const readersIn = (directory: DirectoryRead) => ({
   signers: async (): Promise<readonly PoolSigner[]> => {
@@ -136,12 +128,8 @@ export const attestedIn = (
   });
 
 /**
- * **THE STATEMENT A RETIREMENT CARRIES FOR ITS LEAVING SEAT**, taken from the
- * roster this device opened (`attestedIn`) when the retirement is raised: the
- * records-key statement the seat's own wallet signed for that seat, exactly as
- * signed, naming the records key its directory entry wraps to. Null for a seat
- * already retired, and where no statement counts for it or one names another
- * key: then no retirement can carry it, and none is raised.
+ * The records-key statement a retirement carries for its leaving seat, exactly as the seat's own wallet signed it; null
+ * for a seat already retired, or where no statement counts for it or one names another key than its entry wraps to.
  */
 export const leaversStatementIn = (
   attested: readonly { committeeKey: CommitteeKey; statement: RecordsKeyStatement }[],
@@ -163,10 +151,8 @@ export interface DirectoryHereDeps {
   readonly label: CompanyLabel;
   readonly accountId: string;
   /**
-   * The company's keys as this device holds them, or a reader's purpose keys, from which the roster key every entry's
-   * proof is sealed under is worked out; a bare key is the one key of a company never changed. Each entry's proof is tried with every key held,
-   * which a page finds from the directory's own changes of the key before any is believed (`keysInTheFilings`); belief
-   * stays the replay's.
+   * The company's keys as this device holds them, or a reader's purpose keys; each entry's proof is tried with every key
+   * held (`keysInTheFilings`), a bare key being the one key of a company never changed.
    */
   readonly viewingKey: HeldForReading;
   /** Who holds the account now and its approval threshold, as the person's own wallet read it for this read. */
@@ -174,58 +160,46 @@ export interface DirectoryHereDeps {
   /** The records-key statements in the roster this device opened. */
   readonly attested: () => Promise<readonly { committeeKey: CommitteeKey; statement: RecordsKeyStatement }[]>;
   /**
-   * **THE LEAF EACH OPENING MAKES, WORKED OUT IN THIS DEVICE'S VAULT WORKER**
-   * with the account's own `signerLeaf`, in the order asked, null where one
-   * could not be: what every directory entry's opening is checked against
-   * before the directory is replayed. Never the service's word.
+   * The leaf the account's own `signerLeaf` makes of each opening, in this device's vault worker, in the order asked, null
+   * where it could not: what every entry's opening is checked against before the replay, never the service's word.
    */
   readonly leaves: (openings: readonly SeatOpening[]) => Promise<readonly (string | null)[]>;
   /**
-   * The seat each invitation made by address took, by its proposal's identity on chain, read in this device's vault
-   * worker from the account's own history (`seatsInvitedIn`): null where no seating call closed it; a seating the
-   * worker cannot read is refused. Absent, asking it is a read not made (`seatsTakenAsked`), which stops the read.
+   * The digest the company's account recorded for each seat's retirement as it carried that seat's removal, null where
+   * it holds none, as the person's own wallet reads the account: what a retirement in the directory is believed from.
+   */
+  readonly retiredOnChain: (seats: readonly string[]) => Promise<ReadonlyMap<string, string | null>>;
+  /**
+   * The seat each invitation made by address took, read in this device's vault worker from the account's history
+   * (`seatsInvitedIn`), null where no seating call closed it; absent, the read stops (`seatsTakenAsked`).
    */
   readonly invitedSeats?: InvitedSeatsRead;
   /**
-   * A proposal's identity on the chain from its change and salt, worked out in this device's vault worker with the
-   * account's own functions: what an invitation made by address is checked to make before the seat it took is
-   * believed (`invitationMakesItsProposal`). Absent on a device that cannot work it out, where no seat is believed from
-   * an invitation made by address.
+   * A proposal's identity on chain from its change and salt, worked out in this device's vault worker: what an invitation
+   * made by address must make (`invitationMakesItsProposal`); absent, no seat is believed from such an invitation.
    */
   readonly proposalIdentity?: ProposalIdentityOf;
   /**
-   * **THE COMPANY'S RECORDS AS THE HEAD ON CHAIN HOLDS THEM, FOR WHAT THIS READ
-   * ASKED** (`recordsHeldHere`), read with the directory just believed: every
-   * header since the last head this device checked, checked, up to the head the
-   * account's history holds at the indexer the person's own wallet names; the
-   * leaves of what was asked, proven against the root it binds; and who held
-   * the account as each directory version was anchored (`held`).
+   * The company's records for what this read asked, read with the directory just believed (`recordsHeldHere`): headers
+   * checked up to the head at the wallet's indexer, the leaves asked proven against it, who held each version (`held`).
    */
   readonly anchored: (directory: DirectoryBelieved, asked: RecordsAsked) => Promise<RecordsHeldHere>;
   /**
-   * Where this read finds and keeps replays of the directory, in memory only
-   * (`directoryReplaysInMemory`); absent, the page's own.
+   * Where this read finds and keeps replays of the directory, in memory only (`directoryReplaysInMemory`); absent, the
+   * page's own.
    */
   readonly kept?: DirectoryReplaysKept;
 }
 
 /**
- * Per version of the company's directory: who held the account as the batch
- * that anchored it named them - the approvals it required and the seats its
- * signer tree's leaves name, which that batch's anchor call checked as it ran;
- * null when it may be anchored and that is not known (past a header this
- * device could not check, or the leaves do not make the root the header
- * names); undefined while it is not yet anchored. What a filing of that
- * version is counted against (`believedDirectory`).
+ * Per directory version, who held the account as the batch that anchored it named them: null when that is not known
+ * past a header this device could not check, undefined while not yet anchored. What a filing of it is counted against.
  */
 export type HeldAsAnchored = (version: number) => AccountHeld | null | undefined;
 
 /**
- * **THE SEATS THE COMPANY'S FIRST HEADER NAMES**: every leaf but the
- * vacant-slot one that the company's first header names, when those leaves
- * make the signer root its anchor call checked; null when they do not; absent
- * while nothing is anchored or founding was not asked. What the founding seat
- * is read from (`foundingSeatHere`).
+ * The seats the company's first header names, every leaf but the vacant one, when they make the signer root its anchor
+ * call checked; null when they do not; absent while nothing is anchored or founding was not asked (`foundingSeatHere`).
  */
 interface FirstAnchorSeats {
   readonly firstSeats?: readonly string[] | null;
@@ -234,10 +208,8 @@ interface FirstAnchorSeats {
 }
 
 /**
- * The company's records as one read holds them, with who held the account as
- * each directory version was anchored, and - when a header on the chain's path
- * could not be checked because the directory it was judged by was not served
- * whole - the first version the service left out or served as other bytes.
+ * The company's records as one read holds them, with who held the account as each directory version was anchored and,
+ * where a header could not be checked for want of the directory, the first version left out or served as other bytes.
  */
 export type RecordsHeldHere = RecordsHeld & {
   readonly held?: HeldAsAnchored;
@@ -248,10 +220,8 @@ export type RecordsHeldHere = RecordsHeld & {
   readonly seenWaiting?: ReadonlyMap<string, number>;
   readonly directoryServed?: { readonly version: number; readonly without: boolean };
   /**
-   * Where this device began checking the company's records, when not from its
-   * first batch: the head a payroll run's approvers vouched for, the records
-   * then checked back to that run's time by them, or the header before the
-   * latest for a company one key holds. A state a screen can read.
+   * Where this device began checking the company's records when not from its first batch: the head a payroll run's
+   * approvers vouched for, or the header before the latest for a company one key holds.
    */
   readonly checkedFrom?: StartedFrom;
   /**
@@ -260,360 +230,91 @@ export type RecordsHeldHere = RecordsHeld & {
    */
   readonly recovered?: { readonly resumedFrom: CheckedHead; readonly gaveUpTo: number };
   /**
-   * The filing keys of the seats an approved removal is about, each with the boundary its raise signed, as the read
-   * was given them (`AnchorDoors.leaving`); absent where it was given none. No version such a seat files past its
-   * boundary is anchored or believed (`pastTheRaisedBoundary`).
+   * The filing keys of the seats an approved removal is about (`AnchorDoors.leaving`) and of every retired seat, each with
+   * its boundary at its removal's raise; no version such a seat files past it is anchored or believed.
    */
   readonly leaving?: LeavingBoundaries;
+  /** The filing keys of leaving or retired seats whose removal's raise head this device could not reach: none of theirs is believed. */
+  readonly leftUnchecked?: ReadonlySet<string>;
   /**
-   * The batch whose anchor left `head`, among the heads this device checked itself (-1 for the empty head); null for a
-   * head it did not check. What a removal's boundary is judged at: the anchored head its raise names.
+   * The batch whose anchor left a landed `head` (-1 for the empty head), walking this device's check back to it when it
+   * started later; null when no header the service gives makes it. A removal's boundary is judged there.
    */
-  readonly seqOfHead?: (head: string) => number | null;
-  /**
-   * The batch whose anchor left the newest head in the account's history at the wallet's indexer that landed in a
-   * block whose time is set and at or before `cutoff` (milliseconds of block time): `none` where no head landed by
-   * then, or where that head is older than every head this device checked; `unread` where it is one this device did
-   * not check because its check stopped short of it. A head superseded within its block, or landed in a block the
-   * indexer gives no time for, is never that head. What a removal's raise is held to: the head it names may not be older.
-   */
-  readonly newestLandedBy?: (cutoff: number) => { readonly seq: number } | 'none' | 'unread';
+  readonly seqAtHead?: (head: string) => Promise<number | null>;
 } & FirstAnchorSeats;
 
 /**
- * **THE SEATS AN APPROVED REMOVAL IS ABOUT, BY FILING KEY, EACH WITH THE
- * BOUNDARY ITS RETIREMENT KEEPS**: the last version of each record it filed,
- * as the removal's own raise names them. The boundary signed at the raise is
- * final; it binds once the removal is approved (`leavingBoundariesHere`).
+ * Leaving seats by filing key, each with the last version of each record it filed that the anchored head at its
+ * removal's raise holds (`leavingBoundariesHere`, `retiredBoundariesIn`).
  */
 export type LeavingBoundaries = ReadonlyMap<string, Readonly<Record<string, number>>>;
 
-/**
- * Whether `version` of the record counted under `recordKey`, filed by
- * `filer`, is past the boundary the raise of `filer`'s removal signed, in
- * `leaving`: one no device anchors or believes. False for a seat `leaving`
- * does not name.
- */
-export const pastTheRaisedBoundary = (
-  leaving: LeavingBoundaries | undefined,
-  filer: string,
-  recordKey: string,
-  version: number
-): boolean => {
-  const boundary = leaving?.get(filer.toLowerCase());
-  return boundary !== undefined && version > (boundary[recordKey] ?? 0);
-};
-
-/** **THE DIRECTORY, AND THE COMPANY'S RECORDS FOR WHAT A READ ASKS, READ AFRESH** (`directoryHere`): the door every reader is given. */
+/** The directory, and the company's records for what a read asks, read afresh (`directoryHere`): every reader's door. */
 export type DirectoryRead = (asked?: RecordsAsked) => Promise<DirectoryHere>;
 
 /** A company's directory as this device believes it, before the company's records are read with it. */
 export type DirectoryBelieved = Omit<DirectoryHere, 'records'>;
 
 /**
- * A company's directory as this device believes it for one read, with the read
- * of the chain it was believed against and the company's records as the head
- * on chain holds them, for what the read asked.
+ * A company's directory as this device believes it for one read, with the chain read it was believed against and the
+ * company's records as the head on chain holds them for what the read asked.
  */
 export interface DirectoryHere {
   /** The company's records as the head on chain holds them for this read: what every record read here is believed by. */
   readonly records: RecordsHeld &
     FirstAnchorSeats &
-    Pick<RecordsHeldHere, 'checkedFrom' | 'leaving' | 'seqOfHead' | 'newestLandedBy' | 'held'>;
+    Pick<RecordsHeldHere, 'checkedFrom' | 'leaving' | 'leftUnchecked' | 'seqAtHead' | 'held'>;
   readonly dir: Directory;
   readonly holders: AccountHoldersRead;
-  /**
-   * What this device's vault worker made of every entry's opening for this
-   * read: the leaf the account's own `signerLeaf` makes of it, null for one it
-   * was not asked. What a seat's wallet key is proved against here.
-   */
+  /** The leaf the account's own `signerLeaf` makes of each entry's opening for this read, null for one not asked. */
   readonly leafOf: LeafOf;
+  /** What the account recorded for each seat a retirement names and each seat claimed that it no longer holds. */
+  readonly retiredOnChain: RetiredOnChain;
   /** The seats whose entry names a wrapping key their own wallet did not attest. */
   readonly another: ReadonlySet<string>;
   /**
-   * **THE DIRECTORY AS IT STOOD AT AN EARLIER VERSION**: the filings this read
-   * was given up to `version`, replayed by the same rules as `dir`, with each
-   * filing's digest as its entry in the company's records names it. Each
-   * version anchored is counted against who held the account as it was
-   * anchored (`held`, or this read's own once its records are read). Null past
-   * the filings given. The same version asked again with the same `held` in one
-   * read is answered from the first answer, and a replay kept of the same
-   * filings judged the same way is gone on from (`directoryWithItsRecordsHere`).
+   * The directory as it stood at `version`, replayed by the same rules as `dir` with each filing's digest, each anchored
+   * version counted against who held the account then (`held`); null past the filings given.
    */
   readonly at: (
     version: number,
     held?: HeldAsAnchored
   ) => { readonly dir: Directory; readonly digests: readonly Hex[] } | null;
   /**
-   * **THE DIRECTORY VERSIONS THE COMPANY'S RECORDS PASSED OVER**, as served:
-   * filed, never entered, a later version anchored past each. None of their
-   * changes is applied; each is said, with its way out (`passedOverSaid`): a
-   * claim among them is filed again as a new version by its own seat's device,
-   * and a quorum's change under its own signatures by a device that may anchor.
+   * The directory versions the company's records passed over, as served: filed, never entered, a later version anchored
+   * past each. None is applied; each is said with its way out (`passedOverSaid`).
    */
   readonly passedOver?: readonly DirectoryFiling[];
-  /**
-   * **EVERY QUORUM'S CHANGE NOT APPLIED** - a retirement - by the
-   * version its signatures were made for, oldest first, with its change: what
-   * a device files again (`refiled`) when the replay would believe it filed as
-   * the next version. A change of the company's key is never here: one passed
-   * over is made again on the key the directory holds, never filed again.
-   */
-  readonly notApplied?: readonly KeptChange[];
-  /** Each quorum's change filed again and not applied, with why (`refiledRefusalOf`): said by `passedOverSaid`. */
-  readonly refiledRefused?: readonly {
-    readonly version: number;
-    readonly signedAt: number;
-    readonly why: DirectoryRefusalCode;
-  }[];
-  /**
-   * **THESE CHANGES FILED AGAIN**, in this order, as the directory's next
-   * versions: the filings this read's replay would apply, each as the next
-   * version after those before it, and why each other one would not be.
-   */
-  readonly refiled?: (changes: readonly KeptChange[]) => {
-    readonly filed: readonly DirectoryFiling[];
-    readonly refused: ReadonlyMap<number, DirectoryRefusalCode>;
-    /** The changes held back, by the version each was signed for: the first waits for a seat's own entry to be filed again. */
-    readonly waiting: ReadonlySet<number>;
-  };
-  /**
-   * The versions a signed change was signed for whose filing - as that version,
-   * or filed again later - is applied and anchored: what a device that kept it
-   * lets go of.
-   */
-  readonly anchoredAgain?: ReadonlySet<number>;
   /** The directory versions this read's replay refused: filed, and never applied, so nothing waits for their anchor. */
   readonly refusedAt?: ReadonlySet<number>;
 }
 
-/** A quorum's change, by the version its signatures were made for. */
-type KeptChange = { readonly signedAt: number; readonly change: QuorumChange };
-
-/** Said wherever a read meets a header it could not check: nothing past it is believed. */
-const pastAStop = (stop: TransitionStop): string =>
-  `the company's records cannot be read past a batch this device cannot open: ${transitionStopSaid(stop)}`;
-
-/** The parts of an opening its leaf is made from, as one key. */
-const leafKeyOf = (o: Pick<SeatOpening, 'publicKey' | 'blinding' | 'scope'>): string =>
-  `${String(o.publicKey).toLowerCase()}:${String(o.blinding).toLowerCase()}:${String(o.scope).toLowerCase()}`;
-
-/** Why no seat of a directory is believed when the chain could not be read for the seats its signer invitations' proposals took. */
-const SEATS_NOT_READ =
-  'this page could not check the network for the seat each signer invitation took, so it shows no signers from that list. Nothing was changed. Reload the page';
-
 /**
- * **HOW THIS DEVICE JUDGES EVERY ENTRY, AS A MEMBER**: each entry's proof
- * opened with each of the company's keys this device holds, and what this device's vault worker
- * makes of every opening in them, asked once for the whole read, before the
- * directory is replayed: the replay stays synchronous and checks each opening
- * against these leaves, so the leaf of an opening the worker was not asked
- * about is null and proves nothing. A worker answer of the wrong length is
- * refused. `leafAt` gives, per filing in order, the leaf of the opening its
- * entry's proof opened to, and undefined for a filing with none. Every
- * invitation an entry carries (for a re-issue, the one it replaces,
- * `approvedInvitationOf`) has the proposal its own salt makes worked out the
- * same way, before the replay (`proposalsTheirSaltsMake`), and the chain is
- * asked the seat each such proposal took, by address or by a link or a code. Only a signed seat invitation naming a proposal of thirty-two bytes
- * (`seatInvitationRefusal`) is asked about: the chain is asked about every
- * claim's invitation at once, so one claim's malformed invitation must not
- * fail the read of every seat. Any other proves no seat. Throws
- * `SeatNotReadOnTheChain` when the chain's history cannot be read for the
- * seats those invitations took: a read not made is never taken as no seat.
+ * The directory served is at least the one anchored, byte for byte: served older, or with other bytes at a version,
+ * it would have a seat believed or not on a directory nobody filed.
  */
-const memberHere = async (
-  deps: Pick<DirectoryHereDeps, 'leaves' | 'accountId' | 'viewingKey' | 'invitedSeats' | 'proposalIdentity'>,
+function servedAtLeastAnchored(
   filings: readonly DirectoryFiling[],
-  /** The seat the account's deploy seated, as the person's own wallet read it: the one entry believed without an invitation. */
-  founding: string | null
-): Promise<{ judge: EntryJudge; leafOf: LeafOf; leafAt: (index: number) => string | null | undefined }> => {
-  const proofOf = proofsOpenedWith(deps.accountId, keysByPurpose(deps.viewingKey).everyEpoch());
-  const openings = new Map<string, SeatOpening>();
-  const openedAt: (string | undefined)[] = [];
-  const raised: SignedSeatInvitation[] = [];
-  for (const f of filings) {
-    const invited = f?.change?.kind === 'claim' ? proofOf(f.change.entry)?.invited : undefined;
-    const approved =
-      invited === undefined || seatInvitationRefusal(invited) !== null ? undefined : approvedInvitationOf(invited);
-    if (approved !== undefined && approvedInvitationRefusal(approved, null) === null) raised.push(approved);
-    const o = f?.change?.kind === 'claim' ? proofOf(f.change.entry)?.opening : undefined;
-    openedAt.push(o === undefined ? undefined : leafKeyOf(o));
-    if (o !== undefined) openings.set(leafKeyOf(o), o);
-  }
-  const proposals = new Set(raised.map((i) => i.terms.proposal!.toLowerCase()));
-  const asked = [...openings.values()];
-  const leaves = asked.length === 0 ? [] : await deps.leaves(asked);
-  if (!Array.isArray(leaves) || leaves.length !== asked.length) {
+  records: Pick<RecordsHeldHere, 'directory'>,
+  directoryServed: RecordsHeldHere['directoryServed']
+): void {
+  const found = [...records.directory].find(
+    ([v, d]) => filings[v - 1] === undefined || directoryEntry(filings[v - 1]!).digest !== d.digest
+  );
+  const back =
+    found === undefined ? directoryServed : { version: found[0], without: filings[found[0] - 1] === undefined };
+  if (back !== undefined) {
     throw new Error(
-      "this device could not work out the leaves of its company's seats, so no seat in its directory is believed. Reload the page"
+      `the company's directory was served ${back.without ? 'without' : 'with other bytes at'} ` +
+        `version ${back.version}, which the company's records anchor on chain, so no seat in it is believed. Reload the page; if it ` +
+        "happens again, the service is withholding the company's directory"
     );
   }
-  const made = new Map(
-    asked.map((o, i) => [leafKeyOf(o), typeof leaves[i] === 'string' ? leaves[i]!.toLowerCase() : null])
-  );
-  const leafOf: LeafOf = (o) => made.get(leafKeyOf(o)) ?? null;
-  const leafAt = (i: number) => (openedAt[i] === undefined ? undefined : (made.get(openedAt[i]!) ?? null));
-  /* A history that cannot be read stops the read, so an invited seat is never left out for a read not made. */
-  const seated = proposals.size === 0 ? {} : await seatsTakenAsked(deps.invitedSeats, [...proposals], SEATS_NOT_READ);
-  const invitedLeafOf = (proposal: string): string | null => {
-    const leaf = Object.hasOwn(seated, proposal) ? seated[proposal] : null;
-    return typeof leaf === 'string' ? leaf.toLowerCase() : null;
-  };
-  const proposalMadeBy = await proposalsTheirSaltsMake(raised, deps.proposalIdentity);
-  return { judge: asAMember(proofOf, leafOf, founding, invitedLeafOf, proposalMadeBy), leafOf, leafAt };
-};
-
-/** The replays of each company's directory this page keeps, for a read given no `kept` of its own. */
-const replaysKeptHere = directoryReplaysInMemory();
-
-/**
- * **THE DIRECTORY THIS DEVICE BELIEVES, READ AFRESH, WITH THE COMPANY'S RECORDS
- * FOR WHAT THIS READ ASKED.** Replayed against the account this person's own
- * wallet read who holds, and the only one an entry or a statement is believed
- * for. Every filing, who holds the account and the records are read afresh;
- * the replay goes on from one kept of the same filings judged the same way
- * (`directoryWithItsRecordsHere`). Throws when anything it reads cannot be
- * read, and while the company's records cannot be read past a header this
- * device could not check.
- */
-export const directoryHere = async (deps: DirectoryHereDeps, asked: RecordsAsked = {}): Promise<DirectoryHere> => {
-  const here = await directoryWithItsRecordsHere(deps, asked);
-  /*
-   * **NO DIRECTORY IS BELIEVED PAST A HEADER THIS DEVICE COULD NOT CHECK.** It
-   * may anchor a version of the directory - a retirement - and who
-   * held the account as it was anchored cannot be said, so who may act, who is
-   * wrapped to and the roster are refused here, as every record read past it is.
-   */
-  if (here.records.stopped !== null) throw new Error(pastAStop(here.records.stopped));
-  return here;
-};
-
-type HoldersHere = Awaited<ReturnType<DirectoryHereDeps['holders']>>;
-type MemberHere = Awaited<ReturnType<typeof memberHere>>;
-
-/**
- * The replays of `filings` this read makes, each gone on from the longest replay kept of the same filings judged the
- * same way (`kept`): what each version is judged by (`markAt`), its digest (`digestAt`), and the first `n` filings
- * replayed against `asAnchored` (`replayOf`), whose `keep` keeps the replay as it stood after `keepAt`.
- */
-function replaysOf(
-  deps: DirectoryHereDeps,
-  filings: readonly DirectoryFiling[],
-  holders: HoldersHere,
-  founding: string | null,
-  member: MemberHere
-) {
-  const { judge, leafAt } = member;
-  /* Who holds the account now, and the approvals a change of who is seated needs on it, as the person's own wallet read them. */
-  const now: AccountHeld = { approvals: holders.approvals, seats: holders.seats, seatBar: holders.seatBar };
-  const kept = deps.kept ?? replaysKeptHere;
-  const judged = digestOfBody(
-    canonical({
-      company: deps.accountId,
-      label: deps.label,
-      account: holders.account,
-      founding,
-      keys: keysByPurpose(deps.viewingKey)
-        .everyEpoch()
-        .map((k) => k.keyFor('roster', deps.accountId))
-    })
-  );
-  const digests: Hex[] = [];
-  const digestAt = (i: number): Hex => (digests[i] ??= directoryEntry(filings[i]!).digest as Hex);
-  /* What a version is judged by: its filing, who held the account as it was judged (or the chain now), and its entry's leaf. */
-  const markAt = (i: number, asAnchored: HeldAsAnchored | undefined): string => {
-    const h = asAnchored?.(i + 1);
-    return canonical([
-      digestAt(i),
-      h === null ? 'unknown' : h === undefined ? { now } : { held: h },
-      leafAt(i) ?? null
-    ]);
-  };
-  /*
-   * The first `n` filings replayed against `asAnchored`, gone on from the longest replay kept of them; `keep` keeps it as
-   * it stood after `keepAt`, called only once the directory served is found whole.
-   */
-  const replayOf = (
-    n: number,
-    asAnchored: HeldAsAnchored | undefined,
-    keepAt?: number
-  ): { replayed: DirectoryReplayed; keep: () => void } => {
-    const marks = filings.slice(0, n).map((_, i) => markAt(i, asAnchored));
-    const from: KeptReplay | null = kept.longest(deps.accountId, judged, marks);
-    const replayed = directoryReplayed(
-      deps.accountId,
-      filings.slice(0, n),
-      deps.label,
-      holders.account,
-      judge,
-      now,
-      asAnchored,
-      {
-        ...(from === null ? {} : { from: from.state }),
-        ...(keepAt === undefined || keepAt < 1 ? {} : { keepAt })
-      }
-    );
-    const state = replayed.kept;
-    return {
-      replayed,
-      keep: () => {
-        if (state !== undefined && state.upTo > (from?.state.upTo ?? 0))
-          kept.keep(deps.accountId, { judged, marks: marks.slice(0, state.upTo), state });
-      }
-    };
-  };
-  return { now, digestAt, markAt, replayOf };
-}
-
-/** The directory `dir` as believed, with what it was at each version (`at`), each replay made once in this read. */
-function believedIn(
-  deps: DirectoryHereDeps,
-  filings: readonly DirectoryFiling[],
-  holders: HoldersHere,
-  attested: Awaited<ReturnType<DirectoryHereDeps['attested']>>,
-  leafOf: MemberHere['leafOf'],
-  replays: ReturnType<typeof replaysOf>
-): (dir: Directory, asAnchored?: HeldAsAnchored) => DirectoryBelieved {
-  const { digestAt, markAt, replayOf } = replays;
-  /* `at`'s answers in this read, by version and what each version was judged by. */
-  const atThisRead = new Map<string, Directory>();
-  return (dir, asAnchored) => {
-    const at = (version: number, held: HeldAsAnchored | undefined = asAnchored) => {
-      if (version < 0 || version > filings.length) return null;
-      const asked = canonical([version, filings.slice(0, version).map((_, i) => markAt(i, held))]);
-      let then = atThisRead.get(asked);
-      if (then === undefined) {
-        then = replayOf(version, held).replayed.dir;
-        atThisRead.set(asked, then);
-      }
-      return { dir: then, digests: filings.slice(0, version).map((_, i) => digestAt(i)) };
-    };
-    return {
-      dir,
-      holders,
-      leafOf,
-      another: seatsWithAnotherRecordsKey(dir, deps.label, holders.account, attested),
-      at
-    };
-  };
 }
 
 /**
- * **THE DIRECTORY AS REPLAYED, WITH THE RECORDS IT WAS REPLAYED WITH, WHETHER
- * OR NOT THEIR CHECK STOPPED.** For the one door that must see a stop to say
- * why: anchoring the company's records, which refuses on it in its own words
- * (`anchorTheRecordsHere`). Every reader acts on `directoryHere`.
- *
- * **A REPLAY IS KEPT, AND GONE ON FROM, ONLY FOR THE SAME FILINGS JUDGED THE
- * SAME WAY.** The directory as served, judged against the chain now, is kept
- * whole; the one judged against the company's records is kept up to the newest
- * version they anchor. Each is kept under the judge's inputs and, per version,
- * that filing's digest, who held the account as it was judged and the leaf of
- * its entry's opening, so a read replays only what follows the longest kept
- * replay all of these match. A directory served with other bytes, a judge given
- * other keys or leaves, or a version anchored under other holders misses it
- * and is replayed from version 1. A replay is kept only once the directory
- * served is found to hold every version the records anchor.
+ * The directory as replayed with its records, whether or not their check stopped, for the anchor door that must say why
+ * (`anchorTheRecordsHere`). A replay is kept, and gone on from, only for the same filings judged the same way.
  */
 export const directoryWithItsRecordsHere = async (
   deps: DirectoryHereDeps,
@@ -621,9 +322,9 @@ export const directoryWithItsRecordsHere = async (
 ): Promise<DirectoryHere> => {
   const [filings, holders, attested] = await Promise.all([deps.filings(), deps.holders(), deps.attested()]);
   const founding = typeof holders.founding === 'string' ? holders.founding : null;
-  const member = await memberHere(deps, filings, founding);
+  const member = await memberHere(deps, filings, founding, holders.seats);
   const replays = replaysOf(deps, filings, holders, founding, member);
-  const believedAs = believedIn(deps, filings, holders, attested, member.leafOf, replays);
+  const believedAs = believedIn(deps, filings, holders, attested, member, replays);
   const asServed = replays.replayOf(filings.length, undefined, filings.length);
   const { held, directoryServed, ...records } = await deps.anchored(believedAs(asServed.replayed.dir), asked);
   /*
@@ -640,226 +341,53 @@ export const directoryWithItsRecordsHere = async (
   const passedOver = neverEnteredIn(records, DIRECTORY).flatMap((v) =>
     filings[v - 1] === undefined ? [] : [filings[v - 1]!]
   );
-  const refiled = refilerOf(deps, filings, passedOver, {
-    holders,
-    judge: member.judge,
-    now: replays.now,
-    held,
-    replayed
-  });
-  const anchoredAgain = new Set(
-    filings.flatMap((f) =>
-      f.change.kind === 'retire' && replayed.replay.applied.has(f.version) && records.directory.has(f.version)
-        ? [f.signedAt ?? f.version]
-        : []
-    )
-  );
   return {
     ...believed,
     records: { ...records, held },
     passedOver,
-    refiledRefused: refiledRefusedIn(filings, replayed),
-    refiled,
-    anchoredAgain,
-    refusedAt: new Set(replayed.refused.keys()),
-    notApplied: notAppliedIn(filings, replayed)
+    refusedAt: new Set(replayed.refused.keys())
   };
 };
 
 /**
- * **WHAT A DIRECTORY VERSION PASSED OVER MEANS, AND THE WAY PAST IT**, or null
- * when none was. Its change is not applied, so the directory may disagree with
- * who holds the account on chain; it is never lost: a seat's own entry is filed
- * again, as a new version, at the next action that seat makes in its
- * wallet, and a change its quorum signed is filed again under the
- * signatures it was made with by a device that may anchor - or, where the
- * replay would not believe it filed again, why not. A change filed again and
- * not applied is said with why.
+ * The directory this device believes, read afresh with the company's records for what this read asked. Throws when
+ * anything it reads cannot be read, and while the records cannot be read past a header this device could not check.
  */
-export const passedOverSaid = (
-  here: Pick<DirectoryHere, 'passedOver' | 'refiledRefused' | 'notApplied' | 'refiled'>
-): string | null => {
+export const directoryHere = async (deps: DirectoryHereDeps, asked: RecordsAsked = {}): Promise<DirectoryHere> => {
+  const here = await directoryWithItsRecordsHere(deps, asked);
+  /*
+   * Who held the account as a version past an unchecked header was anchored cannot be said, so who may act, who is
+   * wrapped to and the roster are refused there, as every record read past it is.
+   */
+  if (here.records.stopped !== null) throw new Error(pastAStop(here.records.stopped));
+  return here;
+};
+
+/**
+ * What a directory version passed over means and the way past it, or null when none was: a seat's own entry is filed
+ * again at its next action, and a retirement when a signer who stays finishes the removal again.
+ */
+export const passedOverSaid = (here: Pick<DirectoryHere, 'passedOver'>): string | null => {
   const over = here.passedOver ?? [];
-  const refused = here.refiledRefused ?? [];
-  if (over.length === 0 && refused.length === 0) return null;
-  const claims = over.filter((f) => f.change.kind === 'claim').map((f) => f.version);
-  /* A quorum's change passed over is filed again; a change of key passed over is not, and is said only as passed over. */
-  const signed = [...new Set(over.filter((f) => f.change.kind === 'retire').map((f) => f.signedAt ?? f.version))];
-  /* Whether each change passed over would be believed filed again now, or why not: the replay's own answer. */
-  const answer = here.refiled?.(here.notApplied ?? []);
-  const wouldNot = answer?.refused ?? new Map<number, DirectoryRefusalCode>();
-  /* A change resting on a seat whose own entry was passed over waits for that entry to be filed again, and is filed after it. */
-  const waitsForItsEntry = (v: number) => answer?.waiting.has(v) === true;
-  const filedAgain = signed.filter((v) => !wouldNot.has(v));
-  /* A change passed over once more after it was filed again: what a service withholding it does. */
-  const again = filedAgain.filter((v) => over.filter((f) => (f.signedAt ?? f.version) === v).length > 1);
-  const passed =
-    over.length === 0
-      ? []
-      : [
-          `the company's records passed over version${over.length > 1 ? 's' : ''} ` +
-            `${over.map((f) => f.version).join(', ')} of its directory - never entered while a later version was anchored - so their changes are not applied` +
-            (claims.length > 0
-              ? `; the seat whose entry version ${claims.join(', ')} holds files it again in its next action in its wallet`
-              : '') +
-            (filedAgain.length > 0
-              ? `; the change signed for version ${filedAgain.join(', ')} is filed again, under the signatures it was ` +
-                'made with, at the next action a seat of the company that may anchor makes in its wallet' +
-                (filedAgain.some(waitsForItsEntry) ? ', once the entry of the seat it rests on is filed again' : '')
-              : '') +
-            (again.length > 0
-              ? `; the change signed for version ${again.join(', ')} was passed over again after it was filed again: if it keeps ` +
-                'happening, the service is withholding it from the devices that anchor'
-              : '')
-        ];
-  const said = (why: DirectoryRefusalCode) => DIRECTORY_REFUSAL[why].replace(/\.$/u, '');
-  const not = [
-    ...signed
-      .filter((v) => wouldNot.has(v))
-      .map((v) => `the change signed for version ${v} is not filed again: ${said(wouldNot.get(v)!)}`),
-    ...refused.map(
-      (r) =>
-        `version ${r.version}, the change signed for version ${r.signedAt} filed again, is not applied: ${said(r.why)}`
-    )
-  ];
-  return [...passed, ...not].join('; ');
-};
-
-/** Said wherever a company's founding seat is asked for before anything of the company is anchored on chain. */
-const NOT_FOUNDED_ON_CHAIN =
-  "the company's founding records are not anchored on chain yet, so its founding seat cannot be " +
-  'said. Its founding signer anchors them by opening the company on their own device';
-
-/** What a read asks to say who founded the company: its first header, and its first state and roster. */
-export const FOUNDING_ASKED: RecordsAsked = Object.freeze({ founding: true });
-
-/**
- * **THE FOUNDING SEAT'S ENTRY, AS THIS DEVICE BELIEVES IT**, or why not. The
- * founding seat is read from the company's first header on chain: the one seat
- * it names, its leaves making the signer root its anchor call checked, and the
- * seat that signed it. That batch is anchored by the founding signer's device
- * before a second signer can be seated, so a first header naming more than one
- * seat names no founding seat. Its entry is the one the directory believes for
- * that seat: a claim is believed only on an opening that proves the wallet key
- * the seat's leaf commits to, so a claim to that seat signed by any other
- * wallet is never believed, whenever it was filed. The entry is kept whether
- * the seat is held now or not. And the account must have been held by that
- * seat's own wallet alone from its deploy (`heldFromTheStartRefusal`): one held
- * any other way has no founding seat. The one rule for which seat founded the
- * company. Asked of a read made with `FOUNDING_ASKED`.
- */
-export const foundingSeatHere = (here: DirectoryHere): DirectorySeat | string => {
-  const first = here.records.first;
-  if (first === undefined) {
-    if (here.records.stopped !== null && here.records.reached.seq < 0) return pastAStop(here.records.stopped);
-    return 'this read did not ask who founded the company, so its founding seat is not said. Reload the page';
-  }
-  if (first === null) return here.records.stopped === null ? NOT_FOUNDED_ON_CHAIN : pastAStop(here.records.stopped);
-  const seats = here.records.firstSeats;
-  if (seats === undefined || seats === null) {
-    return (
-      "the seats the company's first anchor names do not make the signer root its anchor call checked, so its founding " +
-      "seat cannot be said. Tell the company's other seats"
-    );
-  }
-  if (seats.length !== 1) {
-    return (
-      `the company's first anchor was made with ${seats.length} seats on its account, so its founding records were not ` +
-      'anchored before a second signer was seated and no seat can be said to have founded it. Create the company again'
-    );
-  }
-  const seat = here.dir.seats.find((s) => s.seat === seats[0]!.toLowerCase());
-  if (seat === undefined)
-    return "the seat the company's first anchor names has no entry in its directory that this device believes";
-  if (seat.signingKey !== first.anchoredBy.publicKey.toLowerCase()) {
-    return (
-      "the company's first anchor was not made by the one seat its account held then, so no seat can be said to have " +
-      "founded it. Tell the company's other seats"
-    );
-  }
-  return heldFromTheStartRefusal(here.records.deployed, seat) ?? seat;
+  if (over.length === 0) return null;
+  const versionsOf = (kind: string) => over.filter((f) => f.change.kind === kind).map((f) => f.version);
+  const claims = versionsOf('claim');
+  const retirements = versionsOf('retire');
+  return (
+    `the company's records passed over version${over.length > 1 ? 's' : ''} ` +
+    `${over.map((f) => f.version).join(', ')} of its directory - never entered while a later version was anchored - so their changes are not applied` +
+    (claims.length > 0
+      ? `; the seat whose entry version ${claims.join(', ')} holds files it again in its next action in its wallet`
+      : '') +
+    (retirements.length > 0
+      ? `; the retirement version ${retirements.join(', ')} holds is filed again when a signer who stays finishes that removal again in their wallet`
+      : '')
+  );
 };
 
 /**
- * **WHY THE COMPANY'S ACCOUNT WAS NOT HELD BY ITS FOUNDING SEAT'S OWN WALLET
- * FROM ITS DEPLOY**, or null when it was: deployed seating that one seat alone,
- * held by that seat's own committee key alone at a threshold of one, with no
- * update made yet and no circuit of the second creation step - so the record
- * anchor reached the account only through an update that wallet signed, and
- * no first anchor could be made before it did. A deploy itself is signed by
- * nobody, so this is what the chain can show; that the wallet signs that update
- * only on the device that made the seat is the wallet's to hold. An account
- * held any other way, the one the service makes on its own path included, has
- * no founding seat.
- */
-const heldFromTheStartRefusal = (deployed: AccountDeployed | null | undefined, seat: DirectorySeat): string | null => {
-  const none =
-    "the company's account was not held by its founding signer's own wallet alone from its deploy, so it has no founding " +
-    "seat this device believes. Create the company again from its founding signer's device";
-  if (deployed === undefined || deployed === null) return none;
-  const key = deployed.committee[0];
-  const own = seat.committeeKey;
-  const heldByTheSeat =
-    deployed.committee.length === 1 &&
-    deployed.threshold === 1 &&
-    key !== undefined &&
-    own !== undefined &&
-    key.tag.toLowerCase() === own.tag.toLowerCase() &&
-    key.value.toLowerCase() === own.value.toLowerCase();
-  const seatedAlone = deployed.seats.length === 1 && deployed.seats[0]!.toLowerCase() === seat.seat;
-  return heldByTheSeat && seatedAlone && deployed.updates === 0 && !deployed.ranSecondStep ? null : none;
-};
-
-/**
- * **WHY THIS DEVICE DOES NOT BELIEVE A RECORD THE COMPANY WAS FOUNDED WITH**,
- * or null when it does: the founding seat must be one (`foundingSeatHere`), the
- * record must be what `shape` says it is under that seat's signing key, and the
- * company's first header must hold that very version of it, entered by that
- * seat - the records a company is founded with are anchored in its first batch
- * and in no later one. The one rule for its first state and its first roster.
- */
-export const foundingRecordRefusalHere = (
-  here: DirectoryHere,
-  rec: SealedCompanyRecord,
-  shape: (foundingSigningKey: string) => string | null
-): string | null => {
-  const seat = foundingSeatHere(here);
-  if (typeof seat === 'string') return seat;
-  const why = shape(seat.signingKey);
-  if (why !== null) return why;
-  const entry = companyRecordEntry(rec);
-  const anchored = (here.records.history.get(recordKeyOf(entry)) ?? []).find((x) => x.version === entry.version);
-  if (anchored === undefined || anchored.batch !== 0) {
-    return "the company's first anchor does not hold it, so it is not a record the company was founded with";
-  }
-  if (anchored.digest !== entry.digest) return ANCHOR_REFUSAL['not-the-anchored-bytes'];
-  if (anchored.filedBy !== seat.signingKey) return ANCHOR_REFUSAL['not-the-filers-entry'];
-  return null;
-};
-
-/**
- * **WHETHER THE COMPANY IS FOUNDED ON CHAIN**: its founding seat said, and its
- * first header holding its first state and its first roster, each entered by
- * that seat. Null when it is; why not when it is not. Asked before a second
- * signer is seated, so the founding seat is never one of two.
- */
-export const foundedOnChainHere = (here: DirectoryHere): string | null => {
-  const seat = foundingSeatHere(here);
-  if (typeof seat === 'string') return seat;
-  const held = (kind: 'state' | 'roster', id: string) =>
-    (here.records.history.get(recordKeyOf({ store: 'company', kind, id })) ?? []).some(
-      (x) => x.version === 1 && x.batch === 0 && x.filedBy === seat.signingKey
-    );
-  if (!held('state', stateRecordId(FOUNDING_KEY_EPOCH)) || !held('roster', ROSTER_ID)) {
-    return "the company's first anchor does not hold its first state and its first roster, entered by its founding seat";
-  }
-  return null;
-};
-
-/**
- * Why a version of a record read as the newest is not known to be the newest
- * the company's records name, or null when it is: a newer version entered,
- * anchored or not, or a header this device could not check, which may hold one.
+ * Why a version read as the newest is not known to be the newest the company's records name, or null: a newer version
+ * entered, anchored or not, or a header this device could not check, which may hold one.
  */
 export const newerNamedRefusal = (here: DirectoryHere, read: RecordRead): string | null => {
   if (here.records.stopped !== null) return pastAStop(here.records.stopped);
@@ -869,79 +397,8 @@ export const newerNamedRefusal = (here: DirectoryHere, read: RecordRead): string
 };
 
 /**
- * **WHY THIS DEVICE DOES NOT BELIEVE A FILING NOT YET ANCHORED**, signed by
- * `filer`, of kind `kind`, counted under `recordKey` at `version`, by the
- * directory it believes now; or null when it does. The rule for what the
- * anchor does not hold yet: the next anchor judges it the same way.
- */
-const filingRefusalNow = (
-  here: DirectoryBelieved,
-  filer: Hex | null,
-  kind: FiledKind,
-  recordKey: string,
-  version: number
-): string | null => {
-  if (filer === null) return NO_SIGNATURE;
-  const seat = here.dir.seats.find((x) => x.signingKey === filer.toLowerCase());
-  if (seat !== undefined && here.another.has(seat.seat)) {
-    return RECORDS_KEY_NOT_ATTESTED;
-  }
-  const refused = filingRefusalOf(here.dir, here.holders, filer, kind, recordKey, version);
-  return refused === null ? null : FILING_REFUSAL[refused];
-};
-
-/**
- * **NO VERSION A LEAVING SEAT FILED PAST ITS BOUNDARY IS BELIEVED, HOWEVER IT
- * WAS ANCHORED**: a seat retired in the directory now, past the last version
- * of that record its retirement keeps, and a seat a raised removal is about,
- * past the boundary the raise names (`pastTheRaisedBoundary`) once the
- * removal is approved. A version anchored before its seat's removal was
- * raised is within the boundary, so what this refuses is only what the seat
- * filed after the raise. Null otherwise.
- */
-const pastItsBoundaryHere = (here: DirectoryHere, filer: Hex, recordKey: string, version: number): string | null => {
-  const seat = here.dir.seats.find((x) => x.signingKey === filer.toLowerCase());
-  const pastRetired = seat !== undefined && seat.retired !== null && !(version <= (seat.retired[recordKey] ?? 0));
-  return pastRetired || pastTheRaisedBoundary(here.records.leaving, filer, recordKey, version)
-    ? FILING_REFUSAL['past-its-boundary']
-    : null;
-};
-
-/** Why a record read is not what the head on chain holds, in words a person can act on. */
-const ANCHOR_REFUSAL = Object.freeze({
-  'older-than-anchored':
-    "it is an older version than the one the company's records anchor on chain, so the service served a " +
-    'stale one. Reload the page; if it happens again, the service is withholding the newest',
-  'not-the-anchored-bytes':
-    "it is not the bytes the company's records anchor on chain for that version, so it is not what its " +
-    "seat filed. Reload the page; if it happens again, the service is changing the company's records",
-  'not-the-filers-entry':
-    "the company's records name it under another seat than the one whose signature it carries, so it is " +
-    "not believed. Tell the company's other seats",
-  'not-entered':
-    "no entry in the company's records names it, so it was never filed as this company's record or its entry " +
-    'was never kept. Whoever filed it files it again from their own device',
-  'never-entered':
-    "the company's records passed over this version: its entry was never entered, and a later version of it is " +
-    'anchored on chain, so it is not believed. Read the record again for the version that stands',
-  'newer-withheld':
-    "a newer version of it is in the company's records and the service did not give it, so it is not the " +
-    'newest. Reload the page; if it happens again, the service is withholding the newest',
-  'not-asked':
-    'this read did not have it proven against the anchor on chain, so it is not believed. Reload the page; if it ' +
-    'happens again, this page does not read that record yet'
-} as const);
-
-/** A record that carries no signature a filer could have made. */
-const NO_SIGNATURE = 'it carries no valid signature for this record';
-/** A record signed by a seat whose own wallet never attested the records key its entry names. */
-const RECORDS_KEY_NOT_ATTESTED =
-  'it is signed by a seat whose own wallet has not attested the records key its directory entry names';
-
-/**
- * **THE CODE OF A REASON A FILER IS NOT BELIEVED**, as a fixed word a log can carry: the key of the anchor or filing
- * reason it is, `no-signature`, `records-key-not-attested`, `past-a-stop`, `sealed-under-an-older-key`, or `other` for a
- * reason this does not name (a first version's). The reason's sentence itself never leaves this module this way.
+ * A reason a filer is not believed, as a fixed code a log can carry (`other` for one not named here), so the reason's
+ * sentence itself never leaves this module.
  */
 export const filingRefusalCodeOf = (why: string): string => {
   for (const [code, says] of [...Object.entries(ANCHOR_REFUSAL), ...Object.entries(FILING_REFUSAL)])
@@ -949,133 +406,13 @@ export const filingRefusalCodeOf = (why: string): string => {
   if (why === NO_SIGNATURE) return 'no-signature';
   if (why === RECORDS_KEY_NOT_ATTESTED) return 'records-key-not-attested';
   if (why.startsWith("the company's records cannot be read past a batch")) return 'past-a-stop';
-  if (why.startsWith("it is sealed under the company's key at epoch")) return 'sealed-under-an-older-key';
+  if (why.startsWith(SEALED_UNDER_AN_OLDER_KEY)) return 'sealed-under-an-older-key';
   return 'other';
 };
 
 /**
- * **THE ONE RULE FOR BELIEVING A RECORD READ ON THIS DEVICE.** The record must
- * be one this read asked for, filed within the boundary its seat's leaving
- * keeps, and sealed under no key older than the one in force when its batch
- * was anchored; both of those refuse first. Then what the head on chain holds
- * for it (`heldStandingOf`), as the entry its own filer signed: anchored - its leaf
- * proven against the root the head binds, its filer judged by the directory
- * as anchored with it - or newer than its leaf and judged by the directory
- * now. Read as the newest, no newer version may be entered, and every header
- * up to the head on chain must have been checked: one this device could not
- * check may hold a newer version. A record the anchor does not hold is judged
- * by the directory now first, so a filer this device does not believe is said
- * as that. Null when it is believed; the reason when it is not.
- */
-const refusalHere = (
-  here: DirectoryHere,
-  filer: Hex | null,
-  kind: FiledKind,
-  recordKey: string,
-  read: RecordRead,
-  newest: boolean,
-  sealedAt?: number
-): string | null => {
-  if (filer === null) return NO_SIGNATURE;
-  const s = heldStandingOf(here.records, read, filer);
-  if (s.standing === 'not-asked') return ANCHOR_REFUSAL['not-asked'];
-  const past = pastItsBoundaryHere(here, filer, recordKey, s.version ?? read.version ?? 1);
-  if (past !== null) return past;
-  const stale = sealedUnderAnOlderKey(here, read, s.version ?? read.version ?? 1, sealedAt);
-  if (stale !== null) return stale;
-  if (s.standing !== 'anchored') {
-    const why = filingRefusalNow(here, filer, kind, recordKey, s.version ?? read.version ?? 1);
-    if (why !== null) return why;
-  }
-  switch (s.standing) {
-    case 'anchored':
-      /* Read as the newest past a header this device could not check: a newer version may be in it. */
-      if (newest && here.records.stopped !== null) return pastAStop(here.records.stopped);
-      break;
-    case 'not-yet-anchored':
-      break;
-    case 'past-a-stop':
-      return pastAStop(here.records.stopped!);
-    case 'older-than-anchored':
-      if (s.version === null || (newest && !onlyPassedOverAbove(here, recordKey, read, s.version)))
-        return ANCHOR_REFUSAL['older-than-anchored'];
-      if (newest && here.records.stopped !== null) return pastAStop(here.records.stopped);
-      break;
-    default:
-      return ANCHOR_REFUSAL[s.standing];
-  }
-  return newest && s.newest > s.version! && !onlyPassedOverAbove(here, recordKey, read, s.version!)
-    ? ANCHOR_REFUSAL['newer-withheld']
-    : null;
-};
-
-/**
- * The company's key epoch in force when a batch was anchored: the newest change of the key the directory believes
- * whose version was anchored in an earlier batch. For a record no batch has anchored yet (`batch` null), the newest
- * change anchored at all.
- */
-const epochInForceAtBatch = (here: Pick<DirectoryHere, 'dir' | 'records'>, batch: number | null): number => {
-  let epoch = 0;
-  for (const r of here.dir.rotations ?? []) {
-    const held = here.records.directory.get(r.version) as { readonly batch?: number } | undefined;
-    if (held === undefined) continue;
-    if (batch === null || (typeof held.batch === 'number' && held.batch < batch)) epoch = Math.max(epoch, r.epoch);
-  }
-  return epoch;
-};
-
-/**
- * **A RECORD SEALED UNDER A KEY OLDER THAN THE ONE IN FORCE AT ITS BATCH IS REFUSED.** Once a change of the
- * company's key is anchored, a signer who left holds only the older keys, so a record sealed under one of them
- * afterwards is one they could read: no device believes it, and whoever filed it reads the directory again and
- * seals it under the key in force. A record in the same batch as the change was sealed before it. `sealedAt` is the
- * epoch the record names, given only for the kinds sealed under the company's key (state, roster, person, run,
- * proposal); a spending policy or a pool, sealed to each reader's own key, names none.
- */
-const sealedUnderAnOlderKey = (
-  here: Pick<DirectoryHere, 'dir' | 'records'>,
-  read: Pick<RecordRead, 'store' | 'kind' | 'id'>,
-  version: number,
-  sealedAt: number | undefined
-): string | null => {
-  if (typeof sealedAt !== 'number') return null;
-  const anchored = (here.records.history.get(recordKeyOf(read)) ?? []).find((x) => x.version === version);
-  const inForce = epochInForceAtBatch(here, anchored === undefined ? null : anchored.batch);
-  return sealedAt < inForce
-    ? `it is sealed under the company's key at epoch ${sealedAt}, and the key at epoch ${inForce} was already in force when ` +
-        'it was entered, so a signer who has left could read it and it is not believed. ' +
-        (read.store === 'proposal'
-          ? 'A proposal is written down once only: whoever raised it raises it again from their own device, under the key in force'
-          : 'Whoever filed it reads the company again and files it under the key in force')
-    : null;
-};
-
-/**
- * Whether every version of the record `read` names above `version`, anchored
- * or entered, was filed past the boundary its seat's leaving keeps: passed
- * over, so `version` stands as the record's newest.
- */
-const onlyPassedOverAbove = (here: DirectoryHere, recordKey: string, read: RecordRead, version: number): boolean => {
-  const key = recordKeyOf(read);
-  const above = [
-    ...(here.records.history.get(key) ?? [])
-      .filter((v) => v.version > version)
-      .map((v) => ({ filer: v.filedBy, version: v.version })),
-    ...here.records.notYetAnchored
-      .filter((e) => recordKeyOf(e) === key && e.version > version)
-      .map((e) => ({ filer: e.filedBy.publicKey, version: e.version }))
-  ];
-  return above.every((v) => pastItsBoundaryHere(here, v.filer.toLowerCase() as Hex, recordKey, v.version) !== null);
-};
-
-/**
- * **THE DIRECTORY VERSIONS FILED, APPLIED AND NOT YET ANCHORED**, as this read
- * holds the company's records: every version above the newest the anchor
- * holds that the replay applied. A version below it that the anchor does not
- * hold was passed over, and is filed again rather than anchored; one the replay
- * refused changes nothing, so a service filing such versions holds nothing
- * back. What a rise of the account's threshold, and the anchor at a seat
- * action's end, wait for.
+ * The directory versions not yet anchored: every one above the newest the anchor holds that the replay did not refuse,
+ * so a service filing refused versions holds nothing back. What a threshold rise and a seat action's anchor wait for.
  */
 export const directoryNotYetAnchored = (
   here: Pick<DirectoryHere, 'dir' | 'records' | 'refusedAt'>
@@ -1086,34 +423,13 @@ export const directoryNotYetAnchored = (
   );
 };
 
-/**
- * **WHETHER THIS DEVICE BELIEVES A SEAT NOW, AS A SEAT**: its entry's records
- * key attested by its own wallet, not retired, and the seat held - its wallet
- * key was proved for it by its entry's opening. The one rule for who a vault's
- * records are wrapped to, who is given a vault's secret, and whose wallet
- * raised an invitation. Null when it does; the reason when it does not.
- */
-export const seatNotBelievedHere = (here: DirectoryHere, seat: DirectorySeat): string | null => {
-  if (here.another.has(seat.seat)) return 'its own wallet has not attested the records key its directory entry names';
-  if (seat.retired !== null) return 'it has retired';
-  const off = notOnTheChainNow(seat, here.holders);
-  return off === null ? null : FILING_REFUSAL[off].replace(/^it is signed by a seat /u, 'it is a seat ');
-};
-
 /** The seats a record sealed to each reader is wrapped to, by seat, in lower case. */
 export const readersOf = (rec: SealedCompanyRecord): Set<string> =>
   new Set(rec.wrapped.map((w) => String(w.signerId).toLowerCase()));
 
 /**
- * Whether a version is sealed to a seat the directory had already retired
- * before the batch that anchored the version - the directory as anchored
- * through every earlier batch, without that batch's own changes - or, for one
- * not yet anchored, that the directory has retired now. A version filed while
- * the seat was seated and anchored together with its retirement stays
- * believed, so the signers who stay still read what is in force. A version
- * whose directory this read cannot replay is not believed: nothing is guessed.
- * Read for a record sealed to each signer: a vault's spending policy
- * (`spending-policy-here.ts`).
+ * Whether a record is sealed to a seat retired before the batch that anchored it, or retired now when not yet anchored,
+ * so a version anchored with its seat's retirement stays readable; a directory this read cannot replay counts as retired.
  */
 export const sealedToARetiredSeat = (
   here: DirectoryHere,
@@ -1137,24 +453,6 @@ export const sealedToARetiredSeat = (
   return dir.seats.some((x) => x.retired !== null && readers.has(x.seat.toLowerCase()));
 };
 
-/**
- * **WHY A RECORD THE SERVICE DID NOT GIVE AT ALL IS NOT READ AS ABSENT**: a
- * version of it is anchored, or entered and not yet anchored, or a header this
- * device could not check may hold one. Null only when the record was asked and
- * its position is proven empty with nothing entered.
- */
-const withheldRefusal = (here: DirectoryHere, read: Pick<RecordRead, 'store' | 'kind' | 'id'>): string | null => {
-  const s = heldStandingOf(here.records, { ...read, digest: '' as Hex });
-  if (s.standing === 'not-asked') return ANCHOR_REFUSAL['not-asked'];
-  if (s.newest > 0) {
-    return (
-      `the company's records name version ${s.newest} of it and the service did not give it. Reload the page; if it ` +
-      'happens again, the service is withholding it'
-    );
-  }
-  return here.records.stopped === null ? null : pastAStop(here.records.stopped);
-};
-
 /** Who this device believes filed a version, and whether it is what the head on chain holds, for one read; and what was withheld. */
 export const judgeIn = (here: DirectoryHere): FilingJudge =>
   Object.assign(
@@ -1162,7 +460,7 @@ export const judgeIn = (here: DirectoryHere): FilingJudge =>
       refusalHere(here, filer, kind, recordKey, read, newest, sealedAt),
     {
       pastItsBoundary: (filer: Hex | null, recordKey: string, version: number) =>
-        filer !== null && pastItsBoundaryHere(here, filer, recordKey, version) !== null,
+        filer !== null && pastItsBoundaryHere(here, filer, recordKey, version) === FILING_REFUSAL['past-its-boundary'],
       withheld: (read: Pick<RecordRead, 'store' | 'kind' | 'id'>) => withheldRefusal(here, read),
       neverEntered: (read: Pick<RecordRead, 'store' | 'kind' | 'id'> & { readonly version: number }) =>
         askedFor(here.records, read) && neverEnteredIn(here.records, read).includes(read.version),
@@ -1172,26 +470,32 @@ export const judgeIn = (here: DirectoryHere): FilingJudge =>
   );
 
 /**
- * **A LIST THE SERVICE SERVED, REFUSED WHEN IT LEAVES OUT A RECORD THE
- * COMPANY'S RECORDS NAME, OR SERVES ONE AS OTHER BYTES.** Every run or proposal
- * the company's records name - its kind's every leaf proven against the root
- * the head binds, and every entry newer than them - must be in the list the
- * service gives, as the very bytes its newest entry names and filed by the
- * seat that entry's filer is (`judgeIn`, read as the newest): one left out, or
- * served under its id as an older version or as anything else, is withheld,
- * never a record that does not exist or one passed over, so nothing worked out
- * from the list - a period already raised, the rounds still live, what a raise
- * is checked against, the proposal already open for a change - is built on it.
- * A record the company's records do not name is left for its reader to
- * refuse. One whose bytes are the ones named but sealed under an older company
- * key than the one in force when it was entered is believed by no device: it
- * is left out of the list and named in its `leftOut`, so it costs only itself
- * (`refusedForItsKey`). The list as served when nothing is withheld or left
- * out. The read must have asked for the kind whole (`kindAsked`).
+ * The company's runs or proposals as this device believes them, with `leftOut`: each sealed under an older key than the
+ * one in force at its entry, by id with why, so it costs only itself; `setAside` holds those as served.
  */
-export const listedHere = <T extends ListedRecord>(
+export type Listed<T> = readonly T[] & {
+  readonly leftOut: ReadonlyMap<string, string>;
+  readonly setAside: readonly T[];
+};
+
+/** `records` with the records left out of it beside them; a list kept or mapped from one keeps them with this. */
+export const withLeftOut = <T>(
+  records: readonly T[],
+  leftOut: ReadonlyMap<string, string>,
+  setAside: readonly T[] = []
+): Listed<T> => Object.assign([...records], { leftOut, setAside });
+
+/** Every record of one store and kind the company's records name, anchored or not yet, by id; the kind must be asked. */
+export const namedHere = (here: DirectoryHere, store: RecordRead['store'], kind: string): readonly string[] =>
+  namedIn(here.records, { store, kind });
+
+/**
+ * A list the service served, refused (`RecordWithheld`) when it leaves out a record the company's records name or serves
+ * one as other bytes; one sealed under an older key is left out by name (`leftOut`). Needs the kind asked whole.
+ */
+export const listedHere = <S extends ListedStore, T extends ListedOf[S]>(
   here: DirectoryHere,
-  store: 'run' | 'proposal',
+  store: S,
   listed: readonly T[],
   what: string
 ): Listed<T> => {
@@ -1225,25 +529,6 @@ export const listedHere = <T extends ListedRecord>(
   );
 };
 
-/**
- * **A LIST OF THE COMPANY'S RUNS OR PROPOSALS AS THIS DEVICE BELIEVES THEM**, with `leftOut`: each record the
- * company's records name whose bytes are the ones they name, but sealed under an older company key than the one in
- * force when it was entered, by id with why. No device believes such a record, so it is left out of the list rather
- * than refusing every other record in it; a reader looking for that one record says why with `refusedForItsKey`.
- * `setAside` holds those records as served, read for nothing but which record a reader was looking for.
- */
-export type Listed<T> = readonly T[] & {
-  readonly leftOut: ReadonlyMap<string, string>;
-  readonly setAside: readonly T[];
-};
-
-/** `records` with the records left out of it beside them; a list kept or mapped from one keeps them with this. */
-export const withLeftOut = <T>(
-  records: readonly T[],
-  leftOut: ReadonlyMap<string, string>,
-  setAside: readonly T[] = []
-): Listed<T> => Object.assign([...records], { leftOut, setAside }) as unknown as Listed<T>;
-
 /** A record looked for by id and left out of its list for the key it was sealed under, refused by name. */
 export class RecordSealedUnderAnOlderKey extends Error {
   constructor(
@@ -1269,81 +554,14 @@ export const refusedForItsKey = (
   return undefined;
 };
 
-/**
- * **WHETHER A LISTED RECORD THE COMPANY'S RECORDS NAME IS SERVED AS THE BYTES
- * ITS NEWEST ENTRY NAMES**, under the key that entry's filer signed with. Bytes
- * only: whether that filer is believed is its reader's to judge, and a record
- * past a header this device could not check is left to its reader too. Null
- * when it is; the reason when it is not.
- */
-const otherBytesRefusal = (here: DirectoryHere, store: 'run' | 'proposal', x: ListedRecord): string | null => {
-  const filer = typeof x.filedBy?.publicKey === 'string' ? (x.filedBy.publicKey.toLowerCase() as Hex) : null;
-  if (filer === null) return NO_SIGNATURE;
-  const entry =
-    store === 'run'
-      ? runEntry(here.dir.company, x as unknown as SealedRun, 1)
-      : proposalEntry(here.dir.company, x as unknown as SealedProposal);
-  const s = heldStandingOf(
-    here.records,
-    { store, kind: store, id: x.id, digest: entry.digest, ...(store === 'proposal' ? { version: 1 } : {}) },
-    filer
-  );
-  switch (s.standing) {
-    case 'anchored':
-    case 'not-yet-anchored':
-      return s.newest > s.version! ? ANCHOR_REFUSAL['newer-withheld'] : null;
-    case 'past-a-stop':
-      return null;
-    default:
-      return ANCHOR_REFUSAL[s.standing];
-  }
-};
-
-/**
- * The one refusal a listed record is left out for, alone (`sealedUnderAnOlderKey`): its bytes are the ones the
- * company's records name, and it was sealed under an older company key than the one in force when it was entered.
- */
-const olderKeyRefusal = (here: DirectoryHere, store: 'run' | 'proposal', x: ListedRecord): string | null => {
-  const filer = typeof x.filedBy?.publicKey === 'string' ? (x.filedBy.publicKey.toLowerCase() as Hex) : null;
-  const entry =
-    store === 'run'
-      ? runEntry(here.dir.company, x as unknown as SealedRun, 1)
-      : proposalEntry(here.dir.company, x as unknown as SealedProposal);
-  const s = heldStandingOf(
-    here.records,
-    { store, kind: store, id: x.id, digest: entry.digest, ...(store === 'proposal' ? { version: 1 } : {}) },
-    filer ?? undefined
-  );
-  return sealedUnderAnOlderKey(here, { store, kind: store, id: x.id }, s.version ?? 1, x.keyEpoch);
-};
-
-/** A run or a proposal as the service lists it: its id, and the key its filer signed it with. */
-interface ListedRecord {
-  readonly id: string;
-  readonly filedBy?: { readonly publicKey: string };
-  readonly keyEpoch?: number;
-}
-
 /** What a read asks to have one store's records of one kind listed: the kind whole. */
 export const kindAsked = (store: RecordRead['store'], kind: string = store): RecordsAsked => ({
   kinds: [{ store, kind }]
 });
 
-/** Every record of one store and kind the company's records name, anchored or entered and not yet anchored, by id; the read must have asked for the kind. */
-export const namedHere = (here: DirectoryHere, store: RecordRead['store'], kind: string): readonly string[] =>
-  namedIn(here.records, { store, kind });
-
 /**
- * **WHO THIS DEVICE BELIEVES FILED A VERSION, WORKED OUT FOR EVERY READ**,
- * for the records and kinds that read names. The directory is replayed here as
- * `deps` read it, and the chain as the person's own wallet reads it (`holders`,
- * with no press), each read again for the read or, when `deps` read through the
- * company's view, once for the step or screen: a version is believed only when an entry
- * the seat's own wallet signed names its key, the seat is seated now and on the
- * committee, its role may file the record, and its entry's wrapping key is the
- * records key its wallet attested in the roster this device opened, under the
- * key that signed its entry: a seat with no such statement is refused, never
- * skipped. A record the read did not name is refused.
+ * Who this device believes filed a version, worked out afresh by `directoryHere` for every read, for the records and kinds
+ * that read names; a seat with no attested statement is refused, never skipped, and so is a record the read did not name.
  */
 export const directoryJudge =
   (deps: DirectoryHereDeps): FreshJudge =>
@@ -1352,7 +570,7 @@ export const directoryJudge =
     try {
       here = await directoryHere(deps, asked);
     } catch (e) {
-      const why = `who filed it could not be checked (${(e as Error)?.message ?? String(e)})`;
+      const why = `who filed it could not be checked (${messageOf(e)})`;
       /* Nothing is believed, and nothing the service leaves out is read as absent: a record not given is refused the same way. */
       return Object.assign(() => why, { withheld: () => why });
     }
@@ -1369,10 +587,8 @@ export const deviceRecordsFor =
     new HttpSealedPoolStore(record, joined, signingSecret, judge);
 
 /**
- * **THE VAULT'S RECORDS AS A READ REACHES THEM**: the same stores `deviceRecordsFor` makes, read and believed the same
- * way, holding no signing key. Filing through one refuses before anything is sent (`ReadFilesNothing`), so a read of a
- * vault's private money signs nothing with the seat's secret: what it finds owed is filed by a seat action in the
- * signer's wallet. Every read goes through the company's view (`joined`).
+ * The vault's records as a read reaches them: the stores `deviceRecordsFor` makes, with no signing key, so filing refuses
+ * before anything is sent (`ReadFilesNothing`) and a read signs nothing with the seat's secret.
  */
 export const recordsReadHere =
   (judge: FreshJudge, joined: ReadsThroughTheView): DeviceRecords =>

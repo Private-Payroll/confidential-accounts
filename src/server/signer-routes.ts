@@ -2,6 +2,7 @@
 import express from 'express';
 import { z } from 'zod';
 
+import { HEX64 } from '../core/crypto.js';
 import type { Ledger } from '../core/ledger.js';
 import { ROSTER_ID } from '../core/roster-record.js';
 import { type CompanyVaultKeyIndex, offerAsKept, type VaultKeysOffer } from '../core/vault-keys.js';
@@ -17,7 +18,6 @@ import { DirectoryChainUnread, type DirectoryNow, type DirectoryOf } from './sea
 /** What these routes need of the service's store. */
 export type SignerRouteStore = CompanyAtStore;
 
-const HEX64 = /^[0-9a-f]{64}$/u;
 const low = (h: unknown): string => String(h ?? '').toLowerCase();
 
 /** Whether the index a roster filing makes holds an offer's keys: its records key and its signing key. */

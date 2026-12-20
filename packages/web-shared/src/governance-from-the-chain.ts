@@ -1,40 +1,15 @@
-/**
- * **GOVERNANCE WHILE THE COMPANY'S RECORDS ARE STOPPED: A PROPOSAL READ FROM
- * THE CHAIN AND FROM A FILE, NEVER FROM THE COMPANY'S SERVICE**.
- *
- * Governance through the company's records (`governOnDevice`) opens every
- * proposal from the records the one check believes, so it cannot run while
- * that check is stopped, or while the service is gone. This is the other way
- * through, and the general one: the seat raising a change hands its details
- * to the other signers as a file (`ProposalFile`); each signer's device
- * checks the file against the chain, at the indexer the person's own wallet
- * names - the proposal's identity remade here from the change and its salt,
- * and that proposal open on the account now - and against the change's own
- * check, which the caller gives; and every call is built on the account's
- * state read at that same indexer. A call is sent through the company's
- * service, which pays its fee, and is believed sent only once the chain at that
- * indexer shows it; where the service is gone, refuses it, or says it sent it
- * and the chain does not show it in time, the person is told and chooses
- * whether their own wallet sends it, and pays. Nothing here reads the
- * company's service. A recovery of the record anchor is built on it
- * (`records-recovered-here.ts`), and a removal can be built on it the same way.
- *
- * A change of the super admins is one more kind of proposal here, raised,
- * approved from a file and finished by the same functions, and never a
- * proposal on the account: the super admins' approvals are their wallets'
- * signatures on each contract's maintenance update, counted only where they
- * verify under that contract's committee on the chain, and nothing of it is
- * held open on the account, read from the signers or counted toward theirs.
- */
+/** Governance while the company's records are stopped: a proposal handed between signers as a file, checked against
+ * the chain at the person's own wallet's indexer, and never read from the company's service. */
+import { assetIdHex, NO_ASSET } from '../../../src/core/assets.js';
 import { commit } from '../../../src/core/crypto.js';
 import { raiseByOf } from '../../../src/core/proposal-filing.js';
-import { assetIdHex, NO_ASSET } from '../../../src/core/assets.js';
+import { messageOf } from '../../../src/core/what-was-thrown.js';
 import type { ResumesFrom } from '../../../src/midnight/record-tree.js';
-import type { AccountCallChainOnTheWire, VaultBuilderClient } from './vault-worker-client.js';
-import type { GovernanceOnTheWire, OpenedRound, RoundOnChain, SignerMaterial } from './governed-call-builder.js';
 import { sameGovernance } from './governance-compared.js';
+import type { GovernanceOnTheWire, OpenedRound, RoundOnChain, SignerMaterial } from './governed-call-builder.js';
+import { refusedBeforeSending } from './hand-over.js';
 import { ApprovalNotOwed } from './proposal-approved-on-device.js';
-import { PROPOSAL_FILE_FORMAT, proposalFileRefusal, type ProposalFile } from './proposal-file.js';
+import { PROPOSAL_FILE_FORMAT, type ProposalFile, proposalFileRefusal } from './proposal-file.js';
 import {
   approveSuperAdminChange,
   isSuperAdminFile,
@@ -44,9 +19,9 @@ import {
   type SuperAdminDoors,
   type SuperAdminsAskedFor
 } from './super-admin-change.js';
+import type { AccountCallChainOnTheWire, VaultBuilderClient } from './vault-worker-client.js';
 import { LANDED_WITHIN_MS, watchedOnTheChain } from './watched-on-the-chain.js';
 
-/* The proposal file and the change of the super admins live in files of their own; every name they had here is still read from here. */
 export * from './proposal-file.js';
 export {
   joinFromAFile,
@@ -59,6 +34,16 @@ export {
   type SuperAdminDoors,
   type SuperAdminsAskedFor
 } from './super-admin-change.js';
+
+/** A signers' governance change asked for, with what the proposal file says of it. */
+type SignersAsk = {
+  readonly change: GovernanceOnTheWire;
+  readonly summary: string;
+  readonly resumesFrom?: ResumesFrom;
+  readonly raisedAt?: string;
+  /** The salt to raise it with, where the change binds something made with it; else a fresh one. */
+  readonly salt?: string;
+};
 
 /** What a proposal read from the chain and from a file asks of this device. */
 export interface FromTheChainDoors {
@@ -74,14 +59,8 @@ export interface FromTheChainDoors {
     VaultBuilderClient,
     'proposalIdentity' | 'governedCall' | 'roundsOnChain' | 'accountCallChain'
   >;
-  /**
-   * How a call this device proved is sent: through the company's service,
-   * which pays its fee; where that is absent, refuses, or says it sent a call
-   * the chain does not show in time, through the person's own wallet, which
-   * pays it - only once the person, told why, chooses it (`chosen`). A wallet
-   * that asks the service nothing leaves `service` out, and answers `chosen`
-   * with the choice the person already made in its window.
-   */
+  /** How a proved call is sent: through the service, which pays its fee, else through the person's own wallet, which
+   * pays, once the person, told why, chooses it (`chosen`). */
   readonly send: {
     readonly service?: (tx: string) => Promise<unknown>;
     readonly ownWallet?: {
@@ -102,6 +81,11 @@ export interface FromTheChainDoors {
 /** Which way a call went: through the company's service, or through the person's own wallet. */
 export type SentBy = 'service' | 'own-wallet';
 
+/** Said when a change of the super admins reaches a step that only a signers' proposal takes, or the reverse. */
+const NOT_A_SIGNERS_PROPOSAL =
+  "this is a change of the super admins, which is approved with each super admin's own wallet and never " +
+  "held open, approved or counted on the company's account as a signers' proposal";
+
 /** The wait, as it is said to the person. */
 const withinSaid = (ms: number): string => {
   const [n, unit] = ms % 60_000 === 0 ? [ms / 60_000, 'minute'] : [Math.ceil(ms / 1000), 'second'];
@@ -109,15 +93,10 @@ const withinSaid = (ms: number): string => {
 };
 
 /**
- * **A CALL THIS DEVICE PROVED, SENT, AND BELIEVED SENT ONLY WHEN THE CHAIN SHOWS
- * IT**: through the company's service, watched for at the indexer the person's
- * own wallet names from the moment it is handed over (`went`: what the chain
- * shows of it, null while it shows nothing), never waiting on the service's
- * answer. Where the service is absent (not reachable, or not asked), refuses it, does not answer, or says it
- * sent it, and the chain does not show it in time, the person is told why and
- * chooses whether their own wallet sends it, and pays; declined, nothing more
- * is sent. So a service answering "sent" can never stop the call. Refused, in
- * words that say what to do, when no way sends it.
+ * A call this device proved, sent, and believed sent only when the chain shows it, so a service answering "sent" can
+ * never stop the call; when the service fails or the chain does not show it in time, the person may send it themselves.
+ * @param went what the chain shows of the call, null while it shows nothing
+ * @throws Error in words that say what to do, when no way sends it
  */
 export async function sentFromHere<T>(
   doors: Pick<FromTheChainDoors, 'send' | 'watch'>,
@@ -144,7 +123,7 @@ export async function sentFromHere<T>(
       },
       (e: unknown) => {
         answered = true;
-        serviceSaid = (e as Error)?.message ?? String(e);
+        serviceSaid = messageOf(e);
       }
     );
     const seen = await watchedOnTheChain(doors, went, () => serviceSaid !== null);
@@ -169,8 +148,9 @@ export async function sentFromHere<T>(
     await own.send(tx);
   } catch (e) {
     throw new Error(
-      `${why}, and your wallet did not send it either (${(e as Error)?.message ?? String(e)}). ` +
-        'Check that your wallet holds enough to pay the fee, then try again'
+      `${why}, and your wallet did not send it either (${messageOf(e)}). ` +
+        'Check that your wallet holds enough to pay the fee, then try again',
+      { cause: e }
     );
   }
   const seen = await watchedOnTheChain(doors, went);
@@ -216,12 +196,10 @@ async function standingOnTheChain(
 
 const hexOf = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
 
-/**
- * The deadline a raise from the chain carries, as no record of it is written down: a recovery's own last time to be
- * carried out, past which it is void, and for any other change a day from now (`RAISE_WINDOW_SECONDS`).
- */
+/* The deadline a raise from the chain carries, as no record of it is written down: a recovery's own last time to be
+ * carried out, and for any other change a governance raise's deadline from now. */
 const raiseByFromTheChain = (change: GovernanceOnTheWire): string =>
-  change.kind === 'recover-anchor' ? change.latest : raiseByOf(new Date().toISOString());
+  change.kind === 'recover-anchor' ? change.latest : raiseByOf(new Date().toISOString(), 'governance');
 
 /** The proposal as this device makes it again from the change and its salt, with the account's own functions. */
 async function openedFrom(
@@ -242,17 +220,14 @@ async function openedFrom(
   };
 }
 
-/**
- * **A GOVERNANCE CHANGE RAISED FROM THIS DEVICE WITHOUT THE COMPANY'S RECORDS**:
- * its salt made here, its identity made with the account's own functions, its
- * raise built on the account's state at the wallet's indexer and sent
- * (`sentFromHere`); the file to hand to the other signers is returned. The
- * account's half of a governance raise names no currency and no amount and is
- * never opened, so its blinding is made here.
- */
+const asksSuperAdmins = (input: SignersAsk | SuperAdminsAskedFor): input is SuperAdminsAskedFor =>
+  input.change.kind === 'super-admins';
+
+/** A governance change raised from this device without the company's records, built on the account's state at the
+ * wallet's indexer and sent; returns the file to hand to the other signers. */
 export async function raiseFromTheChain(
   doors: FromTheChainDoors,
-  input: { readonly change: GovernanceOnTheWire; readonly summary: string; readonly resumesFrom?: ResumesFrom }
+  input: SignersAsk
 ): Promise<{ readonly file: ProposalFile; readonly sentBy: SentBy }>;
 export async function raiseFromTheChain(
   doors: SuperAdminDoors,
@@ -260,24 +235,18 @@ export async function raiseFromTheChain(
 ): Promise<SuperAdminChangeRaised>;
 export async function raiseFromTheChain(
   doors: FromTheChainDoors | SuperAdminDoors,
-  input:
-    | { readonly change: GovernanceOnTheWire; readonly summary: string; readonly resumesFrom?: ResumesFrom }
-    | SuperAdminsAskedFor
+  input: SignersAsk | SuperAdminsAskedFor
 ): Promise<{ readonly file: ProposalFile; readonly sentBy: SentBy } | SuperAdminChangeRaised> {
-  if (input.change.kind === 'super-admins')
-    return raiseSuperAdminChange(superAdminDoorsOf(doors), input as SuperAdminsAskedFor);
-  return raiseSignersProposal(
-    signersDoorsOf(doors),
-    input as { readonly change: GovernanceOnTheWire; readonly summary: string; readonly resumesFrom?: ResumesFrom }
-  );
+  if (asksSuperAdmins(input)) return raiseSuperAdminChange(superAdminDoorsOf(doors), input);
+  return raiseSignersProposal(signersDoorsOf(doors), input);
 }
 
 async function raiseSignersProposal(
   doors: FromTheChainDoors,
-  input: { readonly change: GovernanceOnTheWire; readonly summary: string; readonly resumesFrom?: ResumesFrom }
+  input: SignersAsk
 ): Promise<{ readonly file: ProposalFile; readonly sentBy: SentBy }> {
   const random = doors.random ?? ((n: number) => crypto.getRandomValues(new Uint8Array(n)));
-  const salt = hexOf(random(32));
+  const salt = input.salt ?? hexOf(random(32));
   const opened = {
     ...(await openedFrom(doors, input.change, salt, input.summary)),
     raiseBy: raiseByFromTheChain(input.change)
@@ -290,10 +259,11 @@ async function raiseSignersProposal(
     salt,
     chainId: opened.chainId.toLowerCase(),
     summary: input.summary,
-    ...(input.resumesFrom === undefined ? {} : { resumesFrom: input.resumesFrom })
+    ...(input.resumesFrom === undefined ? {} : { resumesFrom: input.resumesFrom }),
+    ...(input.raisedAt === undefined ? {} : { raisedAt: input.raisedAt })
   };
   const why = proposalFileRefusal(file);
-  if (why !== null) throw new Error(`${why}. Nothing was sent`);
+  if (why !== null) throw refusedBeforeSending(new Error(`${why}. Nothing was sent`));
   const chain = await callStateHere(doors);
   const { tx } = await doors.builder.governedCall({
     account: chain.account,
@@ -320,15 +290,12 @@ async function raiseSignersProposal(
   return { file, sentBy };
 }
 
-/**
- * **WHY THIS FILE'S PROPOSAL IS NOT ONE THIS DEVICE MAY ACT ON NOW, OR NULL**:
- * a file for another company or account, an identity the change and its salt
- * do not make, or a proposal the chain does not hold open.
- */
+/** A file's proposal this device may act on now, made again from its change and salt and held open on the chain.
+ * @throws Error for another company's file, an identity its change and salt do not make, or a proposal not open */
 async function fileAgainstTheChain(
   doors: FromTheChainDoors,
   file: ProposalFile
-): Promise<{ opened: OpenedRound; standing: RoundOnChain }> {
+): Promise<{ opened: OpenedRound; standing: RoundOnChain; change: GovernanceOnTheWire }> {
   const why = proposalFileRefusal(file);
   if (why !== null) throw new Error(`${why}. Nothing was built or sent`);
   if (file.change.kind === 'super-admins') throw new Error(`${NOT_A_SIGNERS_PROPOSAL}. Nothing was built or sent`);
@@ -351,16 +318,12 @@ async function fileAgainstTheChain(
         : 'the chain no longer holds this proposal open: it was carried out or withdrawn. Nothing was built or sent'
     );
   }
-  return { opened, standing };
+  return { opened, standing, change: file.change };
 }
 
 /**
- * **A FILE'S PROPOSAL APPROVED FROM THIS DEVICE**: checked against the chain
- * (`fileAgainstTheChain`) and against the change's own check (`check`, which
- * throws in words that say why), its approval built on the account's state at
- * the wallet's indexer, bound to the change and its salt, and sent. When the chain already holds this seat's approval
- * of it (its own approval, or its raise counted as its approval), it is refused as `ApprovalNotOwed('counted')` with
- * nothing built or sent.
+ * A file's proposal approved from this device, once checked against the chain and the change's own `check`.
+ * @throws ApprovalNotOwed('counted') when the chain already counts this seat's approval, with nothing built or sent
  */
 export async function approveFromAFile(
   doors: FromTheChainDoors,
@@ -384,7 +347,7 @@ async function approveSignersProposal(
   file: ProposalFile,
   check: (file: ProposalFile) => Promise<void>
 ): Promise<{ readonly sentBy: SentBy; readonly approvalsBefore: number }> {
-  const { opened, standing } = await fileAgainstTheChain(doors, file);
+  const { opened, standing, change } = await fileAgainstTheChain(doors, file);
   await check(file);
   /* Whether this seat's approval is already counted is the chain's answer, read for this seat, before anything is built. */
   const seat = doors.material.signingSecret;
@@ -405,10 +368,10 @@ async function approveSignersProposal(
     order: {
       circuit: 'approve',
       proposal: opened.chainId,
-      of: { governance: file.change as GovernanceOnTheWire, proposalSalt: file.salt }
+      of: { governance: change, proposalSalt: file.salt }
     }
   });
-  /* Sent when the chain holds this seat's own approval, never a count another seat's approval can also raise, or no longer holds the proposal open. */
+  /* Sent once the chain holds this seat's own approval, never a count another seat could raise, or the proposal closed. */
   const { sentBy } = await sentFromHere(doors, tx, async () => {
     const now = await standingOnTheChain(doors, file.chainId, seat);
     return now.held !== 'open' || now.approvedHere === true ? true : null;
@@ -423,11 +386,6 @@ export const fileCheckedAgainstTheChain = fileAgainstTheChain;
 export const standingNow = standingOnTheChain;
 
 /* ── A CHANGE OF THE SUPER ADMINS ─────────────────────────────────────────── */
-
-/** Said when a change of the super admins reaches a step that only a signers' proposal takes, or the reverse. */
-const NOT_A_SIGNERS_PROPOSAL =
-  "this is a change of the super admins, which is approved with each super admin's own wallet and never " +
-  "held open, approved or counted on the company's account as a signers' proposal";
 
 function superAdminDoorsOf(doors: FromTheChainDoors | SuperAdminDoors): SuperAdminDoors {
   if (!('wallet' in doors) || !('ledger' in doors))

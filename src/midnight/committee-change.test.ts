@@ -1,61 +1,65 @@
-import { describe, it, expect } from 'vitest';
 import * as L from '@midnightntwrk/ledger-v9';
-import type { AuthorityRead, OnChainAuthority } from './ledger.js';
-import { committeeDifference, contractsOwingAChange, seatsOf } from './committee-change.js';
-import { buildCommitteeChange, type CommitteeChangeLedger } from './company-authority.js';
-import { refusalForCommitteeChange, refusalForHandover } from '../wiring/vault-submission.js';
+import { describe, expect, it } from 'vitest';
 
-/*
- * A company's committee changed after its contracts were created held by it:
- * which contracts owe the change, how it is put together from signatures made
- * one at a time, and what the fee payer pays for. Every change here is applied
- * by the ledger's own state machine with signatures checked.
- */
+import { CommitteeChain } from '../../contracts/test/a-chain-holding-contracts-under-a-committee.js';
+import { refusalForCommitteeChange, refusalForHandover } from '../wiring/deploy-and-handover-submission.js';
+import { committeeDifference, contractsOwingAChange, seatsOf } from './committee-change.js';
+import { buildCommitteeChange } from './company-authority.js';
+import { type AuthorityRead, authorityShapeOf, type OnChainAuthority } from './ledger.js';
+
+/* A company's committee changes after its contracts were created held by it: which contracts owe the change, how it is
+ * put together from signatures made one at a time, and what the fee payer pays for, applied by the ledger's own state machine. */
 const NET = 'undeployed';
 const sk = (n: number) => L.signingKeyFromBip340(new Uint8Array(32).fill(n));
 const vk = (n: number) => L.signatureVerifyingKey(sk(n));
-const sorted = (...ns: number[]) => ns.map(vk).map((k) => ({ tag: k.tag, value: k.value })).sort((a, b) => (a.value < b.value ? -1 : 1));
-const read = (address: string, committee: { tag: string; value: string }[], threshold: number, counter: bigint): AuthorityRead => ({
-  state: 'read', address,
-  authority: {
-    committee, threshold, counter, hasDuplicateMembers: new Set(committee.map((k) => k.value)).size !== committee.length,
-    shape: threshold < 1 ? 'anyone' : committee.length === 0 || threshold > committee.length ? 'no-one' : committee.length === 1 ? 'one-key' : 'committee',
-  } as OnChainAuthority,
+const ttl = () => new Date(Date.now() + 600_000);
+const sorted = (...ns: number[]) => ns.map(vk).sort((a, b) => (a.value < b.value ? -1 : 1));
+const authorityOf = (committee: L.SignatureVerifyingKey[], threshold: number, counter: bigint): OnChainAuthority => ({
+  committee,
+  threshold,
+  counter,
+  hasDuplicateMembers: new Set(committee.map((k) => k.value)).size !== committee.length,
+  shape: authorityShapeOf(committee, threshold)
 });
+const read = (
+  address: string,
+  committee: L.SignatureVerifyingKey[],
+  threshold: number,
+  counter: bigint
+): AuthorityRead => ({ state: 'read', address, authority: authorityOf(committee, threshold, counter) });
 const A = 'a1'.repeat(32);
 const B = 'b2'.repeat(32);
 
-/** The ledger's own state machine, one transaction per block, signatures checked. */
-class Chain {
-  state: any = L.LedgerState.blank(NET);
-  apply(tx: any): { ok: boolean; error: string } {
-    const s = new L.WellFormedStrictness();
-    s.enforceBalancing = false; s.verifyNativeProofs = false; s.verifyContractProofs = false; s.enforceLimits = false; s.verifySignatures = true;
-    const now = new Date(); const t = BigInt(Math.floor(now.getTime() / 1000));
-    let verified: any;
-    try { verified = tx.wellFormed(this.state, s, now); } catch (e) { return { ok: false, error: String((e as Error).message ?? e) }; }
-    const [next, r] = this.state.apply(verified, new L.TransactionContext(this.state, {
-      secondsSinceEpoch: t, secondsSinceEpochErr: 30, parentBlockHash: '00'.repeat(32), lastBlockTime: t - 6n }));
-    if (r.type === 'success') this.state = next;
-    return { ok: r.type === 'success', error: String(r.error ?? '') };
-  }
-  deploy(committee: number[], threshold: number): string {
-    const cs = new L.ContractState();
-    cs.maintenanceAuthority = new L.ContractMaintenanceAuthority(committee.map(vk), threshold, 0n);
-    const d = new L.ContractDeploy(cs);
-    const r = this.apply(L.Transaction.fromParts(NET, undefined, undefined, L.Intent.new(new Date(Date.now() + 600_000)).addDeploy(d)));
-    if (!r.ok) throw new Error(r.error);
-    return String(d.address);
-  }
-  authority(address: string): AuthorityRead {
-    const a = this.state.index(address).maintenanceAuthority;
-    return read(address, [...a.committee].map((k: any) => ({ tag: k.tag, value: k.value })), a.threshold, a.counter);
-  }
-}
-const withTemporaryKeyOff = (chain: Chain, address: string, to: { committee: { tag: string; value: string }[]; threshold: number }, signer: number) => {
-  let u = new L.MaintenanceUpdate(address, [new L.ReplaceAuthority(new L.ContractMaintenanceAuthority(to.committee as never, to.threshold, 1n))], 0n);
-  u = u.addSignature(0n, L.signData(sk(signer), u.dataToSign));
-  const r = chain.apply(L.Transaction.fromParts(NET, undefined, undefined, L.Intent.new(new Date(Date.now() + 600_000)).addMaintenanceUpdate(u)));
+const intentOf = (update: L.MaintenanceUpdate) =>
+  L.Transaction.fromParts(NET, undefined, undefined, L.Intent.new(ttl()).addMaintenanceUpdate(update));
+const replacing = (address: string, committee: L.SignatureVerifyingKey[], threshold: number, counter: bigint) =>
+  new L.MaintenanceUpdate(
+    address,
+    [new L.ReplaceAuthority(new L.ContractMaintenanceAuthority(committee, threshold, counter + 1n))],
+    counter
+  );
+const transactionOf = (built: unknown) => {
+  if (!(built instanceof L.Transaction)) throw new Error('a committee change builds a transaction');
+  return built;
+};
+
+const authorityAt = (chain: CommitteeChain, address: string): OnChainAuthority => {
+  const held = chain.contract(address).maintenanceAuthority;
+  return authorityOf([...held.committee], held.threshold, held.counter);
+};
+const readAt = (chain: CommitteeChain, address: string): AuthorityRead => ({
+  state: 'read',
+  address,
+  authority: authorityAt(chain, address)
+});
+const withTemporaryKeyOff = (
+  chain: CommitteeChain,
+  address: string,
+  to: { committee: L.SignatureVerifyingKey[]; threshold: number },
+  signer: number
+) => {
+  const update = replacing(address, to.committee, to.threshold, 0n);
+  const r = chain.attempt(intentOf(update.addSignature(0n, L.signData(sk(signer), update.dataToSign))));
   if (!r.ok) throw new Error(r.error);
 };
 
@@ -70,24 +74,36 @@ describe('WHO JOINS, WHO LEAVES, AND WHICH CONTRACTS OWE THE CHANGE', () => {
 
   it('OWES A CHANGE ONLY WHERE A CONTRACT BORN HELD CARRIES A COMMITTEE OTHER THAN THE ONE IT MUST HOLD, AND SAYS WHY FOR THE REST', () => {
     const company = { committee: sorted(1, 2), threshold: 2 };
-    const { owed, notChangeable } = contractsOwingAChange([
-      { contract: 'account', read: read(A, sorted(1, 2), 2, 1n), bornHeld: true },
-      { contract: 'vault', read: read(B, sorted(1), 1, 1n), bornHeld: true },
-      /* A vault still held by the founding seat's one key: owed once the super admins change. */
-      { contract: 'vault', read: read('c3'.repeat(32), sorted(1), 1, 0n), bornHeld: true },
-      { contract: 'vault', read: read('d4'.repeat(32), sorted(1, 2), 0, 3n), bornHeld: true },
-      { contract: 'vault', read: read('d5'.repeat(32), sorted(1, 2), 3, 3n), bornHeld: true },
-      { contract: 'vault', read: { state: 'unreachable', address: 'e5'.repeat(32), why: 'down' }, bornHeld: true },
-      /* Same keys, other order: not the company's value, so it owes the change. */
-      { contract: 'vault', read: read('f6'.repeat(32), [...sorted(1, 2)].reverse(), 2, 1n), bornHeld: true },
-      /* Held by a key outside the company, and not born held: never offered. */
-      { contract: 'vault', read: read('a7'.repeat(32), sorted(9), 1, 0n), bornHeld: false },
-    ], company);
+    const { owed, notChangeable } = contractsOwingAChange(
+      [
+        { contract: 'account', read: read(A, sorted(1, 2), 2, 1n), bornHeld: true },
+        { contract: 'vault', read: read(B, sorted(1), 1, 1n), bornHeld: true },
+        /* A vault still held by the founding seat's one key: owed once the super admins change. */
+        { contract: 'vault', read: read('c3'.repeat(32), sorted(1), 1, 0n), bornHeld: true },
+        { contract: 'vault', read: read('d4'.repeat(32), sorted(1, 2), 0, 3n), bornHeld: true },
+        { contract: 'vault', read: read('d5'.repeat(32), sorted(1, 2), 3, 3n), bornHeld: true },
+        { contract: 'vault', read: { state: 'unreachable', address: 'e5'.repeat(32), why: 'down' }, bornHeld: true },
+        /* Same keys, other order: not the company's value, so it owes the change. */
+        { contract: 'vault', read: read('f6'.repeat(32), [...sorted(1, 2)].reverse(), 2, 1n), bornHeld: true },
+        /* Held by a key outside the company, and not born held: never offered. */
+        { contract: 'vault', read: read('a7'.repeat(32), sorted(9), 1, 0n), bornHeld: false }
+      ],
+      company
+    );
     /* RED WHEN: a contract already holding the company's committee is offered a change, or one that does not hold it is not. */
     /* RED WHEN: a born-held one-key contract at counter 0 is left out (the super admins' first change could never reach it). */
-    expect(owed.map((o) => [o.address, o.counter])).toEqual([[B, 1n], ['c3'.repeat(32), 0n], ['f6'.repeat(32), 1n]]);
+    expect(owed.map((o) => [o.address, o.counter])).toEqual([
+      [B, 1n],
+      ['c3'.repeat(32), 0n],
+      ['f6'.repeat(32), 1n]
+    ]);
     expect(owed[0]!.now).toEqual({ committee: sorted(1), threshold: 1 });
-    expect(notChangeable.map((n) => n.address)).toEqual(['d4'.repeat(32), 'd5'.repeat(32), 'e5'.repeat(32), 'a7'.repeat(32)]);
+    expect(notChangeable.map((n) => n.address)).toEqual([
+      'd4'.repeat(32),
+      'd5'.repeat(32),
+      'e5'.repeat(32),
+      'a7'.repeat(32)
+    ]);
     expect(notChangeable[0]!.why).toMatch(/anybody can change/);
     expect(notChangeable[1]!.why).toMatch(/nobody can ever sign a change/);
     expect(notChangeable[2]!.why).toMatch(/could not be asked/);
@@ -99,11 +115,14 @@ describe('WHO JOINS, WHO LEAVES, AND WHICH CONTRACTS OWE THE CHANGE', () => {
     /* The first change of a one-key company choosing several super admins at one: its contracts hold the first key alone. */
     const severalAtOne = { committee: sorted(1, 2), threshold: 1 };
     const prefix = sorted(1, 2).slice(0, 1);
-    const { owed } = contractsOwingAChange([
-      { contract: 'account', read: read(A, prefix, 1, 0n), bornHeld: true },
-      { contract: 'vault', read: read(B, prefix, 1, 0n), bornHeld: true },
-      { contract: 'vault', read: read('c3'.repeat(32), [...sorted(1, 2), ...sorted(3)], 1, 2n), bornHeld: true },
-    ], severalAtOne);
+    const { owed } = contractsOwingAChange(
+      [
+        { contract: 'account', read: read(A, prefix, 1, 0n), bornHeld: true },
+        { contract: 'vault', read: read(B, prefix, 1, 0n), bornHeld: true },
+        { contract: 'vault', read: read('c3'.repeat(32), [...sorted(1, 2), ...sorted(3)], 1, 2n), bornHeld: true }
+      ],
+      severalAtOne
+    );
     /* RED WHEN: a contract holding only the first keys of the committee, or the committee and one more, reads as already holding it. */
     expect(owed.map((o) => o.address)).toEqual([A, B, 'c3'.repeat(32)]);
   });
@@ -116,106 +135,143 @@ describe('WHO JOINS, WHO LEAVES, AND WHICH CONTRACTS OWE THE CHANGE', () => {
 
 describe('THE CHANGE PUT TOGETHER FROM SIGNATURES MADE ONE AT A TIME, AND APPLIED BY THE LEDGER', () => {
   it('WAITS UNTIL THE COMMITTEE HOLDING IT NOW HAS SIGNED ENOUGH, THEN THE LEDGER ACCEPTS IT AND A LEAVER HOLDS NOTHING', () => {
-    const chain = new Chain();
-    const address = chain.deploy([9], 1);
+    const chain = new CommitteeChain();
+    const address = chain.deploy([vk(9)], 1);
     withTemporaryKeyOff(chain, address, { committee: sorted(1, 2, 3), threshold: 2 }, 9);
     const to = { committee: sorted(1, 2), threshold: 2 };
-    const now = chain.authority(address);
-    const seatOf = (n: number) => (now.state === 'read' ? now.authority.committee.findIndex((k) => k.value === vk(n).value) : -1);
-    const unsigned = buildCommitteeChange(L as unknown as CommitteeChangeLedger, { read: now, to, signatures: [], network: NET, ttl: new Date(Date.now() + 600_000), label: 'x' });
+    const onChain = authorityAt(chain, address);
+    const now = readAt(chain, address);
+    const seatOf = (n: number) => onChain.committee.findIndex((k) => k.value === vk(n).value);
+    const change = (signatures: { index: number; signature: L.Signature }[]) =>
+      buildCommitteeChange(L, { read: now, to, signatures, network: NET, ttl: ttl(), label: 'x' });
+    const unsigned = change([]);
     /* Each signer signs on their own, over bytes they could make themselves. */
-    const bytes = new L.MaintenanceUpdate(address, [new L.ReplaceAuthority(new L.ContractMaintenanceAuthority(to.committee as never, 2, 2n))], 1n).dataToSign;
+    const bytes = replacing(address, to.committee, 2, 1n).dataToSign;
     const one = { index: seatOf(1), signature: L.signData(sk(1), bytes) };
     const two = { index: seatOf(2), signature: L.signData(sk(2), bytes) };
-    const half = buildCommitteeChange(L as unknown as CommitteeChangeLedger, { read: now, to, signatures: [one], network: NET, ttl: new Date(Date.now() + 600_000), label: 'x' });
+    const half = change([one]);
     expect([unsigned.have, half.have, half.required, half.unproven]).toEqual([0, 1, 2, null]);
     /* RED WHEN: a signature counts at a place whose key did not make it. */
-    expect(buildCommitteeChange(L as unknown as CommitteeChangeLedger, {
-      read: now, to, signatures: [{ index: seatOf(2), signature: one.signature }], network: NET, ttl: new Date(Date.now() + 600_000), label: 'x',
-    })).toMatchObject({ have: 0, unproven: null });
-    const full = buildCommitteeChange(L as unknown as CommitteeChangeLedger, { read: now, to, signatures: [two, one], network: NET, ttl: new Date(Date.now() + 600_000), label: 'x' });
+    expect(change([{ index: seatOf(2), signature: one.signature }])).toMatchObject({ have: 0, unproven: null });
+    const full = change([two, one]);
     expect(full.indexesSigned).toEqual([seatOf(1), seatOf(2)].sort());
-    expect(refusalForCommitteeChange(full.unproven, {
-      address, to, onChain: (now as Extract<AuthorityRead, { state: 'read' }>).authority, contract: 'vault',
-    })).toBeNull();
-    expect(chain.apply(full.unproven)).toEqual({ ok: true, error: '' });
-    expect(chain.authority(address)).toEqual(read(address, to.committee, 2, 2n));
+    expect(
+      refusalForCommitteeChange(transactionOf(full.unproven), { address, to, onChain, contract: 'vault' })
+    ).toBeNull();
+    expect(chain.apply(transactionOf(full.unproven))).toEqual({ ok: true, error: '' });
+    expect(readAt(chain, address)).toEqual(read(address, to.committee, 2, 2n));
     /* RED WHEN: the one who left can still sign a change. */
-    let alone = new L.MaintenanceUpdate(address, [new L.ReplaceAuthority(new L.ContractMaintenanceAuthority([vk(3)], 1, 3n))], 2n);
-    alone = alone.addSignature(0n, L.signData(sk(3), alone.dataToSign)).addSignature(1n, L.signData(sk(3), alone.dataToSign));
-    expect(chain.apply(L.Transaction.fromParts(NET, undefined, undefined, L.Intent.new(new Date(Date.now() + 600_000)).addMaintenanceUpdate(alone))).ok).toBe(false);
+    let alone = replacing(address, [vk(3)], 1, 2n);
+    alone = alone
+      .addSignature(0n, L.signData(sk(3), alone.dataToSign))
+      .addSignature(1n, L.signData(sk(3), alone.dataToSign));
+    expect(chain.attempt(intentOf(alone)).ok).toBe(false);
   });
 
   it('IS BUILT AS THE CHAIN WOULD TAKE IT: NONE NEEDED AT THRESHOLD ZERO, NEVER COMPLETE ABOVE THE KEYS, A CONTRACT AT ITS TARGET TOO', () => {
-    const P = L as unknown as CommitteeChangeLedger;
     const to = { committee: sorted(1, 2), threshold: 2 };
-    const base = { to, signatures: [], network: NET, ttl: new Date(Date.now() + 600_000), label: 'the vault' };
+    const base = { to, signatures: [], network: NET, ttl: ttl(), label: 'the vault' };
     /* RED WHEN: the first change of a one-signer company is refused as a handover. */
-    expect(buildCommitteeChange(P, { ...base, read: read(A, sorted(1), 1, 0n) }).required).toBe(1);
+    expect(buildCommitteeChange(L, { ...base, read: read(A, sorted(1), 1, 0n) }).required).toBe(1);
     /* RED WHEN: a refusal the chain would not make comes back before a fee: a threshold of zero needs no signature. */
-    expect(buildCommitteeChange(P, { ...base, read: read(A, sorted(9), 0, 2n) }).unproven).not.toBeNull();
-    expect(buildCommitteeChange(P, { ...base, read: read(A, sorted(8, 9), 3, 2n) })).toMatchObject({ required: 3, unproven: null });
+    expect(buildCommitteeChange(L, { ...base, read: read(A, sorted(9), 0, 2n) }).unproven).not.toBeNull();
+    expect(buildCommitteeChange(L, { ...base, read: read(A, sorted(8, 9), 3, 2n) })).toMatchObject({
+      required: 3,
+      unproven: null
+    });
     /* RED WHEN: a contract already at the target is refused, so a change leaves its counter unmoved. */
-    expect(buildCommitteeChange(P, { ...base, read: read(A, to.committee, 2, 2n) })).toMatchObject({ have: 0, required: 2 });
-    expect(() => buildCommitteeChange(P, { ...base, read: read(A, sorted(1), 1, 2n), to: { committee: [...sorted(1), ...sorted(1)], threshold: 2 } }))
-      .toThrow(/will not be changed/);
+    expect(buildCommitteeChange(L, { ...base, read: read(A, to.committee, 2, 2n) })).toMatchObject({
+      have: 0,
+      required: 2
+    });
+    expect(() =>
+      buildCommitteeChange(L, {
+        ...base,
+        read: read(A, sorted(1), 1, 2n),
+        to: { committee: [...sorted(1), ...sorted(1)], threshold: 2 }
+      })
+    ).toThrow(/will not be changed/);
   });
 });
 
 describe('WHAT THE FEE PAYER PAYS FOR', () => {
   const to = { committee: sorted(1, 2), threshold: 2 };
-  const onChain = (read(A, sorted(1, 3), 1, 4n) as Extract<AuthorityRead, { state: 'read' }>).authority;
-  const tx = (address: string, committee: { tag: string; value: string }[], threshold: number, counter: bigint, sign = true, extra = false) => {
-    const updates: object[] = [new L.ReplaceAuthority(new L.ContractMaintenanceAuthority(committee as never, threshold, counter + 1n))];
-    if (extra) updates.push(new L.ReplaceAuthority(new L.ContractMaintenanceAuthority(committee as never, threshold, counter + 1n)));
-    let u = new L.MaintenanceUpdate(address, updates as never, counter);
+  const onChain = authorityOf(sorted(1, 3), 1, 4n);
+  const tx = (
+    address: string,
+    committee: L.SignatureVerifyingKey[],
+    threshold: number,
+    counter: bigint,
+    sign = true,
+    extra = false
+  ) => {
+    const updates: L.SingleUpdate[] = [
+      new L.ReplaceAuthority(new L.ContractMaintenanceAuthority(committee, threshold, counter + 1n))
+    ];
+    if (extra)
+      updates.push(new L.ReplaceAuthority(new L.ContractMaintenanceAuthority(committee, threshold, counter + 1n)));
+    let u = new L.MaintenanceUpdate(address, updates, counter);
     if (sign) u = u.addSignature(0n, L.signData(sk(1), u.dataToSign));
-    return L.Transaction.fromParts(NET, undefined, undefined, L.Intent.new(new Date(Date.now() + 600_000)).addMaintenanceUpdate(u));
+    return intentOf(u);
   };
-  const expect_ = { address: A, to, onChain, contract: 'vault' as const };
+  const expected = { address: A, to, onChain, contract: 'vault' as const };
 
-  it('pays for exactly the company\'s committee installed against the counter on the chain, signed enough', () => {
-    expect(refusalForCommitteeChange(tx(A, to.committee, 2, 4n), expect_)).toBeNull();
+  it("pays for exactly the company's committee installed against the counter on the chain, signed enough", () => {
+    expect(refusalForCommitteeChange(tx(A, to.committee, 2, 4n), expected)).toBeNull();
   });
 
   it('REFUSES ANOTHER CONTRACT, ANOTHER COMMITTEE OR THRESHOLD, A STALE COUNTER, TWO CHANGES, OR TOO FEW SIGNATURES', () => {
     /* Each RED WHEN its own check is removed. */
-    expect(refusalForCommitteeChange(tx(B, to.committee, 2, 4n), expect_)).toMatch(/changes a different contract/);
-    expect(refusalForCommitteeChange(tx(A, sorted(1, 3), 2, 4n), expect_)).toMatch(/not the committee asked for/);
-    expect(refusalForCommitteeChange(tx(A, to.committee, 1, 4n), expect_)).toMatch(/not the committee asked for/);
-    expect(refusalForCommitteeChange(tx(A, to.committee, 2, 3n), expect_)).toMatch(/built against counter 3/);
-    expect(refusalForCommitteeChange(tx(A, to.committee, 2, 4n, true, true), expect_)).toMatch(/more than one change/);
-    expect(refusalForCommitteeChange(tx(A, to.committee, 2, 4n, false), expect_)).toMatch(/fewer signatures than the 1/);
-    const twoNeeded = (read(A, sorted(1, 3), 2, 4n) as Extract<AuthorityRead, { state: 'read' }>).authority;
-    expect(refusalForCommitteeChange(tx(A, to.committee, 2, 4n), { ...expect_, onChain: twoNeeded })).toMatch(/fewer signatures than the 2/);
+    expect(refusalForCommitteeChange(tx(B, to.committee, 2, 4n), expected)).toMatch(/changes a different contract/);
+    expect(refusalForCommitteeChange(tx(A, sorted(1, 3), 2, 4n), expected)).toMatch(/not the committee asked for/);
+    expect(refusalForCommitteeChange(tx(A, to.committee, 1, 4n), expected)).toMatch(/not the committee asked for/);
+    expect(refusalForCommitteeChange(tx(A, to.committee, 2, 3n), expected)).toMatch(/built against counter 3/);
+    expect(refusalForCommitteeChange(tx(A, to.committee, 2, 4n, true, true), expected)).toMatch(/more than one change/);
+    expect(refusalForCommitteeChange(tx(A, to.committee, 2, 4n, false), expected)).toMatch(
+      /fewer signatures than the 1/
+    );
+    const twoNeeded = authorityOf(sorted(1, 3), 2, 4n);
+    expect(refusalForCommitteeChange(tx(A, to.committee, 2, 4n), { ...expected, onChain: twoNeeded })).toMatch(
+      /fewer signatures than the 2/
+    );
     /* RED WHEN: several super admins at a threshold of one, which the company may choose, are refused at this door. */
     const severalAtOne = { committee: sorted(1, 2), threshold: 1 };
-    expect(refusalForCommitteeChange(tx(A, severalAtOne.committee, 1, 4n), { ...expect_, to: severalAtOne })).toBeNull();
+    expect(
+      refusalForCommitteeChange(tx(A, severalAtOne.committee, 1, 4n), { ...expected, to: severalAtOne })
+    ).toBeNull();
   });
 
   it('THE OLD HANDOVER DOOR INSTALLS WHAT THE COMMITTEE CHANGE DOOR INSTALLS, SEVERAL KEYS AT ONE AMONG THEM', () => {
     const severalAtOne = { committee: sorted(1, 2), threshold: 1 };
-    const atDeploy = (read(A, sorted(9), 1, 0n) as Extract<AuthorityRead, { state: 'read' }>).authority;
+    const atDeploy = authorityOf(sorted(9), 1, 0n);
     /* RED WHEN: the handover door refuses what the committee change door installs. */
-    expect(refusalForHandover(tx(A, severalAtOne.committee, 1, 0n), { vault: A, to: severalAtOne, onChain: atDeploy })).toBeNull();
+    expect(
+      refusalForHandover(tx(A, severalAtOne.committee, 1, 0n), { vault: A, to: severalAtOne, onChain: atDeploy })
+    ).toBeNull();
     expect(refusalForHandover(tx(A, to.committee, 2, 0n), { vault: A, to, onChain: atDeploy })).toBeNull();
   });
 
-  it('PAYS FOR THE FIRST CHANGE OF A ONE-SIGNER COMPANY BORN HELD, SIGNED BY ITS FOUNDING SIGNER\'S KEY, AND THE LEDGER APPLIES IT', () => {
-    const chain = new Chain();
+  it("PAYS FOR THE FIRST CHANGE OF A ONE-SIGNER COMPANY BORN HELD, SIGNED BY ITS FOUNDING SIGNER'S KEY, AND THE LEDGER APPLIES IT", () => {
+    const chain = new CommitteeChain();
     /* The account and a vault of a company whose founding signer, key 1, holds both from their first transaction. */
-    const account = chain.deploy([1], 1);
-    const vault = chain.deploy([1], 1);
+    const account = chain.deploy([vk(1)], 1);
+    const vault = chain.deploy([vk(1)], 1);
     for (const address of [account, vault]) {
-      const now = chain.authority(address) as Extract<AuthorityRead, { state: 'read' }>;
-      expect([now.authority.shape, now.authority.counter]).toEqual(['one-key', 0n]);
-      let u = new L.MaintenanceUpdate(address, [new L.ReplaceAuthority(new L.ContractMaintenanceAuthority(to.committee as never, 2, 1n))], 0n);
-      u = u.addSignature(0n, L.signData(sk(1), u.dataToSign));
-      const change = L.Transaction.fromParts(NET, undefined, undefined, L.Intent.new(new Date(Date.now() + 600_000)).addMaintenanceUpdate(u));
+      const now = authorityAt(chain, address);
+      expect([now.shape, now.counter]).toEqual(['one-key', 0n]);
+      const update = replacing(address, to.committee, 2, 0n);
+      const change = intentOf(update.addSignature(0n, L.signData(sk(1), update.dataToSign)));
       /* RED WHEN: a one-key contract at counter 0 is refused as one still owed its handover. */
-      expect(refusalForCommitteeChange(change, { address, to, onChain: now.authority, contract: address === account ? 'account' : 'vault' })).toBeNull();
+      expect(
+        refusalForCommitteeChange(change, {
+          address,
+          to,
+          onChain: now,
+          contract: address === account ? 'account' : 'vault'
+        })
+      ).toBeNull();
       expect(chain.apply(change)).toEqual({ ok: true, error: '' });
-      expect(chain.authority(address)).toEqual(read(address, to.committee, 2, 1n));
+      expect(readAt(chain, address)).toEqual(read(address, to.committee, 2, 1n));
     }
   });
 });

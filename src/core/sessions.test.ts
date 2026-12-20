@@ -14,6 +14,7 @@ import {
   whoATokenNames,
   whyATokenIsRefused
 } from '../testing/scopes-through-their-checks.js';
+import { HEX64 } from './crypto.js';
 import { newToken, type SessionStore, tokenHash } from './sessions.js';
 
 describe('postgres sessions', () => {
@@ -300,7 +301,7 @@ describe('a sign-in token has to be unguessable', () => {
 
   it('each one is a full-length hex token', () => {
     for (const t of Array.from({ length: 32 }, () => newToken())) {
-      expect(t).toMatch(/^[0-9a-f]{64}$/);
+      expect(t).toMatch(HEX64);
     }
   });
 });

@@ -1,3 +1,4 @@
+import type { LegRaiseDoors } from 'vaults-web-shared/leg-raise-doors.js';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { CompanyReads } from '../db/company-at.js';
@@ -23,7 +24,6 @@ import { RAISE_CHECKS } from 'vaults-web-shared/raise-checks-here.js';
 import { anchorTheRecordsHere } from 'vaults-web-shared/records-anchored-here.js';
 import { chargeTheRunHere } from 'vaults-web-shared/run-charged-here.js';
 import { drawRunHere } from 'vaults-web-shared/run-drawn-here.js';
-import type { LegRaiseDoors } from 'vaults-web-shared/run-raised-here.js';
 import { checkedAgainstTheRecordsAndTheWallet, type CompanyRecordsHere } from 'vaults-web-shared/run-rebuilt-here.js';
 import { signedClaimRefusal } from 'vaults-web-shared/signed-claim-refusal.js';
 import { checkedHeadsInMemory } from 'vaults-web-shared/tree-kept-here.js';

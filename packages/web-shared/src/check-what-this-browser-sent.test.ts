@@ -1,7 +1,45 @@
+import { describe, expect, it } from 'vitest';
+
+import { recordsKeypairFrom } from '../../../src/midnight/company-nonce-secret.js';
+import { type WireRecord } from '../../../src/midnight/sealed-record-wire.js';
+import {
+  MemorySealedPoolStore,
+  openPool,
+  SealedNotePool,
+  type SealedPool,
+  sealPool
+} from '../../../src/midnight/vault-pool.js';
+import { readerOf } from '../../../src/testing/a-seat-that-opens-its-own-copy.js';
+import {
+  checkWhatThisBrowserDeposited,
+  checkWhatThisBrowserSent,
+  sayWhatTheCheckFound
+} from './check-what-this-browser-sent.js';
+import { type Kept } from './in-flight-on-this-device.js';
+import {
+  ACCOUNT,
+  ADA,
+  asTheLedgerReads,
+  builder,
+  indexerOf,
+  inFlightInMemory,
+  LABEL,
+  nothingToCheck,
+  pacing,
+  serviceFrom,
+  standIn,
+  theServiceNeverAsked,
+  VAULT,
+  view,
+  walletReadsTheVault
+} from './vault-operation.test-support.js';
+import { type PaymentInFlight, type PaymentsInFlight } from './vault-payment-in-flight.js';
+import { openCompanyVaultPool } from './vault-pool-opened.js';
 import {
   DEPOSIT_CLOCKS_MAY_DIFFER_MS,
   DEPOSIT_TIME_TO_LIVE_MS,
   type DepositInFlight,
+  depositIntoCompanyVault,
   DepositLandedNotYetRecorded,
   DepositMayOutliveItsWindow,
   DepositNotAsBuilt,
@@ -9,47 +47,29 @@ import {
   DepositNotYetSeen,
   DepositStartedElsewhere,
   DepositStillInFlight,
-  depositIntoCompanyVault,
   journalledDepositLandsBy,
   settleDepositInFlight
 } from './vault-private-deposit.js';
-import { type PaymentInFlight } from './vault-payment-in-flight.js';
-import {
-  checkWhatThisBrowserDeposited,
-  checkWhatThisBrowserSent,
-  sayWhatTheCheckFound
-} from './check-what-this-browser-sent.js';
-import { openCompanyVaultPool } from './vault-pool-opened.js';
-import { type Kept } from './in-flight-on-this-device.js';
-import { MemorySealedPoolStore, SealedNotePool, openPool, sealPool } from '../../../src/midnight/vault-pool.js';
-import { type WireRecord } from '../../../src/midnight/sealed-record-wire.js';
 import { type VaultBuilderClient } from './vault-worker-client.js';
-import { recordsKeypairFrom } from '../../../src/midnight/company-nonce-secret.js';
-import { describe, expect, it } from 'vitest';
-import {
-  ACCOUNT,
-  LABEL,
-  VAULT,
-  builder,
-  inFlightInMemory,
-  indexerOf,
-  nothingToCheck,
-  pacing,
-  serviceFrom,
-  theServiceNeverAsked,
-  view,
-  walletReadsTheVault
-} from './vault-operation.test-support.js';
 
 describe('WHAT THIS BROWSER LAST SENT, CHECKED ON ITS OWN, AND TWO TABS OR TWO BROWSERS AT ONCE', () => {
   const wrapping = recordsKeypairFrom(new Uint8Array(32).fill(6));
-  const me = { signerId: 'ada', wrappingSecret: wrapping.secret, companyKey: new Uint8Array(32).fill(6) };
-  const MONEY = { token: 'ab'.repeat(32) as never, value: 9n };
+  const me = {
+    signerId: ADA.seat,
+    wrappingSecret: wrapping.secret,
+    companyKey: new Uint8Array(32).fill(6),
+    ownCopy: ADA.open
+  };
+  const MONEY = { token: 'ab'.repeat(32), value: 9n };
   const LANDED_IN = 'e9'.repeat(32);
   type Coin = { nonce: string; token: string; value: string };
+  type ChainEvent = {
+    transactionHash: string;
+    details: { tag: string; commitment?: string; contract?: string; mtIndex?: string };
+  };
   const outputOf = (c: Coin) => `out:${c.nonce}:${c.token}:${c.value}`;
   const heldOf = (c: Coin) => `held:${c.nonce}:${c.token}:${c.value}`;
-  const signers = async () => [{ id: 'ada', wrappingPublicKey: wrapping.publicKey }];
+  const signers = async () => [{ id: ADA.seat, wrappingPublicKey: wrapping.publicKey }];
   /** One chain and one company's records, shared by every browser a test opens on them. */
   const company = async () => {
     const w = {
@@ -58,19 +78,13 @@ describe('WHAT THIS BROWSER LAST SENT, CHECKED ON ITS OWN, AND TWO TABS OR TWO B
       built: [] as Coin[],
       sent: 0,
       asked: 0,
-      events: new Map<
-        string,
-        Array<{
-          transactionHash: string;
-          details: { tag: string; commitment?: string; contract?: string; mtIndex?: string };
-        }>
-      >(),
+      events: new Map<string, ChainEvent[]>(),
       answer: { txRef: 'p', transactionHash: null as string | null },
       sendFails: null as Error | null,
       paidFor: [] as string[]
     };
-    const kept = new Map<WireRecord, MemorySealedPoolStore>();
-    const records = (r: WireRecord) => kept.get(r) ?? kept.set(r, new MemorySealedPoolStore()).get(r)!;
+    const filed = new Map<WireRecord, MemorySealedPoolStore>();
+    const records = (r: WireRecord) => filed.get(r) ?? filed.set(r, new MemorySealedPoolStore()).get(r)!;
     const service = serviceFrom([], [], {
       chain: async () =>
         view({
@@ -111,7 +125,7 @@ describe('WHAT THIS BROWSER LAST SENT, CHECKED ON ITS OWN, AND TWO TABS OR TWO B
         return {
           identifiers: [],
           timeToLive: Date.now() + 60 * 60_000,
-          calls: [{ address: VAULT, entryPoint: 'deposit', segments: [0] }],
+          ...asTheLedgerReads([{ address: VAULT, entryPoint: 'deposit', segments: [0] }]),
           coinsForContracts: coin === undefined ? [] : [{ contract: VAULT, commitment: outputOf(coin) }],
           publicTakes: []
         };
@@ -152,8 +166,8 @@ describe('WHAT THIS BROWSER LAST SENT, CHECKED ON ITS OWN, AND TWO TABS OR TWO B
       }
     });
     const first = browser();
-    await openCompanyVaultPool(first.doors, VAULT, nothingToCheck);
-    const pool = new SealedNotePool(records('pool'), { signerId: 'ada', wrappingSecret: wrapping.secret }, signers);
+    await openCompanyVaultPool(first.doors, VAULT, nothingToCheck, async () => [readerOf(ADA)]);
+    const pool = new SealedNotePool(records('pool'), { signerId: ADA.seat, wrappingSecret: wrapping.secret }, signers);
     return { w, records, lands, browser, first, pool };
   };
 
@@ -194,15 +208,13 @@ describe('WHAT THIS BROWSER LAST SENT, CHECKED ON ITS OWN, AND TWO TABS OR TWO B
     c.lands(c.w.built[0]!);
     const sent = c.w.sent;
     /* Any payment this browser kept is out of reach: reading one fails the check. */
-    const payments = new Proxy(
-      {},
-      {
-        get: () => {
-          throw new Error('a payment kept on its way was read');
-        }
+    const payments = new Proxy(standIn<PaymentsInFlight>({}), {
+      get: () => {
+        throw new Error('a payment kept on its way was read');
       }
-    );
-    const found = await checkWhatThisBrowserDeposited({ ...c.first.doors, payments } as never, VAULT);
+    });
+    const doors = { ...c.first.doors, payments };
+    const found = await checkWhatThisBrowserDeposited(doors, VAULT);
     /* RED WHEN: checking deposits alone does not record a deposit that landed, or reads or settles a payment. */
     expect(found.deposit).toMatchObject({ state: 'recorded', note: { createdIn: LANDED_IN } });
     expect(Object.keys(found).sort()).toEqual(['checked', 'deposit', 'named', 'unnamed']);
@@ -230,10 +242,10 @@ describe('WHAT THIS BROWSER LAST SENT, CHECKED ON ITS OWN, AND TWO TABS OR TWO B
         notes: [
           ...before.notes,
           {
-            nonce: coin.nonce as never,
-            token: coin.token as never,
+            nonce: coin.nonce,
+            token: coin.token,
             value: BigInt(coin.value),
-            createdIn: LANDED_IN as never
+            createdIn: LANDED_IN
           }
         ]
       },
@@ -258,7 +270,7 @@ describe('WHAT THIS BROWSER LAST SENT, CHECKED ON ITS OWN, AND TWO TABS OR TWO B
     const now = await c.pool.load(VAULT);
     await c.pool.save(
       VAULT,
-      { notes: [...now.notes, { nonce: coin.nonce as never, token: coin.token as never, value: BigInt(coin.value) }] },
+      { notes: [...now.notes, { nonce: coin.nonce, token: coin.token, value: BigInt(coin.value) }] },
       now.readAt
     );
     /* RED WHEN: a pool record alone, which the page can file, releases a deposit the page may still hold and send (a second deposit is built). */
@@ -324,11 +336,11 @@ describe('WHAT THIS BROWSER LAST SENT, CHECKED ON ITS OWN, AND TWO TABS OR TWO B
 
   it('a check that files nothing counts a note it could name and names none', async () => {
     const c = await company();
-    const coin = { nonce: 'a1'.repeat(32), token: MONEY.token as string, value: '9' };
+    const coin = { nonce: 'a1'.repeat(32), token: MONEY.token, value: '9' };
     const now = await c.pool.load(VAULT);
     await c.pool.save(
       VAULT,
-      { notes: [...now.notes, { nonce: coin.nonce as never, token: coin.token as never, value: 9n }] },
+      { notes: [...now.notes, { nonce: coin.nonce, token: coin.token, value: 9n }] },
       now.readAt
     );
     c.lands(coin);
@@ -356,16 +368,16 @@ describe('WHAT THIS BROWSER LAST SENT, CHECKED ON ITS OWN, AND TWO TABS OR TWO B
 
   it("CHECK MY LAST DEPOSIT NAMES A NOTE THE RECORD HOLDS WITHOUT ITS TRANSACTION, ONCE THE VAULT'S HISTORY SHOWS IT, AND NO OTHER", async () => {
     const c = await company();
-    const coin = { nonce: 'a1'.repeat(32), token: MONEY.token as string, value: '9' };
-    const other = { nonce: 'a2'.repeat(32), token: MONEY.token as string, value: '4' };
+    const coin = { nonce: 'a1'.repeat(32), token: MONEY.token, value: '9' };
+    const other = { nonce: 'a2'.repeat(32), token: MONEY.token, value: '4' };
     const now = await c.pool.load(VAULT);
     await c.pool.save(
       VAULT,
       {
         notes: [
           ...now.notes,
-          { nonce: coin.nonce as never, token: coin.token as never, value: 9n },
-          { nonce: other.nonce as never, token: other.token as never, value: 4n }
+          { nonce: coin.nonce, token: coin.token, value: 9n },
+          { nonce: other.nonce, token: other.token, value: 4n }
         ]
       },
       now.readAt
@@ -386,20 +398,15 @@ describe('WHAT THIS BROWSER LAST SENT, CHECKED ON ITS OWN, AND TWO TABS OR TWO B
 
   it('CHECK MY LAST DEPOSIT NAMES A NOTE ONLY UNDER A TRANSACTION THE VAULT WORKER HAS JUDGED, WHATEVER THE HISTORY ANSWERS', async () => {
     const c = await company();
-    const coin = { nonce: 'a3'.repeat(32), token: MONEY.token as string, value: '9' };
+    const coin = { nonce: 'a3'.repeat(32), token: MONEY.token, value: '9' };
     const now = await c.pool.load(VAULT);
     await c.pool.save(
       VAULT,
-      { notes: [...now.notes, { nonce: coin.nonce as never, token: coin.token as never, value: 9n }] },
+      { notes: [...now.notes, { nonce: coin.nonce, token: coin.token, value: 9n }] },
       now.readAt
     );
     c.w.notes.push(heldOf(coin));
-    const lying = (
-      events: Array<{
-        transactionHash: string;
-        details: { tag: string; commitment?: string; contract?: string; mtIndex?: string };
-      }>
-    ) => ({
+    const lying = (events: ChainEvent[]) => ({
       ...c.first.doors,
       builder: { ...c.first.doors.builder, createdBy: async () => ({ transactionHash: LANDED_IN, events }) }
     });
@@ -471,10 +478,20 @@ describe('WHAT THIS BROWSER LAST SENT, CHECKED ON ITS OWN, AND TWO TABS OR TWO B
     expect(d.w.built[0]!.nonce).not.toBe(d.w.built[1]!.nonce);
   });
 
+  /** The first line of a deposit journal record: when it was attempted, and whether it was ended. */
+  const firstJournalLine = (rec: SealedPool): { attemptedAt: string; ended?: true } => {
+    const line: unknown = openPool(rec, ADA.seat, wrapping.secret, { record: 'deposit-journal' }).notes[0];
+    if (typeof line !== 'object' || line === null || !('attemptedAt' in line) || typeof line.attemptedAt !== 'string')
+      throw new Error('the journal has no first line that carries a time');
+    return {
+      attemptedAt: line.attemptedAt,
+      ...('ended' in line && line.ended === true ? { ended: true as const } : {})
+    };
+  };
   /** The vault's deposit journal as filed, each line a coin of this company's money and the time it was filed. */
   const fileJournal = async (
     c: Awaited<ReturnType<typeof company>>,
-    lines: ReadonlyArray<{ nonce: string; attemptedAt?: string }>
+    lines: readonly { nonce: string; attemptedAt?: string }[]
   ) => {
     const store = c.records('deposit-journal');
     const version = ((await store.get(VAULT))?.version ?? 0) + 1;
@@ -484,9 +501,9 @@ describe('WHAT THIS BROWSER LAST SENT, CHECKED ON ITS OWN, AND TWO TABS OR TWO B
       value: MONEY.value,
       ...(l.attemptedAt === undefined ? {} : { attemptedAt: l.attemptedAt })
     }));
-    await store.put(VAULT, sealPool(VAULT, { notes } as never, await signers(), version, 'deposit-journal'));
+    await store.put(VAULT, sealPool(VAULT, { notes }, await signers(), version, 'deposit-journal'));
   };
-  const coinOfLine = (nonce: string): Coin => ({ nonce, token: MONEY.token as string, value: String(MONEY.value) });
+  const coinOfLine = (nonce: string): Coin => ({ nonce, token: MONEY.token, value: String(MONEY.value) });
   const NOW = Date.UTC(2026, 10, 4, 12, 0);
   const minutesAgo = (m: number) => new Date(NOW - m * 60_000).toISOString();
   /** A browser that keeps nothing, at NOW, that counts which coins it asks the vault worker about. */
@@ -709,11 +726,7 @@ describe('WHAT THIS BROWSER LAST SENT, CHECKED ON ITS OWN, AND TWO TABS OR TWO B
     await expect(depositIntoCompanyVault(c.first.doors, VAULT, MONEY)).rejects.toBeInstanceOf(DepositNotSent);
     c.w.sendFails = null;
     const rec = await c.records('deposit-journal').get(VAULT);
-    const line = (
-      openPool(rec!, 'ada', wrapping.secret, { record: 'deposit-journal' }) as unknown as {
-        notes: Array<{ attemptedAt: string; ended?: true }>;
-      }
-    ).notes[0]!;
+    const line = firstJournalLine(rec!);
     /* RED WHEN: the service's word that nothing was sent is taken as this device never having handed the deposit over. */
     expect(line.ended).toBeUndefined();
     const found = await checkWhatThisBrowserDeposited(c.browser().doors, VAULT, { files: false });
@@ -725,11 +738,7 @@ describe('WHAT THIS BROWSER LAST SENT, CHECKED ON ITS OWN, AND TWO TABS OR TWO B
     c.w.sendFails = new Error('the connection dropped');
     await expect(depositIntoCompanyVault(c.first.doors, VAULT, MONEY)).rejects.toBeInstanceOf(DepositNotYetSeen);
     const rec = await c.records('deposit-journal').get(VAULT);
-    const line = (
-      openPool(rec!, 'ada', wrapping.secret, { record: 'deposit-journal' }) as unknown as {
-        notes: Array<{ attemptedAt: string; ended?: true }>;
-      }
-    ).notes[0]!;
+    const line = firstJournalLine(rec!);
     expect(line.ended, 'RED WHEN: a deposit that may have been sent is marked as never handed over').toBeUndefined();
     const found = await checkWhatThisBrowserDeposited(c.browser().doors, VAULT, { files: false });
     /* RED WHEN: a deposit that may have been sent and can still land is not said to be on its way, or is said without its until. */

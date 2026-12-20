@@ -2,6 +2,9 @@
 import { NETWORK } from 'midnight-identity/network';
 import { describe, expect, it, vi } from 'vitest';
 
+import type { Contract as Vault } from '../../contracts/managed-vault/contract/index.js';
+import { accountProvidersAnswering, providersAnswering } from '../testing/account-providers-a-test-hands.js';
+import { UNBOUND_VAULT } from '../testing/the-unbound-vault.js';
 import { ContractBook } from '../wiring/account-contract.js';
 import { chainLedger } from '../wiring/chain.js';
 import type { Deployment } from '../wiring/deployment.js';
@@ -9,7 +12,8 @@ import type { Built } from '../wiring/what-the-chain-wiring-builds.test-support.
 import { paysNoFees } from './fee-seat.js';
 import type * as LedgerModule from './ledger.js';
 import { type FeeSponsor, type MidnightConfig, MidnightLedger, type SealedStateStore } from './ledger.js';
-import { type NotePool, VaultLedger } from './vault-ledger.js';
+import { VaultLedger } from './vault-ledger.js';
+import type { NotePool } from './vault-note-pool.js';
 
 const built = vi.hoisted((): Built[] => []);
 vi.mock('./ledger.js', async (importOriginal) => {
@@ -59,7 +63,7 @@ describe('who is in the fee payer seat', () => {
         s,
         noBlobs,
         async () => null,
-        async () => ({}),
+        async () => accountProvidersAnswering(),
         undefined
       ).describe();
     expect(over(standIn())).toMatch(/with no fee payer, so nothing can be written/);
@@ -74,7 +78,7 @@ describe('who is in the fee payer seat', () => {
       payer(),
       noBlobs,
       async () => null,
-      async () => ({}),
+      async () => accountProvidersAnswering(),
       undefined
     ).describe();
     expect(said).toContain('https://rpc.example/node');
@@ -83,7 +87,15 @@ describe('who is in the fee payer seat', () => {
 
   /* RED WHEN: `VaultLedger.describe` reads the seat's truthiness again. */
   it('and so does the vault client', () => {
-    const over = (s: FeeSponsor) => new VaultLedger(cfg, s, async () => ({}), undefined, noPool, '/nowhere').describe();
+    const over = (s: FeeSponsor) =>
+      new VaultLedger(
+        cfg,
+        s,
+        async () => providersAnswering<Vault<unknown>>(),
+        UNBOUND_VAULT,
+        noPool,
+        '/nowhere'
+      ).describe();
     expect(over(standIn())).toMatch(/with no fee payer;/);
     expect(over(payer())).toMatch(/with fees paid by the fee payer it was given;/);
     expect(over(standIn())).toMatch(/pinned by the vault on chain/);

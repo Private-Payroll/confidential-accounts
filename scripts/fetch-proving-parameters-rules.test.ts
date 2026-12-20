@@ -8,7 +8,7 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { parametersNeeded, servedCircuits } from '../src/server/proving-parameters.js';
+import { parametersNeeded, servedCircuits } from '../src/server/proving-parameters-needed.js';
 import { parametersFetched } from './fetch-proving-parameters-rules.js';
 
 const ROOT = join(import.meta.dirname, '..');
@@ -112,7 +112,7 @@ describe('the fetch is part of the keys check, ahead of the tests that need it',
   it('the script fetches into the places the origin serves from and exits non-zero on a refusal', () => {
     const script = code('scripts/fetch-proving-parameters.ts');
     expect(script).toMatch(/vaultArtefactPlaces\(process\.cwd\(\), process\.env\)/);
-    expect(script).toMatch(/ensureProvingParameters\(\{ places, sources: parameterSources\(process\.env\) \}\)/);
+    expect(script).toMatch(/ensureProvingParameters\(\{\s*places,\s*sources: parameterSources\(process\.env\),/);
     expect(script).toMatch(/parametersFetched\(/);
     expect(script).toMatch(/if \(!(\w+)\.ok\) process\.exitCode = 1;/);
     expect(script).toMatch(/catch[\s\S]*process\.exitCode = 1/);
@@ -141,6 +141,7 @@ describe('the fetch is part of the keys check, ahead of the tests that need it',
     expect(job[first]).toMatch(/^ {6}- name: \S/);
     /* RED WHEN: a hung source stops the job on its own timeout, with no step named. */
     expect(step).toMatch(/^ {8}timeout-minutes: 10$/m);
-    expect(job[fetchAt]).toMatch(/^ {8}run: npx tsx scripts\/fetch-proving-parameters\.ts$/);
+    /* RED WHEN: the keys job fetches only what a device is served, so a test proving any other circuit has no parameters. */
+    expect(job[fetchAt]).toMatch(/^ {8}run: npx tsx scripts\/fetch-proving-parameters\.ts --every-compiled-circuit$/);
   });
 });

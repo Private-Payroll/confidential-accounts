@@ -1,23 +1,12 @@
-/**
- * A proposal belongs to a vault, and a payout completes it.
- *
- * These are the properties the vault design rests on, and none of them existed
- * before this change. Each states the thing that must be true and, where there
- * is an attack, plays it and asserts the refusal — the same shape as the
- * earlier exploit tests, which were written as attacks that used to pass.
- *
- * The one to read first is "a proposal for one vault is meaningless at
- * another". It is what lets a vault ask this account whether a payment was
- * approved WITHOUT the account knowing who is asking — and that matters because
- * a contract on Midnight cannot see its caller. The scoping had to live in the
- * proposal's identity because it could not live in an access check.
- */
-import { describe, it, expect, beforeEach } from 'vitest';
-import { AccountSimulator, privateStateFor, change, type Change, payoutTreeOf, sumArgsOf } from './simulator.js';
-import { pureCircuits } from '../managed/contract/index.js';
-import { toHex, fromHex } from '../../src/core/crypto.js';
+/** Approval thresholds per vault, and the reserved signer scope that a seat's rights are read from. */
 import { fileURLToPath } from 'node:url';
+
+import { beforeEach, describe, expect, it } from 'vitest';
+
 import { contractSourceText } from '../../scripts/contract-sources.mjs';
+import { fromHex, toHex } from '../../src/core/crypto.js';
+import { pureCircuits } from '../managed/contract/index.js';
+import { AccountSimulator, type Change, change, payoutTreeOf, privateStateFor, sumArgsOf } from './simulator.js';
 
 const A = privateStateFor(1);
 const B = privateStateFor(2);
@@ -36,6 +25,11 @@ const NO_VAULT = pureCircuits.noVault();
 const govChange = (seed: number): Change => change(0n, seed);
 const carrying = (sim: AccountSimulator, d: Device, c: Change) => sim.applying(d, c);
 
+/* The window every run here is approved for: the clock is pinned and stays out of the way. */
+const RUN_NOW = 1_800_000_000;
+const RUN_OPENS = BigInt(RUN_NOW - 3_600);
+const RUN_CLOSES = BigInt(RUN_NOW + 3_600);
+
 /** A live two-signer account. */
 const liveAccount = async (threshold = 2n) => {
   const sim = await AccountSimulator.liveAccount([A, B], threshold);
@@ -43,19 +37,8 @@ const liveAccount = async (threshold = 2n) => {
   return sim;
 };
 
-/**
- * Raises a ONE-PAYEE run for `vault` and takes it to the threshold.
- *
- * A run of one, because these tests are about THRESHOLDS rather than about
- * runs — the interesting number here is how many approvals a vault demands, and
- * a single payee is the shortest path to spending one. Runs of many are
- * `payout-runs.test.ts`.
- */
-/* The window every run in this file is approved for; these tests are
- * about thresholds, so the clock is pinned and stays out of the way. */
-const RUN_NOW = 1_800_000_000;
-const RUN_OPENS = BigInt(RUN_NOW - 3_600);
-const RUN_CLOSES = BigInt(RUN_NOW + 3_600);
+/** Raises a one-payee run for `vault` and takes it to the threshold: these tests are about how many approvals a vault
+ * demands, so one payee is enough. */
 
 const approvedFor = async (sim: AccountSimulator, vault: Uint8Array, p: Uint8Array, c: Change) => {
   await sim.adoptVault(vault, [A, B]);
@@ -87,22 +70,6 @@ const approvedFor = async (sim: AccountSimulator, vault: Uint8Array, p: Uint8Arr
     }
   };
 };
-
-/*
- * "a proposal belongs to exactly one vault" USED TO BE HERE, and its eight
- * tests moved to `payout-runs.test.ts` rather than being deleted.
- *
- * Runs replaced `claimApproval` — one claim, one proposal — with
- * `recordPayment`, which pays ONE PAYEE of a run and finishes the proposal on
- * the last of them. Every property those tests pinned still holds and is still
- * tested: a run for one vault is meaningless at another, a claim without the
- * salt is refused, a claim below the threshold is refused, a claimant need not
- * be a signer, and the circuit reads nothing from the account's private state.
- *
- * They live beside the new ones because the run is now the unit, and splitting
- * "the same rule, one payee at a time" across two files would be two places to
- * look for one answer.
- */
 
 describe('a threshold per vault', () => {
   let sim: AccountSimulator;
@@ -168,17 +135,23 @@ describe('a threshold per vault', () => {
     );
   });
 
+  it('refuses a vault threshold above the signers seated, which no approval could ever meet', async () => {
+    const g = govChange(26);
+    const p = pureCircuits.setVaultThresholdPayload(PAYROLL, 4n);
+    await sim.as(carrying(sim, A, g)).propose(p, NO_VAULT);
+    const gid = sim.proposalId(p, g.salt, NO_VAULT);
+    await sim.as(carrying(sim, B, g)).approve(gid);
+
+    /* RED WHEN the circuit takes a vault threshold above the three seats, stranding the vault. */
+    await expect(sim.as(carrying(sim, A, g)).setVaultThreshold(PAYROLL, 4n, gid)).rejects.toThrow(
+      /a vault cannot need more approvals than the company has signers/
+    );
+    expect(sim.ledger.thresholds.member(PAYROLL)).toBe(false);
+  });
+
   it('refuses a vault threshold change bound to a DIFFERENT proposal', async () => {
-    /*
-     * The same defect already pinned for `setThreshold`, in the new circuit: an
-     * approved proposal is authority for ONE change, not for the circuit that
-     * change happens to live in. Without the binding assert, signers approving
-     * "raise payroll to three" would be authority for "raise the treasury to
-     * anything", and the approval record would say they had agreed to it.
-     *
-     * Both halves of the payload are checked, because the payload commits to
-     * the vault AND the number and either one drifting is the same hole.
-     */
+    /* An approved proposal is authority for one change, not for its circuit: the payload commits to the vault and the
+     * number, so either drifting is refused. */
     const g = govChange(28);
     const p = pureCircuits.setVaultThresholdPayload(PAYROLL, 3n);
     await sim.as(carrying(sim, A, g)).propose(p, NO_VAULT);
@@ -200,11 +173,7 @@ describe('a threshold per vault', () => {
   });
 
   it('refuses a vault threshold change before the account threshold is met', async () => {
-    /*
-     * A vault rule is governance, and one signer must not be able to set it
-     * alone — lowering a vault's threshold to one is exactly how a single
-     * signer would give themselves the account.
-     */
+    /* A vault rule is governance: one signer lowering a vault's threshold to one would give themselves the account. */
     const g = govChange(30);
     const p = pureCircuits.setVaultThresholdPayload(PAYROLL, 1n);
     await sim.as(carrying(sim, A, g)).propose(p, NO_VAULT);
@@ -218,14 +187,8 @@ describe('a threshold per vault', () => {
   });
 
   it('refuses a vault threshold change from someone who is not a signer', async () => {
-    /*
-     * `recordPaymentFromVault` deliberately has no `requireSigner` — a vault
-     * is not a signer. This circuit is the opposite case and must keep one: it is
-     * governance, and the salt alone must not be enough to change a rule.
-     *
-     * `mallory` is nobody, and carries the correct salt precisely so that the
-     * salt is not what refuses her.
-     */
+    /* A vault rule is governance and keeps `requireSigner`: `mallory` is nobody and carries the right salt, so the salt is
+     * not what refuses her. */
     const g = govChange(29);
     const p = pureCircuits.setVaultThresholdPayload(PAYROLL, 3n);
     await sim.as(carrying(sim, A, g)).propose(p, NO_VAULT);
@@ -243,12 +206,7 @@ describe('a threshold per vault', () => {
   });
 
   it('governance still answers to the ACCOUNT threshold, not to any vault rule', async () => {
-    /*
-     * Governance proposals name `noVault()`, which no vault address can equal,
-     * so they can never pick up a vault's rule. That is also what let
-     * `requireApproved` drop the lookup entirely and recover the 8% of proving
-     * cost the first version of this change had added.
-     */
+    /* Governance proposals name `noVault()`, which no vault address can equal, so they never pick up a vault's rule. */
     const g = govChange(26);
     const raise = pureCircuits.setVaultThresholdPayload(PAYROLL, 3n);
     await sim.as(carrying(sim, A, g)).propose(raise, NO_VAULT);
@@ -270,39 +228,27 @@ describe('a threshold per vault', () => {
 
 describe('the reserved signer scope', () => {
   it('a signer seated without rights is seated with the all-vaults sentinel', async () => {
-    /*
-     * The sentinel means every right on every vault, and it is what every seat
-     * the product makes today carries. A seat with rights carries the hash of
-     * its rights record instead; `rights-live-in-each-signers-leaf.test.ts`
-     * covers those.
-     */
+    /* The sentinel means every right on every vault; a seat with rights carries its rights record's hash instead
+     * (`rights-live-in-each-signers-leaf.test.ts`). */
     const sim = await liveAccount();
     expect(hex(A.scope)).toBe(hex(pureCircuits.allVaults()));
     expect(sim.ledger.signers.findPathForLeaf(sim.leafOf(A))).toBeDefined();
     expect(sim.ledger.signers.findPathForLeaf(sim.leafOf(B))).toBeDefined();
   });
 
-  /**
-   * **THE SCOPE FEEDS THE LEAF, AND DECIDES RIGHTS FOR RUNS ONLY.** It is read
-   * where a seat is opened and where an invitee takes the seat an invitation
-   * fixed its rights for.
-   *
-   * A seat's scope is `allVaults()`, every right on every vault, or the hash of
-   * a rights record. It is compared with anything only inside `grants`, and
-   * `grants` is asked only when a signer raises, approves or holds a RUN. A
-   * governance proposal is never checked against it: if it were, a set of
-   * rights that left fewer approvers than the threshold would leave the company
-   * unable to pass the re-seat that repairs it. The behaviour is pinned through
-   * the compiled circuits in `rights-live-in-each-signers-leaf.test.ts`; this
-   * reads the source, so a new reader of the scope is noticed where it appears.
-   */
+  /** The scope is read into the leaf where a seat is opened or taken, and compared only inside `grants`, for runs:
+   * never for governance, so rights can never block the re-seat that repairs them. Read off the source. */
   it('the scope is read where a seat is opened and where an invitee takes one, into the leaf, and compared only where a run asks for a right', () => {
     const source = contractSourceText(
       fileURLToPath(new URL('../..', import.meta.url)),
       'contracts/src/ConfidentialAccount.compact'
     );
     /* Comments stripped first, so prose explaining the rule is not read as code. */
-    const code = source.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\/\/[^\n]*/g, ' ');
+    const code = source
+      .replace(/\/\*[\s\S]*?\*\//g, ' ')
+      .replace(/\/\/[^\n]*/g, ' ')
+      .replace(/\s+/gu, ' ')
+      .replace(/\( /gu, '(');
 
     /* RED WHEN another reader of the witness appears: the declaration, the seat's one read, and the
        invitee's, which binds the scope it reads into both the invitation it takes and the leaf it seats. */
@@ -323,27 +269,27 @@ describe('the reserved signer scope', () => {
     /* RED WHEN a seat with every right stops being granted everything without a record. */
     expect(code).toMatch(/return scope == allVaults\(\) \|\|/);
 
-    /* The three places a right is asked for: raising a run (with the approve right, from one opening), approving a run, holding a run. */
+    /* The four places a right is asked for: raising a run (with the approve right, from one opening), approving a run,
+       holding a run, and pulling the brake with the hold right on a vault the seat names. */
     const asks = code.match(/grants\(caller\.scope, [012],|raisesAndApproves\(caller\.scope,/g) ?? [];
-    /* RED WHEN a fourth circuit starts asking for a right, which must be a run's and said here. */
-    expect(asks).toEqual(['raisesAndApproves(caller.scope,', 'grants(caller.scope, 1,', 'grants(caller.scope, 2,']);
+    /* RED WHEN another circuit starts asking for a right, which must be said here. */
+    expect(asks).toEqual([
+      'raisesAndApproves(caller.scope,',
+      'grants(caller.scope, 1,',
+      'grants(caller.scope, 2,',
+      'grants(caller.scope, 2,'
+    ]);
     /* RED WHEN the approve right is asked outside the branch a run's window opens. */
     expect(code).toMatch(
-      /if \(runWindow\.member\(id\)\) \{\s*const opened = runOpening\(id\);\s*assert\(grants\(caller\.scope, 1,/
+      /if \(isRunRecord\(record\)\) \{\s*const opened = runOpening\(id\);\s*assert\(grants\(caller\.scope, 1,/
     );
     /* RED WHEN the raiser's rights are read for a governance proposal, or the raise right is asserted outside `propose`'s run branch. */
-    expect(code).toContain(
-      'const raiser = disclose(isRun) ? raisesAndApproves(caller.scope, disclose(vault)) : [true, true];'
-    );
-    expect(code).toMatch(/if \(disclose\(isRun\)\) \{[^}]*assert\(raiser\[0\],/);
+    expect(code).toContain('const raiser = run ? raisesAndApproves(caller.scope, forVault) : [true, true];');
+    expect(code).toMatch(/if \(run\) \{[^}]*assert\(raiser\[0\],/);
   });
 
   it('a signer whose scope differs has a DIFFERENT leaf, and is not on the account', async () => {
-    /*
-     * The proof that the scope is genuinely inside the identity rather than
-     * beside it. Same key, same blinding, different scope — a different leaf,
-     * and the tree does not know it.
-     */
+    /* The scope is inside the identity: same key and blinding, another scope, another leaf. */
     const sim = await liveAccount();
     const odd = { ...A, scope: new Uint8Array(32).fill(0x77) };
     expect(hex(sim.leafOf(odd))).not.toBe(hex(sim.leafOf(A)));

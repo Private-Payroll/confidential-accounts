@@ -1,48 +1,10 @@
 /**
- * `disclose()` IS THE ONE COLUMN THE ARTIFACT CANNOT ANSWER, AND SAYING SO IS
- * PART OF THE COLUMN.
- *
- * `contracts/managed/contract/index.js` and
- * `contracts/managed-vault/contract/index.js` contain ZERO occurrences of
- * `disclose`, against 68 real call sites in `ConfidentialAccount.compact` and 48
- * in `Vault.compact`. It is a compile-time marker for the witness-disclosure
- * checker and the compiler erases it. So this reads the `.compact` SOURCE, and
- * every rendering of the column says that is where it came from.
- *
- * WHAT MAKES THAT SAFE RATHER THAN A HOLE IN THE RULE. Every rendering of the
- * column names the `.compact` source it was read from, so a reader checking a
- * figure opens the file it came from rather than a copy of it. Source-derived
- * and stale-derived are different things, and only the second one is dangerous.
- *
- * FOUR THINGS THAT LOOK LIKE DETAIL AND ARE NOT. Each was measured against the
- * two files rather than assumed:
- *
- *   1. `grep -c disclose` IS WRONG IN BOTH DIRECTIONS: it counts comment prose
- *      as sites, and one line can carry several sites. A column that counts
- *      lines is a measurement of the wrong thing.
- *   2. THE WORST FALSE MATCH IS A CODE EXAMPLE INSIDE A COMMENT: a comment
- *      that writes `x = disclose(f(...))` for an `f` that does not exist makes a
- *      regex over raw text emit a disclosure of a value that is not in the
- *      contract. So
- *      comments are stripped BEFORE anything else, and stripped for the brace
- *      counting too, not only for the matching.
- *   3. `constructor` IS NOT THE KEYWORD `circuit`, and real sites live in
- *      both contracts' constructors. A scan for `circuit NAME(` alone silently
- *      drops them.
- *   4. `Vault.compact` HOLDS A `contract Acct { … }` INTERFACE BLOCK whose
- *      `circuit recordPayment(...)` and `circuit retireVault(...)` are
- *      declarations terminated by `;` WITH NO BODY. A scan that treats them as
- *      bodies invents two circuits, mis-anchors every range after them, and —
- *      because both names collide with real exported circuits in the OTHER
- *      file — merges them into those circuits' rows in any name-keyed index.
- *
- * AND THE CLOSURE, WHICH IS DEPTH ONE AND MUST STILL BE DONE. `requireSigner`
- * discloses the signer merkle root, and exported circuits call it. A DISCLOSES column for `approve`
- * that omits it is not shorter, it is wrong: it says the circuit reveals nothing
- * when it reveals the root of the signer tree.
+ * Every `disclose()` site in a contract's `.compact` source, by circuit and through its helpers: the compiler erases
+ * the marker, so the source is read, comments stripped first, interface members (`circuit f(...);`) skipped.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+
 import { blank, contractSources } from './contract-sources.mjs';
 
 export type DiscloseSite = {
@@ -88,13 +50,8 @@ function braceEnd(code: string, open: number): number {
 const lineOf = (code: string, at: number): number => code.slice(0, at).split('\n').length;
 
 /**
- * Every named body in a `.compact` file, with the disclose sites inside it.
- *
- * A body is `circuit NAME(...) ... { … }`, `export circuit NAME(...) ... { … }`
- * or `constructor(...) { … }`. A `circuit` declaration whose parameter list is
- * followed by a `;` rather than a `{` is an interface member and has no body —
- * that is trap 4 in this file's header, and it is skipped here rather than
- * anywhere downstream.
+ * Every named body in a `.compact` file (a circuit, exported or not, or the constructor), with the disclose sites
+ * inside it; a `circuit` declaration ending in `;` is an interface member with no body and is skipped.
  */
 export function scanSource(text: string): SourceCircuit[] {
   return link([{ text }]);

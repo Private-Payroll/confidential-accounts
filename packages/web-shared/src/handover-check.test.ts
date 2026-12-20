@@ -3,6 +3,7 @@
  * names each such seat and what clears it, so a signer waiting to be admitted is never a wait nobody can end.
  */
 import { describe, expect, it } from 'vitest';
+
 import { whyNotWhole } from './handover-check.js';
 
 const WAITING = 'ab'.repeat(32);

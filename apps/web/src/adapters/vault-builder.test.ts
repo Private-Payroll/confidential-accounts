@@ -1,12 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-/*
- * THE PAGE'S CREATION BUILDER, over a vault worker stood in for: what the
- * keyring is handed for a kept creation is the worker's read of whether the
- * account is on the chain, and nothing that builds, signs or proves: the
- * company's account is built in the wallet.
- */
-const NAMES = ['accountDeploy', 'finishedCreation', 'creationAgain', 'governedCall', 'accountPresence'] as const;
+/* The page's creation builder over a stand-in vault worker: the keyring is handed only the worker's read of whether the account is on the chain, nothing that builds, signs or proves. */
+const NAMES = ['governedCall', 'accountPresence'] as const;
 const w = vi.hoisted(() => ({ worker: {} as Record<string, unknown>, starts: 0 }));
 vi.mock('vaults-web-shared/vault-worker-client.js', () => ({
   startVaultBuilder: async () => {
@@ -31,7 +26,7 @@ describe('the creation builder', () => {
     const m = await load();
     const b = await m.theCreationBuilder();
     expect(Object.keys(b ?? {})).toEqual(['accountPresence']);
-    expect((b as Record<string, unknown>)['accountPresence']).toBe(w.worker['accountPresence']);
+    expect(b?.accountPresence).toBe(w.worker['accountPresence']);
     await m.theCreationBuilder();
     expect(w.starts).toBe(1);
   });

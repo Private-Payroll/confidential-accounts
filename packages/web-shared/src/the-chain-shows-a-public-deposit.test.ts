@@ -1,22 +1,19 @@
-/**
- * **WHETHER THE CHAIN SHOWS ONE VAULT CALL OF A TRANSACTION THIS DEVICE HOLDS, AS THE VAULT WORKER LOOKS FOR IT.**
- *
- * The worker is handed the transaction exactly as the person's wallet signed it and the indexer the wallet names. It
- * reads the transaction's identifiers and the part that carries the vault's call from those bytes, and asks that
- * indexer for the transactions carrying them; the call counts as landed only when the part carrying it was applied,
- * and as refused when the chain took the transaction and that part failed. The ledger and the indexer are stood in
- * here; the indexer's own question is read off what is posted to it.
- */
-import { describe, it, expect } from 'vitest';
-import { answerVaultAsk } from './vault-worker-entry.js';
-import type { VaultAsk } from './vault-worker-client.js';
+// Whether the chain shows one vault call of a transaction this device holds, as the vault worker looks for it at the
+// wallet's indexer; the ledger and the indexer are stood in, and the indexer's question is read off what is posted.
+import { entryPointHash } from '@midnightntwrk/ledger-v9';
+import { describe, expect, it } from 'vitest';
+
 import {
   indexerTransactionsByIdentifier,
   NoteIndexUnaskable,
   NoteIndexUnreadable,
-  vaultCallOnChain,
-  type TransactionByIdentifier
+  type TransactionByIdentifier,
+  vaultCallOnChain
 } from '../../../src/midnight/note-index.js';
+import { bodyField } from '../../../src/testing/answer-body.js';
+import { messageOf } from './company-view.test-support.js';
+import type { VaultAsk } from './vault-worker-client.js';
+import { answerVaultAsk } from './vault-worker-entry.js';
 
 const VAULT = 'ab'.repeat(32);
 const OTHER_VAULT = 'ee'.repeat(32);
@@ -42,8 +39,9 @@ const deposit = (over: Partial<TransactionByIdentifier> = {}): TransactionByIden
 const theCall = (parts: { g?: boolean; f?: boolean } = { g: true }) => ({
   address: VAULT,
   entryPoint: new TextEncoder().encode('depositUnshielded'),
-  ...(parts.g ? { guaranteedTranscript: { effects: {} } } : {}),
-  ...(parts.f ? { fallibleTranscript: { effects: {} } } : {})
+  communicationCommitment: '0c'.repeat(33),
+  ...(parts.g ? { guaranteedTranscript: { effects: { claimedContractCalls: [] } } } : {}),
+  ...(parts.f ? { fallibleTranscript: { effects: { claimedContractCalls: [] } } } : {})
 });
 
 /** The worker's look, with the indexer `index` standing in, for a signed transaction with `identifiers` and `actions` in intent 7. */
@@ -62,7 +60,8 @@ const look = async (
         if (identifiers instanceof Error) throw identifiers;
         return { identifiers: () => identifiers, intents: new Map([[7, { ttl: new Date(1), actions }]]) };
       }
-    }
+    },
+    entryPointHash
   };
   const deps = async () => ({
     ledger,
@@ -78,19 +77,18 @@ const look = async (
       };
     }
   });
-  const answer = (await answerVaultAsk(
-    deps as never,
-    {
-      id: 1,
-      network: 'undeployed',
-      ask: 'vault-call-on-chain',
-      vault: VAULT,
-      entryPoints: DEPOSIT,
-      transaction: SIGNED,
-      indexer: INDEXER
-    } as VaultAsk
-  )) as unknown as { seen: ReturnType<typeof vaultCallOnChain> };
-  return { seen: answer.seen, read, at, asked };
+  const ask: VaultAsk = {
+    id: 1,
+    network: 'undeployed',
+    ask: 'vault-call-on-chain',
+    vault: VAULT,
+    entryPoints: DEPOSIT,
+    transaction: SIGNED,
+    indexer: INDEXER
+  };
+  // The worker's loaded modules stood in by the two this ask reads, handed in as the worker's own loader could.
+  const answer: unknown = await Reflect.apply(answerVaultAsk, undefined, [deps, ask]);
+  return { seen: bodyField(answer, 'seen'), read, at, asked };
 };
 
 describe('THE WORKER FINDS A VAULT CALL ONLY AS THE TRANSACTION THE WALLET SIGNED', () => {
@@ -99,8 +97,11 @@ describe('THE WORKER FINDS A VAULT CALL ONLY AS THE TRANSACTION THE WALLET SIGNE
     expect(seen).toEqual({ of: 'landed', transactionHash: HASH });
     /* RED WHEN: the signed deposit is read as anything but the finished, bound transaction the wallet handed back. */
     expect(read).toHaveLength(1);
-    const [s, p, b, bytes] = read[0] as [string, string, string, Uint8Array];
+    const [first] = read;
+    if (!Array.isArray(first)) throw new Error('the signed bytes were not read');
+    const [s, p, b, bytes] = first;
     expect([s, p, b]).toEqual(['signature', 'proof', 'binding']);
+    if (!(bytes instanceof Uint8Array)) throw new Error('the signed bytes were not read as bytes');
     expect(new TextDecoder().decode(bytes)).toBe('the deposit as the wallet signed it');
     /* RED WHEN: the deposit is looked for at any indexer but the wallet's, or by anything but its own identifier. */
     expect(at).toEqual([INDEXER]);
@@ -204,7 +205,7 @@ describe('THE WORKER FINDS A VAULT CALL ONLY AS THE TRANSACTION THE WALLET SIGNE
       ['no such call in the signed bytes', deposit(), []]
     ] as const) {
       /* RED WHEN: a deposit whose effect cannot be read is reported as landed, or as refused so that the money is put in again. */
-      expect((await look({ [MINE]: [found] }, [MINE], [...actions])).seen.of, why).toBe('not-known');
+      expect(bodyField((await look({ [MINE]: [found] }, [MINE], [...actions])).seen, 'of'), why).toBe('not-known');
     }
   });
 
@@ -240,7 +241,7 @@ describe('THE WORKER FINDS A VAULT CALL ONLY AS THE TRANSACTION THE WALLET SIGNE
 
 describe('A LOOK THAT FAILS SAYS WHETHER ASKING AGAIN CAN HELP', () => {
   /* What the page reads off a failed look is the error's name, which the worker client carries across. */
-  const nameOf = (e: unknown): string => String((e as Error)?.name);
+  const nameOf = (e: unknown): string => String(bodyField(e, 'name'));
 
   it('AN INDEXER THAT COULD NOT BE READ IS NAMED SO, AND ONE THAT REFUSES THE QUESTION, SIGNED BYTES THAT CANNOT BE READ, OR NONE TO LOOK FOR, ARE NOT', async () => {
     /* RED WHEN: an indexer that is down reads as an answer, or as something asking again cannot fix. */
@@ -253,20 +254,20 @@ describe('A LOOK THAT FAILS SAYS WHETHER ASKING AGAIN CAN HELP', () => {
     ).toBe('NoteIndexUnaskable');
     const unreadable = await look({}, new Error('Unable to deserialize Transaction')).catch((e: unknown) => e);
     expect(nameOf(unreadable)).not.toBe('NoteIndexUnreadable');
-    expect((unreadable as Error).message).toMatch(/could not be read/);
+    expect(messageOf(unreadable)).toMatch(/could not be read/);
     const none = await look({}, []).catch((e: unknown) => e);
     expect(nameOf(none)).not.toBe('NoteIndexUnreadable');
-    expect((none as Error).message).toMatch(/names no identifier/);
+    expect(messageOf(none)).toMatch(/names no identifier/);
   });
 });
 
 describe("THE INDEXER IS ASKED FOR TRANSACTIONS BY IDENTIFIER, WITH THEIR RESULT, EACH PART'S RESULT AND THEIR CALLS", () => {
   const answering = (body: unknown, status = 200) => {
-    const posted: Array<{ url: string; body: { query: string; variables: unknown } }> = [];
-    const post = (async (url: string, init: { body: string }) => {
-      posted.push({ url, body: JSON.parse(init.body) });
-      return { ok: status === 200, status, json: async () => body };
-    }) as unknown as typeof fetch;
+    const posted: { url: string; body: { query: string; variables: unknown } }[] = [];
+    const post: typeof fetch = async (url, init) => {
+      posted.push({ url: String(url), body: JSON.parse(String(init?.body)) });
+      return new Response(JSON.stringify(body), { status });
+    };
     return { posted, reader: indexerTransactionsByIdentifier(INDEXER.indexerUri, post) };
   };
 

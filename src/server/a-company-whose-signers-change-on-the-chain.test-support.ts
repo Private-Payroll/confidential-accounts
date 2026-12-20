@@ -1,7 +1,7 @@
 /* One company whose signers change on a stand-in chain, over real HTTP: Ada, Bo and Cy seated, each wallet's statement
    in the roster; the chain's account, the worker building a call and the deploy route's chain are the stand-ins. */
 import { createConstructorContext } from '@midnight-ntwrk/compact-runtime';
-import { ContractMaintenanceAuthority, ContractState } from '@midnightntwrk/ledger-v9';
+import { ContractDeploy, ContractMaintenanceAuthority, ContractState, Transaction } from '@midnightntwrk/ledger-v9';
 import { hkdf } from '@noble/hashes/hkdf.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import type express from 'express';
@@ -22,7 +22,6 @@ import { type RosterDoors, rosterHere, seatsAdmittedHere } from 'vaults-web-shar
 import { type CompanyRecordsHere, signedStateHere } from 'vaults-web-shared/run-rebuilt-here.js';
 import type { RemovalDoors } from 'vaults-web-shared/signer-removed-on-device.js';
 import { spendingPolicyHere } from 'vaults-web-shared/spending-policy-read-here.js';
-import { treeKeptInMemory } from 'vaults-web-shared/tree-kept-here.js';
 import {
   attestedIn,
   type DirectoryHere,
@@ -37,6 +36,7 @@ import { secretRunToWire, standingToWire } from 'vaults-web-shared/vault-worker-
 import { beforeAll, expect } from 'vitest';
 import { z } from 'zod';
 
+import type { Proposal } from '../../contracts/managed/contract/index.js';
 import { openAccount, sealAccount } from '../core/account.js';
 import type { SealedAnswer } from '../core/answer-opened.js';
 import { type AssetId, assetIdHex } from '../core/assets.js';
@@ -47,12 +47,15 @@ import type { LedgerStatus } from '../core/ledger.js';
 import { newProposalId } from '../core/proposal-filing.js';
 import { signedFoundingRoster } from '../core/roster-record.js';
 import { openSealedRun } from '../core/run-legs.js';
-import type { Account, RetirementSignature, SealedRun } from '../core/types.js';
+import type { Account, SealedRun } from '../core/types.js';
 import { approverRosterFrom, EVERY_RIGHT } from '../core/vault-approvers.js';
 import { signVaultKeys } from '../core/vault-keys.js';
 import { MidnightCommitments } from '../midnight/commitments.js';
+import { asThisRuntimeReadsIt } from '../midnight/contract-state-at.js';
 import { GRANTS_RECORD } from '../midnight/grants-record.js';
+import { cellsOf, SEALING_KEY_BYTES, sealPayKeyTo } from '../midnight/on-chain-seal.js';
 import { openOneOff } from '../midnight/one-off-record.js';
+import { payKeyCircuitsHere, payKeyCommitmentOf } from '../midnight/pay-key-commitment.js';
 import { buildOneOffRun } from '../midnight/payout-tree.js';
 import { companyRecordEntry } from '../midnight/record-manifest.js';
 import type { RecordsAsked } from '../midnight/records-held.js';
@@ -61,23 +64,31 @@ import { type SealedCompanyRecord, signCompanyFiling } from '../midnight/sealed-
 import type { ChainHolders, CommitteeKey } from '../midnight/seat-directory.js';
 import { policyBarKey } from '../midnight/spending-policy.js';
 import { policyOpeningFromWire, policyOpeningToWire, sealSpendingPolicy } from '../midnight/spending-policy-record.js';
+import { startingLedgerFrom } from '../midnight/vault-circuits.js';
 import { VAULT_CIRCUITS } from '../midnight/vault-contract.js';
 import {
   type AccountLedgerForAStart,
   adoptionRoundOf,
+  digestOfHex,
   firstSecretRunCarriedOf,
+  readersOnTheChain,
   secretRunOf,
   startStandingOf
 } from '../midnight/vault-start.js';
 import { recordsHereServing } from '../testing/a-device-reads-only-what-a-test-serves.js';
+import { aProposalRecord } from '../testing/a-proposal-record.js';
+import { aSeat } from '../testing/a-seat-that-opens-its-own-copy.js';
+import { anAccountLedger, payKeyEpochsOf } from '../testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
 import { anchorCallOf } from '../testing/an-anchor-call-as-a-test-chain-reads-it.js';
 import { keyFileAround, operationHolding } from '../testing/an-operation-holding.js';
 import { type AnchorDoorsBare, throughAView } from '../testing/anchor-doors-through-a-view.js';
 import { aVaultHolding, registryWithTestPrivateForms, TEST_TOKEN } from '../testing/assets.js';
 import { leavesOfTheContract } from '../testing/directory-seats.js';
+import { payKeysReadOff } from '../testing/pay-keys-a-wallet-reads-off-the-chain.js';
 import { anchorFunctions, anchorSentInATest, roundsOnATestChain } from '../testing/record-tree-double.js';
 import { vaultDetails } from '../testing/vault-details.js';
 import { foundingRecordsOver, storeReachOver, viewOpenedEachTime, viewOver } from '../testing/writes-over-a-send.js';
+import { callsIn, type Unproven } from '../wiring/a-transaction-the-ledger-built.test-support.js';
 import {
   ACME_STATE,
   acmeChain,
@@ -91,11 +102,13 @@ import {
   chains,
   CO,
   everyRowHeld,
+  FIRST_PAY_KEY,
   keptNow,
   KEY,
   LABEL,
   readCompany,
   recordsUnder,
+  retiredOnTheChain,
   type Seat,
   seatBoAs,
   seatOf,
@@ -117,8 +130,11 @@ seatBoAs('admin');
 const { refuseARaiseThatIsNotTheRecordedOne, refuseWhatThisDeviceDidNotOpen, identityOfAChange, spendingPolicyKeysOf } =
   await import('vaults-web-shared/governed-call-builder.js');
 const { pureCircuits } = await import('../../contracts/managed/contract/index.js');
-const { pureCircuits: vaultPure, Contract: VaultContract } =
-  await import('../../contracts/managed-vault/contract/index.js');
+const {
+  pureCircuits: vaultPure,
+  Contract: VaultContract,
+  ledger: vaultLedgerOf
+} = await import('../../contracts/managed-vault/contract/index.js');
 
 export {
   acmeChain,
@@ -154,16 +170,30 @@ let more: readonly Seat[] = [];
 const open = new Map<
   string,
   {
-    change: 'add' | 'remove' | 'run' | 'other';
+    change: 'add' | 'remove' | 'run' | 'pay-key' | 'other';
     leaf: string | null;
     approvedBy: Set<string>;
     raisedBy: string;
+    head: string;
+    seatBar?: number;
     opensAt?: number;
     closesAt?: number;
   }
 >();
 /** The call that closed each proposal the chain no longer holds open. */
 const closedWith = new Map<string, string>();
+/** The pay keys of the account's `payKeyEpochs`, oldest first: the chain keeps each one's commitment, a test the key. */
+const payKeysOnTheChain: Hex[] = [FIRST_PAY_KEY];
+/** The pay key of every epoch the test's chain holds, oldest first. */
+export const payKeysOnTheChainNow = (): readonly Hex[] => [...payKeysOnTheChain];
+/** The account's `seatWraps`: each recipient's wraps of the newest pay key, one per writer, as `sealToSeat` writes them. */
+const seatWraps = new Map<string, Map<string, Hex>>();
+/** The wraps the test's chain holds under `leaf`, one per writer; a removal is not stood in for here. */
+export const wrapsOnTheChainOf = (leaf: string): readonly Hex[] => [
+  ...(seatWraps.get(leaf.toLowerCase())?.values() ?? [])
+];
+/** The account's `openRuns`: the runs, one-off payments included, the test's chain holds open. */
+export const openRunsOnTheChain = (): number => [...open.values()].filter((o) => o.change === 'run').length;
 /** The vaults the account adopted on the test's chain. */
 const adoptedVaults = new Set<string>();
 /** The vaults the account adopted on the test's chain, in the order it adopted them. */
@@ -230,11 +260,17 @@ const CALL_SENT = z.looseObject({
         .looseObject({ kind: z.string(), leaf: z.string().optional(), address: z.string().optional() })
         .optional(),
       adoption: z.looseObject({ vault: z.string() }).optional(),
-      run: z.looseObject({ opensAt: z.string(), closesAt: z.string() }).optional()
+      run: z.looseObject({ opensAt: z.string(), closesAt: z.string() }).optional(),
+      payKey: z.looseObject({ kind: z.literal('pay-key'), commitment: z.string() }).optional()
     }),
     z.looseObject({ circuit: z.literal('approve'), ...PROPOSAL }),
     z.looseObject({ circuit: z.literal('adopt'), ...PROPOSAL, vault: z.string() }),
-    z.looseObject({ circuit: z.literal('removeSignerAndSetThreshold'), ...PROPOSAL, leaf: z.string() }),
+    z.looseObject({
+      circuit: z.literal('removeSignerAndSetThreshold'),
+      ...PROPOSAL,
+      leaf: z.string(),
+      retirement: z.string()
+    }),
     z.looseObject({ circuit: z.literal('setThreshold'), ...PROPOSAL, threshold: z.string() }),
     z.looseObject({ circuit: z.literal('clearRun'), ...PROPOSAL }),
     z.looseObject({
@@ -246,7 +282,15 @@ const CALL_SENT = z.looseObject({
       policy: z.unknown(),
       commitment: z.string()
     }),
-    z.looseObject({ circuit: z.literal('cancel'), ...PROPOSAL })
+    z.looseObject({ circuit: z.literal('cancel'), ...PROPOSAL }),
+    z.looseObject({ circuit: z.literal('sealToSeat'), recipient: z.string(), wrap: z.string(), payKey: z.string() }),
+    z.looseObject({
+      circuit: z.literal('rotateCompanyKeys'),
+      ...PROPOSAL,
+      commitment: z.string(),
+      previousPayKey: z.string(),
+      payKey: z.string()
+    })
   ])
 });
 /* The circuit a sent call names, read before its order is: a circuit this chain takes none of is refused by name. */
@@ -268,6 +312,16 @@ const submitProvenCall = async (_accountId: string, bytes: Uint8Array, circuit: 
   if (order.circuit !== circuit) throw new Error(`the door was told ${circuit} and handed ${order.circuit}`);
   const h = holdingNow();
   if (!h.seats.seats.includes(signer)) throw new Error('not a signer on this account');
+  if (order.circuit === 'sealToSeat') {
+    /* A wrap of the newest pay key under its writer, as the account's sealToSeat keeps it; a writer replaces only its own. */
+    const to = order.recipient.toLowerCase();
+    if (!h.seats.seats.includes(to)) throw new Error('that signer is not seated on this account');
+    if (payKeyCommitmentOf(order.payKey as Hex) !== payKeyCommitmentOf(payKeysOnTheChain.at(-1)!))
+      throw new Error('that pay key is not one a company can use');
+    seatWraps.set(to, new Map(seatWraps.get(to)).set(signer, order.wrap.toLowerCase() as Hex));
+    events.push('chain sealToSeat');
+    return { ref: `ref-${events.length}`, at: new Date().toISOString() };
+  }
   const proposal = order.proposal.toLowerCase();
   if (order.circuit === 'propose' && order.governance !== undefined) {
     const g = order.governance;
@@ -276,14 +330,17 @@ const submitProvenCall = async (_accountId: string, bytes: Uint8Array, circuit: 
       change: g.kind === 'add-signer' ? 'add' : g.kind === 'remove-signer' ? 'remove' : 'other',
       leaf: (g.kind === 'add-signer' ? g.address : g.leaf)?.toLowerCase() ?? null,
       approvedBy: new Set([signer]),
-      raisedBy: signer
+      raisedBy: signer,
+      head: acmeChain.head().toLowerCase(),
+      seatBar: h.seatBar
     });
   } else if (order.circuit === 'propose' && order.adoption !== undefined) {
     open.set(proposal, {
       change: 'other',
       leaf: order.adoption.vault.toLowerCase(),
       approvedBy: new Set([signer]),
-      raisedBy: signer
+      raisedBy: signer,
+      head: acmeChain.head().toLowerCase()
     });
   } else if (order.circuit === 'propose' && order.run !== undefined) {
     /* A run, a one-off payment's included: raised as the account raises it, counting its raiser, who may approve here. */
@@ -292,8 +349,17 @@ const submitProvenCall = async (_accountId: string, bytes: Uint8Array, circuit: 
       leaf: null,
       approvedBy: new Set([signer]),
       raisedBy: signer,
+      head: acmeChain.head().toLowerCase(),
       opensAt: Number(order.run.opensAt),
       closesAt: Number(order.run.closesAt)
+    });
+  } else if (order.circuit === 'propose' && order.payKey !== undefined) {
+    open.set(proposal, {
+      change: 'pay-key',
+      leaf: order.payKey.commitment.toLowerCase(),
+      approvedBy: new Set([signer]),
+      raisedBy: signer,
+      head: acmeChain.head().toLowerCase()
     });
   } else if (order.circuit === 'approve') {
     const o = open.get(proposal);
@@ -327,6 +393,9 @@ const submitProvenCall = async (_accountId: string, bytes: Uint8Array, circuit: 
         committee: h.seats.committee.filter((_, i) => i !== at)
       }
     });
+    /* The account records the retirement the removal carries under the seat it takes off. */
+    retiredOnTheChain.set(leaf, order.retirement.toLowerCase());
+    acmeChain.carried(leaf, { proposal, head: o.head, seatBar: o.seatBar ?? h.seatBar });
     open.delete(proposal);
     closedWith.set(proposal, 'removeSignerAndSetThreshold');
   } else if (order.circuit === 'setThreshold') {
@@ -360,6 +429,22 @@ const submitProvenCall = async (_accountId: string, bytes: Uint8Array, circuit: 
     policyOnChain.set(keys.policyKey.toLowerCase(), keys.commitment.toLowerCase());
     open.delete(proposal);
     closedWith.set(proposal, 'setPolicy');
+  } else if (order.circuit === 'rotateCompanyKeys') {
+    /* A new pay-key epoch, as the account's rotateCompanyKeys starts one: approved, for this key, linked to the newest, no run open. */
+    const o = open.get(proposal);
+    if (o === undefined) throw new Error('there is no open proposal with that id');
+    if (o.approvedBy.size < h.approvals) throw new Error('not enough approvals');
+    if (o.change !== 'pay-key' || o.leaf !== order.commitment.toLowerCase())
+      throw new Error('that proposal is not for this pay key');
+    if (openRunsOnTheChain() > 0)
+      throw new Error('a run is still open; close or finish every run, then change the pay key');
+    if (order.previousPayKey.toLowerCase() !== payKeysOnTheChain.at(-1)!.toLowerCase())
+      throw new Error('that pay key is not one a company can use');
+    if (payKeyCommitmentOf(order.payKey as Hex) !== o.leaf)
+      throw new Error('this device does not hold the new pay key');
+    payKeysOnTheChain.push(order.payKey.toLowerCase() as Hex);
+    open.delete(proposal);
+    closedWith.set(proposal, 'rotateCompanyKeys');
   } else if (order.circuit === 'cancel') {
     open.delete(proposal);
     closedWith.set(proposal, 'cancel');
@@ -456,8 +541,17 @@ const deployed = new Map<
   string,
   { readonly account: string; readonly committee: readonly CommitteeKey[]; readonly threshold: number }
 >();
-/** What each deployed vault's ledger holds for its start: the commitment to its secret, and its sealed copies and their root by key. */
-const vaultLedgers = new Map<string, { nonceCommitment: Uint8Array; readonly copies: Map<string, Uint8Array> }>();
+/** What each deployed vault's ledger holds for its start: the commitment to its secret, each secret's root of copies,
+ * the keys of the sealed copies written, and the secret whose every copy is written. */
+const vaultLedgers = new Map<
+  string,
+  {
+    nonceCommitment: Uint8Array;
+    copiesWritten: Uint8Array;
+    readonly roots: Map<string, string>;
+    readonly copies: Set<string>;
+  }
+>();
 /* A circuit's verifying key, as both the service's build and the vaults it deploys hold it. */
 const verifierKeyOf = (circuit: string): Uint8Array => keyFileAround(`vk:${circuit}`);
 /* The account's own circuits, as the service's build and the account on the test's chain hold them. */
@@ -494,7 +588,8 @@ const DEPLOY = z.looseObject({
   vault: z.string(),
   account: z.string(),
   committee: z.array(z.object({ tag: z.string(), value: z.string() })),
-  threshold: z.number()
+  threshold: z.number(),
+  transaction: z.string()
 });
 type DeployOnTheWire = z.infer<typeof DEPLOY>;
 /** A step of a vault's start as a seat's worker builds it here: the vault's first secret set, or one sealed copy of it written. */
@@ -504,7 +599,6 @@ const VAULT_CALL = z.discriminatedUnion('vaultCall', [
     vault: z.string(),
     proposal: z.string(),
     commitment: z.string(),
-    rootKey: z.string(),
     copiesRoot: z.string()
   }),
   z.looseObject({
@@ -525,38 +619,20 @@ const vaultRouteTxOf = (bytes: Uint8Array) => {
     return { kind: 'step' as const, step: VAULT_CALL.parse(sent) };
   return { kind: 'deploy' as const, deploy: DEPLOY.parse(sent) };
 };
-/* A transaction holding one set of the calls named, each to the contract named, moving no coins. */
-const callsOf = (...calls: readonly (readonly [string, string])[]): unknown => ({
-  intents: new Map([[1, { actions: calls.map(([address, entryPoint]) => ({ address, entryPoint })) }]])
-});
-/* A transaction as the ledger reads it: a deploy is one action deploying the vault's held state; a governed call or a
-   sealed copy is one call; a vault's secret set asks the account's approval beside the vault's own call. */
-const txRead = (bytes: Uint8Array): unknown => {
+/* A transaction as the ledger reads it: a deploy is the vault's own deploy the worker built; a governed call or a sealed
+   copy is one call; a vault's secret set asks the account's approval beside the vault's own call. */
+const txRead = (bytes: Uint8Array): Unproven => {
   const t = vaultRouteTxOf(bytes);
-  if (t.kind === 'call') return callsOf([ADDRESS, t.call.order.circuit]);
+  if (t.kind === 'call') return callsIn([[ADDRESS, t.call.order.circuit]]);
   if (t.kind === 'step') {
     return t.step.vaultCall === 'setNonceSecret'
-      ? callsOf([ADDRESS, 'approveVaultChange'], [t.step.vault, 'setNonceSecret'])
-      : callsOf([t.step.vault, 'writeSecretCopy']);
+      ? callsIn([
+          [ADDRESS, 'approveVaultChange'],
+          [t.step.vault, 'setNonceSecret']
+        ])
+      : callsIn([[t.step.vault, 'writeSecretCopy']]);
   }
-  const d = t.deploy;
-  return {
-    intents: new Map([
-      [
-        1,
-        {
-          actions: [
-            {
-              address: d.vault,
-              initialState: new StateOnTheTestChain(d.committee, d.threshold, 0n, VAULT_CIRCUITS, {
-                account: d.account
-              })
-            }
-          ]
-        }
-      ]
-    ])
-  };
+  return Transaction.deserialize('signature', 'pre-proof', 'pre-binding', fromHex(t.deploy.transaction as Hex));
 };
 
 /* A step of a vault's start as the test's chain takes it: the secret set under an open run holding its approvals, or
@@ -571,29 +647,44 @@ const vaultCallTaken = (c: VaultCallOnTheWire): void => {
     if (o.approvedBy.size < holdingNow().approvals) throw new Error('not enough approvals');
     if (v.nonceCommitment.some((b) => b !== 0)) throw new Error('this vault already holds a secret');
     v.nonceCommitment = fromHex(c.commitment as Hex);
-    v.copies.set(c.rootKey, fromHex(c.copiesRoot as Hex));
+    v.roots.set(c.commitment.toLowerCase(), c.copiesRoot);
     open.delete(id);
     closedWith.set(id, 'setNonceSecret');
   } else {
     if (toHex(v.nonceCommitment).toLowerCase() !== c.commitment.toLowerCase())
       throw new Error('this copy is not of the secret the vault holds');
-    v.copies.set(c.key, fromHex(c.commitment as Hex));
-    if (c.every.every((k) => v.copies.has(k)))
-      v.copies.set(toHex(vaultPure.copiesWrittenKey()), fromHex(c.commitment as Hex));
+    v.copies.add(c.key);
+    if (c.every.every((k) => v.copies.has(k))) v.copiesWritten = fromHex(c.commitment as Hex);
   }
   events.push(`chain ${c.vaultCall}`);
 };
 
+/* A map of the vault's ledger over entries keyed by lower-case hex, answering as the compiled ledger's own maps do. */
+const ledgerMapOver = <V>(entries: ReadonlyMap<string, V>) => ({
+  isEmpty: () => entries.size === 0,
+  size: () => BigInt(entries.size),
+  member: (k: Uint8Array) => entries.has(toHex(k).toLowerCase()),
+  lookup: (k: Uint8Array): V => {
+    const value = entries.get(toHex(k).toLowerCase());
+    if (value === undefined) throw new Error('the vault holds no entry under that key');
+    return value;
+  },
+  [Symbol.iterator]: () => [...entries].map(([k, v]): [Uint8Array, V] => [fromHex(k as Hex), v])[Symbol.iterator]()
+});
+
 /* A vault's ledger as its start reads it, from what the test's chain holds for it. */
 const vaultLedgerForAStart = (vault: string) => {
   const v = vaultLedgers.get(vault.toLowerCase());
-  const copies = v?.copies ?? new Map<string, Uint8Array>();
+  const nonceCommitment = v?.nonceCommitment ?? new Uint8Array(32);
+  const copiesWritten = v?.copiesWritten ?? new Uint8Array(32);
+  const roots = new Map([...(v?.roots ?? [])].map(([k, root]) => [k, digestOfHex(root)]));
+  const copies = new Map([...(v?.copies ?? [])].map((k): [string, Uint8Array[]] => [k, []]));
   return {
-    nonceCommitment: v?.nonceCommitment ?? new Uint8Array(32),
-    secretCopies: {
-      member: (k: Uint8Array) => copies.has(toHex(k)),
-      lookup: (k: Uint8Array) => copies.get(toHex(k)) ?? new Uint8Array(32)
-    }
+    nonceCommitment,
+    copiesWritten,
+    copiesRoot: ledgerMapOver(roots),
+    copies: ledgerMapOver(copies),
+    started: nonceCommitment.some((b) => b !== 0) && toHex(copiesWritten) === toHex(nonceCommitment)
   };
 };
 
@@ -630,7 +721,12 @@ const vaultRoutes = (deps: { signedIn: express.RequestHandler; member: express.R
             committee: d.committee,
             threshold: d.threshold
           });
-          vaultLedgers.set(d.vault.toLowerCase(), { nonceCommitment: new Uint8Array(32), copies: new Map() });
+          vaultLedgers.set(d.vault.toLowerCase(), {
+            nonceCommitment: new Uint8Array(32),
+            copiesWritten: new Uint8Array(32),
+            roots: new Map(),
+            copies: new Set()
+          });
           events.push('chain deploy');
         }
         return { ref: `ref-${events.length}`, at: new Date().toISOString(), transactionHash: toHex(sha256(bytes)) };
@@ -651,23 +747,27 @@ const vaultRoutes = (deps: { signedIn: express.RequestHandler; member: express.R
       serialize: (s) => heldHere(s).serialize(),
       notesOf: () => [],
       startingLedgerOf: (s) => {
-        /* A deploy's state names no vault yet: it holds no secret and no copies. */
+        /* A deploy's own state is the ledger's, read as the service reads one; a state this chain served is its own. */
+        if (s instanceof ContractState) return startingLedgerFrom(vaultLedgerOf(asThisRuntimeReadsIt(s).data));
         const { ledger, vault } = heldHere(s);
         if (ledger === undefined) throw new Error("the account's state is no vault's");
         const { account } = ledger;
         const v = vaultLedgerForAStart(vault ?? '');
-        const started = v.secretCopies.member(vaultPure.copiesWrittenKey());
         return {
           account,
           notes: 0n,
-          unshieldedTokens: 0n,
           payments: 0n,
           nonceCommitment: toHex(v.nonceCommitment),
+          copiesWritten: toHex(v.copiesWritten),
           splitJournal: 0n,
-          secretCopies: BigInt(vaultLedgers.get(vault ?? '')?.copies.size ?? 0),
+          secretCopies: BigInt(
+            (vaultLedgers.get(vault ?? '')?.roots.size ?? 0) * 3 + (vaultLedgers.get(vault ?? '')?.copies.size ?? 0)
+          ),
+          deposits: 0n,
           reserved: 0n,
           retired: false,
-          started
+          converterSet: false,
+          started: v.started
         };
       },
       everCreated: async () => new Set()
@@ -681,26 +781,37 @@ const vaultRoutes = (deps: { signedIn: express.RequestHandler; member: express.R
  * What the account holds for a vault's start as the test's chain reads it: the vaults it adopted, its open proposals and
  * the approvals each counts, and the window of each open run. No vault has a bar of its own here.
  */
-const accountForAStart = (): AccountLedgerForAStart => {
+type AccountForAStart = AccountLedgerForAStart & Parameters<typeof readersOnTheChain>[0];
+const accountForAStart = (sealingKeyOf: (leaf: string) => Uint8Array | null): AccountForAStart => {
+  const keyOf = (seat: Uint8Array): Uint8Array | null => sealingKeyOf(toHex(seat).toLowerCase());
   const at = (id: Uint8Array) => open.get(toHex(id).toLowerCase());
-  return {
+  const records = [...open].map(([id, o]): [Uint8Array, Proposal] => [
+    fromHex(id as Hex),
+    aProposalRecord({ window: { opensAt: BigInt(o.opensAt ?? 0), closesAt: BigInt(o.closesAt ?? 0) } })
+  ]);
+  const record = (id: Uint8Array) => records.find(([k]) => toHex(k) === toHex(id))?.[1];
+  const isRun = (id: Uint8Array) => at(id)?.change === 'run' && at(id)?.closesAt !== undefined;
+  return anAccountLedger({
     threshold: BigInt(holdingNow().approvals),
     vaults: { member: (v) => adoptedVaults.has(toHex(v).toLowerCase()) },
     thresholds: { member: () => false, lookup: () => 0n },
-    openProposals: { member: (id) => at(id) !== undefined },
-    approvalCounts: { member: (id) => at(id) !== undefined, lookup: (id) => BigInt(at(id)?.approvedBy.size ?? 0) },
-    proposalHolds: { member: () => false, lookup: () => ({ needed: 0n, removals: 0n }) },
-    runWindow: [...open].flatMap(([id, o]) =>
-      o.change !== 'run' || o.closesAt === undefined
-        ? []
-        : [
-            [fromHex(id as Hex), { opensAt: BigInt(o.opensAt ?? 0), closesAt: BigInt(o.closesAt) }] as [
-              Uint8Array,
-              { opensAt: bigint; closesAt: bigint }
-            ]
-          ]
-    )
-  };
+    proposals: {
+      member: (id) => at(id) !== undefined,
+      lookup: (id) => record(id)!,
+      [Symbol.iterator]: () => records[Symbol.iterator]()
+    },
+    proposalState: { member: isRun },
+    approvalCounts: { lookup: (id) => ({ read: () => BigInt(at(id)?.approvedBy.size ?? 0) }) },
+    sealingKeys: {
+      member: (seat) => keyOf(seat) !== null,
+      lookup: (seat) => {
+        const key = keyOf(seat);
+        if (key === null) throw new Error('this seat has published no sealing key on the account');
+        return cellsOf(key, SEALING_KEY_BYTES);
+      }
+    },
+    removals: 0n
+  });
 };
 
 const START_CIRCUITS = { vault: vaultPure, account: pureCircuits } as Parameters<typeof startStandingOf>[0];
@@ -711,9 +822,7 @@ type RunOnTheWire = {
   readonly copies: readonly { readonly reader: string }[];
 };
 const copyKeyOf = (run: RunOnTheWire, place: number): string =>
-  toHex(
-    vaultPure.copyKeyOf(fromHex(run.commitment as Hex), fromHex(run.copies[place]!.reader as Hex), BigInt(place), 0n)
-  );
+  toHex(vaultPure.copyKeyOf(fromHex(run.commitment as Hex), fromHex(run.copies[place]!.reader as Hex), BigInt(place)));
 
 /* The vault's constructor calls no witness; the contract still asks that both exist. */
 const NO_WITNESSES = {
@@ -724,47 +833,58 @@ const NO_WITNESSES = {
     throw new Error('none');
   }
 };
+/* What the compiled vault's own constructor makes for `account`, held by `holders` from its first transaction. */
+const vaultBornHeld = async (
+  account: string,
+  holders: { readonly committee: readonly CommitteeKey[]; readonly threshold: number }
+): Promise<ContractState> => {
+  const { currentContractState } = await new VaultContract(NO_WITNESSES).initialState(
+    createConstructorContext({}, '0'.repeat(64)),
+    { bytes: fromHex(account as Hex) }
+  );
+  const state = ContractState.deserialize((currentContractState as { serialize(): Uint8Array }).serialize());
+  state.maintenanceAuthority = new ContractMaintenanceAuthority(
+    holders.committee.map((k) => {
+      if (k.tag !== 'schnorr') throw new Error('a committee key here is a Schnorr key');
+      return { tag: k.tag, value: k.value };
+    }),
+    holders.threshold,
+    0n
+  );
+  return state;
+};
+
 /** A vault's serialized state as the indexer answers it, or null where the chain holds none: what the compiled vault's
  * own constructor makes for its account, held by the committee it was born held by. */
 export const vaultStateOnTheChain = async (address: string): Promise<string | null> => {
   const v = deployed.get(address.toLowerCase());
   if (v === undefined) return null;
-  const { currentContractState } = await new VaultContract(NO_WITNESSES).initialState(
-    createConstructorContext({}, '0'.repeat(64)),
-    { bytes: fromHex(v.account as Hex) }
-  );
-  const state = ContractState.deserialize((currentContractState as { serialize(): Uint8Array }).serialize());
-  state.maintenanceAuthority = new ContractMaintenanceAuthority(
-    v.committee.map((k) => {
-      if (k.tag !== 'schnorr') throw new Error('a committee key here is a Schnorr key');
-      return { tag: k.tag, value: k.value };
-    }),
-    v.threshold,
-    0n
-  );
-  return Buffer.from(state.serialize()).toString('hex');
+  return Buffer.from((await vaultBornHeld(v.account, v)).serialize()).toString('hex');
 };
 
 /* The chain's current parameters as the indexer answers them: the ledger's own header, which is all a device checks. */
 const PARAMETERS = Buffer.from(`${LEDGER_PARAMETERS_HEADER}..`).toString('base64');
 
-let vaultsBuilt = 0;
 /** What `s`'s worker builds and reads a vault with on the test's chain: its deploy, the vault as deployed, where its start
  * stands (by the contracts' own pure circuits), its secret set and each sealed copy written. */
-export const vaultBuiltBy = (s: Pick<Seat, 'seat'>) => ({
+export const vaultBuiltBy = (s: Pick<Seat, 'seat'>, sealingKeyOf: (leaf: string) => Uint8Array | null) => ({
   bornHeldVault: async (input: {
     account: string;
     holders: { committee: readonly CommitteeKey[]; threshold: number };
   }) => {
-    vaultsBuilt += 1;
-    const vault = toHex(
-      sha256(new TextEncoder().encode(`a vault built on this test's chain ${vaultsBuilt}`))
-    ).toLowerCase();
+    const state = await vaultBornHeld(input.account, input.holders);
+    for (const circuit of VAULT_CIRCUITS) state.setOperation(circuit, operationHolding(verifierKeyOf(circuit)));
+    /* The ledger derives the vault's address from the deploy it carries. */
+    const transaction = callsIn([], { deploys: [state] });
+    const deploy = [...(transaction.intents?.values() ?? [])][0]?.actions[0];
+    if (!(deploy instanceof ContractDeploy)) throw new Error('the transaction built carries no deploy');
+    const vault = deploy.address.toLowerCase();
     const wire: DeployOnTheWire = {
       vault,
       account: input.account.toLowerCase(),
       committee: [...input.holders.committee],
-      threshold: input.holders.threshold
+      threshold: input.holders.threshold,
+      transaction: toHex(transaction.serialize())
     };
     return { vault, tx: Buffer.from(JSON.stringify(wire)).toString('base64') };
   },
@@ -802,18 +922,19 @@ export const vaultBuiltBy = (s: Pick<Seat, 'seat'>) => ({
     window?: { opensAt: string; closesAt: string };
     again?: string;
   }) => {
+    const account = accountForAStart(sealingKeyOf);
     const run =
       input.secret === undefined
         ? undefined
         : secretRunOf(START_CIRCUITS, {
             vault: input.vault as Hex,
             secret: input.secret as Hex,
-            readers: [...(input.readers ?? [])],
+            readers: readersOnTheChain(account, input.readers ?? []),
             ...(input.previous === undefined ? {} : { previous: input.previous })
           });
     const standing = startStandingOf(START_CIRCUITS, {
       vault: input.vault as Hex,
-      account: accountForAStart(),
+      account,
       vaultLedger: vaultLedgerForAStart(input.vault),
       ...(run === undefined ? {} : { run, ...(input.earlier === undefined ? {} : { earlier: input.earlier }) }),
       now: BigInt(input.now),
@@ -831,7 +952,6 @@ export const vaultBuiltBy = (s: Pick<Seat, 'seat'>) => ({
       vault: input.vault.toLowerCase(),
       proposal: input.proposal,
       commitment: input.run.commitment,
-      rootKey: toHex(vaultPure.copiesRootKeyOf(fromHex(input.run.commitment as Hex))),
       copiesRoot: input.run.copiesRoot
     };
     return { tx: Buffer.from(JSON.stringify(wire)).toString('base64') };
@@ -894,6 +1014,8 @@ const roundsHere = roundsOnATestChain(
       approvals: o.approvedBy.size,
       approvedBy: o.approvedBy,
       raisedBy: o.raisedBy,
+      /* The head is read as the raise lands, so no anchor lands between them in its block here. */
+      ...(o.seatBar === undefined ? {} : { atRaise: { head: o.head, seatBar: o.seatBar } }),
       ...(o.opensAt === undefined ? {} : { opensAt: o.opensAt })
     })),
   (id) => {
@@ -990,12 +1112,8 @@ export const grantsKept = async (): Promise<readonly SealedCompanyRecord[]> =>
   (await recordsUnder()).versions(GRANTS_RECORD.kind, GRANTS_RECORD.id);
 
 /** What `s`'s device anchors and files a directory change through, against the test's chain. */
-export const anchorDoorsOf = (
-  s: Pick<Seat, 'person' | 'signingSecret' | 'entered'>,
-  kept = treeKeptInMemory()
-): AnchorDoorsBare => ({
+export const anchorDoorsOf = (s: Pick<Seat, 'person' | 'signingSecret' | 'entered'>): AnchorDoorsBare => ({
   accountId: CO,
-  changes: kept.changes,
   material: {
     signingSecret: s.signingSecret as Hex,
     blinding: '22'.repeat(32) as Hex,
@@ -1040,8 +1158,22 @@ export const companyKeyDoorsOf = (
 ): NonNullable<RemovalDoors['companyKey']> => ({
   filings: () => readCompany((r) => r.directoryFilingsOf()),
   served: async () => KEY,
-  released: () => walletOf(s).companyKey,
-  askTheWallet: async () => walletOf(s).companyKey,
+  payKeyOpened: async (copy) => aSeat(s.n, s.seat).payKeyAt(ADDRESS as Hex)(copy.sealed),
+  payKeyCircuits: payKeyCircuitsHere,
+  account: ADDRESS as Hex,
+  onChain: async () => ({
+    newest: { epoch: 0, commitment: payKeyCommitmentOf(FIRST_PAY_KEY) },
+    openRuns: 0,
+    runsPastTheirTime: [],
+    /* A leaf no seat here took publishes no sealing key. */
+    seats: seatsOnTheChain().map((leaf) => {
+      const held = [ADA, BO, CY, ...more].find((x) => x.seat === leaf);
+      if (held === undefined) return { leaf: leaf as Hex, sealingKey: null, wraps: [] };
+      const { sealingKey } = aSeat(held.n, leaf);
+      const wrap = sealPayKeyTo({ account: ADDRESS as Hex, seat: leaf as Hex, key: FIRST_PAY_KEY, sealingKey });
+      return { leaf: leaf as Hex, sealingKey: toHex(sealingKey), wraps: [toHex(wrap)] };
+    })
+  }),
   /* Every seat request the service holds, sealed to the company's inbox, and the seats the roster this device believes admitted. */
   waiting: async () =>
     ((await readCompany((r) => r.getAccount()))?.pendingSigners ?? []).map((p) => p.sealed as SealedAnswer),
@@ -1091,9 +1223,7 @@ export const deviceOf = (
   s: Pick<Seat, 'person' | 'signingSecret' | 'entered' | 'seat' | 'n'>,
   o: { changesTheKey?: boolean } = {}
 ): RemovalDoors => {
-  const kept = treeKeptInMemory();
-  const signatures = new Map<string, RetirementSignature[]>();
-  const anchor = anchorDoorsOf(s, kept);
+  const anchor = anchorDoorsOf(s);
   return {
     ...(o.changesTheKey === true ? { companyKey: companyKeyDoorsOf(s, anchor) } : {}),
     service: {
@@ -1124,6 +1254,7 @@ export const deviceOf = (
         adoptedVaults: [],
         companyWide: 'cc'.repeat(32)
       }),
+    admittedSeats: async () => seatsOnTheChain(),
     vaultName: () => 'company-wide runs',
     leaves: leavesOfTheContract,
     sleep: async () => {
@@ -1133,18 +1264,7 @@ export const deviceOf = (
     everyMs: 1,
     anchorDirectory: () => anchorTheRecordsHere(throughAView(anchor)),
     leaversStatement: async (seat) => leaversStatementIn(await attestedByTheRoster(s)(), seat, LABEL, ADDRESS),
-    directoryChange: (change, signedFor) => directoryChangeFiledHere(throughAView(anchor), change, signedFor),
-    kept: kept.changes,
-    signatures: {
-      keep: async (_c, id, given) => {
-        const was = signatures.get(id) ?? [];
-        signatures.set(id, [
-          ...was.filter((x) => !given.some((y) => y.publicKey === x.publicKey && y.signedFor === x.signedFor)),
-          ...given
-        ]);
-      },
-      all: async (_c, id) => signatures.get(id) ?? []
-    }
+    directoryChange: (change, version) => directoryChangeFiledHere(throughAView(anchor), change, version)
   };
 };
 
@@ -1236,7 +1356,7 @@ export function aCompanyWhoseSignersChange(
             const v = vaultLedgerForAStart(vault);
             return {
               commitment: toHex(v.nonceCommitment),
-              started: v.secretCopies.member(vaultPure.copiesWrittenKey())
+              started: v.started
             };
           }
         })
@@ -1264,7 +1384,7 @@ export function aCompanyWhoseSignersChange(
         address: ADDRESS as Hex,
         foundingKey: ADA.committeeKey,
         deploy: '',
-        insert: '',
+        inserts: [],
         recordedAt: 'then'
       })
     );
@@ -1449,10 +1569,15 @@ export const paidWholeOnTheChain = (run: SealedRun): boolean => {
   );
 };
 /** The account's ledger as one block holds it, for a device's own check of what a proposal pays. */
-export const ledgerViewNow = () => ({
-  openProposals: { member: (id: Uint8Array) => open.has(hexOfBytes(id)) },
-  movements: { member: (entry: Uint8Array) => paidOnChain.has(hexOfBytes(entry)) }
-});
+export const ledgerViewNow = () =>
+  anAccountLedger({
+    proposals: { member: (id: Uint8Array) => open.has(hexOfBytes(id)) },
+    movements: { member: (entry: Uint8Array) => paidOnChain.has(hexOfBytes(entry)) },
+    payKeyEpochs: payKeyEpochsOf(
+      payKeysReadOff(payKeysOnTheChain).payKeyCommitments,
+      payKeysReadOff(payKeysOnTheChain).payKeyLinks
+    )
+  });
 const judgeOf = (s: Pick<Seat, 'person' | 'signingSecret' | 'entered'>) => async (asked?: RecordsAsked) =>
   judgeIn(await directoryOf(s)(asked));
 const oneOffStoreOf = (s: Pick<Seat, 'person' | 'signingSecret' | 'entered'>, signs: boolean) =>
@@ -1481,11 +1606,13 @@ export const oneOffRecordsOf = (
       treeOf: buildOneOffRun
     },
     payments: {
+      payKeyCircuits: pureCircuits,
       paidOnceOf: (nonce) => pureCircuits.paidOnceOf(nonce),
       paidMovementOf: (leaf) => pureCircuits.paidMovementOf(leaf),
       read: async (entries) => ({
-        payKeyCommitment: null,
+        ...payKeysReadOff(payKeysOnTheChain),
         held: entries.filter((e) => paidOnChain.has(e.toLowerCase())),
+        heldBefore: [],
         openRounds: [...open.keys()].sort(),
         entries: paidOnChain.size
       })

@@ -11,7 +11,7 @@ import { signVaultKeys } from '../core/vault-keys.js';
 import type { CompanyWritesAt } from '../db/company-at.js';
 import { type SealedCompanyRecord, signCompanyFiling } from '../midnight/sealed-record-wire.js';
 import { accountAddressFrom } from './branded-ids.js';
-import { directorySeats, leavesOfTheContract } from './directory-seats.js';
+import { directorySeats, leavesOfTheContract, noRetirementOnChain } from './directory-seats.js';
 import { invitedSeatsOfTheTestChain, proposalIdentityOfTheContract } from './invitation-approved.js';
 import { aCompanysRecords, barOnATestChain } from './record-tree-double.js';
 
@@ -93,6 +93,8 @@ export async function aRosterASeatFiled(
       filings: () => at.read((r) => r.directoryFilingsOf()),
       /* What a device's vault worker makes of each entry's opening, with the account's own compiled `signerLeaf`. */
       leaves: leavesOfTheContract,
+      /* The account carried no removal: no seat here is retired. */
+      retiredOnChain: noRetirementOnChain,
       /* A seat invitation's proposal, as a device's vault worker makes it with the account's own functions. */
       proposalIdentity: proposalIdentityOfTheContract,
       invitedSeats: invitedSeatsOfTheTestChain,

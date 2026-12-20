@@ -1,30 +1,60 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { vaultBuilderOver, vaultBuilderOnWorkers, VaultAskFailed } from './vault-worker-client.js';
+import * as Ledger from '@midnightntwrk/ledger-v9';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import * as accountModule from '../../../contracts/managed/contract/index.js';
+import { provingKeysHere } from '../../../contracts/test/keys-on-disk.js';
+import type { NoteEvents } from '../../../src/midnight/note-index.js';
+import { workerDepsWith } from '../../../src/testing/a-worker-built-with-only-what-a-test-hands-it.js';
+import { type ArtefactSource, ProvingMaterialRefused } from './key-material.js';
+import { SERVICE_READ_BOUND_MS } from './read-bound.js';
+import type { VaultChainSource } from './vault-on-chain-here.js';
+import { PROOF_CEILING_MS } from './vault-proof-workers.js';
+import { type VaultAsk, VaultAskFailed, vaultBuilderOnWorkers, vaultBuilderOver } from './vault-worker-client.js';
 import {
+  loadDeps,
+  provingToldOf,
+  provingWarmed,
   startVaultWorker,
   toldOfEachCall,
-  provingToldOf,
-  loadDeps,
-  provingWarmed,
   type WorkerDeps
 } from './vault-worker-entry.js';
-import { SERVICE_READ_BOUND_MS } from './read-bound.js';
-import { ProvingMaterialRefused, type ArtefactSource } from './key-material.js';
-import { PROOF_CEILING_MS } from './vault-proof-workers.js';
-import { existsSync } from 'node:fs';
-/* The loader fetches a key only for a circuit this build has digests for: a build without its compiled keys (CI's test job) runs this in its keys job. */
-const HAS_KEYS =
-  existsSync(new URL('../../../contracts/managed-vault/keys/retire.verifier', import.meta.url)) &&
-  existsSync(new URL('../../../contracts/managed/keys/adopt.verifier', import.meta.url));
+/* The loader fetches a key only for a circuit this build has digests for: false only in the checks' job that builds no keys. */
+const HAS_KEYS = provingKeysHere();
 
 /*
  * The page's side of the vault worker, over a worker that does nothing on its
  * own: each test says what the worker says, and when. Time is the fake clock's.
  */
 const NET = 'undeployed';
-type Listener = (event: any) => void;
+type Listener = (event: { data: unknown; message?: string }) => void;
+type AskListener = (event: { readonly data: VaultAsk }) => void;
+type Message = Record<string, unknown>;
+const isMessage = (m: unknown): m is Message => typeof m === 'object' && m !== null;
+/** What a verifying-key provider hands out, as the worker's loader hands back its own. */
+const isKeyProvider = (x: unknown): x is { getVerifierKey(circuitId: string): Promise<unknown> } =>
+  typeof x === 'object' && x !== null && 'getVerifierKey' in x && typeof x.getVerifierKey === 'function';
+const keyProviderOf = (x: unknown) => {
+  if (!isKeyProvider(x)) throw new Error('this piece of the worker does not hand out verifying keys');
+  return x;
+};
+const isAsk = (m: unknown): m is VaultAsk => isMessage(m) && typeof m.id === 'number' && typeof m.ask === 'string';
+/** A transaction nothing has proved yet, for a prover that is handed one. */
+const anUnprovenTx = () => Ledger.Transaction.fromParts(NET);
+/** The failure an ask ended with. @throws unless it is the page's own. */
+const askFailure = (e: unknown): VaultAskFailed => {
+  if (!(e instanceof VaultAskFailed)) throw new Error('the ask did not end with a VaultAskFailed');
+  return e;
+};
+const refusalOf = (e: unknown): ProvingMaterialRefused => {
+  if (!(e instanceof ProvingMaterialRefused)) throw new Error('the proof did not end with a ProvingMaterialRefused');
+  return e;
+};
+const errorOf = (e: unknown): Error => {
+  if (!(e instanceof Error)) throw new Error('the ask did not end with an error');
+  return e;
+};
 interface FakeWorker {
-  posted: any[];
+  posted: Message[];
   terminated: boolean;
   addEventListener(type: string, l: Listener): void;
   removeEventListener(type: string, l: Listener): void;
@@ -37,7 +67,7 @@ interface FakeWorker {
 const aWorker = (): FakeWorker => {
   const on: Record<string, Listener[]> = { message: [], error: [], messageerror: [] };
   const w: FakeWorker = {
-    posted: [] as any[],
+    posted: [],
     terminated: false,
     addEventListener: (type: string, l: Listener) => {
       on[type]!.push(l);
@@ -46,6 +76,7 @@ const aWorker = (): FakeWorker => {
       on[type] = on[type]!.filter((x) => x !== l);
     },
     postMessage: (m: unknown) => {
+      if (!isMessage(m)) throw new Error('the page posted something that is not a message');
       w.posted.push(m);
     },
     terminate: () => {
@@ -55,10 +86,10 @@ const aWorker = (): FakeWorker => {
       for (const l of [...on.message!]) l({ data });
     },
     fails: (type: 'error' | 'messageerror') => {
-      for (const l of [...on[type]!]) l({ message: 'the thread stopped' });
+      for (const l of [...on[type]!]) l({ data: undefined, message: 'the thread stopped' });
     },
     answers: (i = w.posted.length - 1, value = 'answered') => {
-      const m = w.posted[i];
+      const m = w.posted[i]!;
       w.says({ id: m.id, ok: true, ask: m.ask, value });
     }
   };
@@ -118,8 +149,8 @@ describe('EVERY ASK OF THE VAULT WORKER ANSWERS OR FAILS WITH A REASON', () => {
     await vi.advanceTimersByTimeAsync(1);
     for (const a of [one, two]) {
       expect(a.outcome.error).toBeInstanceOf(VaultAskFailed);
-      expect((a.outcome.error as VaultAskFailed).reason).toBe('took-too-long');
-      expect((a.outcome.error as VaultAskFailed).ask).toBe('company-wide');
+      expect(askFailure(a.outcome.error).reason).toBe('took-too-long');
+      expect(askFailure(a.outcome.error).ask).toBe('company-wide');
     }
     expect(one.worker.terminated).toBe(true);
   });
@@ -128,20 +159,20 @@ describe('EVERY ASK OF THE VAULT WORKER ANSWERS OR FAILS WITH A REASON', () => {
     /* RED WHEN: the worker's word about a running proof does not restart the time limit - a long proof is stopped half way. */
     const c = aClient();
     const a = await asked(c);
-    const id = a.worker.posted[0].id;
+    const id = a.worker.posted[0]!.id;
     await vi.advanceTimersByTimeAsync(9 * MINUTE);
     a.worker.says({ kind: 'vault-proof', id, ask: 'company-wide', circuit: 'payout', state: 'started' });
     await vi.advanceTimersByTimeAsync(9 * MINUTE);
     expect(a.outcome.done).toBe(false);
     await vi.advanceTimersByTimeAsync(MINUTE);
-    expect((a.outcome.error as VaultAskFailed).reason).toBe('took-too-long');
+    expect(askFailure(a.outcome.error).reason).toBe('took-too-long');
   });
 
   it('two proofs in one ask, fifteen minutes in all, are answered', async () => {
     /* RED WHEN: one ask has one time limit - a company's deploy and its second step, proved in turn, never finish. */
     const c = aClient();
     const a = await asked(c);
-    const id = a.worker.posted[0].id;
+    const id = a.worker.posted[0]!.id;
     const word = (state: string) =>
       a.worker.says({ kind: 'vault-proof', id, ask: 'company-wide', circuit: null, state });
     word('started');
@@ -163,7 +194,7 @@ describe('EVERY ASK OF THE VAULT WORKER ANSWERS OR FAILS WITH A REASON', () => {
     await vi.advanceTimersByTimeAsync(9 * MINUTE);
     proving.worker.says({
       kind: 'vault-proof',
-      id: proving.worker.posted[1].id,
+      id: proving.worker.posted[1]!.id,
       ask: 'company-wide',
       circuit: 'payout',
       state: 'started'
@@ -196,7 +227,7 @@ describe('EVERY ASK OF THE VAULT WORKER ANSWERS OR FAILS WITH A REASON', () => {
     }
     expect(stuck.outcome.done).toBe(false);
     await vi.advanceTimersByTimeAsync(MINUTE);
-    expect((stuck.outcome.error as VaultAskFailed).reason).toBe('took-too-long');
+    expect(askFailure(stuck.outcome.error).reason).toBe('took-too-long');
   });
 
   it('the time limit is checked once when it is due, not over and over after each word', async () => {
@@ -228,16 +259,16 @@ describe('EVERY ASK OF THE VAULT WORKER ANSWERS OR FAILS WITH A REASON', () => {
     await vi.advanceTimersByTimeAsync(9 * MINUTE);
     expect(later.outcome.done).toBe(false);
     await vi.advanceTimersByTimeAsync(MINUTE);
-    expect((later.outcome.error as VaultAskFailed).reason).toBe('took-too-long');
+    expect(askFailure(later.outcome.error).reason).toBe('took-too-long');
   });
 
   it('an answer to a different kind of ask is refused, never handed over as this one', async () => {
     /* RED WHEN: an answer is matched by its number alone - a caller is handed another ask's result as its own. */
     const c = aClient();
     const a = await asked(c);
-    a.worker.says({ id: a.worker.posted[0].id, ok: true, ask: 'deploy', vault: 'v', temporaryKey: {}, tx: 't' });
+    a.worker.says({ id: a.worker.posted[0]!.id, ok: true, ask: 'deploy', vault: 'v', temporaryKey: {}, tx: 't' });
     await settle();
-    expect((a.outcome.error as Error).message).toBe('the vault worker answered a different question.');
+    expect(errorOf(a.outcome.error).message).toBe('the vault worker answered a different question.');
   });
 
   it('an ask answered while its proof is still said to run is no longer shown as proving', async () => {
@@ -246,7 +277,7 @@ describe('EVERY ASK OF THE VAULT WORKER ANSWERS OR FAILS WITH A REASON', () => {
     const a = await asked(c);
     a.worker.says({
       kind: 'vault-proof',
-      id: a.worker.posted[0].id,
+      id: a.worker.posted[0]!.id,
       ask: 'company-wide',
       circuit: 'payout',
       state: 'started'
@@ -267,8 +298,8 @@ describe('EVERY ASK OF THE VAULT WORKER ANSWERS OR FAILS WITH A REASON', () => {
       const two = await asked(c);
       one.worker.fails(type);
       await settle();
-      expect((one.outcome.error as VaultAskFailed).reason).toBe(reason);
-      expect((two.outcome.error as VaultAskFailed).reason).toBe(reason);
+      expect(askFailure(one.outcome.error).reason).toBe(reason);
+      expect(askFailure(two.outcome.error).reason).toBe(reason);
       expect(one.worker.terminated).toBe(true);
     }
   });
@@ -295,7 +326,7 @@ describe('EVERY ASK OF THE VAULT WORKER ANSWERS OR FAILS WITH A REASON', () => {
     await settle();
     const next = await asked(c, false);
     await vi.advanceTimersByTimeAsync(30_000);
-    expect((next.outcome.error as VaultAskFailed).reason).toBe('did-not-start');
+    expect(askFailure(next.outcome.error).reason).toBe('did-not-start');
     expect(next.worker.terminated).toBe(true);
   });
 
@@ -305,7 +336,7 @@ describe('EVERY ASK OF THE VAULT WORKER ANSWERS OR FAILS WITH A REASON', () => {
     const a = await asked(c);
     a.worker.says({
       kind: 'vault-proof',
-      id: a.worker.posted[0].id,
+      id: a.worker.posted[0]!.id,
       ask: 'company-wide',
       circuit: 'payout',
       state: 'started'
@@ -321,7 +352,7 @@ describe('EVERY ASK OF THE VAULT WORKER ANSWERS OR FAILS WITH A REASON', () => {
     /* RED WHEN: the page cannot read a proof in progress - a screen has no clock to show while a device proves. */
     const c = aClient();
     const a = await asked(c);
-    const id = a.worker.posted[0].id;
+    const id = a.worker.posted[0]!.id;
     a.worker.says({ kind: 'vault-proof', id, ask: 'company-wide', circuit: 'payout', state: 'started' });
     const startedAt = Date.now();
     await vi.advanceTimersByTimeAsync(90_000);
@@ -341,13 +372,13 @@ describe('EVERY ASK OF THE VAULT WORKER ANSWERS OR FAILS WITH A REASON', () => {
     const c = aClient();
     const a = await asked(c);
     a.worker.says({
-      id: a.worker.posted[0].id,
+      id: a.worker.posted[0]!.id,
       ok: false,
       error: 'you have already approved this proposal',
       name: 'CallNotBuilt'
     });
     await settle();
-    const e = a.outcome.error as VaultAskFailed;
+    const e = askFailure(a.outcome.error);
     expect(e).toBeInstanceOf(VaultAskFailed);
     expect([e.reason, e.name, e.message, e.kind]).toEqual([
       'answered',
@@ -357,14 +388,14 @@ describe('EVERY ASK OF THE VAULT WORKER ANSWERS OR FAILS WITH A REASON', () => {
     ]);
     const b = await asked(c);
     b.worker.says({
-      id: b.worker.posted[1].id,
+      id: b.worker.posted[1]!.id,
       ok: false,
       error: "the key is not this build's",
       name: 'ProvingMaterialRefused',
       kind: 'not-this-builds-circuit'
     });
     await settle();
-    expect([(b.outcome.error as VaultAskFailed).kind, (b.outcome.error as VaultAskFailed).workerName]).toEqual([
+    expect([askFailure(b.outcome.error).kind, askFailure(b.outcome.error).workerName]).toEqual([
       'not-this-builds-circuit',
       'ProvingMaterialRefused'
     ]);
@@ -378,7 +409,7 @@ describe('EVERY ASK OF THE VAULT WORKER ANSWERS OR FAILS WITH A REASON', () => {
     await settle();
     const next = await asked(c);
     first.worker.says({
-      id: next.worker.posted[0].id,
+      id: next.worker.posted[0]!.id,
       ok: true,
       ask: 'company-wide',
       value: 'from the stopped worker'
@@ -390,14 +421,14 @@ describe('EVERY ASK OF THE VAULT WORKER ANSWERS OR FAILS WITH A REASON', () => {
   it('a client over a worker that is already running listens to its messages only, and still has the time limit', async () => {
     /* RED WHEN: the client over a running worker listens for its errors too - a test worker that ignores the event name reads every answer as a stop. */
     const listeners: Listener[] = [];
-    const posted: any[] = [];
+    const posted: Message[] = [];
     const client = vaultBuilderOver(
       {
         addEventListener: (_t: 'message', l: Listener) => {
           listeners.push(l);
         },
         postMessage: (m: unknown) => {
-          posted.push(m);
+          if (isMessage(m)) posted.push(m);
         }
       },
       NET
@@ -405,11 +436,11 @@ describe('EVERY ASK OF THE VAULT WORKER ANSWERS OR FAILS WITH A REASON', () => {
     const answered = client.companyWide();
     await settle();
     expect(listeners).toHaveLength(1);
-    listeners.forEach((l) => l({ data: { id: posted[0].id, ok: true, ask: 'company-wide', value: 'v' } }));
+    listeners.forEach((l) => l({ data: { id: posted[0]!.id, ok: true, ask: 'company-wide', value: 'v' } }));
     await expect(answered).resolves.toBe('v');
     const silent = client.companyWide().catch((e: unknown) => e);
     await vi.advanceTimersByTimeAsync(PROOF_CEILING_MS);
-    expect(((await silent) as VaultAskFailed).reason).toBe('took-too-long');
+    expect(askFailure(await silent).reason).toBe('took-too-long');
   });
 });
 
@@ -417,16 +448,16 @@ describe('THE WORKER TELLS THE PAGE WHAT IT IS DOING', () => {
   it('each proof is told to the page as it starts and ends, under the ask it belongs to', async () => {
     /* RED WHEN: a proof is not told to the page - the page's time limit stops a proof that is still working. */
     const said: unknown[] = [];
-    let finish: (v: { serialize(): Uint8Array }) => void = () => {};
+    let finish: (v: { serialize(): Uint8Array }) => void = () => undefined;
     const deps = async () =>
-      ({
+      workerDepsWith({
         prove: () =>
           new Promise<{ serialize(): Uint8Array }>((r) => {
             finish = r;
           })
-      }) as never;
-    const d = await provingToldOf(deps, { id: 7, ask: 'payout' } as never, (m) => said.push(m))();
-    const proof = (d as { prove(u: unknown, c?: string): Promise<unknown> }).prove({}, 'payout');
+      });
+    const d = await provingToldOf(deps, { id: 7, ask: 'payout' }, (m) => said.push(m))();
+    const proof = d.prove(anUnprovenTx(), 'payout');
     expect(said).toEqual([{ kind: 'vault-proof', id: 7, ask: 'payout', circuit: 'payout', state: 'started' }]);
     finish({ serialize: () => new Uint8Array() });
     await proof;
@@ -472,23 +503,21 @@ describe('THE WORKER TELLS THE PAGE WHAT IT IS DOING', () => {
         getParams: async () => new Uint8Array(),
         artefact: async () => new Uint8Array()
       },
-      () => {}
+      () => undefined
     );
     const deps = async () =>
-      ({
+      workerDepsWith({
         prove: async () => {
           try {
             await told.lookupKey('payout');
           } catch (e) {
-            throw `'check' returned an error: Error: lookupKey promise resolve to error: ${(e as Error).message}`;
+            throw `'check' returned an error: Error: lookupKey promise resolve to error: ${errorOf(e).message}`;
           }
           return { serialize: () => new Uint8Array() };
         }
-      }) as never;
-    const d = await provingToldOf(deps, { id: 3, ask: 'payout' } as never, () => {})();
-    const e = (await (d as { prove(u: unknown, c?: string): Promise<unknown> })
-      .prove({}, 'payout')
-      .catch((x: unknown) => x)) as ProvingMaterialRefused;
+      });
+    const d = await provingToldOf(deps, { id: 3, ask: 'payout' }, () => undefined)();
+    const e = refusalOf(await d.prove(anUnprovenTx(), 'payout').catch((x: unknown) => x));
     expect(e).toBeInstanceOf(ProvingMaterialRefused);
     expect([e.name, e.kind, e.keyLocation, e.message]).toEqual([
       'ProvingMaterialRefused',
@@ -499,56 +528,55 @@ describe('THE WORKER TELLS THE PAGE WHAT IT IS DOING', () => {
     expect(String((e as { cause?: unknown }).cause)).toMatch(/lookupKey promise resolve to error/);
     /* The prover's own check passes the refusal on without its final full stop: it is still that refusal. */
     const unstopped = async () =>
-      ({
+      workerDepsWith({
         prove: async () => {
           try {
             await told.lookupKey('payout');
           } catch (x) {
-            throw `'check' returned an error: Error: lookupKey promise resolve to error: ${(x as Error).message.replace(/\.\s*$/u, '')}`;
+            throw `'check' returned an error: Error: lookupKey promise resolve to error: ${errorOf(x).message.replace(/\.\s*$/u, '')}`;
           }
           return { serialize: () => new Uint8Array() };
         }
-      }) as never;
-    const u = await provingToldOf(unstopped, { id: 5, ask: 'payout' } as never, () => {})();
-    const stopless = (await (u as { prove(x: unknown): Promise<unknown> })
-      .prove({})
-      .catch((x: unknown) => x)) as ProvingMaterialRefused;
+      });
+    const u = await provingToldOf(unstopped, { id: 5, ask: 'payout' }, () => undefined)();
+    const stopless = refusalOf(await u.prove(anUnprovenTx()).catch((x: unknown) => x));
     expect(stopless).toBeInstanceOf(ProvingMaterialRefused);
     expect(stopless.kind).toBe('other-bytes-served');
     /* A later proof that fails with the same words, and met no refusal of its own, is left as it is. */
     const echoing = async () =>
-      ({
+      workerDepsWith({
         prove: async () => {
           throw `'check' returned an error: ${refusal.message}`;
         }
-      }) as never;
-    const later = await provingToldOf(echoing, { id: 6, ask: 'payout' } as never, () => {})();
-    const echoed = await (later as { prove(x: unknown): Promise<unknown> }).prove({}).catch((x: unknown) => x);
+      });
+    const later = await provingToldOf(echoing, { id: 6, ask: 'payout' }, () => undefined)();
+    const echoed = await later.prove(anUnprovenTx()).catch((x: unknown) => x);
     expect(echoed).toBe(`'check' returned an error: ${refusal.message}`);
     /* A failure whose text names only part of a refusal is left as it is. */
     const partly = async () =>
-      ({
+      workerDepsWith({
         prove: async () => {
           await told.lookupKey('payout').catch(() => undefined);
           throw "the proving key served for the vault's payout circuit";
         }
-      }) as never;
-    const p = await provingToldOf(partly, { id: 4, ask: 'payout' } as never, () => {})();
-    const left = await (p as { prove(u: unknown): Promise<unknown> }).prove({}).catch((x: unknown) => x);
+      });
+    const p = await provingToldOf(partly, { id: 4, ask: 'payout' }, () => undefined)();
+    const left = await p.prove(anUnprovenTx()).catch((x: unknown) => x);
     expect(left).toBe("the proving key served for the vault's payout circuit");
   });
 
   it('an answer the worker cannot send goes back as a failure, and a refusal of proving material says its kind', async () => {
     /* RED WHEN: an answer that cannot be copied to the page is dropped - the ask is never answered. */
-    const posted: any[] = [];
-    let onMessage: Listener = () => {};
+    const posted: Message[] = [];
+    let onMessage: AskListener = () => undefined;
     let throwOnce = true;
     const scope = {
-      addEventListener: (_t: string, l: Listener) => {
+      addEventListener: (_t: string, l: AskListener) => {
         onMessage = l;
       },
-      postMessage: (m: any) => {
-        if (m?.ok === true && throwOnce) {
+      postMessage: (m: unknown) => {
+        if (!isMessage(m)) throw new Error('the worker posted something that is not a message');
+        if (m.ok === true && throwOnce) {
           throwOnce = false;
           const e = new Error('could not be cloned');
           e.name = 'DataCloneError';
@@ -563,7 +591,7 @@ describe('THE WORKER TELLS THE PAGE WHAT IT IS DOING', () => {
         throw new Error('nothing was proved', {
           cause: new ProvingMaterialRefused('other-bytes-served', 'payout', "the bytes are not this build's")
         });
-      return { accountPure: { companyWide: () => new Uint8Array([1]) } } as never;
+      return workerDepsWith({ accountPure: { ...accountModule.pureCircuits, companyWide: () => new Uint8Array([1]) } });
     });
     onMessage({ data: { id: 1, ask: 'company-wide', network: NET } });
     await vi.waitFor(() => expect(posted.some((m) => m.id === 1)).toBe(true));
@@ -573,7 +601,7 @@ describe('THE WORKER TELLS THE PAGE WHAT IT IS DOING', () => {
     await vi.waitFor(() => expect(posted.some((m) => m.id === 2)).toBe(true));
     const refused = posted.find((m) => m.id === 2);
     expect(refused).toMatchObject({ id: 2, ok: false, kind: 'other-bytes-served' });
-    expect(refused.name).toBeUndefined();
+    expect(refused?.name).toBeUndefined();
   });
 });
 
@@ -585,10 +613,10 @@ describe("THE WORKER'S OWN LOADER TELLS THE PAGE OF EVERY FETCH", () => {
       /* RED WHEN: the loader hands out its sources untold - every download on the device is silent, and a slow one fails at the time limit. */
       vi.useRealTimers();
       const posted: unknown[] = [];
-      const fetchImpl = (async () => ({ ok: false, status: 404 }) as Response) as unknown as typeof fetch;
+      const fetchImpl = async () => new Response(null, { status: 404 });
       const noStore = {
         open: () => {
-          const r: any = {};
+          const r: { onerror?: () => void } = {};
           queueMicrotask(() => r.onerror?.());
           return r;
         }
@@ -596,27 +624,24 @@ describe("THE WORKER'S OWN LOADER TELLS THE PAGE OF EVERY FETCH", () => {
       const deps = await loadDeps({
         indexedDB: noStore,
         fetch: fetchImpl,
-        console: { warn: () => {} },
+        console: { warn: () => undefined },
         postMessage: (m: unknown) => posted.push(m)
       })();
-      const busy = () => posted.filter((m) => (m as { kind?: unknown }).kind === 'vault-worker-busy').length;
+      const busy = () => posted.filter((m) => isMessage(m) && m.kind === 'vault-worker-busy').length;
       expect(busy()).toBe(0);
-      await expect((deps as any).zkConfig.getVerifierKey('retire')).rejects.toThrow();
+      await expect(keyProviderOf(deps.zkConfig).getVerifierKey('retire')).rejects.toThrow();
       expect(busy()).toBe(2);
       await expect(deps.vaultKeys.getVerifierKey('retire')).rejects.toThrow();
       expect(busy()).toBe(4);
-      await expect(deps.accountKeys.getVerifierKey('adopt')).rejects.toThrow();
+      await expect(keyProviderOf(deps.accountZkConfig).getVerifierKey('adopt')).rejects.toThrow();
       expect(busy()).toBe(6);
     },
     60_000
   );
 });
 
-/*
- * The page's client over the worker's own ask handling, as a page reaches it: what one side posts the other hears a
- * turn later, and the worker's code loads when its first ask arrives, as the page's worker's does. Time is the fake
- * clock's; the worker's code takes LOAD_MS to load.
- */
+/* The page's client over the worker's own ask handling: what one side posts the other hears a turn later, and the
+ * worker's code loads on its first ask. The fake clock rules; loading takes LOAD_MS. */
 describe('A READ IS TIMED FROM WHEN THE WORKER STARTS IT, NOT FROM WHEN THE WORKER STARTS LOADING', () => {
   const LOAD_MS = 25_000;
   const indexer = { indexerUri: 'https://i.example/graphql', indexerWsUri: 'wss://i.example/ws' };
@@ -624,14 +649,21 @@ describe('A READ IS TIMED FROM WHEN THE WORKER STARTS IT, NOT FROM WHEN THE WORK
     new Promise<T>((resolve) => {
       setTimeout(() => resolve(value), ms);
     });
+  const chainWhoseEventsAre = (eventsOf: NoteEvents['eventsOf']): VaultChainSource => ({
+    contractState: async () => null,
+    deployState: async () => null,
+    transactions: { of: async () => [] },
+    events: { eventsOf },
+    atOneBlock: async () => null
+  });
   const overTheWorker = (made: Partial<WorkerDeps>) => {
     let loading: Promise<WorkerDeps> | null = null;
-    const deps = () => (loading ??= later(LOAD_MS, made as WorkerDeps));
+    const deps = () => (loading ??= later(LOAD_MS, workerDepsWith(made)));
     return vaultBuilderOnWorkers(() => {
       const page = aWorker();
-      const inside: Listener[] = [];
+      const inside: AskListener[] = [];
       const scope = {
-        addEventListener: (_t: string, l: Listener) => {
+        addEventListener: (_t: string, l: AskListener) => {
           inside.push(l);
         },
         postMessage: (m: unknown) => {
@@ -640,7 +672,7 @@ describe('A READ IS TIMED FROM WHEN THE WORKER STARTS IT, NOT FROM WHEN THE WORK
       };
       page.postMessage = (m: unknown) => {
         queueMicrotask(() => {
-          for (const l of inside) l({ data: m });
+          if (isAsk(m)) for (const l of inside) l({ data: m });
         });
       };
       queueMicrotask(() => startVaultWorker(scope, deps));
@@ -671,7 +703,7 @@ describe('A READ IS TIMED FROM WHEN THE WORKER STARTS IT, NOT FROM WHEN THE WORK
   it("a read the worker answers in three seconds is answered, though the worker took longer than the read's twenty seconds to load", async () => {
     /* RED WHEN: the read's twenty seconds start when it is posted - the worker's loading uses them up and an account
      * that is on the chain cannot be opened after a refresh. */
-    const client = overTheWorker({ chainSourceAt: () => ({ events: { eventsOf: () => later(3_000, []) } }) as never });
+    const client = overTheWorker({ chainSourceAt: () => chainWhoseEventsAre(() => later(3_000, [])) });
     const read = outcomeOf(client.eventsOf({ transactionHash: 'cc', indexer }));
     await vi.advanceTimersByTimeAsync(LOAD_MS + 2_999);
     expect(read.done).toBe(false);
@@ -683,17 +715,17 @@ describe('A READ IS TIMED FROM WHEN THE WORKER STARTS IT, NOT FROM WHEN THE WORK
   it('a read that itself takes longer than twenty seconds still ends at twenty seconds, with the same words', async () => {
     /* RED WHEN: a read the worker has started is no longer held to twenty seconds, or ends without saying what did not answer. */
     const client = overTheWorker({
-      chainSourceAt: () => ({ events: { eventsOf: () => new Promise(() => {}) } }) as never
+      chainSourceAt: () => chainWhoseEventsAre(() => new Promise(() => undefined))
     });
     const read = outcomeOf(client.eventsOf({ transactionHash: 'cc', indexer }));
     await vi.advanceTimersByTimeAsync(LOAD_MS + SERVICE_READ_BOUND_MS - 1);
     expect(read.done).toBe(false);
     await vi.advanceTimersByTimeAsync(2);
     expect(read.done).toBe(true);
-    expect((read.error as Error).message).toMatch(/^The network \(events-of\) did not answer within 20 seconds/);
+    expect(errorOf(read.error).message).toMatch(/^The network \(events-of\) did not answer within 20 seconds/);
   });
 
-  const warming = (eventsOf: () => Promise<unknown>) => {
+  const warming = (eventsOf: NoteEvents['eventsOf']) => {
     const fetchedAt: number[] = [];
     const fetched = async () => {
       fetchedAt.push(Date.now());
@@ -701,7 +733,7 @@ describe('A READ IS TIMED FROM WHEN THE WORKER STARTS IT, NOT FROM WHEN THE WORK
     };
     const source = { lookupKey: async () => undefined, getParams: fetched, artefact: fetched };
     const client = overTheWorker({
-      chainSourceAt: () => ({ events: { eventsOf } }) as never,
+      chainSourceAt: () => chainWhoseEventsAre(eventsOf),
       provingWarmed: () => provingWarmed(source, () => 10)
     });
     return { client, fetchedAt };
@@ -727,10 +759,10 @@ describe('A READ IS TIMED FROM WHEN THE WORKER STARTS IT, NOT FROM WHEN THE WORK
   it('a read that never ends holds the warm-up back for twenty seconds and no longer', async () => {
     /* RED WHEN: the warm-up waits on a read with no end, and proving is never made ready. */
     const t0 = Date.now();
-    const { client, fetchedAt } = warming(() => new Promise(() => {}));
+    const { client, fetchedAt } = warming(() => new Promise(() => undefined));
     const warm = outcomeOf(client.provingWarmed!());
     await settle();
-    void client.eventsOf({ transactionHash: 'cc', indexer }).catch(() => {});
+    void client.eventsOf({ transactionHash: 'cc', indexer }).catch(() => undefined);
     await vi.advanceTimersByTimeAsync(LOAD_MS + SERVICE_READ_BOUND_MS - 1);
     expect(fetchedAt).toEqual([]);
     await vi.advanceTimersByTimeAsync(2);
@@ -751,7 +783,7 @@ describe("A SPENDING POLICY'S KEYS, ASKED FOR ONE PAIR OR FOR EVERY PAIR AT ONCE
       w.says({ kind: 'vault-worker-ready' });
       await settle();
     }
-    const m = w.posted[w.posted.length - 1];
+    const m = w.posted[w.posted.length - 1]!;
     w.says({ id: m.id, ok: true, ask: m.ask, keys });
     return m;
   };

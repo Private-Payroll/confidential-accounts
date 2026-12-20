@@ -8,6 +8,7 @@ import type { Hex } from '../core/crypto.js';
 import type { Ledger, VaultTxArrival } from '../core/ledger.js';
 import type { SealedAccount } from '../core/types.js';
 import { messageOf } from '../core/what-was-thrown.js';
+import type { SubmittedTransaction } from '../midnight/account-deploy.js';
 import { feeAnswerCodeOf } from '../midnight/sponsor.js';
 import { refusalForProven, refusalUnlessOnlyACallTo } from '../wiring/proven-submission.js';
 import { isListedRegistry, REGISTRY_PUT, registryPutRefusal } from '../wiring/registry-call-checks.js';
@@ -31,7 +32,6 @@ const FEE_KINDS = [
   'vault-secret',
   'vault-copy',
   'vault-retire',
-  'vault-forget',
   'payout',
   'merge',
   'public-payout'
@@ -77,7 +77,10 @@ export function feeRoutes(
     asked: { readonly kind: FeeKind; readonly contract: string; readonly circuit: string },
     account: SealedAccount,
     company: { readonly address: Hex }
-  ): Promise<{ readonly check: (tx: unknown) => string | null; readonly arrival: VaultTxArrival } | null> => {
+  ): Promise<{
+    readonly check: (tx: SubmittedTransaction) => string | null;
+    readonly arrival: VaultTxArrival;
+  } | null> => {
     const { kind, contract, circuit } = asked;
     if (kind === 'registry-put') {
       const refused = registryCallRefusal(contract, circuit);
@@ -162,7 +165,7 @@ export function feeRoutes(
   ): Promise<void> => {
     /* Whether the call's own check refused it, as the fee payer read it: such a refusal is the call's, and final. */
     let checkRefused = false;
-    const check = (tx: unknown): string | null => {
+    const check = (tx: SubmittedTransaction): string | null => {
       const refused = call.check(tx);
       if (refused !== null) checkRefused = true;
       return refused;

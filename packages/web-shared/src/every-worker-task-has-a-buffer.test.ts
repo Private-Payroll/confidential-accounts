@@ -1,27 +1,20 @@
 /**
- * **EVERY TASK EACH BROWSER WORKER DOES HAS A `Buffer` BEFORE IT BEGINS.**
- *
- * The contract runtime and the ledger reach for Node's `Buffer`, and a browser's
- * worker has none. In Node it is a global, so a test that simply runs a worker's
- * code passes whether or not the worker installs one. Each case here takes
- * `Buffer` away for the length of one task and puts back what was there.
- *
- * The vault worker's deposit is also run through the real circuit with no
- * `Buffer` in `a-private-deposit-is-built-where-there-is-no-buffer.test.ts`;
- * this file is what holds every other task, and the other two workers, to the
- * same thing.
+ * Every task each browser worker does has a `Buffer` before it begins: each case takes `Buffer` away for one task, as a
+ * browser's worker has none, and puts back what was there.
  */
-import { describe, it, expect } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+
 import { IDBFactory } from 'fake-indexeddb';
-import { answerVaultAsk, type WorkerDeps } from './vault-worker-entry.js';
-import type { VaultAsk } from './vault-worker-client.js';
-import { answerPayslipAsk, type PayslipReaderDeps } from './payslip-worker-entry.js';
+import { describe, expect, it } from 'vitest';
+
+import { type Job, type JobRunner, NothingWasSent, saysNothingWasSent } from '../../../src/core/jobs.js';
 import type { PayslipAsk } from './payslip-worker-client.js';
-import { startProvingWorker, withABuffer } from './proving-worker-entry.js';
+import { answerPayslipAsk, type PayslipReaderDeps } from './payslip-worker-entry.js';
 import { workerNameFor } from './proving-session.js';
-import { NothingWasSent, saysNothingWasSent, type Job, type JobRunner } from '../../../src/core/jobs.js';
+import { startProvingWorker, withABuffer } from './proving-worker-entry.js';
+import type { VaultAsk } from './vault-worker-client.js';
+import { answerVaultAsk, type WorkerDeps } from './vault-worker-entry.js';
 
 /** Runs `go` with no `Buffer` anywhere global, as a browser's worker has none, and puts back what was there. */
 const withoutBuffer = async <T>(go: () => Promise<T>): Promise<T> => {
@@ -36,19 +29,9 @@ const withoutBuffer = async <T>(go: () => Promise<T>): Promise<T> => {
 };
 const hasBuffer = (): boolean => (globalThis as { Buffer?: unknown }).Buffer !== undefined;
 
-/*
- * Every ask the vault worker answers, each with only what it needs to reach its
- * own case. Most then fail on what they were given, which is not what is being
- * measured: the question is whether the `Buffer` was there first.
- */
+/* Every ask the vault worker answers, with only what reaches its case: the question is whether the `Buffer` was there first. */
 const BARE: Record<string, Record<string, unknown>> = {
   deploy: { account: 'ab'.repeat(32) },
-  'account-deploy': {
-    foundingLeaf: 'ab'.repeat(32),
-    label: 'co_' + 'cd'.repeat(32),
-    foundingKey: { tag: 'schnorr', value: 'ef'.repeat(32) }
-  },
-  'finished-creation': { account: 'ab'.repeat(32), signature: { tag: 'schnorr', value: '00' } },
   'born-held-vault': { account: 'ab'.repeat(32), holders: { committee: [], threshold: 1 } },
   'vault-as-deployed': {
     vault: 'ab'.repeat(32),
@@ -57,7 +40,15 @@ const BARE: Record<string, Record<string, unknown>> = {
     indexer: { indexerUri: '', indexerWsUri: '' }
   },
   handover: { vault: 'ab'.repeat(32), counter: '0', temporaryKey: {}, to: {} },
-  deposit: { vault: 'ab'.repeat(32), coin: { nonce: '00', token: '00', value: '1' }, state: '', parameters: '' },
+  'deposit-coin': { vault: 'ab'.repeat(32), money: { token: '00', value: '1' }, chain: {} },
+  deposit: {
+    vault: 'ab'.repeat(32),
+    account: 'cd'.repeat(32),
+    coin: { nonce: '00', token: '00', value: '1' },
+    sender: '1',
+    reference: '',
+    chain: {}
+  },
   'public-deposit': { vault: 'ab'.repeat(32), token: '00', amount: '1', state: '', parameters: '' },
   commitments: { vault: 'ab'.repeat(32), coin: { nonce: '00', token: '00', value: '1' } },
   'vault-on-chain': {
@@ -104,11 +95,10 @@ const BARE: Record<string, Record<string, unknown>> = {
     chain: { notes: [], everCreated: [] },
     secrets: [],
     versions: [],
-    attempted: { deposits: [], payments: [] }
+    attempted: { payments: [] }
   },
   'own-seat': { material: {} },
   'warm-proving': {},
-  'creation-again': { deploy: '', insert: '' },
   'secret-is-the-vaults': { vault: 'ab'.repeat(32), state: '', secret: 'cd'.repeat(32) },
   'own-chain-copy': { vault: 'ab'.repeat(32), state: '', reader: 'cd'.repeat(32), of: 'commitment' },
   'secret-set-at': {
@@ -127,7 +117,7 @@ const BARE: Record<string, Record<string, unknown>> = {
   'payout-publicly': { vault: 'ab'.repeat(32), account: 'cd'.repeat(32), order: {}, payment: {}, chain: {} },
   'governed-call': { account: 'cd'.repeat(32), order: {}, material: {}, chain: {}, opened: {} },
   'clear-run': { account: 'cd'.repeat(32), run: {}, runs: [], chain: { accountState: '', parameters: '' } },
-  'period-total': { accountState: '', total: {} },
+  'expired-close': { account: 'cd'.repeat(32), proposal: '0f'.repeat(32), chain: { accountState: '', parameters: '' } },
   'run-charged': { accountState: '', proposal: '0f'.repeat(32) },
   'last-recovery': { accountState: '' },
   'anchor-heads': { after: [] },
@@ -197,6 +187,17 @@ const BARE: Record<string, Record<string, unknown>> = {
   },
   'company-wide': {},
   'policy-bar-key': {},
+  'retired-seat-keys': { seats: ['ab'.repeat(32)] },
+  'sealing-keys': { accountState: '', seats: ['ab'.repeat(32)] },
+  'pay-key-wraps': { accountState: '' },
+  'pay-key-commitment': { key: '2a'.repeat(32) },
+  'pay-key-linked-from': { link: '2b'.repeat(32), key: '2a'.repeat(32) },
+  'seal-to-seat': {
+    account: 'cd'.repeat(32),
+    material: {},
+    wrap: { recipient: 'ab'.repeat(32), sealed: '', payKey: '2a'.repeat(32) },
+    chain: {}
+  },
   'one-off-opened': {
     rec: {
       company: 'c1',
@@ -250,6 +251,10 @@ const BARE: Record<string, Record<string, unknown>> = {
   'super-admin-joined': { key: { tag: 'schnorr', value: 'ab'.repeat(32) }, data: '', signature: '00' }
 };
 
+/** An ask with the worker's envelope and a kind this file runs, its body deliberately bare. */
+const isAnAskOfAKnownKind = (ask: { id: number; network: string; ask: string }): ask is VaultAsk =>
+  Object.hasOwn(BARE, ask.ask);
+
 describe('the vault worker', () => {
   it('HAS A TEST HERE FOR EVERY ASK IT ANSWERS', () => {
     /* RED WHEN: the worker answers an ask this file does not run - that ask would be the one left without a Buffer. */
@@ -274,15 +279,12 @@ describe('the vault worker', () => {
       let whenLoaded: boolean | undefined;
       const deps = async (): Promise<WorkerDeps> => {
         whenLoaded = hasBuffer();
-        return {} as WorkerDeps;
+        throw new Error('no dependencies are loaded in this test');
       };
+      const ask = { id: 1, network: 'undeployed', ask: kind, ...BARE[kind] };
+      if (!isAnAskOfAKnownKind(ask)) throw new Error(`${kind} is not an ask the worker answers`);
       const after = await withoutBuffer(async () => {
-        await answerVaultAsk(deps, {
-          id: 1,
-          network: 'undeployed',
-          ask: kind,
-          ...BARE[kind]
-        } as unknown as VaultAsk).catch(() => undefined);
+        await answerVaultAsk(deps, ask).catch(() => undefined);
         return hasBuffer();
       });
       /* RED WHEN: the Buffer is installed inside one ask's case rather than before every ask, or not at all. */
@@ -294,11 +296,11 @@ describe('the vault worker', () => {
 
 describe('the payslip reader', () => {
   it('READS A PAYMENT WITH A Buffer IN PLACE BEFORE IT BUILDS WHAT THE PAYMENT IS RECORDED UNDER', async () => {
-    const seen: Array<[string, boolean]> = [];
+    const seen: [string, boolean][] = [];
     const deps: PayslipReaderDeps = {
       movementOf: async () => {
         seen.push(['movement', hasBuffer()]);
-        return '00'.repeat(32) as never;
+        return '00'.repeat(32);
       },
       sourceFor: async () => {
         seen.push(['source', hasBuffer()]);
@@ -309,7 +311,14 @@ describe('the payslip reader', () => {
         throw new Error('no ledger here');
       }
     };
-    const ask = { id: 1, company: 'ab'.repeat(32), indexer: {}, payments: [{}] } as unknown as PayslipAsk;
+    const ask: PayslipAsk = {
+      id: 1,
+      company: 'ab'.repeat(32),
+      indexer: { indexerUri: 'https://indexer.invalid/api', indexerWsUri: 'wss://indexer.invalid/ws' },
+      payments: [
+        { paidTo: 'ab'.repeat(32), token: '00', amount: '1', nonce: '00'.repeat(32), blinding: '00'.repeat(32) }
+      ]
+    };
     const answer = await withoutBuffer(() => answerPayslipAsk(deps, ask));
     expect(answer).toEqual({ id: 1, recorded: null });
     /* RED WHEN: the reader builds a payment's recorded value, or reads the chain, with no Buffer installed. */
@@ -361,11 +370,7 @@ describe('the proving worker', () => {
   );
 
   it('PASSES A REFUSAL THAT SENT NOTHING THROUGH AS IT WAS, SO THE QUEUE STILL READS IT AS NOTHING SENT', async () => {
-    /*
-     * RED WHEN: the wrapper catches and throws anew, losing the mark. The queue then
-     * keeps the job as possibly sent and tells a person a payment that never left
-     * may have settled.
-     */
+    /* RED WHEN: the wrapper throws anew and loses the mark, so the queue tells a person a payment that never left may have settled. */
     const refusal = new NothingWasSent('refused before anything was sent');
     const wrapped = withABuffer({
       prove: async () => ({ proof: 1 }),
@@ -385,14 +390,10 @@ describe('the proving worker', () => {
   });
 
   it('THE WORKER THE PAGE STARTS PROVES A QUEUED JOB WITH A Buffer IN PLACE', async () => {
-    /*
-     * The worker itself, over an in-memory store, asked to work one job. Its
-     * first act in proving is to fetch the job's material, so the fetch is where
-     * the Buffer is looked for; the fetch then fails, which ends the job.
-     */
+    /* Its first act in proving is to fetch the job's material, so the fetch is where the Buffer is looked for; it then fails. */
     const fetched: boolean[] = [];
     let listener: ((e: { data: unknown }) => void) | undefined;
-    const replies: Array<{ kind?: string; id?: number }> = [];
+    const replies: { kind?: string; id?: number }[] = [];
     const scope = {
       name: workerNameFor({ artefactBase: '/artefacts', dbName: 'every-task-has-a-buffer' }),
       indexedDB: new IDBFactory(),

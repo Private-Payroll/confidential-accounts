@@ -1,85 +1,54 @@
-import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { dummyContractAddress, encodeContractAddress, sampleContractAddress } from '@midnightntwrk/ledger-v9';
 import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
-import { HDKey } from '@scure/bip32';
 import { hkdf } from '@noble/hashes/hkdf.js';
 import { sha256 } from '@noble/hashes/sha2.js';
-import { dummyContractAddress, encodeContractAddress, sampleContractAddress } from '@midnightntwrk/ledger-v9';
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import path from 'node:path';
-import { Purposes, identityFromSecret, identityFromWords, secretFromWords, seedFromWords } from '../keys/derivation.js';
+import { HDKey } from '@scure/bip32';
+import { describe, expect, it } from 'vitest';
+
+import { WALLET_ACCOUNTS } from '../../../../apps/wallet/src/accounts/subwallets.js';
+import { accountAddressFrom, companyLabelFrom } from '../../../../src/testing/branded-ids.js';
 import type { Purpose } from '../keys/derivation.js';
+import { identityFromSecret, identityFromWords, Purposes, secretFromWords, seedFromWords } from '../keys/derivation.js';
 import { fromBase64Url, toBase64Url } from '../passkey/bytes.js';
-import { ASK_KINDS, parseAsk, parseRequest } from './request.js';
-import type { UnlockRequest } from './request.js';
-import { listen } from './channel.js';
 import type { ChannelState, ChannelWindow } from './channel.js';
+import { listen } from './channel.js';
+import { committeeKeyFor, committeeSigningKeyFor } from './committee-key.js';
+import type { AccountAddress, CompanyLabel } from './company-label.js';
+import { keyringReleaseFor, withTheFounding, withTheKeysRead } from './keyring-answer.js';
+import { emptyProfile, grantTo, originsFor, recordRelease, releasesOf } from './model.js';
+import type { UnlockRequest } from './request.js';
+import type { KeyringRequest } from './request.js';
+import { ASK_KINDS, parseAsk, parseRequest, RequestError } from './request.js';
+import { seatKeysFor } from './seat-keys.js';
 import {
   KEYRING_RELEASE_SCHEMA,
-  RELEASE_SCHEMA,
-  UnlockError,
+  keyringHolderFor,
   keyringKeyFor,
-  keyringReleaseFor,
   readKeyringRelease,
   readRelease,
+  RELEASE_SCHEMA,
   releaseFor,
-  unlockKeyFor,
-  withTheFounding,
-  withTheKeysRead,
-  keyringHolderFor
+  UnlockError,
+  unlockKeyFor
 } from './unlock.js';
-import { committeeKeyFor, committeeSigningKeyFor } from './committee-key.js';
-import { seatKeysFor } from './seat-keys.js';
-import type { KeyringRequest } from './request.js';
-import { emptyProfile, grantTo, originsFor, recordRelease, releasesOf } from './model.js';
-import { WALLET_ACCOUNTS } from '../../../../apps/wallet/src/accounts/subwallets.js';
-import type { AccountAddress, CompanyLabel } from './company-label.js';
 
-/**
- * **THE WALLET RELEASES A KEY, AND THE FIVE THINGS THAT MAKE THAT SAFE.**
- *
- * **ONE INGREDIENT CHANGED AND NOTHING ELSE.** An earlier version derived the released key
- * from the requesting ORIGIN. The origin is the one thing the wallet can trust,
- * so using it felt safe — **and a hostname is a deployment detail**, so anything
- * sealed under a key derived from ours can only ever be opened at ours.
- * The key is now derived from **the company's label**, which its founding
- * signer's wallet drew and its account carries, and the origin keeps deciding
- * who may be handed something.
- *
- * The five rules this file checks, in their own order:
- *
- *   1. the label goes in AT FULL WIDTH, as its own text;
- *   2. the SAME COMPANY FROM TWO DIFFERENT HOSTS gets the same key;
- *   3. two companies never get the same one, and a rebuilt wallet agrees;
- *   4. it is never a money key;
- *   5. the remembered list is never an input.
- *
- * **THE TWO THAT MATTER MOST ARE THE TWO-HOSTS ONE AND THE MONEY KEY.** Both
- * are asserted against a walk of the derivation written out here — `@scure/bip32`
- * and `@noble/hashes` directly rather than through this repository's own module
- * — so this file and `unlock.ts` cannot agree by both being wrong in the same
- * way ABOUT THE PATH OR THE CONSTANTS. **IT IS NOT INDEPENDENT AT THE LEVEL OF
- * THE PRIMITIVES, AND THAT IS WORTH SAYING HERE RATHER THAN LEAVING IT TO BE
- * ASSUMED:** `@scure/bip32` is the library the SDK derives with too, so a defect
- * inside it moves both sides together and this file stays green. That is
- * `derivation.portability.test.ts`'s discipline, borrowed because the property is
- * the same one.
- */
+/* The key the wallet releases for a company or a person, checked against a walk of the derivation written out here.
+ * That walk shares @scure/bip32 with the SDK, so a defect inside the library would move both sides together. */
 
 const NOW = 1_755_000_000_000;
 const A = 'https://payroll-a.example';
 const B = 'https://payroll-b.example';
 
-/**
- * **TWO COMPANIES, BY THEIR LABELS, AND THE ACCOUNT THE FIRST ONE'S LABEL SITS
- * ON.** The account address came out of `sampleContractAddress()`; the labels
- * are written the one way `company-label.ts` writes one.
- */
-const ACCOUNT_A = 'dbe119a304f8e7ea882353435c1d536cf2faf4298236a9aae77670e750af65c8' as AccountAddress;
-const CO_A = 'co_7a1e2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8' as CompanyLabel;
-const CO_B = 'co_54ef954a25aefff8e1675af10a852ef29d5de5c63a51b64b978bf7bd0eaeca4e' as CompanyLabel;
+/** Two companies by their labels, and the account the first one's label sits on. */
+const ACCOUNT_A = accountAddressFrom('dbe119a304f8e7ea882353435c1d536cf2faf4298236a9aae77670e750af65c8');
+const CO_A = companyLabelFrom('co_7a1e2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8');
+const CO_B = companyLabelFrom('co_54ef954a25aefff8e1675af10a852ef29d5de5c63a51b64b978bf7bd0eaeca4e');
 /** A label for any address the SDK samples. */
-const labelOf = (address: string): CompanyLabel => `co_${address}` as CompanyLabel;
+const labelOf = (address: string): CompanyLabel => companyLabelFrom(`co_${address}`);
 
 const identity = identityFromWords(TEST_MNEMONIC);
 const hex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
@@ -108,8 +77,11 @@ const disclosure = (over: Record<string, unknown> = {}): Record<string, unknown>
 });
 
 /** The parsed ask, which is the only thing `unlock.ts` will take. */
-const askAt = (origin: string, company: string = CO_A, over: Record<string, unknown> = {}): UnlockRequest =>
-  parseAsk(unlock({ company, ...over }), origin, NOW) as UnlockRequest;
+const askAt = (origin: string, company: string = CO_A, over: Record<string, unknown> = {}): UnlockRequest => {
+  const ask = parseAsk(unlock({ company, ...over }), origin, NOW);
+  if (ask.kind !== 'unlock') throw new Error('this ask was read as another kind than an unlock');
+  return ask;
+};
 
 /** The key for a company, asked for from the ordinary host. */
 const keyFor = (company: string): string => hex(unlockKeyFor(identity, askAt(A, company)));
@@ -118,7 +90,7 @@ const codeOf = (run: () => unknown): string => {
   try {
     run();
   } catch (e) {
-    return (e as { code?: string }).code ?? 'no code';
+    return e instanceof RequestError || e instanceof UnlockError ? e.code : 'no code';
   }
   throw new Error('should have refused');
 };
@@ -140,14 +112,12 @@ describe('AN UNLOCK IS ITS OWN KIND, AND NAMES EXACTLY ONE THING', () => {
     expect(ask.kind).toBe('unlock');
     expect('wants' in ask).toBe(false);
     expect(ask.requester.origin).toBe(A);
-    expect((ask as UnlockRequest).company).toBe(CO_A);
+    expect(askAt(A).company).toBe(CO_A);
   });
 
   it('AN UNLOCK THAT ALSO CARRIES ATTRIBUTES IS REFUSED BY NAME, NOT IGNORED', () => {
-    /* Two different powers. A screen approving both behind one press could not
-     * be read, so the whole request goes rather than half of it being
-     * honoured — and the code names THIS kind, because a refusal naming the
-     * wrong one tells a requester something untrue about its own message. */
+    /* Two powers behind one press could not be read, so the whole request goes, and the refusal names this kind
+     * so a requester is not told something untrue about its own message. */
     expect(codeOf(() => parseAsk(unlock({ wants: [{ attribute: 'given-name', required: true }] }), A, NOW))).toBe(
       'attributes-on-an-unlock'
     );
@@ -158,9 +128,7 @@ describe('AN UNLOCK IS ITS OWN KIND, AND NAMES EXACTLY ONE THING', () => {
   });
 
   it('AN UNLOCK THAT NAMES ITS OWN ORIGIN IS REFUSED, in either place it could put one', () => {
-    /* **THIS ONE LINE IS NOT LOOSENED.** The origin no longer selects the
-     * key, but it still decides who is answered and what a person is shown, and
-     * anything that could name its own address could name somebody else's. */
+    /* The origin still decides who is answered and what a person is shown, so a message that names its own is refused. */
     expect(codeOf(() => parseAsk(unlock({ origin: B }), A, NOW))).toBe('claims-its-own-origin');
     expect(
       codeOf(() => parseAsk(unlock({ requester: { name: 'Payroll A', rdns: 'example.payroll-a', origin: B } }), A, NOW))
@@ -168,9 +136,7 @@ describe('AN UNLOCK IS ITS OWN KIND, AND NAMES EXACTLY ONE THING', () => {
   });
 
   it('STRIPPING `kind` OFF AN UNLOCK IN FLIGHT REFUSES IT — it does not become one', () => {
-    /* It now lands on the disclosure branch carrying a `company`, which
-     * that branch refuses by name. Either way, **no edit of this field yields
-     * something a person is asked to approve.** */
+    /* Without its kind it lands on the disclosure branch carrying a company, which that branch refuses by name. */
     const { kind, ...withoutKind } = unlock();
     expect(kind).toBe('unlock');
     expect(codeOf(() => parseAsk(withoutKind, A, NOW))).toBe('company-on-a-disclosure');
@@ -190,10 +156,8 @@ describe('AN UNLOCK IS ITS OWN KIND, AND NAMES EXACTLY ONE THING', () => {
   });
 
   it('AND NEITHER OF THEM MAY NAME A COMPANY — refused by presence, own code each', () => {
-    /* Neither opens anything, so neither has a company to name, and a
-     * requester that named one and was answered would be entitled to believe
-     * the wallet had read it. `origin` and `wants` are refused in the same
-     * sentence for the same reason. */
+    /* Neither kind opens anything, so a requester that named a company would believe the wallet read it;
+     * `origin` and `wants` are refused for the same reason. */
     expect(codeOf(() => parseAsk(disclosure({ company: CO_A }), A, NOW))).toBe('company-on-a-disclosure');
     expect(codeOf(() => parseAsk({ ...disclosure(), kind: 'sign-in', wants: undefined, company: CO_A }, A, NOW))).toBe(
       'company-on-a-sign-in'
@@ -216,13 +180,8 @@ describe('AN UNLOCK IS ITS OWN KIND, AND NAMES EXACTLY ONE THING', () => {
 
 describe('THE COMPANY IS CLAIMED, SO ITS SHAPE IS WHAT CAN BE CHECKED', () => {
   it("A COMPANY IS NAMED BY ITS LABEL, AND AN ACCOUNT'S ADDRESS IS REFUSED WHERE A LABEL IS ASKED", () => {
-    /*
-     * **THE ONE MISTAKE THE SPELLING EXISTS TO CATCH.** Until the label, a
-     * company was named by its account's address, and every caller that still
-     * does must be refused at the door rather than have a key derived for a
-     * string that names nothing.
-     * RED WHEN: the parser's label check accepts a bare sixty-four hex address.
-     */
+    /* A bare account address names nothing, so it is refused at the door instead of having a key derived for it.
+     * RED WHEN: the parser's label check accepts a bare sixty-four hex address. */
     for (let i = 0; i < 20; i += 1) {
       const address = sampleContractAddress();
       expect(
@@ -233,26 +192,24 @@ describe('THE COMPANY IS CLAIMED, SO ITS SHAPE IS WHAT CAN BE CHECKED', () => {
     expect(codeOf(() => parseAsk(unlock({ company: ACCOUNT_A }), A, NOW))).toBe('not-a-company-label');
     expect(codeOf(() => parseAsk(unlock({ company: dummyContractAddress() }), A, NOW))).toBe('not-a-company-label');
     /* And the address is carried in a field of its own, where a label is refused. */
-    expect((parseAsk(unlock({ account: ACCOUNT_A.toUpperCase() }), A, NOW) as UnlockRequest).account).toBe(ACCOUNT_A);
+    expect(askAt(A, CO_A, { account: ACCOUNT_A.toUpperCase() }).account).toBe(ACCOUNT_A);
     /* RED WHEN: the account reader accepts a label. */
     expect(codeOf(() => parseAsk(unlock({ account: CO_B }), A, NOW))).toBe('not-an-account-address');
     expect(encodeContractAddress(ACCOUNT_A)).toHaveLength(32);
   });
 
   it('A LABEL HAS ONE SPELLING: UPPER CASE IS REFUSED, NOT FOLDED', () => {
-    /* A label is ours, not the chain's, so there is no second spelling to
-     * accept. Folding one would make two spellings one company; refusing makes
-     * the second spelling nothing at all.
+    /* A label is ours, not the chain's, so a second spelling is refused; folding it would make two spellings one company.
      * RED WHEN: the reader folds case. */
     for (const spelling of [CO_A.toUpperCase(), `CO_${CO_A.slice(3)}`, `co_${CO_A.slice(3).toUpperCase()}`]) {
       expect(
         codeOf(() => parseAsk(unlock({ company: spelling }), A, NOW)),
         spelling
       ).toBe('not-a-company-label');
-      const forged = { ...askAt(A), company: spelling } as UnlockRequest;
+      const forged = Object.assign({}, askAt(A), { company: spelling });
       expect(() => unlockKeyFor(identity, forged), `${spelling} hand-built`).toThrow(UnlockError);
     }
-    expect((parseAsk(unlock(), A, NOW) as UnlockRequest).company).toBe(CO_A);
+    expect(askAt(A).company).toBe(CO_A);
   });
 
   it('A MALFORMED IDENTIFIER IS A REQUEST THAT DOES NOT KNOW WHAT IT IS ASKING FOR', () => {
@@ -283,11 +240,10 @@ describe('THE COMPANY IS CLAIMED, SO ITS SHAPE IS WHAT CAN BE CHECKED', () => {
   });
 
   it('AND `unlock.ts` HAS ITS OWN DOOR, so a hand-built ask meets it too', () => {
-    /* The same argument made for the origin: `request.ts` is one door and a
-     * caller that assembled an `UnlockRequest` itself never went through it.
+    /* A caller that built an UnlockRequest itself never went through request.ts, so unlock.ts reads the company too.
      * RED WHEN: `unlock.ts` trusts the ask's `company` without reading it. */
     for (const bad of ['', 'payroll-a', CO_A.slice(0, 66), ACCOUNT_A, CO_A.toUpperCase(), `co_${'0'.repeat(64)}`]) {
-      const forged = { ...askAt(A), company: bad } as UnlockRequest;
+      const forged = Object.assign({}, askAt(A), { company: bad });
       expect(() => unlockKeyFor(identity, forged), bad).toThrow(UnlockError);
     }
   });
@@ -302,7 +258,7 @@ describe('THE COMPANY IS CLAIMED, SO ITS SHAPE IS WHAT CAN BE CHECKED', () => {
 
   it("NO KEY IS DERIVED FROM AN ADDRESS ANY MORE: the label's key is not what the old derivation gave its account", () => {
     /* RED WHEN: the label's `co_` is stripped before the key is derived, so a label written over an
-     * account's address gives that address's key. The salt itself is held by the fixed vectors above. */
+     * account's address gives that address's key. The salt itself is held by the fixed vectors below. */
     const oldFromAddress = hkdf(
       sha256,
       independentAuthority('unlock', 0),
@@ -338,18 +294,17 @@ describe('THE ORIGIN IS OBSERVED, AND IT GATES RATHER THAN DERIVES', () => {
   });
 
   it('THROUGH THE REAL CHANNEL: the browser’s origin is what is observed', () => {
-    /* `MessageEvent.origin` is the browser's value and no page can write it.
-     * The body here calls itself Payroll B in every field it has; the event
-     * came from A; and the key is the one for the COMPANY the ask named. */
+    /* `MessageEvent.origin` is the browser's value and no page can write it: the body calls itself Payroll B in every
+     * field it has, the event came from A, and the key is the one for the company the ask named. */
     const states: ChannelState[] = [];
-    let handler: ((event: MessageEvent) => void) | null = null;
-    const opener = { postMessage: (): void => {} };
+    const handlers: ((event: MessageEvent) => void)[] = [];
+    const opener = { postMessage: (): void => undefined };
     const view: ChannelWindow = {
       opener,
       addEventListener: (_t, h) => {
-        handler = h;
+        handlers.push(h);
       },
-      removeEventListener: () => {}
+      removeEventListener: () => undefined
     };
     listen(
       view,
@@ -357,68 +312,43 @@ describe('THE ORIGIN IS OBSERVED, AND IT GATES RATHER THAN DERIVES', () => {
       (s) => states.push(s),
       A
     );
-    handler!({
-      source: opener as unknown as MessageEventSource,
+    const arrived = new MessageEvent('message', {
       origin: A,
       data: unlock({ requester: { name: 'Payroll B', rdns: 'example.payroll-b' } })
-    } as unknown as MessageEvent);
+    });
+    Object.defineProperty(arrived, 'source', { value: opener });
+    for (const handler of handlers) handler(arrived);
 
-    const settled = states[states.length - 1]!;
-    expect(settled.of).toBe('request');
-    const ask = (settled as { request: UnlockRequest }).request;
+    const settled = states.at(-1);
+    expect(settled?.of).toBe('request');
+    if (settled?.of !== 'request' || settled.request.kind !== 'unlock') throw new Error('no unlock ask was settled');
+    const ask = settled.request;
     expect(ask.kind).toBe('unlock');
     expect(ask.requester.origin).toBe(A);
     expect(hex(unlockKeyFor(identity, ask))).toBe(hex(independentUnlockKey(CO_A)));
   });
 
   it('the parser refuses an origin nobody could have observed', () => {
-    /* An opaque origin postMessages as the literal string `null`, shared by
-     * every sandboxed frame in existence. `http://` goes for the reason a
-     * passkey needs a secure context: an origin nobody can authenticate is a
-     * name, not an identity. **This is still true when the origin no longer
-     * chooses the key** — an origin the wallet cannot make sense of is one it
-     * cannot show a person and cannot post an answer to. */
+    /* An opaque origin posts as the literal string `null`, shared by every sandboxed frame, and an origin nobody can
+     * authenticate is a name, not an identity: the wallet cannot show it to a person or answer it. */
     for (const origin of ['null', 'http://payroll-a.example', '']) {
       expect(codeOf(() => parseAsk(unlock(), origin, NOW))).toBe('malformed-field');
     }
   });
 
   it('AND `unlock.ts` STILL HAS ITS OWN DOOR, NOW THAT THE PARSER IS NOT LOOSE', () => {
-    /*
-     * **THE DEFECT IS CLOSED AND THIS IS THE ASSERTION THAT INVERTED.**
-     *
-     * This test was written by watching it fail, and it recorded a split:
-     * `request.ts`'s `common` accepted any non-empty string beginning
-     * `https://`, so `https://a b.example` — a name with a space in it —
-     * PARSED, and only this module refused it. **The line below used to assert
-     * that the parser accepted it.** The shared check now parses instead of
-     * matching a prefix, so it refuses it too, and the line asserts that.
-     *
-     * **WHAT THE TEST IS FOR HAS NOT CHANGED.** Its subject is that this module
-     * has a door of its own — a caller that assembled an ask by hand never went
-     * through the parser — and the loop below, which is the part that says so,
-     * is untouched. What changed is that the door is no longer the ONLY one
-     * that is strict, which is the whole point.
-     */
+    /* A caller that built an ask by hand never went through the parser, so unlock.ts refuses an unusable origin itself. */
     expect(() => parseAsk(unlock(), 'https://a b.example', NOW)).toThrow();
     for (const origin of ['https://a b.example', 'null', 'http://payroll-a.example', '']) {
       const forged = { ...askAt(A), requester: { ...askAt(A).requester, origin } };
-      expect(() => unlockKeyFor(identity, forged as UnlockRequest), origin).toThrow(UnlockError);
+      expect(() => unlockKeyFor(identity, forged), origin).toThrow(UnlockError);
     }
   });
 });
 
 describe('THE SAME COMPANY FROM TWO DIFFERENT HOSTS GETS THE SAME KEY', () => {
   it('THE EXPORT, EXPRESSED AS CODE: two hosts, one company, identical bytes', () => {
-    /*
-     * **THIS IS THE WHOLE PURPOSE.** Anything sealed under a key
-     * derived from our host can only ever be opened at our host, so the
-     * copy a customer takes to another client does not open and the defect reopens
-     * by the mechanism meant to serve it.
-     *
-     * Five hosts, one company, one key — including hosts that are not ours and
-     * one that no longer resolves anywhere.
-     */
+    /* A key derived from our host opens only at our host, so one company gets one key from every host, ours or not. */
     const hosts = [
       A,
       B,
@@ -432,13 +362,8 @@ describe('THE SAME COMPANY FROM TWO DIFFERENT HOSTS GETS THE SAME KEY', () => {
   });
 
   it('THE ORIGIN IS IN NO PART OF THE DERIVATION — the source says so as well', () => {
-    /*
-     * The property is *the key is a pure function of the seed and the company*,
-     * and the way it dies is somebody putting the origin back in "for safety".
-     * The test above would catch that; this says the same thing about the code,
-     * so a reader does not have to run the suite to see it. **`originOf` is
-     * called and its result is discarded** — that is the gate.
-     */
+    /* Reading the source says the same as the test above: `originOf` is called and its result is discarded, which is the
+     * gate. */
     const source = readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'unlock.ts'), 'utf8');
     const body = source.slice(source.indexOf('export function unlockKeyFor'));
     const code = body.slice(0, body.indexOf('\n}')).replace(/\/\*[\s\S]*?\*\//gu, '');
@@ -450,18 +375,8 @@ describe('THE SAME COMPANY FROM TWO DIFFERENT HOSTS GETS THE SAME KEY', () => {
   });
 
   it('matches the independent walk, and the recorded bytes for three companies', () => {
-    /*
-     * **THESE VECTORS ARE REPLACED RATHER THAN ADDING TO THEM, AND THAT IS
-     * DELIBERATE, DECLARED AND ARGUED.** The key moved from a company's account
-     * address to its label, and every company that existed under the address
-     * is discarded: nothing is kept derivable for them. The four purposes older
-     * than `Unlock` are untouched and their vectors in
-     * `derivation.portability.test.ts` are byte-identical.
-     *
-     * Every number below was produced by the INDEPENDENT walk above and is
-     * checked against both it and `unlock.ts`, so it is not this repository's
-     * code agreeing with itself.
-     */
+    /* Each vector was produced by the independent walk above and is checked against it and unlock.ts, so the code is
+     * not agreeing with itself. */
     const VECTORS: Readonly<Record<string, string>> = {
       [CO_A]: 'f213b0ee0326c1c1b54e2024dc4c3e643d3d5808881d42fc488792574b7c76be',
       [CO_B]: 'd53f45bb2d57f00cbd8d6e0e4da208d97fe3dcfb7d65dabedf7acab6b6a6b4ad',
@@ -479,8 +394,7 @@ describe('THE SAME COMPANY FROM TWO DIFFERENT HOSTS GETS THE SAME KEY', () => {
   });
 
   it('THE SALT SAYS `v3`, and the old bytes for the same string are not these', () => {
-    /* The domain moved with the ingredient, so no derivation of a label shares
-     * a domain with the derivation of an address or an origin.
+    /* The salt domain moved with the ingredient, so a label's derivation shares none with an address's or an origin's.
      * RED WHEN: the salt is left at `v2` or `v1`. */
     for (const old of ['midnight-identity/unlock/v1', 'midnight-identity/unlock/v2']) {
       const before = hkdf(
@@ -516,15 +430,8 @@ describe('TWO COMPANIES NEVER GET THE SAME KEY, AT FULL WIDTH', () => {
   });
 
   it('A TRUNCATED LABEL IS NOT THE LABEL: two that share all but their last character', () => {
-    /*
-     * **THE MUTATION THIS KILLS IS `company.slice(0, n)`.** The finding stands
-     * and applies here unchanged: a selector narrower than the thing it selects
-     * can be ground, and that round ground a pair onto one 31-bit index in
-     * 2,855,179,063 tries on one unoptimised core. **The label goes in whole.**
-     *
-     * These two differ in the LAST character only, so any truncation shorter
-     * than the whole thing makes them one company.
-     */
+    /* The label goes in whole: a selector narrower than the thing it selects can be ground onto one index.
+     * These two differ in the last character only, so any truncation makes them one company. */
     const first = CO_A;
     const second = `${CO_A.slice(0, 66)}${CO_A.endsWith('8') ? '9' : '8'}`;
     expect(first).not.toBe(second);
@@ -533,9 +440,8 @@ describe('TWO COMPANIES NEVER GET THE SAME KEY, AT FULL WIDTH', () => {
   });
 
   it('AND A FOLDED ONE IS NOT EITHER: two halves, swapped', () => {
-    /* **THE MUTATION THIS KILLS IS ANY XOR- OR ADD-FOLD OF THE TWO HALVES.**
-     * `X||Y` and `Y||X` fold to the same value under every commutative fold and
-     * are plainly two different companies. No grinding required to find them. */
+    /* `X||Y` and `Y||X` fold to one value under every commutative fold, so any XOR- or add-fold of the halves
+     * makes them one company. */
     const body = CO_A.slice(3);
     const first = CO_A;
     const second = labelOf(`${body.slice(32)}${body.slice(0, 32)}`);
@@ -545,20 +451,8 @@ describe('TWO COMPANIES NEVER GET THE SAME KEY, AT FULL WIDTH', () => {
   });
 
   it('THE REJECTED DESIGN’S DEFECT IS REAL, and it is found in a few thousand hashes', () => {
-    /*
-     * NOT HYPOTHETICAL CAUTION — THE MEASURED DEFECT, in the shape
-     * `subwallets.test.ts` uses. The rejected design said to derive
-     * `Purposes.Seat`, and `authority(purpose, index)`
-     * selects with a NUMBER below 2^31. **Reaching a seat from a 256-bit
-     * address means squeezing it into 31 bits**, and the search below finds two
-     * ordinary company labels that land on one index by walking a few
-     * thousand of them.
-     *
-     * A measurement of the targeted version at full width — a NAMED victim's index
-     * matched in 2,855,179,063 tries, 4,840.9 seconds, one core.
-     * Nothing about that number changes when the
-     * thing being squeezed is an address instead of a hostname.
-     */
+    /* A seat index is a number below 2^31, so squeezing a label into one collides two ordinary labels within a few
+     * thousand tries. */
     const index31 = (company: string): number => {
       const digest = sha256(new TextEncoder().encode(company));
       return ((digest[0]! << 24) | (digest[1]! << 16) | (digest[2]! << 8) | digest[3]!) >>> 1;
@@ -586,9 +480,8 @@ describe('TWO COMPANIES NEVER GET THE SAME KEY, AT FULL WIDTH', () => {
   });
 
   it('A WALLET REBUILT FROM ITS SEED DERIVES THE IDENTICAL KEY', () => {
-    /* The shape: a recovery that derived a different key would leave
-     * somebody's company records unopenable for ever, with nothing broken and
-     * nothing to fix. Three doors into an identity, one key. */
+    /* A recovery that derived a different key would leave a company's records unopenable for ever, with nothing broken
+     * to fix. */
     const fromWordsAgain = identityFromWords(TEST_MNEMONIC);
     const fromSecret = identityFromSecret(secretFromWords(TEST_MNEMONIC));
     const ask = askAt(A);
@@ -605,16 +498,8 @@ describe('TWO COMPANIES NEVER GET THE SAME KEY, AT FULL WIDTH', () => {
 
 describe('IT IS NEVER A MONEY KEY', () => {
   it('IS NONE OF THE KEYS ANY WALLET THIS INTERFACE OFFERS WOULD SPEND WITH', () => {
-    /*
-     * The standing instruction, unchanged: *walk every
-     * account, role and index a wallet would show and assert the released bytes
-     * are none of them.* The walk is INDEPENDENT — `@scure/bip32` straight down
-     * `m/44'/2400'/account'/role/index` — so it does not inherit any belief
-     * from `derivation.ts` about where a wallet lives.
-     *
-     * **THIS MUST NOT BE WEAKENED AND IS NOT.** The only change is which
-     * identifiers the released keys are derived for.
-     */
+    /* The walk is independent of derivation.ts: @scure/bip32 straight down m/44'/2400'/account'/role/index, so it
+     * inherits no belief about where a wallet lives. */
     const root = HDKey.fromMasterSeed(seedFromWords(TEST_MNEMONIC));
     const spendable = new Set<string>();
     for (const account of [...WALLET_ACCOUNTS, 1, 12, 13]) {
@@ -665,17 +550,8 @@ describe('IT IS NEVER A MONEY KEY', () => {
 
 describe('THE REMEMBERED LIST IS NEVER AN INPUT', () => {
   it('THE FUNCTION HAS NOWHERE TO PUT ONE: an identity and an ask, and no third thing', () => {
-    /*
-     * **THE CHANGE'S QUIETEST RULE AND ITS MOST DANGEROUS ONE.** The moment the
-     * list of remembered pairs reaches the derivation, a recovered wallet — or
-     * one whose history was cleared, or a second device — stops opening a
-     * company's records, and that is the defect arriving by a different door with
-     * nothing broken and nothing to fix.
-     *
-     * The screen test `unlock-screen.test.tsx` drives the whole component with
-     * a history and without one and compares the bytes. This is the same claim
-     * said at the signature, where it is cheapest to read.
-     */
+    /* The remembered list must never reach the derivation, or a recovered or second wallet stops opening a company's
+     * records. */
     expect(unlockKeyFor).toHaveLength(2);
     const withHistory = recordRelease(
       emptyProfile(NOW),
@@ -755,12 +631,12 @@ describe('THE REMEMBERED LIST IS NEVER AN INPUT', () => {
     }
     expect(originsFor(profile, CO_A, null)).toEqual([A, B]);
     expect(originsFor(profile, CO_B, null)).toEqual([B]);
-    expect(originsFor(profile, labelOf(dummyContractAddress()), null)).toEqual([]);
+    expect(originsFor(profile, labelOf(sampleContractAddress()), null)).toEqual([]);
   });
 
   it('IT COMPARES THE LABEL AND THE ACCOUNT TOGETHER: the same label on another account is a company it has never seen', () => {
     /* RED WHEN: `originsFor` compares the label alone. */
-    const OTHER = sampleContractAddress() as AccountAddress;
+    const OTHER = accountAddressFrom(sampleContractAddress());
     const profile = recordRelease(
       emptyProfile(NOW),
       {
@@ -795,7 +671,7 @@ describe('THE MESSAGE THAT CROSSES, AND THE READER ON THE OTHER SIDE', () => {
   });
 
   it('is signed by nothing, and no spending key is used anywhere in the flow', () => {
-    const released = releaseFor(identity, ask, NOW) as unknown as Record<string, unknown>;
+    const released = releaseFor(identity, ask, NOW);
     expect('signature' in released).toBe(false);
     expect('verifyingKey' in released).toBe(false);
     expect('scheme' in released).toBe(false);
@@ -812,9 +688,7 @@ describe('THE MESSAGE THAT CROSSES, AND THE READER ON THE OTHER SIDE', () => {
     const elsewhere = readRelease(released, { ...expecting, atOrigin: B });
     expect(!elsewhere.ok && elsewhere.code).toBe('origin-mismatch');
 
-    /* **THE ADDITION, AND ON THIS SIDE IT IS THE ONE THAT MATTERS.** A page
-     * that used a key minted for another company would seal records under bytes
-     * nobody will look for again. */
+    /* A page that used a key minted for another company would seal records under bytes nobody will look for again. */
     const wrongCompany = readRelease(released, { ...expecting, forCompany: CO_B });
     expect(!wrongCompany.ok && wrongCompany.code).toBe('company-mismatch');
 
@@ -826,7 +700,7 @@ describe('THE MESSAGE THAT CROSSES, AND THE READER ON THE OTHER SIDE', () => {
     const onA = releaseFor(identity, askAt(A, CO_A, { account: ACCOUNT_A }), NOW);
     expect(onA.account).toBe(ACCOUNT_A);
     expect(readRelease(onA, { ...expecting, forAccount: ACCOUNT_A }).ok).toBe(true);
-    const otherAccount = readRelease(onA, { ...expecting, forAccount: sampleContractAddress() as AccountAddress });
+    const otherAccount = readRelease(onA, { ...expecting, forAccount: accountAddressFrom(sampleContractAddress()) });
     expect(!otherAccount.ok && otherAccount.code).toBe('company-mismatch');
     const noAccount = readRelease(onA, expecting);
     expect(!noAccount.ok && noAccount.code).toBe('company-mismatch');
@@ -884,12 +758,7 @@ describe('THE MESSAGE THAT CROSSES, AND THE READER ON THE OTHER SIDE', () => {
   });
 
   it('AND A KEY FOR COMPANY A CANNOT OPEN COMPANY B, WHICH IS WHY NOTHING IS SIGNED', () => {
-    /* A disclosure needs the origin inside the signed bytes or company A's
-     * disclosure replays to company B. A released key cannot be replayed
-     * anywhere: B's records are sealed under B's key, and the key for A is not
-     * it. **Replay is impossible by construction rather than by a check.**
-     * This moves that binding from a HOST to a COMPANY, which is what it should
-     * always have been about. */
+    /* An unsigned released key cannot be replayed: another company's records are sealed under that company's own key. */
     expect(hex(fromBase64Url(releaseFor(identity, askAt(A, CO_A), NOW).key))).not.toBe(
       hex(fromBase64Url(releaseFor(identity, askAt(A, CO_B), NOW).key))
     );
@@ -912,9 +781,7 @@ describe('WHAT IS WRITTEN DOWN, AND WHAT MUST NOT BE', () => {
   });
 
   it('THE KEY IS IN NO PART OF WHAT IS STORED — not the bytes, not a hash of them', () => {
-    /* *The key itself is never recorded. Anywhere.* The whole
-     * sealed value is one JSON string, so this asks the only question that
-     * covers every field at once, including ones added later. */
+    /* The sealed value is one JSON string, so this asks the one question that covers every field, those added later too. */
     const released = releaseFor(identity, askAt(A), NOW);
     const profile = recordRelease(emptyProfile(NOW), { at: NOW, nonce: 'n1', recipient, company: CO_A }, NOW);
     const stored = JSON.stringify(profile);
@@ -936,10 +803,9 @@ describe('WHAT IS WRITTEN DOWN, AND WHAT MUST NOT BE', () => {
   });
 
   it('a profile written before the change reads as no releases, never as lost ones', () => {
-    const old = { ...emptyProfile(NOW) } as { releases?: unknown };
-    delete old.releases;
-    expect(releasesOf(old as Parameters<typeof releasesOf>[0])).toEqual([]);
-    expect(originsFor(old as Parameters<typeof releasesOf>[0], CO_A, null)).toEqual([]);
+    const { releases: _gone, ...old } = emptyProfile(NOW);
+    expect(releasesOf(old)).toEqual([]);
+    expect(originsFor(old, CO_A, null)).toEqual([]);
   });
 });
 
@@ -965,8 +831,11 @@ const keyringWire = (over: Record<string, unknown> = {}): Record<string, unknown
   expiresAt: NOW + 60_000,
   ...over
 });
-const keyringAt = (origin: string, over: Record<string, unknown> = {}): KeyringRequest =>
-  parseAsk(keyringWire(over), origin, NOW) as KeyringRequest;
+const keyringAt = (origin: string, over: Record<string, unknown> = {}): KeyringRequest => {
+  const ask = parseAsk(keyringWire(over), origin, NOW);
+  if (ask.kind !== 'keyring') throw new Error('this ask was read as another kind than a keyring ask');
+  return ask;
+};
 const holdsSignedIn = (address: string): boolean => address === SIGNED_IN;
 
 describe('THE KEYRING ASK IS ITS OWN KIND, AND ITS FIELDS BELONG TO IT ALONE', () => {
@@ -1119,7 +988,9 @@ const READ = {
   viewing: { acc_aaaaaaaaaaaa: 'a4'.repeat(32) },
   metadata: { counter: 1 },
   holder: 'a5'.repeat(32),
-  resealed: null
+  resealed: null,
+  unread: [],
+  readOnly: false
 };
 
 describe('THE KEYRING RELEASE: THE GATE IS INSIDE IT, AND THE READER TAKES ITS OWN VALUES', () => {
@@ -1143,7 +1014,7 @@ describe('THE KEYRING RELEASE: THE GATE IS INSIDE IT, AND THE READER TAKES ITS O
     expect(released.schema).toBe(KEYRING_RELEASE_SCHEMA);
     expect(released.origin).toBe(A);
     expect(released.companyKey).toBeNull();
-    expect('signature' in (released as unknown as Record<string, unknown>)).toBe(false);
+    expect('signature' in released).toBe(false);
   });
 
   it('A WALLET THAT DOES NOT HOLD THE SIGNED-IN ADDRESS BUILDS NOTHING', () => {
@@ -1202,7 +1073,7 @@ describe('THE KEYRING RELEASE: THE GATE IS INSIDE IT, AND THE READER TAKES ITS O
     expect(one).toMatch(/^co_[0-9a-f]{64}$/u);
     expect(one).not.toBe(two);
     /* And a hand-built ask that asks for both is refused before anything is drawn. */
-    const both = { ...keyringAt(A, { drawLabel: true }), company: CO_A } as KeyringRequest;
+    const both = { ...keyringAt(A, { drawLabel: true }), company: CO_A };
     expect(
       codeOf(() =>
         keyringReleaseFor(identity, both, NOW, holdsSignedIn, () => {

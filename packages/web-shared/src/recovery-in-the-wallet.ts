@@ -1,18 +1,21 @@
-/*
- * RAISING, APPROVING AND CARRYING OUT A RECOVERY OF THE COMPANY'S RECORDS FROM THE PAGE: the wallet's recovery action and its approve-proposal
- * action under the recovery kind, asked of the person's wallet as every action on a company is (`actOnACompanyInTheWallet`). The page names
- * the company, the last time the recovery may be carried out and the parts of its file; the wallet runs the recovery on the chain and its
- * own account alone and tells back where it stands. The wallet's names, the codes a page tells its stops by and the conversions between a
- * count and its digits are here, so a screen is handed codes and never writes the wallet's words.
- */
-import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
+/** Raising, approving and carrying out a recovery of the company's records from the page, as actions of the person's wallet. */
 import type { StepAt } from 'midnight-identity/profile/channel';
-import { actOnACompanyInTheWallet } from './keyring.js';
-import { PROPOSAL_ACT, proposalActInTheWallet } from './proposal-in-the-wallet.js';
-import { walletInThisPage } from './wallet-frame.js';
+import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
+
 import { RECOVERY_WINDOW_RANGE, windowWhenNoneInForce } from '../../../src/midnight/recovery-window-record.js';
-import type { Openable } from './wallet-sign-in.js';
+import { actOnACompanyInTheWallet } from './keyring.js';
+import { isProposalFile, PROPOSAL_FILE_FORMAT, proposalFileText } from './proposal-file.js';
+import { PROPOSAL_ACT, proposalActInTheWallet } from './proposal-in-the-wallet.js';
+import {
+  isARecoveryChange,
+  isRecoveryParts,
+  recoveryFileOf,
+  type RecoveryParts,
+  recoveryPartsOf
+} from './recovery-file.js';
 import type { ActOutcome } from './wallet-act.js';
+import { walletInThisPage } from './wallet-frame.js';
+import type { Openable } from './wallet-sign-in.js';
 
 /** The wallet's name for the recovery action, its two steps, and the name it gives the recovery as a kind of proposal to approve. */
 const RECOVERY_WALLET = { act: 'recovery', kind: 'recovery', raise: 'raise', carry: 'carry' } as const;
@@ -73,15 +76,14 @@ export function recoveryWhyOf(refused: string | undefined): RecoveryWhy {
 }
 
 /**
- * The times a person may choose for the last moment a recovery may be carried out, as seconds from the press. Every one is after now by
- * construction, and the longest is a day short of the week the wallet's raise allows, so a slow press cannot take a choice past it.
+ * The times a person may choose for the last moment a recovery may be carried out, as seconds from the press: none past
+ * the longest window, which the wallet measures from its own later clock, so a slow press cannot take a choice past it.
  */
 export const RECOVERY_WITHIN = [
   { id: 'hour', seconds: 60 * 60 },
   { id: 'day', seconds: 24 * 60 * 60 },
   { id: 'three-days', seconds: 3 * 24 * 60 * 60 },
   { id: 'six-days', seconds: 6 * 24 * 60 * 60 },
-  { id: 'two-weeks', seconds: 14 * 24 * 60 * 60 },
   { id: 'longest', seconds: RECOVERY_WINDOW_RANGE.longest }
 ] as const;
 
@@ -110,31 +112,11 @@ export const STANDING_READ = { read: 'read', unread: 'unread' } as const;
 export const HELD_ON_CHAIN = { open: 'open', cleared: 'cleared', closed: 'closed', never: 'never' } as const;
 export type HeldOnChain = (typeof HELD_ON_CHAIN)[keyof typeof HELD_ON_CHAIN];
 
-const HEX64 = /^[0-9a-f]{64}$/u;
-const DIGITS = /^(?:0|[1-9][0-9]{0,15})$/u;
 const FILE_NAME = 'recovery-{id}.json';
 
 /** A whole number of seconds or batches as the digits the wallet's ask carries, and back: a count is never an amount. */
 export const digitsOf = (n: number): string => n.toString();
 const wholeOf = (digits: string): number => Number(digits);
-
-/** The parts of a recovery's file, which the wallet makes the file again from. */
-export interface RecoveryParts {
-  readonly company: string;
-  readonly account: string;
-  readonly chainId: string;
-  readonly salt: string;
-  readonly latest: string;
-  readonly lastRecovery: string;
-  readonly resumesFrom: { readonly seq: number; readonly head: string; readonly root: string };
-}
-
-/** Whether these are the parts of a recovery: the identity, salt, latest recovery, head and root each thirty-two bytes, the time and the batch whole numbers. */
-export const isRecoveryParts = (p: RecoveryParts): boolean =>
-  [p.chainId, p.salt, p.lastRecovery, p.resumesFrom.head, p.resumesFrom.root, p.account].every((s) => HEX64.test(s)) &&
-  DIGITS.test(p.latest) &&
-  Number.isSafeInteger(p.resumesFrom.seq) &&
-  p.resumesFrom.seq >= 0;
 
 /** The last moment the recovery may be carried out, as an ISO time. */
 export const recoveryUntil = (p: RecoveryParts): string => new Date(wholeOf(p.latest) * 1000).toISOString();
@@ -166,7 +148,9 @@ export function recoveryPartsToldBy(
     salt: text('salt'),
     latest: text('latest'),
     lastRecovery: text('lastRecovery'),
-    resumesFrom: { seq, head: text('resumesFrom'), root: text('root') }
+    batch: text('batch'),
+    resumesFrom: { seq, head: text('resumesFrom'), root: text('root') },
+    raisedAt: text('raisedAt')
   };
   return isRecoveryParts(parts) ? parts : null;
 }
@@ -197,9 +181,11 @@ const askedOf = (p: RecoveryParts): Record<string, string> => ({
   salt: p.salt,
   latest: p.latest,
   lastRecovery: p.lastRecovery,
+  batch: p.batch,
   resumesFrom: p.resumesFrom.head,
   root: p.resumesFrom.root,
-  seq: digitsOf(p.resumesFrom.seq)
+  seq: digitsOf(p.resumesFrom.seq),
+  raisedAt: p.raisedAt
 });
 
 /** The company a recovery is for, as the page names it. */
@@ -213,11 +199,7 @@ interface Opts {
 }
 const withSteps = (opts: Opts): Opts => (opts.onStep === undefined ? {} : { onStep: opts.onStep });
 
-/**
- * **ASKS THE PERSON'S WALLET TO RAISE A RECOVERY** to be carried out before `latest` (whole seconds since the epoch), over one window. The
- * wallet raises it from the last batch of the records it checked, and carries it out in the same window when the chain already counts the
- * approvals the account needs. Resolves with how the action ended; the parts of the file are in its `outcome`.
- */
+/** Asks the wallet to raise a recovery to be carried out before `latest` (whole seconds since the epoch); the file's parts are in the outcome. */
 export function raiseRecoveryInTheWallet(
   ask: Company & { readonly latest: number },
   walletOrigin: string,
@@ -284,11 +266,6 @@ export function carryOutRecoveryInTheWallet(
   );
 }
 
-/**
- * The format and change kind a proposal file of a recovery carries, as the company's other tools write and read it. They are written
- * here, not taken from the code that makes the file on a device with the seat's keys, because that code uses a seat secret and the page
- * holds none: the page only writes the parts of the file down and reads them back, and the wallet makes the file again from them.
- */
 /** What setting the recovery window tells the page: in force, or still gathering signatures. */
 export const WINDOW_STATE = { inForce: 'in-force', waiting: 'waiting-for-signers' } as const;
 
@@ -327,94 +304,29 @@ export function windowOutcomeOf(ended: ActOutcome): {
   };
 }
 
-const FILE_FORMAT = 'confidential-accounts/proposal-file/v1';
-const CHANGE_KIND = 'recover-anchor';
-
 /** The text of a recovery's file, as a signer saves and sends it: the parts, and `summary` for a person reading it. */
-export function recoveryFileTextOf(p: RecoveryParts, summary: string): string {
-  const file = {
-    format: FILE_FORMAT,
-    company: p.company,
-    account: p.account.toLowerCase(),
-    change: {
-      kind: CHANGE_KIND,
-      resumesFrom: p.resumesFrom.head.toLowerCase(),
-      latest: p.latest,
-      lastRecovery: p.lastRecovery.toLowerCase()
-    },
-    salt: p.salt.toLowerCase(),
-    chainId: p.chainId.toLowerCase(),
-    summary,
-    resumesFrom: {
-      seq: p.resumesFrom.seq,
-      head: p.resumesFrom.head.toLowerCase(),
-      root: p.resumesFrom.root.toLowerCase()
-    }
-  };
-  return `${JSON.stringify(file, null, 2)}\n`;
-}
+export const recoveryFileTextOf = (p: RecoveryParts, summary: string): string =>
+  proposalFileText({ ...recoveryFileOf(p), summary });
 
-/**
- * The parts of the recovery a file's text holds, or why it holds none: `unreadable` where it is not a proposal file or is missing or
- * mistaking a part a recovery has, `not-a-recovery` where it is a file of another kind of change. Nothing in it is believed: the wallet
- * checks every part against the chain before anything is signed.
- */
+/** The recovery's parts in a file's text, or why there are none (`unreadable`, or `not-a-recovery` for another kind of change); the wallet checks each against the chain. */
 export function recoveryPartsInFile(
   text: string
 ):
   | { readonly parts: RecoveryParts; readonly why?: undefined }
   | { readonly parts?: undefined; readonly why: FileRefusal } {
   const unreadable = { why: FILE_REFUSED.unreadable } as const;
-  let f: Record<string, unknown>;
+  let f: unknown;
   try {
-    const parsed: unknown = JSON.parse(text);
-    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return unreadable;
-    f = parsed as Record<string, unknown>;
+    f = JSON.parse(text);
   } catch {
     return unreadable;
   }
-  if (f['format'] !== FILE_FORMAT) return unreadable;
-  const change = f['change'] as Record<string, unknown> | null | undefined;
-  if (typeof change !== 'object' || change === null || change['kind'] !== CHANGE_KIND)
-    return { why: FILE_REFUSED.notARecovery };
-  const from = f['resumesFrom'] as Record<string, unknown> | null | undefined;
-  if (typeof from !== 'object' || from === null || f['joined'] !== undefined || f['signatures'] !== undefined)
+  if (typeof f !== 'object' || f === null || (f as { format?: unknown }).format !== PROPOSAL_FILE_FORMAT)
     return unreadable;
-  const [company, account, salt, chainId, summary] = [
-    f['company'],
-    f['account'],
-    f['salt'],
-    f['chainId'],
-    f['summary']
-  ];
-  const [head, root, seq, latest, lastRecovery] = [
-    from['head'],
-    from['root'],
-    from['seq'],
-    change['latest'],
-    change['lastRecovery']
-  ];
-  if (typeof company !== 'string' || company === '' || typeof summary !== 'string' || change['resumesFrom'] !== head)
-    return unreadable;
-  if (
-    typeof account !== 'string' ||
-    typeof salt !== 'string' ||
-    typeof chainId !== 'string' ||
-    typeof head !== 'string' ||
-    typeof root !== 'string'
-  )
-    return unreadable;
-  if (typeof latest !== 'string' || typeof lastRecovery !== 'string' || typeof seq !== 'number') return unreadable;
-  const parts: RecoveryParts = {
-    company,
-    account,
-    chainId,
-    salt,
-    latest,
-    lastRecovery,
-    resumesFrom: { seq, head, root }
-  };
-  return isRecoveryParts(parts) && /^[1-9][0-9]*$/u.test(latest) ? { parts } : unreadable;
+  if (!isARecoveryChange((f as { change?: unknown }).change)) return { why: FILE_REFUSED.notARecovery };
+  if (!isProposalFile(f)) return unreadable;
+  const parts = recoveryPartsOf(f);
+  return isRecoveryParts(parts) ? { parts } : unreadable;
 }
 
 /** Gives the person a file to keep: `text` under `name`, as the browser saves a download. */

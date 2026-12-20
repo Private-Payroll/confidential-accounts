@@ -1,59 +1,86 @@
-import { describe, expect, it } from 'vitest';
 import * as L from '@midnightntwrk/ledger-v9';
+import { x25519 } from '@noble/curves/ed25519.js';
 import { hkdf } from '@noble/hashes/hkdf.js';
 import { sha256 } from '@noble/hashes/sha2.js';
-import { x25519 } from '@noble/curves/ed25519.js';
+import { describe, expect, it } from 'vitest';
+
 import { identityFromSecret } from '../keys/derivation.js';
 import { committeeKeyFor, committeeSigningKeyFor } from './committee-key.js';
-import type { AccountAddress, CompanyLabel } from './company-label.js';
+import { type AccountAddress, companyLabelOf, readAccountAddress } from './company-label.js';
 import {
-  MOST_ENTRIES_ASKED,
+  DIRECTORY_ENTRY_STATEMENT_TAG,
+  directoryEntrySignedBy,
+  directoryEntryStatementBytes,
+  HOLDERS_ANSWER_SCHEMA,
+  holdersAnswerFor,
+  type LeafOf,
+  readHoldersAnswer,
+  readRecordsKeyAnswer,
+  RECORDS_KEY_ANSWER_SCHEMA,
+  RECORDS_KEY_STATEMENT_TAG,
+  recordsKeyAnswerFor,
+  RecordsKeyRefused,
+  recordsKeySignedBy,
+  recordsKeyStatementBytes,
+  recordsPublicKeyOf,
+  SEAT_BLINDING_DOMAIN,
+  seatBlinding,
+  type SeatOpening,
+  signDirectoryEntry,
+  signRecordsKey,
+  walletKeyProvedBy
+} from './records-key.js';
+import {
+  type HoldersRequest,
   MOST_READER_NAME,
   MOST_ROLES_ASKED,
   MOST_SECRET_READERS,
   parseAsk,
-  type HoldersRequest,
-  type RecordsKeyRequest
+  type RecordsKeyRequest,
+  type UnlockRequest
 } from './request.js';
 import { unlockKeyFor } from './unlock.js';
-import type { UnlockRequest } from './request.js';
-import {
-  DIRECTORY_ENTRY_STATEMENT_TAG,
-  HOLDERS_ANSWER_SCHEMA,
-  RECORDS_KEY_ANSWER_SCHEMA,
-  RECORDS_KEY_STATEMENT_TAG,
-  RecordsKeyRefused,
-  directoryEntrySignedBy,
-  directoryEntryStatementBytes,
-  holdersAnswerFor,
-  readHoldersAnswer,
-  readRecordsKeyAnswer,
-  recordsKeyAnswerFor,
-  recordsKeySignedBy,
-  recordsKeyStatementBytes,
-  recordsPublicKeyOf,
-  seatBlinding,
-  signDirectoryEntry,
-  signRecordsKey,
-  walletKeyProvedBy,
-  SEAT_BLINDING_DOMAIN,
-  type LeafOf,
-  type SeatOpening
-} from './records-key.js';
 
-/*
- * A signer's records key and seat, signed by their wallet with the committee
- * key the chain lists for them, and checked by anybody holding the statement,
- * the committee key and the company's label.
- */
+/* A signer's records key and seat, signed by their wallet with the committee key the chain lists for them,
+ * and checked by anybody holding the statement, the committee key and the company's label. */
 const me = identityFromSecret(new Uint8Array(32).fill(3));
 const somebodyElse = identityFromSecret(new Uint8Array(32).fill(9));
-const CO = `co_${'c1'.repeat(32)}` as CompanyLabel;
-const OTHER_CO = `co_${'d2'.repeat(32)}` as CompanyLabel;
-const ACCOUNT = 'a7'.repeat(32) as AccountAddress;
+const CO = companyLabelOf(new Uint8Array(32).fill(0xc1));
+const OTHER_CO = companyLabelOf(new Uint8Array(32).fill(0xd2));
+const accountAt = (byte: string): AccountAddress => {
+  const read = readAccountAddress(byte.repeat(32));
+  if (read === null) throw new Error('that is not an account address');
+  return read;
+};
+const ACCOUNT = accountAt('a7');
 const SEAT = '5e'.repeat(32);
 const ANOTHER_SEAT = '6f'.repeat(32);
 const companyKey = new Uint8Array(32).fill(4);
+const PAGE = 'https://payroll.example';
+const NOW = 1_755_000_000_000;
+/** The records-key ask of a page for the seat `SEAT`, as a wallet reads it, with `over` replacing any of its fields. */
+const recordsKeyAsk = (over: Record<string, unknown> = {}): RecordsKeyRequest => {
+  const parsed = parseAsk(
+    {
+      schema: 'midnight-identity/disclosure-request/v1',
+      kind: 'records-key',
+      requester: { name: 'Payroll', rdns: 'example.payroll' },
+      purpose: 'To check your records key.',
+      nonce: 'r1',
+      expiresAt: NOW + 60_000,
+      company: CO,
+      account: ACCOUNT,
+      seat: SEAT,
+      ...over
+    },
+    PAGE,
+    NOW
+  );
+  if (parsed.kind !== 'records-key') throw new Error('the ask is not a records-key ask');
+  return parsed;
+};
+/** The unlock ask of the same page for the company of `request`, whose key the company's records open under. */
+const unlockOf = (request: RecordsKeyRequest | HoldersRequest): UnlockRequest => ({ ...request, kind: 'unlock' });
 const hex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
 const flip = (h: string, at = 0): string => h.slice(0, at) + (h[at] === '0' ? '1' : '0') + h.slice(at + 1);
 /*
@@ -77,8 +104,8 @@ const seatMadeFor = (
 };
 
 describe("A SEAT'S OPENING PROVES THE WALLET KEY ITS LEAF WAS MADE FOR, AND NO OTHER", () => {
-  const mine = committeeKeyFor(me, CO) as { tag: string; value: string };
-  const theirs = committeeKeyFor(somebodyElse, CO) as { tag: string; value: string };
+  const mine = committeeKeyFor(me, CO);
+  const theirs = committeeKeyFor(somebodyElse, CO);
   const { seat, opening } = seatMadeFor(mine, '11'.repeat(32));
 
   it('the blinding is the hash of the key and the salt, under its own domain', () => {
@@ -167,9 +194,11 @@ describe('A RECORDS KEY AND A SEAT, SIGNED BY THE WALLET WITH THE COMMITTEE KEY'
   it('never throws on what is not a statement, a committee key or a label', () => {
     expect(recordsKeySignedBy(CO, ACCOUNT, { tag: 'ecdsa', value: mine.value }, statement)).toBe(false);
     expect(recordsKeySignedBy(CO, ACCOUNT, { tag: 'schnorr', value: 'ab' }, statement)).toBe(false);
-    expect(recordsKeySignedBy('co_nope' as CompanyLabel, ACCOUNT, mine, statement)).toBe(false);
+    // @ts-expect-error a bare string is not a label
+    expect(recordsKeySignedBy('co_nope', ACCOUNT, mine, statement)).toBe(false);
     expect(recordsKeySignedBy(CO, ACCOUNT, mine, { ...statement, signature: 'zz' })).toBe(false);
-    expect(recordsKeySignedBy(CO, ACCOUNT, mine, null as never)).toBe(false);
+    // @ts-expect-error null is not a statement
+    expect(recordsKeySignedBy(CO, ACCOUNT, mine, null)).toBe(false);
     expect(
       recordsKeySignedBy(CO, ACCOUNT, mine, { ...statement, recordsKey: statement.recordsKey.toUpperCase() })
     ).toBe(false);
@@ -186,50 +215,26 @@ describe('A RECORDS KEY AND A SEAT, SIGNED BY THE WALLET WITH THE COMMITTEE KEY'
     expect(bytes).toHaveLength(tag.length + 1 + CO.length + 1 + 32 + 32 + 32);
     expect(hex(bytes.subarray(tag.length + 1 + CO.length + 1, tag.length + 1 + CO.length + 1 + 32))).toBe(ACCOUNT);
     /* The ledger's own signatures are made a different way: it does not take the statement's as one of its own even over these bytes. */
-    expect(L.verifySignature(mine as never, bytes, { tag: 'schnorr', value: statement.signature } as never)).toBe(
-      false
-    );
+    expect(L.verifySignature(mine, bytes, { tag: 'schnorr', value: statement.signature })).toBe(false);
     /* A maintenance update this key would sign begins with the ledger's own tag, which is not the statement's. */
     const update = new L.MaintenanceUpdate(
       L.sampleContractAddress(),
-      [new L.ReplaceAuthority(new L.ContractMaintenanceAuthority([mine as never], 1, 1n)) as never],
+      [new L.ReplaceAuthority(new L.ContractMaintenanceAuthority([mine], 1, 1n))],
       0n
     );
     const data = update.dataToSign;
     expect(hex(data.subarray(0, tag.length))).not.toBe(hex(tag));
     /* RED WHEN: the statement's signature would pass as the maintenance update's, or the reverse. */
-    expect(L.verifySignature(mine as never, data, { tag: 'schnorr', value: statement.signature } as never)).toBe(false);
-    const maintenance = L.signData(committeeSigningKeyFor(me, CO) as never, data) as unknown as {
-      tag: string;
-      value: string;
-    };
-    expect(L.verifySignature(mine as never, data, maintenance as never)).toBe(true);
+    expect(L.verifySignature(mine, data, { tag: 'schnorr', value: statement.signature })).toBe(false);
+    const maintenance = L.signData(committeeSigningKeyFor(me, CO), data);
+    expect(L.verifySignature(mine, data, maintenance)).toBe(true);
     expect(recordsKeySignedBy(CO, ACCOUNT, mine, { ...statement, signature: maintenance.value })).toBe(false);
   });
 });
 
 describe('THE RECORDS-KEY ASK: SIGNED ONLY FOR A SEAT THE ACCOUNT HOLDS NOW, AND READ BACK BY THE PAGE THAT ASKED', () => {
-  const PAGE = 'https://payroll.example';
-  const NOW = 1_755_000_000_000;
-  const ask = (over: Record<string, unknown> = {}) =>
-    parseAsk(
-      {
-        schema: 'midnight-identity/disclosure-request/v1',
-        kind: 'records-key',
-        requester: { name: 'Payroll', rdns: 'example.payroll' },
-        purpose: 'To check your records key.',
-        nonce: 'r1',
-        expiresAt: NOW + 60_000,
-        company: CO,
-        account: ACCOUNT,
-        seat: SEAT,
-        ...over
-      },
-      PAGE,
-      NOW
-    ) as RecordsKeyRequest;
   const seats = {
-    committee: [committeeKeyFor(me, CO) as { tag: string; value: string }],
+    committee: [committeeKeyFor(me, CO)],
     threshold: 1,
     seats: [ANOTHER_SEAT, SEAT]
   };
@@ -238,23 +243,23 @@ describe('THE RECORDS-KEY ASK: SIGNED ONLY FOR A SEAT THE ACCOUNT HOLDS NOW, AND
   it('SIGNS ONLY FOR THE ACCOUNT THIS WALLET PINNED FOR THE COMPANY WHEN IT CREATED IT, WHERE IT PINNED ONE', () => {
     /* RED WHEN: a wallet that pinned the company's account signs a records key or an entry for another account carrying the label. */
     expect(() =>
-      recordsKeyAnswerFor(
-        me,
-        ask({ signingKey: '3c'.repeat(32) }),
-        seats,
-        NOW,
-        undefined,
-        'a8'.repeat(32) as AccountAddress
-      )
+      recordsKeyAnswerFor(me, recordsKeyAsk({ signingKey: '3c'.repeat(32) }), seats, NOW, undefined, accountAt('a8'))
     ).toThrow(/other than the one this wallet kept as its account/);
-    const answer = recordsKeyAnswerFor(me, ask({ signingKey: '3c'.repeat(32) }), seats, NOW, undefined, ACCOUNT);
+    const answer = recordsKeyAnswerFor(
+      me,
+      recordsKeyAsk({ signingKey: '3c'.repeat(32) }),
+      seats,
+      NOW,
+      undefined,
+      ACCOUNT
+    );
     expect(recordsKeySignedBy(CO, ACCOUNT, answer.committeeKey, answer.statement)).toBe(true);
     expect(answer.entry?.account).toBe(ACCOUNT);
   });
 
   it('A WALLET THAT KEPT NO ACCOUNT SIGNS NOTHING, WHATEVER INVITATION THE PAGE HANDS OVER, WHICH IS ONLY READ', () => {
     /* The inviting signer: their wallet key, the entry their wallet signed and their own seat's opening, as the invitation carries them. */
-    const inviterKey = committeeKeyFor(somebodyElse, CO) as { tag: 'schnorr'; value: string };
+    const inviterKey = committeeKeyFor(somebodyElse, CO);
     const { seat: INVITER_SEAT, opening } = seatMadeFor(inviterKey, '7a'.repeat(32));
     const entry = signDirectoryEntry(
       somebodyElse,
@@ -267,28 +272,28 @@ describe('THE RECORDS-KEY ASK: SIGNED ONLY FOR A SEAT THE ACCOUNT HOLDS NOW, AND
     const invitedBy = { committeeKey: inviterKey, statement: entry, opening };
     const onChain = { committee: seats.committee, threshold: 1, seats: [...seats.seats, INVITER_SEAT] };
     /* RED WHEN: a wallet with no account kept signs for an account the page named, with or without an invitation. */
-    expect(() => recordsKeyAnswerFor(me, ask({ invitedBy }), onChain, NOW, undefined, null)).toThrow(
+    expect(() => recordsKeyAnswerFor(me, recordsKeyAsk({ invitedBy }), onChain, NOW, undefined, null)).toThrow(
       /has not kept an account for this company/
     );
-    expect(() => recordsKeyAnswerFor(me, ask(), onChain, NOW, undefined, null)).toThrow(
+    expect(() => recordsKeyAnswerFor(me, recordsKeyAsk(), onChain, NOW, undefined, null)).toThrow(
       /has not kept an account for this company/
     );
-    const signed = recordsKeyAnswerFor(me, ask({ invitedBy }), onChain, NOW, undefined, ACCOUNT);
+    const signed = recordsKeyAnswerFor(me, recordsKeyAsk({ invitedBy }), onChain, NOW, undefined, ACCOUNT);
     expect(recordsKeySignedBy(CO, ACCOUNT, signed.committeeKey, signed.statement)).toBe(true);
     /* RED WHEN: an invitation is read anywhere but on a records-key ask, or a malformed one is taken. */
-    expect(() => ask({ invitedBy: { ...invitedBy, statement: { ...entry, signature: 'zz' } } })).toThrow(
+    expect(() => recordsKeyAsk({ invitedBy: { ...invitedBy, statement: { ...entry, signature: 'zz' } } })).toThrow(
       /is not a signer's committee key/
     );
     /* RED WHEN: an invitation without the inviter's own opening, or with one of another shape, is read. */
     const { opening: _none, ...noOpening } = invitedBy;
-    expect(() => ask({ invitedBy: noOpening })).toThrow(/their own seat's opening/);
+    expect(() => recordsKeyAsk({ invitedBy: noOpening })).toThrow(/their own seat's opening/);
     expect(() =>
-      ask({
+      recordsKeyAsk({
         invitedBy: { ...invitedBy, opening: { ...opening, walletKey: { tag: 'ecdsa', value: inviterKey.value } } }
       })
     ).toThrow(/their own seat's opening/);
     /* RED WHEN: the opening is read and not handed on to the check whole. */
-    expect(ask({ invitedBy }).invitedBy?.opening).toEqual(opening);
+    expect(recordsKeyAsk({ invitedBy }).invitedBy?.opening).toEqual(opening);
     expect(() =>
       parseAsk(
         {
@@ -309,9 +314,9 @@ describe('THE RECORDS-KEY ASK: SIGNED ONLY FOR A SEAT THE ACCOUNT HOLDS NOW, AND
   });
 
   it("signs the records key of this company's key for the seat asked about, and hands back the seats it read", () => {
-    const answer = recordsKeyAnswerFor(me, ask(), seats, NOW, undefined, ACCOUNT);
+    const answer = recordsKeyAnswerFor(me, recordsKeyAsk(), seats, NOW, undefined, ACCOUNT);
     expect(answer.schema).toBe(RECORDS_KEY_ANSWER_SCHEMA);
-    const companyKeyHere = unlockKeyFor(me, { ...ask(), kind: 'unlock' } as unknown as UnlockRequest);
+    const companyKeyHere = unlockKeyFor(me, unlockOf(recordsKeyAsk()));
     /* RED WHEN: the statement is for any other records key than the one this company's key opens. */
     expect(answer.statement.recordsKey).toBe(recordsPublicKeyOf(companyKeyHere));
     expect(answer.statement.seat).toBe(SEAT);
@@ -328,18 +333,18 @@ describe('THE RECORDS-KEY ASK: SIGNED ONLY FOR A SEAT THE ACCOUNT HOLDS NOW, AND
 
   it('A SEAT THE ACCOUNT DOES NOT HOLD NOW IS REFUSED, AND NOTHING IS SIGNED', () => {
     /* RED WHEN: the wallet signs a seat somebody has left. */
-    expect(() => recordsKeyAnswerFor(me, ask(), { ...seats, seats: [ANOTHER_SEAT] }, NOW, undefined, ACCOUNT)).toThrow(
-      RecordsKeyRefused
-    );
-    expect(() => recordsKeyAnswerFor(me, ask(), { ...seats, seats: [] }, NOW, undefined, ACCOUNT)).toThrow(
+    expect(() =>
+      recordsKeyAnswerFor(me, recordsKeyAsk(), { ...seats, seats: [ANOTHER_SEAT] }, NOW, undefined, ACCOUNT)
+    ).toThrow(RecordsKeyRefused);
+    expect(() => recordsKeyAnswerFor(me, recordsKeyAsk(), { ...seats, seats: [] }, NOW, undefined, ACCOUNT)).toThrow(
       /not one this company's account holds now/
     );
   });
 
   it('the ask is read whole: a seat that is not one, or a seat on any other kind, is refused', () => {
-    expect(() => ask({ seat: 'AB'.repeat(32) })).toThrow(/not one \(64 lower-case hex characters\)/);
-    expect(() => ask({ seat: undefined })).toThrow(/not one/);
-    expect(() => ask({ wants: [] })).toThrow(/two different powers/);
+    expect(() => recordsKeyAsk({ seat: 'AB'.repeat(32) })).toThrow(/not one \(64 lower-case hex characters\)/);
+    expect(() => recordsKeyAsk({ seat: undefined })).toThrow(/not one/);
+    expect(() => recordsKeyAsk({ wants: [] })).toThrow(/two different powers/);
     /* RED WHEN: a seat rides along on another kind of ask and is ignored. */
     expect(() =>
       parseAsk(
@@ -359,7 +364,7 @@ describe('THE RECORDS-KEY ASK: SIGNED ONLY FOR A SEAT THE ACCOUNT HOLDS NOW, AND
   });
 
   it('THE PAGE REFUSES AN ANSWER TO ANY OTHER QUESTION, OR ONE NOT SIGNED FOR ITS SEAT', () => {
-    const answer = recordsKeyAnswerFor(me, ask(), seats, NOW, undefined, ACCOUNT);
+    const answer = recordsKeyAnswerFor(me, recordsKeyAsk(), seats, NOW, undefined, ACCOUNT);
     const code = (over: Record<string, unknown>, exp = expecting) => {
       const r = readRecordsKeyAnswer({ ...answer, ...over }, exp);
       return r.ok ? 'accepted' : r.code;
@@ -384,16 +389,18 @@ describe('THE RECORDS-KEY ASK: SIGNED ONLY FOR A SEAT THE ACCOUNT HOLDS NOW, AND
     const held = { vault: VAULT, account: ACCOUNT as string, committee: seats.committee, threshold: 1 };
 
     it('the ask names one vault by its address, never the account itself, and nothing else of a payment', () => {
-      expect(ask({ vault: VAULT.toUpperCase() }).vault).toBe(VAULT);
+      expect(recordsKeyAsk({ vault: VAULT.toUpperCase() }).vault).toBe(VAULT);
       /* RED WHEN: a vault that is not an address, or the company's account named as its own vault, is taken. */
-      expect(() => ask({ vault: 'co_x' })).toThrow(
+      expect(() => recordsKeyAsk({ vault: 'co_x' })).toThrow(
         /names one of its vaults by something that is not a vault's address/
       );
-      expect(() => ask({ vault: ACCOUNT })).toThrow(
+      expect(() => recordsKeyAsk({ vault: ACCOUNT })).toThrow(
         /names one of its vaults by something that is not a vault's address/
       );
       /* RED WHEN: a transaction rides along on a records-key ask and is ignored. */
-      expect(() => ask({ vault: VAULT, transaction: 'AAAA' })).toThrow(/carries a transaction or names a vault/);
+      expect(() => recordsKeyAsk({ vault: VAULT, transaction: 'AAAA' })).toThrow(
+        /carries a transaction or names a vault/
+      );
       /* RED WHEN: a vault is let through on a kind that does not read it. */
       expect(() =>
         parseAsk(
@@ -413,26 +420,40 @@ describe('THE RECORDS-KEY ASK: SIGNED ONLY FOR A SEAT THE ACCOUNT HOLDS NOW, AND
     });
 
     it('the answer carries who holds the vault as the wallet read it, and the wallet signs nothing without that read', () => {
-      const answer = recordsKeyAnswerFor(me, ask({ vault: VAULT }), seats, NOW, held, ACCOUNT);
+      const answer = recordsKeyAnswerFor(me, recordsKeyAsk({ vault: VAULT }), seats, NOW, held, ACCOUNT);
       /* RED WHEN: the vault the wallet read does not travel with the answer, or travels changed. */
       expect(answer.vault).toEqual(held);
       /* RED WHEN: the wallet signs for a vault it did not read, or read another vault in its place. */
-      expect(() => recordsKeyAnswerFor(me, ask({ vault: VAULT }), seats, NOW, undefined, ACCOUNT)).toThrow(
+      expect(() => recordsKeyAnswerFor(me, recordsKeyAsk({ vault: VAULT }), seats, NOW, undefined, ACCOUNT)).toThrow(
         /has not read the vault the page names/
       );
       expect(() =>
-        recordsKeyAnswerFor(me, ask({ vault: VAULT }), seats, NOW, { ...held, vault: '9b'.repeat(32) }, ACCOUNT)
+        recordsKeyAnswerFor(
+          me,
+          recordsKeyAsk({ vault: VAULT }),
+          seats,
+          NOW,
+          { ...held, vault: '9b'.repeat(32) },
+          ACCOUNT
+        )
       ).toThrow(/has not read the vault the page names/);
       /* RED WHEN: the wallet signs while the vault it read is pinned to another company's account. */
       expect(() =>
-        recordsKeyAnswerFor(me, ask({ vault: VAULT }), seats, NOW, { ...held, account: 'ad'.repeat(32) }, ACCOUNT)
+        recordsKeyAnswerFor(
+          me,
+          recordsKeyAsk({ vault: VAULT }),
+          seats,
+          NOW,
+          { ...held, account: 'ad'.repeat(32) },
+          ACCOUNT
+        )
       ).toThrow(/belongs to a different company account/);
       /* An ask that names no vault is answered with none. */
-      expect('vault' in recordsKeyAnswerFor(me, ask(), seats, NOW, held, ACCOUNT)).toBe(false);
+      expect('vault' in recordsKeyAnswerFor(me, recordsKeyAsk(), seats, NOW, held, ACCOUNT)).toBe(false);
     });
 
     it('THE PAGE TAKES AN ANSWER ONLY WHEN IT SAYS WHO HOLDS THE VAULT IT ASKED ABOUT', () => {
-      const answer = recordsKeyAnswerFor(me, ask({ vault: VAULT }), seats, NOW, held, ACCOUNT);
+      const answer = recordsKeyAnswerFor(me, recordsKeyAsk({ vault: VAULT }), seats, NOW, held, ACCOUNT);
       const withVault = { ...expecting, vault: VAULT };
       const read = readRecordsKeyAnswer(answer, withVault);
       expect(read.ok && read.vault).toEqual(held);
@@ -455,7 +476,7 @@ describe('THE RECORDS-KEY ASK: SIGNED ONLY FOR A SEAT THE ACCOUNT HOLDS NOW, AND
       const ADA = { key: 'a1'.repeat(32), name: 'Ada' };
       const UNNAMED = { key: 'b2'.repeat(32) };
       const forFirst = (firstSecret: unknown, over: Record<string, unknown> = {}) =>
-        ask({ vault: VAULT, firstSecret, ...over });
+        recordsKeyAsk({ vault: VAULT, firstSecret, ...over });
 
       it("carries the vault's readers, each by the key its copy is sealed to and the name the page holds, and an ask without them is unchanged", () => {
         const read = forFirst({ readers: [{ key: ADA.key.toUpperCase(), name: 'Ada' }, UNNAMED] });
@@ -463,8 +484,8 @@ describe('THE RECORDS-KEY ASK: SIGNED ONLY FOR A SEAT THE ACCOUNT HOLDS NOW, AND
         expect(read.firstSecret).toEqual({ readers: [ADA, UNNAMED] });
         expect(read.vault).toBe(VAULT);
         /* RED WHEN: an ask that says nothing about a first secret is read as one. */
-        expect('firstSecret' in ask({ vault: VAULT })).toBe(false);
-        expect('firstSecret' in ask()).toBe(false);
+        expect('firstSecret' in recordsKeyAsk({ vault: VAULT })).toBe(false);
+        expect('firstSecret' in recordsKeyAsk()).toBe(false);
       });
 
       it('refuses readers that are malformed, repeated, or not about a vault, and refuses them on any other kind', () => {
@@ -495,7 +516,7 @@ describe('THE RECORDS-KEY ASK: SIGNED ONLY FOR A SEAT THE ACCOUNT HOLDS NOW, AND
           malformed
         );
         /* RED WHEN: readers arrive with no vault to say whose secret they will hold. */
-        expect(() => ask({ firstSecret: { readers: [ADA] } })).toThrow(
+        expect(() => recordsKeyAsk({ firstSecret: { readers: [ADA] } })).toThrow(
           /names who will hold a vault's secret but no vault/
         );
         /* RED WHEN: readers are let through on an ask that does not show them. */
@@ -520,14 +541,15 @@ describe('THE RECORDS-KEY ASK: SIGNED ONLY FOR A SEAT THE ACCOUNT HOLDS NOW, AND
 });
 
 describe('A STATEMENT AND AN ENTRY ARE FOR ONE ACCOUNT: ANOTHER ACCOUNT CARRYING THE SAME LABEL IS NOT IT', () => {
-  const OTHER = 'a8'.repeat(32) as AccountAddress;
+  const OTHER = accountAt('a8');
   const mine = committeeKeyFor(me, CO);
   it('A RECORDS-KEY STATEMENT SIGNED FOR ONE ACCOUNT DOES NOT VERIFY FOR ANOTHER', () => {
     const statement = signRecordsKey(me, CO, ACCOUNT, companyKey, SEAT);
     /* RED WHEN: the account is not part of what is signed, so a statement for one account passes for another. */
     expect(recordsKeySignedBy(CO, ACCOUNT, mine, statement)).toBe(true);
     expect(recordsKeySignedBy(CO, OTHER, mine, statement)).toBe(false);
-    expect(recordsKeySignedBy(CO, 'not an account' as AccountAddress, mine, statement)).toBe(false);
+    // @ts-expect-error a bare string is not an account's address
+    expect(recordsKeySignedBy(CO, 'not an account', mine, statement)).toBe(false);
     expect(recordsKeyStatementBytes(CO, OTHER, statement.recordsKey, SEAT)).not.toEqual(
       recordsKeyStatementBytes(CO, ACCOUNT, statement.recordsKey, SEAT)
     );
@@ -546,8 +568,6 @@ describe('A STATEMENT AND AN ENTRY ARE FOR ONE ACCOUNT: ANOTHER ACCOUNT CARRYING
 
 describe('A DIRECTORY ENTRY, SIGNED BY THE WALLET WITH THE COMMITTEE KEY, IN THE SAME PRESS AS THE RECORDS KEY', () => {
   const FILING = '3c'.repeat(32);
-  const PAGE = 'https://payroll.example';
-  const NOW = 1_755_000_000_000;
   const entry = signDirectoryEntry(me, CO, ACCOUNT, companyKey, FILING, SEAT);
   const mine = committeeKeyFor(me, CO);
 
@@ -583,30 +603,13 @@ describe('A DIRECTORY ENTRY, SIGNED BY THE WALLET WITH THE COMMITTEE KEY, IN THE
   });
 
   it('THE RECORDS-KEY ANSWER CARRIES THE ENTRY EXACTLY WHEN THE ASK NAMED A FILING KEY, AND THE PAGE REFUSES ONE THAT IS NOT FOR IT', () => {
-    const ask = (over: Record<string, unknown> = {}) =>
-      parseAsk(
-        {
-          schema: 'midnight-identity/disclosure-request/v1',
-          kind: 'records-key',
-          requester: { name: 'Payroll', rdns: 'example.payroll' },
-          purpose: 'To check your records key.',
-          nonce: 'r1',
-          expiresAt: NOW + 60_000,
-          company: CO,
-          account: ACCOUNT,
-          seat: SEAT,
-          ...over
-        },
-        PAGE,
-        NOW
-      ) as RecordsKeyRequest;
-    const seats = { committee: [mine as { tag: string; value: string }], threshold: 1, seats: [SEAT] };
+    const seats = { committee: [mine], threshold: 1, seats: [SEAT] };
     const expecting = { atOrigin: PAGE, expectingNonce: 'r1', company: CO, account: ACCOUNT, seat: SEAT };
     /* RED WHEN: an entry is signed when the page asked for none. */
-    expect(recordsKeyAnswerFor(me, ask(), seats, NOW, undefined, ACCOUNT).entry).toBeUndefined();
-    const answer = recordsKeyAnswerFor(me, ask({ signingKey: FILING }), seats, NOW, undefined, ACCOUNT);
+    expect(recordsKeyAnswerFor(me, recordsKeyAsk(), seats, NOW, undefined, ACCOUNT).entry).toBeUndefined();
+    const answer = recordsKeyAnswerFor(me, recordsKeyAsk({ signingKey: FILING }), seats, NOW, undefined, ACCOUNT);
     /* RED WHEN: the entry is for another filing key, records key or seat than the ask's, or does not verify. */
-    const companyKeyHere = unlockKeyFor(me, { ...ask(), kind: 'unlock' } as unknown as UnlockRequest);
+    const companyKeyHere = unlockKeyFor(me, unlockOf(recordsKeyAsk()));
     expect({ ...answer.entry, signature: '' }).toEqual({
       account: ACCOUNT,
       signingKey: FILING,
@@ -620,7 +623,7 @@ describe('A DIRECTORY ENTRY, SIGNED BY THE WALLET WITH THE COMMITTEE KEY, IN THE
     /* RED WHEN: the page takes an entry for another filing key, or an answer with no entry, as the one it asked for. */
     const other = readRecordsKeyAnswer(answer, { ...expecting, signingKey: '4d'.repeat(32) });
     expect(other.ok ? 'accepted' : other.code).toBe('not-signed');
-    const none = readRecordsKeyAnswer(recordsKeyAnswerFor(me, ask(), seats, NOW, undefined, ACCOUNT), {
+    const none = readRecordsKeyAnswer(recordsKeyAnswerFor(me, recordsKeyAsk(), seats, NOW, undefined, ACCOUNT), {
       ...expecting,
       signingKey: FILING
     });
@@ -640,7 +643,7 @@ describe('A DIRECTORY ENTRY, SIGNED BY THE WALLET WITH THE COMMITTEE KEY, IN THE
     const moved = readRecordsKeyAnswer(otherWrapping, { ...expecting, signingKey: FILING });
     expect(moved.ok ? 'accepted' : moved.code).toBe('not-signed');
     /* RED WHEN: a filing key rides along on another kind of ask and is ignored, or is not a key. */
-    expect(() => ask({ signingKey: 'zz' })).toThrow(/key your filings are signed with/);
+    expect(() => recordsKeyAsk({ signingKey: 'zz' })).toThrow(/key your filings are signed with/);
     expect(() =>
       parseAsk(
         {
@@ -660,13 +663,11 @@ describe('A DIRECTORY ENTRY, SIGNED BY THE WALLET WITH THE COMMITTEE KEY, IN THE
 });
 
 describe('THE HOLDERS ASK: PUBLIC CHAIN FACTS, NO PRESS, AND NOTHING ELSE', () => {
-  const PAGE = 'https://payroll.example';
-  const NOW = 1_755_000_000_000;
   const VAULT = '9a'.repeat(32);
   /* A founding seat no longer held: the deploy's seat is answered whoever holds the account now. */
   const FOUNDING = '5f'.repeat(32);
-  const ask = (over: Record<string, unknown> = {}) =>
-    parseAsk(
+  const ask = (over: Record<string, unknown> = {}): HoldersRequest => {
+    const parsed = parseAsk(
       {
         schema: 'midnight-identity/disclosure-request/v1',
         kind: 'holders',
@@ -680,9 +681,12 @@ describe('THE HOLDERS ASK: PUBLIC CHAIN FACTS, NO PRESS, AND NOTHING ELSE', () =
       },
       PAGE,
       NOW
-    ) as HoldersRequest;
+    );
+    if (parsed.kind !== 'holders') throw new Error('the ask is not a holders ask');
+    return parsed;
+  };
   const holders = {
-    committee: [committeeKeyFor(me, CO) as { tag: string; value: string }],
+    committee: [committeeKeyFor(me, CO)],
     threshold: 1,
     seats: [SEAT],
     approvals: 2,
@@ -691,7 +695,7 @@ describe('THE HOLDERS ASK: PUBLIC CHAIN FACTS, NO PRESS, AND NOTHING ELSE', () =
     policyBar: 3,
     seatBar: 3,
     founding: FOUNDING,
-    foundingCommittee: [committeeKeyFor(me, CO) as { tag: string; value: string }]
+    foundingCommittee: [committeeKeyFor(me, CO)]
   };
   const expecting = { atOrigin: PAGE, expectingNonce: 'h1', company: CO, account: ACCOUNT };
 
@@ -715,7 +719,8 @@ describe('THE HOLDERS ASK: PUBLIC CHAIN FACTS, NO PRESS, AND NOTHING ELSE', () =
     /* RED WHEN: the founding seat the wallet read from the deploy is not handed on as read. */
     expect(answer.holders.founding).toBe(FOUNDING);
     /* RED WHEN: whatever else the wallet's read carries is passed on rather than only the five facts named. */
-    const carrying = holdersAnswerFor(ask(), { ...holders, companyKey: 'aa'.repeat(32) } as typeof holders, NOW);
+    // @ts-expect-error holders carry no company key
+    const carrying = holdersAnswerFor(ask(), { ...holders, companyKey: 'aa'.repeat(32) }, NOW);
     expect(Object.keys(carrying.holders).sort()).toEqual([
       'adoptedVaults',
       'approvals',
@@ -731,9 +736,7 @@ describe('THE HOLDERS ASK: PUBLIC CHAIN FACTS, NO PRESS, AND NOTHING ELSE', () =
     /* RED WHEN: a key the wallet holds crosses: no committee secret, no company key, no signature. */
     const said = JSON.stringify(answer);
     expect(said).not.toContain(committeeSigningKeyFor(me, CO).value);
-    expect(said).not.toContain(
-      hex(unlockKeyFor(me, { ...ask(), seat: SEAT, kind: 'unlock' } as unknown as UnlockRequest))
-    );
+    expect(said).not.toContain(hex(unlockKeyFor(me, unlockOf(ask()))));
     expect(said).not.toMatch(/signature/);
     const read = readHoldersAnswer(answer, expecting);
     /* RED WHEN: who holds an account is read without the account the wallet read it for. */
@@ -774,73 +777,40 @@ describe('THE HOLDERS ASK: PUBLIC CHAIN FACTS, NO PRESS, AND NOTHING ELSE', () =
       'not-an-answer'
     );
     /* RED WHEN: a wallet whose read carries no seat bar answers anyway. */
-    expect(() => holdersAnswerFor(ask(), noBar as typeof holders, NOW)).toThrow(
-      /did not read the approvals the account asks for/
-    );
+    // @ts-expect-error a read with no seat bar is not holders
+    expect(() => holdersAnswerFor(ask(), noBar, NOW)).toThrow(/did not read the approvals the account asks for/);
     expect(code({ ...answer, holders: { ...holders, foundingCommittee: [{ tag: 'schnorr' }] } }, expecting)).toBe(
       'not-an-answer'
     );
   });
 
-  it('A PAGE ABOUT TO APPROVE A RUN ASKS ABOUT ITS PAYMENTS, AND IS TOLD ONLY ABOUT THE ENTRIES IT ASKED', () => {
-    const asked = ['a1'.repeat(32), 'b2'.repeat(32), 'c3'.repeat(32)];
-    const request = ask({ movements: asked });
-    /* RED WHEN: the entries a page asked about are dropped from the ask. */
-    expect(request.movements).toEqual(asked);
-    const OPEN = ['e2'.repeat(32), 'e1'.repeat(32)];
-    const payments = { payKeyCommitment: 'cc'.repeat(32), held: [asked[2]!, asked[0]!], openRounds: OPEN, entries: 6 };
-    const answer = holdersAnswerFor(request, holders, NOW, payments);
-    /* RED WHEN: what is held is not answered in the order asked, the commitment, the open rounds or the count of entries is not passed on as read. */
-    expect(answer.payments).toEqual({
-      payKeyCommitment: 'cc'.repeat(32),
-      held: [asked[0], asked[2]],
-      openRounds: [...OPEN].sort(),
-      entries: 6
-    });
-    const exp = { ...expecting, movements: asked };
-    const read = readHoldersAnswer(answer, exp);
-    expect(read.ok && read.payments).toEqual(answer.payments);
-    const refuses = (message: unknown, e: Parameters<typeof readHoldersAnswer>[1] = exp) =>
+  it('A PAGE ASKS WHETHER THE FOUNDING SEAT HAS SEALED, AND IS TOLD ONLY WHEN IT ASKED, PLAINLY', () => {
+    const request = ask({ foundingSealed: true });
+    /* RED WHEN: the question a page asked is dropped from the ask. */
+    expect(request.foundingSealed).toBe(true);
+    const exp = { ...expecting, foundingSealed: true as const };
+    for (const sealed of [true, false]) {
+      const read = readHoldersAnswer(holdersAnswerFor(request, holders, NOW, sealed), exp);
+      /* RED WHEN: what the wallet read is not passed on as read. */
+      expect(read.ok && read.foundingSealed).toBe(sealed);
+    }
+    const answer = holdersAnswerFor(request, holders, NOW, true);
+    const takes = (message: unknown, e: Parameters<typeof readHoldersAnswer>[1] = exp) =>
       readHoldersAnswer(message, e).ok;
-    /* RED WHEN: a page that asked about payments takes an answer that says nothing about them as nobody paid. */
-    expect(refuses({ ...answer, payments: undefined })).toBe(false);
-    /* RED WHEN: an entry the page did not ask about is taken as held, or one entry twice, or a commitment in no wallet's shape. */
-    expect(refuses({ ...answer, payments: { ...payments, held: ['dd'.repeat(32)] } })).toBe(false);
-    expect(refuses({ ...answer, payments: { ...payments, held: [asked[0], asked[0]] } })).toBe(false);
-    expect(refuses({ ...answer, payments: { ...payments, payKeyCommitment: 'CC'.repeat(32) } })).toBe(false);
-    /* RED WHEN: an answer that says nothing of the rounds held open, or names one in no shape or twice, is taken as holding none. */
-    for (const openRounds of [undefined, ['zz'], [OPEN[0], OPEN[0]], 'e1']) {
-      expect(refuses({ ...answer, payments: { ...payments, openRounds } }), JSON.stringify(openRounds)).toBe(false);
+    /* RED WHEN: a page that asked takes an answer that says nothing, or says it in no wallet's shape, as not sealed or sealed. */
+    for (const foundingSealed of [undefined, 'true', 1, null]) {
+      expect(takes({ ...answer, foundingSealed }), JSON.stringify(foundingSealed)).toBe(false);
     }
-    /* RED WHEN: a count of entries that is not a whole number, or fewer than the entries it says it holds, is taken. */
-    for (const entries of [undefined, -1, 1.5, '6', 1]) {
-      expect(refuses({ ...answer, payments: { ...payments, entries } }), JSON.stringify(entries)).toBe(false);
-    }
-    /* RED WHEN: an account that committed to no pay-record key is read as one that did. */
-    expect(
-      readHoldersAnswer(
-        holdersAnswerFor(request, holders, NOW, { payKeyCommitment: null, held: [], openRounds: [], entries: 0 }),
-        exp
-      )
-    ).toMatchObject({ ok: true, payments: { payKeyCommitment: null, held: [], openRounds: [], entries: 0 } });
-    /* RED WHEN: a page that asked nothing about payments takes an answer that volunteers them. */
-    expect(refuses(answer, expecting)).toBe(false);
-    /* RED WHEN: a wallet answers an ask about payments without reading them, or answers payments nobody asked about. */
-    expect(() => holdersAnswerFor(request, holders, NOW)).toThrow(/did not read the payments/);
-    expect(() => holdersAnswerFor(ask(), holders, NOW, payments)).toThrow(/did not read the payments/);
-    /* RED WHEN: a wallet answers as held an entry the page did not ask about. */
-    expect(() => holdersAnswerFor(request, holders, NOW, { ...payments, held: ['dd'.repeat(32)] })).toThrow(
-      /did not read the payments/
+    /* RED WHEN: a page that did not ask takes an answer that volunteers it. */
+    expect(takes(answer, expecting)).toBe(false);
+    /* RED WHEN: a wallet answers the question without reading it, or answers it when nobody asked. */
+    expect(() => holdersAnswerFor(request, holders, NOW)).toThrow(/did not read whether the company's founding seat/);
+    expect(() => holdersAnswerFor(ask(), holders, NOW, true)).toThrow(
+      /did not read whether the company's founding seat/
     );
-    /* RED WHEN: an ask names no entries, an entry in no shape, one twice, or more than the most allowed, and is answered. */
-    for (const bad of [
-      [],
-      ['zz'],
-      [asked[0], asked[0]],
-      Array.from({ length: MOST_ENTRIES_ASKED + 1 }, (_, i) => i.toString(16).padStart(64, '0')),
-      'a1'
-    ]) {
-      expect(() => ask({ movements: bad }), JSON.stringify(bad).slice(0, 40)).toThrow(/between 1 and/);
+    /* RED WHEN: an ask that says it with anything but true is answered. */
+    for (const bad of [false, 'true', 1, null]) {
+      expect(() => ask({ foundingSealed: bad }), JSON.stringify(bad)).toThrow(/something other than true/);
     }
   });
 
@@ -856,7 +826,7 @@ describe('THE HOLDERS ASK: PUBLIC CHAIN FACTS, NO PRESS, AND NOTHING ELSE', () =
     const answer = holdersAnswerFor(request, holders, NOW, undefined, undefined, roles);
     /* RED WHEN: what the wallet read under each entry is not passed on as read, in the order asked. */
     expect(answer.roles).toEqual(roles);
-    expect(answer.payments).toBeUndefined();
+    expect(answer.foundingSealed).toBeUndefined();
     const exp = { ...expecting, roles: asked };
     const read = readHoldersAnswer(answer, exp);
     expect(read.ok && read.roles).toEqual(roles);
@@ -896,14 +866,13 @@ describe('THE HOLDERS ASK: PUBLIC CHAIN FACTS, NO PRESS, AND NOTHING ELSE', () =
     ]) {
       expect(() => ask({ roles: bad }), JSON.stringify(bad).slice(0, 40)).toThrow(/between 1 and/);
     }
-    /* An ask may name payments and entries together, and is answered about both. */
-    const bothAsk = ask({ movements: ['c3'.repeat(32)], roles: asked });
-    const payments = { payKeyCommitment: null, held: [], openRounds: [], entries: 0 };
-    const both = readHoldersAnswer(holdersAnswerFor(bothAsk, holders, NOW, payments, undefined, roles), {
+    /* An ask may ask whether the founding seat has sealed and name entries together, and is answered about both. */
+    const bothAsk = ask({ foundingSealed: true, roles: asked });
+    const both = readHoldersAnswer(holdersAnswerFor(bothAsk, holders, NOW, false, undefined, roles), {
       ...exp,
-      movements: ['c3'.repeat(32)]
+      foundingSealed: true
     });
-    expect(both.ok && [both.payments, both.roles]).toEqual([payments, roles]);
+    expect(both.ok && [both.foundingSealed, both.roles]).toEqual([false, roles]);
   });
 
   it('THE ASK REFUSES ANY FIELD BUT THE LABEL AND THE ACCOUNT', () => {

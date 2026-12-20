@@ -220,7 +220,7 @@ describe('1. THE DEVICE ANSWERS WHAT A VAULT HOLDS FROM ITS RECORD AND THE CHAIN
 
   it('no file compares a record of notes with the chain but the one that decides it', () => {
     /* RED WHEN: a reader counts or matches the chain's notes itself again rather than asking `poolAgainstChain`. */
-    for (const f of ['src/midnight/vault-ledger.ts', 'packages/web-shared/src/device-vault-holdings.ts']) {
+    for (const f of ['src/midnight/vault-chain-reads.ts', 'packages/web-shared/src/device-vault-holdings.ts']) {
       const text = readFileSync(f, 'utf8');
       expect(text, f).toMatch(/poolAgainstChain\(/u);
       expect(text, f).not.toMatch(

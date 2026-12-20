@@ -1,23 +1,22 @@
-import { describe, expect, it } from 'vitest';
 import { x25519 } from '@noble/curves/ed25519.js';
 import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
-import type { ActEnded, ActingChannel } from 'midnight-identity/profile/channel';
+import { ACT_ENDED_SCHEMA, type ActEnded, type ActingChannel } from 'midnight-identity/profile/channel';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import type { ActRequest, ServedHandedIn } from 'midnight-identity/profile/request';
+import { describe, expect, it } from 'vitest';
+
+import { type Keyring, type SavedCreation, sealKeyring } from '../../../../packages/web-shared/src/keyring-blob.js';
+import { aCreation } from '../../../../packages/web-shared/src/saved-entries.test-support.js';
 import { fromHex, randomBytes, toHex, wrapKey } from '../../../../src/core/crypto.js';
 import { inboxPublicKey } from '../../../../src/core/sealed-records.js';
-import { sealKeyring, type Keyring, type SavedCreation } from '../../../../packages/web-shared/src/keyring-blob.js';
 import type { KeyringMark, KeyringMarks } from '../keyring/held-keyring.js';
 import { keyringSealKeyFor } from '../keyring/seal-key.js';
+import { anActingChannel, nothingElse } from './a-company-reach.test-support.js';
 import type { ActionDefinition, Held } from './definition.js';
 import { runAction } from './run.js';
 
-/*
- * **AN ACTION RUN WITH THE PAGE'S KEYS CLOSED LEAVES THE PAGE ITS OWN COMPANY OPEN.** Its end answer carries the viewing
- * key of the action's own company, opened here with the seat's wrapping secret from the served keys the ask handed in,
- * and only when that key makes the company's inbox public key, as a keyring answer does. No other company's key, and
- * never a seat's secret.
- */
+// An action run with the page's keys closed leaves the page its own company open: the viewing key opened from the
+// served keys, only when it makes the company's inbox key, and never another company's key or a seat's secret.
 
 const secret = newSecret();
 const identity = identityFromSecret(secret);
@@ -48,19 +47,9 @@ const servedFor = (accountId: string, inbox = inboxPublicKey(VIEWING[accountId]!
       signerId: SEATS[accountId]!.signerId,
       ...wrapKey(VIEWING[accountId]!, toHex(x25519.getPublicKey(fromHex(SEATS[accountId]!.wrappingSecret))))
     }
-  ] as never
+  ]
 });
-const creation: SavedCreation = {
-  accountId: OWN,
-  person: 'usr_a',
-  label: LABEL,
-  foundingKey: { tag: 'schnorr', value: 'ab'.repeat(32) },
-  request: { name: 'Acme Ltd', signers: [{ name: 'Priya', role: 'admin' }], threshold: 1 } as never,
-  made: true,
-  deploy: null,
-  signed: null,
-  recorded: false
-};
+const creation: SavedCreation = { ...aCreation(OWN, LABEL), made: true };
 const saved: Keyring = { accounts: SEATS, creations: { [OWN]: creation } };
 
 const request = (intent: ActRequest['intent'], served: readonly ServedHandedIn[]): ActRequest => ({
@@ -86,18 +75,14 @@ const marks = (): KeyringMarks => {
   };
 };
 const ended = async (r: ActRequest): Promise<ActEnded> => {
-  const answers: ActEnded[] = [];
-  const channel = {
-    step: () => true,
-    answer: (a: unknown) => {
-      answers.push(a as ActEnded);
+  const answers: Parameters<ActingChannel['answer']>[0][] = [];
+  const channel = anActingChannel({
+    call: nothingElse('a call through the page'),
+    answer: (a) => {
+      answers.push(a);
       return true;
-    },
-    refuse: () => true,
-    progress: () => true,
-    over: () => false,
-    stop: () => {}
-  } as unknown as ActingChannel;
+    }
+  });
   const definition: ActionDefinition = {
     headline: 'ask.act.headline',
     shown: async () => [],
@@ -114,10 +99,12 @@ const ended = async (r: ActRequest): Promise<ActEnded> => {
   };
   await runAction({ definition, request: r, channel, held, stop: new AbortController().signal, marks: marks() });
   expect(answers).toHaveLength(1);
-  return answers[0]!;
+  const [only] = answers;
+  if (only === undefined || !('schema' in only) || only.schema !== ACT_ENDED_SCHEMA) throw new Error('no end answer');
+  return only;
 };
 const createVault = {
-  name: 'create-vault' as never,
+  name: 'create-vault' as const,
   fields: { record: OWN, company: LABEL, account: 'ab'.repeat(32) }
 };
 
@@ -133,7 +120,7 @@ describe("AN ACTION'S END ANSWER OPENS ITS OWN COMPANY FOR THE PAGE, AND NO OTHE
   });
 
   it('finishing a company names it by the creation the saved keys hold for the label', async () => {
-    const end = await ended(request({ name: 'finish-company' as never, fields: { company: LABEL } }, [servedFor(OWN)]));
+    const end = await ended(request({ name: 'finish-company', fields: { company: LABEL } }, [servedFor(OWN)]));
     /* RED WHEN: a finish, whose intent names only a label, leaves the page its new company closed. */
     expect(end.keys!.viewing).toEqual({ [OWN]: VIEWING[OWN] });
   });

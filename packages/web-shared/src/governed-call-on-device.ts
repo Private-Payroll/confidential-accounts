@@ -5,10 +5,10 @@ import { type Hex, signingPublicKeyOf } from '../../../src/core/crypto.js';
 import { type DEVICE_RAISE_VERSION } from '../../../src/core/device-raise.js';
 import type { SignedProposalFiling } from '../../../src/core/proposal-filing.js';
 import type { SignedRunFiling } from '../../../src/core/run-filing.js';
-import type { RetirementSignature, SealedAccount, SealedProposal } from '../../../src/core/types.js';
+import type { SealedAccount, SealedProposal } from '../../../src/core/types.js';
 import { messageOf } from '../../../src/core/what-was-thrown.js';
-import type { OpenedRound, SignerMaterial } from './governed-call-builder.js';
-import { type HandOver, NotHandedOver, serviceNotReached } from './hand-over.js';
+import type { GovernedCallOrder, OpenedRound, SignerMaterial } from './governed-call-builder.js';
+import { type HandOver, NotHandedOver, saysNothingWasSent, serviceNotReached } from './hand-over.js';
 import { NotOpenedOnThisDevice, openTheRoundHere } from './round-opened-here.js';
 import { type CompanyRecordsHere, standingOnChainHere } from './run-rebuilt-here.js';
 import type { SeatingReads } from './seat-request-here.js';
@@ -46,13 +46,8 @@ export interface GovernedCallService {
     proposalId: string,
     body: { tx: string; version: typeof DEVICE_RAISE_VERSION; filer: string }
   ): Promise<RoundOnThePage>;
-  /** An approval this device proved, sent, with this seat's signature over a removal's retirement where it signs one. */
-  approve(
-    proposalId: string,
-    body: { tx: string; filer: string; retirement?: RetirementSignature }
-  ): Promise<RoundOnThePage>;
-  /** This seat's signature over a removal's retirement, signed again for the directory version next now. Sends no call. */
-  retire?(proposalId: string, body: { signature: RetirementSignature; filer: string }): Promise<RoundOnThePage>;
+  /** An approval this device proved, sent. */
+  approve(proposalId: string, body: { tx: string; filer: string }): Promise<RoundOnThePage>;
   /** Where a proposal stands on the chain now. Sends nothing. */
   standing(proposalId: string): Promise<RoundOnThePage>;
   /** A withdrawal: the call this device proved when the chain holds the proposal, none when it was only written down. */
@@ -90,7 +85,12 @@ export interface GovernedCallService {
 
 /** The calls that carry out an approved governance proposal. */
 export type CarryCircuit =
-  'removeSignerAndSetThreshold' | 'setThreshold' | 'setVaultThreshold' | 'setPolicy' | 'setPolicyBar';
+  | 'removeSignerAndSetThreshold'
+  | 'setThreshold'
+  | 'setVaultThreshold'
+  | 'setPolicy'
+  | 'setPolicyBar'
+  | 'rotateCompanyKeys';
 
 type GovernedStage =
   'checking-the-vault' | 'writing-down' | 'reading-the-chain' | 'building' | 'sending' | 'waiting-for-the-chain';
@@ -117,7 +117,27 @@ export interface GovernedCallDoors {
   readonly handOver?: HandOver;
 }
 
-export const HEX64 = /^[0-9a-f]{64}$/u;
+export { HEX64 } from '../../../src/core/crypto.js';
+
+/** `order` built and proved on this device against the account as the chain holds it now, the page told each stage. */
+export async function builtOnTheChainNow(
+  doors: Pick<GovernedCallDoors, 'service' | 'builder' | 'material' | 'accountId' | 'progress'>,
+  opened: OpenedRound,
+  order: GovernedCallOrder
+): Promise<{ readonly account: string; readonly tx: string }> {
+  doors.progress?.('reading-the-chain');
+  const chain = await doors.service.callState(doors.accountId);
+  doors.progress?.('building');
+  const { tx } = await doors.builder.governedCall({
+    account: chain.account,
+    material: doors.material,
+    chain,
+    opened,
+    order
+  });
+  return { account: chain.account, tx };
+}
+
 export const hexOfBytes = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
 
 /** One proposal, opened on this device from the company's own records (`openTheRoundHere`), and from nowhere else. */
@@ -151,13 +171,10 @@ export class SentAndNotYetSeen extends Error {
 }
 
 /**
- * The service's own mark of whether a refused send reached the chain, kept rather than guessed. A call the service
- * gave no answer to is never read as nothing sent: a step that handed anything over before it says it may have been.
+ * Whether a refusal carries its own mark that nothing was sent, never read from its words. A call the service gave
+ * no answer to is never read as nothing sent: a step that handed anything over before it says it may have been.
  */
-export const nothingWasSentBy = (e: unknown): boolean =>
-  !serviceNotReached(e) &&
-  ((typeof e === 'object' && e !== null && 'nothingWasSent' in e && e.nothingWasSent === true) ||
-    /Nothing was sent/u.test(messageOf(e)));
+export const nothingWasSentBy = (e: unknown): boolean => !serviceNotReached(e) && saysNothingWasSent(e);
 
 /** The approvals a proposal counts toward carrying it out: the chain's count while it is open, none once closed (a closed
  * proposal's `approvalCount` is kept only for showing). */
@@ -307,10 +324,4 @@ export { marked as markedNothingSent };
 export const withCompanyKeys = <T extends object>(door: T, keys: KeysHeld): T & { readonly viewingKey: KeysHeld } => ({
   ...door,
   viewingKey: keys
-});
-
-/** A door's fields with the one company key a record is sealed under, added the same way, for the doors that take a single key and not the keys held. */
-export const withCompanyKey = <T extends object>(door: T, key: Hex): T & { readonly viewingKey: Hex } => ({
-  ...door,
-  viewingKey: key
 });

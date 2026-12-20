@@ -1,6 +1,7 @@
 /* The company's records are anchored from a signer's device: every entry not yet anchored, in the next header, whose
    digest the chain's head binds; the chain moves only on a call naming the head it holds, as the account's own does. */
 import { ANCHORED_AT_LEAST_EVERY_MS, anchoredOnTheWayIn } from 'vaults-web-shared/anchored-on-the-way-in.js';
+import { foundedOnChainHere } from 'vaults-web-shared/founding-seat-here.js';
 import type { AccountDeployed } from 'vaults-web-shared/governed-call-builder.js';
 import { FiledNotEntered, recordsEnteredFor, type TreeService } from 'vaults-web-shared/record-entered-here.js';
 import {
@@ -10,7 +11,7 @@ import {
   treeHeaderHere
 } from 'vaults-web-shared/records-anchored-here.js';
 import { manifestServiceOf, serviceSource, treeServiceOf } from 'vaults-web-shared/records-source.js';
-import { directoryWithItsRecordsHere, foundedOnChainHere } from 'vaults-web-shared/vault-page-doors.js';
+import { directoryWithItsRecordsHere } from 'vaults-web-shared/vault-page-doors.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { newStateBlinding, sealState } from '../core/account.js';
@@ -21,6 +22,7 @@ import { signProposalFiling } from '../core/proposal-filing.js';
 import { sealRoster } from '../core/roster-record.js';
 import type { SealedProposal } from '../core/types.js';
 import { messageOf } from '../core/what-was-thrown.js';
+import { assetBlindingOf } from '../midnight/commitments.js';
 import {
   boundaryKeyOfEntry,
   EMPTY_HEAD,
@@ -37,6 +39,7 @@ import { anchorCallOf } from '../testing/an-anchor-call-as-a-test-chain-reads-it
 import { type AnchorDoorsBare, throughAView } from '../testing/anchor-doors-through-a-view.js';
 import { bodyField } from '../testing/answer-body.js';
 import { leavesOfTheContract } from '../testing/directory-seats.js';
+import { noRetirementOnChain } from '../testing/directory-seats.js';
 import {
   aChainAnchor,
   anchoredOver,
@@ -51,7 +54,6 @@ import {
   acmeChain,
   acmeClock,
   acmeDirectory,
-  acmeDirectoryWithItsFold,
   acmeHeldNow,
   aCompanyOfTwoSeats,
   ADA,
@@ -221,7 +223,10 @@ describe('ANCHORING FROM A DEVICE', () => {
     const adas = await enter(ADA, 'emp_beside_a_removal_raised');
     const bo = signingPublicKeyOf(BO.signingSecret as Hex);
     /* A removal of Bo's seat is raised, its boundary keeping nothing of this record. */
-    const told = { ...doorsOf(ADA), leaving: async () => new Map([[bo, {}]]) };
+    const told = {
+      ...doorsOf(ADA),
+      leaving: async () => ({ boundaries: new Map([[bo, {}]]), unchecked: new Set<string>() })
+    };
     const waiting = (await heldNow(told)).notYetAnchored.map(entryIdOf);
     /* RED WHEN: a read told of a raised removal holds what the leaving seat filed past its boundary as waiting to be anchored. */
     expect(waiting).not.toContain(entryIdOf((await entriesHeld(CO)).find((e) => e.id === bos.id)!));
@@ -230,7 +235,7 @@ describe('ANCHORING FROM A DEVICE', () => {
     const anchoredIn = (await headers()).at(-1)!.changes.map((c) => c.leaf.entryId);
     /* RED WHEN: the batch a head this device checked was left by is not read back, so a removal's boundary cannot be judged at the head its raise names. */
     const held = await heldNow(doorsOf(ADA));
-    expect([held.seqOfHead?.(head()), held.seqOfHead?.('ab'.repeat(32))]).toEqual([
+    expect([await held.seqAtHead?.(head()), await held.seqAtHead?.('ab'.repeat(32))]).toEqual([
       (await headers()).at(-1)!.seq,
       null
     ]);
@@ -241,7 +246,10 @@ describe('ANCHORING FROM A DEVICE', () => {
     await anchorTheRecordsHere(
       throughAView({
         ...doorsOf(ADA),
-        leaving: async () => new Map([[bo, { [boundaryKeyOfEntry(bos)]: bos.version }]])
+        leaving: async () => ({
+          boundaries: new Map([[bo, { [boundaryKeyOfEntry(bos)]: bos.version }]]),
+          unchecked: new Set<string>()
+        })
       })
     );
     expect((await headers()).at(-1)!.changes.map((c) => c.leaf.entryId)).toContain(
@@ -705,7 +713,7 @@ describe('THE ONE-A-DAY ANCHOR, ON THE WAY INTO THE COMPANY', { timeout: 120_000
       const d = await acmeDirectory();
       return {
         ...d,
-        dir: { ...d.dir, seats: d.dir.seats.map((x) => (x.seat === ADA.seat ? { ...x, retired: {} } : x)) }
+        dir: { ...d.dir, seats: d.dir.seats.map((x) => (x.seat === ADA.seat ? { ...x, retired: true as const } : x)) }
       };
     };
     /* RED WHEN: a retired seat still on the committee anchors - a batch every device's check stops at. */
@@ -781,46 +789,6 @@ describe('THE ONE-A-DAY ANCHOR, ON THE WAY INTO THE COMPANY', { timeout: 120_000
     expect(log).toEqual(['ada kept a batch', 'ada sent', 'ada anchored']);
     expect(both[0]).toBe(both[1]);
   });
-
-  it("THE NEWEST HEAD LANDED BY A TIME IS READ FROM THE BLOCKS AT THE WALLET'S INDEXER: ONE WHOSE BLOCK THE INDEXER GIVES NO TIME FOR IS NEVER IT, AND ONE THIS DEVICE DID NOT CHECK IS SAID SO", async () => {
-    const X = T + 3000 * 24 * HOUR;
-    await enter(ADA, 'emp_landed_by_l1');
-    await anchorTheRecordsHere(throughAView(at(X)));
-    const first = (await headers()).at(-1)!.seq;
-    await enter(ADA, 'emp_landed_by_l2');
-    await anchorTheRecordsHere(throughAView(at(X + HOUR)));
-    const second = (await headers()).at(-1)!.seq;
-    const held = await heldNow(at(X + HOUR));
-    /* RED WHEN: the newest head landed by a time is not the one whose block was set at or before it. */
-    expect([held.newestLandedBy?.(X + HOUR - 1), held.newestLandedBy?.(X + HOUR)]).toEqual([
-      { seq: first },
-      { seq: second }
-    ]);
-    /* RED WHEN: the directory a removal is judged with does not carry the records' own door, so every removal is refused unjudged. */
-    expect((await acmeDirectoryWithItsFold()).records.newestLandedBy?.(X + HOUR)).toEqual({ seq: second });
-    expect(held.newestLandedBy?.(0)).toBe('none');
-    /* A batch anchored in a block the wallet's indexer gives no time for. */
-    await enter(ADA, 'emp_landed_by_l3');
-    acmeClock.now = () => 0;
-    await anchorTheRecordsHere(throughAView({ ...doorsOf(ADA), now: () => new Date(X + 2 * HOUR) }));
-    expect((await headers()).at(-1)!.seq).toBe(second + 1);
-    /* RED WHEN: a head whose block the indexer gives no time for counts as landed, so it can be the head a removal's raise is held to. */
-    expect((await heldNow(at(X + 2 * HOUR))).newestLandedBy?.(X + 5 * HOUR)).toEqual({ seq: second });
-    /* A head on chain no batch the service gave reaches, landed at X plus three hours: this device's check stops short of it. */
-    const back = head();
-    acmeClock.now = () => X + 3 * HOUR;
-    acmeChain.landAt(
-      headAfter(head(), 'ee'.repeat(32), holdersOf(acmeHeldNow()), tagInATest(EVE.signingSecret as Hex))
-    );
-    const short = await heldNow(at(X + 3 * HOUR));
-    expect(short.stopped).toMatchObject({ stop: 'not-given' });
-    /* RED WHEN: a device whose check stopped short of the newest head landed by a time answers an older head it checked. */
-    expect([short.newestLandedBy?.(X + 4 * HOUR), short.newestLandedBy?.(X + 2 * HOUR)]).toEqual([
-      'unread',
-      { seq: second }
-    ]);
-    acmeChain.landAt(back);
-  });
 });
 
 describe("A COMPANY'S FIRST ANCHOR HOLDS THE RECORDS IT WAS FOUNDED WITH, ENTERED BY ITS FOUNDING SIGNER'S DEVICE", () => {
@@ -846,6 +814,7 @@ describe("A COMPANY'S FIRST ANCHOR HOLDS THE RECORDS IT WAS FOUNDED WITH, ENTERE
           seatBar: 1
         }),
         leaves: leavesOfTheContract,
+        retiredOnChain: noRetirementOnChain,
         anchored: anchoredOver(apiAs('eve'), OTHER, otherChain.read)
       },
       asked
@@ -990,7 +959,7 @@ describe("A COMPANY'S FIRST ANCHOR HOLDS THE RECORDS IT WAS FOUNDED WITH, ENTERE
     );
     const state = signedFoundingState(
       OTHER,
-      sealState({ entries: [] }, newStateBlinding(), KEY, 0),
+      sealState({ entries: [] }, newStateBlinding(assetBlindingOf, `${'2a'.repeat(31)}00`), KEY, 0),
       EVE.signingSecret as Hex
     );
     await (await recordsUnder(OTHER)).put(roster);
@@ -1011,7 +980,7 @@ describe("A COMPANY'S FIRST ANCHOR HOLDS THE RECORDS IT WAS FOUNDED WITH, ENTERE
     /* The service serves a first state another key signed in place of Eve's. */
     const forged = signedFoundingState(
       OTHER,
-      sealState({ entries: [] }, newStateBlinding(), KEY, 0),
+      sealState({ entries: [] }, newStateBlinding(assetBlindingOf, `${'2a'.repeat(31)}00`), KEY, 0),
       newSigningKeypair().secret
     );
     /* RED WHEN: a device enters a first state its own seat did not sign as the one it founded the company with. */
@@ -1059,6 +1028,7 @@ describe("A COMPANY'S FIRST ANCHOR HOLDS THE RECORDS IT WAS FOUNDED WITH, ENTERE
             seatBar: 1
           }),
           leaves: leavesOfTheContract,
+          retiredOnChain: noRetirementOnChain,
           anchored: anchoredOver(apiAs('eve'), OTHER, () => ({ ...otherChain.read(), deployed }))
         },
         { founding: true }
@@ -1068,7 +1038,7 @@ describe("A COMPANY'S FIRST ANCHOR HOLDS THE RECORDS IT WAS FOUNDED WITH, ENTERE
       seats: [EVE.seat.toLowerCase()],
       threshold: 1,
       updates: 0,
-      ranSecondStep: false
+      ranALaterStep: false
     });
     expect(foundedOnChainHere(await deployedAs(onHerDevice))).toBeNull();
     const noSeat =
@@ -1083,7 +1053,7 @@ describe("A COMPANY'S FIRST ANCHOR HOLDS THE RECORDS IT WAS FOUNDED WITH, ENTERE
     /* RED WHEN: a threshold other than one - none, so an update needs no signature - founds a company. */
     expect(foundedOnChainHere(await deployedAs({ ...onHerDevice, threshold: 0 }))).toMatch(noSeat);
     /* RED WHEN: an account deployed already running its anchor - so its first anchor needed no signature of the founding wallet - founds a company. */
-    expect(foundedOnChainHere(await deployedAs({ ...onHerDevice, ranSecondStep: true }))).toMatch(noSeat);
+    expect(foundedOnChainHere(await deployedAs({ ...onHerDevice, ranALaterStep: true }))).toMatch(noSeat);
     /* RED WHEN: a first state whose committee was already updated in the deploy's block - by a committee the deploy named - founds a company. */
     expect(foundedOnChainHere(await deployedAs({ ...onHerDevice, updates: 1 }))).toMatch(noSeat);
     /* RED WHEN: an account deployed seating another seat, or two, founds a company. */

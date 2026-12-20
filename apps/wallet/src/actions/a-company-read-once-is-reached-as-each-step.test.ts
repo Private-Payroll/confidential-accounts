@@ -1,22 +1,24 @@
-import { describe, expect, it, vi } from 'vitest';
 import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
-import type { ActIntent } from 'midnight-identity/profile/request';
-import type { StepContext } from './definition.js';
 import { seatKeysFor } from 'midnight-identity/profile/seat-keys';
-import { stepOverItsCall } from './step-views.test-support.js';
+import { describe, expect, it, vi } from 'vitest';
+
+import type * as companyJudgesModule from '../../../../packages/web-shared/src/company-judges.js';
+import { aServedAccount } from '../../../../src/testing/a-sealed-account-of-members.js';
+import { aWorkerAnswering } from '../../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
+import { holdersAdopting } from '../../../../src/testing/account-holders-adopting.js';
+import { bodyList } from '../../../../src/testing/answer-body.js';
+import { accountAddressFrom } from '../../../../src/testing/branded-ids.js';
+import { aChainServing, aStepContext, intent } from './a-company-reach.test-support.js';
+import type { CompanyReach } from './company-reach.js';
+import type { StepContext } from './definition.js';
 import { pinnedIn } from './seats-the-words-make.test-support.js';
 
-/*
- * **A COMPANY IS READ ONCE FOR EACH STEP, THROUGH THAT STEP'S OWN VIEW, AND NEVER KEPT INTO THE NEXT.** An action
- * reads its company in each step that needs it, through the view the step was given, and every ask of the same step
- * is answered by that one read. Every call and send it makes reaches the page with the step's own number, so the page
- * says the step the action is really on. The company's judges are stood in only to make one read of their own through
- * the view the read hands them.
- */
+// A company is read once for each step, through that step's own view, and never kept into the next; every call
+// reaches the page with the step's own number. The judges are stood in to make one read through the view.
 
 vi.mock('../../../../packages/web-shared/src/company-judges.js', async (real) => ({
-  ...(await real<typeof import('../../../../packages/web-shared/src/company-judges.js')>()),
+  ...(await real<typeof companyJudgesModule>()),
   companyJudges: (d: { view: (id: string) => { list: (kind: 'proposals') => Promise<unknown> } }) => ({
     companyKeysFor: async () => ({}),
     probe: () => d.view('acc_1').list('proposals')
@@ -39,64 +41,52 @@ const SEAT = {
   blinding: '03'.repeat(32),
   scope: '04'.repeat(32)
 };
-const SEALED = { id: 'acc_1', companyLabel: LABEL, contractAddress: ACCOUNT, wrappedKeys: [] };
+const SEALED = aServedAccount('acc_1', [], { companyLabel: LABEL, contractAddress: ACCOUNT });
 const why = (key: string) => ({ key });
 
 const world = () => {
-  const seen: Array<[number, string]> = [];
+  const seen: [number, string][] = [];
   let reads = 0;
-  const chain = {
+  const chain = aChainServing({
     indexer: { indexerUri: 'https://indexer.example', indexerWsUri: 'wss://indexer.example' },
     holders: async () => {
       reads += 1;
-      return {
-        seats: [LEAF],
-        committee: [],
-        threshold: 1,
-        approvals: 1,
-        vaultThresholds: [],
-        adoptedVaults: [],
-        account: ACCOUNT,
-        founding: LEAF
-      } as never;
+      return { ...holdersAdopting([]), seats: [LEAF], account: accountAddressFrom(ACCOUNT), founding: LEAF };
     },
     callState: async () => null
-  };
-  const builder = { ownSeat: async () => LEAF } as never;
+  });
+  const builder = aWorkerAnswering({ ownSeat: async () => LEAF });
   const at = (step: number): StepContext => {
     const call = async (method: string, path: string, body?: string) => {
       seen.push([step, `${method} ${path}`]);
       /* The service as a view reads it first: no directory filed yet, and no record entered. */
       if (path.endsWith('/directory')) return { status: 200, body: { filings: [] } };
       if (path.endsWith('/manifest/newest'))
-        return { status: 200, body: { versions: (JSON.parse(body!) as { records: unknown[] }).records.map(() => 0) } };
+        return { status: 200, body: { versions: bodyList(JSON.parse(body ?? '{}'), 'records').map(() => 0) } };
       return { status: 200, body: SEALED };
     };
-    return stepOverItsCall({
-      intent: { name: 'give-vault-keys', fields: { record: 'acc_1', company: LABEL, account: ACCOUNT } } as ActIntent,
-      asker: { origin: 'https://app.example', name: 'Payroll', rdns: 'example.payroll' },
-      person: 'usr_a',
+    return aStepContext({
+      intent: intent('give-vault-keys', { record: 'acc_1', company: LABEL, account: ACCOUNT }),
       held: { identity, secret },
-      at: { step, steps: 5 },
-      signal: new AbortController().signal,
-      relay: async () => {},
+      step,
+      steps: 5,
+      relay: async () => undefined,
       call,
-      tell: () => {},
-      keyring: {
-        open: () => ({ read: () => pinnedIn({ accounts: { acc_1: SEAT } }, LABEL, ACCOUNT) }) as never,
-        keep: async () => {}
-      }
-    }) as unknown as StepContext;
+      tell: () => undefined,
+      keys: pinnedIn({ accounts: { acc_1: SEAT } }, LABEL, ACCOUNT)
+    });
   };
   return { seen, reads: () => reads, chain, builder, at };
 };
 
-const throughEveryDoor = async (r: {
-  stepView: { current(): { list(kind: string): Promise<unknown> } };
-  judges: unknown;
-}) => {
+/* The judges as this file stands them in: one read through the view. */
+const probes = (judges: unknown): judges is { probe: () => Promise<unknown> } =>
+  typeof judges === 'object' && judges !== null && 'probe' in judges && typeof judges.probe === 'function';
+
+const throughEveryDoor = async (r: CompanyReach) => {
   await r.stepView.current().list('people');
-  await (r.judges as { probe: () => Promise<unknown> }).probe();
+  if (!probes(r.judges)) throw new Error('the judges are not the stand-in this file makes');
+  await r.judges.probe();
 };
 const LATER = (step: number) => [
   [step, 'GET /api/accounts/acc_1/people'],
@@ -107,7 +97,7 @@ describe("a company is read once for each step, through the step's own view", ()
   it("giving vault keys reads the company again in a later step, and hands the page each call with that step's number", async () => {
     const w = world();
     const keys = vaultKeysSteps(
-      { chain: () => w.chain, builder: () => w.builder, now: () => 1 } as never,
+      { chain: () => w.chain, builder: () => w.builder, now: () => 1 },
       why,
       'act.give-vault-keys'
     );
@@ -119,7 +109,7 @@ describe("a company is read once for each step, through the step's own view", ()
     expect(later).not.toBe(first);
     expect(w.reads()).toBeGreaterThan(readsAtFirst);
     w.seen.length = 0;
-    await throughEveryDoor(later as never);
+    await throughEveryDoor(later);
     /* RED WHEN: a read through the step's view or a judge's own read a later step makes reaches the page tagged with another step. */
     expect(w.seen).toEqual(LATER(4));
   });

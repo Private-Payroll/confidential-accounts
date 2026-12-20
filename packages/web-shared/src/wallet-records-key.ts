@@ -1,40 +1,24 @@
-/**
- * **ASKING THE SIGNED-IN PERSON'S OWN WALLET TO SIGN THEIR RECORDS KEY FOR THE
- * SEAT THEY HOLD, AND TO SAY WHO HOLDS THE COMPANY'S ACCOUNT NOW.**
- *
- * Asked right before a vault's secret is approved. The page names the company,
- * the account that carries it and this person's seat on it; the wallet reads
- * the account off the chain itself, refuses a seat the account does not hold
- * now, and on the person's press hands back the signed statement and the
- * committee and seats it read. No key crosses.
- *
- * When a vault's secret is about to be approved the page names that vault too,
- * and the wallet reads who holds it and which account it is pinned to, off the
- * chain itself; an answer that does not carry that read is refused.
- *
- * Every expectation the answer is checked against is this page's own: where it
- * is, the nonce it chose, the company, the account, the seat and the vault it
- * asked about.
- */
-import { REQUEST_SCHEMA, type FirstSecretShown, type InvitedBy } from 'midnight-identity/profile/request';
+/** Asks the signed-in person's own wallet to sign their records key for the seat they hold and to say who holds the
+ * company's account now, every answer checked against this page's own expectations; no key crosses. */
 import {
-  readHoldersAnswer,
-  readRecordsKeyAnswer,
+  type AddressesAndBalancesShown,
+  readAddressesAndBalancesAnswer
+} from 'midnight-identity/profile/addresses-and-balances';
+import type { AccountAddress, CompanyLabel, VaultAddress } from 'midnight-identity/profile/company-label';
+import {
   type AccountHoldersRead,
-  type AccountPaymentFacts,
   type AccountRoleEntry,
   type AccountSeats,
   type DirectoryEntryStatement,
+  readHoldersAnswer,
+  readRecordsKeyAnswer,
   type RecordsKeyStatement,
   type VaultHolders
 } from 'midnight-identity/profile/records-key';
-import type { AccountAddress, CompanyLabel, VaultAddress } from 'midnight-identity/profile/company-label';
+import { type FirstSecretShown, type InvitedBy, REQUEST_SCHEMA } from 'midnight-identity/profile/request';
 import type { WalletIndexer } from 'midnight-identity/profile/unlock';
-import {
-  readAddressesAndBalancesAnswer,
-  type AddressesAndBalancesShown
-} from 'midnight-identity/profile/addresses-and-balances';
-import { toHex, randomBytes } from '../../../src/core/crypto.js';
+
+import { randomBytes, toHex } from '../../../src/core/crypto.js';
 import { askWallet, type Openable, type WalletDialog } from './wallet-sign-in.js';
 
 /** How long the wallet has to answer. */
@@ -63,21 +47,11 @@ export interface RecordsKeyAsked {
   readonly vault?: VaultAddress;
   /** This person's filing key, when their directory entry is to be signed in the same press. */
   readonly signingKey?: string;
-  /**
-   * The invitation this person joined by - the inviting signer's committee key
-   * and the entry their wallet signed, from the signed invitation - for a
-   * wallet that has not kept this company's account yet. It keeps the account
-   * that invitation names, and signs for no other; with neither, it signs
-   * nothing.
-   */
+  /** The invitation this person joined by, for a wallet that has not kept this company's account yet: it keeps the
+   * account that invitation names, and signs for no other. */
   readonly invitedBy?: InvitedBy;
-  /**
-   * Who will hold `vault`'s secret, given only when this ask is made before
-   * that vault's first secret is raised or approved: each records key the
-   * secret will be sealed to, with the name this page holds for it. The wallet
-   * shows them to the person. A confirmation, not a lock: this page holds the
-   * seat's own key and the chain accepts the approval on that alone.
-   */
+  /** Each records key `vault`'s first secret will be sealed to, with its name here, shown to the person: a
+   * confirmation, not a lock, since the chain accepts the approval on the seat's own key alone. */
   readonly firstSecret?: FirstSecretShown;
   readonly atOrigin: string;
   readonly name: string;
@@ -206,8 +180,8 @@ class WalletDidNotSayWhoHolds extends Error {
 export interface HoldersAsked {
   readonly company: CompanyLabel;
   readonly account: AccountAddress;
-  /** Entries of the account's record of payments to ask about; the answer then says which it holds, and its pay-key commitment. */
-  readonly movements?: readonly string[];
+  /** Asks whether the founding seat's sealing key and its wrap of the pay key are on the account. */
+  readonly foundingSealed?: true;
   /** Entries of the account's map of roles to ask about; the answer then says what the account holds under each. */
   readonly roles?: readonly string[];
   readonly atOrigin: string;
@@ -220,19 +194,16 @@ export interface HoldersAsked {
 /** What comes back, checked: who holds the account, what it has adopted, and the account it was read for. */
 export interface HoldersRead {
   readonly holders: AccountHoldersRead;
-  /** Present exactly when the ask named entries of the account's record of payments. */
-  readonly payments?: AccountPaymentFacts;
+  /** Present exactly when the ask asked whether the founding seat has sealed. */
+  readonly foundingSealed?: boolean;
   /** Present exactly when the ask named entries of the account's map of roles: each one, in the order asked. */
   readonly roles?: readonly AccountRoleEntry[];
   /** The indexer the wallet read through, which this device reads the company's vaults through; null when it said none. */
   readonly indexer: WalletIndexer | null;
 }
 
-/**
- * **WHO HOLDS THE COMPANY NOW, AS THE PERSON'S OWN WALLET READS THE CHAIN.**
- * Answered with no press: nothing private is asked for and nothing is signed.
- * Asked afresh for every read that believes a filing, and never kept.
- */
+/** Who holds the company now, as the person's own wallet reads the chain: answered with no press, since nothing
+ * private is asked and nothing is signed. Asked afresh for every read that believes a filing. */
 export async function askWalletWhoHolds(
   view: Openable,
   walletOrigin: string,
@@ -253,7 +224,7 @@ export async function askWalletWhoHolds(
       expiresAt: now() + HOLDERS_WINDOW_MS,
       company: ask.company,
       account: ask.account,
-      ...(ask.movements === undefined ? {} : { movements: [...ask.movements] }),
+      ...(ask.foundingSealed === undefined ? {} : { foundingSealed: ask.foundingSealed }),
       ...(ask.roles === undefined ? {} : { roles: [...ask.roles] })
     }),
     dialog
@@ -263,7 +234,7 @@ export async function askWalletWhoHolds(
     expectingNonce: nonce,
     company: ask.company,
     account: ask.account,
-    ...(ask.movements === undefined ? {} : { movements: ask.movements }),
+    ...(ask.foundingSealed === undefined ? {} : { foundingSealed: ask.foundingSealed }),
     ...(ask.roles === undefined ? {} : { roles: ask.roles })
   });
   if (!read.ok) {
@@ -272,7 +243,7 @@ export async function askWalletWhoHolds(
   }
   return {
     holders: read.holders,
-    ...(read.payments === undefined ? {} : { payments: read.payments }),
+    ...(read.foundingSealed === undefined ? {} : { foundingSealed: read.foundingSealed }),
     ...(read.roles === undefined ? {} : { roles: read.roles }),
     indexer: read.indexer
   };
@@ -304,21 +275,9 @@ interface AddressesAndBalancesAsked {
   readonly nonce?: string;
 }
 
-/**
- * **WHERE THE PERSON'S WALLET RECEIVES PRIVATELY, AND WHAT IT HOLDS, AFTER
- * THEIR PRESS.** The wallet shows the person its private receiving address and
- * every token it holds on each side, and hands them over only on one press on
- * its own screen, every time this is asked. Which of their wallets answers is
- * theirs to choose there. What comes back is checked against this page's own
- * origin and nonce, and is `AddressesAndBalancesShown`
- * (`midnight-identity/profile/addresses-and-balances`): the private address,
- * the amounts each marked `private` or `public`, and the moment each side was
- * read, or `null` for a side the wallet could not read - which is not known,
- * never zero. An answer carrying the public address is not believed. A refusal,
- * a decline or a wallet that never answers throws (`WalletClosed`, or
- * `WalletDidNotShowAddressesAndBalances` for an answer not believed), and
- * nothing is handed over.
- */
+/** Where the person's wallet receives privately and what it holds, handed over only on their press each time; a side
+ * it could not read is null, never zero, and an answer carrying the public address is not believed.
+ * @throws `WalletClosed` on a refusal, a decline or no answer; `WalletDidNotShowAddressesAndBalances` when not believed. */
 export async function askWalletForAddressesAndBalances(
   view: Openable,
   walletOrigin: string,

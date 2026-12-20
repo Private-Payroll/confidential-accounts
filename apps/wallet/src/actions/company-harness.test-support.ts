@@ -9,12 +9,12 @@ import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
 import { signJoinCode } from 'midnight-identity/profile/join-code';
 import { type ActIntent, intentShapeOf, routeOf } from 'midnight-identity/profile/request';
 import type * as SeatKeys from 'midnight-identity/profile/seat-keys';
+import { seatKeysFor } from 'midnight-identity/profile/seat-keys';
 import type * as Unlock from 'midnight-identity/profile/unlock';
 import { checkShieldedAddress } from 'midnight-identity/wallet/address-shape';
 import { afterAll, beforeAll, vi } from 'vitest';
 
 import { pureCircuits } from '../../../../contracts/managed/contract/index.js';
-import { recordsReaderOf } from '../../../../packages/web-shared/src/deposit-on-device.js';
 import { spendingPolicyKeysOf } from '../../../../packages/web-shared/src/governed-call-arguments.js';
 import { inviteHere } from '../../../../packages/web-shared/src/invitation-on-device.js';
 import {
@@ -28,6 +28,7 @@ import { superAdminWorkerOver } from '../../../../packages/web-shared/src/super-
 import { fileVaultInfoHere } from '../../../../packages/web-shared/src/vault-info-filed-here.js';
 import { vaultInfoRecordsFor } from '../../../../packages/web-shared/src/vault-info-here.js';
 import { judgeIn } from '../../../../packages/web-shared/src/vault-page-doors.js';
+import { LEDGER_PARAMETERS_HEADER } from '../../../../packages/web-shared/src/vault-private-deposit.js';
 import type {
   InvitedSeatOnTheWire,
   VaultBuilderClient
@@ -40,10 +41,13 @@ import type { SealedRun } from '../../../../src/core/types.js';
 import { MidnightCommitments } from '../../../../src/midnight/commitments.js';
 import { startNonceSecret } from '../../../../src/midnight/company-nonce-secret.js';
 import { theNetwork } from '../../../../src/midnight/network.js';
+import { sealingKeyPairOf, sealPayKeyTo } from '../../../../src/midnight/on-chain-seal.js';
+import { payKeyCommitmentOf } from '../../../../src/midnight/pay-key-commitment.js';
 import { SealedNotePool } from '../../../../src/midnight/vault-pool.js';
 import {
   chainRead,
   fileDatabase,
+  FIRST_PAY_KEY,
   mountTheVaultRecords
 } from '../../../../src/server/a-company-of-two-seats.test-support.js';
 import { ACME, acmeChain, acmeReads, ORIGIN } from '../../../../src/server/a-company-of-two-seats.test-support.js';
@@ -65,8 +69,10 @@ import {
   KEY,
   LABEL,
   openOnTheChain,
+  openRunsOnTheChain,
   paidOnChain,
   paidWholeOnTheChain,
+  payKeysOnTheChainNow,
   policiesSetOnTheChain,
   recoveryBuiltBy,
   rolesOnTheChain,
@@ -78,23 +84,27 @@ import {
   theChain,
   theInviteeTakesTheSeatHere,
   vaultBuiltBy,
-  vaultsAdoptedOnTheChain
+  vaultsAdoptedOnTheChain,
+  wrapsOnTheChainOf
 } from '../../../../src/server/a-company-whose-signers-change-on-the-chain.test-support.js';
 import { companyCheck } from '../../../../src/server/readers-route.js';
 import { runRoutes } from '../../../../src/server/run-routes.js';
 import { directoryOf as directoryNowOf } from '../../../../src/server/seat-directory-route.js';
 import { type AnchorDoorsBare, throughAView } from '../../../../src/testing/anchor-doors-through-a-view.js';
 import { bodyField, bodyString } from '../../../../src/testing/answer-body.js';
+import { payKeysReadOff } from '../../../../src/testing/pay-keys-a-wallet-reads-off-the-chain.js';
 import { unshieldedPayeeFor } from '../../../../src/testing/payees.js';
 import { portOf } from '../../../../src/testing/port-of.js';
 import { anchorFunctions, anchorSentInATest } from '../../../../src/testing/record-tree-double.js';
 import { signedInByTheTestHeader } from '../../../../src/testing/signed-in-here.js';
 import { storeReachOver, writesOver } from '../../../../src/testing/writes-over-a-send.js';
+import { FOUNDING_SEAT } from '../keyring/founding-seat.js';
 import type { CompanyChain } from './company-reach.js';
-import { companyKeyOf, companyReachFor, keptReach } from './company-reach.js';
+import { companyReachFor, keptReach } from './company-reach.js';
 import { type ActionDefinition, type ActionStep, type StepContext, StepRefused, type Words } from './definition.js';
 import { ownWalletOver } from './own-wallet-double.test-support.js';
 import { carriedNotAsHeld, loggedInSendOrder, recordsCarried } from './records-carried.test-support.js';
+import { MOST_SEATS } from './seat-invited-seat-found.js';
 import { madeByTheWords, pinnedIn } from './seats-the-words-make.test-support.js';
 import { stepOverItsCall } from './step-views.test-support.js';
 import { rebuildDoorsIn, upkeepSteps } from './upkeep.js';
@@ -117,6 +127,7 @@ const madeDouble = <T>(double: T | null): T => {
 };
 vi.mock('../chain/company-chain.js', () => ({ liveCompanyChain: () => doubles.chain }));
 vi.mock('../chain/vault-builder-client.js', () => ({ walletVaultBuilder: () => doubles.builder }));
+/* The own wallet's ledger reads the test's calls as JSON: these counts do not prove the ledger reads a proven call's bytes. */
 vi.mock('../chain/balance-doors.js', () => ({ liveBalanceDoors: () => madeDouble(doubles.ownWallet)() }));
 /* Each seated wallet's words make the company's seat it holds. */
 vi.mock('midnight-identity/profile/seat-keys', async (real) => {
@@ -451,6 +462,17 @@ const coinSecretOf = (w: Wallet): Hex => {
 /** The shielded address a wallet of this company is invited at. */
 export const addressOfWallet = (w: Wallet): string => addressFor(w.identity.moneyAt(0).zswap, NETWORK).bech32;
 
+/* The sealing key each seat taken by an invitation published on the account, by its leaf, as its own wallet makes it. */
+const sealingKeyOfTakenSeat = new Map<string, Uint8Array>();
+/* The sealing key of the seat of `w` that signs with `signingSecret`, as that wallet makes it from its words. */
+const sealingKeyOfSeat = (w: Wallet, signingSecret: string): Uint8Array => {
+  const n = Array.from({ length: MOST_SEATS }, (_, i) => i).find(
+    (i) => toHex(seatKeysFor(w.identity, LABEL, i).signingSecret).toLowerCase() === signingSecret.toLowerCase()
+  );
+  if (n === undefined) throw new Error('no seat of this wallet signs with the secret named');
+  return sealingKeyPairOf(seatKeysFor(w.identity, LABEL, n).sealingSeed).publicKey;
+};
+
 /* The proof the invitee's wallet hands the chain to take a seat: here, the facts the chain double checks. */
 const seatProofFrom =
   (invitees: () => readonly Wallet[]) =>
@@ -459,6 +481,7 @@ const seatProofFrom =
     if (invitee === undefined) throw new Error('the proof was built with a coin key the address does not hold');
     const leaf = storedSignerLeaf(input.material, MidnightCommitments).toLowerCase();
     committeeKeyOfLeaf.set(leaf, committeeKeyFor(invitee.identity, LABEL));
+    sealingKeyOfTakenSeat.set(leaf, sealingKeyOfSeat(invitee, input.material.signingSecret));
     return Buffer.from(
       JSON.stringify({
         proposal: input.proposal,
@@ -496,12 +519,16 @@ const notBuiltHere = (ask: string) => (): never => {
 };
 const NOTHING_ELSE_ANSWERED = {
   proofsInProgress: notBuiltHere('proofsInProgress'),
+  payKeyCommitmentOf: notBuiltHere('payKeyCommitmentOf'),
+  payKeyLinkedFrom: notBuiltHere('payKeyLinkedFrom'),
   deploy: notBuiltHere('deploy'),
   handover: notBuiltHere('handover'),
+  depositCoin: notBuiltHere('depositCoin'),
   deposit: notBuiltHere('deposit'),
   commitments: notBuiltHere('commitments'),
   stepKept: notBuiltHere('stepKept'),
   chainAtOneBlock: notBuiltHere('chainAtOneBlock'),
+  sealingKeys: notBuiltHere('sealingKeys'),
   secretIsTheVaults: notBuiltHere('secretIsTheVaults'),
   notesForPayment: notBuiltHere('notesForPayment'),
   paymentsFit: notBuiltHere('paymentsFit'),
@@ -514,7 +541,6 @@ const NOTHING_ELSE_ANSWERED = {
   policyBarKey: notBuiltHere('policyBarKey'),
   governedCall: notBuiltHere('governedCall'),
   clearRun: notBuiltHere('clearRun'),
-  periodTotal: notBuiltHere('periodTotal'),
   runCharged: notBuiltHere('runCharged'),
   lastRecovery: notBuiltHere('lastRecovery'),
   paidLeaves: notBuiltHere('paidLeaves'),
@@ -542,10 +568,11 @@ const accountListsNoRetiredVault: Parameters<typeof superAdminWorkerOver>[0] = a
 const builderFor = (
   s: Seat | null,
   seated: () => Map<string, string>,
-  invitees: () => readonly Wallet[]
+  invitees: () => readonly Wallet[],
+  sealingKeyOf: (leaf: string) => Uint8Array | null
 ): VaultBuilderClient => ({
   ...NOTHING_ELSE_ANSWERED,
-  ...(s === null ? {} : { ...deviceOf(s).builder, ...recoveryBuiltBy(s), ...vaultBuiltBy(s) }),
+  ...(s === null ? {} : { ...deviceOf(s).builder, ...recoveryBuiltBy(s), ...vaultBuiltBy(s, sealingKeyOf) }),
   ...anchorFunctions,
   anchor: anchorSentInATest,
   ownSeat: async (m: { signingSecret: string; blinding: string; scope: string }) =>
@@ -564,6 +591,53 @@ const builderFor = (
       status: 'fulfilled',
       value: spendingPolicyKeysOf({ accountPure: pureCircuits }, input)
     })),
+  /* Where the account records each seat's retirement, made with the account's own function, as the device's worker makes it. */
+  retiredSeatKeys: async (seats: readonly string[]) =>
+    seats.map((seat) => toHex(pureCircuits.retiredSeatKeyOf(fromHex(seat as Hex))).toLowerCase()),
+  /* Both contracts at one block: a vault deployed through the service as deployed, any other this company holds as `vaultOnChain` holds it. */
+  chainAtOneBlock: async (input: Parameters<VaultBuilderClient['chainAtOneBlock']>[0]) =>
+    (s === null ? null : await vaultBuiltBy(s, sealingKeyOf).chainAtOneBlock(input)) ?? {
+      blockHash: 'b',
+      vaultState: '',
+      zswapState: '',
+      parameters: Buffer.from(`${LEDGER_PARAMETERS_HEADER}..`).toString('base64'),
+      accountState: acmeChain.head(),
+      account: ADDRESS
+    },
+  /* A wrap of the newest pay key sealed by this seat, as its own wallet sends it straight to the chain. */
+  sealToSeat: async (input: Parameters<VaultBuilderClient['sealToSeat']>[0]) =>
+    Buffer.from(
+      JSON.stringify({
+        signer: s?.seat,
+        order: {
+          circuit: 'sealToSeat',
+          recipient: input.wrap.recipient,
+          wrap: input.wrap.sealed,
+          payKey: input.wrap.payKey
+        }
+      })
+    ).toString('base64'),
+  /* The chain's pay-key epochs; each seat with a sealing key holds its own wrap of the first, as founding and seating leave it, and every wrap sealed since. */
+  payKeyWraps: async () => ({
+    newest: {
+      epoch: payKeysOnTheChainNow().length - 1,
+      commitment: payKeyCommitmentOf(payKeysOnTheChainNow().at(-1)!)
+    },
+    seats: [...new Set([...seated().values(), ...sealingKeyOfTakenSeat.keys()])].map((leaf) => {
+      const sealingKey = sealingKeyOf(leaf.toLowerCase());
+      if (sealingKey === null) return { leaf: leaf as Hex, sealingKey: null, wraps: [] };
+      const wrap = sealPayKeyTo({ account: ADDRESS as Hex, seat: leaf as Hex, key: FIRST_PAY_KEY, sealingKey });
+      return { leaf: leaf as Hex, sealingKey: toHex(sealingKey), wraps: [toHex(wrap), ...wrapsOnTheChainOf(leaf)] };
+    }),
+    openRuns: openRunsOnTheChain(),
+    runsPastTheirTime: []
+  }),
+  /* The account's `sealingKeys` as each seat's own wallet publishes them, seeded here until a seat publishes its own. */
+  sealingKeys: async (_state: string, seats: readonly string[]) =>
+    seats.map((leaf) => {
+      const key = sealingKeyOf(leaf.toLowerCase());
+      return key === null ? null : toHex(key).toLowerCase();
+    }),
   vaultOnChain: async () => vaultAsTheIndexerHoldsIt(),
   vaultsOnChain: async ({ vaults }: { vaults: readonly string[] }) => {
     const unreadable = vaults.find((v) => VAULTS_UNREADABLE.has(v.toLowerCase()));
@@ -683,6 +757,8 @@ const contextFor = (
       if (typeof link === 'string') linksShown.push(link);
     },
     confirm: async () => undefined,
+    /* The person pays a call's fee from their own DUST when the service's sponsorship does not, as a seal needs. */
+    confirmFee: async () => true,
     releaseReadKeys: () => undefined,
     sentByTheWallet: () => undefined,
     seenOnTheChain: () => undefined,
@@ -1009,18 +1085,20 @@ const chainHolding = (vaults: readonly Hex[]): CompanyChain => ({
   callState: async () => ({ blockHash: 'b', accountState: acmeChain.head(), parameters: 'PP' }),
   roles: async (_a, _l, keys) => rolesOnTheChain(keys),
   /* The account's record of payments as the test's chain holds it: the entries paid, and the rounds it holds open of the proposals the company filed. */
-  payments: async (_a, _l, entries) => {
+  payments: async () => {
     const rounds = await theChain(
       (await keptNow.at(CO).read((reads) => reads.listProposals())).map((p) => String(p.chainId).toLowerCase())
     );
-    return {
-      payKeyCommitment: null,
-      held: entries.filter((e) => paidOnChain.has(e.toLowerCase())),
+    const paid = new Set(paidOnChain);
+    return (entries) => ({
+      ...payKeysReadOff(payKeysOnTheChainNow()),
+      held: entries.filter((e) => paid.has(e.toLowerCase())),
+      heldBefore: [],
       openRounds: Object.keys(rounds)
         .filter((id) => rounds[id]!.held === 'open')
         .sort(),
-      entries: paidOnChain.size
-    };
+      entries: paid.size
+    });
   },
   indexer: { indexerUri: 'https://indexer.example', indexerWsUri: 'wss://indexer.example' }
 });
@@ -1069,13 +1147,9 @@ const vaultStartedBy =
     const fields = { record: CO, company: LABEL as string, account: ADDRESS as string };
     const ctx = contextFor(ada, { name: 'invite', fields }, { step: 1, steps: 1 }, call, {});
     const r = await keptReach((c) => companyReachFor(c, chain, builder, why)).at(ctx);
-    const key = companyKeyOf(
-      { held: { identity: ada.identity, secret: ada.secret }, asker: ctx.asker },
-      LABEL,
-      ADDRESS
-    );
+    const { publicKey } = sealingKeyPairOf(seatKeysFor(ada.identity, LABEL, r.seat.seat ?? FOUNDING_SEAT).sealingSeed);
     const doors = rebuildDoorsIn(ctx, r, {});
-    await doors.records('nonce-secret').put(vault, startNonceSecret(vault, [recordsReaderOf(fromHex(key))]));
+    await doors.records('nonce-secret').put(vault, startNonceSecret(vault, [{ seat: r.leaf, sealingKey: publicKey }]));
     await new SealedNotePool(
       doors.records('pool'),
       { signerId: doors.me.signerId, wrappingSecret: doors.me.wrappingSecret },
@@ -1220,15 +1294,6 @@ export function aCompanyOf(records: CompanySize, served: { readonly vaultRows?: 
 
   const seated = (): Map<string, string> => new Map(seats().map((s) => [s.signingSecret.toLowerCase(), s.seat]));
   const builders = new Map<string, VaultBuilderClient>();
-  const builderOf = (s: Seat | null): VaultBuilderClient => {
-    const key = s?.person ?? '';
-    if (!builders.has(key))
-      builders.set(
-        key,
-        builderFor(s, seated, () => invitees)
-      );
-    return builders.get(key)!;
-  };
   const chain = chainHolding(vaults);
   const service = serviceFor(() => vaultBase);
   const wallet = (person: string): Wallet => {
@@ -1242,6 +1307,21 @@ export function aCompanyOf(records: CompanySize, served: { readonly vaultRows?: 
       }
     }
     return wallets.get(person)!;
+  };
+  const sealingKeyOf = (leaf: string): Uint8Array | null => {
+    const s = seats().find((x) => x.seat.toLowerCase() === leaf);
+    return s === undefined
+      ? (sealingKeyOfTakenSeat.get(leaf) ?? null)
+      : sealingKeyOfSeat(wallet(s.person), s.signingSecret);
+  };
+  const builderOf = (s: Seat | null): VaultBuilderClient => {
+    const key = s?.person ?? '';
+    if (!builders.has(key))
+      builders.set(
+        key,
+        builderFor(s, seated, () => invitees, sealingKeyOf)
+      );
+    return builders.get(key)!;
   };
   const fields = { record: CO, company: LABEL as string, account: ADDRESS as string };
 

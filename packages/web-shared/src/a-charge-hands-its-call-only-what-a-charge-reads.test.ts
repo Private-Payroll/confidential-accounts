@@ -14,14 +14,18 @@ import {
   type CallHanded,
   recordHandedIn
 } from '../../../src/testing/a-call-builder-that-builds-nothing.js';
-import { anAccountLedger } from '../../../src/testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
+import {
+  anAccountLedger,
+  payKeyEpochsOf
+} from '../../../src/testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
 import { TEST_TOKEN } from '../../../src/testing/assets.js';
 import { TEST_SETTINGS } from '../../../src/testing/served-state.js';
 import type { GovernedCallDeps } from './governed-call-builder.js';
 import { buildClearRun, type RunToChargeOnTheWire } from './run-charge-builder.js';
 
 const VAULT = 'a1'.repeat(32);
-const BLINDING = 'b1'.repeat(32);
+const PAY_KEY = 'd1'.repeat(32);
+const BLINDING = toHex(P.assetBlindingOf(fromHex(PAY_KEY)));
 const FRESH = 'f1'.repeat(32);
 const NOW = 1_800_000_000n;
 const OPENING = {
@@ -36,7 +40,7 @@ const OPENING = {
 const LEAVES = ['01'.repeat(32), '02'.repeat(32)];
 const AMOUNTS = [400n, 250n];
 /** The fields of the record a charge reads, and those it never reads. */
-const READ = ['assetBlinding', 'assetId', 'legTaken', 'periodSpent', 'policy'];
+const READ = ['assetBlinding', 'assetId', 'legTaken', 'payKeys', 'periodSpent', 'policy', 'totalBlinding'];
 const NEVER_READ = [
   'secretKey',
   'blinding',
@@ -60,8 +64,19 @@ const aRunOpen = () => {
   const policy = policyOpeningFromWire(OPENING);
   const policyKey = toHex(P.policyKeyOf(fromHex(VAULT), P.assetKeyOf(fromHex(TEST_TOKEN), fromHex(BLINDING))));
   const ledger = anAccountLedger({
-    openProposals: { member: (k) => toHex(k) === toHex(id), lookup: () => new Uint8Array(32).fill(9) },
-    signerRoles: { member: (k) => toHex(k) === policyKey, lookup: () => P.policyCommitmentOf(policy) }
+    proposals: { member: (k) => toHex(k) === toHex(id) },
+    proposalState: {
+      member: (k) => toHex(k) === toHex(id),
+      lookup: () => ({
+        placedBy: new Uint8Array(32),
+        releaseNeeded: 0n,
+        releaseApprovals: 0n,
+        releaseRemovals: 0n,
+        charged: false
+      })
+    },
+    signerRoles: { member: (k) => toHex(k) === policyKey, lookup: () => P.policyCommitmentOf(policy) },
+    payKeyEpochs: payKeyEpochsOf([toHex(P.payKeyCommitmentOf(fromHex(PAY_KEY)))])
   });
   const run: RunToChargeOnTheWire = {
     proposal: toHex(id),
@@ -72,6 +87,7 @@ const aRunOpen = () => {
     closesAt: String(window.closesAt),
     asset: TEST_TOKEN,
     assetBlinding: BLINDING,
+    payKeys: [PAY_KEY],
     policy: OPENING,
     root,
     leaves: LEAVES,

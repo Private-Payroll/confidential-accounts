@@ -2,14 +2,10 @@ import { intentShapeOf, routeOf } from 'midnight-identity/profile/request';
 import type { DirectoryHere } from 'vaults-web-shared/vault-page-doors.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { recordsReaderOf } from '../../../../packages/web-shared/src/deposit-on-device.js';
-import { fromHex, signingPublicKeyOf } from '../../../../src/core/crypto.js';
-import {
-  openNonceSecrets,
-  recordsKeypairFrom,
-  startNonceSecret
-} from '../../../../src/midnight/company-nonce-secret.js';
+import { HEX64, signingPublicKeyOf, toHex } from '../../../../src/core/crypto.js';
+import { openNonceSecrets, startNonceSecret } from '../../../../src/midnight/company-nonce-secret.js';
 import { MemorySealedPoolStore } from '../../../../src/midnight/vault-pool.js';
+import { aSeat, readerOf } from '../../../../src/testing/a-seat-that-opens-its-own-copy.js';
 import { aDirectorySeat, aDirectoryWith } from './a-company-reach.test-support.js';
 import {
   ACCOUNT,
@@ -116,10 +112,7 @@ describe('the tail files each vault again with this seat, then anchors what the 
           }
       }
     });
-    t.give = async (input) => {
-      await input.directory();
-      return { given: input.vaultIds, had: [], skipped: [] };
-    };
+    t.give = async (input) => ({ given: input.vaultIds, had: [], skipped: [] });
     const { ctx, told } = ctxWith('give-vault-keys');
     await upkeepSteps(company([r]).doors, {}).last.run(ctx);
     /* RED WHEN: the vaults' secrets are not given in the action's last step, are given after the anchor so a copy is filed and never anchored, or this seat gives one to itself. */
@@ -130,6 +123,7 @@ describe('the tail files each vault again with this seat, then anchors what the 
       `finish`,
       `give bbbb d1d1`,
       `give bbbb d2d2`,
+      'pay key',
       'reseal',
       'anchor'
     ]);
@@ -142,15 +136,15 @@ describe('the tail files each vault again with this seat, then anchors what the 
     expect(told).toEqual({ upkeep: UPKEEP.done, anchored: 2 });
   });
 
-  it('leaves for the next action, never refuses, a seat the give skipped because this wallet does not believe it yet', async () => {
+  it('leaves for the next action, never refuses, a seat the give skipped because it has published no sealing key yet', async () => {
     const r = givingReach();
     t.give = async (input) => ({
       given: [],
       had: input.vaultIds,
-      skipped: [{ seat: JOINER, why: "they have no entry in the company's directory that this device believes yet" }]
+      skipped: [{ seat: JOINER, why: "their seat has published no sealing key on the company's account" }]
     });
     const { ctx, told } = ctxWith('admit-signer');
-    /* RED WHEN: a joiner who has not filed their entry yet makes the action fail after what it sent, or the act says it did everything. */
+    /* RED WHEN: a joiner who has not published their key yet makes the action fail after what it sent, or the act says it did everything. */
     await expect(upkeepSteps(company([r]).doors, {}).last.run(ctx)).resolves.toBeUndefined();
     expect(t.order.at(-1)).toBe('anchor');
     expect(told).toEqual({ upkeep: UPKEEP.partial, anchored: 2 });
@@ -159,7 +153,7 @@ describe('the tail files each vault again with this seat, then anchors what the 
   it('tries each vault alone, so one this seat cannot give does not keep the next from being given', async () => {
     const r = givingReach();
     t.give = async (input) => {
-      if (input.vaultIds[0] === VAULTS[0]) throw new Error("no copy is wrapped to this signer's records key");
+      if (input.vaultIds[0] === VAULTS[0]) throw new Error("no copy is sealed to this signer's seat");
       return { given: input.vaultIds, had: [], skipped: [] };
     };
     const { ctx, told } = ctxWith('approve-proposal');
@@ -170,10 +164,9 @@ describe('the tail files each vault again with this seat, then anchors what the 
   });
 
   it("files one version per vault for every other seat that lacks its secret, through the real give, finding each seat by the chain's spelling", async () => {
-    const leafKey = fromHex('11'.repeat(32));
-    const joinerKey = new Uint8Array(32).fill(7);
-    const secondKey = new Uint8Array(32).fill(8);
     const SECOND = 'cc'.repeat(32);
+    /* Each seat with the sealing key it published on the account; this wallet's seat opens its own copies. */
+    const [mine, joiner, second] = [aSeat(1, LEAF), aSeat(2, JOINER), aSeat(3, SECOND)];
     const UNENTERED = 'dd'.repeat(32);
     const cases = [
       {
@@ -183,15 +176,15 @@ describe('the tail files each vault again with this seat, then anchors what the 
         skipped: [] as string[]
       },
       {
-        what: 'the joiner unattested and a seat with no entry',
+        what: 'the joiner unattested, and a seat with no entry that published no sealing key',
         chain: [LEAF, JOINER.toUpperCase(), SECOND, UNENTERED],
         unattested: [JOINER],
-        skipped: [JOINER, UNENTERED]
+        skipped: [UNENTERED]
       }
     ];
     for (const c of cases) {
       const pools = new MemorySealedPoolStore();
-      for (const v of VAULTS) await pools.put(v, startNonceSecret(v, [recordsReaderOf(leafKey)]));
+      for (const v of VAULTS) await pools.put(v, startNonceSecret(v, [readerOf(mine)]));
       const puts: string[] = [];
       t.order = [];
       t.gives = [];
@@ -204,20 +197,30 @@ describe('the tail files each vault again with this seat, then anchors what the 
             return pools.put(v, rec);
           }
         });
-      const entry = (seat: string, key: Uint8Array, role: 'admin' | 'approver') =>
-        aDirectorySeat(seat, { signingKey: seat, wrappingKey: recordsKeypairFrom(key).publicKey, role });
+      const entry = (seat: string, role: 'admin' | 'approver') =>
+        aDirectorySeat(seat, { signingKey: seat, wrappingKey: '00'.repeat(32), role });
       const here: DirectoryHere = {
         ...(await aDirectoryWith(LABEL, [
-          { ...entry(LEAF, leafKey, 'admin'), signingKey: signingPublicKeyOf(SEAT.signingSecret).toLowerCase() },
-          entry(JOINER, joinerKey, 'approver'),
-          entry(SECOND, secondKey, 'approver')
+          { ...entry(LEAF, 'admin'), signingKey: signingPublicKeyOf(SEAT.signingSecret).toLowerCase() },
+          entry(JOINER, 'approver'),
+          entry(SECOND, 'approver')
         ])),
         another: new Set(c.unattested),
         holders: holdersOf(c.chain.map((s) => s.toLowerCase()))
       };
       const r = reachWith({
         holders: async () => holdersOf(c.chain, VAULTS),
-        judges: { ...reachWith().judges, directoryHereFor: () => async () => here }
+        judges: { ...reachWith().judges, directoryHereFor: () => async () => here },
+        ownCopy: mine.open,
+        builder: {
+          ...THE_WALLETS_BUILDER,
+          chainAtOneBlock: async () => ({ ...CHAIN_STATE, vaultState: 'V', zswapState: 'Z' }),
+          sealingKeys: async (_state, seats) =>
+            seats.map((s) => {
+              const k = [mine, joiner, second].find((x) => x.seat === s.toLowerCase());
+              return k === undefined ? null : toHex(k.sealingKey);
+            })
+        }
       });
       const { ctx, told } = ctxWith('give-vault-keys');
       await upkeepSteps(company([r]).doors, {}).last.run(ctx);
@@ -228,13 +231,11 @@ describe('the tail files each vault again with this seat, then anchors what the 
       expect(t.order.at(-1), c.what).toBe('anchor');
       for (const v of VAULTS) {
         const rec = (await pools.get(v))!;
-        const secrets = openNonceSecrets(rec, v, recordsKeypairFrom(leafKey)).secrets;
+        const secrets = openNonceSecrets(rec, v, mine).secrets;
         /* RED WHEN: a seat the chain names in upper case is not found by its lower-case directory entry, or a copy opens to another secret. */
-        expect(openNonceSecrets(rec, v, recordsKeypairFrom(secondKey)).secrets, c.what).toEqual(secrets);
-        /* RED WHEN: a seat whose own wallet never attested the records key its entry names is given a copy under that key. */
-        if (c.skipped.length === 0)
-          expect(openNonceSecrets(rec, v, recordsKeypairFrom(joinerKey)).secrets, c.what).toEqual(secrets);
-        else expect(() => openNonceSecrets(rec, v, recordsKeypairFrom(joinerKey)), c.what).toThrow();
+        expect(openNonceSecrets(rec, v, second).secrets, c.what).toEqual(secrets);
+        /* RED WHEN: a seat that published its sealing key waits on this wallet believing its directory entry for a copy. */
+        expect(openNonceSecrets(rec, v, joiner).secrets, c.what).toEqual(secrets);
       }
       /* RED WHEN: a seat the give skipped is not named with why, so nothing says who still lacks a copy. */
       expect(t.givenOut.length, c.what).toBe(VAULTS.length);
@@ -243,10 +244,7 @@ describe('the tail files each vault again with this seat, then anchors what the 
           out.skipped.map((s) => s.seat),
           c.what
         ).toEqual(c.skipped);
-        for (const s of out.skipped)
-          expect(s.why, c.what).toMatch(
-            s.seat === UNENTERED ? /no entry in the company's directory/u : /has not attested the records key/u
-          );
+        for (const s of out.skipped) expect(s.why, c.what).toMatch(/published no sealing key/u);
       }
       /* RED WHEN: a seat the give skipped is not left for the next action, so the act says it gave every copy. */
       expect(told, c.what).toEqual({ upkeep: c.skipped.length === 0 ? UPKEEP.done : UPKEEP.partial, anchored: 2 });
@@ -286,6 +284,6 @@ describe('the tail files each vault again with this seat, then anchors what the 
     /* RED WHEN: a vault is filed again without this seat, so it files nothing. */
     expect(typeof doors.seatHere).toBe('function');
     expect('kept' in doors).toBe(false);
-    expect(doors.me.wrappingSecret).toMatch(/^[0-9a-f]{64}$/u);
+    expect(doors.me.wrappingSecret).toMatch(HEX64);
   });
 });

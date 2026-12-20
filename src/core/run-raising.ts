@@ -1,10 +1,10 @@
 /** The rules a payroll run's leg is raised under: pure checks over a run, the company's rounds and the chain, one copy for the device and the service. */
 import type { PaymentFacts } from '../midnight/payout-tree.js';
-import { type PayoutSeed, type PayRecord, type RunIdentity, runSecrets } from '../midnight/run-keys.js';
+import { type PayRecord, receiptSecretsAt, type RunIdentity } from '../midnight/run-keys.js';
 import { alreadyPaying, kindOfRun, paidTwiceOnOneRun, type Payee, type RunPaying } from './already-paid.js';
 import type { AssetId, AssetRegistry, LedgerForm } from './assets.js';
 import { assets as defaultAssets } from './assets.js';
-import { type Hex } from './crypto.js';
+import { type Hex, HEX64 } from './crypto.js';
 import { isLiveRound, untoldRetryRounds } from './retry-cover.js';
 import { contentOf, samePeriod, sealReceipt } from './run-drawing.js';
 import { assetOfLeg, legEmployees, legName, legOfRound, payRecordsOf, runIdForLeg } from './run-legs.js';
@@ -203,8 +203,6 @@ export function refuseMaterialThatIsNotThisLeg(
   }
 }
 
-const HEX64 = /^[0-9a-f]{64}$/u;
-
 /** Refuses a run whose root, vault or window no vault can pay: a wrong width, the account's own "no vault", or a window closed or inverted. */
 export function refuseARunNoVaultCanPay(
   run: { readonly root: string; readonly vault: string; readonly opensAt: bigint; readonly closesAt: bigint },
@@ -288,14 +286,23 @@ const SLIPS_ARE_NOT_ITS_PEOPLE =
   "this run's payslips are not one to each person its sealed record says has one, so no " +
   'receipt can be sealed to the right person. Nothing was raised. Draw the run again';
 
+/** The pay key of a chain epoch, or a refusal: a receipt under a guessed key names a payment the chain never makes. */
+const payKeyFor = (payKeys: ReadonlyMap<number, Hex>, epoch: number): Hex => {
+  const key = payKeys.get(epoch);
+  if (key === undefined)
+    throw new Error("this device does not hold the company's pay key this payment is under, so no receipt was sealed");
+  return key;
+};
+
 /**
- * Each payslip's receipt, sealed to the key in the person's own entry: their nonce and blinding for every raised leg and until when they may be paid.
- * @throws when the run's entries and slips do not pair one to one.
+ * Each payslip's receipt, sealed to the key in the person's own entry: the nonce and blinding (before the payslip's
+ * digest, which its payee folds in) of the newest raised attempt to pay them and until when they may be paid.
+ * @param payKeys each chain epoch's pay key this device holds.
+ * @throws when the run's entries and slips do not pair one to one, or a raised payment's epoch has no key here.
  */
 export function receiptsOf(
   run: PayrollRun,
-  seeds: readonly PayoutSeed[],
-  payKey: Hex,
+  payKeys: ReadonlyMap<number, Hex>,
   raising: LegBeingRaised | undefined,
   now: { readonly company: string | null; readonly label: string | null }
 ): PayrollRun['payslips'] {
@@ -309,19 +316,31 @@ export function receiptsOf(
     const closesAt = mine ? raising.closesAt : recorded?.closesAt;
     const identity: RunIdentity | undefined = mine
       ? raising.identity
-      : recorded && { accountId: run.accountId, runId: recorded.runId, epoch: recorded.epoch };
+      : recorded && { accountId: run.accountId, runId: recorded.runId, payKeyEpoch: recorded.payKeyEpoch };
     if (!leaves || leaves.length === 0 || company === undefined || closesAt === undefined || identity === undefined)
       continue;
     const records = mine ? raising.records : (recorded?.records ?? payRecordsOf(run, legEmployees(run, leg)));
     if (records.length !== leaves.length) continue;
-    const secrets = runSecrets([...seeds], identity, { key: payKey, records: [...records] });
+    const pay = { key: payKeyFor(payKeys, identity.payKeyEpoch), records: [...records] };
+    const secrets = receiptSecretsAt(
+      identity,
+      pay,
+      records.map((_, i) => i)
+    );
     const retries = (recorded?.retries ?? []).filter((r) => r.proposalId !== undefined);
     legEmployees(run, leg).forEach((e, i) => {
-      const at = secrets[i];
-      if (leaves[i] === undefined || at === undefined) return;
-      const until = retries
-        .filter((r) => r.originalIndices.includes(i))
-        .reduce((latest, r) => (r.closesAt > latest ? r.closesAt : latest), closesAt);
+      if (leaves[i] === undefined || secrets[i] === undefined) return;
+      const ofThem = retries.filter((r) => r.originalIndices.includes(i));
+      const newest = ofThem[ofThem.length - 1];
+      const at =
+        newest === undefined || newest.payKeyEpoch === identity.payKeyEpoch
+          ? secrets[i]
+          : receiptSecretsAt(
+              { ...identity, payKeyEpoch: newest.payKeyEpoch },
+              { key: payKeyFor(payKeys, newest.payKeyEpoch), records: [...records] },
+              [i]
+            )[0]!;
+      const until = ofThem.reduce((latest, r) => (r.closesAt > latest ? r.closesAt : latest), closesAt);
       paidAt.set(e.id, { nonce: at.nonce, blinding: at.blinding, company, until });
     });
   }
@@ -382,7 +401,8 @@ export interface RetryMaterialRead {
 }
 
 /**
- * Refuses retry material that is not a tree of only the people named, each at the leaf the leg gave them, under the leg's identity and seed generation.
+ * Refuses retry material that is not a tree of only the people named under the leg's identity, at the leaves the leg
+ * gave them when under the leg's pay key, and never under a pay key older than the leg's.
  */
 export function refuseRetryMaterialThatIsNotItsPeople(
   run: PayrollRun,
@@ -396,19 +416,17 @@ export function refuseRetryMaterialThatIsNotItsPeople(
   if (
     material.identity.accountId !== run.accountId ||
     material.identity.runId !== recorded.runId ||
-    material.identity.epoch !== recorded.epoch
+    material.identity.payKeyEpoch < recorded.payKeyEpoch
   ) {
     throw new Error(
-      `this retry was built under run ${material.identity.runId} at seed generation ` +
-        `${material.identity.epoch} for account ${material.identity.accountId}, and the leg it ` +
-        `retries was raised under ${recorded.runId} at generation ${recorded.epoch} for account ` +
-        `${run.accountId}. Nothing was raised. Prepare the retry again from run ${run.id} and ` +
-        'send it.'
+      'This retry was drawn for a different account, run or pay key than the payment it retries. ' +
+        `Nothing was raised. Prepare the retry again from run ${run.id} and send it.`
     );
   }
   if (
     material.leaves.length !== indices.length ||
-    material.leaves.some((leaf, at) => leaf !== recorded.leaves[indices[at]!])
+    (material.identity.payKeyEpoch === recorded.payKeyEpoch &&
+      material.leaves.some((leaf, at) => leaf !== recorded.leaves[indices[at]!]))
   ) {
     throw new Error(
       "this retry's leaves are not the leaves the leg already holds for the people it names. " +

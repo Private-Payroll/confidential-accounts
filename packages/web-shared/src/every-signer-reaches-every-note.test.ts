@@ -1,12 +1,14 @@
 /* Two signers' devices over one company's records each reach every note the vault holds, through the worker's own
  * handler over this build's compiled vault; the chain is a stand-in read as the wallet's indexer would give it. */
 import {
-  ChargedState,
+  type AlignedValue,
+  type CompactType,
   CompactTypeBytes,
-  ContractState,
+  CompactTypeUnsignedInteger,
+  CompactTypeVector,
   createConstructorContext,
-  StateValue,
-  upgradeFromTransient
+  StateMap,
+  StateValue
 } from '@midnight-ntwrk/compact-runtime';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
@@ -15,18 +17,12 @@ import { Contract, pureCircuits } from '../../../contracts/managed-vault/contrac
 import { sealedShape } from '../../../src/core/company-records-served.js';
 import { type Hex, newWrappingKeypair, toHex, unseal } from '../../../src/core/crypto.js';
 import { purposeKey } from '../../../src/core/sealed-records.js';
-import {
-  currentDepositNonceKey,
-  openNonceSecrets,
-  recordsKeypairFrom,
-  refileNonceSecret,
-  startNonceSecret
-} from '../../../src/midnight/company-nonce-secret.js';
-import { depositNonceAt } from '../../../src/midnight/deposit-nonce.js';
+import { openNonceSecrets, refileNonceSecret, startNonceSecret } from '../../../src/midnight/company-nonce-secret.js';
+import { sealSecretCopy } from '../../../src/midnight/on-chain-seal.js';
 import { compiledOutputCommitment } from '../../../src/midnight/rebuild-from-records.js';
 import type { WireRecord } from '../../../src/midnight/sealed-record-wire.js';
-import { sealSecretCopy } from '../../../src/midnight/sealed-secret-copy.js';
 import { nonceCircuitsFrom } from '../../../src/midnight/vault-coin-nonces.js';
+import { changeAfterSpending } from '../../../src/midnight/vault-made-coins.js';
 import {
   MemorySealedPoolStore,
   openPool,
@@ -35,24 +31,19 @@ import {
   type SealedPoolStore,
   sealPool
 } from '../../../src/midnight/vault-pool.js';
-import { changeAfterSpending, commitmentForNote } from '../../../src/midnight/vault-recovery.js';
+import { commitmentForNote } from '../../../src/midnight/vault-recovery.js';
+import { aSeat, readerOf } from '../../../src/testing/a-seat-that-opens-its-own-copy.js';
+import { aVaultStateWith } from '../../../src/testing/a-vault-started-here.js';
+import { aDepositRecordedUnder, depositRecordValue } from '../../../src/testing/a-vault-that-takes-a-deposit.js';
 import { workerDepsWith } from '../../../src/testing/a-worker-built-with-only-what-a-test-hands-it.js';
 import { holdersAdopting } from '../../../src/testing/account-holders-adopting.js';
 import { accountAddressFrom } from '../../../src/testing/branded-ids.js';
-import { recordsReaderOf } from './deposit-on-device.js';
 import { inFlightInMemory, openInFlight } from './in-flight-on-this-device.js';
 import { treeKeptInMemory } from './tree-kept-here.js';
+import { coinsHandedOverHere, coinsToHandOverHere } from './vault-coins-handed-over-here.js';
 import { coinsFileText, coinsKeptOnThisDevice } from './vault-coins-kept-here.js';
-import {
-  coinsHandedOverHere,
-  coinsToHandOverHere,
-  NOT_SEALED,
-  type NotesHere,
-  type NotSealed,
-  type RebuildDoors,
-  unnamedKeptIn,
-  vaultNotesHere
-} from './vault-notes-here.js';
+import { type NotesHere, type RebuildDoors, unnamedKeptIn, vaultNotesHere } from './vault-notes-here.js';
+import { NOT_SEALED, type NotSealed } from './vault-records-filed-again-here.js';
 import { type VaultBuilderClient, vaultBuilderOver, type VaultOnChainOnTheWire } from './vault-worker-client.js';
 import { startVaultWorker } from './vault-worker-entry.js';
 
@@ -67,13 +58,16 @@ const INDEXER = {
 };
 const bytes = (h: string) => Uint8Array.from(h.match(/../gu)!, (x) => Number.parseInt(x, 16));
 
+/* Ada's and Bo's seats: each leaf is the signer's id, and each device holds the opener of its seat's own copies. */
+const ADA_SEAT = aSeat(1);
+const BO_SEAT = aSeat(2);
 const ada = newWrappingKeypair();
 const bo = newWrappingKeypair();
-const ADA = { signerId: 'ada', wrappingSecret: ada.secret, companyKey: COMPANY_KEY };
-const BO = { signerId: 'bo', wrappingSecret: bo.secret, companyKey: COMPANY_KEY };
+const ADA = { signerId: ADA_SEAT.seat, wrappingSecret: ada.secret, companyKey: COMPANY_KEY, ownCopy: ADA_SEAT.open };
+const BO = { signerId: BO_SEAT.seat, wrappingSecret: bo.secret, companyKey: COMPANY_KEY, ownCopy: BO_SEAT.open };
 const BOTH: PoolSigner[] = [
-  { id: 'ada', wrappingPublicKey: ada.publicKey },
-  { id: 'bo', wrappingPublicKey: bo.publicKey }
+  { id: ADA_SEAT.seat, wrappingPublicKey: ada.publicKey },
+  { id: BO_SEAT.seat, wrappingPublicKey: bo.publicKey }
 ];
 
 /** The page's own client and the worker's own handler, over this build's compiled vault, at the two ends of a channel. */
@@ -90,6 +84,35 @@ const heldOf = (c: { nonce: string; token: string; value: bigint }) =>
   commitmentForNote(pureCircuits, VAULT, c).toLowerCase();
 let outputOf: (c: { nonce: string; token: string; value: bigint }) => string;
 
+const BYTES32 = new CompactTypeBytes(32);
+const UINT64 = new CompactTypeUnsignedInteger(2n ** 64n - 1n, 8);
+const aligned = <T>(type: CompactType<T>, value: T): AlignedValue => ({
+  value: type.toValue(value),
+  alignment: type.alignment()
+});
+/** One entry of one of the vault's maps: the field, its key, and the value held under it. */
+type Held = readonly [
+  field: 'copies' | 'copiesCount' | 'earlierSecrets' | 'deposits',
+  key: Uint8Array,
+  value: AlignedValue
+];
+
+/** The vault's state, as the chain would hand it over, with each entry put in its map where this build's vault keeps it. */
+const vaultStateWith = async (entries: readonly Held[]): Promise<string> => {
+  const noWitness = (): never => {
+    throw new Error('no circuit runs here');
+  };
+  const made = await new Contract({ noteToSpend: noWitness, nonceSecret: noWitness }).initialState(
+    createConstructorContext({}, '0'.repeat(64)),
+    { bytes: bytes(ACCOUNT) }
+  );
+  const maps = new Map<string, StateMap>();
+  for (const [field, key, value] of entries)
+    maps.set(field, (maps.get(field) ?? new StateMap()).insert(aligned(BYTES32, key), StateValue.newCell(value)));
+  const fields = Object.fromEntries([...maps].map(([field, map]) => [field, StateValue.newMap(map)]));
+  return Buffer.from(await aVaultStateWith(made.currentContractState.serialize(), fields)).toString('base64');
+};
+
 /** One company: the service's records, the chain as the wallet's indexer would read it, and each signer's doors. */
 const aCompany = async (o: { signers?: PoolSigner[]; secretFiled?: boolean } = {}) => {
   if (outputOf === undefined) {
@@ -98,10 +121,9 @@ const aCompany = async (o: { signers?: PoolSigner[]; secretFiled?: boolean } = {
   }
   const service = new Map<WireRecord, MemorySealedPoolStore>();
   const stores = (r: WireRecord) => service.get(r) ?? service.set(r, new MemorySealedPoolStore()).get(r)!;
-  const filed = startNonceSecret(VAULT, [recordsReaderOf(COMPANY_KEY)]);
+  const filed = startNonceSecret(VAULT, [readerOf(ADA_SEAT), readerOf(BO_SEAT)]);
   if (o.secretFiled !== false) await stores('nonce-secret').put(VAULT, filed);
-  const secret = openNonceSecrets(filed, VAULT, recordsKeypairFrom(COMPANY_KEY)).secrets[0]! as Hex;
-  const key = currentDepositNonceKey(openNonceSecrets(filed, VAULT, recordsKeypairFrom(COMPANY_KEY)));
+  const secret = openNonceSecrets(filed, VAULT, ADA_SEAT).secrets[0]! as Hex;
   const chain = {
     notes: [] as string[],
     everCreated: [] as string[],
@@ -109,6 +131,8 @@ const aCompany = async (o: { signers?: PoolSigner[]; secretFiled?: boolean } = {
     reads: 0,
     nextRead: null as string[] | null | 'throws',
     splitJournal: [] as [string, string][],
+    deposits: [] as Held[],
+    senders: 0n,
     commitment: toHex(pureCircuits.secretCommitmentOf(bytes(VAULT), bytes(secret)))
   };
   const read = async (): Promise<VaultOnChainOnTheWire> => {
@@ -118,7 +142,7 @@ const aCompany = async (o: { signers?: PoolSigner[]; secretFiled?: boolean } = {
     const notes = next ?? chain.notes;
     return {
       onChain: true,
-      state: chain.state ?? 'AA==',
+      state: chain.state ?? (chain.deposits.length > 0 ? await vaultStateWith(chain.deposits) : 'AA=='),
       notes,
       notesFromThisBuild: true,
       retired: false,
@@ -156,13 +180,21 @@ const aCompany = async (o: { signers?: PoolSigner[]; secretFiled?: boolean } = {
   });
   const poolOf = (me: typeof ADA) =>
     new SealedNotePool(stores('pool'), { signerId: me.signerId, wrappingSecret: me.wrappingSecret }, signers);
-  /* A deposit Ada made: its coin derived from the vault's secret, journalled, and on the chain. */
-  const deposited = async (value: bigint, slot = 1, journalled = true) => {
-    const coin = { nonce: depositNonceAt(key, { token: TOKEN, value }, slot) as Hex, token: TOKEN, value };
-    if (journalled) {
+  /* A deposit Ada made against the vault's key, its note on the chain; journalled, and its record on the chain, unless said. */
+  const deposited = async (value: bigint, how: { journalled?: boolean; recorded?: boolean; under?: string } = {}) => {
+    chain.senders += 1n;
+    const made = aDepositRecordedUnder(
+      bytes(VAULT),
+      bytes(how.under ?? secret),
+      { token: TOKEN, value },
+      chain.senders
+    );
+    const coin = made.coin;
+    if (how.recorded !== false) chain.deposits.push(['deposits', made.held, depositRecordValue(made.record)]);
+    if (how.journalled !== false) {
       const j = stores('deposit-journal');
       const now = await j.get(VAULT);
-      const lines = now === null ? [] : openPool(now, 'ada', ada.secret, { record: 'deposit-journal' }).notes;
+      const lines = now === null ? [] : openPool(now, ADA_SEAT.seat, ada.secret, { record: 'deposit-journal' }).notes;
       await j.put(
         VAULT,
         sealPool(VAULT, { notes: [...lines, coin] }, BOTH, (now?.version ?? 0) + 1, 'deposit-journal')
@@ -175,51 +207,55 @@ const aCompany = async (o: { signers?: PoolSigner[]; secretFiled?: boolean } = {
   return { service, stores, chain, doors, poolOf, deposited, secret };
 };
 
-/** The vault's state, as the chain would hand it over, with `entries` written into its map of sealed copies and links. */
-const vaultStateWith = async (entries: readonly (readonly [Uint8Array, Uint8Array])[]): Promise<string> => {
-  const noWitness = (): never => {
-    throw new Error('no circuit runs here');
-  };
-  const made = await new Contract({ noteToSpend: noWitness, nonceSecret: noWitness }).initialState(
-    createConstructorContext({}, '0'.repeat(64)),
-    { bytes: bytes(ACCOUNT) }
-  );
-  const state = ContractState.deserialize(made.currentContractState.serialize());
-  const fields = state.data.state.asArray();
-  let copies = fields?.[7]?.asMap();
-  if (fields === undefined || copies === undefined)
-    throw new Error("the vault's state is not the fields this test writes");
-  const b32 = new CompactTypeBytes(32);
-  const aligned = (b: Uint8Array) => ({ value: b32.toValue(b), alignment: b32.alignment() });
-  for (const [k, v] of entries) copies = copies.insert(aligned(k), StateValue.newCell(aligned(v)));
-  let array = StateValue.newArray();
-  for (const [i, f] of fields.entries()) array = array.arrayPush(i === 7 ? StateValue.newMap(copies) : f);
-  state.data = new ChargedState(array);
-  return Buffer.from(state.serialize()).toString('base64');
-};
-
 /** This signer's sealed copy of `secret` under `commitment`, at the tree's first place, with a count of one, as `setNonceSecret` and `writeSecretCopy` leave it. */
-const copyWritten = (secret: string, commitment: Uint8Array): [Uint8Array, Uint8Array][] => {
-  const reader = bytes(recordsKeypairFrom(COMPANY_KEY).publicKey);
+const copyWritten = (secret: string, commitment: Uint8Array): Held[] => {
+  const parts = sealSecretCopy({ vault: VAULT, secret, reader: ADA_SEAT.seat, sealingKey: ADA_SEAT.sealingKey });
   return [
-    ...sealSecretCopy({ vault: VAULT, secret, reader: toHex(reader) as Hex }).map(
-      (part, i): [Uint8Array, Uint8Array] => [pureCircuits.copyKeyOf(commitment, reader, 0n, BigInt(i)), part]
-    ),
-    [pureCircuits.copiesCountKeyOf(commitment), upgradeFromTransient(1n)]
+    [
+      'copies',
+      pureCircuits.copyKeyOf(commitment, bytes(ADA_SEAT.seat), 0n),
+      aligned(new CompactTypeVector(parts.length, BYTES32), parts)
+    ],
+    ['copiesCount', commitment, aligned(UINT64, 1n)]
   ];
 };
+
+/** Version `version` of the payment journal, each coin a note an attempted payment was about to spend. */
+const spendingLines = (version: number, coins: readonly { nonce: string; token: string; value: bigint }[]) =>
+  sealPool(
+    VAULT,
+    { attempts: coins.map((spent) => ({ spent, amount: 1n, step: 'payment', attemptedAt: 't' })) },
+    BOTH,
+    version,
+    'payment-journal'
+  );
 
 beforeEach(() => {
   /* each test makes its own company */
 });
 
 describe("EVERY SIGNER'S DEVICE REACHES EVERY NOTE ITS VAULT HOLDS", () => {
-  it("A DEPOSIT ANOTHER SIGNER'S DEVICE JOURNALLED AND NEVER ADDED TO THE POOL IS FOUND ON THIS DEVICE, FILED AS THE NEXT POOL VERSION WITH ITS CREATING TRANSACTION", async () => {
+  it('A DEPOSIT WHOSE POOL WRITE WAS LOST IS NAMED FROM ITS RECORD ON THE CHAIN IN THE FIRST PASS, FILED AS THE NEXT POOL VERSION WITH ITS CREATING TRANSACTION', async () => {
     const c = await aCompany();
     await c.poolOf(ADA).create(VAULT, { notes: [] });
-    const coin = await c.deposited(1_000n);
-    const here = await vaultNotesHere(c.doors(BO), VAULT);
-    /* RED WHEN: the journal's coin is not handed to the rebuild, or the rebuild is not filed. */
+    const coin = await c.deposited(1_000n, { journalled: false });
+    const walks: number[] = [];
+    const bos = c.doors(BO);
+    const here = await vaultNotesHere(
+      {
+        ...bos,
+        builder: {
+          ...bos.builder,
+          vaultRebuilt: async (a: Parameters<NonNullable<VaultBuilderClient['vaultRebuilt']>>[0]) => {
+            walks.push(a.walk === undefined ? 0 : 1);
+            return worker.vaultRebuilt!(a);
+          }
+        }
+      },
+      VAULT
+    );
+    /* RED WHEN: the chain's deposit records are read only inside the walk, so the first pass leaves the deposit unnamed. */
+    expect(walks).toEqual([0]);
     expect(here.of).toBe('filed');
     const now = await c.poolOf(BO).load(VAULT);
     /* RED WHEN: the note is filed without its creating transaction, so no payment could spend it. */
@@ -228,6 +264,15 @@ describe("EVERY SIGNER'S DEVICE REACHES EVERY NOTE ITS VAULT HOLDS", () => {
     /* Opened again, nothing changes and nothing more is filed. */
     expect((await vaultNotesHere(c.doors(ADA), VAULT)).of).toBe('as-filed');
     expect((await c.stores('pool').versions(VAULT)).length).toBe(2);
+  });
+
+  it('A DEPOSIT JOURNAL LINE NAMES NO NOTE: A DEPOSIT WITH NO RECORD ON THE CHAIN STAYS UNNAMED, HOWEVER THE JOURNAL READS', async () => {
+    const c = await aCompany();
+    await c.poolOf(ADA).create(VAULT, { notes: [] });
+    await c.deposited(700n, { recorded: false });
+    const here = await vaultNotesHere(c.doors(BO), VAULT);
+    /* RED WHEN: a rebuild reads the deposit journal, a record the service keeps, and names a note from it. */
+    expect(here.of !== 'not-read' && [here.unexplained, here.notes.length]).toEqual([1, 0]);
   });
 
   it('A NOTE NO RECORD NAMES SENDS ONE OPEN DOWN THE SLOW PATH, AND NOT THE NEXT OPEN ON THIS PAGE; IT IS SAID AND NEVER FILED', async () => {
@@ -274,7 +319,7 @@ describe("EVERY SIGNER'S DEVICE REACHES EVERY NOTE ITS VAULT HOLDS", () => {
     await vaultNotesHere(counted, VAULT);
     await vaultNotesHere(counted, VAULT);
     expect(walks).toEqual([0, 1, 0]);
-    await c.deposited(300n, 3);
+    await c.stores('payment-journal').put(VAULT, spendingLines(1, []));
     await vaultNotesHere(counted, VAULT);
     /* RED WHEN: a note once looked for is never looked for again, though a version filed since may name it. */
     expect(walks).toEqual([0, 1, 0, 0, 1]);
@@ -283,10 +328,11 @@ describe("EVERY SIGNER'S DEVICE REACHES EVERY NOTE ITS VAULT HOLDS", () => {
   it('A SLOW PASS THAT COULD NOT READ EVERY VERSION KEEPS NOTHING, AND THE NEXT OPEN NAMES THE NOTE AN OLDER VERSION NAMES', async () => {
     const c = await aCompany();
     await c.poolOf(ADA).create(VAULT, { notes: [] });
-    await c.deposited(500n, 1);
-    /* The journal's newest version no longer names the deposit: only every version does. */
-    await c.stores('deposit-journal').put(VAULT, sealPool(VAULT, { notes: [] }, BOTH, 2, 'deposit-journal'));
-    const journal = c.stores('deposit-journal');
+    const coin = await c.deposited(500n, { journalled: false, recorded: false });
+    /* The journal's newest version no longer names the note: only every version does. */
+    const journal = c.stores('payment-journal');
+    await journal.put(VAULT, spendingLines(1, [coin]));
+    await journal.put(VAULT, spendingLines(2, []));
     let failing = 1;
     const once: SealedPoolStore = {
       get: (v) => journal.get(v),
@@ -300,7 +346,7 @@ describe("EVERY SIGNER'S DEVICE REACHES EVERY NOTE ITS VAULT HOLDS", () => {
     const walks: number[] = [];
     const viewer = c.doors(BO, {
       seatHere: async () => ({ role: 'limited', retired: null }),
-      records: (r: WireRecord) => (r === 'deposit-journal' ? once : c.stores(r))
+      records: (r: WireRecord) => (r === 'payment-journal' ? once : c.stores(r))
     });
     const counted = {
       ...viewer,
@@ -343,9 +389,7 @@ describe("EVERY SIGNER'S DEVICE REACHES EVERY NOTE ITS VAULT HOLDS", () => {
     /* RED WHEN: one signer's look is kept for every signer, though versions the first could not open may open for the second. */
     expect(walks).toEqual([0, 1, 0, 1]);
     const filed = (await c.stores('nonce-secret').get(VAULT))!;
-    await c
-      .stores('nonce-secret')
-      .put(VAULT, refileNonceSecret(filed, VAULT, recordsKeypairFrom(COMPANY_KEY), filed.version + 1));
+    await c.stores('nonce-secret').put(VAULT, refileNonceSecret(filed, VAULT, ADA_SEAT, filed.version + 1));
     await vaultNotesHere(counted(ADA), VAULT);
     /* RED WHEN: a new version of the nonce secret, which may hold a secret that names the note, is not looked in. */
     expect(walks).toEqual([0, 1, 0, 1, 0, 1]);
@@ -368,7 +412,7 @@ describe("EVERY SIGNER'S DEVICE REACHES EVERY NOTE ITS VAULT HOLDS", () => {
         chain: { notes: [], everCreated: [], nonceCommitment: c.chain.commitment },
         secrets: [c.secret],
         versions: [],
-        attempted: { deposits: [], payments: [] }
+        attempted: { payments: [] }
       })
     ).rejects.toThrow(/a journal not read is not an empty one/);
   });
@@ -376,8 +420,11 @@ describe("EVERY SIGNER'S DEVICE REACHES EVERY NOTE ITS VAULT HOLDS", () => {
   it('A SLOW PASS THAT NAMES SOME NOTES AND FILES NOTHING KEEPS ONLY THE NOTE IT LEFT UNNAMED, AND THE NEXT OPEN STILL HOLDS THE ONES IT NAMED', async () => {
     const c = await aCompany();
     await c.poolOf(ADA).create(VAULT, { notes: [] });
-    await c.deposited(400n, 1);
-    await c.deposited(400n, 2, false);
+    await c.deposited(400n);
+    const spent = await c.deposited(400n, { journalled: false, recorded: false });
+    /* Only an older version of the payment journal names the second note, so only the slow pass does. */
+    await c.stores('payment-journal').put(VAULT, spendingLines(1, [spent]));
+    await c.stores('payment-journal').put(VAULT, spendingLines(2, []));
     c.chain.notes.push('5c'.repeat(32));
     const walks: number[] = [];
     const viewer = c.doors(BO, { seatHere: async () => ({ role: 'limited', retired: null }) });
@@ -392,7 +439,7 @@ describe("EVERY SIGNER'S DEVICE REACHES EVERY NOTE ITS VAULT HOLDS", () => {
       }
     };
     const first = await vaultNotesHere(counted, VAULT);
-    /* A limited seat's open finds both deposits, holds them in memory and files nothing. */
+    /* A limited seat's open finds both notes, holds them in memory and files nothing. */
     expect(first.of).toBe('not-filed');
     expect(first.of !== 'not-read' && first.notes.length).toBe(2);
     const second = await vaultNotesHere(counted, VAULT);
@@ -405,13 +452,14 @@ describe("EVERY SIGNER'S DEVICE REACHES EVERY NOTE ITS VAULT HOLDS", () => {
   it('A REBUILD BELIEVES NO RECORD THE ANCHOR DOES NOT HOLD: A WITHHELD JOURNAL IS SAID, A VERSION A DEVICE PASSES OVER IS NEVER OPENED, AND NOTHING IS FILED ON A POOL IT DID NOT READ', async () => {
     const c = await aCompany();
     await c.poolOf(ADA).create(VAULT, { notes: [] });
-    await c.deposited(1_000n);
+    const coin = await c.deposited(1_000n, { journalled: false, recorded: false });
+    await c.stores('payment-journal').put(VAULT, spendingLines(1, [coin]));
     const withheld = (r: WireRecord): SealedPoolStore => {
       const inner = c.stores(r);
-      if (r !== 'deposit-journal') return inner;
+      if (r !== 'payment-journal') return inner;
       return {
         get: async () => {
-          throw new Error('this deposit-journal was not given, and it is not read as absent');
+          throw new Error('this payment-journal was not given, and it is not read as absent');
         },
         put: (v, x) => inner.put(v, x),
         /* Every version is one a device passes over; the bytes stay with the service, which a rebuild never reads. */
@@ -422,7 +470,7 @@ describe("EVERY SIGNER'S DEVICE REACHES EVERY NOTE ITS VAULT HOLDS", () => {
     };
     const here = await vaultNotesHere(c.doors(BO, { records: withheld }), VAULT);
     /* RED WHEN: a withheld journal is read as empty without being said. */
-    expect(here.said.join(' ')).toMatch(/deposit journal was not read: this deposit-journal was not given/);
+    expect(here.said.join(' ')).toMatch(/payment journal was not read: this payment-journal was not given/);
     /* RED WHEN: a passed-over version's bytes are read (`versionsAsFiled`), so the coin is named from a record no device believes. */
     expect(here.of === 'not-read' ? -1 : here.unexplained).toBe(1);
     expect((await c.stores('pool').versions(VAULT)).length).toBe(1);
@@ -484,24 +532,26 @@ describe("EVERY SIGNER'S DEVICE REACHES EVERY NOTE ITS VAULT HOLDS", () => {
     const onlyAda = [BOTH[0]!];
     await new SealedNotePool(
       c.stores('pool'),
-      { signerId: 'ada', wrappingSecret: ada.secret },
+      { signerId: ADA_SEAT.seat, wrappingSecret: ada.secret },
       async () => onlyAda
     ).create(VAULT, { notes: [] });
     await c.stores('payment-journal').put(VAULT, sealPool(VAULT, { attempts: [] }, onlyAda, 1, 'payment-journal'));
-    await expect(c.poolOf(BO).load(VAULT)).rejects.toThrow(/no copy of the key is wrapped for signer bo/);
+    await expect(c.poolOf(BO).load(VAULT)).rejects.toThrow(
+      new RegExp(`no copy of the key is wrapped for signer ${BO_SEAT.seat}`)
+    );
     const here = await vaultNotesHere(c.doors(ADA), VAULT);
     expect(here.of).toBe('as-filed');
     /* RED WHEN: nothing seals the newest pool and journals to a signer the directory seats who cannot open them. */
     expect((await c.poolOf(BO).load(VAULT)).notes).toEqual([]);
     const journal = (await c.stores('payment-journal').get(VAULT))!;
-    expect(journal.wrapped.map((w) => w.signerId).sort()).toEqual(['ada', 'bo']);
+    expect(journal.wrapped.map((w) => w.signerId).sort()).toEqual([ADA_SEAT.seat, BO_SEAT.seat]);
   });
 
   it('A DEPOSIT WHOSE JOURNAL AND POOL VERSION THE SERVICE WITHHOLDS IS FOUND FROM THE COINS THIS DEVICE KEPT', async () => {
     const c = await aCompany();
     await c.poolOf(ADA).create(VAULT, { notes: [] });
-    const coin = await c.deposited(400n, 1, false);
-    const kept = coinsKeptOnThisDevice(inFlightInMemory(), { signerId: 'ada', wrappingSecret: ada.secret });
+    const coin = await c.deposited(400n, { journalled: false, recorded: false });
+    const kept = coinsKeptOnThisDevice(inFlightInMemory(), { signerId: ADA_SEAT.seat, wrappingSecret: ada.secret });
     await kept.keep(VAULT, [coin]);
     const without = await vaultNotesHere(c.doors(ADA), VAULT);
     expect(without.of !== 'not-read' && without.unexplained).toBe(1);
@@ -514,8 +564,8 @@ describe("EVERY SIGNER'S DEVICE REACHES EVERY NOTE ITS VAULT HOLDS", () => {
   it('A COIN HANDED OVER BY ANOTHER SIGNER IS KEPT ONLY WHERE THE CHAIN MADE IT; A FORGED ONE NAMES NOTHING', async () => {
     const c = await aCompany();
     await c.poolOf(ADA).create(VAULT, { notes: [] });
-    const coin = await c.deposited(250n, 2, false);
-    const bosKept = coinsKeptOnThisDevice(inFlightInMemory(), { signerId: 'bo', wrappingSecret: bo.secret });
+    const coin = await c.deposited(250n, { journalled: false });
+    const bosKept = coinsKeptOnThisDevice(inFlightInMemory(), { signerId: BO_SEAT.seat, wrappingSecret: bo.secret });
     await bosKept.keep(VAULT, [coin, { nonce: '66'.repeat(32), token: TOKEN, value: 9_999n }]);
     const ACME = { id: 'acc_acme', keys: '5e'.repeat(32) };
     const file = await coinsToHandOverHere({ kept: bosKept }, VAULT, ACME);
@@ -533,7 +583,7 @@ describe("EVERY SIGNER'S DEVICE REACHES EVERY NOTE ITS VAULT HOLDS", () => {
       .parse(JSON.parse(unseal(sealed, purposeKey(ACME.keys as Hex, ACME.id, 'vaults'))));
     expect([opened.vault, opened.coins.map((x) => x.nonce)]).toEqual([VAULT, [coin.nonce, '66'.repeat(32)]]);
     expect(() => unseal(sealed, purposeKey(ACME.keys as Hex, 'acc_other', 'vaults'))).toThrow();
-    const adasKept = coinsKeptOnThisDevice(inFlightInMemory(), { signerId: 'ada', wrappingSecret: ada.secret });
+    const adasKept = coinsKeptOnThisDevice(inFlightInMemory(), { signerId: ADA_SEAT.seat, wrappingSecret: ada.secret });
     /* RED WHEN: a file sealed for another company, or under another company's key, opens. */
     await expect(
       coinsHandedOverHere(c.doors(ADA, { kept: adasKept }), VAULT, file, { id: 'acc_other', keys: '5e'.repeat(32) })
@@ -560,14 +610,15 @@ describe("EVERY SIGNER'S DEVICE REACHES EVERY NOTE ITS VAULT HOLDS", () => {
   it("KEPT COINS ARE SEALED UNDER THIS DEVICE'S OWN KEY AND NEVER SENT TO THE SERVICE", async () => {
     const c = await aCompany();
     await c.poolOf(ADA).create(VAULT, { notes: [] });
-    const coin = await c.deposited(300n, 3);
-    /* A line the journal holds for a coin the chain never made. */
+    const coin = await c.deposited(300n);
+    /* A line the deposit journal holds for a coin the chain never made. */
     const never = { nonce: '77'.repeat(32) as Hex, token: TOKEN, value: 5n };
     const j = c.stores('deposit-journal');
-    const lines = openPool((await j.get(VAULT))!, 'ada', ada.secret, { record: 'deposit-journal' }).notes;
+    const lines = openPool((await j.get(VAULT))!, ADA_SEAT.seat, ada.secret, { record: 'deposit-journal' }).notes;
     await j.put(VAULT, sealPool(VAULT, { notes: [...lines, never] }, BOTH, 2, 'deposit-journal'));
     const store = inFlightInMemory();
-    const kept = coinsKeptOnThisDevice(store, { signerId: 'ada', wrappingSecret: ada.secret });
+    const kept = coinsKeptOnThisDevice(store, { signerId: ADA_SEAT.seat, wrappingSecret: ada.secret });
+    await kept.keep(VAULT, [coin]);
     const filed = async () =>
       (await Promise.all([...c.service.values()].map(async (x) => (await x.versions(VAULT)).length))).reduce(
         (a, n) => a + n,
@@ -575,12 +626,12 @@ describe("EVERY SIGNER'S DEVICE REACHES EVERY NOTE ITS VAULT HOLDS", () => {
       );
     const before = await filed();
     await vaultNotesHere(c.doors(ADA, { kept }), VAULT);
-    /* RED WHEN: a journal line is kept on this device though the chain never made its coin; the coin the chain made is kept. */
+    /* RED WHEN: a rebuild keeps a deposit journal line on this device; only the coin this device kept is there. */
     expect((await kept.coins(VAULT)).map((x) => x.nonce)).toEqual([coin.nonce]);
     const sealed = [...store.kept.values()][0]!;
     /* RED WHEN: what is kept can be read without this signer's own key, or names the coin outside its seal. */
     expect(JSON.stringify(sealed)).not.toContain(coin.nonce);
-    expect(openInFlight({ signerId: 'ada', wrappingSecret: bo.secret }, 'coins', VAULT, sealed)).toBeNull();
+    expect(openInFlight({ signerId: ADA_SEAT.seat, wrappingSecret: bo.secret }, 'coins', VAULT, sealed)).toBeNull();
     /* RED WHEN: anything kept is filed with the service: only the pool gains its one version. */
     expect(await filed()).toBe(before + 1);
   });
@@ -635,10 +686,11 @@ describe("A SIGNER WITH ONLY THEIR WORDS AND THE CHAIN, AFTER THE VAULT'S SECRET
   /* Three secrets in turn, each a field element, with its last byte zero as the product makes them (vault-start.ts:156-157). */
   const SECRETS = [`${'11'.repeat(31)}00`, `${'22'.repeat(31)}00`, `${'33'.repeat(31)}00`] as Hex[];
   const commitmentOf = (secret: string) => pureCircuits.secretCommitmentOf(bytes(VAULT), bytes(secret));
-  /* Each later secret keeps the one before it, masked, under its own commitment's link key, as `setNonceSecret` writes it. */
-  const linked = (earlier: string, later: string): [Uint8Array, Uint8Array] => [
-    pureCircuits.earlierSecretKeyOf(commitmentOf(later)),
-    pureCircuits.sealedEarlierOf(bytes(earlier), bytes(later))
+  /* Each later secret keeps the one before it, masked, under its own commitment, as `setNonceSecret` writes it. */
+  const linked = (earlier: string, later: string): Held => [
+    'earlierSecrets',
+    commitmentOf(later),
+    aligned(BYTES32, pureCircuits.sealedEarlierOf(bytes(earlier), bytes(later)))
   ];
 
   /** One payment under each secret, each leaving change the chain holds; the records hold no secret this signer can read. */
@@ -694,6 +746,22 @@ describe("A SIGNER WITH ONLY THEIR WORDS AND THE CHAIN, AFTER THE VAULT'S SECRET
     expect(here.of).toBe('filed');
   });
 
+  it('A DEPOSIT NO JOURNAL NAMES, MADE UNDER A SECRET SINCE REPLACED TWICE, IS OPENED FROM ITS RECORD WITH THE SECRETS WALKED BACK', async () => {
+    const { c, change } = await aVaultPaidUnderEverySecret();
+    const coin = await c.deposited(400n, { journalled: false, under: SECRETS[0]! });
+    c.chain.state = await vaultStateWith([
+      ...copyWritten(SECRETS[2]!, commitmentOf(SECRETS[2]!)),
+      linked(SECRETS[1]!, SECRETS[2]!),
+      linked(SECRETS[0]!, SECRETS[1]!),
+      ...c.chain.deposits
+    ]);
+    const here = await vaultNotesHere(c.doors(ADA), VAULT);
+    /* RED WHEN: the deposit records are opened only with the secret the vault holds now. */
+    expect(here.of !== 'not-read' && here.notes.map((n) => n.nonce).sort()).toEqual(
+      [...change, coin].map((n) => n.nonce).sort()
+    );
+  });
+
   it("WITH THE RECORDS STILL ON THE SECRET BEFORE THE CHAIN'S, THE CHANGE MADE UNDER THE CHAIN'S IS NAMED FROM THIS SIGNER'S OWN COPY", async () => {
     /* The records hold the first secret; the vault was moved on to a new one, not yet filed. */
     const c = await aCompany();
@@ -734,28 +802,29 @@ describe("A SIGNER WITH ONLY THEIR WORDS AND THE CHAIN, AFTER THE VAULT'S SECRET
 });
 
 describe("A VERSION OF A RECORD THE COMPANY'S RECORDS DO NOT BELIEVE IS SAID AND LEFT OUT, AND EVERY OTHER VERSION IS STILL READ", () => {
-  it('A DEPOSIT ONLY AN OLDER BELIEVED VERSION OF THE JOURNAL NAMES IS FOUND, WHILE A REFUSED VERSION BETWEEN THEM IS SAID AND NEVER OPENED', async () => {
+  it('A NOTE ONLY AN OLDER BELIEVED VERSION OF THE JOURNAL NAMES IS FOUND, WHILE A REFUSED VERSION BETWEEN THEM IS SAID AND NEVER OPENED', async () => {
     const c = await aCompany();
     await c.poolOf(ADA).create(VAULT, { notes: [] });
+    const unrecorded = { journalled: false, recorded: false };
     const [older, refusedOnly, newest] = [
-      await c.deposited(400n, 1, false),
-      await c.deposited(500n, 2, false),
-      await c.deposited(600n, 3, false)
+      await c.deposited(400n, unrecorded),
+      await c.deposited(500n, unrecorded),
+      await c.deposited(600n, unrecorded)
     ];
-    /* The refused version's deposit is not on the chain: what it names is never taken. */
+    /* The refused version's note is not on the chain: what it names is never taken. */
     c.chain.notes = c.chain.notes.filter((n) => n !== heldOf(refusedOnly));
-    const journal = c.stores('deposit-journal');
+    const journal = c.stores('payment-journal');
     for (const [i, coin] of [older, refusedOnly, newest].entries())
-      await journal.put(VAULT, sealPool(VAULT, { notes: [coin] }, BOTH, i + 1, 'deposit-journal'));
+      await journal.put(VAULT, spendingLines(i + 1, [coin]));
     /* The page's own store answers this way when the company's records refuse version 2 (`HttpSealedPoolStore.versionsBelieved`). */
     const believing = (r: WireRecord): SealedPoolStore =>
-      r !== 'deposit-journal'
+      r !== 'payment-journal'
         ? c.stores(r)
         : ({
             get: (v: string) => journal.get(v),
             put: (v: string, x: never) => journal.put(v, x),
             versions: async () => {
-              throw new Error('version 2 of this deposit-journal is not believed, because its filer was not seated');
+              throw new Error('version 2 of this payment-journal is not believed, because its filer was not seated');
             },
             versionsBelieved: async (v: string) => ({
               versions: (await journal.versions(v)).filter((x) => x.version !== 2),
@@ -763,11 +832,11 @@ describe("A VERSION OF A RECORD THE COMPANY'S RECORDS DO NOT BELIEVE IS SAID AND
             })
           } as SealedPoolStore);
     const here = await vaultNotesHere(c.doors(ADA, { records: believing }), VAULT);
-    /* RED WHEN: one refused version loses every version, so the deposit only the oldest names stays unnamed. */
+    /* RED WHEN: one refused version loses every version, so the note only the oldest names stays unnamed. */
     expect(here.of !== 'not-read' && here.notes.map((n) => n.value).sort()).toEqual([400n, 600n]);
     /* RED WHEN: the refused version is dropped without a word. */
     expect(here.said.join(' ')).toMatch(
-      /version 2 of this vault's deposit-journal is not believed, because its filer was not seated, so it is left out/
+      /version 2 of this vault's payment-journal is not believed, because its filer was not seated, so it is left out/
     );
   });
 });
@@ -778,7 +847,10 @@ describe("THIS SIGNER'S OWN COPY THAT OPENS TO A SECRET THE VAULT DOES NOT HOLD 
     await c.poolOf(ADA).create(VAULT, { notes: [] });
     const coin = await c.deposited(400n);
     /* The copy sealed to this signer holds a secret that is not the vault's, under the vault's commitment. */
-    c.chain.state = await vaultStateWith(copyWritten(`${'44'.repeat(31)}00`, bytes(c.chain.commitment)));
+    c.chain.state = await vaultStateWith([
+      ...copyWritten(`${'44'.repeat(31)}00`, bytes(c.chain.commitment)),
+      ...c.chain.deposits
+    ]);
     const here = await vaultNotesHere(c.doors(ADA), VAULT);
     expect(here.of !== 'not-read' && here.notes.map((n) => n.nonce)).toEqual([coin.nonce]);
     /* RED WHEN: a copy that is not the vault's secret is put first and nothing is said, so this signer never learns the copy they would recover from opens nothing. */
@@ -789,14 +861,15 @@ describe("THIS SIGNER'S OWN COPY THAT OPENS TO A SECRET THE VAULT DOES NOT HOLD 
 });
 
 describe('THE SLOW PASS IS NEVER GIVEN LESS THAN THE FAST PASS', () => {
-  it('WHEN EVERY VERSION OF THE DEPOSIT JOURNAL CANNOT BE LISTED, THE DEPOSIT ITS NEWEST VERSION NAMES IS STILL HELD AFTER THE SLOW PASS', async () => {
+  it('WHEN EVERY VERSION OF THE PAYMENT JOURNAL CANNOT BE LISTED, THE NOTE ITS NEWEST VERSION NAMES IS STILL HELD AFTER THE SLOW PASS', async () => {
     const c = await aCompany();
     await c.poolOf(ADA).create(VAULT, { notes: [] });
-    const coin = await c.deposited(400n);
+    const coin = await c.deposited(400n, { journalled: false, recorded: false });
+    await c.stores('payment-journal').put(VAULT, spendingLines(1, [coin]));
     /* A note no record names sends the read down the slow path. */
     c.chain.notes.push('5c'.repeat(32));
     const unlisted = (r: WireRecord): SealedPoolStore =>
-      r !== 'deposit-journal'
+      r !== 'payment-journal'
         ? c.stores(r)
         : ({
             get: (v: string) => c.stores(r).get(v),
@@ -806,15 +879,15 @@ describe('THE SLOW PASS IS NEVER GIVEN LESS THAN THE FAST PASS', () => {
             }
           } as SealedPoolStore);
     const here = await vaultNotesHere(c.doors(ADA, { records: unlisted }), VAULT);
-    expect(here.said.join(' ')).toMatch(/every version of this vault's deposit-journal was not read/);
-    /* RED WHEN: the slow pass is given no journal when the versions cannot be listed, so the deposit the fast pass named is dropped. */
+    expect(here.said.join(' ')).toMatch(/every version of this vault's payment-journal was not read/);
+    /* RED WHEN: the slow pass is given no journal when the versions cannot be listed, so the note the fast pass named is dropped. */
     expect(here.of !== 'not-read' && here.notes.map((n) => n.nonce)).toEqual([coin.nonce]);
   });
 });
 
 describe("A READ OF A VAULT'S NOTES FILES NOTHING", () => {
   it('A READ GIVEN NO SEAT FINDS THE SAME NOTES A FILING DEVICE WOULD, FILES NO VERSION OF ANY RECORD, AND SAYS THE FILING IS OWED', async () => {
-    const c = await aCompany({ signers: [{ id: 'ada', wrappingPublicKey: ada.publicKey }] });
+    const c = await aCompany({ signers: [{ id: ADA_SEAT.seat, wrappingPublicKey: ada.publicKey }] });
     await c.poolOf(ADA).create(VAULT, { notes: [] });
     const coin = await c.deposited(1_000n);
     const { seatHere: _seat, ...reading } = c.doors(ADA);
@@ -837,7 +910,7 @@ describe('A READ SAYS IN A CODE, NOT ONLY IN WORDS, THAT A RECORD IS NOT SEALED 
   const poolForAdaOnly = async (c: Awaited<ReturnType<typeof aCompany>>) => {
     await new SealedNotePool(
       c.stores('pool'),
-      { signerId: 'ada', wrappingSecret: ada.secret },
+      { signerId: ADA_SEAT.seat, wrappingSecret: ada.secret },
       async () => onlyAda
     ).create(VAULT, { notes: [] });
   };

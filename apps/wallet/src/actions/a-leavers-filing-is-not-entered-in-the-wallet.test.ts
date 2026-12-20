@@ -1,33 +1,45 @@
-import { describe, expect, it, vi } from 'vitest';
+/** What a seat whose removal is approved files is not entered from its own wallet; a removal only raised stops nobody. */
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
-import { signingPublicKeyOf, type Hex } from '../../../../src/core/crypto.js';
+import { describe, expect, it, vi } from 'vitest';
+
+import type * as RoundOpenedHereModule from '../../../../packages/web-shared/src/round-opened-here.js';
+import type * as RunRebuiltHereModule from '../../../../packages/web-shared/src/run-rebuilt-here.js';
+import type * as VaultPageDoorsModule from '../../../../packages/web-shared/src/vault-page-doors.js';
+import { signingPublicKeyOf } from '../../../../src/core/crypto.js';
+import { aWorkerAnswering } from '../../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
+import { acmeAccountOf } from '../../../../src/testing/acme-account-of-signers.js';
+import { aServedProposal } from '../../../../src/testing/sealed-records.js';
+import {
+  ACCOUNT,
+  aCompanyKeyHere,
+  aCompanyReachServing,
+  aDirectorySeat,
+  aDirectoryWith,
+  judgesServing
+} from './a-company-reach.test-support.js';
+import type { CompanyReach } from './company-reach.js';
 import { viewOverItsApi } from './step-views.test-support.js';
 
-/*
- * **WHAT A SEAT WHOSE REMOVAL IS APPROVED FILES IS NOT ENTERED IN THE COMPANY'S RECORDS FROM ITS OWN WALLET.** Every
- * act's entries go through one door (`enteredFor`), which reads who is leaving once for the act: a removal of this
- * seat approved on the chain at the seat bar stops the entry before it is sent; a removal only raised stops nobody; a
- * read that cannot be made refuses with what clears it; a proposal this wallet cannot open is passed over. The listing
- * and the opening of the company's proposals stand in here; the reads and the door are the wallet's own.
- */
+const LEAF = 'e1'.repeat(32);
+const RAISER = 'e2'.repeat(32);
 
 const t = vi.hoisted(() => ({ opens: 'removal' as 'removal' | 'fails', opened: 0 }));
 vi.mock('../../../../packages/web-shared/src/vault-page-doors.js', async (real) => ({
-  ...(await real<typeof import('../../../../packages/web-shared/src/vault-page-doors.js')>()),
+  ...(await real<typeof VaultPageDoorsModule>()),
   listedHere: (_dir: unknown, _kind: unknown, served: unknown) => served
 }));
 vi.mock('../../../../packages/web-shared/src/run-rebuilt-here.js', async (real) => ({
-  ...(await real<typeof import('../../../../packages/web-shared/src/run-rebuilt-here.js')>()),
+  ...(await real<typeof RunRebuiltHereModule>()),
   standingOnChainHere: async (_records: unknown, listed: unknown) => listed
 }));
 vi.mock('../../../../packages/web-shared/src/round-opened-here.js', async (real) => ({
-  ...(await real<typeof import('../../../../packages/web-shared/src/round-opened-here.js')>()),
-  openTheRoundHere: async (...a: unknown[]) => {
+  ...(await real<typeof RoundOpenedHereModule>()),
+  openTheRoundHere: async (...a: Parameters<typeof RoundOpenedHereModule.openTheRoundHere>) => {
     t.opened += 1;
     if (t.opens === 'fails') throw new Error('this proposal is sealed under a company key this wallet does not hold');
-    /* The removal's filer is judged on the directory the read is given, as the real opening judges it: a raiser whose records key is not attested there is refused. */
-    const here = await (a[5] as { directory: () => Promise<{ another?: ReadonlySet<string> }> }).directory();
-    if (here.another?.has(RAISER))
+    /* The raiser is judged on the directory the read is given, as the real opening judges it. */
+    const here = await a[5]!.directory();
+    if (here.another.has(RAISER))
       throw new Error(
         "This device does not believe the company's record of this proposal (it is signed by a seat whose own wallet has not attested the records key its directory entry names). Do not act on it."
       );
@@ -35,74 +47,73 @@ vi.mock('../../../../packages/web-shared/src/round-opened-here.js', async (real)
   }
 }));
 
-/*
- * The change to the company is loaded first: the real opener of a proposal, stood in for above, reaches it through its
- * own imports, and loaded first it is not loaded in the middle of them, so who is leaving is read through the stand-in.
- */
+/* Loaded first, the change to the company reaches the opener above through its own imports, never half loaded. */
 await import('../../../../packages/web-shared/src/company-change-on-device.js');
 const { enteredFor } = await import('./company-reach.js');
 const { leavingForTheAnchor } = await import('./leaving-read-in-the-wallet.js');
 const { FiledNotEntered } = await import('../../../../packages/web-shared/src/record-entered-here.js');
 const { RosterNotBelieved } = await import('../../../../packages/web-shared/src/roster-here.js');
 
-const LEAF = 'e1'.repeat(32);
-const RAISER = 'e2'.repeat(32);
-const SECRET = '01'.repeat(32) as Hex;
+const SECRET = '01'.repeat(32);
 const MINE = signingPublicKeyOf(SECRET).toLowerCase();
 const ENTRY = { store: 'company', kind: 'person', id: 'per_1', version: 1, digest: 'ab'.repeat(32) } as const;
+const LABEL = drawCompanyLabel();
 
 /** A company of two seats, this one at `LEAF`; its removal holds `approvals`, and the seat bar is `bar` (absent: unread). */
 const companyOf = (o: {
   readonly approvals: number;
   readonly bar?: number;
-  readonly roster?: () => Promise<unknown>;
+  readonly roster?: CompanyReach['roster'];
   readonly notAttested?: true;
 }) => {
   const sent: string[] = [];
   const api = async (path: string, init?: RequestInit) => {
-    if (path === '/api/accounts/acc_1/proposals') return [{ id: 'prp_9', accountId: 'acc_1', status: 'open' }];
+    if (path === '/api/accounts/acc_1/proposals') return [aServedProposal('acc_1', 'prp_9')];
     if (init?.method === 'POST') sent.push(path);
     return null;
   };
-  const directory = async () => ({
-    dir: {
-      seats: [
-        { seat: LEAF, signingKey: MINE, retired: null },
-        { seat: 'e2'.repeat(32), signingKey: 'ff'.repeat(32), retired: null }
-      ]
-    },
-    holders: { seats: [LEAF, 'e2'.repeat(32)], ...(o.bar === undefined ? {} : { seatBar: o.bar }) },
-    records: { history: new Map(), notYetAnchored: [] },
-    another: new Set(o.notAttested === true ? [RAISER] : [])
-  });
+  const directory = async () => {
+    const two = await aDirectoryWith('acc_1', [
+      aDirectorySeat(LEAF, { signingKey: MINE }),
+      aDirectorySeat(RAISER, { signingKey: 'ff'.repeat(32) })
+    ]);
+    /* An unread seat bar is one that is not a whole number. */
+    return {
+      ...two,
+      holders: { ...two.holders, seatBar: o.bar ?? Number.NaN },
+      another: new Set(o.notAttested === true ? [RAISER] : [])
+    };
+  };
   const r = viewOverItsApi({
-    accountId: 'acc_1',
-    label: drawCompanyLabel(),
-    account: 'c0'.repeat(32),
-    api,
-    seat: {
-      signerId: 's1',
-      signingSecret: SECRET,
-      wrappingSecret: '02'.repeat(32),
-      blinding: '03'.repeat(32),
-      scope: '04'.repeat(32)
-    },
-    companyKeys: { epoch: 0, key: '11'.repeat(32), newest: 0, keyAt: () => '11'.repeat(32) },
-    judges: {
-      directoryHereFor:
-        (...a: unknown[]) =>
-        async () => {
-          await (a[4] as () => Promise<unknown>)();
+    ...aCompanyReachServing({
+      accountId: 'acc_1',
+      label: LABEL,
+      account: ACCOUNT,
+      seat: {
+        signerId: 's1',
+        signingSecret: SECRET,
+        wrappingSecret: '02'.repeat(32),
+        blinding: '03'.repeat(32),
+        scope: '04'.repeat(32)
+      },
+      leaf: LEAF,
+      companyKey: '11'.repeat(32),
+      companyKeys: aCompanyKeyHere(),
+      judges: judgesServing({
+        directoryHereFor: (_id, _label, _account, _keys, roster) => async () => {
+          await roster();
           return directory();
         },
-      leavesFor: () => async () => []
-    },
-    roster: o.roster ?? (async () => ({ signers: [] })),
-    builder: {
-      roundsOnChain: async () => ({ ['c1'.repeat(32)]: { held: 'open', approvals: o.approvals, raisedAt: 1 } })
-    },
-    chain: { indexer: {} }
-  }) as never;
+        leavesFor: () => async () => []
+      }),
+      roster:
+        o.roster ?? (async () => ({ ...acmeAccountOf('acc_1', [], ACCOUNT, LABEL), notBelieved: [], refused: [] })),
+      builder: aWorkerAnswering({
+        roundsOnChain: async () => ({ ['c1'.repeat(32)]: { held: 'open', approvals: o.approvals, raisedAt: 1 } })
+      })
+    }),
+    api
+  });
   return { r, api, sent };
 };
 
@@ -209,11 +220,13 @@ describe("THE ANCHOR READS WHO IS LEAVING ON THE WALLET'S OWN READS", () => {
     const approved = companyOf({ approvals: 2, bar: 2 });
     const unread: string[] = [];
     /* RED WHEN: the anchor in the wallet is not told of an approved removal, so it anchors what the leaver files after it. */
-    expect([...(await leavingForTheAnchor(approved.r, '11'.repeat(32), (why) => unread.push(why))()).keys()]).toEqual([
-      MINE
-    ]);
+    expect([
+      ...(await leavingForTheAnchor(approved.r, '11'.repeat(32), (why) => unread.push(why))()).boundaries.keys()
+    ]).toEqual([MINE]);
     const notRead = companyOf({ approvals: 2 });
-    expect((await leavingForTheAnchor(notRead.r, '11'.repeat(32), (why) => unread.push(why))()).size).toBe(0);
+    expect((await leavingForTheAnchor(notRead.r, '11'.repeat(32), (why) => unread.push(why))()).boundaries.size).toBe(
+      0
+    );
     /* RED WHEN: who is leaving goes unread and the act still reads as done in full. */
     expect(unread).toEqual([expect.stringMatching(/seat bar|approvals a change of who is seated needs/u)]);
   });
@@ -222,7 +235,7 @@ describe("THE ANCHOR READS WHO IS LEAVING ON THE WALLET'S OWN READS", () => {
     t.opens = 'fails';
     const c = companyOf({ approvals: 2, bar: 2 });
     const unread: string[] = [];
-    expect((await leavingForTheAnchor(c.r, '11'.repeat(32), (why) => unread.push(why))()).size).toBe(0);
+    expect((await leavingForTheAnchor(c.r, '11'.repeat(32), (why) => unread.push(why))()).boundaries.size).toBe(0);
     /* RED WHEN: the anchor binds over a removal it could not read and the upkeep says nothing of it. */
     expect(unread).toEqual([expect.stringMatching(/proposal prp_9 did not open on this device/u)]);
   });

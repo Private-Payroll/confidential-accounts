@@ -18,13 +18,14 @@ import {
   runRebuiltHere,
   signedStateHere
 } from 'vaults-web-shared/run-rebuilt-here.js';
-import { refuseWhatThisDeviceDidNotMake } from 'vaults-web-shared/what-this-device-made.js';
+import { payKeyMadeWith, refuseWhatThisDeviceDidNotMake } from 'vaults-web-shared/what-this-device-made.js';
 import { describe, expect } from 'vitest';
 
 import { pureCircuits } from '../../contracts/managed/contract/index.js';
 import { fromHex, type Hex, randomBytes, toHex } from '../core/crypto.js';
 import { signRunFiling } from '../core/run-filing.js';
 import { openSealedRun, sealedRunOf } from '../core/run-legs.js';
+import { payKeyCommitmentOf } from '../midnight/pay-key-commitment.js';
 import { buildRun, paidMovementOfLeaf, paidOnceOfNonce } from '../midnight/payout-tree.js';
 import { vouchedFreshOf } from '../midnight/record-tree.js';
 import { payRecordNonceOf } from '../midnight/run-keys.js';
@@ -462,12 +463,12 @@ describe("EVERY APPROVER OF A ROUND RUNS THE CHECKS ITS RAISER RAN ON THE LEG'S 
 
 /* The company's keys after a change, as a staying seat holds them: the new key at epoch 2 and the older ones through it.
  * A case above filed a run at epoch 1 under the founding key, so every run the records name must open here. */
-const SEED1 = toHex(randomBytes(32));
+const PAY_KEY_2 = toHex(randomBytes(32));
 const AFTER_THE_CHANGE = Object.freeze({
   epoch: 2,
   key: KEY1,
   newest: 2,
-  seeds: [{ epoch: 2, seed: SEED1 }],
+  payKeys: new Map([[payKeyCommitmentOf(PAY_KEY_2), PAY_KEY_2]]),
   keyAt: (e: number): Hex => {
     if (e === 0 || e === 1) return KEY;
     if (e === 2) return KEY1;
@@ -562,27 +563,25 @@ describe("AFTER THE COMPANY'S KEY CHANGES, A RUN IS RAISED, BUILT AGAIN AND PAID
   it('A LEG RAISED BEFORE THE KEY CHANGED IS BUILT AGAIN AND RETRIED AFTER IT UNDER THE SEED IT WAS RAISED UNDER, AND THE PAY RECORD KEY STAYS THE SAME', async () => {
     const before = await raiseRunOnDevice(raisingOn(ADA), { runId, ...RAISE, asset: TEST_NETWORK_COLOUR });
     const leg = await legOf(runId);
-    expect(leg.epoch).toBe(0);
+    expect(leg.payKeyEpoch).toBe(0);
     /* RED WHEN: another staying device builds a leg raised before the change again under the seed in force now, so every leaf differs and no payment of the approved leg is accepted. */
     const { made } = await runRebuiltHere(recordsOn(BO), CO, before.id, AFTER_THE_CHANGE);
-    expect(made.identity.epoch).toBe(0);
+    expect(made.identity.payKeyEpoch).toBe(0);
     const rebuilt = buildRun(
-      [...made.seeds],
       made.identity,
       [...made.facts],
       vaultDetails,
-      { key: made.payKey as Hex, records: [...made.records] },
+      { key: payKeyMadeWith(made, 0), records: [...made.records] },
       made.asset
     );
     expect(rebuilt.tree.root).toBe(leg.root);
     expect(rebuilt.tree.leaves).toEqual(leg.leaves);
-    /* Its control: the same leg built under the seed the change carried is another tree. */
+    /* Its control: the same leg built under another pay key is another tree. */
     const underTheNewSeed = buildRun(
-      [...made.seeds],
-      { ...made.identity, epoch: 2 },
+      made.identity,
       [...made.facts],
       vaultDetails,
-      { key: made.payKey as Hex, records: [...made.records] },
+      { key: '6f'.repeat(32) as Hex, records: [...made.records] },
       made.asset
     );
     expect(underTheNewSeed.tree.root).not.toBe(leg.root);
@@ -591,8 +590,6 @@ describe("AFTER THE COMPANY'S KEY CHANGES, A RUN IS RAISED, BUILT AGAIN AND PAID
     const was = await signedStateHere(recordsOn(BO), CO, KEY);
     const now = await signedStateHere(recordsOn(BO), CO, AFTER_THE_CHANGE);
     expect(now.payKey).toBe(was.payKey);
-    /* Its control: the change carried one more payout seed. */
-    expect(now.seeds.length).toBe(was.seeds.length + 1);
 
     /* The retry is raised after the change, so its leg's seed epoch and its record's sealing epoch differ. RED WHEN: its leaves come
      * from the seed in force now rather than the leg's own, or a device rebuilding it takes the seed epoch from the sealing epoch. */
@@ -605,7 +602,7 @@ describe("AFTER THE COMPANY'S KEY CHANGES, A RUN IS RAISED, BUILT AGAIN AND PAID
     });
     expect((await keptNow.at(CO).read((r) => r.getRun(runId)))!.keyEpoch).toBe(2);
     const { made: again } = await runRebuiltHere(recordsOn(BO), CO, round.id, AFTER_THE_CHANGE);
-    expect(again.identity.epoch).toBe(0);
+    expect(again.identity.payKeyEpoch).toBe(0);
     expect(again.retry).toEqual([1]);
   });
 
@@ -625,9 +622,10 @@ describe("AFTER THE COMPANY'S KEY CHANGES, A RUN IS RAISED, BUILT AGAIN AND PAID
     expect(openSealedRun(kept, KEY1).id).toBe(runId);
     /* RED WHEN: the run as raised opens under the founding key, so the signer who left reads who it pays. */
     expect(() => openSealedRun(kept, KEY)).toThrow();
-    /* RED WHEN: another staying device opens the run or its proposal with the key in force rather than the key of its own epoch, or misses the new seed. */
+    /* RED WHEN: another staying device opens the run or its proposal with the key in force rather than the key of its own epoch, or
+     * takes the run's pay key epoch from the directory's: the chain's pay key has not changed, so the run is under its epoch 0. */
     const { made } = await runRebuiltHere(recordsOn(BO), CO, round.id, AFTER_THE_CHANGE);
-    expect(made.identity.epoch).toBe(2);
+    expect(made.identity.payKeyEpoch).toBe(0);
     await expect(
       openTheRoundHere(storedFor(BO), CO, round.id, AFTER_THE_CHANGE, false, recordsOn(BO))
     ).resolves.toMatchObject({ vault: VAULT });

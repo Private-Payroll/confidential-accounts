@@ -1,34 +1,31 @@
 /**
- * **EVERY HEADER FROM THE LAST HEAD THIS DEVICE CHECKED TO THE HEAD ON CHAIN,
- * CHECKED HERE** (`checkForward`): each judged by the company's directory as
- * anchored with it, a header the service did not give filed again from what
- * this device kept, and the stop, when there is one, said with who moved the
- * anchor past it.
+ * Every header from the last head this device checked to the head on chain, checked here (`checkForward`), with
+ * a header the service did not give filed again from what this device kept.
  */
 import type { Hex } from '../../../src/core/crypto.js';
 import {
   ENTRIES_AT_ONCE,
   entryIdOf,
-  manifestEntryRefusal,
   type ManifestEntry,
   type ManifestEntryBody
 } from '../../../src/midnight/record-manifest.js';
 import {
-  checkForward,
-  headStepOf,
-  leafHashOf,
-  treeHeaderReadable,
-  treeLeafRefusal,
   type CheckedHead,
+  checkForward,
   type HeadStep,
+  headStepOf,
+  isTreeLeaf,
+  leafHashOf,
   type TreeHeader,
+  treeHeaderReadable,
   type TreeLeaf
 } from '../../../src/midnight/record-tree.js';
+import { isManifestEntry } from '../../../src/server/filings-checked.js';
 import type { AnchorLanded } from './governed-call-builder.js';
 import type { DirectoryAsAnchoredHere, HeadsHere, HeldDoors, SeatsHere } from './held-heads-here.js';
-import type { StartHere } from './records-held-here.js';
 import { AnchorNotMade, keptAfter, seatAsAnchoredHere } from './records-as-anchored.js';
-import { keptWith, type CheckedHeads } from './tree-kept-here.js';
+import type { StartHere } from './records-held-here.js';
+import { type CheckedHeads, keptWith } from './tree-kept-here.js';
 import type { DirectoryBelieved, HeldAsAnchored } from './vault-page-doors.js';
 
 /** Which seat held a key as anchored, and the first directory version the service served short of what the headers anchor. */
@@ -132,11 +129,7 @@ const forwardFromHere = async (w: ForwardFrom) => {
   const givenEntries = new Map<Hex, ManifestEntry>();
   const givenLeaves = new Map<Hex, TreeLeaf>();
   let lastChecked: TreeHeader | undefined;
-  /*
-   * Which seat each tag is, read only when the chain holds a head to map: a
-   * seat whose entry this device did not believe leaves its tag unmapped, and
-   * the check goes on without it.
-   */
+  /* Which seat each tag is, read only when the chain holds a head to map; an unbelieved seat leaves its tag unmapped. */
   const tagged =
     doors.tagSeats === undefined || landed.length === 0
       ? undefined
@@ -158,11 +151,8 @@ const forwardFromHere = async (w: ForwardFrom) => {
       headersAfter: async (seq, limit) => {
         const page = await doors.tree.headersAfter(company, seq, limit);
         await made.pageGiven((page.headers ?? []).filter((h): h is TreeHeader => treeHeaderReadable(h) && h.seq > seq));
-        for (const e of page.entries ?? [])
-          if (manifestEntryRefusal(company, e) === null)
-            givenEntries.set(entryIdOf(e as ManifestEntry), e as ManifestEntry);
-        for (const l of page.leaves ?? [])
-          if (treeLeafRefusal(l) === null) givenLeaves.set(leafHashOf(l as TreeLeaf), l as TreeLeaf);
+        for (const e of page.entries ?? []) if (isManifestEntry(company, e)) givenEntries.set(entryIdOf(e), e);
+        for (const l of page.leaves ?? []) if (isTreeLeaf(l)) givenLeaves.set(leafHashOf(l), l);
         return page;
       },
       headsOf: made.headsOf,
@@ -203,16 +193,7 @@ export async function checkedForwardHere(w: ForwardFrom, from: CheckedHead) {
   const f = await forwardFromHere(w);
   const { forwardFrom, tagged, givenEntries, givenLeaves } = f;
   let forward = await forwardFrom(from);
-  /*
-   * **A HEADER THE SERVICE DID NOT GIVE, FILED AGAIN FROM THIS DEVICE**: where the
-   * check stops `not-given` at a batch this device kept a header of - one it
-   * signed, or the last it checked - it files that header again with its entries
-   * in one request, the header judged by its own signature and each entry by the
-   * header naming it - so an entry whose record's bytes the service lost is kept
-   * again and that record read as withheld, never a header every device stops
-   * at - and checks on from where it stopped. Whether it is the one the chain
-   * holds is the check's, as for any header.
-   */
+  /* Where the check stops `not-given` at a batch this device kept a header of, files it again with its entries, then checks on. */
   if (forward.stop?.stop === 'not-given' && doors.headers !== undefined) {
     const keptAt = await doors.headers.at(company, forward.stop.seq);
     for (const k of keptAt) {
@@ -230,11 +211,7 @@ export async function checkedForwardHere(w: ForwardFrom, from: CheckedHead) {
   }
   f.fromZeroNoMore();
   const { reached } = forward;
-  /*
-   * A head no header was given for is said as the quorum's recovery where one moved the anchor on after the head reached
-   * - the batches this device cannot follow were given up, not withheld - and otherwise with the seat that moved the
-   * anchor past it, where its tag maps to one: the block's last anchoring seat, said so where the block held several.
-   */
+  /* A head with no header is a recovery where one moved the anchor on, else names the seat whose tag moved it past. */
   const stop =
     forward.stop?.stop !== 'not-given'
       ? forward.stop

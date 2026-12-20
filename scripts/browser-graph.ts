@@ -1,45 +1,11 @@
-/**
- * WHAT A BROWSER LOADS, FILE BY FILE, AND WHETHER ANY OF IT IS NODE.
- *
- * A module that imports a Node built-in cannot run in a browser. The bundler
- * does not refuse it: it substitutes a stand-in that throws the first time a
- * name is read from it, and a named import is read the moment the module is
- * evaluated. So one static `import { x } from 'node:fs'` anywhere under a page
- * or a worker stops that whole page or worker before its first line runs, and
- * nothing short of loading it in a real browser shows it.
- *
- * This walks the same graph the bundler walks, from every page each build
- * serves and from every worker those pages start, and reports every static
- * import of a Node built-in it meets on the way.
- *
- * ── TYPE-ONLY IMPORTS ARE EXCLUDED THE WAY THE BUNDLER EXCLUDES THEM ──────
- *
- * Each file is first put through the bundler's own TypeScript transform, and
- * the imports are read from what comes out. An `import type`, an import whose
- * every binding is a type, and an import whose bindings are only ever used as
- * types are all gone by then, exactly as they are gone from what a browser is
- * served. Nothing here decides for itself which imports are real.
- *
- * ── WHAT IT DOES NOT FOLLOW ───────────────────────────────────────────────
- *
- * It stops at a package installed from outside this repository: that
- * package's own browser field and export conditions decide what the browser
- * gets there, and following them is the bundler's job - so a Node import inside
- * a third-party dependency is NOT seen here. It follows every file in this
- * repository, including those reached through an alias, those reached only by a
- * dynamic `import()`, and those reached by package name through a workspace
- * link back into this repository, where it reads the package's `exports` the
- * way the bundler does. A module a build's own plugin serves is followed into
- * the source that plugin serves, never into the plugin's own imports.
- *
- * A DYNAMIC import of a Node built-in is reported but is not a violation: it is
- * evaluated only if the line that asks for it runs, so a guard that a browser
- * never passes keeps it out. A STATIC one has no such guard.
- */
-import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
+/** Walks what each browser build loads, file by file, through the bundler's own transform, and reports every static
+ * import of a Node built-in, which stops a page or worker before its first line runs. */
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { builtinModules } from 'node:module';
 import { dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+
 import { parseSync, transformWithOxc } from 'vite';
+
 import { SERVED_TO_THE_WALLET } from '../apps/wallet/this-builds-account-keys.js';
 
 /** One alias, with vite's own matching rule: a string matches exactly or as a prefix followed by `/`. */
@@ -48,13 +14,8 @@ export interface Alias {
   replacement: string;
 }
 
-/**
- * A module a build serves that no file on disk holds, as the build itself
- * declares it: its id, the file whose plugin serves it, and that plugin. The
- * walk asks the plugin for the module, the same load the bundler makes, and
- * walks the source it serves; what the serving file imports runs only when
- * the build runs and is not walked.
- */
+/** A module a build's plugin serves that no file on disk holds; the walk follows the source the plugin serves, never
+ * the serving file's own imports, which run only when the build runs. */
 export interface VirtualModule {
   id: string;
   /** The serving file, absolute or relative to the repository root. */
@@ -155,13 +116,15 @@ const packageDirFrom = (specifier: string, from: string): string | null => {
 };
 
 /** The conditions a browser build matches. `types` is never one. */
+
+const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object';
 const BROWSER_CONDITIONS = new Set(['browser', 'import', 'module', 'default']);
 
 /** An `exports` target: the FIRST key in the map's own order that is a matching condition, as Node and the bundler take it. */
 const exportTarget = (value: unknown): string | null => {
   if (typeof value === 'string') return value;
-  if (value === null || typeof value !== 'object') return null;
-  for (const [condition, inner] of Object.entries(value as Record<string, unknown>)) {
+  if (!isRecord(value)) return null;
+  for (const [condition, inner] of Object.entries(value)) {
     if (!BROWSER_CONDITIONS.has(condition)) continue;
     const t = exportTarget(inner);
     if (t !== null) return t;
@@ -169,28 +132,23 @@ const exportTarget = (value: unknown): string | null => {
   return null;
 };
 
-/**
- * A package that is a link back into this repository is this repository's code, and the browser is
- * served it. Resolved through its `exports` (exact subpaths, then `*` patterns), else `module`/`main`.
- * Returns the file, `unresolved` when the package does not export the subpath, or null when the
- * package lives outside the repository.
- */
+/** A package linked back into this repository, resolved as the bundler does: `exports`, else `module` or `main`.
+ * @returns the file, `unresolved` when the subpath is not exported, or null for a package outside the repository */
 const resolveWorkspacePackage = (specifier: string, from: string, repo: string): string | 'unresolved' | null => {
   const dir = packageDirFrom(specifier, from);
   if (dir === null) return null;
   const real = realpathSync(dir);
   const inside = relative(repo, real);
   if (inside.startsWith('..') || inside.split(sep).includes('node_modules')) return null;
-  const pkg = JSON.parse(readFileSync(join(real, 'package.json'), 'utf8')) as Record<string, unknown>;
+  const pkg: unknown = JSON.parse(readFileSync(join(real, 'package.json'), 'utf8'));
+  if (!isRecord(pkg)) return 'unresolved';
   const name = String(pkg.name ?? '');
   const sub = specifier === name ? '.' : `.${specifier.slice(name.length)}`;
   let target: string | null = null;
-  const exp = pkg.exports as unknown;
+  const exp = pkg.exports;
   if (exp !== undefined && exp !== null) {
-    const map =
-      typeof exp === 'string' || !Object.keys(exp as object).some((k) => k.startsWith('.'))
-        ? ({ '.': exp } as Record<string, unknown>)
-        : (exp as Record<string, unknown>);
+    const map: Record<string, unknown> =
+      !isRecord(exp) || !Object.keys(exp).some((k) => k.startsWith('.')) ? { '.': exp } : exp;
     if (sub in map) target = exportTarget(map[sub]);
     else {
       // The pattern with the longest part before `*` wins, whatever order the map lists them in.
@@ -237,10 +195,8 @@ const resolveSpecifier = (raw: string, from: string, build: BrowserBuild, repo: 
   else if (aliased.startsWith(repo + sep) || aliased === repo) target = aliased;
   else if (aliased.startsWith('/')) target = join(repo, build.root, aliased);
   if (target === null) {
-    // The bundler tries an installed package before a built-in, so a bare `buffer` with the `buffer`
-    // package installed is that package. `node:`-prefixed names are never a package.
-    // A bare name that is not installed is either an alias this list does not know or a missing
-    // dependency, and in both cases the walk cannot see past it, so it is reported rather than skipped.
+    // The bundler tries an installed package before a built-in; a bare name not installed is an unknown alias or a
+    // missing dependency, which the walk cannot see past, so it is reported rather than skipped.
     if (!isNodeBuiltin(aliased)) {
       const own = resolveWorkspacePackage(aliased, from, repo);
       if (own === 'unresolved') return { kind: 'unresolved' };
@@ -380,24 +336,15 @@ export const pagesIn = (root: string, repo: string): string[] =>
     .map((n) => `${root}/${n}`)
     .sort();
 
-/**
- * EVERY BUILD IN THIS REPOSITORY THAT SERVES A BROWSER.
- *
- * The wallet's served module is read from the wallet's own declaration
- * (`SERVED_TO_THE_WALLET`, which its config installs), not restated here.
- *
- * The aliases are the builds' own, restated by hand. NOTHING CHECKS THAT THEY
- * STILL MATCH the configs they were copied from - loading the wallet's config
- * needs a native binary that is not present on every machine - so an alias
- * changed there must be changed here too.
- */
+/** Every build in this repository that serves a browser. Its aliases are restated by hand and nothing checks them
+ * against the configs (the wallet's needs a native binary), so an alias changed there must be changed here too. */
 export const BROWSER_BUILDS: BrowserBuild[] = [
   { name: 'web', config: 'apps/web/vite.config.ts', root: 'apps/web', pages: ['apps/web/index.html'], alias: [] },
   {
     name: 'wallet',
     config: 'apps/wallet/vite.config.ts',
     root: 'apps/wallet',
-    pages: ['apps/wallet/creation-screen.html', 'apps/wallet/index.html'],
+    pages: ['apps/wallet/index.html'],
     alias: [
       { find: 'assert', replacement: 'packages/identity/src/browser/assert-shim.ts' },
       { find: '@', replacement: 'apps/wallet/src' },

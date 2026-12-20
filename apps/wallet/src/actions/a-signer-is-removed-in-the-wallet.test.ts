@@ -12,9 +12,9 @@ import type { HoldersMove } from '../../../../packages/web-shared/src/company-vi
 import type * as RoundOpened from '../../../../packages/web-shared/src/round-opened-here.js';
 import type * as SeatsLeaving from '../../../../packages/web-shared/src/seats-leaving-here.js';
 import type * as SignerRemoved from '../../../../packages/web-shared/src/signer-removed-on-device.js';
-import type * as SpendingPolicy from '../../../../packages/web-shared/src/spending-policy-here.js';
+import type * as SpendingPolicy from '../../../../packages/web-shared/src/spending-policy-read-here.js';
 import type { Signer } from '../../../../src/core/types.js';
-import type { SeatRights } from '../../../../src/core/vault-approvers.js';
+import { mayApproveOn, type SeatRights } from '../../../../src/core/vault-approvers.js';
 import { MidnightCommitments } from '../../../../src/midnight/commitments.js';
 import { aOneSeatDirectory } from '../../../../src/testing/a-companys-records-read-here.js';
 import { aWorkerAnswering } from '../../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
@@ -70,7 +70,7 @@ const { SEATS, LEAVER } = vi.hoisted(() => {
   const seats = ['a1', 'a2', 'a3', 'a4'].map((x) => x.repeat(32));
   return { SEATS: seats, LEAVER: seats[3]! };
 });
-vi.mock('../../../../packages/web-shared/src/spending-policy-here.js', async (real) => ({
+vi.mock('../../../../packages/web-shared/src/spending-policy-read-here.js', async (real) => ({
   ...(await real<typeof SpendingPolicy>()),
   bandsInForceHere: async () => t.bands
 }));
@@ -311,11 +311,9 @@ const refusalOf = async (p: Promise<unknown>): Promise<{ key: string; says: stri
   return { key: e.words.key, says: String(e.words.values?.['says'] ?? '') };
 };
 /* The shared code: a raise lands with this seat's approval; an approval adds one; a carrying out closes the proposal. */
-let carriedAs = 'done';
 const sharedCode = (input: RemovalAsked[1]) => {
   const round = { id: 'prp_1', chainId: CHAIN_ID, status: 'open' };
-  if (input.carryOnly)
-    return carriedAs === 'done' ? { state: 'done', round } : { state: carriedAs, round, signed: 1, needed: 2 };
+  if (input.carryOnly) return { state: 'done', round };
   const standing = t.chain[CHAIN_ID];
   const now: RoundOnChain =
     input.approveOnly === undefined
@@ -334,7 +332,6 @@ beforeEach(() => {
   t.outrun = {};
   t.outrunReads = 0;
   after.length = 0;
-  carriedAs = 'done';
   t.stops = false;
   t.bands = [];
   t.rosterStop = null;
@@ -348,6 +345,10 @@ beforeEach(() => {
     seats: [...SEATS]
   };
 });
+
+/** The seats the device's own check counts as able to approve on the company-wide vault, the ones its directory gives rights. */
+const approversCounted = async (): Promise<string[]> =>
+  [...(await t.doors!.approvers()).seats].filter(([, rights]) => mayApproveOn(rights, WIDE)).map(([leaf]) => leaf);
 
 describe('A SIGNER IS REMOVED IN THE WALLET, AND THE REMOVAL CARRIED OUT AT ITS BAR', () => {
   it('at a bar of one the raise is carried out in the same window, by the one carry step, with the threshold asked and the name the roster holds', async () => {
@@ -700,35 +701,11 @@ describe("THE VAULT SECRET'S ROTATION HAS ONE PLACE, RUN ONLY ONCE THE REMOVAL I
     }
   });
 
-  it('a removal whose retirement is not yet signed by enough seats says so, and the hook does not run', async () => {
-    carriedAs = 'waiting-for-the-retirement';
-    const i = intent('remove-signer', { ...BASE, leaf: LEAVER });
-    const { ctx, told } = ctxOf(i);
-    await run(removeSignerAction(reach()), i, ctx);
-    /* RED WHEN: a removal still waiting on its retirement is told to the page as carried out, or the rotation runs before it is. */
-    expect(told).toContainEqual({ state: 'waiting-for-the-retirement', approvals: 1, needed: 1 });
-    /* RED WHEN: the page is not told how many seats have signed the retirement and how many it needs. */
-    expect(told).toContainEqual({ retirementSigned: 1, retirementNeeded: 2 });
-    expect(told.map((x) => x['state'])).not.toContain('carried-out');
-    expect(after).toEqual([]);
-  });
-
-  it('a raise that finds the removal waiting on its retirement tells the page the signatures it has and needs', async () => {
-    t.outcome = () => ({ state: 'waiting-for-the-retirement', round: null, signed: 2, needed: 3 });
-    const i = intent('remove-signer', { ...BASE, leaf: LEAVER });
-    const { ctx, told } = ctxOf(i);
-    await run(removeSignerAction(reach()), i, ctx);
-    /* RED WHEN: a removal waiting on its retirement is told without the signatures it has and needs. */
-    expect(told).toContainEqual({ state: 'waiting-for-the-retirement', retirementSigned: 2, retirementNeeded: 3 });
-  });
-
-  it("every act that can run a removal may tell the page the retirement's signatures", () => {
-    /* RED WHEN: an act that tells the retirement's counts has an outcome that does not list them, so the page reads no outcome at all. */
+  it('no act that can run a removal tells the page a count of signatures on a retirement, which nothing gathers', () => {
+    /* RED WHEN: an act's outcome still lists the signatures a retirement has or needs. */
     for (const name of ['remove-signer', 'change-role', 'approve-proposal']) {
-      expect(
-        readOutcome({ state: 'waiting-for-the-retirement', retirementSigned: 1, retirementNeeded: 2 }, name),
-        name
-      ).not.toBeNull();
+      expect(readOutcome({ retirementSigned: 1 }, name), name).toBeNull();
+      expect(readOutcome({ retirementNeeded: 2 }, name), name).toBeNull();
     }
   });
 });
@@ -860,16 +837,14 @@ describe('THE ACTIONS THE WALLET REGISTERS RUN A REMOVAL AND CHANGE THE VAULT SE
 });
 
 describe("THE WALLET ASKS THE PAGE ONLY FOR THE CALLS THE ACT LISTS, IN WORDS IT HOLDS, AND ONLY THE SIGNERS PAGE'S WALLET FILES ASK FOR THE REMOVAL", () => {
-  it('every call is one its act lists; the retirement route is listed for both acts and does not send; every word is written', async () => {
+  it('every call is one its act lists; neither act lists a route for a retirement signature; every word is written', async () => {
     const i = intent('remove-signer', { ...BASE, leaf: LEAVER });
     await run(removeSignerAction(reach()), i, ctxOf(i).ctx);
     for (const c of t.called)
       expect(routeOf(intentShapeOf('remove-signer')!, c.split(' ')[0]!, c.split(' ')[1]!), c).not.toBeNull();
     for (const name of ['remove-signer', 'approve-proposal'] as const) {
-      const route = routeOf(intentShapeOf(name)!, 'POST', '/api/accounts/acc_1/proposals/prp_1/retirement');
-      /* RED WHEN: a seat's retirement signature cannot be handed on its own, or the route is counted as a send though it relays nothing. */
-      expect(route, name).not.toBeNull();
-      expect(route!.sends === true, name).toBe(false);
+      /* RED WHEN: an act still lists a route that hands the service a signature over a retirement. */
+      expect(routeOf(intentShapeOf(name)!, 'POST', '/api/accounts/acc_1/proposals/prp_1/retirement'), name).toBeNull();
       expect(routeOf(intentShapeOf(name)!, 'POST', '/api/accounts/acc_1/proposals/prp_1/carry')?.sends, name).toBe(
         true
       );
@@ -1029,8 +1004,10 @@ describe("WHILE THE ROSTER READ STOPS ON A SEAT IT CANNOT TELL, ONLY THAT SEAT'S
     ]);
     /* RED WHEN: the name sealed for the seat is taken from the page, or from anything but the fixed words. */
     expect(t.onDevice.every((c) => c.input.name === UNREAD_SEAT_NAME)).toBe(true);
-    /* RED WHEN: the device's own check before each send counts approvers from a roster that stops, or counts the unread seat as one. */
-    expect([...(await t.doors!.approvers()).seats.keys()]).toEqual(SEATS.slice(0, 3));
+    /* RED WHEN: the device's own check before each send counts approvers from a roster that stops, or leaves out a seat the chain holds. */
+    expect(await approversCounted()).toEqual(SEATS);
+    /* RED WHEN: the check that an admin stays counts a seat the roster has not admitted, which cannot admit anybody. */
+    expect(await t.doors!.admittedSeats()).toEqual(SEATS.slice(0, 3));
   });
 
   it("with two seats it cannot tell and one waiting for Finish adding, either unread seat's removal is raised, its approvers the signers believed", async () => {
@@ -1045,8 +1022,8 @@ describe("WHILE THE ROSTER READ STOPS ON A SEAT IT CANNOT TELL, ONLY THAT SEAT'S
       await run(removeSignerAction(reach()), i, ctxOf(i).ctx);
       /* RED WHEN: a second seat the read cannot tell, or one waiting for Finish adding, stops the removal that clears the stop, sending the person to Finish adding, which stops on the same seat. */
       expect(t.onDevice.map((c) => [c.input.leaf, c.input.name])[0]).toEqual([leaf, UNREAD_SEAT_NAME]);
-      /* RED WHEN: a seat the believed signers do not name is counted as an approver. */
-      expect([...(await t.doors!.approvers()).seats.keys()]).toEqual(SEATS.slice(0, 3));
+      /* RED WHEN: a seat the believed signers do not name is left out of the count, or one with no directory entry is counted. */
+      expect(await approversCounted()).toEqual(SEATS);
     }
   });
 
@@ -1087,7 +1064,7 @@ describe("WHILE THE ROSTER READ STOPS ON A SEAT IT CANNOT TELL, ONLY THAT SEAT'S
     expect(second.showed).toContainEqual({ key: 'act.remove-signer.over.removing-unread', values: { leaf: LEAVER } });
     expect(second.told).toContainEqual({ state: 'carried-out', approvals: 2, needed: 2 });
     /* RED WHEN: the device's check before the carrying out counts approvers from a roster that stops. */
-    expect([...(await t.doors!.approvers()).seats.keys()]).toEqual(SEATS.slice(0, 3));
+    expect(await approversCounted()).toEqual(SEATS);
   });
 
   it('a roster read that stops for any other reason still stops the removal, with nothing handed on', async () => {

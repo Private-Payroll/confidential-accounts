@@ -1,43 +1,38 @@
 import {
-  readAccountAddress,
-  readCompanyLabel,
   type AccountAddress,
-  type CompanyLabel
+  type CompanyLabel,
+  readAccountAddress,
+  readCompanyLabel
 } from 'midnight-identity/profile/company-label';
-import type { AccountHoldersRead } from 'midnight-identity/profile/records-key';
 import type { ReadKeysReleased } from 'midnight-identity/profile/read-keys-release';
+import type { AccountHoldersRead } from 'midnight-identity/profile/records-key';
+
 import { companyJudges } from '../../../../packages/web-shared/src/company-judges.js';
+import type { ViewHeld } from '../../../../packages/web-shared/src/company-view.js';
 import { serviceNotReached } from '../../../../packages/web-shared/src/hand-over.js';
 import {
   grantsReadWith,
-  readerKeysHere,
   type PurposeWrapsHeld,
-  type ReaderKeysFound
+  type ReaderKeysFound,
+  readerKeysHere
 } from '../../../../packages/web-shared/src/purpose-wraps.js';
-import type { ViewHeld } from '../../../../packages/web-shared/src/company-view.js';
 import {
-  readerDirectoryFor,
-  type ReaderDirectoryDoors
+  type ReaderDirectoryDoors,
+  readerDirectoryFor
 } from '../../../../packages/web-shared/src/reader-directory-here.js';
 import { treeKeptInMemory } from '../../../../packages/web-shared/src/tree-kept-here.js';
 import type { VaultBuilderClient } from '../../../../packages/web-shared/src/vault-worker-client.js';
+import { messageOf } from '../../../../src/core/what-was-thrown.js';
+import { payKeyCircuitsHere } from '../../../../src/midnight/pay-key-commitment.js';
+import { companyAnchorsOnChain, ownChainReadsOf, rolesOn } from '../chain/view-doors.js';
 import { readerKeypairOfThisWallet } from '../screens/join-code-reader-key.js';
-import { RECORDS_UNREACHED, type CompanyChain } from './company-reach.js';
-import { companyAnchorsOnChain, ownChainReadsOf } from '../chain/view-doors.js';
-import { StepRefused, type ActionDefinition, type ShownLine, type StepContext, type Words } from './definition.js';
+import { type CompanyChain, RECORDS_UNREACHED } from './company-reach.js';
+import { type ActionDefinition, type ShownLine, type StepContext, StepRefused, type Words } from './definition.js';
 import { ActionStopped } from './run.js';
 
 /**
- * **READ A COMPANY AS ONE OF ITS READERS: THE KEYS ITS READ GRANT IN FORCE WRAPS TO THIS WALLET, HANDED TO THE PAGE.**
- *
- * A reader holds no seat. This wallet works out its own reader key for the company (`readerKeypairOfThisWallet`),
- * reads the company's read grants through the page, and believes a version only as every device does
- * (`readerKeysHere`): filed by a seat its directory and the chain hold, signed at the seat bar the chain names, and
- * not withheld against the anchor of the company's records. It then hands the page only the keys the latest such
- * change sealed to it wraps to it, for this one company: never the reader key, a company key or anything a seat holds.
- * A company with no grant at the bar for this wallet, or whose latest change at the bar takes this wallet's access
- * away, is refused and hands over nothing. It signs and sends nothing, and
- * keeps no checkpoint of the company's anchor (`anchoredForAReader`).
+ * Reads a company as one of its readers and hands the page only the keys its read grant in force wraps to this wallet,
+ * believed as every device believes a grant; it signs and sends nothing and keeps no anchor checkpoint.
  */
 export interface ReaderKeysReach {
   readonly chain: () => CompanyChain;
@@ -47,7 +42,10 @@ export interface ReaderKeysReach {
 }
 
 type ReadCompany = { readonly accountId: string; readonly label: CompanyLabel; readonly account: AccountAddress };
-type ChainReads = Pick<ReaderDirectoryDoors, 'leaves' | 'anchored' | 'invitedSeats' | 'proposalIdentity'> & {
+type ChainReads = Pick<
+  ReaderDirectoryDoors,
+  'leaves' | 'retiredOnChain' | 'anchored' | 'invitedSeats' | 'proposalIdentity'
+> & {
   readonly holders: () => Promise<AccountHoldersRead>;
 };
 
@@ -74,9 +72,8 @@ export const releasedOf = (held: PurposeWrapsHeld): ReadKeysReleased => ({
 });
 
 /**
- * The reader's one view of the company, and what the network says, read through this wallet's chain reads and builder
- * unless `readsFor` reads it: who holds the account, each seat's leaf, the anchor of the company's records, and the seat
- * each signer invitation took.
+ * The reader's one view of the company and what the network says of it, read through this wallet's chain reads and
+ * builder unless `readsFor` reads it.
  */
 function readerViewOf(
   ctx: StepContext,
@@ -105,7 +102,11 @@ function readerViewOf(
     {
       holders,
       onChain: async () => companyAnchorsOnChain(builder(), c.account, chain().indexer),
-      builder: { anchorHeads: (ask) => builder().anchorHeads(ask) },
+      builder: {
+        anchorHeads: (ask) => builder().anchorHeads(ask),
+        retiredSeatKeys: (seats) => builder().retiredSeatKeys(seats)
+      },
+      roles: (asked) => rolesOn(chain(), c.account, c.label)(asked),
       kept: () => treeKeptInMemory(),
       chain: ownChainReadsOf({ callState: (account) => chain().callState(account) }, c.account),
       directory: async () => {
@@ -116,6 +117,7 @@ function readerViewOf(
   );
   /* A reader has no seat: no key of its own to judge with, no served key, no company key released. */
   judges = companyJudges({
+    payKeyCircuits: payKeyCircuitsHere,
     indexer: async () => chain().indexer,
     builder: async () => builder(),
     view: (id) => {
@@ -139,6 +141,7 @@ function readerViewOf(
         view,
         holders,
         leaves: judges.leavesFor(c.account),
+        retiredOnChain: (seats) => judges.retiredOnChainFor(c.accountId, c.label, c.account)(seats),
         anchored: judges.anchoredForAReader(c.accountId, c.label, c.account),
         invitedSeats: judges.invitedSeatsFor(c.label, c.account),
         proposalIdentity: judges.identityHere
@@ -183,8 +186,9 @@ export function readerKeysAction(reach: ReaderKeysReach): ActionDefinition {
           } catch (e) {
             if (e instanceof ActionStopped || e instanceof StepRefused) throw e;
             if (serviceNotReached(e)) throw new StepRefused(RECORDS_UNREACHED);
-            if ((e as { status?: unknown } | null)?.status === 404) return refuse('not-a-reader-here');
-            return refuse('not-read', { says: String((e as Error)?.message ?? e) });
+            if (typeof e === 'object' && e !== null && 'status' in e && e.status === 404)
+              return refuse('not-a-reader-here');
+            return refuse('not-read', { says: messageOf(e) });
           }
           if (found.of === 'taken-away') return refuse('taken-away');
           if (found.of === 'none' || found.held.byEpoch.size === 0) return refuse('no-grant');

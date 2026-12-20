@@ -22,7 +22,12 @@ const deploy = bodyOf<AccountDeploy>(
 );
 const opening = bodyOf<AccountOpeningRecord>(
   'account opening',
-  z.object({ accountId: z.string(), foundingLeaf: z.string(), companyLabel: z.string() })
+  z.object({
+    accountId: z.string(),
+    foundingLeaf: z.string(),
+    companyLabel: z.string(),
+    payKeyCommitment: z.string()
+  })
 );
 const keyIndex = bodyOf<CompanyVaultKeyIndex>(
   'vault key index',
@@ -99,13 +104,13 @@ export const getAccountDeploy = (s: CompanyScope): Promise<AccountDeploy | null>
 export const keepOnlyAccountDeployDigests = async (s: CompanyWrite, builtOn: number): Promise<boolean> => {
   const was = await heldDeploy(s);
   if (was === null) return false;
-  if (was.body.deployDigest !== undefined && was.body.insertDigest !== undefined) return true;
+  if (was.body.deployDigest !== undefined && was.body.insertDigests !== undefined) return true;
   const kept: AccountDeploy = {
     ...was.body,
     deploy: '',
-    insert: '',
+    inserts: [],
     deployDigest: accountDeployDigest(was.body.deploy),
-    insertDigest: accountDeployDigest(was.body.insert)
+    insertDigests: was.body.inserts.map((i) => accountDeployDigest(i))
   };
   await writeDeploy(s, kept, builtOn);
   return true;

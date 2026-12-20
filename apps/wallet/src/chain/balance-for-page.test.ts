@@ -9,9 +9,10 @@ import { of } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 
 import { messageOf } from '../../../../src/core/what-was-thrown.js';
+import { type AClaim, type Call, callsIn } from '../../../../src/wiring/a-transaction-the-ledger-built.test-support.js';
+import { facadeOf } from './a-facade-for-balancing.test-support.js';
 import type {
   BalanceDoors,
-  FacadeForBalancing,
   LedgerForBalancing,
   UnboundTransactionLike,
   WalletPartForBalancing
@@ -29,23 +30,6 @@ import {
   readWhatThePageAsks,
   whyThePaymentFailed
 } from './balance-for-page.js';
-
-const FACADE_CALLS = [
-  'state',
-  'adoptTransaction',
-  'balanceUnboundTransaction',
-  'signRecipe',
-  'finalizeRecipe',
-  'revert'
-];
-
-/** A fake facade, held to having every call the press makes. */
-const facadeOf = (fake: Record<string, unknown>): FacadeForBalancing => {
-  const hasEveryCall = (x: Record<string, unknown>): x is Record<string, unknown> & FacadeForBalancing =>
-    FACADE_CALLS.every((k) => typeof x[k] === 'function');
-  if (!hasEveryCall(fake)) throw new Error('the fake facade lacks a call the press makes');
-  return fake;
-};
 
 /** A part of the wallet that has already read the chain to the end, and answers so the moment it is asked, as the SDK's replayed state does. */
 const aPartThatHasRead = (): WalletPartForBalancing & { readonly unsubscribed: number } => {
@@ -140,6 +124,7 @@ const settle = async (): Promise<void> => {
 
 const VAULT = '54ef954a25aefff8e1675af10a852ef29d5de5c63a51b64b978bf7bd0eaeca4e';
 const OTHER = 'dbe119a304f8e7ea882353435c1d536cf2faf4298236a9aae77670e750af65c8';
+const ACCOUNT = 'c0'.repeat(32);
 const GBP = 'ab'.repeat(32);
 const NIGHT = '00'.repeat(32);
 const TX = base64FromBytes(new Uint8Array([1, 2, 3]));
@@ -170,7 +155,13 @@ const ledgerReturning = (tx: unknown): LedgerForBalancing & { asked: unknown[][]
     }
   };
 };
-const deposit = { address: VAULT, entryPoint: 'deposit' };
+/** A call as the ledger hands one back, reduced to what the wallet reads. */
+const aCall = (address: string, entryPoint: string) => ({
+  address,
+  entryPoint,
+  communicationCommitment: '0c'.repeat(33)
+});
+const deposit = aCall(VAULT, 'deposit');
 const refusal = (fn: () => unknown): string => {
   try {
     fn();
@@ -183,7 +174,7 @@ const refusal = (fn: () => unknown): string => {
 describe('WHAT THE WALLET READS BEFORE A PERSON IS SHOWN ANYTHING', () => {
   it('reads the bytes as a PROVEN, UNBOUND transaction and nothing else', () => {
     const ledger = ledgerReturning(txOf([deposit], [[{ tag: 'shielded', raw: GBP }, -1000n]]));
-    readWhatThePageAsks(ledger, TX, VAULT);
+    readWhatThePageAsks(ledger, TX, VAULT, ACCOUNT);
     expect(ledger.asked[0]!.slice(0, 3)).toEqual(['signature', 'proof', 'pre-binding']);
     expect(ledger.asked[0]![3]).toEqual(new Uint8Array([1, 2, 3]));
   });
@@ -202,7 +193,8 @@ describe('WHAT THE WALLET READS BEFORE A PERSON IS SHOWN ANYTHING', () => {
         )
       ),
       TX,
-      VAULT
+      VAULT,
+      ACCOUNT
     );
     expect(leaves).toEqual([{ token: GBP, amount: '1000', kind: 'shielded' }]);
   });
@@ -210,7 +202,7 @@ describe('WHAT THE WALLET READS BEFORE A PERSON IS SHOWN ANYTHING', () => {
   it("A COIN FOR ANYONE BUT THE VAULT IS REFUSED, AND SO IS PUBLIC MONEY, A SPEND OF THE PAGE'S OWN, OR A SECOND COIN", () => {
     const owes: [{ tag: string; raw?: string }, bigint][] = [[{ tag: 'shielded', raw: GBP }, -1000n]];
     const read = (shape: Partial<UnboundTransactionLike>, imbalances = owes) =>
-      refusal(() => readWhatThePageAsks(ledgerReturning(txOf([deposit], imbalances, [1], shape)), TX, VAULT));
+      refusal(() => readWhatThePageAsks(ledgerReturning(txOf([deposit], imbalances, [1], shape)), TX, VAULT, ACCOUNT));
     /* A coin for the page itself, beside the deposit, paid for by this wallet. */
     expect(
       read({ guaranteedOffer: { inputs: [], transients: [], outputs: [{ contractAddress: VAULT }, {}] } })
@@ -258,55 +250,81 @@ describe('WHAT THE WALLET READS BEFORE A PERSON IS SHOWN ANYTHING', () => {
   it('A CALL INTO ANYTHING BUT THE NAMED VAULT IS REFUSED, AND SO IS A DEPLOY OR A RULES CHANGE', () => {
     const owes: [{ tag: string; raw?: string }, bigint][] = [[{ tag: 'shielded', raw: GBP }, -1n]];
     expect(
-      refusal(() =>
-        readWhatThePageAsks(ledgerReturning(txOf([{ address: OTHER, entryPoint: 'deposit' }], owes)), TX, VAULT)
-      )
+      refusal(() => readWhatThePageAsks(ledgerReturning(txOf([aCall(OTHER, 'deposit')], owes)), TX, VAULT, ACCOUNT))
     ).toMatch(/calls a contract other than the vault it names/u);
     expect(
-      refusal(() =>
-        readWhatThePageAsks(ledgerReturning(txOf([deposit, { address: OTHER, entryPoint: 'x' }], owes)), TX, VAULT)
-      )
+      refusal(() => readWhatThePageAsks(ledgerReturning(txOf([deposit, aCall(OTHER, 'x')], owes)), TX, VAULT, ACCOUNT))
     ).toMatch(/other than the vault/u);
-    expect(refusal(() => readWhatThePageAsks(ledgerReturning(txOf([{ initialState: {} }], owes)), TX, VAULT))).toMatch(
-      /deploys one or changes one's rules/u
-    );
     expect(
-      refusal(() => readWhatThePageAsks(ledgerReturning(txOf([{ address: VAULT, updates: [] }], owes)), TX, VAULT))
+      refusal(() => readWhatThePageAsks(ledgerReturning(txOf([{ initialState: {} }], owes)), TX, VAULT, ACCOUNT))
+    ).toMatch(/deploys one or changes one's rules/u);
+    expect(
+      refusal(() =>
+        readWhatThePageAsks(ledgerReturning(txOf([{ address: VAULT, updates: [] }], owes)), TX, VAULT, ACCOUNT)
+      )
     ).toMatch(/deploys one or changes one's rules/u);
     /* The same vault spelled another way is the same vault. */
     expect(
       refusal(() =>
-        readWhatThePageAsks(
-          ledgerReturning(txOf([{ address: VAULT.toUpperCase(), entryPoint: 'deposit' }], owes)),
-          TX,
-          VAULT
-        )
+        readWhatThePageAsks(ledgerReturning(txOf([aCall(VAULT.toUpperCase(), 'deposit')], owes)), TX, VAULT, ACCOUNT)
       )
     ).toBe('accepted');
   });
 
+  it("THE VAULT'S OWN CALL INTO ANOTHER CONTRACT, CLAIMED IN ITS PROOF, IS PART OF THE DEPOSIT, ONCE; A CALL CLAIMED AS ANOTHER CIRCUIT, A SECOND TIME, OR ONLY BY ANOTHER CONTRACT IS REFUSED", () => {
+    const owes: [{ tag: string; raw?: string }, bigint][] = [[{ tag: 'shielded', raw: GBP }, -1n]];
+    const other = /calls a contract other than the vault it names/u;
+    const depositClaiming = (claims: AClaim[]): Call => [VAULT, 'deposit', { claims }];
+    const count: Call = [ACCOUNT, 'removalCount'];
+    /* Built by the ledger, so each claim and commitment has the shape a page's real transaction carries. */
+    const read = (calls: Call[]) => {
+      const [intent] = callsIn(calls).intents?.values() ?? [];
+      return refusal(() =>
+        readWhatThePageAsks(ledgerReturning(txOf([...(intent?.actions ?? [])], owes)), TX, VAULT, ACCOUNT)
+      );
+    };
+    /* RED WHEN: a deposit whose vault reads its account is refused, so no private deposit from a page is ever paid. */
+    expect(read([depositClaiming([{ of: 1 }]), count])).toBe('accepted');
+    /* RED WHEN: a call the vault's proof does not claim is taken as the vault's own. */
+    expect(read([depositClaiming([]), count])).toMatch(other);
+    /* RED WHEN: a call is taken on a claim that names another circuit with the same commitment. */
+    expect(read([depositClaiming([{ of: 1, circuit: 'recordPaymentFromVault' }]), count])).toMatch(other);
+    /* RED WHEN: one claim lets a second call with the same contract, circuit and commitment through. */
+    expect(read([depositClaiming([{ of: 1 }]), count, [ACCOUNT, 'removalCount', { commitmentOf: 1 }]])).toMatch(other);
+    /* RED WHEN: a call claimed only by a contract the vault called is taken as the vault's own. */
+    const relayed: Call = [ACCOUNT, 'removalCount', { claims: [{ of: 2 }] }];
+    expect(read([depositClaiming([{ of: 1 }]), relayed, ['c3'.repeat(32), 'x']])).toMatch(other);
+    const notTheDeposit = /calls something other than this vault's deposit into the company's own account/u;
+    /* RED WHEN: a claimed call at a contract other than the company's own account is paid for as part of its deposit. */
+    expect(read([depositClaiming([{ of: 1, address: OTHER }]), [OTHER, 'removalCount']])).toMatch(notTheDeposit);
+    /* RED WHEN: a private coin into the vault is paid for through a vault circuit other than its deposit. */
+    expect(read([[VAULT, 'payout']])).toMatch(notTheDeposit);
+  });
+
   it('a transaction that calls nothing, or needs nothing from this wallet, is refused', () => {
     expect(
-      refusal(() => readWhatThePageAsks(ledgerReturning(txOf([], [[{ tag: 'shielded', raw: GBP }, -1n]])), TX, VAULT))
+      refusal(() =>
+        readWhatThePageAsks(ledgerReturning(txOf([], [[{ tag: 'shielded', raw: GBP }, -1n]])), TX, VAULT, ACCOUNT)
+      )
     ).toMatch(/calls nothing/u);
-    expect(refusal(() => readWhatThePageAsks(ledgerReturning({ imbalances: () => new Map() }), TX, VAULT))).toMatch(
-      /calls nothing/u
-    );
     expect(
-      refusal(() => readWhatThePageAsks(ledgerReturning(txOf([deposit], [[{ tag: 'dust' }, -9n]])), TX, VAULT))
+      refusal(() => readWhatThePageAsks(ledgerReturning({ imbalances: () => new Map() }), TX, VAULT, ACCOUNT))
+    ).toMatch(/calls nothing/u);
+    expect(
+      refusal(() => readWhatThePageAsks(ledgerReturning(txOf([deposit], [[{ tag: 'dust' }, -9n]])), TX, VAULT, ACCOUNT))
     ).toMatch(/needs nothing from this wallet/u);
   });
 
   it('with the real ledger: bytes that are not a proven transaction are refused, and so is an unproven deploy', () => {
     const real: LedgerForBalancing = L;
-    expect(refusal(() => readWhatThePageAsks(real, TX, VAULT))).toMatch(/not a proven transaction/u);
+    expect(refusal(() => readWhatThePageAsks(real, TX, VAULT, ACCOUNT))).toMatch(/not a proven transaction/u);
     const deploy = L.Transaction.fromParts(
       'undeployed',
       undefined,
       undefined,
       L.Intent.new(new Date(Date.now() + 60_000)).addDeploy(new L.ContractDeploy(new L.ContractState()))
     );
-    expect(refusal(() => readWhatThePageAsks(real, base64FromBytes(deploy.serialize()), VAULT))).toMatch(
+    expect(refusal(() => readWhatThePageAsks(real, base64FromBytes(deploy.serialize()), VAULT, ACCOUNT))).toMatch(
       /not a proven transaction/u
     );
   });
@@ -315,7 +333,7 @@ describe('WHAT THE WALLET READS BEFORE A PERSON IS SHOWN ANYTHING', () => {
 describe('THE PRESS', () => {
   const tx = txOf([deposit], [[{ tag: 'shielded', raw: GBP }, -1000n]]);
   const doorsWith = (facade: Record<string, unknown>, log: string[]): BalanceDoors => ({
-    ledger: async () => ledgerReturning(tx),
+    ledger: async () => L,
     facade: async () =>
       facadeOf({
         state: () => of({ activeProtocolVersion: DefaultForkSchedule.v9 }),
@@ -480,7 +498,7 @@ describe('THE PRESS', () => {
 describe('THE WALLET READS THE CHAIN BEFORE IT PAYS', () => {
   const tx = txOf([deposit], [[{ tag: 'shielded', raw: GBP }, -1000n]]);
   const doorsOver = (parts: Record<string, unknown>, log: string[]): BalanceDoors => ({
-    ledger: async () => ledgerReturning(tx),
+    ledger: async () => L,
     facade: async () =>
       facadeOf({
         state: () => of({ activeProtocolVersion: DefaultForkSchedule.v9 }),

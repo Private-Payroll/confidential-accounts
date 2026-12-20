@@ -1,7 +1,7 @@
 /* What a vault holds, read on a signer's device from the pool it opens against what the chain holds; public money from
  * the same read of the vault. Only the vault's address leaves this device: the notes, values and sums stay here. */
 import type { LedgerForm } from '../../../src/core/assets.js';
-import type { Hex } from '../../../src/core/crypto.js';
+import { type Hex, HEX64 as COLOUR } from '../../../src/core/crypto.js';
 import type { FitAnswer, HoldingAnswer, PaymentAsked, VaultHoldings } from '../../../src/core/vault-holdings.js';
 import { messageOf } from '../../../src/core/what-was-thrown.js';
 import { poolAgainstChain } from '../../../src/midnight/pool-against-chain.js';
@@ -270,7 +270,6 @@ export type PublicHoldingsAnswer =
   | { readonly of: 'held'; readonly holdings: readonly { readonly token: string; readonly amount: bigint }[] }
   | { readonly of: 'unreadable'; readonly why: string };
 
-const COLOUR = /^[0-9a-f]{64}$/u;
 const WHOLE = /^[0-9]+$/u;
 
 /* The vault's public money as a read of its state gave it: an empty list is none held; anything not a list of tokens

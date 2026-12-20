@@ -16,10 +16,8 @@ import {
   ourServiceTookNothing,
   serviceNotReached
 } from '../../../../packages/web-shared/src/hand-over.js';
-import { registryPutRefusal } from '../../../../src/wiring/registry-call-checks.js';
-import { isVaultCallKind, movesNothing, vaultCallRefusal } from '../../../../src/wiring/vault-call-checks.js';
+import type { SubmittedTransaction } from '../../../../src/midnight/account-deploy.js';
 import {
-  type CallLike,
   noPublicOffer,
   noShieldedOffer,
   onlyTheFeeAddedRefusal,
@@ -30,12 +28,12 @@ import {
   type BalanceDoors,
   base64FromBytes,
   bytesFromBase64,
-  type LedgerForBalancing,
   untilItHasReadTheChain,
   whyThePaymentFailed
 } from './balance-for-page.js';
 import { carriedBy, NOT_ON_THIS_WALLETS_LEDGER, readOnThisWalletsLedger } from './carried.js';
 import { fieldOf, isMethod } from './fields-read-off-unknown-values.js';
+import { notWhatIsSentRefusal } from './what-is-sent-straight.js';
 
 /**
  * The person's own wallet, as it pays a call's fee and sends it: the SDK's own facade, its dust part started, in the
@@ -54,9 +52,16 @@ export type OwnWalletFacade = Pick<
   | 'revert'
 >;
 
+/** The ledger as this wallet reads a call with it: proven, or finished with its fee. */
+export interface LedgerForSending {
+  readonly Transaction: {
+    deserialize(s: 'signature', p: 'proof', b: 'pre-binding' | 'binding', raw: Uint8Array): SubmittedTransaction;
+  };
+}
+
 /** What paying a call's fee asks of this wallet. */
 export interface OwnWalletDoors {
-  readonly ledger: () => Promise<LedgerForBalancing>;
+  readonly ledger: () => Promise<LedgerForSending>;
   readonly facade: () => Promise<OwnWalletFacade>;
   readonly signSegment: () => SignSegment;
   readonly stop?: () => Promise<void>;
@@ -83,46 +88,6 @@ export const ownWalletFrom = (doors: BalanceDoors): OwnWalletDoors => ({
 export const FEE_TTL_MS = 20 * 60_000;
 
 export const said = (e: unknown): string => String(fieldOf(e, 'message') ?? e).replace(/\.\s*$/u, '');
-const bare = (a: unknown): string => String(a).toLowerCase().replace(/^0x/u, '');
-const entryPointName = (e: unknown): string => (e instanceof Uint8Array ? new TextDecoder().decode(e) : String(e));
-
-/**
- * Why this is not one call to `circuit` on the contract at `account` (`to` names it in the refusal) that moves no coin,
- * or null when it is: read off the proven call before the wallet adds anything to it.
- */
-export function notOneCallRefusal(
-  tx: unknown,
-  account: string,
-  circuit: string,
-  to = "the company's account"
-): string | null {
-  const t = txOf(tx);
-  if (t === null || !(t.intents instanceof Map) || !readable(t))
-    return 'what this wallet built is not a transaction it can read';
-  const calls: CallLike[] = [];
-  for (const intent of t.intents.values()) {
-    for (const a of intent.actions ?? [])
-      calls.push({ address: fieldOf(a, 'address'), entryPoint: fieldOf(a, 'entryPoint') });
-    if (!noPublicOffer(intent)) return 'it moves public money';
-    const d = intent.dustActions;
-    if (d !== undefined && d !== null && ((d.spends?.length ?? 0) > 0 || (d.registrations?.length ?? 0) > 0))
-      return 'it already spends or registers DUST';
-  }
-  if (calls.length !== 1) return `it makes ${calls.length} calls, and this step makes one`;
-  const [call] = calls;
-  if (call!.entryPoint === undefined || call!.address === undefined || bare(call!.address) !== bare(account))
-    return `it calls another contract than ${to}`;
-  if (entryPointName(call!.entryPoint) !== circuit)
-    return `it calls "${entryPointName(call!.entryPoint)}", and this step calls "${circuit}"`;
-  if (!noShieldedOffer(t)) return 'it spends or makes a coin';
-  if (typeof t.imbalances !== 'function') return 'what this wallet built is not a transaction it can read';
-  for (const segment of [0, ...t.intents.keys()]) {
-    for (const [token, imbalance] of t.imbalances(segment)) {
-      if (token.tag !== 'dust' && imbalance !== 0n) return 'it owes or leaves over money that is not its fee';
-    }
-  }
-  return null;
-}
 
 /** Which part of a balancing recipe holds the transaction the wallet adopted, and what a change to it changes. */
 export interface AdoptedAs {
@@ -366,7 +331,7 @@ export async function sentFromTheOwnWallet(
   handed: Handed,
   way: FeeAndSubmit = {}
 ): Promise<void> {
-  let ledger: LedgerForBalancing;
+  let ledger: LedgerForSending;
   try {
     ledger = await o.ledger();
   } catch (e) {
@@ -374,7 +339,7 @@ export async function sentFromTheOwnWallet(
       `this wallet could not load the ledger to read the call (${said(e)}), so it paid nothing and sent nothing`
     );
   }
-  let call: unknown;
+  let call: SubmittedTransaction;
   try {
     call = ledger.Transaction.deserialize('signature', 'proof', 'pre-binding', bytesFromBase64(tx));
   } catch {
@@ -516,14 +481,14 @@ async function submittedOrStraight(
 /* The call the sponsorship handed back, held to `onlyTheFeeAddedRefusal` and then handed over. Nothing here pays anything of the person's. */
 async function sentAsSponsored(
   o: OwnWalletDoors,
-  ledger: LedgerForBalancing,
-  call: unknown,
+  ledger: LedgerForSending,
+  call: SubmittedTransaction,
   back: string,
   stillWanted: () => boolean,
   handed: Handed,
   way: FeeAndSubmit
 ): Promise<void> {
-  let finished: unknown;
+  let finished: SubmittedTransaction;
   try {
     finished = ledger.Transaction.deserialize('signature', 'proof', 'binding', bytesFromBase64(back));
   } catch {
@@ -554,31 +519,6 @@ async function sentAsSponsored(
   handed.over = true;
   way.handedOver?.();
   await facade.submitTransaction(facade.adoptTransaction(bytesFromBase64(back), 'Finalized'));
-}
-
-/** Why the call owes or leaves over a token that is not its DUST fee, or null when it does not. */
-function owesMoreThanItsFee(tx: unknown): string | null {
-  const t = txOf(tx);
-  if (t === null || typeof t.imbalances !== 'function' || !(t.intents instanceof Map))
-    return 'what this wallet built is not a transaction it can read';
-  for (const segment of [0, ...t.intents.keys()]) {
-    for (const [token, imbalance] of t.imbalances(segment)) {
-      if (token.tag !== 'dust' && imbalance !== 0n) return 'it owes or leaves over money that is not its fee';
-    }
-  }
-  return null;
-}
-
-/**
- * Why the proven call is not what `expected` says is sent, or null when it is: the one call, the registry put or the
- * vault call the service itself holds to the same table of checks.
- */
-export function notWhatIsSentRefusal(tx: unknown, expected: ChainCall): string | null {
-  if (expected.kind === 'account-call') return notOneCallRefusal(tx, expected.contract, expected.circuit);
-  if (expected.kind === 'registry-put') return registryPutRefusal(tx, expected.contract) ?? owesMoreThanItsFee(tx);
-  if (!isVaultCallKind(expected.kind)) return 'it is not a kind of call this wallet sends';
-  const refused = vaultCallRefusal(expected.kind, tx, { vault: expected.contract, account: expected.account });
-  return refused ?? (movesNothing(expected.kind) ? owesMoreThanItsFee(tx) : null);
 }
 
 /**

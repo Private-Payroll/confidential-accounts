@@ -1,18 +1,27 @@
-import { describe, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ACCOUNT_KEYS, VAULT_KEYS, keysOnDisk, type ContractKeys } from './keys-on-disk.js';
+
+import { describe, expect, it } from 'vitest';
+
+import config from '../../vitest.config.js';
 import { Contract as AccountContract } from '../managed/contract/index.js';
 import { Contract as VaultContract } from '../managed-vault/contract/index.js';
 import { witnesses as accountWitnesses } from '../src/witnesses.js';
+import { KEYLESS_JOB, NO_PROVING_KEYS } from './keyed-runs.mjs';
+import {
+  ACCOUNT_KEYS,
+  type ContractKeys,
+  keysOnDisk,
+  provingKeysHere,
+  refusalOfAKeylessRun,
+  refusalOfThisBuild,
+  VAULT_KEYS
+} from './keys-on-disk.js';
 
-/*
- * THE GATE EVERY KEY-GATED TEST STANDS BEHIND, ASKED OF KEYS WRITTEN HERE, in
- * a folder of this test's own outside the repository. The repository's keys
- * are only ever copied from, never touched.
- */
+// The gate every key-gated test stands behind, asked of keys written in a folder of this test's own outside the repository,
+// so the repository's keys are copied from and never touched.
 const sha = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex');
 const aFolder = (): string => mkdtempSync(join(tmpdir(), 'keys-on-disk-'));
 
@@ -85,12 +94,8 @@ describe('whether the keys on disk are the keys this build compiled', () => {
   });
 
   it('asks every circuit the account deploys and every circuit of the vault', () => {
-    /*
-     * Against the circuits each compiled module declares it can prove, which a
-     * build with keys and a build without them both carry. Its `expectedVk` is
-     * filled only when keys are built, so it cannot say which circuits there
-     * are; a module that pins no key at all is the gate's own refusal, tested above.
-     */
+    // Against the circuits each compiled module declares it can prove, which a build without keys carries too: `expectedVk` is filled only
+    // when keys are built, so it cannot say which circuits there are.
     const neverCalled = (): never => {
       throw new Error('this test builds no call, so no witness is asked');
     };
@@ -105,10 +110,85 @@ describe('whether the keys on disk are the keys this build compiled', () => {
   });
 });
 
+/** The checks' job that builds no keys, as GitHub's runner and the workflow set its environment. */
+const KEYLESS = { GITHUB_ACTIONS: 'true', GITHUB_JOB: KEYLESS_JOB, [NO_PROVING_KEYS]: '1' };
+const ROOT = join(import.meta.dirname, '..', '..');
+
+describe("a run of the contract tests without this build's keys", () => {
+  const none = { ok: false, anyOnDisk: false, problems: ['x is missing'], why: 'x is missing.' };
+  const all = { ...none, ok: true, problems: [], why: '' };
+  it("is refused, naming what is missing, unless it is the checks' job that builds no keys", () => {
+    /* RED WHEN: a run with every key, or the checks' keyless job, is refused. */
+    expect(refusalOfAKeylessRun(all, {})).toBeNull();
+    expect(refusalOfAKeylessRun(none, KEYLESS)).toBeNull();
+    /* RED WHEN: a run without keys, declared by anything but the one variable set to 1, stands its keyed tests down. */
+    expect(refusalOfAKeylessRun(none, { ...KEYLESS, [NO_PROVING_KEYS]: 'yes' })).toMatch(/^NO_PROVING_KEYS is set/u);
+    expect(refusalOfAKeylessRun(none, { KEYS_MUST_BE_BUILT: '' })).toMatch(/^the keyed tests are not run/u);
+  });
+
+  it('refuses the keyless variable in any run but that job, the keys on disk or not', () => {
+    const outside = [
+      { [NO_PROVING_KEYS]: '1' },
+      { ...KEYLESS, GITHUB_JOB: 'keys' },
+      { ...KEYLESS, GITHUB_ACTIONS: undefined }
+    ];
+    for (const env of outside) {
+      /* RED WHEN: a shell that inherits the variable stands the keyed tests down, or reaches them past the setup. */
+      expect(refusalOfAKeylessRun(none, env)).toMatch(/^NO_PROVING_KEYS is set, and only the checks' /u);
+      expect(refusalOfAKeylessRun(all, env)).toMatch(/^NO_PROVING_KEYS is set/u);
+      expect(refusalOfThisBuild(env, [])).toMatch(/^NO_PROVING_KEYS is set/u);
+      expect(() => provingKeysHere(['account'], env)).toThrow(/^NO_PROVING_KEYS is set/u);
+    }
+  });
+
+  it('is declared in the one job of the checks that the keyed tests honour it in', () => {
+    const lines = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8').split('\n');
+    const jobOf = (i: number) =>
+      lines
+        .slice(0, i)
+        .reverse()
+        .find((l) => /^ {2}[\w-]+:$/u.test(l))
+        ?.trim()
+        .slice(0, -1);
+    const declaring = lines.flatMap((l, i) => (l.trim().startsWith(`${NO_PROVING_KEYS}:`) ? [jobOf(i)] : []));
+    /* RED WHEN: the workflow declares the variable in a job the keyed tests refuse it in, or in none. */
+    expect(declaring).toEqual([KEYLESS_JOB]);
+  });
+});
+
+describe("the contract tests' setup", () => {
+  it('refuses a build whose keys are not the ones it compiled, unless the run declares it has none', () => {
+    const c = twoCircuits();
+    const stale = { ...c, expectedVk: { ...c.expectedVk, second: sha(Buffer.from('a key an earlier compile made')) } };
+    /* RED WHEN: a build whose module pins one key while another sits on disk reaches the tests. */
+    expect(refusalOfThisBuild({}, [stale])).toMatch(/second\.verifier is stale/u);
+    /* RED WHEN: keys on disk beside a module compiled without keys reach the tests as if they were its keys. */
+    expect(refusalOfThisBuild({}, [{ ...c, expectedVk: {} }])).toMatch(/pins no verifier key while 2 are on disk/u);
+    /* RED WHEN: the checks' keyless job is refused. */
+    expect(refusalOfThisBuild(KEYLESS, [stale])).toBeNull();
+    rmSync(c.dir, { recursive: true });
+  });
+
+  it('leaves a contract compiled without keys, with none on disk, to each test that asks for its keys', () => {
+    const dir = aFolder();
+    const keyless = { name: 'a contract', dir, circuits: ['first'], expectedVk: {}, module: 'its module' };
+    /* RED WHEN: a contract a mutation recompiled without keys refuses the run of every test, the ones that never ask for it included. */
+    expect(refusalOfThisBuild({}, [keyless])).toBeNull();
+    rmSync(dir, { recursive: true });
+  });
+
+  it('is the global setup of the contract tests, in every run of them', () => {
+    const projects = config.test?.projects ?? [];
+    const logic = projects.find((p) => typeof p === 'object' && 'test' in p && p.test?.name === 'contracts-logic');
+    const setup =
+      logic !== undefined && typeof logic === 'object' && 'test' in logic ? logic.test?.globalSetup : undefined;
+    /* RED WHEN: the contract tests run with no setup refusing a build whose keys are not its own. */
+    expect(setup).toEqual(['./contracts/test/keys-on-disk.globalSetup.ts']);
+  });
+});
+
 /* The repository's own keys, copied into a folder of this test's own: never the repository's files themselves. */
-const BUILT = [ACCOUNT_KEYS, VAULT_KEYS].every(
-  (c) => existsSync(c.dir) && readdirSync(c.dir).some((f) => f.endsWith('.verifier'))
-);
+const BUILT = provingKeysHere();
 if (!BUILT)
   console.log(
     "  NOT CHECKED HERE: no verifier keys are on disk to copy, so the gate was not asked of this build's own keys. `npm run compact` then `npm run compact:vault -- --full` build them."
@@ -139,30 +219,6 @@ describe.skipIf(!BUILT)(
       );
       rmSync(account.dir, { recursive: true });
       rmSync(vault.dir, { recursive: true });
-    });
-  }
-);
-
-/*
- * **WHERE THE CHECKS HAVE BUILT THE KEYS, THE GATE MUST OPEN.** Every key-gated
- * test stands down, and passes, when the keys on disk are missing or stale, so a
- * job that built them wrongly would pass with nothing proved. The job that
- * builds them sets KEYS_MUST_BE_BUILT, and there a gate that would stand the
- * gated tests down is a failure naming what is missing or stale.
- */
-const KEYS_MUST_BE_BUILT = (process.env.KEYS_MUST_BE_BUILT ?? '') !== '';
-if (!KEYS_MUST_BE_BUILT)
-  console.log(
-    '  NOT CHECKED HERE: KEYS_MUST_BE_BUILT is not set, so a gate that stands the key-gated tests down is not a failure here. The job that builds the keys sets it.'
-  );
-
-describe.skipIf(!KEYS_MUST_BE_BUILT)(
-  'where the checks built the keys, every key-gated test runs [needs KEYS_MUST_BE_BUILT, which the job that runs `npm run compact` then `npm run compact:vault -- --full` sets]',
-  () => {
-    it("the keys on disk are every circuit's, each the one this build compiled", () => {
-      const keys = keysOnDisk();
-      /* RED WHEN a key the job built is missing or stale, which would stand every gated page test down green. */
-      expect(keys.ok, keys.why).toBe(true);
     });
   }
 );

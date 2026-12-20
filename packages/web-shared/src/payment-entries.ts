@@ -1,46 +1,39 @@
-/**
- * **THE ENTRIES OF THE ACCOUNT'S RECORD OF PAYMENTS A PAYROLL RUN IS CHECKED
- * AGAINST**, worked out from the run as a device made it again. The account's
- * own circuit an entry is made with is handed in, so this loads no contract.
- */
+/** The entries of the account's record of payments that a payroll run is checked against. */
 import type { Hex } from '../../../src/core/crypto.js';
-import { payRecordNonceOf } from '../../../src/midnight/run-keys.js';
+import { type PayRecord, payRecordNonceOf } from '../../../src/midnight/run-keys.js';
+import { payKeyMadeWith } from './pay-key-made-with.js';
 import type { RaisingHere, RunMadeHere } from './what-this-device-made.js';
 
+const bytesOfHex = (h: string): Uint8Array => Uint8Array.from(h.match(/../gu) ?? [], (x) => Number.parseInt(x, 16));
+
 /**
- * **THE ENTRIES A RUN IS CHECKED AGAINST**:
- * for each person it pays, the entry the account records once they are paid
- * for that month and kind of pay, and for an extra payment the entry of the
- * payment before it. Made with the account's own circuit (`paidOnceOf`).
+ * For each person a run pays, under every epoch's pay key, the entry the account records once they are paid, and for an
+ * extra payment the entry of the payment before it, made with the account's own circuit (`paidOnceOf`).
+ * @throws NotMadeOnThisDevice when this device holds no pay key of some epoch.
  */
 export const paymentEntriesOf = (
-  made: Pick<RunMadeHere, 'payKey' | 'records' | 'facts' | 'retry'>,
+  made: Pick<RunMadeHere, 'payKeys' | 'records' | 'facts' | 'retry'>,
   paidOnceOf: (nonce: Uint8Array) => Uint8Array
 ): string[] => {
-  const entry = (record: (typeof made.records)[number]): string =>
-    Array.from(paidOnceOf(bytesOfHex(payRecordNonceOf(made.payKey as Hex, record))), (b) =>
-      b.toString(16).padStart(2, '0')
-    ).join('');
+  const keys = made.payKeys.map((_, e) => payKeyMadeWith(made, e));
+  const entry = (key: Hex, record: PayRecord): string =>
+    Array.from(paidOnceOf(bytesOfHex(payRecordNonceOf(key, record))), (b) => b.toString(16).padStart(2, '0')).join('');
   const positions = made.retry ?? made.facts.map((_, i) => i);
   const out = new Set<string>();
   for (const i of positions) {
     const record = made.records[i];
     if (record === undefined) continue;
-    out.add(entry(record));
-    if (record.occurrence > 0) out.add(entry({ ...record, occurrence: record.occurrence - 1 }));
+    for (const key of keys) {
+      out.add(entry(key, record));
+      if (record.occurrence > 0) out.add(entry(key, { ...record, occurrence: record.occurrence - 1 }));
+    }
   }
   return [...out];
 };
 
-const bytesOfHex = (h: string): Uint8Array => Uint8Array.from(h.match(/../gu) ?? [], (x) => Number.parseInt(x, 16));
-
 /**
- * **THE ENTRIES THE ACCOUNT RECORDS FOR EVERY PAYMENT THE COMPANY'S RECORDS
- * KNOW ABOUT**: for each leaf of every leg they hold, the entry recorded when
- * that leaf is paid, and for each person-month nonce, the entry recorded once
- * they are paid for it; then the same two for every one-off payment they hold.
- * Made with the account's own circuits, handed in, so this loads no contract.
- * In the order the records hold them, each once.
+ * The entries the account records for every leaf and payment nonce the company's records hold, one-off payments
+ * included, each once in the order the records hold them; the circuits are handed in, so this loads no contract.
  */
 export const knownEntriesOf = (
   raising: Pick<RaisingHere, 'knownLeaves' | 'knownNonces' | 'oneOffs'>,

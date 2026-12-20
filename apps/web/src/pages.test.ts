@@ -1,50 +1,52 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
 import { describe, expect, it } from 'vitest';
+
+import { ENGLISH } from './english.test-support.js';
 import {
   EVERY_PAGE,
   HOME,
   isBuilt,
   mayOpen,
   MENU_GROUPS,
+  type OnDemand,
   outerOf,
-  pagesByShortcut,
-  PAGES,
-  reachedByName,
-  SETTINGS_OF,
-  valuesOf,
-  VIEWS,
-  viewFor,
   type Page,
   type PageId,
+  PAGES,
+  pagesByShortcut,
+  reachedByName,
   type Screen,
+  SETTINGS_OF,
   type Text,
-  type Viewer
+  valuesOf,
+  type Viewer,
+  viewFor,
+  VIEWS
 } from './pages.js';
 import { MODE_NAMES, MODES } from './preferences.js';
 import { addressOf, pageAt, resolve, RESOLVED } from './router.js';
-import { EVERY_SHORTCUT, SHORTCUTS, type Chord } from './shortcuts.js';
 import { menuFor } from './shell/menu.js';
-import { ENGLISH } from './english.test-support.js';
+import { type Chord, EVERY_SHORTCUT, SHORTCUTS } from './shortcuts.js';
 
-/*
- * THE ONE LIST OF PAGES, HELD TO WHAT IT PROMISES: every page is in it, every
- * entry is a page, no two share an address or a shortcut, and no page opens
- * for a person who may not see it, by the router, the menu or anything else.
- */
+/* The one list of pages, held to what it promises: every page in it, no shared address or shortcut, no page open to a person who may not see it. */
 const SRC = fileURLToPath(new URL('.', import.meta.url));
 const read = (p: string): string => readFileSync(SRC + p, 'utf8');
 
-/**
- * Every static import of one of `modules` (paths from this folder, as
- * `screens/home.tsx`) written in `files`: `import ... from`, a bare
- * `import '...'` and `export ... from`, by a relative path in any folder. A
- * module loaded on demand is imported only by `import()`: any of these takes
- * it out of its own piece loaded on demand, and from a file loaded up front
- * puts it in the first download. An `import type` is gone before the page is
- * built, and is not one of these.
- */
+const screenOf = (p: Page): Screen | undefined => ('screen' in p.shows ? p.shows.screen : undefined);
+const alreadyOf = (p: Page): Screen | undefined => ('already' in p.shows ? p.shows.already : undefined);
+const comingSoonOf = (p: Page): ((t: Text) => string) | undefined =>
+  'comingSoon' in p.shows ? p.shows.comingSoon : undefined;
+const isOnDemand = (screen: Screen | undefined): screen is OnDemand =>
+  screen !== undefined && 'load' in screen && typeof screen.load === 'function';
+const idAt = (address: string, viewer: Viewer): PageId | null => {
+  const found = resolve(address, viewer);
+  return found.of === RESOLVED.page ? found.id : null;
+};
+
+/** Every static import, in `files`, of one of `modules`; an import only by `import()` keeps a module out of the first download. */
 function staticImportsOf(files: { path: string; text: string }[], modules: readonly string[]): string[] {
   const found: string[] = [];
   for (const f of files) {
@@ -106,13 +108,7 @@ const WHO_SEES: Record<Page['audience'], string[]> = {
 };
 
 describe('every page the design names is in the list', () => {
-  /*
-   * RED WHEN: a page the design names is dropped from the list, renamed, moved
-   * to another view or another menu group, or the menu's order within a group
-   * changes, which includes the order of Settings' tabs (Company, Signers,
-   * Roles and permissions, Super admins, Recovery, Service, then Appearance and
-   * Language). The design's page map and left menus, section 2, written out.
-   */
+  /* RED WHEN: a page the design names is dropped, renamed, moved to another view or group, or the menu's order within a group changes. */
   it("has the design's pages, views and menu groups", () => {
     expect(EVERY_PAGE.filter((p) => p.holdsLinkToken === true).map((p) => p.id)).toEqual(['join']);
     const shape = EVERY_PAGE.map((p) => [p.id, p.audience, p.group ?? outerOf(p) ?? '-']);
@@ -197,15 +193,13 @@ describe('every page the design names is in the list', () => {
     ]);
   });
 
-  /*
-   * RED WHEN: a page the first download does not need is loaded with it
-   * instead of when it is opened, so the download grows with every page; or
-   * the list names a screen its module does not export.
-   */
+  /* RED WHEN: a page the first download does not need is loaded with it, or the list names a screen its module does not export. */
   it('loads every company page and the setup wizard when it is first opened', async () => {
-    const onDemand = EVERY_PAGE.filter(
-      (p) => isBuilt(p) && typeof (p.shows.screen as { load?: unknown }).load === 'function'
-    ).map((p) => p.id);
+    const onDemandPages = EVERY_PAGE.flatMap((p) => {
+      const screen = screenOf(p);
+      return isOnDemand(screen) ? [{ id: p.id, screen }] : [];
+    });
+    const onDemand = onDemandPages.map((p) => p.id);
     expect(onDemand).toEqual([
       'join',
       'readerSignUp',
@@ -227,28 +221,22 @@ describe('every page the design names is in the list', () => {
       'settingsRoles',
       'settingsSuperAdmins',
       'settingsRecovery',
-      'settingsService'
+      'settingsService',
+      'settingsAppearance',
+      'settingsLanguage',
+      'payAppearance',
+      'payLanguage'
     ]);
-    for (const id of onDemand) {
-      const screen = PAGES[id].shows as { screen: { load: () => Promise<unknown>; screenName: string } };
-      expect(typeof (await screen.screen.load()), id).toBe('function');
-    }
+    for (const { id, screen } of onDemandPages) expect(typeof (await screen.load()), id).toBe('function');
     /* The part already built of a page not built yet is loaded the same way. */
-    const partsOnDemand = EVERY_PAGE.filter(
-      (p) => typeof (p.shows as { already?: { load?: unknown } }).already?.load === 'function'
-    ).map((p) => p.id);
-    expect(partsOnDemand).toEqual(['settingsCompany']);
-    for (const id of partsOnDemand)
-      expect(typeof (await (PAGES[id].shows as { already: { load: () => Promise<unknown> } }).already.load()), id).toBe(
-        'function'
-      );
+    const partsOnDemand = EVERY_PAGE.flatMap((p) => {
+      const already = alreadyOf(p);
+      return isOnDemand(already) ? [{ id: p.id, already }] : [];
+    });
+    expect(partsOnDemand.map((p) => p.id)).toEqual(['settingsCompany']);
+    for (const { id, already } of partsOnDemand) expect(typeof (await already.load()), id).toBe('function');
     const eager = read('pages.ts').match(/^import .* from '\.\/screens\/[^']+';$/gm) ?? [];
-    expect(eager.map((l) => l.replace(/.*\/screens\/|';$/g, '')).sort()).toEqual([
-      'appearance.js',
-      'landing.js',
-      'language.js',
-      'settings.js'
-    ]);
+    expect(eager.map((l) => l.replace(/.*\/screens\/|';$/g, '')).sort()).toEqual(['landing.js', 'settings.js']);
     /* And no file anywhere in the application imports one of those pages' modules eagerly, which would put it back in the first download. */
     const loaded = [...read('pages.ts').matchAll(/onDemand\(\(\) => import\('\.\/(screens\/[^']+)\.js'\)/g)].map(
       (m) => `${m[1]}.tsx`
@@ -300,27 +288,21 @@ describe('every page the design names is in the list', () => {
 });
 
 describe('every entry is a page, and every page is an entry', () => {
-  /*
-   * RED WHEN: a screen is written with no entry that shows it (a file in
-   * screens/ the list does not use), or an entry names a screen that is not a
-   * page's screen. Every exported component of every file in screens/ must be
-   * shown by an entry, as its screen or as the part already built of a page
-   * not built yet.
-   */
+  /* RED WHEN: a file in screens/ has an exported component no entry shows, or an entry shows a screen that is not one of those files'. */
   it('shows every screen in screens/ and its folders from an entry', async () => {
     /* A screen loaded on demand is compared by what it loads, not by the placeholder that loads it. */
-    const screenOf = async (p: Page): Promise<unknown> => {
-      const screen = (p.shows as { screen?: { load?: () => Promise<unknown> } }).screen;
-      return typeof screen?.load === 'function' ? screen.load() : screen;
-    };
+    const loaded = async (screen: Screen): Promise<unknown> => (isOnDemand(screen) ? screen.load() : screen);
     const screens = await Promise.all(
-      EVERY_PAGE.filter(isBuilt).map(async (p) => ({ id: p.id, screen: await screenOf(p) }))
+      EVERY_PAGE.flatMap((p) => {
+        const screen = screenOf(p);
+        return isBuilt(p) && screen !== undefined ? [{ id: p.id, screen }] : [];
+      }).map(async ({ id, screen }) => ({ id, screen: await loaded(screen) }))
     );
     const already = await Promise.all(
-      EVERY_PAGE.filter((p) => (p.shows as { already?: unknown }).already !== undefined).map(async (p) => ({
-        id: p.id,
-        screen: await screenOf({ ...p, shows: { screen: (p.shows as { already: Screen }).already } })
-      }))
+      EVERY_PAGE.flatMap((p) => {
+        const part = alreadyOf(p);
+        return part === undefined ? [] : [{ id: p.id, part }];
+      }).map(async ({ id, part }) => ({ id, screen: await loaded(part) }))
     );
     const shown = new Set([...screens, ...already].map((x) => x.screen));
     const walk = (dir: string): string[] =>
@@ -331,7 +313,7 @@ describe('every entry is a page, and every page is an entry', () => {
     expect(files.length).toBeGreaterThan(0);
     const unlisted: string[] = [];
     for (const f of files) {
-      const mod = (await import(`./screens/${f}`)) as Record<string, unknown>;
+      const mod: Record<string, unknown> = await import(`./screens/${f}`);
       const components = Object.entries(mod).filter(([name, v]) => typeof v === 'function' && /^\p{Lu}/u.test(name));
       expect(components.length, f).toBeGreaterThan(0);
       for (const [name, v] of components) if (!shown.has(v)) unlisted.push(`${f}#${name}`);
@@ -339,18 +321,11 @@ describe('every entry is a page, and every page is an entry', () => {
     expect(unlisted).toEqual([]);
     /* And every screen an entry shows is one of those files'. */
     const fromScreens = new Set<unknown>();
-    for (const f of files)
-      for (const v of Object.values((await import(`./screens/${f}`)) as Record<string, unknown>)) fromScreens.add(v);
+    for (const f of files) for (const v of Object.values<unknown>(await import(`./screens/${f}`))) fromScreens.add(v);
     expect([...screens, ...already].filter((x) => !fromScreens.has(x.screen)).map((x) => x.id)).toEqual([]);
   });
 
-  /*
-   * RED WHEN: a page's name, other words or Coming soon line, a menu group's
-   * heading, a shortcut's description or an appearance mode's name is written
-   * in the code instead of asked for by its key, or asks for a key the English
-   * file lacks. Each is called with a stand-in that returns the key it was
-   * asked for, marked, so anything else it returns was written in the code.
-   */
+  /* RED WHEN: a page name, words, Coming soon line, group heading, shortcut or mode name is written in the code, not asked for by a key the English file has. */
   it('asks for every name and line by its key, and writes none itself', () => {
     const en = ENGLISH;
     const asked: string[] = [];
@@ -362,7 +337,7 @@ describe('every entry is a page, and every page is an entry', () => {
     for (const p of EVERY_PAGE) {
       expect(marked(p.name(stub)), `${p.id} name`).toBe(true);
       if (p.words !== undefined) expect(marked(p.words(stub)), `${p.id} words`).toBe(true);
-      const soon = (p.shows as { comingSoon?: (t: Text) => string }).comingSoon;
+      const soon = comingSoonOf(p);
       if (soon !== undefined) expect(marked(soon(stub)), `${p.id} soon`).toBe(true);
     }
     for (const heading of Object.values(MENU_GROUPS)) if (heading !== null) expect(marked(heading(stub))).toBe(true);
@@ -377,8 +352,7 @@ describe('every entry is a page, and every page is an entry', () => {
   /* RED WHEN: an entry is neither built nor Coming soon with what it will be, or a Coming soon page says nothing about what it will be. */
   it('gives every entry a screen, or a line on what it will be', () => {
     for (const p of EVERY_PAGE) {
-      const soon = (p.shows as { comingSoon?: unknown }).comingSoon;
-      expect(isBuilt(p) !== (typeof soon === 'function'), p.id).toBe(true);
+      expect(isBuilt(p) !== (comingSoonOf(p) !== undefined), p.id).toBe(true);
     }
   });
 
@@ -410,12 +384,7 @@ describe('every entry is a page, and every page is an entry', () => {
 });
 
 describe('no two pages share an address or a shortcut', () => {
-  /*
-   * RED WHEN: two entries have one address, or two whose values stand in the
-   * same places; an address is not written the way the router matches it; a
-   * page is reached at another page's address; or a page that stands for a
-   * value does not hand the value it was opened with to its screen.
-   */
+  /* RED WHEN: two entries share an address, or one is reached at another's, or a page standing for a value does not hand it to its screen. */
   it('gives every page its own address, and the router opens it there', () => {
     const paths = EVERY_PAGE.map((p) => p.path);
     const shapes = paths.map((p) => p.replace(/:[a-z]+/g, ':'));
@@ -428,18 +397,11 @@ describe('no two pages share an address or a shortcut', () => {
       const r = resolve(at, viewer);
       expect(r.of === RESOLVED.page ? r.id : null, p.id).toBe(p.id);
       expect(r.of === RESOLVED.page ? r.params : null, p.id).toEqual(params);
-      expect(
-        resolve(at + '/', viewer).of === RESOLVED.page ? (resolve(at + '/', viewer) as { id: PageId }).id : null,
-        p.id
-      ).toBe(p.id);
+      expect(idAt(at + '/', viewer), p.id).toBe(p.id);
     }
   });
 
-  /*
-   * RED WHEN: a page that stands for a value opens with it empty or missing,
-   * or is offered by name in the command bar or by a shortcut, where it has
-   * no value to open with.
-   */
+  /* RED WHEN: a page standing for a value opens with it empty, or is offered by name in the command bar or a shortcut. */
   it('opens a page that stands for a value only with one, and never by name', () => {
     const viewer = VIEWERS.signerInTheCompanyView!;
     expect(EVERY_PAGE.filter((p) => !reachedByName(p)).map((p) => [p.id, valuesOf(p)])).toEqual([
@@ -450,9 +412,7 @@ describe('no two pages share an address or a shortcut', () => {
       ['run', ['run']],
       ['vault', ['vault']]
     ]);
-    expect(
-      resolve('/payroll/', viewer).of === RESOLVED.page ? (resolve('/payroll/', viewer) as { id: PageId }).id : null
-    ).toBe('payroll');
+    expect(idAt('/payroll/', viewer)).toBe('payroll');
     expect(resolve('/payroll/r-1/more', viewer).of).toBe(RESOLVED.nothing);
     expect(() => addressOf('run')).toThrow();
     expect(() => addressOf('run', { run: '' })).toThrow();
@@ -463,11 +423,7 @@ describe('no two pages share an address or a shortcut', () => {
     expect(pagesByShortcut(withShortcut, viewer)).toEqual({});
   });
 
-  /*
-   * RED WHEN: an address a page names outright is taken by a page whose
-   * address stands for a value there, whichever comes first in the list; or
-   * the value page is not taken for any other value.
-   */
+  /* RED WHEN: an address a page names outright is taken by a page standing for a value there, or that page is not taken for other values. */
   it('takes an address named outright before a page standing for a value there', () => {
     const run = EVERY_PAGE.find((p) => p.id === 'run')!;
     const named = { ...EVERY_PAGE.find((p) => p.id === 'payroll')!, id: 'payroll' as PageId, path: '/payroll/new' };
@@ -481,13 +437,7 @@ describe('no two pages share an address or a shortcut', () => {
     }
   });
 
-  /*
-   * RED WHEN: two shortcuts are the same keys, by the character typed or by the
-   * key's place (which is what a keyboard with other letters matches on); a
-   * letter's place is not where that letter sits on an English keyboard; a
-   * page names a shortcut that is not in the table; or a page takes a shortcut
-   * another page or a command already has.
-   */
+  /* RED WHEN: two shortcuts share keys, a page names a shortcut not in the table, or takes one another page or command has. */
   it('gives every shortcut its own keys, and every page shortcut is in the table and its own', () => {
     const byKey = ({ key, command, shift }: Chord) => [key, command === true, shift === true].map(String).join(' ');
     const byPlace = ({ code, command, shift }: Chord) => [code, command === true, shift === true].map(String).join(' ');
@@ -519,14 +469,7 @@ describe('no two pages share an address or a shortcut', () => {
 });
 
 describe('no page opens for a person who may not see it', () => {
-  /*
-   * RED WHEN: a company page opens for an employee, or for a person who signs
-   * for a company while they look at their own pay; an employee page opens in
-   * the company view; the landing page or the joining page does not open for
-   * somebody, signed in or not; or any page but a visitor's or everyone's
-   * opens for a visitor. Read for every page and every
-   * kind of person, through the rule and through the router.
-   */
+  /* RED WHEN: a page opens for a person its audience excludes, or the landing or joining page does not open for anyone, by the rule or by the router. */
   it.each(Object.keys(VIEWERS))('%s', (who) => {
     const viewer = VIEWERS[who]!;
     for (const p of EVERY_PAGE) {
@@ -605,12 +548,7 @@ describe('the menu, the command bar, the shortcuts and the router read the list 
       .filter((p) => /\.tsx?$/.test(p) && !/\.test(-support)?\./.test(p));
   const own = files('');
 
-  /*
-   * RED WHEN: a file other than the list writes an address of the
-   * application (`'/settings'`, `"/pay"`, a template starting with `/`), so a
-   * page or a link exists that the list does not name. The adapters write the
-   * service's addresses, which are not pages.
-   */
+  /* RED WHEN: a file other than the list writes an address of the application, so a page or link exists the list does not name. */
   it('writes an address of the application only in the list', () => {
     const outside = own.filter((p) => p !== 'pages.ts' && !p.startsWith('adapters/'));
     expect(outside.length).toBeGreaterThan(10);
@@ -628,12 +566,7 @@ describe('the menu, the command bar, the shortcuts and the router read the list 
     );
   });
 
-  /*
-   * RED WHEN: a file other than the shortcut table listens for keys, or reads
-   * which modifier is held, so a shortcut exists that the table does not name.
-   * The command bar reads the arrow keys and Enter of its own list, and a link
-   * reads whether a modifier asks for a new tab; neither is a shortcut.
-   */
+  /* RED WHEN: a file other than the shortcut table listens for keys or modifiers, so a shortcut exists the table does not name. */
   it("reads the keyboard only in the shortcut table, the command bar's list and a link", () => {
     const allowed: Record<string, RegExp> = {
       'shortcuts.ts': /./,

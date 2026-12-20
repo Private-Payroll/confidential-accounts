@@ -2,6 +2,7 @@
  * Payroll is drawn, raised, approved and charged by two of a company's five signers, and no request is sent to the service as any of the other three.
  * Over real HTTP on the chain's stand-in, which runs none of the contract's circuits; the two comes from the vault's spending policy.
  */
+import type { LegRaiseDoors } from 'vaults-web-shared/leg-raise-doors.js';
 import { describe, expect, it, vi } from 'vitest';
 
 import { TEST_NETWORK_COLOUR } from '../testing/a-test-network.js';
@@ -20,7 +21,6 @@ import { approveOnDevice } from 'vaults-web-shared/proposal-approved-on-device.j
 import { anchorTheRecordsHere } from 'vaults-web-shared/records-anchored-here.js';
 import { chargeTheRunHere } from 'vaults-web-shared/run-charged-here.js';
 import { drawRunHere } from 'vaults-web-shared/run-drawn-here.js';
-import type { LegRaiseDoors } from 'vaults-web-shared/run-raised-here.js';
 import type { CompanyRecordsHere } from 'vaults-web-shared/run-rebuilt-here.js';
 import { signedClaimRefusal } from 'vaults-web-shared/signed-claim-refusal.js';
 import { checkedHeadsInMemory } from 'vaults-web-shared/tree-kept-here.js';

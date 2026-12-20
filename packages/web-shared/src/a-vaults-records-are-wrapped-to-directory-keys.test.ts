@@ -1,31 +1,30 @@
-import { describe, expect, it } from 'vitest';
 import { identityFromSecret } from 'midnight-identity';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
 import { seatBarOf, signDirectoryEntry, signRecordsKey } from 'midnight-identity/profile/records-key';
-import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
+import { describe, expect, it } from 'vitest';
+
+import type { Hex } from '../../../src/core/crypto.js';
 import { newSigningKeypair, newWrappingKeypair, toHex } from '../../../src/core/crypto.js';
-import { MemorySealedPoolStore, SealedNotePool } from '../../../src/midnight/vault-pool.js';
+import { invitationIdOf, newInvitationToken } from '../../../src/core/invitation.js';
 import { recordsKeypairFrom } from '../../../src/midnight/company-nonce-secret.js';
 import { directoryEntryMade, type DirectoryFiling } from '../../../src/midnight/seat-directory.js';
-import { invitationIdOf, newInvitationToken } from '../../../src/core/invitation.js';
-import type { Hex } from '../../../src/core/crypto.js';
-import { deviceSignerFrom, directoryHere, readersIn } from './vault-page-doors.js';
-import { anchoredEntering } from '../../../src/testing/record-tree-double.js';
+import type { Note } from '../../../src/midnight/vault-notes.js';
+import { MemorySealedPoolStore, SealedNotePool } from '../../../src/midnight/vault-pool.js';
+import { accountAddressFrom, companyLabelFrom } from '../../../src/testing/branded-ids.js';
 import { leavesOfTheContract, seatOpenedFor } from '../../../src/testing/directory-seats.js';
+import { noRetirementOnChain } from '../../../src/testing/directory-seats.js';
 import {
   invitedAsRaised,
-  proposalIdentityOfTheContract,
-  invitedSeatsOfTheTestChain
+  invitedSeatsOfTheTestChain,
+  proposalIdentityOfTheContract
 } from '../../../src/testing/invitation-approved.js';
+import { anchoredEntering } from '../../../src/testing/record-tree-double.js';
+import { deviceSignerFrom, directoryHere, readersIn } from './vault-page-doors.js';
 
-/*
- * A VAULT'S POOL AND JOURNALS ARE WRAPPED TO THE RECORDS KEY IN EACH SIGNER'S
- * OWN DIRECTORY ENTRY, UNDER THEIR SEAT. Signers' wallets sign their entries and
- * records keys; the directory and the chain's read are held in memory, and the
- * pool is sealed and opened with the real record code.
- */
-const LABEL = `co_${'c1'.repeat(32)}` as CompanyLabel;
-const ACCOUNT = 'c0'.repeat(32) as AccountAddress;
+// A vault's pool and journals are wrapped to the records key in each signer's own directory entry; the directory and
+// the chain are held in memory, and the pool is sealed and opened with the real record code.
+const LABEL = companyLabelFrom(`co_${'c1'.repeat(32)}`);
+const ACCOUNT = accountAddressFrom('c0'.repeat(32));
 const CO = 'acc_wrapped';
 /** The company's viewing key, which a member's device holds and opens every entry's proof with. */
 const VIEWING = '5e'.repeat(32) as Hex;
@@ -103,6 +102,7 @@ const directory =
       /* Who records are wrapped to reads no record: the company's records hold no entry. */
       anchored: anchoredEntering(CO),
       leaves: leavesOfTheContract,
+      retiredOnChain: noRetirementOnChain,
       proposalIdentity: proposalIdentityOfTheContract,
       invitedSeats: invitedSeatsOfTheTestChain
     });
@@ -131,7 +131,7 @@ describe("who a vault's records are wrapped to", () => {
   /* RED WHEN: a pool one signer's device writes cannot be opened by another signer's device with the records key its wallet released, or opens with a roster wrapping secret. */
   it("a pool written on one signer's device opens on another's with its own records key, and with no roster key", async () => {
     const store = new MemorySealedPoolStore();
-    const notes = [{ nonce: '01'.repeat(32), token: 'c1'.repeat(32), value: 5n }] as never;
+    const notes: Note[] = [{ nonce: '01'.repeat(32), token: 'c1'.repeat(32), value: 5n }];
     const readers = readersIn(directory());
     await new SealedNotePool(store, ADA.device, readers.signers).create(VAULT, { notes });
     expect((await new SealedNotePool(store, BO.device, readers.signers).load(VAULT)).notes).toEqual(notes);

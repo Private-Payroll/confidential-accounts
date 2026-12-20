@@ -1,5 +1,5 @@
-// Holds comments in shipped configuration and shell scripts to the rules for code: two lines a block at most, and no
-// date or work id. Usage: node .github/checks/config-comments.mjs [file ...]   or   --list -
+// Holds comments in shipped configuration, shell scripts and contracts to the rules for code: two lines a block at most,
+// and no date or work id. Usage: node .github/checks/config-comments.mjs [file ...]   or   --list -
 
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -16,9 +16,14 @@ const HASH = /\.(ya?ml|sh)$|(^|\/)\.(gitignore|prettierignore|editorconfig|npmrc
 const SEMICOLON = /(^|\/)\.(editorconfig|npmrc)$/;
 // TypeScript reads its configuration with comments.
 const JSONC = /(^|\/)tsconfig[^/]*\.json$/;
+// A contract's comments and one-line quoted strings read as TypeScript's scanner reads them; a string broken across
+// lines ends at the line's end there, so its later lines are refused as comments, never passed.
+const COMPACT = /\.compact$/;
 const DIRECTIVE = /^\s*(?:shellcheck\s|prettier-ignore\b)/;
+// A file's opening licence block is exempt, as it is for code.
+const LICENCE = /licen[cs]e|copyright|SPDX/i;
 
-export const isChecked = (path) => HASH.test(path) || JSONC.test(path);
+export const isChecked = (path) => HASH.test(path) || JSONC.test(path) || COMPACT.test(path);
 
 // Each block of comments as [first line, its text lines]; lines next to each other join one block.
 const hashBlocks = (path, text) => {
@@ -34,7 +39,7 @@ const hashBlocks = (path, text) => {
   return blocks;
 };
 
-const jsoncBlocks = (text) => {
+const scannedBlocks = (text) => {
   const blocks = [];
   const scanner = ts.createScanner(ts.ScriptTarget.Latest, false, ts.LanguageVariant.Standard, text);
   const lineOf = (pos) => text.slice(0, pos).split('\n').length;
@@ -58,7 +63,9 @@ const jsoncBlocks = (text) => {
 /** Every comment in `text` that breaks the rules, as `line: what`; empty when the file may ship. */
 export const problems = (path, text) => {
   const out = [];
-  for (const { start, lines } of JSONC.test(path) ? jsoncBlocks(text) : hashBlocks(path, text)) {
+  const blocks = JSONC.test(path) || COMPACT.test(path) ? scannedBlocks(text) : hashBlocks(path, text);
+  for (const [i, { start, lines }] of blocks.entries()) {
+    if (i === 0 && LICENCE.test(lines.join('\n'))) continue;
     const said = lines.filter(Boolean);
     if (said.length > 2) out.push(`${start}: a comment block of ${said.length} lines; keep it to two`);
     for (const [what, re] of NOT_IN_A_COMMENT)

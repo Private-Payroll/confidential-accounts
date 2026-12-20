@@ -96,13 +96,18 @@ describe('the list is read off the source, by the three statements the compiler 
       m('Seats'),
       m('Commitments'),
       m('Policy'),
-      m('RunInterface')
+      m('RunInterface'),
+      m('SecretLinks'),
+      m('Grants'),
+      m('Notes')
     ]);
     expect(contractSources(ROOT, 'contracts/src/Vault.compact')).toEqual([
       'contracts/src/Vault.compact',
       m('RunInterface'),
       m('Notes'),
-      m('SecretCopies')
+      m('Seats'),
+      m('SecretCopies'),
+      m('SecretLinks')
     ]);
   });
 });

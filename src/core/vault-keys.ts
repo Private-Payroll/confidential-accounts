@@ -9,7 +9,7 @@ import {
   recordsKeySignedBy
 } from 'midnight-identity/profile/records-key';
 
-import { type Hex, type Sealed, sign, verify } from './crypto.js';
+import { type Hex, HEX64, type Sealed, sign, verify } from './crypto.js';
 import { openRecord, type RecordsKey, sealRecord } from './sealed-records.js';
 import type { Account, Signer } from './types.js';
 
@@ -121,30 +121,6 @@ export function vaultKeyIndexOf(account: Pick<Account, 'id' | 'signers'>): Compa
     readers: given.map((k) => k.recordsKey).sort(byValue),
     filers: roster.map((r) => r.filingKey).sort(byValue)
   };
-}
-
-/** Why the records keys the service reports are not exactly the roster's, or null: none it does not name, and unless `complete` is false none left out. */
-export function whyNotTheRostersReaders(
-  readers: readonly Hex[],
-  roster: readonly RosterVaultKeys[],
-  opts: { complete: boolean } = { complete: true }
-): string | null {
-  const named = new Set(roster.flatMap((r) => (r.keys === null ? [] : [fold(r.keys.recordsKey)])));
-  const stranger = readers.filter((k) => !named.has(fold(k))).length;
-  if (stranger > 0) {
-    return (
-      `this service reports ${stranger} records key(s) the company's own roster does not name, so the vault's secret ` +
-      'is not wrapped to them. Reload the page, and if it happens again, contact support.'
-    );
-  }
-  if (!opts.complete) return null;
-  const reported = new Set(readers.map(fold));
-  const missing = [...named].filter((k) => !reported.has(k)).length;
-  return missing === 0
-    ? null
-    : `this service left ${missing} records ${missing === 1 ? 'key' : 'keys'} the company's own roster names out of the ` +
-        `vault, so ${missing === 1 ? 'that signer' : 'those signers'} could not read the vault's records. The vault is ` +
-        'not set up from here. Reload the page, and if it happens again, contact support.';
 }
 
 export class VaultKeysNotYours extends Error {
@@ -282,7 +258,6 @@ export interface VaultKeysOffer {
   readonly sealed: Sealed;
 }
 
-const HEX64 = /^[0-9a-f]{64}$/u;
 const HEX = /^[0-9a-f]{0,65536}$/u;
 
 /** An offer's own content sealed for the service to keep: the plain fields read off it, the rest sealed under the roster key. */

@@ -1,44 +1,25 @@
-import { describe, it, expect, beforeAll } from 'vitest';
 import { fileURLToPath } from 'node:url';
+
+import { beforeAll, describe, expect, it } from 'vitest';
+
 import { contractSourceText } from '../../scripts/contract-sources.mjs';
-import { AccountSimulator, privateStateFor, change, TEST_TOKEN_BYTES, tokenBytes } from './simulator.js';
+import { toHex } from '../../src/core/crypto.js';
+import { SimulatedCommitments } from '../../src/core/ledger.js';
+import { MidnightCommitments } from '../../src/midnight/commitments.js';
 import { TEST_TOKEN, testToken } from '../../src/testing/assets.js';
 import { pureCircuits } from '../managed/contract/index.js';
-import { MidnightCommitments } from '../../src/midnight/commitments.js';
-import { SimulatedCommitments } from '../../src/core/ledger.js';
-import { toHex } from '../../src/core/crypto.js';
+import { AccountSimulator, change, privateStateFor, TEST_TOKEN_BYTES, tokenBytes } from './simulator.js';
 
-/**
- * The seam.
- *
- * The client computes commitments in TypeScript. The contract checks them in a
- * circuit. If those two ever disagree, nothing fails loudly: attestations stop
- * verifying and signers stop being recognised, which reads like a key problem
- * rather than a scheme problem and is miserable to debug.
- *
- * These tests are the only thing standing between us and that.
- */
-/*
- * READING THE CONTRACT'S OWN SOURCE, FOR THE TESTS THAT PIN A DOMAIN SEPARATOR.
- *
- * Comments stripped before reading, for `vault-scoping.test.ts:303-307`'s
- * reason: this file's own explanation of the rule must not be able to satisfy
- * the check on the rule.
- *
- * AT MODULE SCOPE BECAUSE TWO BLOCKS NEED THEM. They were local to the block
- * below until a third derivation gained a separator and its test sits in the
- * fixed-vector block instead, beside the value assertions it replaces.
- */
+// The client computes commitments in TypeScript and the contract checks them in a circuit; if the two disagree nothing
+// fails loudly and signers just stop being recognised, so these tests are what catches it.
+
+// The account contract's source with its comments stripped, so a comment cannot satisfy a check on the code.
 const codeOf = (): string =>
   contractSourceText(fileURLToPath(new URL('../..', import.meta.url)), 'contracts/src/ConfidentialAccount.compact')
     .replace(/\/\*[\s\S]*?\*\//g, ' ')
     .replace(/\/\/[^\n]*/g, ' ');
 
-/*
- * The body of a circuit from its `export circuit <name>` to the brace that closes it, wherever the
- * circuit is indented. Narrow on purpose: an assertion over the whole file would pass on a tag
- * padded anywhere, including in another circuit.
- */
+// One exported circuit's body, so an assertion over it cannot pass on a tag padded in another circuit.
 const bodyOf = (code: string, name: string): string => {
   const from = code.indexOf(`export circuit ${name}`);
   expect(from, `${name} is not exported from the account any more`).toBeGreaterThan(-1);
@@ -55,18 +36,10 @@ describe('commitment schemes agree with the contract', () => {
   const blake = privateStateFor(2);
   let sim: AccountSimulator;
 
-  /*
-   * `AccountSimulator.create`, not `new AccountSimulator`.
-   *
-   * This file called the constructor directly — which has been PRIVATE since
-   * the compact-runtime 0.18 migration, because `initialState` became async and
-   * a constructor cannot await. It "worked" only because nothing ever
-   * typechecked `contracts/test/`.
-   */
+  // `AccountSimulator.create` and not the constructor, which is private because building the initial state is async.
   beforeAll(async () => {
-    /* One founding signer at a threshold of one, which is the only shape a
-     * constructor produces. Blake is seated below by an approved round — the
-     * bootstrap window this used to rely on is shut. */
+    // One founding signer at a threshold of one, the only shape the constructor produces; Blake is seated below through
+    // an approved invitation.
     sim = await AccountSimulator.create(ada);
   });
 
@@ -76,55 +49,20 @@ describe('commitment schemes agree with the contract', () => {
     expect(fromClient).toBe(toHex(fromContract));
   });
 
-  /*
-   * `produces the same balance commitment as the contract` STOOD HERE. It
-   * pinned `MidnightCommitments.balanceCommitment` against the contract's
-   * `balanceCommitmentOf`; both are gone with the balance.
-   *
-   * DELETED RATHER THAN REWRITTEN, because the scheme it compared no longer
-   * exists on either side. The rule it enforced — decision 0004, one definition
-   * of a commitment scheme, checked against the contract's own circuit — is
-   * still enforced by the three tests around it.
-   */
-
   it('produces the same asset key as the contract', () => {
-    /*
-     * Both sides must derive the SAME asset key, or the change
-     * commitment one signer approves is not the one another recomputes, and an
-     * approval of a run is an approval of nothing.
-     *
-     * The client hands over the token as hex and the contract sees only its bytes,
-     * so this is the only place the two encodings meet.
-     */
+    // Both sides must derive the same asset key, or the change commitment one signer approves is not the one another
+    // recomputes; the client hands over hex and the contract sees bytes, so this is where the two encodings meet.
     const fromContract = sim.assetKeyOf(ada, TEST_TOKEN_BYTES);
     const fromClient = MidnightCommitments.assetKey(TEST_TOKEN, toHex(ada.assetBlinding));
     expect(fromClient).toBe(toHex(fromContract));
   });
 
   it('produces a leaf the contract accepts for a real approval', async () => {
-    /*
-     * The end-to-end claim: a signer added using a CLIENT-computed leaf can
-     * actually approve. This is the assertion that would have caught the
-     * client/circuit mismatch.
-     *
-     * It was vacuous for months. Every call here is async since the 0.18
-     * migration, and the last line read
-     *
-     *     expect(() => sim.as(blake).approve()).not.toThrow();
-     *
-     * `approve()` returns a rejected promise rather than throwing, so
-     * `.not.toThrow()` passed no matter what the contract did — and the two
-     * calls above it were unawaited promises that rejected into the void. The
-     * one test standing between us and a client/circuit scheme mismatch was
-     * asserting nothing at all.
-     */
+    // A signer seated under a client-computed leaf can approve: the assertion that catches a client and circuit scheme
+    // mismatch.
     const leaf = MidnightCommitments.signerLeaf(toHex(sim.publicKeyOf(blake)), toHex(blake.blinding));
-    /*
-     * Blake takes his seat through an approved invitation, and the chain builds
-     * his leaf from his own key, blinding and rights. The leaf it seats must be
-     * the one `MidnightCommitments.signerLeaf` computed on the client, and Blake
-     * proves membership against it below.
-     */
+    // Blake takes his seat through an approved invitation; the leaf the chain seats must be the one
+    // `MidnightCommitments.signerLeaf` computed on the client, and Blake proves membership against it below.
     const clientLeaf = Uint8Array.from(Buffer.from(leaf, 'hex'));
     await sim.seatSigner(blake, [ada], 76);
     /* RED WHEN: the client's leaf is not the leaf the chain seats for the same key and blinding. */
@@ -143,24 +81,8 @@ describe('commitment schemes agree with the contract', () => {
   });
 
   it('refuses an amount too wide for the contract, in both directions', () => {
-    /*
-     * `Uint<128>` in the circuit, and neither refusal is theoretical.
-     *
-     * A negative balance cannot be represented at all. An over-wide one is the
-     * interesting case: `BigInt` has no width, so without this check the value
-     * reaches the circuit intact and fails there with a range error that names
-     * nothing useful — on the caller's own device, after proving.
-     */
-    /*
-     * DRIVEN THROUGH `changeCommitment` RATHER THAN `balanceCommitment`.
-     *
-     *
-     * `checkAmount` is one guard with two callers; `balanceCommitment` was the
-     * other and went with the account's balance. The rule is unchanged — an
-     * amount is an integer in the asset's smallest unit and must fit `Uint<128>`
-     * — and `changeCommitment` carries exactly such an amount into every
-     * proposal, so it is the surviving door to the same line.
-     */
+    // The circuit takes `Uint<128>` and a `BigInt` has no width, so an over-wide amount fails inside the circuit after
+    // proving; driven through `changeCommitment`, which carries every proposal's amount through `checkAmount`.
     const key = 'aa'.repeat(32),
       batch = 'cc'.repeat(32),
       salt = 'bb'.repeat(32);
@@ -172,9 +94,8 @@ describe('commitment schemes agree with the contract', () => {
   });
 
   it('is a different scheme from the simulated one, and says so', () => {
-    // If these ever coincided it would mean someone had pointed the Midnight
-    // adapter at the simulated scheme, which would work in tests and fail on
-    // chain.
+    // If these coincided, the Midnight adapter would have been pointed at the simulated scheme, which works in tests
+    // and fails on chain.
     const pk = toHex(sim.publicKeyOf(blake));
     const b = toHex(blake.blinding);
     expect(MidnightCommitments.signerLeaf(pk, b)).not.toBe(SimulatedCommitments.signerLeaf(pk, b));
@@ -183,82 +104,18 @@ describe('commitment schemes agree with the contract', () => {
   });
 });
 
-/**
- * WHAT A COMMITMENT NAMES — the half a mirror cannot check.
- *
- * The describe above asks whether the client and the contract AGREE. It cannot
- * ask whether either of them is right, and the reason is mechanical rather than
- * a matter of care: `src/midnight/commitments.ts:112` and `:186` call
- * `pureCircuits.assetKeyOf` and `pureCircuits.changeCommitmentOf`, and
- * `contracts/test/simulator.ts:330` calls the first one too. Both sides of every
- * such comparison are the same generated function, so breaking the circuit's
- * BODY moves both sides together and the comparison stays green.
- *
- * A test that compares a thing to itself passes for every possible value of
- * that thing. Two mutations lived behind that for as long as this file has
- * existed — `the approved change does not name the asset` and `the asset key
- * ignores the account blinding`, both scored `SURVIVED` on 31 Aug with all 232
- * tests green.
- *
- * SO THE SECOND SIDE HERE IS NOT A SECOND IMPLEMENTATION. It is a property the
- * rule implies, written out by hand: which inputs a commitment must be able to
- * tell apart. The circuit supplies one side; the requirement that two different
- * inputs produce two different outputs is the other, and it is stated here and
- * nowhere else. A circuit that has stopped reading one of its arguments cannot
- * satisfy it, whatever the client does.
- *
- * These are the tests those two mutations are pointed at. If one of them is
- * ever weakened, the money rule is reported as uncertified.
- *
- * **AND THERE ARE FOUR MUTATIONS, NOT TWO.** The two above replace an
- * argument; the two beside them SWAP two same-typed arguments, which no
- * property in this describe can catch — see the fixed vectors at the foot of
- * this file, which are what those two are pointed at.
- *
- * **AND WHAT THEY PIN IS THE CIRCUIT, NOT A SETTLEMENT** — said before anybody
- * reads a `CAUGHT` here as more than it is. The only circuit that opened a
- * change commitment is gone, so nothing on chain compares the asset inside one
- * to anything; the comment above `changeCommitmentOf` in
- * `ConfidentialAccount.compact` says so itself and names what DOES refuse a
- * dollar run presented as ether — the separator inside `payoutDetails`, which
- * is inside the leaf, inside the approved root, inside the proposal's id.
- * These four tests hold the commitment schemes to naming what they claim to
- * name. They do not hold a settlement, and a comment here that said they did
- * would be the next stale guarantee.
- */
+// The mirror above cannot say whether either side is right: both call the same generated circuit, so breaking its body moves
+// both together. These tests state which inputs a commitment must tell apart, and pin the circuit, not any settlement rule.
 describe('what a commitment names, which no mirror can check', () => {
-  /*
-   * Read off the contract's own exports rather than the adapter, so this
-   * describe does not inherit the adapter's argument order or encoding. Those
-   * are what the mirror above is for, and they are worth having; they are not
-   * this.
-   */
+  // Read off the contract's own exports, not the adapter, so this describe does not inherit the adapter's argument order
+  // or encoding.
   const b = (n: number): Uint8Array => Uint8Array.from({ length: 32 }, (_, i) => (i + n) & 0xff);
   /** A token's 32 bytes, from its 64 hex characters. */
   const asset = (token: string): Uint8Array => tokenBytes(token);
 
   it('the asset key BINDS THE ACCOUNT BLINDING, so two companies holding one asset do not share a key', () => {
-    /*
-     * THE RULE: an asset key is the account's, not the asset's.
-     *
-     * The contract's own reason, above `assetKeyOf` in
-     * `ConfidentialAccount.compact`: keying
-     * by the plain code would give EVERY ACCOUNT HOLDING EUROS THE SAME KEY, so
-     * accounts could be grouped by the currencies they share — in the
-     * contract's words, *"without breaking a single commitment"*. Blinded per
-     * account, an observer holding the list of every token in the world can
-     * test none of them. The contract adds that this is *"still true of a
-     * change commitment even though there is no map any more"*.
-     *
-     * The blinding is the ACCOUNT's rather than a signer's, and every signer
-     * derives the same key from it, which is what lets one signer recompute a
-     * commitment another proposed — `contracts/src/witnesses.ts:74-84`.
-     *
-     * The property, and it is not a second call to the same function under
-     * another name: DIFFERENT BLINDINGS OVER ONE ASSET MUST NOT COLLIDE. A
-     * circuit that has stopped reading its blinding argument produces one value
-     * for all of them and fails on the very first pair.
-     */
+    // An asset key is the account's, not the asset's: keyed by the plain code, every account holding one token would share a key.
+    // Every signer derives the same key from the account's blinding, so different blindings over one asset must not collide.
     const ONE_TOKEN = asset(testToken('one token'));
     const keys = [b(10), b(60), b(110), b(160)].map((blinding) => toHex(pureCircuits.assetKeyOf(ONE_TOKEN, blinding)));
     expect(new Set(keys).size).toBe(keys.length);
@@ -269,15 +126,8 @@ describe('what a commitment names, which no mirror can check', () => {
   });
 
   it("the asset key names the ASSET, so one account's two tokens do not share a key", () => {
-    /*
-     * The other half of the same rule. One blinding, four assets, four keys —
-     * without which an account's two tokens would key the same and a
-     * change commitment could not tell them apart.
-     *
-     * NOT a claim that this is what refuses a payment in one token against an
-     * approval in another. Nothing opens the commitment any more; the separator inside
-     * `payoutDetails` is the enforcer.
-     */
+    // One blinding, four assets, four keys, so an account's tokens do not key the same. This is not what refuses a payment in
+    // the wrong token: the token inside `payoutDetails` does.
     const blinding = b(10);
     const keys = ['first', 'second', 'third', 'fourth'].map((label) =>
       toHex(pureCircuits.assetKeyOf(asset(testToken(label)), blinding))
@@ -286,28 +136,8 @@ describe('what a commitment names, which no mirror can check', () => {
   });
 
   it('the approved change NAMES ITS ASSET, so two changes alike but for the token are two commitments', () => {
-    /*
-     * THE RULE: what the signers approved includes WHICH asset moves.
-     *
-     * The asset is the first field of `changeCommitmentOf`, and the contract
-     * states both halves of its own position in that circuit's own comment in
-     * `ConfidentialAccount.compact`: the field is there so that *"a run
-     * approved to pay a month of dollar salaries"* cannot authorise *"the same
-     * integer of ether"* — **and that is NOT what enforces it today.** The
-     * only circuit that opened this commitment is gone, so the asset in it is
-     * written and never compared, and the separator inside `payoutDetails`
-     * refuses the substitution instead.
-     *
-     * So this test does not claim the settlement rule. It claims the narrower
-     * thing that is actually true and that nothing else checked: two changes
-     * alike in every other field and differing only in WHICH asset they name
-     * are two different commitments. A circuit that has stopped reading its
-     * asset key produces one value for both — four witnesses and two
-     * `persistentCommit`s paid for a field that names nothing.
-     *
-     * NAMED RATHER THAN ASSUMED: this held until now because nobody had
-     * written the code that would break it.
-     */
+    // The change commitment carries the asset key, so changes alike but for the asset are two commitments. The commitment is stored
+    // and never opened, so this pins the circuit; the token inside `payoutDetails` is what refuses a payment in another token.
     const amount = 20_000n,
       batch = b(6),
       salt = b(7);
@@ -322,12 +152,7 @@ describe('what a commitment names, which no mirror can check', () => {
   });
 
   it('a change commitment tells apart every field it carries, not only the asset', () => {
-    /*
-     * The asset is the field with a mutation behind it; it is not the only
-     * field a signer is trusting. Amount, batch and salt each get the same
-     * treatment, so that a later change which drops one of THEM is caught here
-     * rather than becoming the next silent second copy.
-     */
+    // The asset key is not the only field a signer trusts: the amount, batch and salt must each change the commitment too.
     const KEY = b(20),
       AMOUNT = 20_000n,
       BATCH = b(6),
@@ -343,148 +168,34 @@ describe('what a commitment names, which no mirror can check', () => {
     expect(toHex(pureCircuits.changeCommitmentOf(KEY, AMOUNT, BATCH, SALT))).toBe(base);
   });
 
-  /*
-   * ───────────────────────────────────────────────────────────────────────────
-   * **THE FOUR ABOVE ARE INJECTIVITY TESTS, AND A SWAP STAYS INJECTIVE.**
-   *
-   *
-   * Every assertion above is one of three shapes: *n distinct inputs give n
-   * distinct outputs*, *these two specific inputs differ*, and *the same inputs
-   * give the same answer twice*. **All three are invariant under a permutation
-   * of the preimage.** A circuit that bound the blinding where it means to bind
-   * the asset — or the batch where it means to bind the asset key — is still an
-   * injective function of its argument tuple, so it passes all four without
-   * reading a single argument correctly. The mutation set had no mutation of
-   * that shape either: its ninety-four rows replace a value or duplicate one,
-   * and both of those COLLAPSE two inputs to one output, which is exactly what
-   * injectivity does catch.
-   *
-   * **THE ONLY THING THAT CATCHES A SWAP IS A VALUE.** So: hand-written inputs
-   * in which every same-typed argument holds a DIFFERENT value, and the exact
-   * output each must produce, pinned as a literal. Any permutation of the
-   * preimage changes the answer, so one literal per circuit closes the whole
-   * family at once.
-   *
-   * **THE PRECEDENT AND THE REASON IT EXISTS ARE ALREADY IN THIS REPOSITORY**:
-   * `contracts/test/run-keys.test.ts:171-206` pins `runKeyOf` and
-   * `payeeSecretsOf` for the identical reason, in its own words — *"swapping the
-   * `info` strings of the nonce and the blinding survived every other test in
-   * this file. The values stayed deterministic, stayed distinct… Vectors are
-   * what catch that; properties are not."*
-   *
-   * **WHERE THESE NUMBERS CAME FROM.** Read off `pureCircuits` in
-   * `contracts/managed/contract/index.js` once, and written down. They are not
-   * derived, predicted or copied from anywhere. **A change to either circuit
-   * changes them**, and that is the point: a recompile that moves one of these
-   * is a recompile that changed what a signer's approval names, and it has to
-   * be read and re-pinned deliberately rather than re-derived by the test
-   * itself.
-   *
-   * **WHAT IS STILL UNPINNED, SO NOBODY READS THIS AS MORE THAN IT IS.**
-   * `signerLeaf(pk, blinding, scope)`, `proposalIdOf(payloadHash, vault, salt)`,
-   * `runPayload(root, payees, opensAt, closesAt, 0n)` and `payoutLeaf(details,
-   * nonce)` each carry same-typed arguments and have no vector.
-   *
-   * **AND `changeCommitmentOf` HAS JOINED THEM, WHICH IS A LOSS AND IS WRITTEN
-   * HERE RATHER THAN ONLY WHERE IT HAPPENED.** It had a vector; the derivation
-   * gained a domain separator, so the value it pinned is a value the circuit no
-   * longer produces. Only ONE of the two literals below is still live. What
-   * replaced it is an assertion over the body's own source text, which catches
-   * a transposition and cannot catch a change in the primitive underneath.
-   *
-   * **AND THE FIRST TWO USED TO COLLIDE EXACTLY.** Both were
-   * `persistentCommit<Vector<2, Bytes<32>>>` over a two-vector with the third
-   * argument as the opening, and NEITHER carried a domain separator, where
-   * `runPayload` and `payoutLeaf` both pad a `"midnight-accounts:…"` tag.
-   * Measured off the live circuit: `signerLeaf(X, Y, Z)` and `proposalIdOf(X,
-   * Z, Y)` returned THE SAME 32 BYTES, so a signer leaf and a proposal id were
-   * one value under a relabelling of three arguments. **The `.compact` edit
-   * that fixed it** makes each pad its own tag into a three-vector.
-   *
-   * **THEY ARE STILL UNPINNED AND THAT IS A DEBT, NOT A CLOSURE.** The
-   * separators are asserted below by their SOURCE TEXT and by the property
-   * they buy; neither is a fixed vector, because a vector for the new bodies
-   * cannot be read without a recompile. What is owed, and where it goes, is at
-   * the foot of this file.
-   * ───────────────────────────────────────────────────────────────────────────
-   */
+  // The tests above are injectivity tests, which a swap of two same-typed arguments survives; only a fixed value catches a swap,
+  // so the vectors below pin the outputs, and source assertions stand in for a circuit that has no vector.
   describe('AND IT READS THEM IN THE RIGHT ORDER — the fixed vectors', () => {
-    /*
-     * Distinct on purpose, and that is the whole design of the input. The token
-     * ends in zero bytes and `b(1)` does not, so asset and blinding cannot
-     * collide; `b(2)`, `b(3)` and `b(4)` are three different 32-byte runs, so
-     * no two of the change commitment's `Bytes<32>` arguments are equal. **An
-     * input in which two same-typed arguments happen to be equal is an input a
-     * swap survives**, which is how a vector test can be written and prove
-     * nothing.
-     */
+    // Distinct on purpose: no two same-typed arguments are equal, because an input with two equal arguments survives a swap.
     /* A token whose 32 bytes are the ones these vectors were pinned with: three bytes, then zeros. */
     const ASSET = asset('474250' + '00'.repeat(29));
     const BLINDING = b(1);
     const KEY = b(2),
       BATCH = b(3),
       SALT = b(4);
-    /*
-     * **THE TOP BIT OF THE `Uint<128>` IS SET, AND THAT IS THE WHOLE REASON FOR
-     * THE SHAPE OF THIS NUMBER.**
-     *
-     * It was `12345678901234567890n`, under a comment claiming it used the
-     * whole field. **That value is 64 bits wide**, and what that costs was
-     * measured: masking the amount to its low 64 bits left the commitment
-     * BYTE-IDENTICAL, so a narrowing of `amount` from `Uint<128>` to
-     * `Uint<64>` round-tripped the vector unchanged. **A vector that a real
-     * narrowing survives pins less than its comment says.**
-     *
-     * `(1n << 127n) + 12345678901234567890n` is 128 bits and well below
-     * `MAX_AMOUNT` (`src/midnight/commitments.ts:42`), so it exercises the top
-     * of the field without sitting on the boundary the adapter's own width
-     * check is about.
-     */
+    // The top bit of the `Uint<128>` is set, so narrowing `amount` to 64 bits moves the commitment, which a 64-bit value would not;
+    // it stays well below `MAX_AMOUNT` in `src/midnight/commitments.ts`.
     const AMOUNT = (1n << 127n) + 12345678901234567890n;
 
     it('assetKeyOf(asset, blinding) — the asset is the value and the blinding is the opening', () => {
       expect(toHex(pureCircuits.assetKeyOf(ASSET, BLINDING))).toBe(
         '32c0adc78a1f7b371bb49bea21c80b3c09f4f253320e87a9dfa74e8ad3a448ef'
       );
-      /*
-       * And the swap really does move it. Without this line the literal above
-       * would be satisfied by a circuit that happened to be symmetric, and the
-       * test would pin a number without pinning an order.
-       */
+      // The swap moves the value, so the literal above pins an order and not only a number.
       expect(toHex(pureCircuits.assetKeyOf(BLINDING, ASSET))).not.toBe(toHex(pureCircuits.assetKeyOf(ASSET, BLINDING)));
     });
 
     it('changeCommitmentOf(assetKey, amount, batch, salt) — three same-typed arguments, one order', () => {
       const base = toHex(pureCircuits.changeCommitmentOf(KEY, AMOUNT, BATCH, SALT));
+      /* RED WHEN: the commitment's inputs, their order or what `persistentCommit` does change. */
+      expect(base).toBe('b927678ff6f104a2444b9dcf1519bb9e6d197b905d23bc5b53a8a2915cc35058');
 
-      /*
-       * **THIS TEST HAS LOST ITS PINNED VECTOR AND GAINED A SOURCE ASSERTION,
-       * AND THE SWAP IS A DOWNGRADE THAT IS STATED RATHER THAN HIDDEN.**
-       *
-       * The literal that stood here was read off the live circuit and was
-       * correct for a body that no longer exists: this derivation now pads a
-       * domain separator and commits over four elements, so every value it
-       * produces is different. A number for the NEW body cannot be read
-       * without a recompile, and no session may run one — writing one anyway
-       * is the exact failure the rule against unmeasured numbers names. So the
-       * vector is refused rather than guessed, and it is OWED at the foot of
-       * this file beside the two that have been owed since the separators
-       * landed.
-       *
-       * **WHAT IS LOST IN THE MEANTIME, MEASURED RATHER THAN WAVED AT.** A
-       * value is the only instrument that catches a TRANSPOSITION: a circuit
-       * that reads its arguments in a different order is still injective, so
-       * every relative assertion below passes against it unchanged. The three
-       * `.not.toBe(base)` lines that follow do NOT catch the mutation they look
-       * like they catch.
-       *
-       * **WHAT STANDS IN ITS PLACE.** The body's own text, pinned element by
-       * element. A transposition rewrites it; replacing an element with a
-       * default rewrites it; dropping the separator rewrites it. That is
-       * weaker than a value — it cannot see a change in what `persistentCommit`
-       * DOES, only in what this file asks it to do — and it is the strongest
-       * thing available until the recompile.
-       */
+      // The body's text is asserted too, so a failure names the separator or the element that moved.
       const body = bodyOf(codeOf(), 'changeCommitmentOf');
 
       expect(
@@ -503,85 +214,26 @@ describe('what a commitment names, which no mirror can check', () => {
           'payout details.'
       ).toContain('persistentCommit<Vector<4, Bytes<32>>>');
 
-      /*
-       * THE ORDER, AS ONE STRING. Whitespace-normalised so re-wrapping the
-       * source does not redden it, and every element named so a transposition
-       * of any two cannot satisfy it.
-       */
+      // The order as one whitespace-normalised string, so re-wrapping the source does not redden it and any transposition does.
       expect(
         body.replace(/\s+/g, ' '),
         'changeCommitmentOf reads its elements in a different order. Nothing else in this ' +
           'suite goes red for that: every behavioural test takes both sides from the contract, ' +
-          'so a relabelling returns silently, and this test has no pinned value while the ' +
-          'vector is owed.'
+          'so a relabelling returns silently.'
       ).toContain('[pad(32, "midnight-accounts:change:"), assetKey, ' + 'amount as Field as Bytes<32>, batch], salt');
 
-      /*
-       * **AND THE AMOUNT REALLY IS 128 BITS, WATCHED RATHER THAN ASSERTED IN A
-       * COMMENT.** Masking it to its low 64 bits must move the answer. When
-       * this vector's amount was 64 bits wide it did not, and only running the
-       * mask showed it.
-       */
+      // Masking the amount to its low 64 bits must move the answer, which shows it is committed at 128 bits.
       expect(toHex(pureCircuits.changeCommitmentOf(KEY, AMOUNT & ((1n << 64n) - 1n), BATCH, SALT))).not.toBe(base);
 
-      /*
-       * Each of the three transpositions of `assetKey`, `batch` and `salt`,
-       * named one at a time so a failure says WHICH pair moved. Every one of
-       * these passes the four injectivity tests above.
-       */
+      // Each transposition of `assetKey`, `batch` and `salt` on its own line, so a failure says which pair moved.
       expect(toHex(pureCircuits.changeCommitmentOf(BATCH, AMOUNT, KEY, SALT))).not.toBe(base);
       expect(toHex(pureCircuits.changeCommitmentOf(SALT, AMOUNT, BATCH, KEY))).not.toBe(base);
       expect(toHex(pureCircuits.changeCommitmentOf(KEY, AMOUNT, SALT, BATCH))).not.toBe(base);
     });
   });
 
-  /*
-   * ───────────────────────────────────────────────────────────────────────────
-   * THE SIGNER LEAF AND THE PROPOSAL ID WERE ONE FUNCTION.
-   *
-   * `signerLeaf(pk, blinding, scope)` and `proposalIdOf(payloadHash, vault,
-   * salt)` used to be both `persistentCommit<Vector<2, Bytes<32>>>([first,
-   * second], third)` and neither padded a tag, so they were THE SAME FUNCTION
-   * up to a permutation of their arguments: `signerLeaf(X, Y, Z)` and
-   * `proposalIdOf(X, Z, Y)` were the same 32 bytes. A signer's leaf and a
-   * proposal's id are the two values that decide WHO MAY APPROVE A PAYMENT and
-   * WHAT THEY APPROVED, and nothing in the contract kept them apart. What kept
-   * them apart was that a caller would have had to hold a signer's blinding
-   * and a proposal's salt at once, and the witnesses that supply them are
-   * per-device — a property held by who holds what, not by a check.
-   *
-   * **WHY THREE TESTS AND NOT ONE PINNED VECTOR.**
-   *
-   * A vector is what the block above uses and it is the stronger instrument.
-   * It cannot be written here yet: the separators change both bodies, so the
-   * numbers are whatever the NEXT compile produces, and nothing here may run
-   * the compiler. Writing a value no instrument read would be exactly the
-   * failure this repository refuses. So the vectors are OWED, named at the
-   * foot of this file, and what stands in the meantime is:
-   *
-   *   1. and 2. THE SOURCE TEXT of each body, one test each. These are what
-   *      the mutations are scored against, and the reason is measured rather
-   *      than argued. A mutation that strips ONE separator moves only that
-   *      circuit's value, and every mirror and every behavioural test in this
-   *      repository takes BOTH sides of the comparison from the contract — so
-   *      both sides move together and the suite stays green while the
-   *      protection is gone. `one-definition.test.ts:30-37` records exactly
-   *      that happening to `assetKeyOf` and `changeCommitmentOf`: two
-   *      mutations broke the contract and the whole suite stayed green, twice.
-   *      `assetKeyOf` still has its vector and `changeCommitmentOf` no longer
-   *      does — its separator moved the value the same way these two moved —
-   *      so three of the four have no vector now, and a source
-   *      assertion is the only thing that goes red for one stripped separator
-   *      and nothing else. It is the shape `vault-scoping.test.ts:299` already
-   *      uses on this same file.
-   *
-   *   3. THE PROPERTY the separators buy, from the circuits themselves. This one
-   *      does NOT carry a mutation and must not be given one: it goes red only
-   *      when BOTH separators are gone, so either single-separator mutation
-   *      would be scored SURVIVED against it — an expectation naming a test
-   *      that cannot fail for that line.
-   * ───────────────────────────────────────────────────────────────────────────
-   */
+  // `signerLeaf` and `proposalIdOf` each pad their own domain tag, so a leaf and an id cannot be one value under a relabelling.
+  // Their source text is asserted because every behavioural test takes both sides from the contract and stays green if a tag is stripped.
   describe('a signer leaf and a proposal id are different families', () => {
     it('signerLeaf pads its own domain tag into the commitment', () => {
       const body = bodyOf(codeOf(), 'signerLeaf');
@@ -613,41 +265,27 @@ describe('what a commitment names, which no mirror can check', () => {
       ).toContain('persistentCommit<Vector<3, Bytes<32>>>');
     });
 
-    /*
-     * THE TAGS MUST ALSO DIFFER FROM EACH OTHER AND FROM EVERY OTHER TAG IN THE
-     * FILE. Two circuits that pad the SAME string are separated from everything
-     * except each other, which is the failure this row is about wearing a fix's
-     * clothes.
-     *
-     * THE ACCOUNT CONTRACT ONLY, and the title says so rather than saying "the
-     * contract" in a two-contract repository. `Vault.compact` pads two tags of
-     * its own and they are not read here; they carry a different prefix
-     * (`midnight-vault:`) so they cannot collide with these, but that is an
-     * argument and not a check.
-     *
-     * The adopt/retire mutation reddens this test as well as its own,
-     * deliberately — it replaces one tag with another. Noted so a result naming
-     * this test beside that mutation is not read as a mis-scored catch.
-     */
+    // Two circuits that pad the same string are separated from everything but each other. Account contract only: the vault's
+    // tags carry the `midnight-vault:` prefix and are not read here.
     it('no two domain tags in the account contract are the same string', () => {
       const tags = [...codeOf().matchAll(/pad\(32, "([^"]+)"\)/g)].map((m) => m[1]);
       expect(tags.length, 'the contract pads no domain tags at all, which cannot be right').toBeGreaterThan(1);
       expect(new Set(tags).size, `two derivations pad the same domain string: ${tags.join(', ')}`).toBe(tags.length);
     });
 
-    /*
-     * AND THE PROPERTY ITSELF, from the circuits rather than from the source.
-     * Every permutation of three distinct arguments, not just the one that was
-     * measured to collide — "cannot collide under ANY permutation" is the claim,
-     * so every permutation is the test.
-     */
+    // The property itself, from the circuits: every permutation of three distinct arguments, since the claim is that none collides.
     it('a signer leaf is not a proposal id under any permutation of three arguments', () => {
       const X = b(11),
         Y = b(12),
         Z = b(13);
       const leaf = toHex(pureCircuits.signerLeaf(X, Y, Z));
+      /* RED WHEN: either derivation's inputs, their order or its tag change, so a leaf or an id a company holds moves. */
+      expect(leaf).toBe('8a084ef8b6da4b6829d8b89433d3e5cab7acbebe3f3d09c7a11f1bb9df11d7f8');
+      expect(toHex(pureCircuits.proposalIdOf(X, Y, Z))).toBe(
+        '8bcdabbd98169e613c0c90277cd5a83bb1958385fa3dd6ca4eb2fc6eab6cad52'
+      );
 
-      const permutations: ReadonlyArray<readonly [Uint8Array, Uint8Array, Uint8Array]> = [
+      const permutations: readonly (readonly [Uint8Array, Uint8Array, Uint8Array])[] = [
         [X, Y, Z],
         [X, Z, Y],
         [Y, X, Z],
@@ -664,54 +302,13 @@ describe('what a commitment names, which no mirror can check', () => {
         ).not.toBe(leaf);
       }
 
-      /*
-       * And the leaf really does read its own three arguments in one order, so
-       * the assertions above cannot be satisfied by a circuit that ignores them.
-       */
+      // The leaf reads its own three arguments in one order, so the assertions above cannot be satisfied by a circuit that
+      // ignores them.
       expect(toHex(pureCircuits.signerLeaf(X, Z, Y))).not.toBe(leaf);
       expect(toHex(pureCircuits.signerLeaf(Y, X, Z))).not.toBe(leaf);
     });
   });
 });
 
-/*
- * ─────────────────────────────────────────────────────────────────────────────
- * OWED, AND NAMED HERE RATHER THAN LEFT TO BE NOTICED.
- *
- * `signerLeaf`, `proposalIdOf` AND NOW `changeCommitmentOf` HAVE NO PINNED
- * VECTOR. Everything above asserts each separator's TEXT and, for the first
- * two, the property it buys; neither is the instrument the fixed-vector block
- * uses on `assetKeyOf`. A source assertion sees what this file asks the
- * primitive to do and not what the primitive does, so it would not catch a
- * change underneath a body that still reads correctly.
- *
- * `changeCommitmentOf` IS THE ONE THAT LOST A VECTOR IT ALREADY HAD, and the
- * loss is worth naming separately: for the other two the vector was never
- * written, and for this one a live literal was deleted because the separator
- * moved the value. Until it is re-pinned, the transposition mutation aimed at
- * this circuit is scored by a source assertion rather than by a value.
- *
- * WHY IT IS NOT HERE: the vector is whatever the recompiled circuit returns,
- * and nothing here may run the compiler. A number written without an
- * instrument reading it is refused rather than guessed.
- *
- * WHO CLOSES IT AND HOW. After the next recompile, read off
- * `contracts/managed/contract/index.js` — the same source and the same method
- * as the two vectors above, whose provenance is recorded at the head of that
- * block — with three distinct 32-byte inputs in which no two arguments are
- * equal, and pin:
- *
- *     pureCircuits.signerLeaf(b(11), b(12), b(13))       → owed
- *     pureCircuits.proposalIdOf(b(11), b(12), b(13))     → owed
- *
- * and, with the fixed-vector block's own inputs so the restored line sits
- * where the deleted one stood — `KEY = b(2)`, `BATCH = b(3)`, `SALT = b(4)`
- * and the 128-bit `AMOUNT` defined there, none of them equal to another:
- *
- *     pureCircuits.changeCommitmentOf(KEY, AMOUNT, BATCH, SALT)  → owed
- *
- * then add each as an `it` beside the two in *"AND IT READS THEM IN THE RIGHT
- * ORDER"*, and point the two domain-separator mutations at those titles
- * instead of at the source-text ones.
- * ─────────────────────────────────────────────────────────────────────────────
- */
+// No fixed vector pins `signerLeaf`, `proposalIdOf` or `changeCommitmentOf`: a value can only be read off the recompiled
+// circuit, so their bodies are asserted by source text above.

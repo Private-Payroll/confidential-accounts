@@ -1,29 +1,26 @@
-/**
- * **A COMPANY'S ACCOUNT, CREATED FROM ITS FOUNDING SIGNER'S BROWSER, HELD BY
- * THEIR OWN COMMITTEE KEY FROM ITS FIRST TRANSACTION.**
- *
- * Driven with the pieces the product runs: the device's builder makes the
- * deploy, the founding signer's wallet reads that deploy itself and signs the
- * second step, the device puts the signature on the same update and both are
- * applied, in order, to an empty ledger in memory with every signature checked.
- * Nothing is proved against a circuit (a deploy and a maintenance update have
- * none) and nothing is sent anywhere.
- */
-import { afterEach, describe, expect, it, vi } from 'vitest';
+/* A company's account created from its founding signer's browser, held by their own committee key from its first
+ * transaction: the device builds, the wallet reads and signs, and a ledger in memory checks every signature. */
 import * as L from '@midnightntwrk/ledger-v9';
 import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import { identityFromWords } from 'midnight-identity';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
 import { creationShown } from 'midnight-identity/profile/creation-sign';
-import type { CompanyLabel } from 'midnight-identity/profile/company-label';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { labelReader } from '../../apps/wallet/src/chain/company-label-on-chain.js';
 import {
   buildAccountDeploy,
   creationCarriedAgain,
   finishedCreation
 } from '../../packages/web-shared/src/vault-builder.js';
-import { labelInAccountState } from '../../apps/wallet/src/chain/company-label-on-chain.js';
-import { CREATION_STEPS, DEPLOYED_CIRCUITS, PER_TRANSACTION_CEILING } from '../../src/midnight/deferral.js';
-import { keysOnDisk, ACCOUNT_KEYS } from './keys-on-disk.js';
+import { toHex } from '../../src/core/crypto.js';
+import {
+  CREATION_STEPS,
+  DEPLOYED_CIRCUITS,
+  LATER_STEP_CIRCUITS,
+  PER_TRANSACTION_CEILING
+} from '../../src/midnight/deferral.js';
+import { companyLabelFrom } from '../../src/testing/branded-ids.js';
 import {
   accountBuilderDeps,
   accountKeyFile as keyFile,
@@ -32,13 +29,15 @@ import {
   digest,
   thisBuilds
 } from './an-account-born-held.js';
+import { provingKeysHere } from './keys-on-disk.js';
+import { FIRST_PAY_KEY_COMMITMENT } from './simulator.js';
 
 const NET = 'undeployed';
 const NOW = new Date();
 const seconds = BigInt(Math.floor(NOW.getTime() / 1000));
-const LABEL = `co_${'5a'.repeat(32)}` as CompanyLabel;
+const LABEL = companyLabelFrom(`co_${'5a'.repeat(32)}`);
 const LEAF = '7c'.repeat(32);
-const ON_DISK = keysOnDisk([ACCOUNT_KEYS]).ok;
+const ON_DISK = provingKeysHere(['account']);
 
 const strictness = () => {
   const s = new L.WellFormedStrictness();
@@ -59,6 +58,7 @@ const b64 = (b: Uint8Array) => Buffer.from(b).toString('base64');
 
 const founder = identityFromWords(TEST_MNEMONIC);
 const foundingKey = committeeKeyFor(founder, LABEL);
+const START = { payKeyCommitment: toHex(FIRST_PAY_KEY_COMMITMENT) };
 const deps = () => accountBuilderDeps(NET);
 const askOf = (deploy: Uint8Array, address: string, over: Record<string, unknown> = {}) =>
   creationAskOf(LABEL, deploy, address, NOW.getTime(), over);
@@ -66,8 +66,8 @@ const askOf = (deploy: Uint8Array, address: string, over: Record<string, unknown
 describe.skipIf(!ON_DISK)('A COMPANY BORN HELD [needs contracts/managed/keys; `npm run compact` builds them]', () => {
   const create = () =>
     anAccountBornHeld({ network: NET, founder, label: LABEL, foundingLeaf: LEAF, now: NOW.getTime() });
-  const apply = (state: any, bytes: Uint8Array) => {
-    const tx = (L.Transaction.deserialize('signature', 'proof', 'pre-binding', bytes) as any).bind();
+  const apply = (state: L.LedgerState, bytes: Uint8Array) => {
+    const tx = L.Transaction.deserialize('signature', 'proof', 'pre-binding', bytes).bind();
     const [next, result] = state.apply(
       tx.wellFormed(state, strictness(), NOW),
       new L.TransactionContext(state, blockContext)
@@ -76,72 +76,75 @@ describe.skipIf(!ON_DISK)('A COMPANY BORN HELD [needs contracts/managed/keys; `n
   };
 
   it("THE LEDGER TAKES THE DEPLOY HELD BY THE FOUNDING SIGNER'S OWN KEY, AND THE INSERT THAT KEY ALONE SIGNED", async () => {
-    const { deploy, answer, insert } = await create();
+    const { deploy, answer, inserts } = await create();
     /* The wallet worked the address out from the deploy, and it is the one the device computed. */
     expect(answer.account).toBe(deploy.address);
-    let ledger: any = L.LedgerState.blank(NET);
+    let ledger = L.LedgerState.blank(NET);
     const first = apply(ledger, deploy.proven);
     expect(first.result.type).toBe('success');
     ledger = first.next;
-    const held = ledger.index(deploy.address).maintenanceAuthority;
+    const held = ledger.index(deploy.address)!.maintenanceAuthority;
     /* RED WHEN the deploy is held by anything but the founding signer's committee key, at 1, never changed. */
-    expect([[...held.committee].map((k: any) => k.value), held.threshold, held.counter]).toEqual([
+    expect([[...held.committee].map((k) => k.value), held.threshold, held.counter]).toEqual([
       [foundingKey.value],
       1,
       0n
     ]);
-    const second = apply(ledger, insert.proven);
-    expect(second.result.type).toBe('success');
-    const done = second.next.index(deploy.address);
-    /* RED WHEN the second step inserts less than the rest of the account, or a key other than this build's. */
+    for (const insert of inserts) {
+      const step = apply(ledger, insert.proven);
+      expect(step.result.type).toBe('success');
+      ledger = step.next;
+    }
+    const done = ledger.index(deploy.address)!;
+    /* RED WHEN the later steps insert less than the rest of the account, or a key other than this build's. */
     expect([...done.operations()].map(String).sort()).toEqual([...DEPLOYED_CIRCUITS].sort());
     for (const c of DEPLOYED_CIRCUITS)
-      expect(Buffer.from(done.operation(c).verifierKey)).toEqual(Buffer.from(keyFile(c)));
-    expect([
-      [...done.maintenanceAuthority.committee].map((k: any) => k.value),
-      done.maintenanceAuthority.counter
-    ]).toEqual([[foundingKey.value], 1n]);
+      expect(Buffer.from(done.operation(c)!.verifierKey)).toEqual(Buffer.from(keyFile(c)));
+    expect([[...done.maintenanceAuthority.committee].map((k) => k.value), done.maintenanceAuthority.counter]).toEqual([
+      [foundingKey.value],
+      2n
+    ]);
     /* Each step fits one transaction, and what each writes is printed beside the result. */
     expect(deploy.bytesWritten).toBeLessThan(PER_TRANSACTION_CEILING);
-    expect(insert.bytesWritten).toBeLessThan(PER_TRANSACTION_CEILING);
+    for (const insert of inserts) expect(insert.bytesWritten).toBeLessThan(PER_TRANSACTION_CEILING);
     console.log(
-      `  MEASURED: deploy ${deploy.proven.length} bytes, ${deploy.bytesWritten} written; signed insert ${insert.proven.length} bytes, ${insert.bytesWritten} written; ceiling ${PER_TRANSACTION_CEILING}`
+      `  MEASURED: deploy ${deploy.proven.length} bytes, ${deploy.bytesWritten} written; signed inserts ${inserts.map((i) => `${i.proven.length} bytes, ${i.bytesWritten} written`).join('; ')}; ceiling ${PER_TRANSACTION_CEILING}`
     );
   });
 
   it('AN INSERT SIGNED BY ANY OTHER KEY, OR FOR ANOTHER ACCOUNT, IS REFUSED BY THE LEDGER', async () => {
     const { deploy, answer } = await create();
     const ledger = apply(L.LedgerState.blank(NET), deploy.proven).next;
-    const keys = new Map(CREATION_STEPS.second.map((c) => [c, keyFile(c)] as [string, Uint8Array]));
+    const keys = new Map(CREATION_STEPS[1].map((c) => [c, keyFile(c)] as [string, Uint8Array]));
     const stranger = L.signData(L.sampleSigningKey(), new Uint8Array([1]));
-    const forged = await finishedCreation(deps(), { account: deploy.address, keys, signature: stranger });
+    const forged = await finishedCreation(deps(), { account: deploy.address, step: 1, keys, signature: stranger });
     /* RED WHEN a signature that is not the founding signer's lets the second step land. */
     expect(() => apply(ledger, forged.proven)).toThrow();
-    const another = await buildAccountDeploy(deps(), { foundingLeaf: LEAF, label: LABEL, foundingKey });
+    const another = await buildAccountDeploy(deps(), { foundingLeaf: LEAF, label: LABEL, ...START, foundingKey });
     const ledger2 = apply(ledger, another.proven).next;
-    const misdirected = await finishedCreation(deps(), { account: another.address, keys, signature: answer.signature });
+    const misdirected = await finishedCreation(deps(), {
+      account: another.address,
+      step: 1,
+      keys,
+      signature: answer.signatures[0]!
+    });
     /* The signature covers the address: the same press does not finish a second account. */
     expect(() => apply(ledger2, misdirected.proven)).toThrow();
   });
 
   it("THE FOUNDING SIGNER'S WALLET REFUSES A DEPLOY IT DID NOT DRAW, IS NOT HELD BY ITS KEY, OR RUNS ANOTHER BUILD'S CIRCUITS", async () => {
     const d = deps();
-    const good = await buildAccountDeploy(d, { foundingLeaf: LEAF, label: LABEL, foundingKey });
-    const shown = creationShown(
-      L as never,
-      founder,
-      askOf(good.proven, good.address),
-      thisBuilds(),
-      digest,
-      labelInAccountState
-    );
+    const good = await buildAccountDeploy(d, { foundingLeaf: LEAF, label: LABEL, ...START, foundingKey });
+    const labelIn = await labelReader();
+    const shown = creationShown(L, founder, askOf(good.proven, good.address), thisBuilds(), digest, labelIn);
     expect(shown).toMatchObject({ account: good.address, mine: foundingKey });
     const refused = (bytes: Uint8Array, address: string, over: Record<string, unknown> = {}, build = thisBuilds()) => {
       try {
-        creationShown(L as never, founder, askOf(bytes, address, over), build, digest, labelInAccountState);
+        creationShown(L, founder, askOf(bytes, address, over), build, digest, labelIn);
         return null;
       } catch (e) {
-        return (e as Error).message;
+        if (!(e instanceof Error)) throw e;
+        return e.message;
       }
     };
     /* RED WHEN the address the page names is taken rather than worked out from the deploy. */
@@ -150,12 +153,13 @@ describe.skipIf(!ON_DISK)('A COMPANY BORN HELD [needs contracts/managed/keys; `n
     const theirs = await buildAccountDeploy(d, {
       foundingLeaf: LEAF,
       label: LABEL,
+      ...START,
       foundingKey: L.signatureVerifyingKey(L.sampleSigningKey())
     });
     expect(refused(theirs.proven, theirs.address)).toMatch(/not held by your own key/);
     /* RED WHEN a deploy carrying another label is signed for. */
     const other = `co_${'6b'.repeat(32)}`;
-    const elsewhere = await buildAccountDeploy(d, { foundingLeaf: LEAF, label: other, foundingKey });
+    const elsewhere = await buildAccountDeploy(d, { foundingLeaf: LEAF, label: other, ...START, foundingKey });
     expect(refused(elsewhere.proven, elsewhere.address)).toMatch(/not held by your own key|does not carry the label/);
     /* RED WHEN a first-step circuit that is not this build's is signed for. */
     const swappedFirst = {
@@ -168,7 +172,7 @@ describe.skipIf(!ON_DISK)('A COMPANY BORN HELD [needs contracts/managed/keys; `n
       /circuits the deploy runs are not this build's/
     );
     /* RED WHEN a key the page asks to insert is not this build's. */
-    const drained = CREATION_STEPS.second.map((c) => ({
+    const drained = LATER_STEP_CIRCUITS.map((c) => ({
       circuit: c,
       key: b64(c === 'recordPaymentFromVault' ? keyFile('approve') : keyFile(c))
     }));
@@ -176,7 +180,7 @@ describe.skipIf(!ON_DISK)('A COMPANY BORN HELD [needs contracts/managed/keys; `n
       /keys the page asks to add are not this build's/
     );
     /* RED WHEN a key is left out, or one more is added: every key this build's, so only the set itself can refuse. */
-    const honest = CREATION_STEPS.second.map((c) => ({ circuit: c, key: b64(keyFile(c)) }));
+    const honest = LATER_STEP_CIRCUITS.map((c) => ({ circuit: c, key: b64(keyFile(c)) }));
     expect(refused(good.proven, good.address, { insert: honest.slice(1) })).toMatch(
       /keys the page asks to add are not this build's/
     );
@@ -186,24 +190,14 @@ describe.skipIf(!ON_DISK)('A COMPANY BORN HELD [needs contracts/managed/keys; `n
   });
 });
 
-/*
- * **A CREATION THAT RAN OUT BEFORE IT LANDED, CARRIED AGAIN WITH THE SAME SIGNATURE, WITH THE LEDGER'S OWN CHECKS.**
- *
- * The wallet builds the deploy and the second step when it sends them, and when the
- * network's time passes their time to live before the account is seen it asks its
- * builder for `creation-again` (`apps/wallet/src/actions/finish-company.ts`). That
- * answer is `creationCarriedAgain`, driven here for real with the account's keys
- * read from disk, against a chain that applies what it is given with the ledger's
- * own well-formedness and time-to-live checks and with every signature checked.
- * The clock is the only thing moved. This is the fault a person met: a deploy sent
- * after its time to live, which the node answers with `Custom error: 228`.
- */
+/* A creation sent after its time to live is carried again with the same signature (`creationCarriedAgain`), against
+ * the ledger's own time-to-live checks: the fault a node answers with `Custom error: 228`. */
 class Chain {
-  state: any = L.LedgerState.blank(NET);
+  state = L.LedgerState.blank(NET);
   apply(bytes: Uint8Array): void {
     const now = new Date(Date.now());
     const t = BigInt(Math.floor(now.getTime() / 1000));
-    const tx = (L.Transaction.deserialize('signature', 'proof', 'pre-binding', bytes) as any).bind();
+    const tx = L.Transaction.deserialize('signature', 'proof', 'pre-binding', bytes).bind();
     const [next, r] = this.state.apply(
       tx.wellFormed(this.state, strictness(), now),
       new L.TransactionContext(this.state, {
@@ -219,8 +213,8 @@ class Chain {
 }
 
 const diesAt = (bytes: Uint8Array): number => {
-  const tx = L.Transaction.deserialize('signature', 'proof', 'pre-binding', bytes) as any;
-  const intents = [...(tx.intents as Map<unknown, { ttl: Date }>).values()];
+  const tx = L.Transaction.deserialize('signature', 'proof', 'pre-binding', bytes);
+  const intents = [...(tx.intents?.values() ?? [])];
   expect(intents).toHaveLength(1);
   return intents[0]!.ttl.getTime();
 };
@@ -235,7 +229,7 @@ describe.skipIf(!ON_DISK)(
     it('IS CARRIED AGAIN: THE CHAIN REFUSES THE OLD ONE FOR ITS TIME TO LIVE AND TAKES THE NEW ONE WITH THE SAME SIGNATURE', async () => {
       const builtAt = Date.now();
       const born = await anAccountBornHeld({ network: NET, founder, label: LABEL, foundingLeaf: LEAF, now: builtAt });
-      const old = { deploy: born.deploy.proven, insert: born.insert.proven };
+      const old = { deploy: born.deploy.proven, inserts: born.inserts.map((i) => i.proven) };
 
       expect(diesAt(old.deploy)).toBeGreaterThanOrEqual(builtAt + 30 * 60_000 - 1_000);
       expect(diesAt(old.deploy)).toBeLessThan(builtAt + 31 * 60_000);
@@ -246,15 +240,15 @@ describe.skipIf(!ON_DISK)(
       /* RED WHEN the time to live is not checked: the old deploy would land. */
       expect(() => new Chain().apply(old.deploy)).toThrow(/TTL has expired/);
 
-      const again = await creationCarriedAgain(deps() as never, old);
+      const again = await creationCarriedAgain(deps(), old);
       expect(again.account).toBe(born.deploy.address);
       expect(again.deploy).not.toEqual(old.deploy);
       expect(diesAt(again.deploy)).toBeGreaterThan(twoHoursOn + 15 * 60_000);
-      expect(diesAt(again.insert)).toBeGreaterThan(twoHoursOn + 15 * 60_000);
+      for (const insert of again.inserts) expect(diesAt(insert)).toBeGreaterThan(twoHoursOn + 15 * 60_000);
 
       const chain = new Chain();
       chain.apply(again.deploy);
-      chain.apply(again.insert);
+      for (const insert of again.inserts) chain.apply(insert);
       expect(chain.state.index(again.account)).toBeTruthy();
     });
   }

@@ -31,7 +31,7 @@ const OPENINGS = { timeout: 160_000 };
 const PANELS_ABOUT =
   "The action panels drawn ready on their own, each drawn twice on a device that has checked the company, the second drawing counted, at the company's first size.";
 const OPENINGS_ABOUT =
-  "The action panels opened inside their screen, and pressed where the harness runs the press, at the company's first size.";
+  "The action panels opened inside their screen, and pressed where the harness runs the press, at the company's first size; a press counts every step of the wallet's act it starts, so a door each step reads once, such as the holders or the account's payments, counts once for each step.";
 /* The company is grown once, by the first thing counted grown; a test run alone by its name grows it itself. */
 let grown: Promise<void> | null = null;
 const growOnce = (): Promise<void> => (grown ??= company.growTo({ people: 7, vendors: 3, vaults: 5, proposals: 3 }));

@@ -1,14 +1,15 @@
 /** A company's account and vault deployed held by their committees from the first transaction, and the creation's
- * second step, built and proved on the signer's own device. */
+ * later steps, built and proved on the signer's own device. */
 import type { ContractAction, PreBinding, Proof, SignatureEnabled, Transaction } from '@midnightntwrk/ledger-v9';
-import { companyLabelBytes, readCompanyLabel } from 'midnight-identity/profile/company-label';
 import { buildCreationInsert } from 'midnight-identity/profile/contract-keys';
 
-import { CREATION_STEPS, overTheCeiling } from '../../../src/midnight/deferral.js';
+import { CREATION_STEPS, FIRST_STEP_CIRCUITS, overTheCeiling } from '../../../src/midnight/deferral.js';
 import { heldStateFromTheStart } from '../../../src/midnight/held-from-the-start.js';
 import { INTENT_LIFETIME_MS } from '../../../src/midnight/intent-lifetime.js';
 import type { Committee } from '../../../src/midnight/vault-committee.js';
 import { VAULT_CIRCUITS } from '../../../src/midnight/vault-contract.js';
+import { accountConstructorArgs, type AccountStart } from './account-start.js';
+import { refusedBeforeSending } from './hand-over.js';
 import { fromHex, HEX64, ledgerSigningKey, type SigningKeyLike, type VaultBuilderDeps } from './vault-builder.js';
 
 /** What a deploy held from its first transaction answers with: its address, its bytes, and what it writes. */
@@ -53,41 +54,39 @@ export async function buildVaultBornHeld(
     }
   });
   const tooBig = overTheCeiling(built.bytesWritten, "the vault's deploy");
-  if (tooBig !== null) throw new Error(tooBig);
+  if (tooBig !== null) throw refusedBeforeSending(new Error(tooBig));
   return built;
 }
 
 /** A company's account, held from its first transaction by its founding signer's own committee key at a threshold of
- * one, carrying the first step's circuits; `finishedCreation` inserts the rest. */
+ * one, carrying the first step's circuits; `finishedCreation` builds each later step that inserts the rest. */
 export async function buildAccountDeploy(
   deps: Parameters<typeof deployHeldFromTheStart>[0] & {
     readonly accountCompiled: unknown;
     readonly accountKeys: unknown;
   },
-  input: { readonly foundingLeaf: string; readonly label: string; readonly foundingKey: SigningKeyLike }
+  input: AccountStart & { readonly foundingKey: SigningKeyLike }
 ): Promise<HeldDeploy> {
-  const leaf = input.foundingLeaf.toLowerCase();
-  if (!HEX64.test(leaf)) throw new Error("the founding signer's seat is not one, so no account was built.");
-  const label = readCompanyLabel(input.label);
-  if (label === null) throw new Error("that is not a company's label, so no account was built.");
   const built = await deployHeldFromTheStart(deps, {
     compiled: deps.accountCompiled,
     zkConfig: deps.accountKeys,
-    args: [fromHex(leaf), companyLabelBytes(label)],
-    circuits: CREATION_STEPS.first,
+    args: accountConstructorArgs(input),
+    circuits: FIRST_STEP_CIRCUITS,
     holders: { committee: [{ tag: input.foundingKey.tag, value: input.foundingKey.value.toLowerCase() }], threshold: 1 }
   });
   const tooBig = overTheCeiling(built.bytesWritten, "the account's deploy");
-  if (tooBig !== null) throw new Error(tooBig);
+  if (tooBig !== null) throw refusedBeforeSending(new Error(tooBig));
   return built;
 }
 
-/** The second step of a company's creation, signed by its founding signer's wallet: built by the one builder the
+/** One later step of a company's creation, signed by its founding signer's wallet: built by the one builder the
  * wallet signed over, from the same keys, so the signature verifies over exactly this. */
 export async function finishedCreation(
   deps: Pick<VaultBuilderDeps, 'ledger' | 'prove' | 'network' | 'now'>,
   input: {
     readonly account: string;
+    /** The step's index in `CREATION_STEPS`. */
+    readonly step: number;
     readonly keys: ReadonlyMap<string, Uint8Array>;
     readonly signature: SigningKeyLike;
   }
@@ -95,8 +94,8 @@ export async function finishedCreation(
   const L = deps.ledger;
   const { update } = buildCreationInsert(L, {
     address: input.account.toLowerCase(),
-    counter: 0n,
-    onChain: CREATION_STEPS.first,
+    step: input.step,
+    onChain: CREATION_STEPS.slice(0, input.step).flat(),
     keys: input.keys,
     steps: CREATION_STEPS
   });
@@ -109,18 +108,18 @@ export async function finishedCreation(
     L.Intent.new(ttl).addMaintenanceUpdate(signed)
   );
   const bytesWritten = Number(tx.cost(L.LedgerParameters.initialParameters()).bytesWritten);
-  const tooBig = overTheCeiling(bytesWritten, "the second step of the account's creation");
-  if (tooBig !== null) throw new Error(tooBig);
+  const tooBig = overTheCeiling(bytesWritten, `step ${input.step + 1} of the account's creation`);
+  if (tooBig !== null) throw refusedBeforeSending(new Error(tooBig));
   const proven = await deps.prove(tx);
   return { proven: proven.serialize(), bytesWritten };
 }
 
-/** A company's creation carried again, the same deploy and the same signed second step each in a fresh transaction,
+/** A company's creation carried again, the same deploy and the same signed later steps each in a fresh transaction,
  * so nothing is made or signed again. @throws unless each is one deploy, or one update of the account it creates. */
 export async function creationCarriedAgain(
   deps: Pick<VaultBuilderDeps, 'ledger' | 'prove' | 'network' | 'now'>,
-  input: { readonly deploy: Uint8Array; readonly insert: Uint8Array }
-): Promise<{ account: string; deploy: Uint8Array; insert: Uint8Array }> {
+  input: { readonly deploy: Uint8Array; readonly inserts: readonly Uint8Array[] }
+): Promise<{ account: string; deploy: Uint8Array; inserts: Uint8Array[] }> {
   const L = deps.ledger;
   const onlyAction = (bytes: Uint8Array, what: string): ContractAction<Proof> => {
     let tx: Transaction<SignatureEnabled, Proof, PreBinding>;
@@ -141,25 +140,34 @@ export async function creationCarriedAgain(
   if (!('initialState' in deploy) || 'entryPoint' in deploy) {
     throw new Error('the deploy does something other than deploy a contract, so nothing was carried again.');
   }
-  const update = onlyAction(input.insert, 'the second step');
-  if (!('dataToSign' in update) || !('signatures' in update)) {
-    throw new Error('the second step is not an update of a contract, so nothing was carried again.');
-  }
   const account = String(deploy.address).toLowerCase();
-  if (String(update.address).toLowerCase() !== account) {
-    throw new Error('the second step is for another account than the deploy creates, so nothing was carried again.');
+  if (input.inserts.length !== CREATION_STEPS.length - 1) {
+    throw new Error(
+      'what was handed in is not one update for each later step of the creation, so nothing was carried again.'
+    );
   }
+  const updates = input.inserts.map((bytes, i) => {
+    const update = onlyAction(bytes, `step ${i + 2}`);
+    if (!('dataToSign' in update) || !('signatures' in update)) {
+      throw new Error(`step ${i + 2} is not an update of a contract, so nothing was carried again.`);
+    }
+    if (String(update.address).toLowerCase() !== account) {
+      throw new Error(`step ${i + 2} is for another account than the deploy creates, so nothing was carried again.`);
+    }
+    return update;
+  });
   const ttl = new Date((deps.now ?? Date.now)() + INTENT_LIFETIME_MS);
   const deployTx = L.Transaction.fromParts(deps.network, undefined, undefined, L.Intent.new(ttl).addDeploy(deploy));
-  const insertTx = L.Transaction.fromParts(
-    deps.network,
-    undefined,
-    undefined,
-    L.Intent.new(ttl).addMaintenanceUpdate(update)
-  );
-  return {
-    account,
-    deploy: (await deps.prove(deployTx)).serialize(),
-    insert: (await deps.prove(insertTx)).serialize()
-  };
+  const provenDeploy = (await deps.prove(deployTx)).serialize();
+  const inserts: Uint8Array[] = [];
+  for (const update of updates) {
+    const tx = L.Transaction.fromParts(
+      deps.network,
+      undefined,
+      undefined,
+      L.Intent.new(ttl).addMaintenanceUpdate(update)
+    );
+    inserts.push((await deps.prove(tx)).serialize());
+  }
+  return { account, deploy: provenDeploy, inserts };
 }

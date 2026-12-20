@@ -2,6 +2,7 @@
  * The payload a governance proposal commits to, made by the account's own functions, and the checked values a change
  * travels as between the page and the proving worker; a device without the function refuses by name.
  */
+import { VaultChange } from '../../../contracts/managed/contract/index.js';
 import { fromHex } from '../../../src/core/crypto.js';
 import { HEX64 } from '../../../src/midnight/directory-change-shape.js';
 import { policyOpeningFromWire, type PolicyOpeningOnTheWire } from '../../../src/midnight/spending-policy-record.js';
@@ -63,14 +64,19 @@ export const policyBarOf = (value: string): bigint => {
 export const removalPayloadOf = (
   deps: Pick<GovernedCallDeps, 'accountPure'>,
   leaf: string,
-  threshold: bigint
+  threshold: bigint,
+  retirement: string
 ): Uint8Array => {
   if (typeof deps.accountPure.removeAndSetThresholdPayload !== 'function') {
     throw new Error(
       "this device was not given the account's function for removing a signer, so nothing was built. Reload the page to use the current build."
     );
   }
-  return deps.accountPure.removeAndSetThresholdPayload(bytesOf("signer's leaf", leaf), threshold);
+  return deps.accountPure.removeAndSetThresholdPayload(
+    bytesOf("signer's leaf", leaf),
+    threshold,
+    bytesOf("leaving signer's retirement", retirement)
+  );
 };
 
 /** The contract's own payload for adopting `vault`, refused by name where this device was not given the function. */
@@ -81,14 +87,14 @@ export const adoptionPayloadOf = (deps: Pick<GovernedCallDeps, 'accountPure'>, v
   return deps.accountPure.adoptVaultPayload(bytesOf('vault', vault));
 };
 
-/** The contract's own payload for retiring `vault`, refused by name where this device was not given the function. */
+/** The contract's own payload for retiring `vault`, a vault change naming nothing else; refused by name without the function. */
 const retirementPayloadOf = (deps: Pick<GovernedCallDeps, 'accountPure'>, vault: string): Uint8Array => {
-  if (typeof deps.accountPure.retireVaultPayload !== 'function') {
+  if (typeof deps.accountPure.vaultChangePayload !== 'function') {
     throw new Error(
       "this device was not given the account's function for retiring a vault, so nothing was built. Reload the page to use the current build."
     );
   }
-  return deps.accountPure.retireVaultPayload(bytesOf('vault', vault));
+  return deps.accountPure.vaultChangePayload(VaultChange.retire, bytesOf('vault', vault), new Uint8Array(32));
 };
 
 /** The contract's own payload for one vault's approvals needed, refused by name where this device was not given the function. */
@@ -152,6 +158,29 @@ export const assetKeyMadeHere = (
   return hexOf(deps.accountPure.assetKeyOf(bytesOf('currency', asset), bytesOf("account's asset blinding", blinding)));
 };
 
+/**
+ * Refuses the company's asset blinding as this device holds it unless it is the one the contract derives from the
+ * company's first pay key, so a currency's key is never made from another.
+ * @throws Error when the device was not given the contract's derivation, or holds another blinding.
+ */
+export const refuseAnAssetBlindingNotOfThePayKey = (
+  deps: Pick<GovernedCallDeps, 'accountPure'>,
+  payKey: string,
+  held: string
+): void => {
+  if (typeof deps.accountPure.assetBlindingOf !== 'function') {
+    throw new Error(
+      "this device was not given the account's function for the company's asset blinding, so nothing was built."
+    );
+  }
+  if (hexOf(deps.accountPure.assetBlindingOf(bytesOf('pay key', payKey))) !== String(held).toLowerCase()) {
+    throw new Error(
+      "the company's state on this device holds an asset blinding its first pay key does not make, so a currency's " +
+        "key made with it is not the contract's. Nothing was built. Tell the company's other signers."
+    );
+  }
+};
+
 /** The commitment a policy's opening makes, by the contract's own function. */
 export const policyCommitmentMadeHere = (
   deps: Pick<GovernedCallDeps, 'accountPure'>,
@@ -180,7 +209,9 @@ export function governancePayloadOf(deps: Pick<GovernedCallDeps, 'accountPure'>,
       invitationThresholdOf(g.threshold)
     );
   }
-  if (g.kind === 'remove-signer') return removalPayloadOf(deps, g.leaf, removalThresholdOf(g.threshold ?? '0'));
+  if (g.kind === 'remove-signer') {
+    return removalPayloadOf(deps, g.leaf, removalThresholdOf(g.threshold ?? '0'), g.retirement);
+  }
   if (g.kind === 'threshold') return deps.accountPure.setThresholdPayload(thresholdOf(g.threshold));
   if (g.kind === 'vault-threshold') return vaultThresholdPayloadOf(deps, g.vault, g.threshold);
   if (g.kind === 'adopt-vault') return adoptionPayloadOf(deps, g.vault);
@@ -197,7 +228,8 @@ export function governancePayloadOf(deps: Pick<GovernedCallDeps, 'accountPure'>,
     return deps.accountPure.recoverAnchorPayload(
       bytesOf('head it resumes from', String(g.resumesFrom).toLowerCase()),
       digitsOf("recovery's last time", g.latest),
-      bytesOf("latest recovery's head", String(g.lastRecovery).toLowerCase())
+      bytesOf("latest recovery's head", String(g.lastRecovery).toLowerCase()),
+      bytesOf("recovery's batch", String(g.batch).toLowerCase())
     );
   }
   throw new Error(

@@ -5,8 +5,8 @@
 import { identityFromSecret } from 'midnight-identity';
 import { committeeKeyFor, committeeSigningKeyFor } from 'midnight-identity/profile/committee-key';
 import { type NewSeatKeys, newSeatKeys } from 'vaults-web-shared/accept-seat.js';
-import { rotateTheCompanyKeyHere } from 'vaults-web-shared/company-key-here.js';
 import { companyKeyHere } from 'vaults-web-shared/company-key-here.js';
+import { rotateTheCompanyKeyHere } from 'vaults-web-shared/company-key-sealed.js';
 import { inviteHere } from 'vaults-web-shared/invitation-on-device.js';
 import { acceptAsSignerHere, openInvitationHere } from 'vaults-web-shared/invitation-taken-on-device.js';
 import type { PendingSeat } from 'vaults-web-shared/keyring.js';
@@ -20,6 +20,7 @@ import { openAccount } from '../core/account.js';
 import { answerDigestOf, type SealedAnswer } from '../core/answer-opened.js';
 import { type Hex, unwrapKey } from '../core/crypto.js';
 import { MidnightCommitments } from '../midnight/commitments.js';
+import { payKeyCircuitsHere } from '../midnight/pay-key-commitment.js';
 import { aJoinersWallet } from '../testing/a-joiners-wallet.js';
 import { leafOfTheContract } from '../testing/directory-seats.js';
 import { writesOver } from '../testing/writes-over-a-send.js';
@@ -179,8 +180,8 @@ describe('A PERSON SEATED ON THE CHAIN BEFORE A SIGNER LEAVES IS ADMITTED AFTER 
       records: { directory: (asked) => directoryHere(acmeDirectoryDeps(), asked) },
       filings: () => readCompany((r) => r.directoryFilingsOf()),
       served: async () => handed as Hex,
-      released: () => null,
-      askTheWallet: async () => null,
+      payKeyOpened: async () => null,
+      payKeyCircuits: payKeyCircuitsHere,
       revoked: async () => null
     });
     /* RED WHEN: a person admitted after the change cannot read what was sealed before it, or reads no key in force. */

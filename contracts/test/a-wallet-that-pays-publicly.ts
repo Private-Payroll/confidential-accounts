@@ -1,18 +1,6 @@
 /**
- * **A STAND-IN FOR THE DEPOSITOR'S WALLET THAT PAYS FOR A PAGE'S PUBLIC DEPOSIT
- * WITH ITS OWN PUBLIC TOKENS, THROUGH THE WALLET SDK'S OWN PUBLIC BALANCING.**
- *
- * The product wallet asks the SDK facade to balance a page's transaction in the
- * public kind only, and the facade hands that to the public wallet's own
- * balancing capability, which adds this wallet's coins and its change in place
- * and in the section the transaction owes them. This stand-in runs that same
- * capability, from the same package, over a wallet holding the coins the
- * test's chain says it holds (`holdWhatTheChainSays`), and signs with the SDK's own signing steps. It proves nothing and
- * keeps no sync: its coins are whatever it is told it holds.
- *
- * The package publishes only its root, so the capability, and the keystore
- * that names its keys the way this ledger does, are loaded from the built files
- * of the variant for this ledger, by path.
+ * A stand-in for the depositor's wallet that pays a page's public deposit with its own public tokens, through the wallet SDK's own
+ * balancing capability, loaded by path from the built files for this ledger because the package publishes only its root.
  */
 import * as L from '@midnightntwrk/ledger-v9';
 import { chooseCoin } from '@midnightntwrk/wallet-sdk-capabilities';
@@ -49,7 +37,7 @@ export async function aWalletThatPaysPublicly(
   const keystore = K.createKeystore({ kind: 'schnorr', secret: seed }, network);
   const publicKey = K.PublicKey.fromKeyStore(keystore);
   const address = String(publicKey.addressHex);
-  let held: Array<{ value: bigint; owner: string; type: string; intentHash: string; outputNo: number }> = [];
+  let held: { value: bigint; owner: string; type: string; intentHash: string; outputNo: number }[] = [];
   const capability = new T.TransactingCapabilityImplementation(
     network,
     () => chooseCoin,
@@ -60,9 +48,9 @@ export async function aWalletThatPaysPublicly(
   return {
     address,
     seedTransaction(token, values) {
-      const outputs = values.map((value) => ({ value, owner: address, type: token }));
+      const outputs: L.UtxoOutput[] = values.map((value) => ({ value, owner: address, type: token }));
       const intent = L.Intent.new(new Date(Date.now() + 60 * 60_000));
-      intent.guaranteedUnshieldedOffer = L.UnshieldedOffer.new([], outputs as never, []);
+      intent.guaranteedUnshieldedOffer = L.UnshieldedOffer.new([], outputs, []);
       return L.Transaction.fromParts(network, undefined, undefined, intent);
     },
     holdWhatTheChainSays(utxos) {
@@ -86,17 +74,20 @@ export async function aWalletThatPaysPublicly(
       const wallet = CW.CoreWallet.restore(state, publicKey, { appliedId: 0n, highestTransactionId: 0n }, 1, network);
       const balanced = capability.balanceUnboundTransaction(wallet, tx);
       if (Either.isLeft(balanced)) throw balanced.left;
-      const [out] = balanced.right as [any];
+      const balancedParts: readonly unknown[] = balanced.right;
+      const out = balancedParts[0];
       const signable = TO.TransactionOps.collectSignableData(out);
       if (Either.isLeft(signable)) throw signable.left;
-      const signatures = (signable.right as Array<{ segment: number; data: Uint8Array }>).map(({ segment, data }) => ({
+      const signableParts: readonly { segment: number; data: Uint8Array }[] = signable.right;
+      const signatures = signableParts.map(({ segment, data }) => ({
         segment,
         signature: keystore.signData(data)
       }));
       const signed = TO.TransactionOps.attachSignatures(out, signatures);
       if (Either.isLeft(signed)) throw signed.left;
       const spent = new Set(held.map((u) => `${u.intentHash}:${u.outputNo}`));
-      for (const intent of (signed.right as any).intents.values()) {
+      const signedTx: { readonly intents: Map<number, L.UnprovenIntent> } = signed.right;
+      for (const intent of signedTx.intents.values()) {
         for (const i of intent.guaranteedUnshieldedOffer?.inputs ?? []) spent.delete(`${i.intentHash}:${i.outputNo}`);
       }
       held = held.filter((u) => spent.has(`${u.intentHash}:${u.outputNo}`));

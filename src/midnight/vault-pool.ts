@@ -5,6 +5,7 @@ import { z } from 'zod';
 import {
   canonical,
   type Hex,
+  HEX64,
   newSymmetricKey,
   parseCanonical,
   seal,
@@ -13,9 +14,10 @@ import {
   unwrapKey,
   wrapKey
 } from '../core/crypto.js';
-import type { LoadedNotes, NotePool, PoolVersion } from './vault-ledger.js';
+import type { CarriedCopy } from './on-chain-seal.js';
+import type { LoadedNotes, NotePool, PoolVersion } from './vault-note-pool.js';
 import type { Note, VaultNotes } from './vault-notes.js';
-import type { RecordOfANote, SettledByTheChain } from './vault-recovery.js';
+import type { RecordOfANote, SettledByTheChain } from './vault-pool-reconciled.js';
 
 /** A signer, as this file needs them: an id and the public half they publish. */
 export interface PoolSigner {
@@ -53,7 +55,6 @@ const RECORDS_OF_A_NOTE: {
   readonly [K in RecordOfANote['kind']]: z.ZodType<Extract<RecordOfANote, { readonly kind: K }>>;
 } = {
   'pool version': z.looseObject({ kind: z.literal('pool version'), version: z.number() }),
-  'deposit journal': z.looseObject({ kind: z.literal('deposit journal') }),
   'payment journal': z.looseObject({ kind: z.literal('payment journal') }),
   'company records': z.looseObject({ kind: z.literal('company records') })
 };
@@ -96,6 +97,17 @@ export interface WrappedPoolKey {
   wrapped: { ephemeral: Hex } & Sealed;
 }
 
+/** One seat's sealed copy of a vault's secret, as the vault's 'nonce-secret' record carries it. */
+export interface CarriedSeatCopy {
+  signerId: string;
+  wrapped: CarriedCopy;
+}
+
+const curveWrapOf = (rec: SealedPool, signerId: string): WrappedPoolKey['wrapped'] | undefined => {
+  const mine = rec.wrapped.find((w) => w.signerId === signerId)?.wrapped;
+  return mine === undefined || 'format' in mine ? undefined : mine;
+};
+
 /** A pool as stored: the sealed text, padded to a size bucket, and one wrapped key per signer; only `vault` and
  * `version` are readable. */
 export interface SealedPool {
@@ -104,7 +116,7 @@ export interface SealedPool {
    * correct merge. */
   version: number;
   sealed: Sealed;
-  wrapped: WrappedPoolKey[];
+  wrapped: (WrappedPoolKey | CarriedSeatCopy)[];
   /** The filing signer's signing public key and signature over the record (`signFiling`); absent on a record nobody
    * signed. */
   filedBy?: { publicKey: Hex; signature: Hex };
@@ -273,7 +285,7 @@ export function openPool(
   wrappingSecret: Hex,
   expect: OpenExpecting = {}
 ): SealedPages[SealedPageKind] {
-  const mine = rec.wrapped.find((w) => w.signerId === signerId);
+  const mine = curveWrapOf(rec, signerId);
   if (!mine) {
     throw new VaultPoolUnreadable(
       rec.vault,
@@ -284,7 +296,7 @@ export function openPool(
   }
   let key: Hex;
   try {
-    key = unwrapKey(mine.wrapped, wrappingSecret);
+    key = unwrapKey(mine, wrappingSecret);
   } catch {
     throw new VaultPoolUnreadable(
       rec.vault,
@@ -347,14 +359,14 @@ export const wrapFor = (
   by: { signerId: string; wrappingSecret: Hex },
   added: readonly PoolSigner[]
 ): SealedPool => {
-  const mine = rec.wrapped.find((w) => w.signerId === by.signerId);
+  const mine = curveWrapOf(rec, by.signerId);
   if (!mine) {
     throw new VaultPoolUnreadable(
       rec.vault,
       `signer ${by.signerId} holds no copy of this pool's key, so they cannot give one to ` + 'anybody else'
     );
   }
-  const key = unwrapKey(mine.wrapped, by.wrappingSecret);
+  const key = unwrapKey(mine, by.wrappingSecret);
   const already = new Set(rec.wrapped.map((w) => w.signerId));
   /* A signature covers the wrapped list, so a record given a new reader is no longer the one signed. */
   const { filedBy: _signedAsItWas, ...unsigned } = rec;
@@ -468,7 +480,7 @@ export const whyThisIsNotASealedPool = (parsed: unknown, vault: string): string 
       typeof f !== 'object' ||
       !('publicKey' in f) ||
       typeof f.publicKey !== 'string' ||
-      !/^[0-9a-f]{64}$/u.test(f.publicKey) ||
+      !HEX64.test(f.publicKey) ||
       !('signature' in f) ||
       typeof f.signature !== 'string' ||
       !/^[0-9a-f]{128}$/u.test(f.signature)

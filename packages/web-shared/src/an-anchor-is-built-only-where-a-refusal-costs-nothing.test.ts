@@ -11,7 +11,7 @@ import * as Ledger from '@midnightntwrk/ledger-v9';
 import { describe, expect, it } from 'vitest';
 
 import { pureCircuits } from '../../../contracts/managed/contract/index.js';
-import { CREATION_STEPS } from '../../../src/midnight/deferral.js';
+import { LATER_STEP_CIRCUITS } from '../../../src/midnight/deferral.js';
 import {
   aCallBuilder,
   builtUnchanged,
@@ -192,11 +192,11 @@ describe('ONE RECOVERY OF THE RECORD ANCHOR', () => {
   const SALT = '3c'.repeat(32);
   const LATEST = '1800003600';
   const LAST = '4d'.repeat(32);
-  /* The approved proposal, as the account's own functions make its identity from the recovery's three values and its salt. */
+  /* The approved proposal, as the account's own functions make its identity from the recovery's four values and its salt. */
   const idOf = (resumes: string, latest: string, last: string, salt: string) =>
     hex(
       pureCircuits.proposalIdOf(
-        pureCircuits.recoverAnchorPayload(bytes(resumes), BigInt(latest), bytes(last)),
+        pureCircuits.recoverAnchorPayload(bytes(resumes), BigInt(latest), bytes(last), bytes(BATCH)),
         pureCircuits.noVault(),
         bytes(salt)
       )
@@ -300,6 +300,7 @@ describe('ONE RECOVERY OF THE RECORD ANCHOR', () => {
       { resumesFrom: '6f'.repeat(32) },
       { latest: '1800003601' },
       { lastRecovery: '70'.repeat(32) },
+      { batch: '81'.repeat(32) },
       { proposal: idOf(RESUMES, LATEST, LAST, '5e'.repeat(32)) }
     ]) {
       const log: string[] = [];
@@ -509,7 +510,9 @@ describe("THE ANCHOR'S ROUTES, THROUGH A VIEW OVER THE SERVICE", () => {
       readRoutesOver(
         async (path, init) => {
           asked.push([path, init]);
-          return {};
+          return path.endsWith('/call-state')
+            ? { account: 'acct one', blockHash: 'b', accountState: 'c', parameters: 'd' }
+            : {};
         },
         { directory: 'empty', newest: 'none-entered' }
       ),
@@ -549,14 +552,12 @@ describe('HOW THE ACCOUNT WAS DEPLOYED, AS ITS FIRST STEP SHOWS IT', () => {
       committee: [{ tag: 'schnorr', value: 'ef'.repeat(32) }],
       threshold: 1,
       updates: 0,
-      ranSecondStep: false
+      ranALaterStep: false
     });
     /* RED WHEN: an account its committee had already updated by the end of the deploy's block reads as deployed with no update. */
     expect(accountDeployedIn(reading(held(2n)), deploy, seatsIn)?.updates).toBe(2);
     /* RED WHEN: an account that already ran a circuit of the second creation step reads as not having run one. */
-    expect(accountDeployedIn(reading(held(0n), [CREATION_STEPS.second[0]!]), deploy, seatsIn)?.ranSecondStep).toBe(
-      true
-    );
+    expect(accountDeployedIn(reading(held(0n), [LATER_STEP_CIRCUITS[0]!]), deploy, seatsIn)?.ranALaterStep).toBe(true);
     /* RED WHEN: a history that does not open with the deploy is read as how the account was deployed. */
     expect(accountDeployedIn(reading(held(0n)), [{ kind: 'call', state: new Uint8Array([1]) }], seatsIn)).toBeNull();
   });

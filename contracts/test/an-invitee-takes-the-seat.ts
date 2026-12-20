@@ -1,15 +1,13 @@
 /**
- * The invitee taking the seat an approved invitation names, built the way the
- * invitee's own wallet builds it: their seat key, blinding and rights, the
- * address they were invited at, and the salt the invitation's identity was made
- * with. The circuit runs while the call is built, so a seat the account refuses
- * is refused here, before anything is handed to the chain. What comes back is
- * the unproven call, encoded as a signer's device hands one to the service.
+ * The invitee taking the seat an approved invitation names, built as the invitee's own wallet builds it: the circuit runs while
+ * the call is built, so a seat the account refuses is refused here, and what comes back is the unproven call.
  */
 import * as L from '@midnightntwrk/ledger-v9';
-import { callsTheProductBuilds } from './the-calls-the-product-builds.js';
+
+import { cellsOf, SEALING_KEY_BYTES } from '../../src/midnight/on-chain-seal.js';
 import type { AccountPrivateState, InvitedAddress } from '../src/witnesses.js';
-import { invitedAddressFor } from './simulator.js';
+import { AN_INVITEES_SEALING_KEY, invitedAddressFor } from './simulator.js';
+import { callsTheProductBuilds } from './the-calls-the-product-builds.js';
 
 export interface InviteeSeat {
   /** The account's compiled contract, with its witnesses. */
@@ -57,7 +55,12 @@ export async function inviteeSeatCall(i: InviteeSeat): Promise<string> {
         proposalSalt: Buffer.from(i.salt, 'hex'),
         pinnedPath: null
       },
-      args: [Buffer.from(i.proposal, 'hex'), i.intoVacatedSlot === true, i.newThreshold ?? 0n]
+      args: [
+        Buffer.from(i.proposal, 'hex'),
+        i.intoVacatedSlot === true,
+        i.newThreshold ?? 0n,
+        cellsOf(AN_INVITEES_SEALING_KEY, SEALING_KEY_BYTES)
+      ]
     },
     keys.encryptionPublicKey
   );

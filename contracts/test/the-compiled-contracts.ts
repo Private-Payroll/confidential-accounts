@@ -1,14 +1,13 @@
 /**
- * The three compiled contracts, built here with no device behind them, and the state each starts with when deployed.
- * Working out a frozen fact reads no private state, so every witness refuses; the account's device state is filled
- * in whole so a renamed or added field cannot compile until the record's list of them is written again.
+ * The three compiled contracts with no device behind them (every witness refuses) and each one's state when deployed;
+ * the account's device state is filled in whole, so a renamed or added field fails to compile here.
  */
 import { createConstructorContext } from '@midnight-ntwrk/compact-runtime';
 
 import * as Account from '../managed/contract/index.js';
-import * as Vault from '../managed-vault/contract/index.js';
 import * as Registry from '../managed-registry/contract/index.js';
-import { witnesses as accountWitnesses, type AccountPrivateState } from '../src/witnesses.js';
+import * as Vault from '../managed-vault/contract/index.js';
+import { type AccountPrivateState, witnesses as accountWitnesses } from '../src/witnesses.js';
 import type { RecordedContract } from './frozen-facts.js';
 
 const ZERO = new Uint8Array(32);
@@ -35,14 +34,16 @@ export const DEVICE: Required<AccountPrivateState> = {
   pinAnyLeaf: false,
   policy: { terms: { bands: [], periodLimit: 0n, periodStart: 0n, periodLength: 0n }, blinding: ZERO },
   periodSpent: 0n,
-  legTaken: 0n
+  legTaken: 0n,
+  payKeys: {},
+  totalBlinding: ZERO
 };
 
 /** What a device keeps for each contract; the vault and the registry keep nothing of their own. */
 export const DEVICE_STATE: Readonly<Record<RecordedContract, object>> = { account: DEVICE, vault: {}, registry: {} };
 
 export const newAccount = () => new Account.Contract<AccountPrivateState>(accountWitnesses);
-export const newVault = () => new Vault.Contract<null>(VAULT_WITNESSES);
+const newVault = () => new Vault.Contract<null>(VAULT_WITNESSES);
 
 /** The state a newly deployed contract starts with. */
 export async function initialStateOf(contract: RecordedContract) {
@@ -51,7 +52,8 @@ export async function initialStateOf(contract: RecordedContract) {
       await newAccount().initialState(
         createConstructorContext(DEVICE, NO_KEY),
         Uint8Array.from(ZERO).fill(1),
-        Uint8Array.from(ZERO).fill(2)
+        Uint8Array.from(ZERO).fill(2),
+        Account.pureCircuits.payKeyCommitmentOf(Uint8Array.from(ZERO).fill(4))
       )
     ).currentContractState;
   }

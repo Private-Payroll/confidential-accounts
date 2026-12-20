@@ -1,17 +1,23 @@
 // @vitest-environment jsdom
-import { aViewOf } from '../adapters/page-view.test-support.js';
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KitProvider, languagesFrom } from 'vaults-ui';
-import { DEFAULT_PREFERENCES } from '../preferences.js';
-import { VIEWS } from '../pages.js';
-import { ENGLISH } from '../english.test-support.js';
+import type * as keyringModule from 'vaults-web-shared/keyring.js';
+import type * as serviceTransportModule from 'vaults-web-shared/service-transport.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-/*
- * THE CHANGE-APPROVALS CONTROL, DRAWN over the real adapter and the real wallet wrapper, with only the call to the wallet and the
- * company's records stood in for: the number it starts at, the numbers it can reach, what is asked of the wallet, and the words that
- * follow each way the wallet answers.
- */
+import type * as companyRecordsModule from '../adapters/company-records.js';
+import type * as filingJudgeModule from '../adapters/filing-judge.js';
+import { aViewOf } from '../adapters/page-view.test-support.js';
+import type * as policyActsModule from '../adapters/policy-acts.js';
+import type * as proposalActsModule from '../adapters/proposal-acts.js';
+import type * as sessionModule from '../adapters/session.js';
+import { ENGLISH } from '../english.test-support.js';
+import { VIEWS } from '../pages.js';
+import { DEFAULT_PREFERENCES } from '../preferences.js';
+
+const LABEL = `co_${'c1'.repeat(32)}`;
+// The change-approvals control over the real adapter and wallet wrapper, the wallet and the records stood in: the
+// numbers it offers, what is asked of the wallet, and the words after each answer.
 vi.hoisted(() => {
   vi.stubEnv('VITE_WALLET_ORIGIN', 'http://wallet.localhost:5180');
 });
@@ -28,12 +34,12 @@ const kr = vi.hoisted(() => ({
 }));
 /* The page's own judges and view, kept as one module across each load of the code under test, so a view a test opens is the one it reads. */
 vi.mock('../adapters/filing-judge.js', async (real) => ({
-  ...(await real<typeof import('../adapters/filing-judge.js')>())
+  ...(await real<typeof filingJudgeModule>())
 }));
 vi.mock('vaults-web-shared/keyring.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/keyring.js')>()),
+  ...(await real<typeof keyringModule>()),
   currentUser: () => kr.user,
-  forgetLocally: () => {},
+  forgetLocally: () => undefined,
   resumeSession: async () => null,
   actOnACompanyInTheWallet: async (
     intent: Record<string, string>,
@@ -48,12 +54,12 @@ vi.mock('vaults-web-shared/keyring.js', async (real) => ({
 }));
 vi.mock('vaults-web-shared/service-transport.js', async (real) =>
   (await import('../adapters/service-in-memory.test-support.js')).withTheView({
-    ...(await real<typeof import('vaults-web-shared/service-transport.js')>()),
-    api: async () => ({ companyLabel: 'label-1', contractAddress: 'c0'.repeat(32) })
+    ...(await real<typeof serviceTransportModule>()),
+    api: async () => ({ companyLabel: LABEL, contractAddress: 'c0'.repeat(32) })
   })
 );
 vi.mock('../adapters/proposal-acts.js', async (real) => {
-  const actual = await real<typeof import('../adapters/proposal-acts.js')>();
+  const actual = await real<typeof proposalActsModule>();
   return {
     ...actual,
     changeThreshold: (...ask: Parameters<typeof actual.changeThreshold>) =>
@@ -61,18 +67,18 @@ vi.mock('../adapters/proposal-acts.js', async (real) => {
   };
 });
 vi.mock('../adapters/policy-acts.js', async (real) => ({
-  ...(await real<typeof import('../adapters/policy-acts.js')>()),
+  ...(await real<typeof policyActsModule>()),
   readHolders: async () => kr.held
 }));
 vi.mock('../adapters/company-records.js', async (real) => ({
-  ...(await real<typeof import('../adapters/company-records.js')>()),
+  ...(await real<typeof companyRecordsModule>()),
   readCompany: async () => {
     kr.reads += 1;
     return kr.company;
   }
 }));
 vi.mock('../adapters/session.js', async (real) => ({
-  ...(await real<typeof import('../adapters/session.js')>()),
+  ...(await real<typeof sessionModule>()),
   companyNamesFor: async () => new Map()
 }));
 
@@ -83,11 +89,19 @@ const { CompanyRecordsProvider } = await import('../records/company-records.js')
 const { WithRecords } = await import('../records/parts.js');
 
 (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
+  observe() {
+    return undefined;
+  }
+  unobserve() {
+    return undefined;
+  }
+  disconnect() {
+    return undefined;
+  }
 };
-Element.prototype.scrollIntoView ??= function scrollIntoView() {};
+Element.prototype.scrollIntoView ??= function scrollIntoView() {
+  return undefined;
+};
 Element.prototype.hasPointerCapture ??= function hasPointerCapture() {
   return false;
 };
@@ -136,7 +150,7 @@ const session = () => ({
   choose: vi.fn(),
   signOut: vi.fn(),
   mac: true,
-  companiesChanged: vi.fn(async () => {})
+  companiesChanged: vi.fn(async () => undefined)
 });
 const inPage = (node: React.ReactNode) =>
   render(
@@ -160,6 +174,7 @@ const settle = async () => {
   });
 };
 const q = (s: string): HTMLElement | null => document.body.querySelector(s);
+const button = (s: string): HTMLButtonElement | null => document.body.querySelector<HTMLButtonElement>(s);
 const press = async (selector: string) => {
   fireEvent.click(q(selector)!);
   await settle();
@@ -196,7 +211,7 @@ describe('the number it starts at and the numbers it can reach', () => {
   it('starts at the number in force and asks the wallet nothing until another is chosen', async () => {
     await draw();
     expect(q('[data-change-threshold-value]')!.textContent).toBe(words('changeThreshold.keeps', { count: 2 }));
-    expect((q('[data-action=raise-threshold]') as HTMLButtonElement).disabled).toBe(true);
+    expect(button('[data-action=raise-threshold]')!.disabled).toBe(true);
     await press('[data-action=raise-threshold]');
     expect(kr.acts).toEqual([]);
   });
@@ -205,19 +220,19 @@ describe('the number it starts at and the numbers it can reach', () => {
   it('steps no lower than one and no higher than the signers seated, and not at all before the counts are read', async () => {
     kr.company = records({ approvalsNeeded: read(1) });
     await draw();
-    expect((q('[data-action=threshold-fewer]') as HTMLButtonElement).disabled).toBe(true);
+    expect(button('[data-action=threshold-fewer]')!.disabled).toBe(true);
     for (let n = 2; n <= 4; n += 1) {
       await press('[data-action=threshold-more]');
       expect(q('[data-change-threshold-value]')!.textContent).toBe(words('changeThreshold.value', { count: n }));
     }
-    expect((q('[data-action=threshold-more]') as HTMLButtonElement).disabled).toBe(true);
+    expect(button('[data-action=threshold-more]')!.disabled).toBe(true);
     await press('[data-action=threshold-more]');
     expect(q('[data-change-threshold-value]')!.textContent).toBe(words('changeThreshold.value', { count: 4 }));
     cleanup();
     kr.company = records({ approvalsForSigners: { of: 'unreadable' } });
     await draw();
-    expect((q('[data-action=threshold-more]') as HTMLButtonElement).disabled).toBe(true);
-    expect((q('[data-action=threshold-fewer]') as HTMLButtonElement).disabled).toBe(true);
+    expect(button('[data-action=threshold-more]')!.disabled).toBe(true);
+    expect(button('[data-action=threshold-fewer]')!.disabled).toBe(true);
     expect(q('[data-change-threshold-unread]')!.textContent).toBe(EN['changeThreshold.unread']);
   });
 
@@ -226,10 +241,10 @@ describe('the number it starts at and the numbers it can reach', () => {
     await draw();
     expect(q('[data-action=threshold-keep]')).toBeNull();
     await press('[data-action=threshold-more]');
-    expect((q('[data-action=raise-threshold]') as HTMLButtonElement).disabled).toBe(false);
+    expect(button('[data-action=raise-threshold]')!.disabled).toBe(false);
     await press('[data-action=threshold-keep]');
     expect(q('[data-change-threshold-value]')!.textContent).toBe(words('changeThreshold.keeps', { count: 2 }));
-    expect((q('[data-action=raise-threshold]') as HTMLButtonElement).disabled).toBe(true);
+    expect(button('[data-action=raise-threshold]')!.disabled).toBe(true);
   });
 });
 
@@ -237,7 +252,7 @@ describe('what is asked of the wallet, and what comes back', () => {
   /* RED WHEN: the number reaching the wallet is not the one chosen, the wallet is asked for a vault, the press is not told as working, or the records are not read again once the change is carried out. */
   it('asks the wallet for the number chosen, says it is working, and reads the records again once it is done', async () => {
     kr.steps = [{ step: 2, steps: 5 }];
-    let release = (): void => {};
+    let release = (): void => undefined;
     kr.hold = new Promise<void>((r) => {
       release = r;
     });
@@ -245,10 +260,10 @@ describe('what is asked of the wallet, and what comes back', () => {
     await press('[data-action=threshold-more]');
     await press('[data-action=raise-threshold]');
     expect(kr.acts).toEqual([
-      { name: 'change-threshold', record: 'c-1', company: 'label-1', account: 'c0'.repeat(32), threshold: '3' }
+      { name: 'change-threshold', record: 'c-1', company: LABEL, account: 'c0'.repeat(32), threshold: '3' }
     ]);
     expect(q('[data-working]')!.textContent).toBe(words('signers.working.step', { step: 2, steps: 5 }));
-    expect((q('[data-action=raise-threshold]') as HTMLButtonElement).disabled).toBe(true);
+    expect(button('[data-action=raise-threshold]')!.disabled).toBe(true);
     release();
     await settle();
     expect(q('[data-working]')).toBeNull();
@@ -350,10 +365,10 @@ describe("one vault's approvals", () => {
     await draw(vaultOf());
     expect(q('[data-change-threshold-value]')!.textContent).toBe(words('changeThreshold.keeps', { count: 3 }));
     expect(q('legend, [data-slot=field-legend]')!.textContent).toBe(EN['changeThreshold.vault.label']);
-    expect((q('[data-action=raise-threshold]') as HTMLButtonElement).disabled).toBe(true);
+    expect(button('[data-action=raise-threshold]')!.disabled).toBe(true);
     await press('[data-action=threshold-more]');
     expect(q('[data-change-threshold-value]')!.textContent).toBe(words('changeThreshold.value', { count: 4 }));
-    expect((q('[data-action=threshold-more]') as HTMLButtonElement).disabled).toBe(true);
+    expect(button('[data-action=threshold-more]')!.disabled).toBe(true);
     await press('[data-action=threshold-fewer]');
     await press('[data-action=threshold-fewer]');
     expect(q('[data-change-threshold-value]')!.textContent).toBe(words('changeThreshold.value', { count: 2 }));
@@ -370,7 +385,7 @@ describe("one vault's approvals", () => {
       {
         name: 'change-threshold',
         record: 'c-1',
-        company: 'label-1',
+        company: LABEL,
         account: 'c0'.repeat(32),
         threshold: '3',
         vault: VAULT
@@ -404,8 +419,8 @@ describe("one vault's approvals", () => {
     ]) {
       kr.company = company;
       await draw(vaultOf());
-      expect((q('[data-action=threshold-more]') as HTMLButtonElement).disabled).toBe(true);
-      expect((q('[data-action=threshold-fewer]') as HTMLButtonElement).disabled).toBe(true);
+      expect(button('[data-action=threshold-more]')!.disabled).toBe(true);
+      expect(button('[data-action=threshold-fewer]')!.disabled).toBe(true);
       expect(q('[data-change-threshold-value]')!.textContent).toBe('');
       expect(q('[data-change-threshold-unread]')!.textContent).toBe(EN['changeThreshold.vault.unread']);
       expect(q('[data-needed-because]')).toBeNull();
@@ -482,7 +497,7 @@ describe('what the chosen number costs and which bar sets it', () => {
     await press('[data-action=threshold-more]');
     await press('[data-action=threshold-more]');
     expect(text('[data-warning=every-signer]')).toBe(words('changeThreshold.warn.every-signer', { seated: 4 }));
-    expect((q('[data-action=raise-threshold]') as HTMLButtonElement).disabled).toBe(false);
+    expect(button('[data-action=raise-threshold]')!.disabled).toBe(false);
   });
 
   /* RED WHEN: lowering the account's number is not told to leave the policy bar where it is, so the person thinks the bar fell with it. */
@@ -522,6 +537,6 @@ describe('what the chosen number costs and which bar sets it', () => {
     await draw();
     await press('[data-action=threshold-more]');
     expect(q('[data-threshold-review]')).toBeNull();
-    expect((q('[data-action=raise-threshold]') as HTMLButtonElement).disabled).toBe(false);
+    expect(button('[data-action=raise-threshold]')!.disabled).toBe(false);
   });
 });

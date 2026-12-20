@@ -1,62 +1,10 @@
 /**
- * **THE PAGE'S SEALED STORES FOR A VAULT'S RECORDS AND FOR THE COMPANY'S OWN:
- * READ AND FILED THROUGH THE COMPANY'S VIEW (`ThroughTheView`), NEVER HANDED
- * ANYTHING THEY COULD OPEN.**
- *
- * A vault's pool and journals are opened here, on the person's device, with
- * their own key. A read is one of the view's joined reads; a filing is signed
- * here and sent through the view's one write, which checks that nothing moved
- * first. What comes back is believed only as `sealed-record-wire.ts` has
- * checked it: the record asked for, the version asked for, the bytes the
- * digest names. The class names keep the word `Http` from when these stores
- * sent their own requests.
- *
- * It keeps the promises every `SealedPoolStore` keeps. A version another writer
- * filed first is `VaultPoolVersionAlreadyFiled`, by name, so the pool and the
- * journals retry exactly as they do against any other store. A write whose
- * answer did not arrive is reported as NOT CONFIRMED rather than as failed,
- * because it may have been filed.
- *
- * **EVERY FILING IS SIGNED HERE**, with the signing key of the signer this
- * device acts for, which never leaves the device, and **EVERY RECORD READ HERE
- * IS BELIEVED ONLY IF A SEAT THE COMPANY'S DIRECTORY NAMES SIGNED IT**, checked
- * on this device against the chain as the person's own wallet read it for this
- * read (`FilingJudge`, made fresh for every read by `seat-directory.ts`'s
- * `filingRefusalOf`): an entry the seat's own wallet signed, for a seat the account holds
- * now, whose role may file this record. A version signed by a seat that has
- * left is refused unless a quorum's retirement names it, and the server's word
- * is never what makes a version believed.
+ * The page's sealed stores for a vault's records and the company's own, read and filed through the company's view;
+ * every filing is signed here, and a version read is believed only when a seat the directory names signed it.
  */
-import {
-  companyRecordEntry,
-  signedWithItsEntry,
-  vaultRecordEntry,
-  type RecordRead
-} from '../../../src/midnight/record-manifest.js';
-import {
-  manifestFollowing,
-  recordsEnteredFor,
-  type ManifestService,
-  type RecordsEntered
-} from './record-entered-here.js';
+import type { Hex } from '../../../src/core/crypto.js';
+import { companyRecordEntry, signedWithItsEntry, vaultRecordEntry } from '../../../src/midnight/record-manifest.js';
 import type { RecordsAsked } from '../../../src/midnight/records-held.js';
-import {
-  filedTogether,
-  notSentInTheBatch,
-  vaultFilingNotSent,
-  type RecordFiling,
-  type VaultFiling,
-  type VaultRecordsHeld
-} from './vault-records-filed-together.js';
-import {
-  VaultPoolVersionAlreadyFiled,
-  VaultRecordRefused,
-  whyThisIsNotASealedPool,
-  type FiledPoolVersion,
-  type PassedOverVersion,
-  type SealedPool,
-  type SealedPoolStore
-} from '../../../src/midnight/vault-pool.js';
 import {
   assertWireVault,
   fromWire,
@@ -65,127 +13,69 @@ import {
   verifiedFiler,
   type WireRecord
 } from '../../../src/midnight/sealed-record-wire.js';
-import type { Hex } from '../../../src/core/crypto.js';
-import { ViewEnded, type CompanyView } from './company-view.js';
-import type { CompanyRecordAsked, RecordRouteKind, RecordWrite, VaultRecordAsked } from './records-source.js';
-import { CompanyChangedMeanwhile } from './company-view-probe.js';
-import { companyRecordKey, vaultRecordKey, type FiledKind } from '../../../src/midnight/seat-directory.js';
 import {
-  fromCompanyWire,
-  toCompanyWire,
-  verifiedCompanyFiler,
-  SEALED_UNDER_PURPOSE,
   type CompanyRecordKind,
-  type SealedCompanyRecord
+  fromCompanyWire,
+  SEALED_UNDER_PURPOSE,
+  type SealedCompanyRecord,
+  toCompanyWire,
+  verifiedCompanyFiler
 } from '../../../src/midnight/sealed-record-wire.js';
+import { companyRecordKey, vaultRecordKey } from '../../../src/midnight/seat-directory.js';
+import {
+  type FiledPoolVersion,
+  type PassedOverVersion,
+  type SealedPool,
+  type SealedPoolStore,
+  VaultPoolVersionAlreadyFiled,
+  VaultRecordRefused,
+  whyThisIsNotASealedPool
+} from '../../../src/midnight/vault-pool.js';
+import { CompanyChangedMeanwhile, ViewEnded } from './company-view-probe.js';
+import { type RecordsEntered, recordsEnteredFor } from './record-entered-here.js';
+import type { CompanyRecordAsked, RecordRouteKind, RecordWrite } from './records-source.js';
+import {
+  filesThrough,
+  type FilingJudge,
+  type FreshJudge,
+  type ReadsThroughTheView,
+  type ThroughTheView
+} from './sealed-store-reach.js';
+import { FilingNotBelieved, ReadFilesNothing, RecordWithheld } from './sealed-store-refusals.js';
+import {
+  filedTogether,
+  notSentInTheBatch,
+  type RecordFiling,
+  type VaultFiling,
+  vaultFilingNotSent
+} from './vault-records-filed-together.js';
 
-/**
- * **WHETHER ONE VERSION IS BELIEVED**: null when it is, or the reason it is not.
- * `filer` is the key whose signature over exactly this version verifies, or
- * null; `read` is the record as its entry in the company's records names it;
- * `newest`, that it is read as the record's newest version; `sealedAt`, the
- * company key epoch a record sealed under the company's key names.
- */
-export type FilingJudge = ((
-  filer: Hex | null,
-  kind: FiledKind,
-  recordKey: string,
-  read: RecordRead,
-  newest?: boolean,
-  sealedAt?: number
-) => string | null) & {
-  /**
-   * **WHY A RECORD THE SERVICE DID NOT GIVE AT ALL IS NOT READ AS ABSENT**:
-   * the company's records name a version of it, or this device cannot read
-   * them far enough to say they do not. Null when nothing names it. A judge
-   * handed no company records has none.
-   */
-  readonly withheld?: (read: Pick<RecordRead, 'store' | 'kind' | 'id'>) => string | null;
-  /**
-   * **WHETHER THE COMPANY'S RECORDS PASSED OVER THIS VERSION**: filed, its
-   * entry never entered, and a later version anchored past it. Such a version
-   * is said in a list of versions, never believed and never opened. A judge
-   * handed no company records says no.
-   */
-  readonly neverEntered?: (read: Pick<RecordRead, 'store' | 'kind' | 'id'> & { readonly version: number }) => boolean;
-  /**
-   * **WHETHER THIS VERSION IS PAST THE BOUNDARY ITS SEAT'S LEAVING KEEPS**: a
-   * seat retired, or under a raised removal, whose boundary is final, past the
-   * last version of `recordKey` it keeps. Such a version is passed over: never
-   * believed, never opened, and never in the way of the version below it being
-   * read as the newest. A judge handed no company records says no.
-   */
-  readonly pastItsBoundary?: (filer: Hex | null, recordKey: string, version: number) => boolean;
-  /**
-   * **WHETHER A HELD READ MADE AFTER THIS ONE COULD ANSWER `why` OTHERWISE**: the version read is entered after the
-   * held answer was read, or a newer one is named that the service did not give. A judge that says nothing never has
-   * its read made again.
-   */
-  readonly heldBehind?: (why: string) => boolean;
+export {
+  filesThrough,
+  type FilingJudge,
+  type FreshJudge,
+  readsJoinedIn,
+  type ReadsThroughTheView,
+  type ThroughTheView
+} from './sealed-store-reach.js';
+export { FilingNotBelieved, ReadFilesNothing, RecordWithheld } from './sealed-store-refusals.js';
+
+/** Whether a value read off an answer is an object whose fields can be read. */
+const isFields = (v: unknown): v is Readonly<Record<string, unknown>> => typeof v === 'object' && v !== null;
+
+/** One field of a value read off an answer, or undefined where the value is not an object. */
+const fieldOf = (v: unknown, field: string): unknown => (isFields(v) ? v[field] : undefined);
+
+/** The message a thrown value carries, or the value itself as text. */
+const messageOf = (cause: unknown): string => {
+  const message = fieldOf(cause, 'message');
+  return message === undefined || message === null ? String(cause) : String(message);
 };
 
-/**
- * **A JUDGE MADE FOR ONE READ, FOR WHAT THAT READ WILL JUDGE**: the company's
- * directory, the chain as the person's own wallet reads it, and the records and
- * kinds `asked` proven against the head on chain in one request. Each is read
- * again for the read, or, when the company's view is open, read once for the
- * whole step or screen and shared by every read in it. A record the read did
- * not ask for is refused, never believed.
- */
-export type FreshJudge = (asked?: RecordsAsked) => Promise<FilingJudge>;
-
-/**
- * A store's reads and filings through the company's view: its record's newest version and every version, read with
- * the company's other reads and answered as the record's own read answers them; each filing sent through the view's
- * one write, after its check that nothing moved, and entered in the company's records through the view's manifest.
- */
-export interface ThroughTheView {
-  readonly vaultRecord: (asked: VaultRecordAsked) => Promise<unknown>;
-  readonly companyRecord: (asked: CompanyRecordAsked) => Promise<unknown>;
-  readonly file: (w: RecordWrite) => Promise<unknown>;
-  /** The view's manifest and company, which a filing is entered through, and why this seat files nothing more. */
-  readonly manifest: ManifestService;
-  readonly company: string;
-  readonly stops?: () => Promise<string | null>;
-  /** The view's `heldAgain`: a version refused as newer than the held answer is judged once more over a fresh one. */
-  readonly heldAgain?: () => Promise<boolean>;
-  /** Where a step's vault filings wait to be sent as one checked batch; absent, each filing is sent when it is made. */
-  readonly held?: VaultRecordsHeld;
-}
-
-/** A store's reads through a view, with no way to file through it: all a store that only reads is given. */
-export type ReadsThroughTheView = Pick<ThroughTheView, 'vaultRecord' | 'companyRecord' | 'company' | 'heldAgain'>;
-
-/** Whether `reach` can file, as well as read. */
-export const filesThrough = (reach: ThroughTheView | ReadsThroughTheView): reach is ThroughTheView =>
-  typeof (reach as Partial<ThroughTheView>).file === 'function';
-
-/**
- * A store's reads and filings through the step's or screen's view (`held`), each through whichever view it holds at
- * the time. A store that files is given a step's view, which a refused filing ends and which is opened again for the
- * next read (`viewHeldOver`), so a version told taken is read back and entered through a live view. `stops` says why
- * this seat files nothing more, as the entering of a filing asks it (`recordsEnteredFor`).
- */
-export const readsJoinedIn = (
-  held: {
-    current(): Pick<CompanyView<unknown>, 'company' | 'records' | 'vaultRecords' | 'write' | 'manifest' | 'heldAgain'>;
-  },
-  stops?: () => Promise<string | null>
-): ThroughTheView =>
-  Object.freeze({
-    vaultRecord: async (asked: VaultRecordAsked) => (await held.current().vaultRecords([asked]))[0],
-    companyRecord: async (asked: CompanyRecordAsked) => (await held.current().records([asked]))[0],
-    file: async (w: RecordWrite) => (await held.current().write([w]))[0],
-    manifest: manifestFollowing(held),
-    company: held.current().company,
-    heldAgain: () => held.current().heldAgain(),
-    ...(stops === undefined ? {} : { stops })
-  });
-
 /** What the service said when it refused a filing sent through the view, when the refusal carries its answer. */
-const refusalOf = (cause: unknown): Record<string, unknown> | null => {
-  const body = (cause as { readonly body?: unknown } | null)?.body;
-  return body !== null && typeof body === 'object' ? (body as Record<string, unknown>) : null;
+const refusalOf = (cause: unknown): Readonly<Record<string, unknown>> | null => {
+  const body = fieldOf(cause, 'body');
+  return isFields(body) ? body : null;
 };
 
 /** Whether a filing through the view was stopped before anything was sent: the company changed, or the view had ended. */
@@ -197,33 +87,32 @@ const ANSWERED = 200;
 
 /** The reason a refusal's answer gives, or that it gave none. */
 const said = (body: unknown): string => {
-  const e = (body as { error?: unknown } | null)?.error;
+  const e = fieldOf(body, 'error');
   return typeof e === 'string' ? e : 'no reason given';
 };
 
 /**
- * **HOW A FILING SENT THROUGH THE VIEW FAILED**, as the service's answer says it: refused and not filed when nothing
- * was sent or the service refused it with a 4xx, with the status (null when nothing was sent) and the reason; otherwise,
- * a 5xx, no status or no answer, not confirmed, since it may have been filed. Both stores word their own message from it.
+ * How a filing sent through the view failed: refused and not filed when nothing was sent or the service answered 4xx;
+ * otherwise (a 5xx, no status or no answer) not confirmed, since it may have been filed.
  */
 const filingFailureOf = (
   cause: unknown
 ): { readonly refused: true; readonly status: number | null; readonly why: string } | { readonly refused: false } => {
-  const told = cause as {
-    readonly status?: unknown;
-    readonly thisSendNotSent?: unknown;
-    readonly message?: unknown;
-  } | null;
-  const status = typeof told?.status === 'number' ? told.status : null;
-  if (told?.thisSendNotSent !== true && !(status !== null && status >= 400 && status < 500)) return { refused: false };
+  const told = fieldOf(cause, 'status');
+  const status = typeof told === 'number' ? told : null;
+  if (fieldOf(cause, 'thisSendNotSent') !== true && !(status !== null && status >= 400 && status < 500))
+    return { refused: false };
   const body = refusalOf(cause);
-  return { refused: true, status, why: body === null ? String(told?.message ?? 'no reason given') : said(body) };
+  return {
+    refused: true,
+    status,
+    why: body === null ? String(fieldOf(cause, 'message') ?? 'no reason given') : said(body)
+  };
 };
 
 /**
- * **WHETHER THE VERSION THE SERVICE TOLD TAKEN HOLDS THESE BYTES**, read through the view from every version of the
- * record: true, false, or undefined when it could not be read (a view the refused filing ended reads nothing more).
- * `takenIn` finds the version in what the view answered; `digestOf` is the digest of that one.
+ * Whether the version the service told taken holds these bytes, read back through the view: undefined when it could not
+ * be read; `takenIn` finds the version in the answer, and `digestOf` digests it.
  */
 const takenVersionHolds = async (
   every: () => Promise<unknown>,
@@ -240,20 +129,6 @@ const takenVersionHolds = async (
   }
 };
 
-/** A version a store that only reads was asked to file. Nothing was sent. */
-export class ReadFilesNothing extends Error {
-  constructor(
-    readonly record: string,
-    readonly version: number
-  ) {
-    super(
-      `version ${version} of this vault's ${record} was not filed: a read files nothing, and nothing was sent. ` +
-        "A seat action in a signer's wallet files it."
-    );
-    this.name = 'ReadFilesNothing';
-  }
-}
-
 /**
  * A store that can list the versions of a vault's record the company's records believe, and name each one they refuse,
  * with why (`HttpSealedPoolStore.versionsBelieved`).
@@ -266,9 +141,8 @@ interface ListsBelieved {
 }
 
 /**
- * **EVERY VERSION OF A VAULT'S RECORD THE COMPANY'S RECORDS BELIEVE, EACH REFUSED ONE NAMED**, from a store that can say
- * so (`HttpSealedPoolStore.versionsBelieved`). A store that cannot, the memory and database stores, holds only what was
- * filed through it, so its every version is taken and none is named refused.
+ * Every version of a vault's record the company's records believe, each refused one named, from a store that can say
+ * so; any other store holds only what was filed through it, so all its versions are taken.
  */
 export async function versionsBelievedOf(
   store: SealedPoolStore & Partial<ListsBelieved>,
@@ -280,9 +154,8 @@ export async function versionsBelievedOf(
 }
 
 /**
- * **EVERY VERSION OF A VAULT'S RECORD AS FILED, NOT CHECKED FOR WHO FILED IT** (`HttpSealedPoolStore.versionsAsFiled`),
- * for a reader that uses nothing in it before the chain vouches for it. A store that cannot list them so, the memory
- * and database stores, gives its every version.
+ * Every version of a vault's record as filed, not checked for who filed it, for a reader that uses nothing in it before
+ * the chain vouches for it; any other store gives its every version.
  */
 export async function versionsAsFiledOf(
   store: SealedPoolStore & { versionsAsFiled?(vault: string): Promise<readonly FiledPoolVersion[]> },
@@ -290,6 +163,27 @@ export async function versionsAsFiledOf(
 ): Promise<readonly (FiledPoolVersion | PassedOverVersion)[]> {
   return typeof store.versionsAsFiled === 'function' ? store.versionsAsFiled(vault) : store.versions(vault);
 }
+
+/**
+ * A read judged, and judged once more over a fresh held answer when the judge says it may be behind
+ * (`FilingJudge.heldBehind`); a second refusal refuses, as does any other.
+ */
+const judgedOnce = async <T>(
+  judge: FreshJudge,
+  asked: RecordsAsked | undefined,
+  reach: Pick<ThroughTheView, 'heldAgain'>,
+  use: (judge: FilingJudge) => T | Promise<T>
+): Promise<T> => {
+  const first = await judge(asked);
+  try {
+    return await use(first);
+  } catch (e) {
+    if (!(e instanceof FilingNotBelieved) || first.heldBehind?.(e.why) !== true || reach.heldAgain === undefined)
+      throw e;
+    await reach.heldAgain();
+    return use(await judge(asked));
+  }
+};
 
 export class HttpSealedPoolStore implements SealedPoolStore, ListsBelieved {
   /* A store given a view it cannot file through is given no signing secret either: it only reads. */
@@ -325,10 +219,10 @@ export class HttpSealedPoolStore implements SealedPoolStore, ListsBelieved {
     /* A version this step holds back to file with the rest of its batch is the newest it builds on. */
     const held = filesThrough(this.joined) ? this.joined.held?.newestHeld(this.record, vault) : undefined;
     if (held !== undefined) return held;
-    const b = (await this.read(vault, false)) as { record?: unknown; filed?: unknown } | null;
-    if (b?.record !== this.record || !('filed' in (b ?? {})))
+    const b = await this.read(vault, false);
+    if (fieldOf(b, 'record') !== this.record || !isFields(b) || !('filed' in b))
       this.refuse('read', ANSWERED, { error: 'the answer is not about this record' });
-    const newest = b!.filed === null ? null : fromWire(b!.filed, { vault, record: this.record }).sealed;
+    const newest = b['filed'] === null ? null : fromWire(b['filed'], { vault, record: this.record }).sealed;
     const read = await judgedOnce(this.judge, this.asked(vault), this.joined, (judge) => {
       if (newest === null) return { found: this.absent(vault, judge) };
       if (this.pastItsBoundary(newest, judge)) return null;
@@ -375,11 +269,8 @@ export class HttpSealedPoolStore implements SealedPoolStore, ListsBelieved {
     return null;
   }
 
-  /**
-   * The record, if a seat this device believes filed it as this kind of record
-   * and it is what the head on chain holds - as the newest version, when it is
-   * read as the newest; refused otherwise.
-   */
+  // The record, if a seat this device believes filed it and it is what the head on chain holds, as the newest when it
+  // is read as the newest; refused otherwise.
   private believed(rec: SealedPool, judge: FilingJudge, newest: boolean): SealedPool {
     const why = judge(
       verifiedFiler(this.record, rec),
@@ -393,21 +284,16 @@ export class HttpSealedPoolStore implements SealedPoolStore, ListsBelieved {
   }
 
   /**
-   * **EVERY VERSION AS FILED, NOT CHECKED FOR WHO FILED IT.** For one use only:
-   * finding a version whose content the chain itself vouches for (a nonce
-   * secret whose commitment is the vault's), so a seated signer can file that
-   * content again under its own seat. Nothing read here is used before the
-   * chain has vouched for it.
+   * Every version as filed, not checked for who filed it: only for finding content the chain itself vouches for, such
+   * as a nonce secret whose commitment is the vault's, so a seated signer can file it again under its own seat.
    */
   async versionsAsFiled(vault: string): Promise<readonly FiledPoolVersion[]> {
     return (await this.listed(vault)).map((f) => ({ version: f.wire.version, sealed: f.sealed }));
   }
 
   /**
-   * **EVERY VERSION OF THIS VAULT'S RECORD, THE BELIEVED ONES KEPT AND EACH REFUSED ONE NAMED WITH WHY.** As
-   * `versions`, except that a version the company's records do not believe (`FilingNotBelieved`) is left out of
-   * `versions` and named in `refused`, so a reader that can do without it keeps every other version. For a rebuild of
-   * the vault's notes, which says each refused version; every other reader takes `versions`, which refuses.
+   * As `versions`, except that a version the company's records do not believe is left out and named in `refused`, so a
+   * rebuild of the vault's notes keeps every other version; every other reader takes `versions`, which refuses.
    */
   async versionsBelieved(vault: string): ReturnType<ListsBelieved['versionsBelieved']> {
     const filed = await this.listed(vault);
@@ -428,12 +314,8 @@ export class HttpSealedPoolStore implements SealedPoolStore, ListsBelieved {
   ): Awaited<ReturnType<ListsBelieved['versionsBelieved']>> {
     /* No version given, where the company's records name one, is a list withheld, not an empty one. */
     if (filed.length === 0) return { versions: this.absent(vault, judge) ?? [], refused: [] };
-    /*
-     * Every version as one the anchor holds, and the last that stands as the newest: a list the service cut short is
-     * refused. A version the company's records passed over is said as such, without its bytes; never the newest. So is
-     * one filed past the boundary its seat's leaving keeps, wherever it is in the list; no write is built on a read
-     * that passed one over above the newest it answered.
-     */
+    // A list cut short is refused; a version passed over, or past its leaving seat's boundary, is said without its bytes
+    // and is never the newest.
     const passed = filed.map(
       (f, i) =>
         (i < filed.length - 1 &&
@@ -474,11 +356,12 @@ export class HttpSealedPoolStore implements SealedPoolStore, ListsBelieved {
 
   private async listed(vault: string) {
     assertWireVault(vault);
-    const b = (await this.read(vault, true)) as { record?: unknown; versions?: unknown } | null;
-    if (b?.record !== this.record || !Array.isArray(b.versions)) {
+    const b = await this.read(vault, true);
+    const listedVersions: unknown = fieldOf(b, 'versions');
+    if (fieldOf(b, 'record') !== this.record || !Array.isArray(listedVersions)) {
       this.refuse('listed', ANSWERED, { error: "the answer is not a list of this record's versions" });
     }
-    const filed = (b!.versions as unknown[]).map((m) => fromWire(m, { vault, record: this.record }));
+    const filed = listedVersions.map((m: unknown) => fromWire(m, { vault, record: this.record }));
     filed.forEach((f, i) => {
       if (f.wire.version !== i + 1) {
         this.refuse('listed', ANSWERED, {
@@ -490,9 +373,8 @@ export class HttpSealedPoolStore implements SealedPoolStore, ListsBelieved {
   }
 
   /**
-   * Files `rec` through the company's view, after its check that nothing moved, and enters it over the view's manifest.
-   * Where the view holds this step's filings back (`ThroughTheView.held`), it waits there and is sent with the rest of
-   * the batch (`VaultRecordsHeld.sent`).
+   * Files `rec` through the company's view, after its check that nothing moved, and enters it over the view's manifest;
+   * where the view holds this step's filings back, it is sent with the rest of the batch.
    */
   async put(vault: string, rec: SealedPool): Promise<void> {
     assertWireVault(vault);
@@ -517,9 +399,8 @@ export class HttpSealedPoolStore implements SealedPoolStore, ListsBelieved {
   }
 
   /**
-   * `signed` as a filing through the company's view, entered with `entered`. Stopped by the check, nothing was sent;
-   * refused, it was not filed; told the version is taken, the version is read back, and another writer's is a lost race
-   * (`VaultPoolVersionAlreadyFiled`); any other failure may have filed it, and is said so.
+   * `signed` as a filing through the company's view; told the version is taken, it is read back, and another writer's
+   * is a lost race (`VaultPoolVersionAlreadyFiled`); any failure that may have filed it is said so.
    */
   private filingOf(joined: ThroughTheView, vault: string, signed: SealedPool, entered: RecordsEntered): VaultFiling {
     const { version } = signed;
@@ -532,12 +413,11 @@ export class HttpSealedPoolStore implements SealedPoolStore, ListsBelieved {
       entry: vaultRecordEntry(this.record, signed),
       write: { to: 'vault-record', vault, record: this.record, version, body: wire },
       answered: (answer) => {
-        const b = answer as Record<string, unknown> | null;
         if (
-          b?.['filed'] !== true ||
-          b['record'] !== this.record ||
-          b['version'] !== version ||
-          b['digest'] !== wire.digest
+          fieldOf(answer, 'filed') !== true ||
+          fieldOf(answer, 'record') !== this.record ||
+          fieldOf(answer, 'version') !== version ||
+          fieldOf(answer, 'digest') !== wire.digest
         ) {
           throw this.notConfirmed(
             version,
@@ -573,18 +453,20 @@ export class HttpSealedPoolStore implements SealedPoolStore, ListsBelieved {
       const mine = await takenVersionHolds(
         () => joined.vaultRecord({ vault, record: this.record, every: true }),
         (every) => {
-          const a = every as { record?: unknown; versions?: unknown } | null;
-          return a?.record === this.record && Array.isArray(a.versions) ? a.versions[version - 1] : undefined;
+          const versions: unknown = fieldOf(every, 'versions');
+          return fieldOf(every, 'record') === this.record && Array.isArray(versions)
+            ? versions[version - 1]
+            : undefined;
         },
         (taken) => fromWire(taken, { vault, record: this.record, version }).wire.digest,
         wire.digest
       );
       if (mine === false) throw new VaultPoolVersionAlreadyFiled(vault, version);
       if (mine === true) return;
-      throw this.notConfirmed(version, (cause as Error)?.message ?? String(cause), cause);
+      throw this.notConfirmed(version, messageOf(cause), cause);
     }
     const failure = filingFailureOf(cause);
-    if (!failure.refused) throw this.notConfirmed(version, (cause as Error)?.message ?? String(cause), cause);
+    if (!failure.refused) throw this.notConfirmed(version, messageOf(cause), cause);
     throw Object.assign(
       new VaultRecordRefused(
         `version ${version} of this vault's ${this.record} was refused and not filed (${failure.status ?? 'nothing sent'}: ${failure.why}).`
@@ -603,35 +485,6 @@ export class HttpSealedPoolStore implements SealedPoolStore, ListsBelieved {
   }
 }
 
-/** A record the company's records name and the service did not give at all, by name, with the reason. Nothing is built as if it were absent. */
-export class RecordWithheld extends Error {
-  constructor(
-    readonly record: string,
-    readonly why: string
-  ) {
-    super(
-      `this ${record} was not given, and it is not read as absent, because ${why}. Nothing is built on it. ` +
-        'That is not a record holding nothing.'
-    );
-    this.name = 'RecordWithheld';
-  }
-}
-
-/** A version this device does not believe, by name, with the reason. Nothing is built on it. */
-export class FilingNotBelieved extends Error {
-  constructor(
-    readonly record: string,
-    readonly version: number,
-    readonly why: string
-  ) {
-    super(
-      `version ${version} of this ${record} is not believed, because ${why}. Nothing is built on it. ` +
-        'That is not a record holding nothing.'
-    );
-    this.name = 'FilingNotBelieved';
-  }
-}
-
 /** The write of a signed company record through the records route. */
 const writeOfRecord = (
   rec: SealedCompanyRecord & { readonly kind: RecordRouteKind },
@@ -642,34 +495,7 @@ const writeOfRecord = (
 const onTheRecordRoute = (rec: SealedCompanyRecord): rec is SealedCompanyRecord & { readonly kind: RecordRouteKind } =>
   rec.kind !== 'person' && rec.kind !== 'roster';
 
-/**
- * **A READ JUDGED, AND JUDGED ONCE MORE OVER A FRESH HELD ANSWER WHEN IT MAY BE BEHIND** (`FilingJudge.heldBehind`):
- * a body read after the held answer, which that answer does not name, is judged again once the view has let go of it
- * (`heldAgain`). The view lets go once; a read beside the one that made it let go is judged again over the same fresh
- * answer. A second refusal refuses, as does any other.
- */
-const judgedOnce = async <T>(
-  judge: FreshJudge,
-  asked: RecordsAsked | undefined,
-  reach: Pick<ThroughTheView, 'heldAgain'>,
-  use: (judge: FilingJudge) => T | Promise<T>
-): Promise<T> => {
-  const first = await judge(asked);
-  try {
-    return await use(first);
-  } catch (e) {
-    if (!(e instanceof FilingNotBelieved) || first.heldBehind?.(e.why) !== true || reach.heldAgain === undefined)
-      throw e;
-    await reach.heldAgain();
-    return use(await judge(asked));
-  }
-};
-
-/**
- * **A VERSION OF A COMPANY RECORD THE COMPANY'S RECORDS PASSED OVER**, as a
- * list of its versions says it: filed, its entry never entered, a later version
- * anchored past it. Its bytes are not given, so nothing opens it.
- */
+/** A version of a company record the company's records passed over, listed without its bytes so nothing opens it. */
 interface CompanyVersionPassedOver {
   readonly company: string;
   readonly kind: CompanyRecordKind;
@@ -679,11 +505,8 @@ interface CompanyVersionPassedOver {
 }
 
 /**
- * **A COMPANY'S OWN RECORDS, REACHED OVER HTTP**: filed signed by this
- * device's seat, and read back believed only when a seat the directory names
- * filed them, by the same fresh check as a vault's records. Given no signing
- * key it only reads, and refuses to file (`ReadFilesNothing`), as a page that
- * holds no seat secret reads.
+ * A company's own records, filed signed by this device's seat and believed only when a seat the directory names filed
+ * them; given no signing key it only reads, and refuses to file (`ReadFilesNothing`).
  */
 export class HttpCompanyRecordStore {
   /* A store given a view it cannot file through is given no signing secret either: it only reads. */
@@ -729,16 +552,16 @@ export class HttpCompanyRecordStore {
   }
 
   async get(kind: CompanyRecordKind, id: string): Promise<SealedCompanyRecord | null> {
-    const b = (await this.read({ kind, id })) as { kind?: unknown; id?: unknown; filed?: unknown } | null;
-    if (b?.kind !== kind || b?.id !== id || !('filed' in (b ?? {}))) {
+    const b = await this.read({ kind, id });
+    if (fieldOf(b, 'kind') !== kind || fieldOf(b, 'id') !== id || !isFields(b) || !('filed' in b)) {
       throw new Error(
         `this company's ${kind} record could not be read (the server answered ${ANSWERED}: ${said(b)}). That is not a record holding nothing.`
       );
     }
     return judgedOnce(this.judge, { records: [{ store: 'company', kind, id }] }, this.joined, (judge) =>
-      b!.filed === null
+      b['filed'] === null
         ? this.absent(kind, id, judge)
-        : this.believed(fromCompanyWire(b!.filed, { company: this.company, kind, id }).sealed, judge, true)
+        : this.believed(fromCompanyWire(b['filed'], { company: this.company, kind, id }).sealed, judge, true)
     );
   }
 
@@ -763,26 +586,27 @@ export class HttpCompanyRecordStore {
    * what was filed at it, or null when none was. Which record and version it is, is checked where it is opened.
    */
   private async oneOfEvery(kind: CompanyRecordKind, id: string, version: number): Promise<unknown> {
-    const every = (await this.read({ kind, id, every: true })) as { readonly versions?: unknown } | null;
-    if (!Array.isArray(every?.versions)) {
+    const every: unknown = fieldOf(await this.read({ kind, id, every: true }), 'versions');
+    if (!Array.isArray(every)) {
       throw new Error(
         `version ${version} of this company's ${kind} record could not be read (the service did not answer with its versions). That is not a record holding nothing.`
       );
     }
-    return (every.versions as readonly { readonly version?: unknown }[]).find((w) => w?.version === version) ?? null;
+    return every.find((w: unknown) => fieldOf(w, 'version') === version) ?? null;
   }
 
   async versions(
     kind: CompanyRecordKind,
     id: string
   ): Promise<readonly (SealedCompanyRecord | CompanyVersionPassedOver)[]> {
-    const b = (await this.read({ kind, id, every: true })) as { versions?: unknown } | null;
-    if (!Array.isArray(b?.versions)) {
+    const b = await this.read({ kind, id, every: true });
+    const listedVersions: unknown = fieldOf(b, 'versions');
+    if (!Array.isArray(listedVersions)) {
       throw new Error(
         `this company's ${kind} record could not be listed (the server answered ${ANSWERED}: ${said(b)}).`
       );
     }
-    const filed = (b!.versions as unknown[]).map((m) => fromCompanyWire(m, { company: this.company, kind, id }).sealed);
+    const filed = listedVersions.map((m: unknown) => fromCompanyWire(m, { company: this.company, kind, id }).sealed);
     filed.forEach((f, i) => {
       if (f.version !== i + 1)
         throw new Error(
@@ -846,19 +670,20 @@ export class HttpCompanyRecordStore {
 
   /* Returns when the service's answer names this version and body as filed; otherwise it is not confirmed. */
   private answeredAs(rec: SealedCompanyRecord, wire: ReturnType<typeof toCompanyWire>, answer: unknown): void {
-    const b = answer as Record<string, unknown> | null;
-    if (b?.['filed'] === true && b['version'] === rec.version && b['digest'] === wire.digest) return;
+    if (
+      fieldOf(answer, 'filed') === true &&
+      fieldOf(answer, 'version') === rec.version &&
+      fieldOf(answer, 'digest') === wire.digest
+    )
+      return;
     throw new Error(
       `version ${rec.version} of this company's ${rec.kind} record was not confirmed filed. It may have been filed: read it again before deciding anything.`
     );
   }
 
   /**
-   * What a refusal of `wire` sent through the company's view means. Stopped by the check, nothing was sent. Told the
-   * version is taken, the version is read back: these bytes are this filing delivered twice, and filed (it resolves);
-   * another writer's is a lost race (`VaultPoolVersionAlreadyFiled`); unread, it is not confirmed. A refusal the service
-   * gave (another 4xx), or one the check made before anything left, is said as refused and not filed; an answer that
-   * never came, or a 5xx, as not confirmed.
+   * What a refusal of `wire` means: told taken, it resolves when the version read back holds these bytes and is a lost
+   * race when it holds another writer's; otherwise refused and not filed, or not confirmed as `filingFailureOf` says.
    */
   private async refusedAs(
     joined: ThroughTheView,
@@ -872,9 +697,9 @@ export class HttpCompanyRecordStore {
       const mine = await takenVersionHolds(
         () => joined.companyRecord({ kind: rec.kind, id: rec.id, every: true }),
         (every) => {
-          const a = every as { versions?: unknown } | null;
-          return Array.isArray(a?.versions)
-            ? (a.versions as readonly { readonly version?: unknown }[]).find((w) => w?.version === rec.version)
+          const versions: unknown = fieldOf(every, 'versions');
+          return Array.isArray(versions)
+            ? versions.find((w: unknown) => fieldOf(w, 'version') === rec.version)
             : undefined;
         },
         (taken) =>

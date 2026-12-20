@@ -7,6 +7,7 @@ import { parseSync } from 'vite';
 import { describe, expect, it } from 'vitest';
 
 import { COMPANY_VIEW_INVENTORY, type Place, type PlaceKind } from './company-view-inventory.js';
+import { howOf, THROUGH_A_DOOR, WRITES_ON_A_SOURCE, writesNotNamed } from './records-written-by-tests.test-support.js';
 
 /** While true, the check lists what it finds and passes. */
 const CENSUS = false;
@@ -119,7 +120,6 @@ const FOUNDATION_ONLY = new Set([
   'invitationOnPage',
   'creationOnPage',
   'invitationSource',
-  'creationSource',
   'provenHandedOver',
   'superAdminAsks',
   'creationAsks',
@@ -156,7 +156,7 @@ const NAMED_CALLERS: Readonly<Record<string, ReadonlyMap<string, string>>> = Obj
   serviceSource: new Map([
     ['apps/wallet/src/actions/step-views.ts', "the wallet's step views are made over it"],
     [
-      'apps/wallet/src/actions/upkeep.ts',
+      'apps/wallet/src/actions/upkeep-watched.ts',
       "the upkeep renders a write into the route it takes over a call that sends nothing, to recognise the step's own sends"
     ]
   ]),
@@ -169,12 +169,6 @@ const NAMED_CALLERS: Readonly<Record<string, ReadonlyMap<string, string>>> = Obj
     [
       'packages/web-shared/src/invitation-taken-on-device.ts',
       "the invitee's own device takes an invitation before any membership, so holds no company to open a view of"
-    ]
-  ]),
-  creationSource: new Map([
-    [
-      'apps/wallet/src/actions/run.ts',
-      'the runner makes the creation door a step is handed: a company being created has no account on the chain yet, so no view of it can be opened'
     ]
   ]),
   provenHandedOver: new Map([['packages/web-shared/src/proving-worker-entry.ts', THE_WORKERS_HAND_OVER]]),
@@ -226,19 +220,12 @@ const NAMED_CALLERS: Readonly<Record<string, ReadonlyMap<string, string>>> = Obj
   ])
 });
 
-/** Why a wallet that the chain no longer seats reads the company's directory through the invitee door, with no view. */
-const A_SEAT_THE_CHAIN_REMOVED =
-  'the reader is a wallet whose seat the chain no longer holds, so it holds no seat that opens a view of the ' +
-  'company; the wallet reads the chain first, and the served directory decides only for a seat the chain has already removed, so it can ' +
-  'only make this wallet set aside, and keep, saved keys that sign for nothing on the chain, or refuse (the signature check on a served ' +
-  'retirement stops a careless service, not a dishonest one)';
-
 /** Why an invitee reads the offer of the invitation it holds through the invitee door. */
 const AN_INVITEE_ASKS =
   'an invitee reads the offer of the invitation it holds before any membership, so holds no company to open a view of';
 
 /** The reads made through the invitee door (`InvitationSource`), which reach the service with no view. */
-const INVITEE_DOOR_READS = new Set(['filings', 'offer']);
+const INVITEE_DOOR_READS = new Set(['offer']);
 
 /** A use of the invitee door that is no call of one of its asks: the door passed as a value, held under another name, taken apart or bound. */
 const HANDED_ON = 'hands the door on';
@@ -252,9 +239,6 @@ const THE_CODES_OWN_ASKS =
 const INVITEE_DOOR_USE_BY: Readonly<
   Record<string, ReadonlyMap<string, { readonly times: number; readonly why: string }>>
 > = Object.freeze({
-  filings: new Map([
-    ['apps/wallet/src/actions/seat-invited-seat-found.ts', { times: 1, why: A_SEAT_THE_CHAIN_REMOVED }]
-  ]),
   offer: new Map([
     ['apps/wallet/src/actions/claim-by-address.ts', { times: 1, why: AN_INVITEE_ASKS }],
     ['apps/wallet/src/actions/join-by-code.ts', { times: 1, why: AN_INVITEE_ASKS }],
@@ -712,112 +696,6 @@ const SOURCE_MAKERS = new Set(['serviceSource', 'sourceOnPage', 'sourceOf']);
 /* The doors made over a record source that write on it (the tree's header filing, the manifest's entry): made over one, they write with no check before it. */
 const WRITERS_OVER_A_SOURCE = new Set(['treeServiceOf', 'manifestServiceOf']);
 
-/* Why a test writes the tree and the manifest over a record source: what it tests is the anchor, the tree or their routes, which no view stands in front of. */
-const THE_ANCHORS_OWN_WRITES =
-  "it files headers and enters entries through the tree and manifest doors over the company's source on purpose, as an " +
-  'anchor does: what it tests is the anchor, the tree or their routes, under no view';
-/* Why a test hands a device the manifest door it enters its filings through, made over a record source. */
-const ENTERED_AS_A_DEVICE_ENTERS =
-  "the device it runs is handed the manifest door it enters its filings through, made over the company's source, " +
-  'and what it checks is what was entered';
-
-/* How a test writes on a record source: straight on it (`direct`), or through a tree or manifest door made over it (`door`). */
-type WriteOnASource = 'direct' | 'door';
-const THROUGH_A_DOOR = ' through a door';
-
-/* A test file that writes on a record source, each with how and why; one named for a way it no longer writes is refused as stale. */
-const WRITES_ON_A_SOURCE: Readonly<Record<string, { readonly how: readonly WriteOnASource[]; readonly why: string }>> =
-  Object.freeze({
-    'packages/web-shared/src/company-view.test.ts': {
-      how: ['direct', 'door'],
-      why: "one case asks the source itself to write a transaction of more calls than its vault routes file: the refusal is the source's own, made before any view is asked; another makes the tree door over a source to see it refuse another company's ask before anything is asked of the service"
-    },
-    'packages/identity/src/profile/an-action-calls-only-routes-its-intent-lists-and-the-service-answers.test.ts': {
-      how: ['direct'],
-      why: 'it runs each write of a source made over a recorder that answers every call with nothing, to list the routes the source asks: nothing is filed and no company is read, so no view has a check to make'
-    },
-    'src/server/a-company-whose-signers-change-on-the-chain.test-support.ts': {
-      how: ['door'],
-      why: "the chain double hands the tree and manifest doors over the company's source as an anchor's doors, so the tests run on it anchor as a device's anchor does"
-    },
-    'src/testing/record-tree-double.ts': {
-      how: ['door'],
-      why: "the record tree double files the headers it builds through a tree door over the company's source, standing in for an anchor"
-    },
-    'packages/web-shared/src/a-read-that-hangs-ends-at-twenty-seconds.test.ts': {
-      how: ['door'],
-      why: 'it makes the tree and manifest doors over a source whose transport never answers, to end a read that hangs: nothing is written'
-    },
-    'src/server/a-company-of-two-seats.test-support.ts': { how: ['door'], why: THE_ANCHORS_OWN_WRITES },
-    'src/server/a-company-seats-its-signers-from-a-device.test.ts': { how: ['door'], why: THE_ANCHORS_OWN_WRITES },
-    'src/server/a-directory-change-is-anchored-and-kept-by-the-device-that-files-it.test.ts': {
-      how: ['door'],
-      why: THE_ANCHORS_OWN_WRITES
-    },
-    'src/server/a-directory-change-is-counted-against-who-held-the-account-when-it-was-anchored.test.ts': {
-      how: ['door'],
-      why: THE_ANCHORS_OWN_WRITES
-    },
-    'src/server/a-directory-version-never-entered-is-filed-again.test.ts': {
-      how: ['door'],
-      why: THE_ANCHORS_OWN_WRITES
-    },
-    'src/server/a-read-is-proven-for-what-it-asks.test.ts': { how: ['door'], why: THE_ANCHORS_OWN_WRITES },
-    'src/server/a-record-is-believed-only-as-the-anchor-holds-it.test.ts': {
-      how: ['door'],
-      why: THE_ANCHORS_OWN_WRITES
-    },
-    'src/server/a-roster-believes-a-wallet-only-as-its-seat-proves-it.test.ts': {
-      how: ['door'],
-      why: THE_ANCHORS_OWN_WRITES
-    },
-    'src/server/a-roster-entry-is-believed-on-its-own-signers-witnesses.test.ts': {
-      how: ['door'],
-      why: THE_ANCHORS_OWN_WRITES
-    },
-    'src/server/a-write-is-held-to-the-waiting-entry-its-read-saw.test.ts': {
-      how: ['door'],
-      why: THE_ANCHORS_OWN_WRITES
-    },
-    'src/server/an-anchor-reads-and-writes-through-one-view-of-the-company.test.ts': {
-      how: ['door'],
-      why: THE_ANCHORS_OWN_WRITES
-    },
-    'src/server/record-manifest-route.test.ts': { how: ['door'], why: THE_ANCHORS_OWN_WRITES },
-    'src/server/the-records-are-anchored-from-a-device.test.ts': { how: ['door'], why: THE_ANCHORS_OWN_WRITES },
-    'src/server/the-records-are-anchored-from-a-device.test-support.ts': { how: ['door'], why: THE_ANCHORS_OWN_WRITES },
-    'src/server/the-records-open-after-their-signers-change.test.ts': { how: ['door'], why: THE_ANCHORS_OWN_WRITES },
-    'src/server/what-a-second-device-believes-is-what-the-anchor-holds.test.ts': {
-      how: ['door'],
-      why: THE_ANCHORS_OWN_WRITES
-    },
-    'contracts/test/a-company-vault-from-the-page.test.ts': { how: ['door'], why: ENTERED_AS_A_DEVICE_ENTERS },
-    'contracts/test/a-private-payment-from-the-page.test.ts': { how: ['door'], why: ENTERED_AS_A_DEVICE_ENTERS },
-    'contracts/test/a-run-is-raised-approved-and-paid-on-the-signers-devices.test.ts': {
-      how: ['door'],
-      why: ENTERED_AS_A_DEVICE_ENTERS
-    },
-    'contracts/test/a-vaults-committee-changes-with-its-signers.test.ts': {
-      how: ['door'],
-      why: ENTERED_AS_A_DEVICE_ENTERS
-    },
-    'src/server/a-person-invited-is-seated-on-the-chain-filed-and-anchored-and-believed-by-every-device.test.ts': {
-      how: ['door'],
-      why: ENTERED_AS_A_DEVICE_ENTERS
-    },
-    'src/server/every-filing-is-entered-in-the-company-records.test.ts': {
-      how: ['door'],
-      why: ENTERED_AS_A_DEVICE_ENTERS
-    }
-  });
-
-/** How a finding of `sourceWritesIn` writes: through a door, or straight on the source. */
-const howOf = (w: string): WriteOnASource => (w.endsWith(THROUGH_A_DOOR) ? 'door' : 'direct');
-
-/** The writes on a record source among `writes` that no entry of `WRITES_ON_A_SOURCE` names, for their file and how they write. */
-export const writesNotNamed = (writes: readonly string[]): string[] =>
-  writes.filter((w) => WRITES_ON_A_SOURCE[w.split(':')[0]!]?.how.includes(howOf(w)) !== true);
-
 const isTestFile = (file: string): boolean => /\.test(-support)?\.tsx?$/u.test(file) || file.startsWith('src/testing/');
 
 /** The functions a file declares by name, a declaration or a name bound to an arrow or function expression, each by its name. */
@@ -1144,9 +1022,9 @@ describe("the company's records are read one way", () => {
     expect(
       secondWaysIn('packages/web-shared/src/company-creation.ts', "import { creationOnPage } from './asks-on-page.js';")
     ).toEqual([]);
-    expect(secondWaysIn('apps/wallet/src/actions/upkeep.ts', "import { serviceSource } from 'x';")).toEqual([]);
+    expect(secondWaysIn('apps/wallet/src/actions/upkeep-watched.ts', "import { serviceSource } from 'x';")).toEqual([]);
     expect(
-      secondWaysIn('apps/wallet/src/actions/upkeep.ts', "import { serviceCallOf } from 'x';").map((w) => w.way)
+      secondWaysIn('apps/wallet/src/actions/upkeep-watched.ts', "import { serviceCallOf } from 'x';").map((w) => w.way)
     ).toEqual(['imports serviceCallOf']);
     for (const file of new Set(Object.values(NAMED_CALLERS).flatMap((s) => [...s.keys()])))
       expect(statSync(join(ROOT, file)).isFile()).toBe(true);
@@ -1162,7 +1040,6 @@ describe("the company's records are read one way", () => {
   it('refuses the makers of the asks and doors that reach the service with no view to any file but their named callers', () => {
     const makers = [
       'invitationSource',
-      'creationSource',
       'provenHandedOver',
       'superAdminAsks',
       'creationAsks',
@@ -1179,9 +1056,7 @@ describe("the company's records are read one way", () => {
         secondWaysIn(step, `import { ${m} } from '${recordsSource}';`).map((w) => w.way),
         m
       ).toEqual([`imports ${m}`]);
-    expect(
-      secondWaysIn('apps/wallet/src/actions/run.ts', "import { creationSource, invitationSource } from 'x';")
-    ).toEqual([]);
+    expect(secondWaysIn('apps/wallet/src/actions/run.ts', "import { invitationSource } from 'x';")).toEqual([]);
     expect(
       secondWaysIn(
         'packages/web-shared/src/invitation-taken-on-device.ts',
@@ -1197,9 +1072,9 @@ describe("the company's records are read one way", () => {
     expect(
       secondWaysIn(
         'packages/web-shared/src/invitation-taken-on-device.ts',
-        "import { creationSource } from './records-source.js';"
+        "import { provenHandedOver } from './records-source.js';"
       ).map((w) => w.way)
-    ).toEqual(['imports creationSource']);
+    ).toEqual(['imports provenHandedOver']);
   });
 
   it('names why beside every use of the invitee door, counted in each file, and finds the door however it is held', () => {
@@ -1208,15 +1083,14 @@ describe("the company's records are read one way", () => {
       inviteeDoorUsesIn(step, text)
         .map((x) => x.slice(0, -step.length - 1))
         .sort();
-    /* RED WHEN: a step reads the company's directory or an invitation's offer through the invitee door, and the check does not see it, or sees two reads as one. */
-    expect(uses('await ctx.invitations.filings(company);')).toEqual(['filings']);
+    /* RED WHEN: a step reads an invitation's offer through the invitee door, and the check does not see it, or sees two reads as one. */
     expect(uses('await ctx.invitations.offer(a);\nawait ctx.invitations.offer(b);')).toEqual(['offer', 'offer']);
     /* RED WHEN: the door is held under another name, taken apart, bound or passed on, and a read through it is not seen. */
     expect(uses('const door = ctx.invitations;\nawait door.offer(id);')).toEqual([HANDED_ON]);
     expect(uses('const { offer } = ctx.invitations;\nawait offer(id);')).toEqual([HANDED_ON]);
     expect(uses('const { invitations } = ctx;\nawait invitations.offer(id);')).toEqual([HANDED_ON, 'offer']);
     expect(uses('await ctx.invitations.offer.call(null, id);')).toEqual([HANDED_ON]);
-    expect(uses('const f = ctx.invitations.filings.bind(ctx.invitations);')).toEqual([HANDED_ON, HANDED_ON]);
+    expect(uses('const f = ctx.invitations.offer.bind(ctx.invitations);')).toEqual([HANDED_ON, HANDED_ON]);
     expect(uses('take({ invitations: ctx.invitations }); give(ctx.invitations);')).toEqual([HANDED_ON, HANDED_ON]);
     /* A call of the door's own asks, a read on anything else, and a type that names the door are no use to name. */
     expect(

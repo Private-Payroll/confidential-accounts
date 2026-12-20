@@ -2,132 +2,37 @@
  * One leg of a payroll run, raised on the signer's own device: read from records it believes, built, checked against
  * the vault, written, signed and proved here; the service files and relays it, given no key and no payment's terms.
  */
-import type { CompanyLabel } from 'midnight-identity/profile/company-label';
-
-import {
-  type AssetId,
-  assetIdBytes,
-  type AssetRegistry,
-  assets as theAssets,
-  type LedgerForm,
-  sumChangeAmount
-} from '../../../src/core/assets.js';
-import { type KeysHeld, sealingWith } from '../../../src/core/company-key.js';
-import { type Hex, randomBytes, signingPublicKeyOf } from '../../../src/core/crypto.js';
-import {
-  DEVICE_RAISE_VERSION,
-  type PaymentChecked,
-  paymentChecked,
-  paymentsOnTheWire
-} from '../../../src/core/device-raise.js';
-import {
-  batchDigestOf,
-  paysCommitmentOf,
-  raiseByOf,
-  sealPayrollProposal,
-  signProposalFiling
-} from '../../../src/core/proposal-filing.js';
-import { signRunFiling } from '../../../src/core/run-filing.js';
-import {
-  assetOfLeg,
-  formOfLeg,
-  legChoiceOf,
-  legEmployees,
-  legOf,
-  payRecordsOf,
-  runIdForLeg,
-  sealedRunOf
-} from '../../../src/core/run-legs.js';
+import { type AssetId, type AssetRegistry, assets as theAssets, type LedgerForm } from '../../../src/core/assets.js';
+import type { KeysHeld } from '../../../src/core/company-key.js';
+import { type Hex, signingPublicKeyOf } from '../../../src/core/crypto.js';
+import { type PaymentChecked, paymentChecked } from '../../../src/core/device-raise.js';
+import { assetOfLeg, legChoiceOf, legEmployees, legOf, payRecordsOf, runIdForLeg } from '../../../src/core/run-legs.js';
 import { receiptsOf, refuseARunNoVaultCanPay, refuseMaterialThatIsNotThisLeg } from '../../../src/core/run-raising.js';
-import type { Employee, PayrollRun, RunLeg, SealedProposal, ShieldedEntry } from '../../../src/core/types.js';
+import type { PayrollRun, RunLeg } from '../../../src/core/types.js';
 import { refuseWhatTheVaultCannotPay } from '../../../src/core/vault-holdings.js';
 import { messageOf } from '../../../src/core/what-was-thrown.js';
-import type { buildRetryRun, buildRun, DetailsOfKind, rootOfPayments } from '../../../src/midnight/payout-tree.js';
-import { proposalEntry } from '../../../src/midnight/record-manifest.js';
-import { vouchedFreshOf, vouchedRefusal } from '../../../src/midnight/record-tree.js';
-import { currentPayoutSeed } from '../../../src/midnight/run-keys.js';
+import { vouchedRefusal } from '../../../src/midnight/record-tree.js';
 import { NO_LEG } from '../../../src/midnight/spending-policy-record.js';
-import type { OpenedRound, RaiseRunOrder } from './governed-call-builder.js';
-import { type RoundOnThePage, theRoundAsked } from './governed-call-on-device.js';
-import { handedOver } from './hand-over.js';
+import type { RoundOnThePage } from './governed-call-on-device.js';
+import { DIGITS, hex, LegNotRaisedHere, type LegRaiseDoors } from './leg-raise-doors.js';
 import { payableFactsHere } from './payees-here.js';
-import type { RaiseDoors } from './payroll-run-on-device.js';
 import {
   type ReadForTheRound,
   refuseWhatNoRoundMay,
   RoundRefusedHere,
   type RoundToCheck
 } from './raise-checks-here.js';
-import type { Filed, RecordsEntered } from './record-entered-here.js';
+import { writtenProvedAndFiled } from './raise-written-here.js';
 import {
   checkedAgainstTheRecordsAndTheWallet,
   type CompanyRecordsHere,
   keptRunHere,
-  proposalsListedHere,
-  signedStateHere
+  payKeyAt,
+  payKeysHere,
+  proposalsListedHere
 } from './run-rebuilt-here.js';
 import { type PolicyForARun, policyForARunHere } from './spending-policy-read-here.js';
 import type { RunMadeHere, VouchedHere } from './what-this-device-made.js';
-
-/** Why this device did not raise a leg. Nothing was written down, built or sent. */
-export class LegNotRaisedHere extends Error {
-  constructor(why: string) {
-    super(`${why.replace(/\.?\s*$/u, '.')} Nothing was written down or sent, and no fee was spent.`);
-    this.name = 'LegNotRaisedHere';
-  }
-}
-
-/** The contract's own functions a run's identity is made with, and the leaf details a payee's leaf is made with. */
-interface RunIdentityDeps {
-  readonly detailsOf: DetailsOfKind;
-  /**
-   * The payout tree a run is raised over, built with the contract's own circuits (`payout-tree.ts`): handed in by whoever
-   * holds them, because the page itself loads no contract.
-   */
-  readonly buildRun: typeof buildRun;
-  readonly buildRetryRun: typeof buildRetryRun;
-  readonly rootOfPayments: typeof rootOfPayments;
-  readonly runPayload: (
-    root: Uint8Array,
-    payees: bigint,
-    opensAt: bigint,
-    closesAt: bigint,
-    required: bigint
-  ) => Uint8Array;
-  readonly proposalIdOf: (payload: Uint8Array, vault: Uint8Array, salt: Uint8Array) => Uint8Array;
-  /** A run's salt: the leg it pays again (none for a leg of the run) and its fresh half (`vouchedFreshOf`). */
-  readonly retrySaltOf: (legRoot: Uint8Array, fresh: Uint8Array) => Uint8Array;
-  readonly noVault: () => Uint8Array;
-}
-
-export interface LegRaiseDoors extends RaiseDoors {
-  readonly records: CompanyRecordsHere & { readonly proposals: () => Promise<readonly SealedProposal[]> };
-  /**
-   * This device's seat in the directory, the key epoch a bare key seals at, and a random value and proposal name; the
-   * random value and the head checked last make the fresh half of the salt, `retrySaltOf(leg, fresh)` (`vouchedFreshOf`).
-   */
-  readonly filing: {
-    readonly seat: string;
-    readonly keyEpoch: number;
-    readonly salt: () => string;
-    readonly newId: () => string;
-  };
-  /** The company's account and label, which each payslip's receipt names. */
-  readonly company: { readonly account: string | null; readonly label: CompanyLabel | null };
-  readonly runs: RunIdentityDeps;
-  readonly now?: () => Date;
-  /**
-   * The one filing call, bound to this company and seat, and the anchor this
-   * device moves on once a run is raised: at most one anchor per run raised.
-   */
-  readonly recorded: { readonly entered: RecordsEntered; readonly anchor: () => Promise<unknown> };
-}
-
-const DIGITS = /^[0-9]+$/u;
-const hex = (b: Uint8Array): Hex => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('') as Hex;
-const bytes = (h: string): Uint8Array => Uint8Array.from(h.match(/../gu) ?? [], (x) => Number.parseInt(x, 16));
-const ENTRY_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-';
-const entryId = (): string => `ent_${Array.from(randomBytes(10), (b) => ENTRY_ALPHABET[b & 63]).join('')}`;
 
 /** What a leg's raise and a retry's both read first: the window in whole seconds, the vault, the clock and the assets. */
 export const raiseAsked = (
@@ -231,6 +136,10 @@ const checkedHere = async (
 /** What a payroll raise asks to be made: the run's secrets, identity, payments, window and approvals. */
 type Asked = Parameters<typeof checkedAgainstTheRecordsAndTheWallet>[4];
 
+/** The pay keys held here by the chain's epoch, every epoch whose key this device holds. */
+export const payKeysByEpoch = (payKeys: readonly (Hex | null)[]): ReadonlyMap<number, Hex> =>
+  new Map(payKeys.flatMap((key, epoch) => (key === null ? [] : [[epoch, key] as const])));
+
 /** The run's proposal made here and checked against the company's records and the wallet, then by every raise check. */
 export const madeAndCheckedHere = async (
   doors: LegRaiseDoors,
@@ -239,18 +148,18 @@ export const madeAndCheckedHere = async (
     readonly run: PayrollRun;
     readonly leg: RunLeg;
     readonly vault: Hex;
-    readonly state: Pick<Asked, 'seeds' | 'payKey'>;
+    readonly payKeys: readonly (Hex | null)[];
   },
-  asked: Omit<Asked, 'kind' | 'seeds' | 'payKey'>,
+  asked: Omit<Asked, 'kind' | 'payKeys'>,
   read: ReadForTheRound
 ): Promise<RunMadeHere> => {
-  const { state, ...checked } = round;
+  const { payKeys, ...checked } = round;
   const made = await checkedAgainstTheRecordsAndTheWallet(
     doors.records,
     doors.accountId,
     round.run,
     key,
-    { kind: 'payroll', seeds: state.seeds, payKey: state.payKey, ...asked },
+    { kind: 'payroll', payKeys, ...asked },
     read.proposals
   );
   await checkedHere(doors, key, { ...checked, made }, read);
@@ -333,19 +242,14 @@ export async function raiseLegHere(
     'This device will not raise a run it would not pay.'
   );
 
-  const state = await signedStateHere(records, accountId, key);
+  const state = await payKeysHere(records, accountId, key);
   const asset = assetOfLeg(leg) as AssetId;
-  const identity = { accountId, runId: runIdForLeg(run, leg), epoch: currentPayoutSeed([...state.seeds]).epoch };
+  const { payKeys } = state;
+  const identity = { accountId, runId: runIdForLeg(run, leg), payKeyEpoch: payKeys.length - 1 };
+  const payKey = payKeyAt(payKeys, identity.payKeyEpoch);
   const payRecords = payRecordsOf(run, paid);
   const built = raised(() =>
-    doors.runs.buildRun(
-      [...state.seeds],
-      identity,
-      [...facts],
-      doors.runs.detailsOf,
-      { key: state.payKey as Hex, records: payRecords },
-      asset
-    )
+    doors.runs.buildRun(identity, [...facts], doors.runs.detailsOf, { key: payKey, records: payRecords }, asset)
   );
   const root = built.tree.root;
   const payees = built.tree.payees;
@@ -374,7 +278,7 @@ export async function raiseLegHere(
   const made = await madeAndCheckedHere(
     doors,
     key,
-    { run, leg, vault, state },
+    { run, leg, vault, payKeys },
     {
       identity,
       facts,
@@ -406,8 +310,7 @@ export async function raiseLegHere(
       ...run,
       payslips: receiptsOf(
         run,
-        [...state.seeds],
-        state.payKey as Hex,
+        payKeysByEpoch(payKeys),
         {
           leg,
           leaves: built.tree.leaves,
@@ -431,7 +334,7 @@ export async function raiseLegHere(
           facts: [...facts],
           records: payRecords,
           runId: identity.runId,
-          epoch: identity.epoch,
+          payKeyEpoch: identity.payKeyEpoch,
           company: doors.company.account
         }
       },
@@ -441,214 +344,4 @@ export async function raiseLegHere(
     made,
     assetBlinding: state.assetBlinding
   });
-}
-
-/** What a raise writes down: its run and leg, its people and payments, its window and vault, and what was checked. */
-interface RaiseWritten {
-  readonly run: PayrollRun;
-  readonly leg: RunLeg;
-  readonly entries: readonly { readonly e: Employee; readonly at: string }[];
-  readonly root: Hex;
-  readonly payees: bigint;
-  readonly window: { readonly opensAt: bigint; readonly closesAt: bigint };
-  readonly vault: Hex;
-  readonly asset: AssetId;
-  readonly summary: string;
-  readonly payments: readonly PaymentChecked<'shielded' | 'unshielded', bigint>[];
-  readonly retry?: readonly number[];
-  /** What the proposal's salt is made from, and the root of the leg it pays again: none for a leg of the run. */
-  readonly vouched: VouchedHere;
-  readonly legRoot: Hex;
-  readonly raisedRun: (proposalId: string) => PayrollRun;
-  /** The proposal as made here, with what it was checked against before anything was written down. */
-  readonly made: RunMadeHere;
-  readonly assetBlinding: string;
-}
-
-/** A raise's proposal written down, sealed under `sealing` and signed by this seat, with what its identity is made from. */
-const proposalWrittenHere = (doors: LegRaiseDoors, r: RaiseWritten, sealing: ReturnType<typeof sealingWith>) => {
-  const { accountId } = doors;
-  const entries: ShieldedEntry[] = r.entries.map(({ e, at }) => ({
-    id: entryId(),
-    kind: 'payroll',
-    asset: e.asset,
-    amount: e.amount,
-    counterparty: e.name,
-    memo: `${r.run.period} salary`,
-    at,
-    runId: r.run.id,
-    recipientId: e.id
-  }));
-  /* Every run's salt names the leg it pays again, or none, so the id every signer approves says which it is. */
-  const salt = hex(doors.runs.retrySaltOf(bytes(r.legRoot), bytes(vouchedFreshOf(r.vouched.head, r.vouched.r))));
-  /* What the salt is made from, sealed beside it: the proposal is the one record that holds both. */
-  const change = {
-    asset: r.asset,
-    amount: sumChangeAmount(
-      entries.map((e) => e.amount),
-      "this run's change"
-    ),
-    batchDigest: batchDigestOf(entries),
-    salt,
-    vouched: { head: r.vouched.head, r: r.vouched.r }
-  };
-  /* The approvals the run was made needing, which its band under its vault's spending policy may require, bound into its identity. */
-  const required = r.made.required;
-  if (!DIGITS.test(required)) throw new LegNotRaisedHere('the approvals this run needs are not a whole number');
-  const digest = hex(
-    doors.runs.runPayload(bytes(r.root), r.payees, r.window.opensAt, r.window.closesAt, BigInt(required))
-  );
-  const chainId = hex(doors.runs.proposalIdOf(bytes(digest), bytes(r.vault), bytes(salt)));
-  const createdAt = (doors.now ?? (() => new Date()))().toISOString();
-  /* What the proposal pays, committed to under a key the service is not given: the salt and the company's asset blinding. */
-  const pays = {
-    vault: r.vault,
-    asset: r.asset,
-    payments: paymentsOnTheWire(r.payments)
-  };
-  const proposal = signProposalFiling(
-    accountId,
-    {
-      id: doors.filing.newId(),
-      digest,
-      chainId,
-      keyEpoch: sealing.epoch,
-      createdAt,
-      pays: paysCommitmentOf(pays, salt, r.assetBlinding),
-      sealed: sealPayrollProposal({
-        accountId,
-        viewingKey: sealing.key,
-        vault: r.vault,
-        summary: r.summary,
-        payload: {
-          runId: r.run.id,
-          form: formOfLeg(r.leg),
-          entries,
-          ...(r.retry === undefined ? {} : { retry: [...r.retry] }),
-          /* The run's own window, beside what its identity is made from with it: read back only as that identity holds it. */
-          window: {
-            root: r.root,
-            payees: String(r.payees),
-            opensAt: String(r.window.opensAt),
-            closesAt: String(r.window.closesAt)
-          }
-        },
-        change,
-        /*
-         * The approvals bound into its identity, sealed beside its change; a device reads them from the run's record, written
-         * below from the same value.
-         */
-        required: BigInt(required),
-        proposedBy: doors.filing.seat
-      })
-    },
-    doors.material.signingSecret as Hex
-  );
-  return { proposal, salt, change, digest, chainId, createdAt, required };
-};
-
-/**
- * What every raise from this device ends with: the proposal and the run written, sealed and signed by this seat; the raise
- * proved over its run built again and checked against the chain; and the three filed and relayed in one request.
- */
-export async function writtenProvedAndFiled(
-  doors: LegRaiseDoors,
-  key: KeysHeld,
-  r: RaiseWritten
-): Promise<RoundOnThePage> {
-  const { accountId, service } = doors;
-  /* The key the run and its proposal are both sealed under: the one in force, refused while sealing is paused. */
-  const sealing = sealingWith(key, doors.filing.keyEpoch);
-  doors.progress?.('writing-down');
-  const { proposal, salt, change, digest, chainId, createdAt, required } = proposalWrittenHere(doors, r, sealing);
-  const runFiling = signRunFiling(
-    accountId,
-    sealedRunOf(r.raisedRun(proposal.id), sealing.key, sealing.epoch),
-    doors.material.signingSecret as Hex
-  );
-  /* The account's own name for the asset, which is what the asset witness answers with. */
-  const named = { assetId: assetIdBytes(r.asset) };
-  const opened: OpenedRound = {
-    chainId,
-    digest,
-    vault: r.vault,
-    salt,
-    vouched: r.vouched,
-    summary: r.summary,
-    half: { assetId: hex(named.assetId), changeAmount: String(change.amount), changeBatchDigest: change.batchDigest },
-    made: r.made,
-    raiseBy: raiseByOf(createdAt)
-  };
-  const order: RaiseRunOrder = {
-    circuit: 'propose',
-    run: {
-      root: r.root,
-      payees: String(r.payees),
-      opensAt: String(r.window.opensAt),
-      closesAt: String(r.window.closesAt),
-      vault: r.vault,
-      required
-    },
-    half: {
-      assetId: opened.half!.assetId,
-      assetBlinding: r.assetBlinding,
-      proposalSalt: salt,
-      changeAmount: opened.half!.changeAmount,
-      changeBatchDigest: opened.half!.changeBatchDigest
-    },
-    proposal: chainId
-  };
-  doors.progress?.('reading-the-chain');
-  const chain = await service.callState(accountId);
-  doors.progress?.('building');
-  const { tx } = await doors.builder.governedCall({
-    account: chain.account,
-    material: doors.material,
-    chain,
-    opened,
-    order
-  });
-  doors.progress?.('sending');
-  const filed: readonly Filed[] = [{ store: 'run', run: runFiling }, proposalEntry(accountId, proposal)];
-  let round: RoundOnThePage;
-  try {
-    const file = service.file!;
-    round = theRoundAsked(
-      await handedOver(doors.handOver, {
-        tx,
-        call: { kind: 'account-call', contract: chain.account, circuit: order.circuit },
-        viaService: () => file(accountId, { proposal, tx, version: DEVICE_RAISE_VERSION, salt, run: runFiling }),
-        before: () => file(accountId, { proposal, salt, run: runFiling }),
-        after: () => service.standing(proposal.id)
-      }),
-      proposal.id,
-      chainId
-    );
-  } catch (e) {
-    /*
-     * Written down and not sent is still written down: a send again reads them from the records, so their filer enters them
-     * now; one the service did not keep is refused as not filed, and the raise's own failure is what the person is told.
-     */
-    await doors.recorded.entered.enter(filed).catch(() => undefined);
-    throw e;
-  }
-  return enteredAndAnchored(doors, round, filed);
-}
-
-/**
- * What a raise ends with once the service has it (a one-off's too, `raiseOneOffHere`): its filings entered and anchored
- * from here. Neither undoes the raise the chain holds: a filing not entered or anchored stays so, and the raise says why.
- */
-export async function enteredAndAnchored(
-  doors: Pick<LegRaiseDoors, 'recorded'>,
-  round: RoundOnThePage,
-  filed: readonly Filed[]
-): Promise<RoundOnThePage> {
-  try {
-    await doors.recorded.entered.enter(filed);
-    await doors.recorded.anchor();
-    return { ...round, recordsAnchored: true };
-  } catch (e) {
-    return { ...round, recordsAnchored: messageOf(e) };
-  }
 }

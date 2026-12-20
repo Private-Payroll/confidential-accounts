@@ -6,7 +6,7 @@ import express from 'express';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
 
-import type { Hex } from '../core/crypto.js';
+import { type Hex, HEX64, HEX64 as HEX64_LOW } from '../core/crypto.js';
 import {
   acceptsTheInvitation,
   INVITATION_LIFETIME_MS,
@@ -82,8 +82,6 @@ const KIND_SAID: Readonly<Record<InvitationKind, string>> = {
   'super-admin': "a super admin's"
 };
 
-const HEX64_LOW = /^[0-9a-f]{64}$/;
-
 const OLDER_KEY_REFUSAL =
   'this invitation was made under an older key of the company than the one it holds now, so a seat request cannot be filed after it expired. Ask the person who invited you for a new invitation. Nothing was sent.';
 
@@ -92,7 +90,7 @@ const MOST_SEAT_NUMBERS = 64;
 
 const SEALED = z
   .object({
-    ephemeral: z.string().regex(/^[0-9a-f]{64}$/),
+    ephemeral: z.string().regex(HEX64),
     iv: z.string().min(1),
     tag: z.string(),
     body: z.string().min(1)

@@ -1,35 +1,13 @@
-/**
- * EVERY KEY WRITTEN INTO THE ACCOUNT'S TWO SHARED MAPS, AND WHY NONE COLLIDE.
- *
- * `signerRoles` holds the company's label, the commitment to the pay-record key
- * and each signer's sealed copy of it, each vault's spending policy per token,
- * the marker that a vault is under a policy, each period's running total, and
- * the record that a run's tree was charged in a period, under which a charged
- * leg's retries keep what they have taken, the company's record anchor, one
- * head under its own fixed key, and beside it the head the latest recovery
- * carried out wrote, under another. `proposalHolds` holds each open proposal's hold and, under one fixed key,
- * the account's removal count. In a shared map every writer is a boundary: a key
- * two derivations could both produce would let one writer overwrite the other's
- * entry.
- *
- * So this file does three things. It lists every insert into either map, read off
- * the contract, and refuses a new one it does not know. It reads each derivation's
- * domain tag off the contract and proves the tags are distinct, that every derived
- * key hashes its tag FIRST and that every fixed one is the hash of its tag alone,
- * written out, so two derivations can only meet by a hash collision. And it
- * computes the keys for real inputs and proves they differ.
- */
+/** Every key written into the account's shared map `signerRoles` and its per-proposal maps, read off the contract,
+ * and why none collide: distinct tags hashed first, fixed names that are their tags' hashes, real keys that differ. */
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
 import { contractSourceText } from '../../scripts/contract-sources.mjs';
-
 import { pureCircuits } from '../managed/contract/index.js';
 import { recordedHexOf, versionsInForce } from './frozen-facts.js';
-import { partKeyOf } from './part-keys.js';
 
 /* The account's main file and every file it brings in (scripts/contract-sources.mjs). */
 const SRC = contractSourceText(join(import.meta.dirname, '..', '..'), 'contracts/src/ConfidentialAccount.compact');
@@ -47,10 +25,8 @@ const bodyOf = (name: string): string => {
   }
   throw new Error(`${name}'s body is never closed`);
 };
-/**
- * The domain tag a derivation hashes, as the contract spells it. A fixed name is written out as its 32 bytes, with the
- * tag it is the SHA-256 of named in the comment above them; `fixedBytesOf` checks the bytes are that hash.
- */
+/** The domain tag a derivation hashes, as the contract spells it; a fixed name's 32 bytes are written out with their
+ * tag named above them, and `fixedBytesOf` checks the bytes are its SHA-256. */
 const tagOf = (name: string): string => {
   const m =
     bodyOf(name).match(/pad\(32, "([^"]+)"\)/) ??
@@ -67,23 +43,25 @@ const fixedBytesOf = (name: string): string => {
     .map((b) => Number(b.trim()).toString(16).padStart(2, '0'))
     .join('');
 };
+/** One circuit's body on one line, as the formatter's line breaks inside a call do not change what it hashes. */
+const flatBodyOf = (name: string): string =>
+  bodyOf(name)
+    .replace(/\s+/gu, ' ')
+    .replace(/([[(]) /gu, '$1')
+    .replace(/ ([\])])/gu, '$1');
 /** SHA-256 of a tag padded with zeros to 32 bytes, as the fixed names were first derived. */
 const sha256OfTag = (tag: string): string => {
   const padded = new Uint8Array(32);
   padded.set(new TextEncoder().encode(tag));
   return createHash('sha256').update(padded).digest('hex');
 };
-/*
- * The nine names the contract writes out as bytes: fixed keys of the shared maps, and the scopes and vaults no address
- * can equal. Each value is the one every account already deployed holds its entries under, taken from the record of
- * frozen facts for every released version still in force and never derived here, so a tag and its bytes changed
- * together still fail.
- */
+
+/* The eight names the contract writes out as bytes, each checked against the value every account on a version in
+ * force holds its entries under (the frozen facts), never derived here. */
 const FIXED = [
   'allVaults',
   'noVault',
   'companyWide',
-  'payKeyCommitmentKey',
   'companyLabelKey',
   'anchorKey',
   'anchorSeatKey',
@@ -94,13 +72,8 @@ const IN_FORCE = versionsInForce();
 
 /* Every key expression the contract inserts under, per map. Read off the source below, never assumed. */
 const SIGNER_ROLES_WRITES = [
+  'disclose(retiredSeatKeyOf(leaf))',
   'companyLabelKey()',
-  'usedKey',
-  'payKeyCommitmentKey()',
-  'first',
-  'disclose(payKeyWrapKeyFrom(base, 1))',
-  'disclose(payKeyWrapKeyFrom(base, 2))',
-  'disclose(payKeyWrapKeyFrom(base, 3))',
   'disclose(policyKeyOf(forVault, assetKey))',
   'disclose(policyOnKeyOf(forVault))',
   'totalKey',
@@ -111,11 +84,8 @@ const SIGNER_ROLES_WRITES = [
   'anchorSeatKey()',
   'lastRecoveryKey()'
 ];
-/*
- * `propose` writes each proposal's hold; `holdRun`, `releaseHold` and the receipt step (which marks
- * a run paid from) rewrite a run's, under the same id.
- */
-const PROPOSAL_HOLDS_WRITES = ['removalCountKey()', 'proposal', 'removalCountKey()', 'id', 'id', 'id', 'id'];
+/* The opening writes a proposal under its id; a hold, its release and a charge rewrite a run's state under the same id. */
+const PER_PROPOSAL_WRITES = { proposals: ['proposal'], proposalState: ['id', 'id', 'id', 'terms.proposal'] } as const;
 
 /** The first argument of every `<map>.insert(`, read to the comma at its own depth. */
 const insertsInto = (map: string): string[] => {
@@ -137,18 +107,21 @@ const insertsInto = (map: string): string[] => {
   return out;
 };
 
-describe('every insert into the two shared maps is one this file knows', () => {
-  it("signerRoles: the label, the pay-record key's commitment, four parts of each signer's copy, the policy's keys, the anchor and its seat from anchor and recoverAnchor, and the latest recovery's head, and nothing else", () => {
+describe('every insert into the shared and per-proposal maps is one this file knows', () => {
+  it("signerRoles: each removed seat's retirement, the label, the policy's keys, the anchor and its seat from anchor and recoverAnchor, and the latest recovery's head, and nothing else", () => {
     /* RED WHEN a new writer of signerRoles appears: it must be listed here, and its key checked below. */
     expect(insertsInto('signerRoles')).toEqual(SIGNER_ROLES_WRITES);
-    /* `first` is the copy's first part, derived the same way as the other three, from the signer's own hash. */
-    expect(SRC).toContain('const base = payKeyWrapBaseOf(account, sk);');
-    expect(SRC).toContain('const first = disclose(payKeyWrapKeyFrom(base, 0));');
+  });
+
+  it("seatWraps: a wrap is written only under the writer's own key, worked out in the circuit from the seat it proved", () => {
+    /* RED WHEN a wrap's inner key is taken from the caller: one writer could replace another's wrap. */
+    expect(insertsInto('seatWraps.lookup(to)')).toEqual(['disclose(sealWriterOf(kernel.self().bytes, opened.sk))']);
+    expect(bodyOf('sealToSeat')).toContain('const opened = openedSeat();');
   });
 
   it("the policy's writers derive every key in the circuit, from the vault, the token and the period, never from a caller", () => {
-    /* RED WHEN setPolicy's token key is taken from anything but the device's own asset and blinding. */
-    expect(SRC).toContain('const assetKey = assetKeyOf(assetId(), assetBlinding());');
+    /* RED WHEN setPolicy's token key is taken from anything but the device's asset and the company's one blinding. */
+    expect(SRC).toContain('const assetKey = assetKeyOf(assetId(), assetBlindingOf(payKeyOfEpoch(0)));');
     /* RED WHEN clearRun's keys are read from an argument rather than derived. */
     expect(SRC).toContain('const policyKey = disclose(policyKeyOf(forVault, assetKeyOf(asset, assetBlinding())));');
     expect(SRC).toContain('const periodKey = disclose(periodKeyOf(policyKey, commitment, inPeriod));');
@@ -180,20 +153,16 @@ describe('every insert into the two shared maps is one this file knows', () => {
     expect(bodyOf('recoverAnchor')).toContain('const caller = openedSeat();');
   });
 
-  it('proposalHolds: the removal count under its fixed key, twice, and each proposal under its id', () => {
-    /* RED WHEN a new writer of proposalHolds appears. */
-    expect(insertsInto('proposalHolds')).toEqual(PROPOSAL_HOLDS_WRITES);
+  it('the per-proposal maps: each written only under a proposal id the circuit computed or read back open', () => {
+    /* RED WHEN a new writer of a per-proposal map appears, or one writes under another key. */
+    expect(insertsInto('proposals')).toEqual(PER_PROPOSAL_WRITES.proposals);
+    expect(insertsInto('proposalState')).toEqual(PER_PROPOSAL_WRITES.proposalState);
     /* The id `propose` writes under is the commitment `proposalIdOf` computes, nothing a caller hands in. */
-    expect(SRC).toContain('const id = disclose(proposalIdOf(payload, disclose(vault), salt));');
-    /* RED WHEN a hold or its release writes under a key that is not an open run's own id, read from the ledger first. */
-    expect(bodyOf('holdRun')).toContain('const hold = holdOf(id);');
-    expect(bodyOf('releaseHold')).toContain('const hold = holdOf(id);');
-    /* RED WHEN the paid-from mark writes under a key it did not first read as an open proposal's hold. */
-    const mark = SRC.slice(
-      SRC.indexOf('circuit markPaidFrom('),
-      SRC.indexOf('\n}\n', SRC.indexOf('circuit markPaidFrom('))
-    );
-    expect(mark).toContain('const hold = holdOf(proposal);');
+    expect(SRC).toContain('const id = disclose(proposalIdOf(payload, forVault, salt));');
+    expect(SRC).toContain('const id = disclose(proposalIdOf(payloadHash, noVault(), proposalSalt()));');
+    /* RED WHEN a hold, its release or a charge writes under an id it did not first read as an open proposal. */
+    for (const c of ['holdRun', 'releaseHold']) expect(bodyOf(c)).toContain('recordOf(id)');
+    expect(bodyOf('clearRun')).toContain('const state = requireRunOpen(terms).state;');
   });
 
   it('approvals: an approval and an agreement to release a hold are nullifiers under different tags', () => {
@@ -204,35 +173,25 @@ describe('every insert into the two shared maps is one this file knows', () => {
     /* RED WHEN the two share a tag: one signer's approval of a run would then count as their release of its hold, or the reverse. */
     expect(tag('releaseNullifier')).not.toBe(tag('approvalNullifierOf'));
     /* And both are written the same way: a nullifier computed in the circuit, never a caller's value. */
-    expect(SRC.match(/approvals\.insert\(/g)).toHaveLength(3);
-    expect(SRC.match(/approvals\.insert\(nul\);/g)).toHaveLength(2);
-    /* The third is the raise's: the raiser's approval nullifier, computed in the helper both raises share from the
-     * secret key of the seat each one proved. */
-    const opened = SRC.slice(
-      SRC.indexOf('circuit openProposal('),
-      SRC.indexOf('\n}\n', SRC.indexOf('circuit openProposal('))
-    );
-    expect(opened).toContain('approvals.insert(disclose(approvalNullifier(sk, id)));');
-    expect(bodyOf('propose')).toMatch(/const caller = seat\(\);[\s\S]*openProposal\(id, change, caller\.sk,/);
-    expect(bodyOf('proposeCompanyChange')).toMatch(
-      /const caller = seat\(\);[\s\S]*openProposal\(id, companyChangeMark\(\), caller\.sk,/
-    );
+    expect(SRC.match(/approvals\.lookup\([a-z]+\)\.insert\(/g)).toHaveLength(3);
+    expect(SRC.match(/approvals\.lookup\(id\)\.insert\(nul\);/g)).toHaveLength(2);
+    /* The third is the raise's: the raiser's approval nullifier, from the secret key of the seat each raise proved. */
+    expect(SRC).toContain('approvals.lookup(proposal).insert(disclose(approvalNullifier(sk, proposal)));');
+    expect(bodyOf('propose')).toMatch(/const caller = seat\(\);[\s\S]*countRaiser\(id, caller\.sk\);/);
+    expect(bodyOf('proposeCompanyChange')).toMatch(/const caller = seat\(\);[\s\S]*countRaiser\(id, caller\.sk\);/);
   });
 });
 
 describe('the derivations are separated by their tags', () => {
   const DERIVATIONS = [
     'companyLabelKey',
-    'payKeyCommitmentKey',
-    'payKeyWrapBaseOf',
+    'sealWriterOf',
     'anchorKey',
-    'removalCountKey',
     'proposalIdOf',
     'policyKeyOf',
     'policyOnKeyOf',
     'periodKeyOf',
     'chargedKeyOf',
-    'changesUsedKeyOf',
     'anchorHeadOf',
     'anchorHeldOf',
     'retrySaltOf',
@@ -243,7 +202,8 @@ describe('the derivations are separated by their tags', () => {
     'anchorRecoveredOf',
     'recoverAnchorPayload',
     'lastRecoveryKey',
-    'approvalNullifierOf'
+    'approvalNullifierOf',
+    'retiredSeatKeyOf'
   ];
 
   it("every derivation has its own tag, and the anchor's is the one ruled", () => {
@@ -255,12 +215,12 @@ describe('the derivations are separated by their tags', () => {
     for (const t of tags) expect(new TextEncoder().encode(t).length).toBeLessThanOrEqual(32);
   });
 
-  it('the nine fixed names are the SHA-256 of their own tags, written out, and no two are equal', () => {
+  it('the eight fixed names are the SHA-256 of their own tags, written out, and no two are equal', () => {
     for (const fixed of FIXED) {
       /* RED WHEN a fixed name's bytes are not the hash of the tag it names, so a value it was first written under moves. */
       expect(fixedBytesOf(fixed)).toBe(sha256OfTag(tagOf(fixed)));
       /* RED WHEN the compiled circuit returns anything but those bytes. */
-      expect(hex((pureCircuits as unknown as Record<string, () => Uint8Array>)[fixed]!())).toBe(fixedBytesOf(fixed));
+      expect(hex(pureCircuits[fixed]())).toBe(fixedBytesOf(fixed));
       /* RED WHEN a fixed name moves off the value accounts on any version in force hold their entries under, even with its tag moved too. */
       for (const [version, facts] of IN_FORCE)
         expect(fixedBytesOf(fixed), `version ${version}`).toBe(recordedHexOf(facts.account, fixed));
@@ -270,97 +230,62 @@ describe('the derivations are separated by their tags', () => {
     expect(new Set(FIXED.map(fixedBytesOf)).size).toBe(FIXED.length);
   });
 
-  it('a part key is kept to 31 bytes on both sides: a hash at the very top wraps its later parts to 0, 1 and 2', () => {
-    const top = new Uint8Array(32).fill(0xff);
-    const wrapped = [0n, 1n, 2n, 3n].map((part) => hex(partKeyOf(top, part)));
-    /* RED WHEN the runtime stops keeping the key to the 31 bytes the circuit keeps, so a device reads where nothing was written. */
-    expect(wrapped).toEqual(['ff'.repeat(31) + '00', '00'.repeat(32), '01' + '00'.repeat(31), '02' + '00'.repeat(31)]);
-    for (const [dir, circuit] of [
-      ['managed', 'sealPayKey'],
-      ['managed-vault', 'writeSecretCopy']
-    ]) {
-      const zkir = JSON.parse(
-        readFileSync(join(import.meta.dirname, '..', dir!, 'zkir', `${circuit}.zkir`), 'utf8')
-      ) as { instructions: Array<{ op: string; bits?: number }> };
-      /* RED WHEN the circuit stops keeping each part key to 248 bits, as the runtime does. */
-      expect(
-        zkir.instructions.filter((i) => i.op === 'div_mod_power_of_two' && i.bits === 248).length
-      ).toBeGreaterThanOrEqual(4);
-    }
-  });
-
   it('the derived keys hash their tag FIRST', () => {
-    expect(bodyOf('payKeyWrapBaseOf')).toMatch(
-      /persistentHash<Vector<3, Bytes<32>>>\(\[pad\(32, "midnight-accounts:roles:wrap:"\), account, sk\]\)/
+    /* RED WHEN a writer's key stops hashing its own tag first, then the account and the writer's secret key. */
+    expect(flatBodyOf('sealWriterOf')).toMatch(
+      /persistentHash<Vector<3, Bytes<32>>>\(\[pad\(32, "midnight-accounts:seal-writer:"\), account, sk\]\)/
     );
-    /* RED WHEN a part's key is made any other way than the shared hash plus the part. */
-    expect(bodyOf('payKeyWrapKeyOf')).toMatch(/return payKeyWrapKeyFrom\(payKeyWrapBaseOf\(account, sk\), part\);/);
-    expect(bodyOf('payKeyWrapKeyFrom')).toMatch(
-      /return upgradeFromTransient\(degradeToTransient\(base\) \+ \(part as Field\)\);/
-    );
-    expect(bodyOf('proposalIdOf')).toMatch(
+    expect(flatBodyOf('proposalIdOf')).toMatch(
       /persistentCommit<Vector<3, Bytes<32>>>\(\s*\[pad\(32, "midnight-accounts:proposal-id:"\)/
     );
     /* RED WHEN a policy key stops hashing its own tag first. */
-    expect(bodyOf('policyKeyOf')).toMatch(
+    expect(flatBodyOf('policyKeyOf')).toMatch(
       /persistentHash<Vector<3, Bytes<32>>>\(\[\s*pad\(32, "midnight-accounts:roles:policy:"\), vault, assetKey/
     );
-    expect(bodyOf('policyOnKeyOf')).toMatch(
+    expect(flatBodyOf('policyOnKeyOf')).toMatch(
       /persistentHash<Vector<2, Bytes<32>>>\(\[\s*pad\(32, "midnight-accounts:roles:pol-on:"\), vault/
     );
-    expect(bodyOf('periodKeyOf')).toMatch(
+    expect(flatBodyOf('periodKeyOf')).toMatch(
       /persistentHash<Vector<4, Bytes<32>>>\(\[\s*pad\(32, "midnight-accounts:roles:period:"\), policyKey, commitment,/
     );
-    expect(bodyOf('chargedKeyOf')).toMatch(
+    expect(flatBodyOf('chargedKeyOf')).toMatch(
       /persistentHash<Vector<3, Bytes<32>>>\(\[\s*pad\(32, "midnight-accounts:roles:charged:"\), periodKey, root/
     );
     /* RED WHEN a head stops hashing its own tag first, then the head before it, then the batch. */
-    expect(bodyOf('anchorHeadOf')).toMatch(
+    expect(flatBodyOf('anchorHeadOf')).toMatch(
       /persistentHash<Vector<3, Bytes<32>>>\(\[\s*pad\(32, "midnight-accounts:anchor:"\), previous, batch/
     );
     /* RED WHEN what one anchor folds stops hashing its own tag first, then the batch, the approvals and the signer root. */
-    expect(bodyOf('anchorHeldOf')).toMatch(
+    expect(flatBodyOf('anchorHeldOf')).toMatch(
       /persistentHash<Vector<5, Bytes<32>>>\(\[\s*pad\(32, "midnight-accounts:anchor:held:"\), batch, approvals as Field as Bytes<32>, signerRoot\.field as Bytes<32>, tag/
     );
     /* RED WHEN what a recovery folds stops hashing its own tag first, then as an anchor does, then the head it resumes from. */
-    expect(bodyOf('anchorRecoveredOf')).toMatch(
+    expect(flatBodyOf('anchorRecoveredOf')).toMatch(
       /persistentHash<Vector<6, Bytes<32>>>\(\[\s*pad\(32, "midnight-accounts:recovered:"\), batch, approvals as Field as Bytes<32>, signerRoot\.field as Bytes<32>, tag,\s*resumesFrom/
     );
-    /* RED WHEN what a recovery is approved for stops hashing its own tag first, then the head it resumes from, its latest time and the latest recovery's head. */
-    expect(bodyOf('recoverAnchorPayload')).toMatch(
-      /persistentHash<Vector<4, Bytes<32>>>\(\[\s*pad\(32, "midnight-accounts:recover:"\), resumesFrom, latest as Field as Bytes<32>, lastRecovery/
+    /* RED WHEN what a recovery is approved for stops hashing its own tag first, then the head it resumes from, its latest time, the latest recovery's head and its batch. */
+    expect(flatBodyOf('recoverAnchorPayload')).toMatch(
+      /persistentHash<Vector<5, Bytes<32>>>\(\[\s*pad\(32, "midnight-accounts:recover:"\), resumesFrom, latest as Field as Bytes<32>, lastRecovery, batch/
     );
     /* RED WHEN a seat's tag stops hashing its own tag first, then the account, the seat's key and its blinding. */
-    expect(bodyOf('anchorTagOf')).toMatch(
+    expect(flatBodyOf('anchorTagOf')).toMatch(
       /persistentHash<Vector<4, Bytes<32>>>\(\[\s*pad\(32, "midnight-accounts:anchor:seat:"\), account, pk, blinding/
     );
     /* RED WHEN a retry's salt stops hashing its own tag first, then its leg's root. */
-    expect(bodyOf('retrySaltOf')).toMatch(
+    expect(flatBodyOf('retrySaltOf')).toMatch(
       /persistentHash<Vector<3, Bytes<32>>>\(\[\s*pad\(32, "midnight-accounts:retry-salt:"\), legRoot, fresh/
     );
-    /* RED WHEN the count of a run's used changes stops hashing its own tag first, with the run's id. */
-    expect(bodyOf('changesUsedKeyOf')).toMatch(
-      /persistentHash<Vector<2, Bytes<32>>>\(\[\s*pad\(32, "midnight-accounts:roles:used:"\), proposal/
-    );
-    /* The removal count's key is the padded tag itself, which no hash is expected to produce. */
-    expect(bodyOf('removalCountKey')).toMatch(/return pad\(32, "midnight-accounts:removal-count"\);/);
   });
 });
 
 describe('and computed for real inputs, every key differs', () => {
-  it("in signerRoles: the label, the commitment, the anchor, and every part of every signer's copy on two accounts", () => {
+  it("in signerRoles: the label, the anchor, the latest recovery and the policy's keys", () => {
     const keys = [
       pureCircuits.companyLabelKey(),
-      pureCircuits.payKeyCommitmentKey(),
       pureCircuits.anchorKey(),
       pureCircuits.anchorSeatKey(),
       pureCircuits.lastRecoveryKey()
     ];
-    for (const account of [bytes(0xa0), bytes(0xa1)]) {
-      for (const sk of [bytes(1), bytes(2)]) {
-        for (const part of [0n, 1n, 2n, 3n]) keys.push(pureCircuits.payKeyWrapKeyOf(account, sk, part));
-      }
-    }
     for (const vault of [bytes(0xb0), bytes(0xb1)]) {
       keys.push(pureCircuits.policyOnKeyOf(vault));
       for (const assetKey of [bytes(0xc0), bytes(0xc1)]) {
@@ -372,26 +297,17 @@ describe('and computed for real inputs, every key differs', () => {
         }
       }
     }
-    for (const id of [bytes(0xf0), bytes(0xf1)]) keys.push(pureCircuits.changesUsedKeyOf(id));
     /* RED WHEN any two derivations produce the same key. */
     expect(new Set(keys.map(hex)).size).toBe(keys.length);
   });
 
-  it("in proposalHolds: the removal count's key is no proposal's id", () => {
-    const ids = [1, 2, 3].map((n) => pureCircuits.proposalIdOf(bytes(n), pureCircuits.noVault(), bytes(n + 10)));
-    const all = [pureCircuits.removalCountKey(), ...ids];
-    expect(new Set(all.map(hex)).size).toBe(all.length);
-  });
-
-  it('and nothing in one map is keyed like the other: the fixed keys of both are six distinct values', () => {
+  it("and signerRoles' fixed keys are four distinct values", () => {
     const fixed = [
       pureCircuits.companyLabelKey(),
-      pureCircuits.payKeyCommitmentKey(),
       pureCircuits.anchorKey(),
       pureCircuits.anchorSeatKey(),
-      pureCircuits.lastRecoveryKey(),
-      pureCircuits.removalCountKey()
+      pureCircuits.lastRecoveryKey()
     ];
-    expect(new Set(fixed.map(hex)).size).toBe(6);
+    expect(new Set(fixed.map(hex)).size).toBe(4);
   });
 });

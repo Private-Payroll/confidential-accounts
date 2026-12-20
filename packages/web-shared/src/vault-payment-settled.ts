@@ -1,18 +1,14 @@
 /**
- * **A PAYMENT KEPT ON THIS DEVICE, SETTLED** (`settlePaymentInFlight`): found
- * on the chain as its own or as overtaken by another, and the vault's record
- * of notes advanced for it (`recordPayment`).
+ * Settles a payment kept on this device: found on the chain as its own or as overtaken by another step, and the
+ * vault's record of notes advanced for it.
  */
-import type { Hex } from '../../../src/core/crypto.js';
-import { SealedNotePool, isALostPoolRace } from '../../../src/midnight/vault-pool.js';
+import { bare, type Hex } from '../../../src/core/crypto.js';
+import { messageOf } from '../../../src/core/what-was-thrown.js';
 import type { VaultCallOnChain } from '../../../src/midnight/note-index.js';
-import { PaymentJournalInStore, attemptKey, stepOfLine } from '../../../src/midnight/vault-journal.js';
+import { attemptKey, PaymentJournalInStore, stepOfLine } from '../../../src/midnight/vault-journal.js';
+import { isALostPoolRace, SealedNotePool } from '../../../src/midnight/vault-pool.js';
 import type { NoteOnTheWire } from './vault-builder.js';
-import { VaultAskFailed } from './vault-worker-client.js';
-import { type VaultChainView } from './vault-doors.js';
-import { theWalletsIndexer } from './vault-read-here.js';
-import { keptOnTheChainUnder, secretsToTry } from './vault-secret-to-spend.js';
-import { coinOnTheWire, creatingTransactionOfOutput, lowerOf, notesAsThisDeviceReadsThem } from './vault-step-reads.js';
+import type { VaultChainView } from './vault-doors.js';
 import {
   A_PAYOUT,
   noteOf,
@@ -23,14 +19,14 @@ import {
   type PayoutDoors,
   wireOf
 } from './vault-payment-in-flight.js';
+import { theWalletsIndexer } from './vault-read-here.js';
+import { keptOnTheChainUnder, secretsToTry } from './vault-secret-to-spend.js';
+import { coinOnTheWire, creatingTransactionOfOutput, lowerOf, notesAsThisDeviceReadsThem } from './vault-step-reads.js';
+import { VaultAskFailed } from './vault-worker-client.js';
 
 /**
- * **THE VAULT'S RECORD ADVANCED FOR ONE PAYMENT: EVERY NOTE IT SPENT GONE, AND
- * ITS CHANGE ADDED UNDER THE TRANSACTION THAT MADE IT.** Against the record as
- * it stands at each attempt, so a note another writer added meanwhile is kept.
- * A record that no longer holds the first note has already been written for
- * this payment; one that holds some of its notes and not others is refused by
- * the pool's own rule rather than half-applied.
+ * Advances the vault's record for one payment against the record as it stands at each attempt: its spent notes go and
+ * its change is added under the transaction that made it. A record holding only some of its notes is refused.
  */
 export async function recordPayment(
   doors: PayoutDoors,
@@ -70,18 +66,23 @@ export async function recordPayment(
 }
 
 /**
- * What the chain says of a payment's own transaction: `vaultCallOnChain`'s
- * answer, or `unnamed` when the record names no transaction of its own, or
- * `cannot` when the chain could not be asked, which says nothing about whether
- * it landed.
+ * What the chain says of a payment's own transaction: `vaultCallOnChain`'s answer, `unnamed` when the record names none,
+ * or `cannot` when the chain could not be asked, which says nothing about whether it landed.
  */
 type OwnPaymentSeen = VaultCallOnChain | { readonly of: 'unnamed' } | { readonly of: 'cannot'; readonly why: string };
 
 /**
- * **A PAYMENT'S OWN TRANSACTION, LOOKED FOR ON THE CHAIN.** Asked in the worker
- * at the wallet's indexer by the identifiers of the transaction the record
- * kept, and judged by the part of it that carries this vault's payout
- * (`vaultCallOnChain`). A hash the service answered with is never asked for.
+ * Names a failure after a step was sent without a failed worker ask's own try-again sentence, which a notice that must
+ * stop a second payment may never say.
+ */
+export const whyAfterTheSend = (e: unknown): string =>
+  e instanceof VaultAskFailed
+    ? `this page's check of it did not finish (${e.reason}${e.reason === 'answered' && e.workerName !== undefined ? `, ${e.workerName}` : ''})`
+    : messageOf(e);
+
+/**
+ * Looks for a payment's own transaction on the chain, at the wallet's indexer by the identifiers the record kept; a hash
+ * the service answered with is never asked for.
  */
 export async function ownPaymentOnChain(doors: PayoutDoors, vault: Hex, p: PaymentInFlight): Promise<OwnPaymentSeen> {
   if (!Array.isArray(p.identifiers) || p.identifiers.length === 0 || typeof p.transaction !== 'string')
@@ -102,26 +103,8 @@ export async function ownPaymentOnChain(doors: PayoutDoors, vault: Hex, p: Payme
 }
 
 /**
- * **A STEP WRITTEN IN THE VAULT'S PAYMENT JOURNAL THAT SPENT A NOTE THIS
- * PAYMENT SPENDS, AND LANDED.** A note is spent once, so when another step -
- * a merge above all, which needs no approval and may be made by any holder of
- * the vault's secret - spent it and its coin is on the chain, this payment can
- * never land. That is known as soon as the step's coin is seen, not when this
- * payment's time to live runs out.
- *
- * Only a step its own line can name is believed: its coin is worked out from
- * the line with the vault's secret, and it counts only when the chain holds
- * that coin, holds none of the notes the line names, and does not hold this
- * payment's own change. A line identical to this payment's is this payment.
- * For a payment that kept no change, and so left no coin of its own to look
- * for, a line whose first note is one this payment spends counts at once: a
- * coin names the note it was made from, so that coin on the chain says this
- * payment's note went into another step, and this payment cannot have landed.
- * A line that names this payment's note only beside its first counts only once
- * this payment is established as not landed (`notLanded`: its own transaction
- * refused, or unseen past its window): that coin names the other note, which
- * another step may have spent, so until then it cannot say this payment did
- * not land, and a payment that paid never reads as payable again.
+ * The step another holder made that spent a note this payment spends and landed, so this payment never can: believed
+ * only when its coin is on the chain, none of its notes are, and this payment's own change is absent.
  */
 async function overtakenBy(
   doors: PayoutDoors,
@@ -152,11 +135,7 @@ async function overtakenBy(
   });
   const heldOf = async (coin: NoteOnTheWire): Promise<string> =>
     lowerOf((await doors.builder.commitments({ vault, coin })).held);
-  /*
-   * **THIS PAYMENT'S OWN CHANGE ON THE CHAIN SAYS IT LANDED**, whatever any other line says: a coin's commitment
-   * names the first note it was made from and what it holds, not every note beside it, so another step's coin is
-   * believed only while this payment's own change is absent.
-   */
+  /* This payment's own change on the chain says it landed, whatever another line says: a coin's commitment names only its first note. */
   if (p.change !== null && onChain.has(await heldOf(p.change))) return null;
   const journal = new PaymentJournalInStore(
     doors.records('payment-journal'),
@@ -224,13 +203,8 @@ async function overtakenBy(
 }
 
 /**
- * **WHEN ANOTHER STEP SPENT A NOTE THIS ONE SPENDS AND LANDED, THAT STEP IS
- * RECORDED AS THE CHAIN HOLDS IT**: every note it spent gone, its coin added
- * under the transaction that made it. Asked of a step on its way wherever it
- * is settled - when this browser looks again, and while a payment that kept no
- * change is watched for and its own transaction is not seen yet - so a step
- * another holder made is never recorded as this one. `notLanded` as
- * `overtakenBy` takes it. `true` when it was.
+ * Records the step that overtook this payment as the chain holds it, so a step another holder made is never recorded as
+ * this one; `true` when there was one. `notLanded` as `overtakenBy` takes it.
  */
 export async function recordedIfOvertaken(
   doors: PayoutDoors,
@@ -246,8 +220,8 @@ export async function recordedIfOvertaken(
   await recordPayment(
     doors,
     vault,
-    overtaken.spent as Hex,
-    overtaken.further as Hex[],
+    overtaken.spent,
+    overtaken.further,
     overtaken.amount,
     overtaken.kept,
     overtaken.createdIn
@@ -289,7 +263,7 @@ async function settledWithNoChange(
     }
     throw new PaymentStillInFlight(vault, p.txRef, until, 'a note it spends is still held on the chain');
   }
-  /* **ONLY ITS OWN TRANSACTION SAYS IT LANDED.** */
+  /* Only its own transaction says it landed. */
   const own = await ownPaymentOnChain(doors, vault, p);
   if (own.of === 'landed') {
     await recordPayment(
@@ -332,43 +306,8 @@ async function settledWithNoChange(
 }
 
 /**
- * **WHAT BECAME OF A PAYMENT THIS BROWSER SENT AND HAS NOT YET RECORDED.**
- *
- *   · the vault's record no longer holds the note it spent (this browser or
- *     another signer recorded it): nothing to record, and it is forgotten;
- *   · the chain still holds that note: nothing spent it yet. Once the
- *     payment's window (`paymentLandsBy`) has passed it never will, and it is
- *     forgotten; until then `PaymentStillInFlight`;
- *   · the chain no longer holds that note and the payment left no change: it
- *     landed only when the chain shows its own transaction, by the identifiers
- *     it kept, take effect in the part that carries this vault's payout. Then
- *     its notes are taken out of the record and nothing is added. Its notes
- *     leaving is never enough: another step may have spent them. Refused, or
- *     unseen on a clean look past its window, it never landed: a step the
- *     journal names that spent its note, first or beside another, is written
- *     into the record as below, and otherwise it is forgotten and the next
- *     open's rebuild files the coin of whatever spent the note. Unseen inside
- *     its window, or when the chain could not be asked, `PaymentStillInFlight`.
- *     A record that names no transaction of its own, or whose transaction the
- *     chain answers about in a way this cannot read, is let go as
- *     `not-matched` once its window has passed;
- *   · the chain no longer holds that note and the transaction that made the
- *     payment's change can be read: the note goes and the change is added
- *     under that transaction, found by the change's own commitment when the
- *     send named none. It is the vault's coin whichever payment made it: two
- *     payments of one amount out of one note make the same change;
- *   · the chain no longer holds that note because another step the vault's
- *     payment journal names spent it - a merge made while this payment was on
- *     its way - and that step's coin is on the chain: this payment can never
- *     land. The step is written into the record as the chain holds it, this
- *     payment is forgotten at once, and the person can be paid again from the
- *     record as it now stands;
- *   · the chain no longer holds that note and, once the time to live has
- *     passed, the vault's history, read in full, holds no such change: this
- *     payment never landed and something else spent the note. It is
- *     forgotten, and the record is left for whoever made that payment.
- *
- * Nothing is recorded that the chain does not show.
+ * Settles a payment this browser sent and has not yet recorded, by what the chain shows: landed, overtaken by another
+ * step, or never landed. Nothing is recorded that the chain does not show.
  */
 export async function settlePaymentInFlight(
   doors: PayoutDoors,
@@ -429,25 +368,16 @@ export async function settlePaymentInFlight(
     await forget();
     return { state: 'recorded', createdIn: found.createdIn };
   }
-  /*
-   * The vault's history listing no transaction for the change is believed only
-   * when this device's own read of the chain holds that change nowhere either.
-   */
-  const bareHex = (h: string) => h.toLowerCase().replace(/^0x/u, '');
+  /* The vault's history listing no transaction for the change is believed only when this device's own read holds it nowhere either. */
   const changeOnChain =
-    (seen.notes ?? []).some((n) => bareHex(n) === bareHex(heldChange)) ||
-    (seen.everCreated ?? []).some((c) => bareHex(c) === bareHex(output));
+    (seen.notes ?? []).some((n) => bare(n) === bare(heldChange)) ||
+    (seen.everCreated ?? []).some((c) => bare(c) === bare(output));
   if (found.listed === 'none' && past && !changeOnChain) {
     await forget();
     return { state: 'spent-elsewhere' };
   }
-  /*
-   * **A CHANGE THE CHAIN SHOWS AND THE VAULT WORKER WILL NOT NAME, PAST ITS
-   * TIME TO LIVE.** Waiting will not change it. It is let go, so payments go
-   * on; the vault's record still holds the note it spent, which the chain no
-   * longer does, and a payment that would spend that note says the record has
-   * to be rebuilt from the company's records, which names the change again.
-   */
+  /* A change the chain shows and the vault worker will not name, past its time to live, is let go so payments go on;
+     a payment spending that note says the record must be rebuilt. */
   if (found.state === 'unknown' && past) {
     await forget();
     return { state: 'not-matched' };
@@ -463,14 +393,3 @@ export async function settlePaymentInFlight(
     { unread: found.state !== 'unknown' && (found.listed !== 'none' || changeOnChain) }
   );
 }
-
-/**
- * What a failure after a step was sent is called in the notice that the step
- * may have been sent. A failed ask of the vault worker is named by its reason
- * alone: its own sentence tells the person to try again, which a notice that
- * must stop a second payment may never say.
- */
-export const whyAfterTheSend = (e: unknown): string =>
-  e instanceof VaultAskFailed
-    ? `this page's check of it did not finish (${e.reason}${e.reason === 'answered' && e.workerName !== undefined ? `, ${e.workerName}` : ''})`
-    : ((e as Error)?.message ?? String(e));

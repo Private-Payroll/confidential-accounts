@@ -1,4 +1,5 @@
 import { Alert, AlertDescription, AlertTitle, useText } from 'vaults-ui';
+
 import { ACT_REFUSAL, type ActRefusal } from './adapters/refusal-codes.js';
 
 /** Why an action on a company did not happen, and what to do about it, in the person's language. */
@@ -27,6 +28,7 @@ export function ActRefused({ why }: { why: ActRefusal }) {
     [ACT_REFUSAL.gaveUp]: t('act.refused.gaveUp'),
     [ACT_REFUSAL.silent]: t('act.refused.silent'),
     [ACT_REFUSAL.noKeysHere]: t('act.refused.noKeysHere'),
+    [ACT_REFUSAL.seatKeptUnread]: t('act.refused.seatKeptUnread'),
     [ACT_REFUSAL.committeeDisagrees]: t('act.refused.committeeDisagrees'),
     [ACT_REFUSAL.nothingToSign]: t('act.refused.nothingToSign'),
     [ACT_REFUSAL.nothingSent]: t('act.refused.nothingSent'),

@@ -1,42 +1,56 @@
-/**
- * Whether a wallet typed by its address may be invited to a seat on a company: refused when a seat on the chain, an
- * invitation the chain holds open, or one written down whose raise may still land already names that wallet's coin key.
- * The facts come from the company's proposals as the service lists them, judged against its anchored records, and from
- * the chain as the person's own wallet reads it; a fact this device cannot read refuses rather than lets the address through.
- */
-import type { Hex } from '../../../src/core/crypto.js';
+/** Whether a wallet typed by its address may be invited to a seat on a company, judged from the company's proposals,
+ * its anchored records and the chain; a fact this device cannot read refuses rather than lets the address through. */
 import type { KeysHeld } from '../../../src/core/company-key.js';
+import type { Hex } from '../../../src/core/crypto.js';
+import { addressesInvitedIn, type AddressInvited, raiseHoldsWhatItNamesAt } from '../../../src/core/proposal-filing.js';
+import type { InviteAddressOf } from '../../../src/core/seat-address.js';
 import type { SealedProposal } from '../../../src/core/types.js';
-import { addressesInvitedIn, type AddressInvited } from '../../../src/core/proposal-filing.js';
-import { raisesStillHolding, sittingSigningKeysIn } from './filed-raise-still-holds.js';
-import { kindAsked, listedHere } from './vault-page-doors.js';
-import type { CompanyRecordsHere } from './run-rebuilt-here.js';
-import { rosterHere, type RosterDoors, type RosterReads } from './roster-here.js';
-import { seatsTakenAsked } from './seat-not-read-on-the-chain.js';
 import type { GovernanceDoors } from './company-change-on-device.js';
+import { raisesStillHolding, sittingSigningKeysIn } from './filed-raise-still-holds.js';
+import { type RosterDoors, rosterHere, type RosterReads } from './roster-here.js';
+import type { CompanyRecordsHere } from './run-rebuilt-here.js';
+import { seatsTakenAsked } from './seat-not-read-on-the-chain.js';
+import { kindAsked, listedHere } from './vault-page-doors.js';
+
+export type { InviteAddressOf } from '../../../src/core/seat-address.js';
+
 /** Why nobody is invited when the chain could not be read for the seat an earlier invitation of the address took. */
 const NOT_READ =
   'this device could not read from the network which seat an earlier invitation of this address took, so it invites nobody. ' +
   'Reload the page and try again';
 
-export type { InviteAddressOf } from '../../../src/core/seat-address.js';
-import type { InviteAddressOf } from '../../../src/core/seat-address.js';
+/**
+ * Why an invitation written down and not yet on the chain still holds its address, or null. Only seats that sit now
+ * count, so a removed seat cannot keep refiling to hold an address; an unread chain time refuses rather than lets it by.
+ */
+const filedInvitationRefusal = async (
+  filed: readonly AddressInvited[],
+  chainTime: (() => Promise<number>) | undefined
+): Promise<string | null> => {
+  const holding = await raisesStillHolding(filed, chainTime, (by, at) => raiseHoldsWhatItNamesAt(by, at, 'governance'));
+  if (holding === 'time-not-read') {
+    return (
+      "the network's time could not be read to tell whether another invitation for this address, written down but not yet " +
+      'on the network, may still reach it. Try again in a minute'
+    );
+  }
+  if (holding.length === 0) return null;
+  const until = new Date(Math.max(...holding.map((x) => Number(x.raiseBy) * 1000)))
+    .toISOString()
+    .slice(0, 16)
+    .replace('T', ' ');
+  return (
+    'another invitation for this address was written down but is not on the network yet, and it may still reach the network ' +
+    `until ${until} UTC, by the network's clock. Try again after that time. If it shows on the network first, the signer who ` +
+    'raised it withdraws it from the Proposals page before you invite this address again'
+  );
+};
 
 /**
- * **WHY AN ADDRESS MAY NOT BE INVITED TO A SEAT HERE AGAIN, OR NULL.** The words returned complete a sentence that
- * begins "this invitation was not made:". The coin key of the address typed is named by a proposal of the company's to
- * add a seat (`addressesInvitedIn`, each bound to its own commitment, read from the list the service gives only once
- * every proposal the company's anchored records name is in it, `listedHere`) whose seat the chain holds (`invitedSeats`,
- * asked through `seatsTakenAsked`, then the account's holders as that one directory read read them), or whose proposal
- * the chain holds open, approved or not (`roundsOnChain`), or whose proposal is written down and not yet on the chain
- * while its raise may still land, by the chain's time (`chainTime`), within one raise window
- * (`raiseHoldsWhatItNamesAt`). One wallet seated twice approves twice, and the approving devices see only a commitment
- * under a fresh salt, so the refusal is made here, from the company's own proposals and the chain. A proposal the chain
- * closed without a seat, never held past its raise's deadline, whose record does not say when it was written, or whose
- * seat has since left the account, holds the address no more. A coin key the roster this device believes records for a
- * seat (`seated`, read from the roster here) is held too, whatever the proposals served say. `except` is the proposal
- * this device is raising again or approving, or, for a seat named by its leaf, every proposal for that same leaf. Refuses to say yes when this device cannot read the chain for it; a seat
- * read not made or refused throws what `seatsTakenAsked` throws.
+ * Why an address may not be invited to a seat here, completing "this invitation was not made:", or null. One wallet
+ * seated twice approves twice, and approvers see only a commitment under a fresh salt, so the refusal is made here.
+ * @param except the proposal being raised again or approved, or every proposal for the same seat leaf
+ * @throws what `seatsTakenAsked` throws when the seat read is not made or is refused
  */
 export async function addressSeatedOrInvitedRefusal(
   reads: {
@@ -102,47 +116,13 @@ export async function addressSeatedOrInvitedRefusal(
   );
 }
 
-/**
- * Why an invitation written down and not yet on the chain still holds its address, or null: one of `filed` (each filed by
- * a seat that sits now, so a seat since removed cannot keep refiling to hold an address) whose raise may still land by
- * the chain's time (`raisesStillHolding`). A record that does not say when it was written holds nothing, since no
- * deadline can be read from it. When the chain's time cannot be read while
- * a record with a deadline is waiting, it refuses with words to try again rather than letting the address through.
- */
-const filedInvitationRefusal = async (
-  filed: readonly AddressInvited[],
-  chainTime: (() => Promise<number>) | undefined
-): Promise<string | null> => {
-  const holding = await raisesStillHolding(filed, chainTime);
-  if (holding === 'time-not-read') {
-    return (
-      "the network's time could not be read to tell whether another invitation for this address, written down but not yet " +
-      'on the network, may still reach it. Try again in a minute'
-    );
-  }
-  if (holding.length === 0) return null;
-  const until = new Date(Math.max(...holding.map((x) => Number(x.raiseBy) * 1000)))
-    .toISOString()
-    .slice(0, 16)
-    .replace('T', ' ');
-  return (
-    'another invitation for this address was written down but is not on the network yet, and it may still reach the network ' +
-    `until ${until} UTC, by the network's clock. Try again after that time. If it shows on the network first, the signer who ` +
-    'raised it withdraws it from the Proposals page before you invite this address again'
-  );
-};
-
 /** The coin keys the roster this device believes records for the seats it holds active. */
 const coinKeysSeatedHere = (roster: RosterDoors) => async (): Promise<string[]> =>
   (await rosterHere(roster)).account.signers
     .filter((x) => x.status === 'active' && typeof x.coinPublicKey === 'string')
     .map((x) => x.coinPublicKey!.toLowerCase());
 
-/**
- * What `addressSeatedOrInvitedRefusal` reads, from a seat's governance doors: the company's proposals and anchored
- * records with the chain's holders they were read against, the chain's rounds and seats, the coin keys the roster here
- * records, and the chain's time when given.
- */
+/** What `addressSeatedOrInvitedRefusal` reads, taken from a seat's governance doors and the chain's time when given. */
 export const addressReadsOf = (
   doors: GovernanceDoors & { readonly roster: RosterDoors },
   chainTime: (() => Promise<number>) | undefined

@@ -1,29 +1,20 @@
-/**
- * **THE RECOVERY WINDOW AS THIS DEVICE READS IT**, from the company's records through its service, every version judged
- * against the company's directory and the chain, folded at the seat bar (`recoveryWindowInForceOf`). Read whole or not
- * at all: a version the records name that the service did not give, a version that does not open here, or a chain read
- * with no seat bar is said as unread, never as no window.
- *
- * The wallet reads it in its upkeep and keeps it beside the last records it checked (`KeptRecoveryWindow`), so a
- * recovery, which asks the service nothing, holds the window as of the batch it resumes from. The page reads it to show
- * the window and to offer only waits within it.
- */
-import type { ServiceOpener } from '../../../src/midnight/company-service-record.js';
+/** The recovery window as this device reads it from the company's records, read whole or said as unread, never as no window. */
 import type { Hex } from '../../../src/core/crypto.js';
+import type { ServiceOpener } from '../../../src/midnight/company-service-record.js';
 import { companyRecordEntry, recordKeyOf } from '../../../src/midnight/record-manifest.js';
 import {
   openRecoveryWindow,
   RECOVERY_WINDOW_RECORD,
   recoveryWindowInForceOf,
+  type WindowChange,
   windowMessage,
   windowOpenedWithTheCompanyKey,
-  type WindowChange,
   type WindowVersion
 } from '../../../src/midnight/recovery-window-record.js';
 import {
   fromCompanyWire,
-  verifiedCompanyFiler,
-  type SealedCompanyRecord
+  type SealedCompanyRecord,
+  verifiedCompanyFiler
 } from '../../../src/midnight/sealed-record-wire.js';
 import { companyRecordKey, type DirectorySeat } from '../../../src/midnight/seat-directory.js';
 import { barReadable, quorumOf } from '../../../src/midnight/seat-quorum.js';
@@ -31,8 +22,8 @@ import type { CompanyKeyHere } from './company-key-here.js';
 import type { ServiceReach } from './company-service-here.js';
 import { countAsAnchoredFor, versionsWithheldIn } from './signed-record-here.js';
 import type { KeptRecoveryWindow, RecoveryWindowsKeptStore } from './tree-kept-here.js';
-import { judgeIn, type DirectoryHere } from './vault-page-doors.js';
 import { saidWithoutStop } from './vault-info-here.js';
+import { type DirectoryHere, judgeIn } from './vault-page-doors.js';
 
 /** A change of the window: its length, its number and the version it is filed at. */
 interface WindowSeen {
@@ -66,9 +57,8 @@ export interface WindowRead extends WindowNamed {
 }
 
 /**
- * Why the window was not read here. `noKey`: the records name a version this device holds no key to open, the one
- * case a device keeps the window as unread. Any other failure (the service, the directory, a count) leaves it as kept.
- * `at` and `named` are given whenever the directory was read.
+ * Why the window was not read here. `noKey` is the one case a device keeps the window as unread: a version it holds no
+ * key to open. `at` and `named` are given whenever the directory was read.
  */
 interface WindowUnread extends Partial<WindowNamed> {
   readonly unread: string;
@@ -86,8 +76,8 @@ const MISSING = (version: number): string =>
   'Reload, and if it happens again the service is withholding it';
 const AS_ANCHORED_UNREAD =
   "who held the company's account when the records anchored a version of the recovery window could not be read, so no signature on it is counted";
-const NO_KEY = (version: number, epoch: number): string =>
-  `version ${version} of the recovery window was sealed under the company's key at epoch ${epoch}, which this device does not hold`;
+const NO_KEY = (version: number): string =>
+  `version ${version} of the recovery window was sealed under a key of the company that this device does not hold`;
 
 const windowOpenerOf = (
   accountId: string,
@@ -108,8 +98,8 @@ const namedIn = (here: DirectoryHere): WindowNamed => ({
 });
 
 /**
- * **THE WINDOW READ.** Every version the service gives, judged and folded; unread rather than guessed. `anchoredOnly`
- * folds only the versions the records anchor up to the head read, as the window a recovery from that head holds.
+ * The window read: every version the service gives, judged and folded; unread rather than guessed. `anchoredOnly`
+ * folds only the versions the records anchor up to the head read.
  */
 export async function recoveryWindowHere(
   r: WindowReach,
@@ -130,10 +120,8 @@ export async function recoveryWindowHere(
   }
   const named = namedIn(here);
   try {
-    const [b] = (await r.records([{ kind, id, every: true }])) as readonly (
-      { versions?: unknown } | null | undefined
-    )[];
-    const given = b?.versions;
+    const [b] = await r.records([{ kind, id, every: true }]);
+    const given = typeof b === 'object' && b !== null && 'versions' in b ? b.versions : undefined;
     const served: SealedCompanyRecord[] = Array.isArray(given)
       ? given.map((m) => fromCompanyWire(m, { company: r.accountId, kind, id }).sealed)
       : [];
@@ -150,6 +138,16 @@ export async function recoveryWindowHere(
     return { ...named, unread: saidWithoutStop(e) };
   }
 }
+
+/** Whether this device holds the company's key at `epoch`; a version sealed under a key it lacks is unread here. */
+const holdsTheKeyAt = (keys: Pick<CompanyKeyHere, 'keyAt'>, epoch: number): boolean => {
+  try {
+    keys.keyAt(epoch);
+    return true;
+  } catch {
+    return false; /* keyAt throws only when this device holds no key at that epoch, which is the answer asked */
+  }
+};
 
 /** The window from the versions served and the directory read, as `recoveryWindowHere` judges them. */
 function windowFromVersions(
@@ -179,8 +177,7 @@ function windowFromVersions(
   const versions: WindowVersion[] = [];
   for (const rec of filed) {
     const change = openRecoveryWindow(rec, opener);
-    if (change === null && !holdsTheKeyAt(keys, rec.keyEpoch))
-      return { unread: NO_KEY(rec.version, rec.keyEpoch), noKey: true };
+    if (change === null && !holdsTheKeyAt(keys, rec.keyEpoch)) return { unread: NO_KEY(rec.version), noKey: true };
     versions.push({ version: rec.version, filer: verifiedCompanyFiler(rec), change });
   }
   const now = {
@@ -222,24 +219,8 @@ function windowFromVersions(
 }
 
 /**
- * Whether this device holds the company's key at `epoch`. A version that does not open although it does was sealed
- * wrong for every device, and is folded as not opened; one sealed under a key this device lacks is unread here.
- */
-const holdsTheKeyAt = (keys: Pick<CompanyKeyHere, 'keyAt'>, epoch: number): boolean => {
-  try {
-    keys.keyAt(epoch);
-    return true;
-  } catch {
-    return false; /* keyAt throws only when this device holds no key at that epoch, which is the answer asked */
-  }
-};
-
-/**
- * **THE WINDOW KEPT BESIDE THE LAST RECORDS THIS WALLET CHECKED**, under the head the same directory read stood on.
- * A window read is kept as read: the length in force, or null for none. Unread is kept only when the records name a
- * version this device holds no key to open. Any other failure keeps what was kept, unless the directory was read and
- * names no version of the window at all (kept as none in force), or names none anchored after the head kept before
- * (that window carried forward to the new head).
+ * The window kept beside the last records this wallet checked, under the head the same read stood on: kept as read, as
+ * unread only for a version it holds no key to open, and otherwise what was kept before.
  */
 export async function keepRecoveryWindowHere(
   accountId: string,

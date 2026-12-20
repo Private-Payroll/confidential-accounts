@@ -1,18 +1,17 @@
 /** A private deposit's coin is chosen on the signer's own device; the server is sent only sealed records it cannot open. */
 import { canonical, type Hex } from '../../../src/core/crypto.js';
 import {
-  currentDepositNonceKey,
   keepsEveryEpochOf,
   type NonceSecretReader,
   type OpenedNonceSecrets,
   openNonceSecrets,
-  recordsKeypairFrom,
   refileNonceSecret,
   startNonceSecret,
   startNonceSecretAgain
 } from '../../../src/midnight/company-nonce-secret.js';
-import { claimNewDepositCoin, type DepositCoin, type DepositMoney } from '../../../src/midnight/deposit-nonce.js';
+import type { OwnCopyOpener } from '../../../src/midnight/on-chain-seal.js';
 import type { WireRecord } from '../../../src/midnight/sealed-record-wire.js';
+import type { VaultCoin } from '../../../src/midnight/vault-coins.js';
 import {
   attemptKey,
   DepositJournalInStore,
@@ -30,7 +29,6 @@ import {
   type PassedOverVersion,
   type PoolSigner,
   sealedCoin,
-  SealedNotePool,
   type SealedPageKind,
   type SealedPages,
   type SealedPool,
@@ -38,7 +36,7 @@ import {
   sealPool
 } from '../../../src/midnight/vault-pool.js';
 import { versionsAsFiledOf } from './http-sealed-pool-store.js';
-import { secretMustChange } from './who-holds-the-vaults-secret.js';
+import { nonceSecretOpenerOf } from './own-copy-opened.js';
 
 /** The signer this device acts for, with what their device holds. */
 export interface DeviceSigner {
@@ -48,29 +46,12 @@ export interface DeviceSigner {
   readonly wrappingSecret: Hex;
   /** The key their wallet released for the vault's company. */
   readonly companyKey: Uint8Array;
+  /** Opens their seat's sealed copy of a vault's secret; only the wallet, which holds the seat's sealing key, gives one. */
+  readonly ownCopy?: OwnCopyOpener;
 }
 
 /** Where this device reads and files a vault's records: the product's server, sealed. */
 export type DeviceRecords = (record: WireRecord) => SealedPoolStore;
-
-/** What the chain says about the vault, read on this device before a deposit. */
-export interface VaultAsRead {
-  /** The ledger's commitment of every coin the chain has ever created for the vault. */
-  readonly everCreated: ReadonlySet<string>;
-  /** The ledger's commitment of a coin owned by the vault. */
-  readonly outputCommitmentOf: (coin: DepositCoin) => Promise<string> | string;
-  /**
-   * Whether `secret` is the one the vault's commitment on the chain names, in
-   * the same state the deposit is built against.
-   */
-  readonly secretIsTheVaults: (secret: Hex) => Promise<boolean> | boolean;
-  /** Whether the vault holds this coin now. */
-  readonly heldNow: (coin: DepositCoin) => Promise<boolean> | boolean;
-  /** The removals and re-seats the company's account has counted, read after the vault. */
-  readonly removals: number;
-  /** The account's removal count before the block that set the vault's secret (`whenTheSecretWasSetHere`). */
-  readonly secretSet: () => Promise<number>;
-}
 
 /** A deposit refused because a signer has left since the vault's secret was set and may hold it; it clears once a signer
  * who stays has the new secret set and filed, or the record filed again with the account's count. */
@@ -86,17 +67,11 @@ export class VaultSecretBeingChanged extends Error {
   }
 }
 
-/** The public half of this signer's records key, which is what other signers wrap the vault's nonce secret to. */
-export const recordsReaderOf = (companyKey: Uint8Array): NonceSecretReader => ({
-  publicKey: recordsKeypairFrom(companyKey).publicKey
-});
-
-/** Starts a vault's nonce secret here, filed only sealed and wrapped to every signer given (this one included), good for
- * the account's removal count `removals`. */
+/** Starts a vault's nonce secret here, filed only sealed to every seat given (this one's included), good for the
+ * account's removal count `removals`. */
 export async function startVaultNonceSecretOnThisDevice(
   vault: Hex,
-  me: DeviceSigner,
-  others: readonly NonceSecretReader[],
+  readers: readonly NonceSecretReader[],
   records: DeviceRecords,
   /** Every coin the chain has ever created for the vault, as read now. */
   everCreated: ReadonlySet<string>,
@@ -120,7 +95,7 @@ export async function startVaultNonceSecretOnThisDevice(
         'private deposit from this device: deposit into a new vault instead.'
     );
   }
-  const made = startNonceSecret(vault, [recordsReaderOf(me.companyKey), ...others], removals);
+  const made = startNonceSecret(vault, readers, removals);
   await store.put(vault, made);
   return made;
 }
@@ -149,7 +124,7 @@ export async function fileTheChainsSecretAsTheNewest(input: {
   readonly secretIsTheVaults: (secret: Hex) => Promise<boolean> | boolean;
 }): Promise<ChainsSecret> {
   const store = input.records('nonce-secret');
-  const opener = recordsKeypairFrom(input.me.companyKey);
+  const opener = nonceSecretOpenerOf(input.me);
   const newestSecretOf = (rec: SealedPool): Hex | null => {
     try {
       const opened = openNonceSecrets(rec, input.vault, opener);
@@ -512,8 +487,7 @@ export async function fileThePoolTheChainHolds(input: FiledAgainFromTheChain): P
  * chain has made nothing for, and refused when another version was filed since. */
 export async function startVaultNonceSecretAgainOnThisDevice(
   vault: Hex,
-  me: DeviceSigner,
-  others: readonly NonceSecretReader[],
+  readers: readonly NonceSecretReader[],
   records: DeviceRecords,
   everCreated: ReadonlySet<string>,
   filed: SealedPool,
@@ -531,75 +505,58 @@ export async function startVaultNonceSecretAgainOnThisDevice(
       'another secret was filed for this vault while this one was being checked. Nothing is written; try again.'
     );
   }
-  const made = startNonceSecretAgain(filed, vault, [recordsReaderOf(me.companyKey), ...others], removals);
+  const made = startNonceSecretAgain(filed, vault, readers, removals);
   await store.put(vault, made);
   return made;
 }
 
-/** Chooses a private deposit's coin on this device, files its journal line sealed and signed, and returns the coin for
- * this device to build the deposit's transaction with. */
+/** What the chain shows at one block for a new deposit: its coin and sender scalar, and the account's removal count now
+ * beside the one the vault's current secret was made under. */
+export interface DepositCoinRead {
+  readonly coin: VaultCoin;
+  readonly sender: bigint;
+  readonly secretMadeAt: number;
+  readonly removals: number;
+}
+
+/** A private deposit's coin, and whether its line was filed for the deposit page's check panel. */
+export interface DepositCoinChosen extends DepositCoinRead {
+  readonly journalled: boolean;
+}
+
+/** Files a private deposit's coin, made against the vault's deposit key on the chain, in its journal sealed and signed,
+ * and returns it for this device to build the deposit with; refused before anything is filed when a signer has left. */
 export async function depositCoinOnThisDevice(input: {
   readonly vault: Hex;
-  readonly money: DepositMoney;
   readonly me: DeviceSigner;
-  /** Everybody the pool and the journals are wrapped to. */
+  /** Everybody the journal is wrapped to. */
   readonly signers: () => Promise<readonly PoolSigner[]>;
   readonly records: DeviceRecords;
-  readonly chain: VaultAsRead;
-}): Promise<{ readonly coin: DepositCoin; readonly slot: number; readonly epoch: number }> {
-  const { vault, me } = input;
-  const opener = recordsKeypairFrom(me.companyKey);
-  /* Only the newest version: a signer with no copy in it has left, and a deposit under a secret they can still open is one
-   * they could go on confirming. */
-  const newest = await input.records('nonce-secret').get(vault);
-  if (newest === null) {
-    throw new Error(
-      'this vault has no nonce secret yet, so a private deposit would be one the company could not name ' +
-        'again. Nothing is filed or deposited. Start the vault\x27s nonce secret first.'
-    );
-  }
-  const secrets = openNonceSecrets(newest, vault, opener);
-  if (!Number.isSafeInteger(input.chain.removals) || input.chain.removals < 0) {
+  readonly chain: DepositCoinRead;
+  readonly now?: () => number;
+}): Promise<DepositCoinChosen> {
+  const { vault, me, chain } = input;
+  const counted = (n: number) => Number.isSafeInteger(n) && n >= 0;
+  if (!counted(chain.removals) || !counted(chain.secretMadeAt)) {
     throw new Error(
       'how many signers the company has removed was not read from the chain, so nothing is filed or deposited. Try again.'
     );
   }
-  /*
-   * **NO DEPOSIT UNDER A SECRET A LEAVER MAY HOLD, CHECKED BEFORE THE JOURNAL AND THE CLAIM**, so a refused deposit
-   * leaves no line. It rests on the chain's counts, never on what a version says of itself (`secretMustChange`).
-   */
-  if (
-    (await secretMustChange({ opened: secrets, chainRemovals: input.chain.removals, set: input.chain.secretSet })) !==
-    null
-  )
-    throw new VaultSecretBeingChanged(vault);
-  if (!(await input.chain.secretIsTheVaults(secrets.secrets[secrets.secrets.length - 1]!))) {
-    throw new Error(
-      'the secret the company\x27s records hold for this vault is not the one the vault holds on the chain, so a ' +
-        'deposit made under it could be traced by whoever made it. Nothing is filed or deposited; contact support.'
-    );
-  }
+  /* The vault's own check, made first so a refused deposit leaves no line. */
+  if (chain.secretMadeAt < chain.removals) throw new VaultSecretBeingChanged(vault);
   const journal = new DepositJournalInStore(
     input.records('deposit-journal'),
     vault,
     { id: me.signerId, wrappingSecret: me.wrappingSecret },
-    input.signers,
-    currentDepositNonceKey(secrets)
-  );
-  const pool = new SealedNotePool(
-    input.records('pool'),
-    { signerId: me.signerId, wrappingSecret: me.wrappingSecret },
     input.signers
   );
-  const { coin, slot } = await claimNewDepositCoin({
-    vault,
-    money: input.money,
-    journal,
-    nonceAt: (m, s) => journal.nonceAt(vault, m, s),
-    everCreated: input.chain.everCreated,
-    outputCommitmentOf: input.chain.outputCommitmentOf,
-    heldNow: input.chain.heldNow,
-    poolHoldsTheNonce: async (nonce) => (await pool.load(vault)).notes.some((n) => n.nonce === nonce)
-  });
-  return { coin, slot, epoch: secrets.epoch };
+  /* The line is for the check panel only: the coin is made from the chain's deposit key and the notes from its deposits. */
+  const journalled = await journal.file(vault, chain.coin, new Date((input.now ?? Date.now)()).toISOString()).then(
+    () => true,
+    () => {
+      /* a store that refuses the line or is gone does not stop the deposit */
+      return false;
+    }
+  );
+  return { ...chain, journalled };
 }

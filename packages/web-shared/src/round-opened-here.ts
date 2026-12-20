@@ -4,22 +4,21 @@
  */
 import { assetIdBytes, NO_ASSET } from '../../../src/core/assets.js';
 import { keyOf, type KeysHeld } from '../../../src/core/company-key.js';
-import { type Hex, parseCanonical, type Sealed, unseal } from '../../../src/core/crypto.js';
+import { type Hex, HEX64, parseCanonical, type Sealed, unseal } from '../../../src/core/crypto.js';
 import { paymentChecked } from '../../../src/core/device-raise.js';
 import type { StateChange } from '../../../src/core/ledger.js';
-import { paysCommitmentOf, raiseByOf, VAULT_START_KINDS } from '../../../src/core/proposal-filing.js';
+import { paysCommitmentOf, raiseByOf, raiseKindOf, VAULT_START_KINDS } from '../../../src/core/proposal-filing.js';
 import { openRecord } from '../../../src/core/sealed-records.js';
 import type { SealedProposal } from '../../../src/core/types.js';
 import { vouchedRefusal } from '../../../src/midnight/record-tree.js';
 import { FILING_REFUSAL, notOnTheChainNow } from '../../../src/midnight/seat-directory.js';
-import { governanceOpenedHere } from './governance-opened-here.js';
+import { governanceOpenedHere, type ProposalsServed } from './governance-opened-here.js';
 import type { OpenedRound } from './governed-call-builder.js';
-import type { GovernedCallService } from './governed-call-on-device.js';
 import { NotOpenedOnThisDevice } from './not-opened-on-this-device.js';
 import { oneOffMadeHere, OneOffRefused } from './one-off-here.js';
 import { proposalRefusalHere } from './proposal-believed-here.js';
 import { refuseWhatNoRoundMay, RoundRefusedHere } from './raise-checks-here.js';
-import { type CompanyRecordsHere, runRebuiltHere, signedStateHere } from './run-rebuilt-here.js';
+import { assetBlindingHere, type CompanyRecordsHere, runRebuiltHere } from './run-rebuilt-here.js';
 import type { SeatingReads } from './seat-request-here.js';
 import { judgeIn, kindAsked, listedHere, refusedForItsKey } from './vault-page-doors.js';
 export { NotOpenedOnThisDevice } from './not-opened-on-this-device.js';
@@ -33,7 +32,6 @@ const hasOneOffDoors = (
 ): records is RecordsForTheRound & Pick<CompanyRecordsHere, 'oneOffs' | 'payments'> =>
   records.oneOffs !== undefined && records.payments !== undefined;
 
-const HEX64 = /^[0-9a-f]{64}$/u;
 const hexOfBytes = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
 
 /**
@@ -74,7 +72,8 @@ const KINDS_A_DEVICE_ACTS_ON = new Set([
   'set-threshold',
   'set-vault-threshold',
   'set-spending-policy',
-  'set-policy-bar'
+  'set-policy-bar',
+  'pay-key'
 ]);
 
 const bytesOfHex = (h: string): Uint8Array => Uint8Array.from(h.match(/../gu)!.map((b) => parseInt(b, 16)));
@@ -151,7 +150,7 @@ async function withdrawalOpenedHere(
     salt,
     summary: envelope.summary,
     kind: envelope.kind,
-    ...(filedBy === null ? {} : { filedBy, raiseBy: raiseByOf(rec.createdAt) }),
+    ...(filedBy === null ? {} : { filedBy, raiseBy: raiseByOf(rec.createdAt, raiseKindOf(envelope.kind)) }),
     ...(removes === null ? {} : { removes })
   };
 }
@@ -207,7 +206,7 @@ async function madeOpenedHere(
     if (rec.filedBy !== undefined) {
       const paying =
         rebuilt.made.retry === undefined ? rebuilt.made.facts : rebuilt.made.retry.map((i) => rebuilt.made.facts[i]!);
-      const { assetBlinding } = await signedStateHere(records, accountId, viewingKey);
+      const assetBlinding = await assetBlindingHere(records, accountId, viewingKey);
       const pays = paysCommitmentOf(
         { vault: envelope.vault, asset: String(change.asset), payments: paying.map(paymentChecked) },
         change.salt,
@@ -287,7 +286,7 @@ async function filerHere(
 
 /** The proposal by that name among the company's records, as listed here: one the service withholds or does not hold is refused. */
 async function proposalHere(
-  service: GovernedCallService,
+  service: ProposalsServed,
   accountId: string,
   proposalId: string,
   records: RecordsForTheRound | undefined
@@ -341,7 +340,7 @@ function openedRecord(
     if (!forAWithdrawal && !KINDS_A_DEVICE_ACTS_ON.has(envelope.kind)) {
       throw new NotOpenedOnThisDevice(
         'This page acts on payroll runs, one-off payments from a vault, access for new signers, removing ' +
-          "a signer, changes to the approvals required by the company or by one of its vaults, and vaults' spending policies, and this " +
+          "a signer, changes to the approvals required by the company or by one of its vaults, vaults' spending policies and changes of the pay key, and this " +
           'proposal is none of those, so it cannot be approved from this device yet. Leave it unapproved.',
         { kind: envelope.kind }
       );
@@ -363,7 +362,7 @@ function openedRecord(
  * @throws {NotOpenedOnThisDevice} when anything in it cannot be read or checked here; nothing is built from it.
  */
 export async function openTheRoundHere(
-  service: GovernedCallService,
+  service: ProposalsServed,
   accountId: string,
   proposalId: string,
   viewingKey: KeysHeld,
@@ -453,6 +452,6 @@ export async function openTheRoundHere(
     ...(retirement === undefined ? {} : { retirement }),
     ...(made === undefined ? {} : { made }),
     ...(filedBy === null ? {} : { filedBy }),
-    ...(forARaise && filedBy !== null ? { raiseBy: raiseByOf(rec.createdAt) } : {})
+    ...(forARaise && filedBy !== null ? { raiseBy: raiseByOf(rec.createdAt, raiseKindOf(envelope.kind)) } : {})
   };
 }

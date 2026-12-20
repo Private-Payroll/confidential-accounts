@@ -169,7 +169,8 @@ const HERE = {
   mine: MINE,
   directory: async () => ({}),
   readers: { signers: SIGNERS },
-  records: () => ({})
+  records: () => ({}),
+  unread: new Map<string, unknown>()
 };
 
 /** The wallet's private deposit, ended done: its two steps told, one transaction relayed, and what it got to. */
@@ -1040,6 +1041,26 @@ describe('check my last deposit', () => {
     st.check = async () => ({ deposit: { state: 'none' }, named: 0, unnamed: 0, toName: 0 });
     expect(await m.checkMyLastDeposit('u1', aViewOf('c1'), VAULT)).toMatchObject({ of: 'checked', deposit: 'none' });
     expect(st.released).toBe(1);
+  });
+
+  it('says a vault whose copy could not be gathered off the chain as unread, with why, and checks nothing for it', async () => {
+    const { m } = await load();
+    let checked = 0;
+    st.check = async () => {
+      checked += 1;
+      return { deposit: { state: 'none' }, named: 0, unnamed: 0, toName: 0 };
+    };
+    st.seat = async () => ({
+      ...HERE,
+      unread: new Map([[VAULT.toLowerCase(), new Error('the indexer did not answer')]])
+    });
+    /* RED WHEN: a vault whose copy was not gathered is checked as though it held nothing, or said without the read's failure. */
+    expect(await m.checkMyLastDeposit('u1', aViewOf('c1'), VAULT)).toEqual({
+      of: 'refused',
+      why: 'did-not-finish',
+      reasons: ['the indexer did not answer']
+    });
+    expect(checked).toBe(0);
   });
 });
 

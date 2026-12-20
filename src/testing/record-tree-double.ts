@@ -2,6 +2,7 @@
  * what a device would be served, which a test can withhold, change or race. */
 import { CompactTypeBytes, CompactTypeMerkleTreeDigest, StateBoundedMerkleTree } from '@midnight-ntwrk/compact-runtime';
 import { seatBarOf } from 'midnight-identity/profile/records-key';
+import type { RemovalOnChain } from 'vaults-web-shared/account-rounds-read.js';
 import {
   type AccountDeployed,
   anchorHeadsAfter,
@@ -132,6 +133,12 @@ export interface FoundedWith {
   readonly account?: AccountHeld;
 }
 
+/** What a test anchored after its founding: each batch of the filings up to `upTo`, and each removal raised over a batch's head. */
+interface AnchoredAfter {
+  readonly batches: readonly { readonly upTo: number; readonly signingSecret: Hex }[];
+  readonly removals: readonly { readonly seat: string; readonly afterBatch: number; readonly seatBar: number }[];
+}
+
 /** Every kind a company's records hold: what a test's records are proven for when a read names none of its own. */
 const EVERY_KIND: readonly KindAsked[] = [
   ...COMPANY_RECORD_KINDS.map((kind) => ({ store: 'company' as const, kind })),
@@ -257,6 +264,7 @@ const directoryOfNobody = (
     holders,
     another: new Set(),
     leafOf: () => null,
+    retiredOnChain: () => null,
     at: (version) => (version === 0 ? { dir, digests: [] } : null)
   };
 };
@@ -278,7 +286,7 @@ export const deployedOnTheDevice = (seat: string, committee: readonly CommitteeK
   committee: committee.map((k) => ({ tag: k.tag, value: k.value.toLowerCase() })),
   threshold: 1,
   updates: 0,
-  ranSecondStep: false
+  ranALaterStep: false
 });
 
 /** How a test's `founded` company's account was deployed: on its founding signer's device, unless the test says otherwise. */
@@ -312,12 +320,23 @@ const heldAsAsked = async (
   reader?: DirectoryBelieved,
   checked?: CheckedHeadsStore,
   /** What a lying service lists as not yet anchored, given what an honest one would and every entry it holds: the read must still drop what is not waiting. */
-  lists?: (honest: readonly ManifestEntry[], everyEntry: readonly ManifestEntry[]) => readonly ManifestEntry[]
+  lists?: (honest: readonly ManifestEntry[], everyEntry: readonly ManifestEntry[]) => readonly ManifestEntry[],
+  after: AnchoredAfter = { batches: [], removals: [] }
 ): Promise<RecordsHeldHere> => {
   const built = foundedTree(company, founded);
+  /* **A STAND-IN, NAMED**: who holds the account now is the founding seat alone at one approval, unless the test names others (`account`). */
+  const now = holdersOf(founded?.account ?? { approvals: 1, seats: founded === undefined ? [] : [founded.seat] });
+  const signed = (fs: readonly FiledBy[]) => fs.map((f) => signManifestEntry(company, f.entry, f.signingSecret));
+  const headAfterBatch: Hex[] = [];
+  let from = 0;
+  for (const b of after.batches) {
+    built.anchor(signed(filed.slice(from, b.upTo)), b.signingSecret, now, '2026-10-03T00:00:00.000Z');
+    headAfterBatch.push(built.at.head);
+    from = b.upTo;
+  }
   const kept = new TreeKept(built.headers);
   const entered = new Map<Hex, ManifestEntry>(built.entries.map((e) => [entryIdOf(e), e]));
-  const waiting = filed.map((f) => signManifestEntry(company, f.entry, f.signingSecret));
+  const waiting = signed(filed.slice(from));
   const tree: TreeService = {
     headersAfter: async (_, seq, limit) => headersPageOf(kept, (id) => entered.get(id), seq, limit),
     fileHeader: async () => {
@@ -330,8 +349,11 @@ const heldAsAsked = async (
       return honest === null || lists === undefined ? honest : [...lists(honest, every)];
     }
   };
-  /* **A STAND-IN, NAMED**: who holds the account now is the founding seat alone at one approval, unless the test names others (`account`). */
-  const now = holdersOf(founded?.account ?? { approvals: 1, seats: founded === undefined ? [] : [founded.seat] });
+  const removals: Record<string, RemovalOnChain[]> = {};
+  for (const r of after.removals) {
+    const head = headAfterBatch[r.afterBatch - 1] ?? built.heads.at(-1) ?? EMPTY_HEAD;
+    (removals[r.seat.toLowerCase()] ??= []).push({ proposal: '0e'.repeat(32), head, seatBar: r.seatBar });
+  }
   const onChain = async (): Promise<AnchorsOnChain> => ({
     /* Each founding header landed while the founding seat alone held the account, with no policy bar stored. */
     landed: built.headers.map((h, i) => ({
@@ -342,9 +364,10 @@ const heldAsAsked = async (
       at: Date.parse(h.at)
     })),
     now,
-    seatsNow: [...now.signers],
+    seatsNow: now.signers.filter((x) => removals[x] === undefined),
     deployed: founded === undefined ? null : deployedAs(founded),
-    vouching: []
+    vouching: [],
+    removals
   });
   const directory =
     reader === undefined
@@ -378,9 +401,14 @@ export const heldEntering = (
 
 /** For a directory's reads: what each read holds of the records `heldEntering` builds, for what that read asked, worked out again at each read. */
 export const anchoredEntering =
-  (company: string, filed: () => readonly FiledBy[] = () => [], founded?: FoundedWith): DirectoryHereDeps['anchored'] =>
+  (
+    company: string,
+    filed: () => readonly FiledBy[] = () => [],
+    founded?: FoundedWith,
+    after?: AnchoredAfter
+  ): DirectoryHereDeps['anchored'] =>
   async (directory, asked) =>
-    heldAsAsked(company, filed(), founded, asked ?? {}, directory);
+    heldAsAsked(company, filed(), founded, asked ?? {}, directory, undefined, undefined, after);
 
 /** One company's records as a test keeps them: each filing entered by its own filer (`enteredBy`), nothing anchored but a founded company's first header. */
 export const aCompanysRecords = (company: string, founded?: FoundedWith) => {
@@ -405,7 +433,20 @@ export const aCompanysRecords = (company: string, founded?: FoundedWith) => {
       }
     };
   };
-  return { filed, enteredBy, anchored: anchoredEntering(company, () => filed, founded) };
+  const after = {
+    batches: [] as AnchoredAfter['batches'][number][],
+    removals: [] as AnchoredAfter['removals'][number][]
+  };
+  return {
+    filed,
+    enteredBy,
+    /** Anchors every filing not anchored yet in a batch of its own, sent by the seat holding `signingSecret`. */
+    anchorTheFiled: (signingSecret: Hex) => after.batches.push({ upTo: filed.length, signingSecret }),
+    /** `seat`'s removal, carried, raised over the head the last batch left at a seat bar of `seatBar`. */
+    removalRaisedNow: (seat: string, seatBar: number) =>
+      after.removals.push({ seat, afterBatch: after.batches.length, seatBar }),
+    anchored: anchoredEntering(company, () => filed, founded, after)
+  };
 };
 
 /** The entries of every run and proposal served whose filer's secret is among `secrets`, each entered by that filer. */
@@ -464,10 +505,11 @@ export const onChainOf = (
   landed: readonly AnchorLanded[],
   held: Pick<AccountHeld, 'approvals' | 'seats'>,
   deployed: AccountDeployed | null = null,
-  vouching: readonly VouchingRun[] = []
+  vouching: readonly VouchingRun[] = [],
+  removals: AnchorsOnChain['removals'] = {}
 ): AnchorsOnChain => {
   const now = holdersOf(held);
-  return { landed, now, seatsNow: [...now.signers], deployed, vouching };
+  return { landed, now, seatsNow: [...now.signers], deployed, vouching, removals };
 };
 
 /** One account's anchor on a test's chain: moved only by a call naming the head and holders the account holds, each landing
@@ -491,6 +533,9 @@ export const aChainAnchor = (
   const head = (): Hex => (landed.length === 0 ? EMPTY_HEAD : (landed[landed.length - 1]!.head as Hex));
   /** The runs the account's history shows vouching for a head, as a case sets them. */
   const vouching: VouchingRun[] = [];
+  const removals: Record<string, RemovalOnChain[]> = {};
+  const removalsNow = (): AnchorsOnChain['removals'] =>
+    Object.fromEntries(Object.entries(removals).map(([seat, each]) => [seat, [...each]]));
   return {
     landed,
     vouching,
@@ -542,9 +587,14 @@ export const aChainAnchor = (
     landAt: (next: string): void => {
       landed.push({ head: next, seatBar: barOnATestChain(held()), height: landed.length + 1, at: clock() });
     },
+    /** A removal of `seat` the account carried, raised over `removal.head`, as the account's history shows it. */
+    carried: (seat: string, removal: RemovalOnChain): void => {
+      (removals[seat.toLowerCase()] ??= []).push(removal);
+    },
     /** The account's history now, as a wallet's indexer shows it. */
-    read: (): AnchorsOnChain => onChainOf([...landed], held(), deployedNow(), [...vouching]),
-    onChain: async (): Promise<AnchorsOnChain> => onChainOf([...landed], held(), deployedNow(), [...vouching])
+    read: (): AnchorsOnChain => onChainOf([...landed], held(), deployedNow(), [...vouching], removalsNow()),
+    onChain: async (): Promise<AnchorsOnChain> =>
+      onChainOf([...landed], held(), deployedNow(), [...vouching], removalsNow())
   };
 };
 
@@ -680,12 +730,14 @@ export const roundsOnATestChain = (
       readonly approvals: number;
       readonly approvedBy?: Iterable<string>;
       readonly raisedBy?: string;
+      readonly atRaise?: RoundOnChain['atRaise'];
       readonly opensAt?: number;
     }[]
   >,
   closedBy: (chainId: string) => readonly string[] = () => ['a call this test does not name']
 ): ((chainIds: readonly string[], seat?: string) => Promise<Record<string, RoundOnChain>>) => {
   const raised = new Map<string, number>();
+  const headAtRaise = new Map<string, Pick<RoundOnChain, 'atRaise'>>();
   return async (chainIds, seat) => {
     const now = await openNow();
     const open = new Map(now.map((p) => [p.id.toLowerCase(), p.approvals] as const));
@@ -695,12 +747,17 @@ export const roundsOnATestChain = (
     const held = new Map(now.map((p) => [p.id.toLowerCase(), p] as const));
     const at = Date.now();
     for (const id of open.keys()) if (!raised.has(id)) raised.set(id, at);
+    for (const [id, p] of held) {
+      if (p.atRaise === undefined || headAtRaise.has(id)) continue;
+      headAtRaise.set(id, { atRaise: p.atRaise });
+    }
     return Object.fromEntries(
       chainIds.map((asked) => {
         const id = asked.toLowerCase();
         const first = raised.get(id);
         const approvals = open.get(id);
         const mine = seat === undefined ? {} : { approvedHere: by.get(id)?.has(seat.toLowerCase()) ?? false };
+        const atRaise = headAtRaise.get(id) ?? {};
         const round: RoundOnChain =
           first === undefined
             ? { held: 'never', approvals: 0, ...mine }
@@ -711,12 +768,21 @@ export const roundsOnATestChain = (
                   raisedAt: first,
                   txRef: id,
                   ...mine,
+                  ...atRaise,
                   ...(held.get(id)?.opensAt === undefined ? {} : { opensAt: held.get(id)!.opensAt! }),
                   ...(seat === undefined || held.get(id)?.raisedBy === undefined
                     ? {}
                     : { raisedHere: held.get(id)!.raisedBy!.toLowerCase() === seat.toLowerCase() })
                 }
-              : { held: 'closed', approvals: 0, raisedAt: first, txRef: id, closedBy: closedBy(id), ...mine };
+              : {
+                  held: 'closed',
+                  approvals: 0,
+                  raisedAt: first,
+                  txRef: id,
+                  closedBy: closedBy(id),
+                  ...mine,
+                  ...atRaise
+                };
         return [id, round];
       })
     );
@@ -839,7 +905,8 @@ export const aTreeCompany = (
     now: held,
     seatsNow: [],
     deployed: null,
-    vouching: [...vouching]
+    vouching: [...vouching],
+    removals: {}
   });
   /** Keeps a header filed, as the service keeps one that follows a header it keeps; refused as the service refuses. */
   const keep = async (h: TreeHeader): Promise<void> => {

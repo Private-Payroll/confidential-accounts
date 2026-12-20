@@ -12,7 +12,8 @@ import { seatBlinding, type SeatOpening, type WalletKey } from '../core/seat-ope
 import type { SealedAccount } from '../core/types.js';
 import type { CompanyWritesAt } from '../db/company-at.js';
 import { MidnightCommitments } from '../midnight/commitments.js';
-import { directoryEntryMade, type DirectoryFiling } from '../midnight/seat-directory.js';
+import { retirementDigestOf } from '../midnight/retirement-digest.js';
+import { directoryEntryMade, type DirectoryFiling, type RetireChange } from '../midnight/seat-directory.js';
 import { accountAddressFrom } from './branded-ids.js';
 import { invitedAsRaised } from './invitation-approved.js';
 
@@ -152,9 +153,27 @@ export const directorySeats = () => {
         : {
             seats: { committee: [...h.committee], threshold: 1, seats: seats.filter((x) => h.seats.includes(x)) },
             approvals: 1,
-            seatBar: 1
+            seatBar: 1,
+            retiredOnChain: () => null
           };
     }
   };
   return directory;
 };
+
+/** What an account that carried no removal records for each seat's retirement: nothing. */
+export const noRetirementOnChain = async (seats: readonly string[]): Promise<ReadonlyMap<string, string | null>> =>
+  new Map(seats.map((seat) => [seat, null]));
+
+/** What an account that carried the removal of each seat `retirements` names records for it: that retirement's digest. */
+export const retirementsOnChain =
+  (company: string, retirements: readonly RetireChange[]) =>
+  async (seats: readonly string[]): Promise<ReadonlyMap<string, string | null>> => {
+    const recorded = new Map(
+      retirements.map(({ seat, statement, threshold }) => [
+        seat.toLowerCase(),
+        retirementDigestOf(company, seat, { statement, threshold })
+      ])
+    );
+    return new Map(seats.map((seat) => [seat, recorded.get(seat.toLowerCase()) ?? null]));
+  };

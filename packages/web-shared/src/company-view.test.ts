@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { ManifestEntry } from '../../../src/midnight/record-manifest.js';
 import type { RecordsAsked } from '../../../src/midnight/records-held.js';
-import { companyViewFor, ViewEnded, viewHeldOver } from './company-view.js';
+import { companyViewFor, viewHeldOver } from './company-view.js';
 import {
   A_HEADER,
   aDirectoryFiling,
@@ -29,6 +29,7 @@ import {
   holdersStandingOf,
   probe
 } from './company-view-probe.js';
+import { ViewEnded } from './company-view-probe.js';
 import {
   AskTooLong,
   type RecordWrite,
@@ -129,7 +130,7 @@ describe('a view reads each thing once, however many ask, and joins what is aske
   });
 
   it("lets go of the held answer, what is built on it and the chain's head once, for a body newer than it, and never twice", async () => {
-    let [held, chain, built] = [0, 0, 0];
+    let [held, chain, built, seats] = [0, 0, 0, 0];
     const view = companyViewFor(
       serviceSource(aService().call, COMPANY),
       {
@@ -149,12 +150,29 @@ describe('a view reads each thing once, however many ask, and joins what is aske
         built += 1;
         return built;
       });
-    await Promise.all([view.doors.onChain(), view.held(), layer(), view.newest([{ store: 'company', ...person(1) }])]);
+    const chainRead = () =>
+      view.layer('chain-read:invited-seats:a', async () => {
+        seats += 1;
+        return seats;
+      });
+    await Promise.all([
+      view.doors.onChain(),
+      view.held(),
+      layer(),
+      chainRead(),
+      view.newest([{ store: 'company', ...person(1) }])
+    ]);
     const newestBefore = view.counts()['newest']!;
     expect(await view.heldAgain()).toBe(true);
-    await Promise.all([view.doors.onChain(), view.held(), layer(), view.newest([{ store: 'company', ...person(1) }])]);
-    /* RED WHEN: the held answer, the directory built on it or the chain's head is kept, so a body read after it is judged by the same answer again. */
-    expect([held, chain, built]).toEqual([2, 2, 2]);
+    await Promise.all([
+      view.doors.onChain(),
+      view.held(),
+      layer(),
+      chainRead(),
+      view.newest([{ store: 'company', ...person(1) }])
+    ]);
+    /* RED WHEN: the held answer, the directory built on it, the chain's head or a read of the chain is kept, so a body read after it is judged by the same answer again. */
+    expect([held, chain, built, seats]).toEqual([2, 2, 2, 2]);
     /* RED WHEN: the newest versions the held read is judged with are kept from before. */
     expect(view.counts()['newest']).toBe(newestBefore + 1);
     /* RED WHEN: a second body refused as newer reads held again: one fresh read a view, so a service changing records cannot keep a step reading. */
@@ -174,37 +192,26 @@ describe('a view reads each thing once, however many ask, and joins what is aske
   });
 });
 
-describe("A VIEW READS WHO HOLDS THE ACCOUNT, THE COMMITTEE CHANGE OWED, THE VAULTS' READERS AND THE ROLES ONCE, AND SENDS THE CHANGE BY ITS OWN ROUTE", () => {
+describe('A VIEW READS WHO HOLDS THE ACCOUNT, THE COMMITTEE CHANGE OWED AND THE ROLES ONCE, AND SENDS THE CHANGE BY ITS OWN ROUTE', () => {
   it('reads each once, and the change owed and who holds the account again after the change is signed', async () => {
     const { service, view } = aView();
-    await Promise.all([
-      view.authority(),
-      view.authority(),
-      view.committeeChange(),
-      view.committeeChange(),
-      view.vaultKeys(),
-      view.vaultKeys()
-    ]);
-    expect(['/authority', '/committee-change', '/vault-keys'].map((end) => service.readsOf(end))).toEqual([1, 1, 1]);
+    await Promise.all([view.authority(), view.authority(), view.committeeChange(), view.committeeChange()]);
+    expect(['/authority', '/committee-change'].map((end) => service.readsOf(end))).toEqual([1, 1]);
     await view.write([{ to: 'committee-change', act: 'signatures', body: { s: 1 } }]);
     expect(service.calls.at(-1)).toMatchObject({
       path: '/api/accounts/c1/committee-change/signatures',
       method: 'POST',
       body: { s: 1 }
     });
-    await Promise.all([view.authority(), view.committeeChange(), view.vaultKeys()]);
+    await Promise.all([view.authority(), view.committeeChange()]);
     /* RED WHEN: after this device signed the change, the change owed or who holds the account is answered from before it. */
-    expect(['/authority', '/committee-change', '/vault-keys'].map((end) => service.readsOf(end))).toEqual([2, 2, 1]);
+    expect(['/authority', '/committee-change'].map((end) => service.readsOf(end))).toEqual([2, 2]);
     await view.write([{ to: 'committee-change', act: 'send', body: { u: 1 } }]);
     expect(service.calls.at(-1)).toMatchObject({
       path: '/api/accounts/c1/committee-change/send',
       method: 'POST',
       body: { u: 1 }
     });
-    await view.write([{ to: 'roster', body: {} }]);
-    await view.vaultKeys();
-    /* RED WHEN: after the roster changed, the readers a vault is started for are answered from before it. */
-    expect(service.readsOf('/vault-keys')).toBe(2);
   });
 
   it('sends no change of the committee once another signer changed the company', async () => {
@@ -682,6 +689,23 @@ describe('a view writes only when the company is as it read it', () => {
     ).toBe(true);
   });
 
+  it('keeps what it read of the chain across a write that sends nothing to it, and reads it again once a call reached it', async () => {
+    const { view } = aView();
+    let asked = 0;
+    const seats = () =>
+      view.layer('chain-read:invited-seats:a', async () => {
+        asked += 1;
+        return asked;
+      });
+    await seats();
+    await view.write([{ to: 'vault-record', vault: 'v1', record: 'pool', version: 1, body: {} }]);
+    /* RED WHEN: a write that sends nothing to the chain makes the seats invitations took be asked of the chain again. */
+    expect(await seats()).toBe(1);
+    await view.write([{ to: 'proven', tx: 'ab' }]);
+    /* RED WHEN: after a call of the view's own reached the chain, the seats invitations took are answered from before it. */
+    expect(await seats()).toBe(2);
+  });
+
   it('refuses the record tree and the chain once it has ended, and never answers them from before', async () => {
     const { view } = aView();
     await view.tree.pending(COMPANY, '0x01');
@@ -960,14 +984,13 @@ describe('what a device reads of the company on the chain itself is never asked 
       vaultChain: refused,
       payoutState: refused,
       authority: refused,
-      committeeChange: refused,
-      vaultKeys: refused
+      committeeChange: refused
     };
     const own = companyViewFor(serviceSource(service.call, COMPANY), { ...holdersOf(seated('a')), chain }, NO_HELD);
     /* RED WHEN: the view asks the service for the account's call state though the device reads it on the chain itself. */
     expect(await own.callState()).toEqual({ blockHash: 'b1' });
-    await expect(own.vaultKeys()).rejects.toThrow(/not read here/u);
-    expect(service.calls.filter((c) => /call-state|vault-keys/u.test(c.path))).toEqual([]);
+    await expect(own.authority()).rejects.toThrow(/not read here/u);
+    expect(service.calls.filter((c) => /call-state|authority/u.test(c.path))).toEqual([]);
     const served = companyViewFor(serviceSource(service.call, COMPANY), holdersOf(seated('a')), NO_HELD);
     await served.callState();
     expect(service.calls.filter((c) => c.path.endsWith('/call-state'))).toHaveLength(1);
@@ -1199,7 +1222,7 @@ describe('a send is checked call by call', () => {
     await view.holders();
     const failed = await view
       .write([
-        { to: 'proposal', id: 'r1', act: 'retirement', body: {} },
+        { to: 'proposal', id: 'r1', act: 'carry', body: {} },
         { to: 'vault-send', tx: 'bb', calls: [{ act: 'deposit', vault: 'v1' }] }
       ])
       .catch((e: unknown) => e);

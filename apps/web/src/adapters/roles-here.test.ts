@@ -1,16 +1,18 @@
 // @vitest-environment jsdom
+import type * as keyringModule from 'vaults-web-shared/keyring.js';
+import type * as serviceTransportModule from 'vaults-web-shared/service-transport.js';
 import { describe, expect, it, vi } from 'vitest';
-import { aViewOf } from './page-view.test-support.js';
-import { privateAddressHere, publicAddressHere } from '../addresses-here.test-support.js';
-import { mayInvite, READER_PURPOSES, RIGHTS_PRESET, ROLES, type SignerRole } from '../../../../src/core/roles.js';
-import { ACT_REFUSAL } from './refusals.js';
 
-/*
- * THE ROLES PAGE'S READ OF WHO HOLDS A SEAT AND ITS ASK OF THE WALLET TO CHANGE A SIGNER'S ROLE: the seats as the company's directory
- * holds them with the names the roster gives them, the two steps a role change takes, what the page keeps for the second step
- * for the visit only (never an invitation token), and what the page says the wallet's stops come to. The keyring and the seat read are stood in for; the page's
- * own checks and choices are the product's.
- */
+import { isSignerRole, mayInvite, READER_PURPOSES, RIGHTS_PRESET, ROLES } from '../../../../src/core/roles.js';
+import { privateAddressHere, publicAddressHere } from '../addresses-here.test-support.js';
+import type * as filingJudgeModule from './filing-judge.js';
+import { aViewOf } from './page-view.test-support.js';
+import { ACT_REFUSAL } from './refusals.js';
+import type * as vaultPrivateMoneyModule from './vault-private-money.js';
+
+const LABEL = `co_${'c1'.repeat(32)}`;
+// The roles page's read of who holds a seat and its two-step ask to change a signer's role, keeping nothing but the
+// visit's own step (never an invitation token); the keyring and the seat read are stood in for.
 const COMPANY = 'c-1';
 const ACCOUNT = 'c0'.repeat(32);
 const PRIVATE = privateAddressHere(0x11);
@@ -19,14 +21,14 @@ const kr = vi.hoisted(() => ({
   user: { id: 'u1' } as { id: string } | null,
   acts: [] as Record<string, string>[],
   ended: { of: 'done', steps: 1, relayed: 0 } as unknown,
-  named: { companyLabel: 'label-1', contractAddress: 'c0'.repeat(32) } as unknown,
+  named: { companyLabel: `co_${'c1'.repeat(32)}`, contractAddress: 'c0'.repeat(32) } as unknown,
   seat: null as unknown,
   fail: null as Error | null
 }));
 vi.mock('vaults-web-shared/keyring.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/keyring.js')>()),
+  ...(await real<typeof keyringModule>()),
   currentUser: () => kr.user,
-  forgetLocally: () => {},
+  forgetLocally: () => undefined,
   resumeSession: async () => null,
   actOnACompanyInTheWallet: async (intent: Record<string, string>) => {
     kr.acts.push(intent);
@@ -35,15 +37,15 @@ vi.mock('vaults-web-shared/keyring.js', async (real) => ({
 }));
 vi.mock('vaults-web-shared/service-transport.js', async (real) =>
   (await import('./service-in-memory.test-support.js')).withTheView({
-    ...(await real<typeof import('vaults-web-shared/service-transport.js')>()),
+    ...(await real<typeof serviceTransportModule>()),
     api: async () => kr.named
   })
 );
 vi.mock('./filing-judge.js', async (real) => ({
-  ...(await real<typeof import('./filing-judge.js')>())
+  ...(await real<typeof filingJudgeModule>())
 }));
 vi.mock('./vault-private-money.js', async (real) => ({
-  ...(await real<typeof import('./vault-private-money.js')>()),
+  ...(await real<typeof vaultPrivateMoneyModule>()),
   seatAndRecordsHere: async () => kr.seat
 }));
 
@@ -176,10 +178,11 @@ describe('what each role may do', () => {
   it('shows what each signer may do with a run as the rights the leaf commits to give it', async () => {
     const { ROLE_TABLE } = await load();
     for (const r of ROLE_TABLE.filter((x) => x.seat)) {
+      if (!isSignerRole(r.role)) throw new Error(`${r.role} is listed with a seat but is no signer's role`);
       expect({ raise: r.mayRaise, approve: r.mayApprove, hold: r.mayHold }).toEqual({
-        raise: RIGHTS_PRESET[r.role as SignerRole].mayRaise,
-        approve: RIGHTS_PRESET[r.role as SignerRole].mayApprove,
-        hold: RIGHTS_PRESET[r.role as SignerRole].mayHold
+        raise: RIGHTS_PRESET[r.role].mayRaise,
+        approve: RIGHTS_PRESET[r.role].mayApprove,
+        hold: RIGHTS_PRESET[r.role].mayHold
       });
     }
     expect(ROLE_TABLE.map((r) => [r.role, r.mayRaise, r.mayApprove, r.mayHold])).toEqual([
@@ -231,7 +234,7 @@ describe('what a role change makes public', () => {
 });
 
 describe('what the page asks of the wallet', () => {
-  const NAMED = { name: 'change-role', record: COMPANY, company: 'label-1', account: ACCOUNT };
+  const NAMED = { name: 'change-role', record: COMPANY, company: LABEL, account: ACCOUNT };
 
   /* RED WHEN: a change names a seat other than the one chosen, loses the role, the address or the name, or carries an invitation token. */
   it('sends the seat, the new role, the full address and the name, and no token', async () => {
@@ -395,7 +398,7 @@ describe('what the page asks of the wallet', () => {
     kr.named = null;
     expect(await changeRole('u1', aViewOf(COMPANY), ask)).toEqual({ of: 'refused', why: ACT_REFUSAL.didNotFinish });
     expect(kr.acts).toEqual([]);
-    kr.named = { companyLabel: 'label-1', contractAddress: 'c0'.repeat(32) };
+    kr.named = { companyLabel: LABEL, contractAddress: 'c0'.repeat(32) };
   });
 });
 

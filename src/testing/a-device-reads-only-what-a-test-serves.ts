@@ -1,6 +1,6 @@
 /* A signer's device's records and service in a test: what the test serves answers, and any other read throws by name. */
 import type { GovernedCallService } from 'vaults-web-shared/governed-call-on-device.js';
-import type { LegRaiseDoors } from 'vaults-web-shared/run-raised-here.js';
+import type { LegRaiseDoors } from 'vaults-web-shared/leg-raise-doors.js';
 import type { CompanyRecordsHere } from 'vaults-web-shared/run-rebuilt-here.js';
 
 import { noOneOffsHere } from './no-one-offs.js';

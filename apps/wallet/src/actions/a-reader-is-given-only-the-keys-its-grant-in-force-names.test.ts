@@ -4,7 +4,7 @@ import type { ReadKeysReleased } from 'midnight-identity/profile/read-keys-relea
 import type { ActIntent } from 'midnight-identity/profile/request';
 import { describe, expect, it } from 'vitest';
 
-import { rotateTheCompanyKeyHere } from '../../../../packages/web-shared/src/company-key-here.js';
+import { rotateTheCompanyKeyHere } from '../../../../packages/web-shared/src/company-key-sealed.js';
 import {
   grantsChangeFiledHere,
   grantsWrappedAgainHere
@@ -58,6 +58,7 @@ const unused = (): never => {
 };
 const chainReads = {
   leaves: acmeReads.leaves,
+  retiredOnChain: acmeReads.retiredOnChain,
   anchored: acmeReads.anchored,
   invitedSeats: acmeReads.invitedSeats,
   proposalIdentity: acmeReads.proposalIdentity

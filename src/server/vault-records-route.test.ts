@@ -17,7 +17,6 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { type Hex, newSigningKeypair, newWrappingKeypair } from '../core/crypto.js';
 import { startNonceSecret } from '../midnight/company-nonce-secret.js';
-import { depositNonceAt, depositNonceKeyFor } from '../midnight/deposit-nonce.js';
 import { vaultRecordEntry } from '../midnight/record-manifest.js';
 import { signFiling, toWire, type WireRecord } from '../midnight/sealed-record-wire.js';
 import { FILING_REFUSAL } from '../midnight/seat-directory.js';
@@ -33,6 +32,7 @@ import {
   VaultRecordRefused
 } from '../midnight/vault-pool.js';
 import { aSealedAccount } from '../testing/a-sealed-account-of-members.js';
+import { aSeat, readerOf } from '../testing/a-seat-that-opens-its-own-copy.js';
 import { bodyField } from '../testing/answer-body.js';
 import { aDatabaseForThisFile } from '../testing/fresh-store.js';
 import { portOf } from '../testing/port-of.js';
@@ -47,7 +47,6 @@ import { type MayTouchVaultRecords, VAULT_RECORD_BODY_LIMIT, vaultRecordsRoutes 
 const VAULT = 'ab'.repeat(32);
 const THEIRS = 'cd'.repeat(32);
 const GBP = 'aa'.repeat(32);
-const KEY = depositNonceKeyFor(new Uint8Array(32).fill(5), VAULT);
 
 let base = '';
 let server: ReturnType<express.Express['listen']>;
@@ -72,11 +71,13 @@ const sendAs =
   };
 
 const signer = newWrappingKeypair();
+/* The seat a nonce secret is sealed to: the server stores and relays the record whoever it is sealed to. */
+const SEAT = aSeat(1);
 const signers = async () => [{ id: 'ada', wrappingPublicKey: signer.publicKey }];
 /** An empty version of `record` another writer filed first; a nonce secret is a first one, made as its module makes it. */
 const anotherWritersVersion = async (v: string, record: WireRecord, version: number): Promise<SealedPool> =>
   record === 'nonce-secret'
-    ? startNonceSecret(v, [{ publicKey: signer.publicKey }])
+    ? startNonceSecret(v, [readerOf(SEAT)])
     : record === 'payment-journal'
       ? sealPool(v, { attempts: [] }, await signers(), version, record)
       : sealPool(v, { notes: [] }, await signers(), version, record);
@@ -160,11 +161,8 @@ describe("a vault's sealed records, from the page to the server and back", () =>
       signers
     );
     await pool.create(VAULT, { notes: [] });
-    const journal = new DepositJournalInStore(pageStore('deposit-journal', served('ada')), VAULT, opener, signers, KEY);
-    const claimed = await journal.claim(VAULT, { token: GBP, value: 500n }, 1, 't');
-    expect(claimed.coin.nonce, 'RED WHEN: the nonce is not derived from the slot the claim was given').toBe(
-      depositNonceAt(KEY, { token: GBP, value: 500n }, 1)
-    );
+    const journal = new DepositJournalInStore(pageStore('deposit-journal', served('ada')), VAULT, opener, signers);
+    const filedLine = await journal.file(VAULT, { nonce: '5a'.repeat(32), token: GBP, value: 500n }, 't');
     expect(
       asked.filter((a) => a.act === 'file').every((a) => a.filer === ADA.publicKey),
       'RED WHEN: the answer about who may file is not told whose signature the filing carries'
@@ -174,7 +172,7 @@ describe("a vault's sealed records, from the page to the server and back", () =>
       'RED WHEN: the store keeps a filing without who signed it'
     ).toBe(ADA.publicKey);
     const read = await pool.load(VAULT);
-    await pool.save(VAULT, { notes: [{ ...claimed.coin }] }, read.readAt);
+    await pool.save(VAULT, { notes: [{ ...filedLine.coin }] }, read.readAt);
     expect((await pool.load(VAULT)).notes.map((n) => n.value)).toEqual([500n]);
     expect(
       (await stores.pool.versions(VAULT)).map((v) => v.version),
@@ -200,12 +198,11 @@ describe("a vault's sealed records, from the page to the server and back", () =>
     const store = pageStore('deposit-journal', served('ada'));
     const before = (await store.versions(VAULT)).length;
     loseNext = 1;
-    const journal = new DepositJournalInStore(store, VAULT, opener, signers, KEY);
-    const claimed = await journal.claim(VAULT, { token: GBP, value: 700n }, 4, 'y');
-    expect(claimed.coin.nonce).toBe(depositNonceAt(KEY, { token: GBP, value: 700n }, 4));
+    const journal = new DepositJournalInStore(store, VAULT, opener, signers);
+    await journal.file(VAULT, { nonce: '5b'.repeat(32), token: GBP, value: 700n }, 'y');
     expect(
       (await store.versions(VAULT)).length,
-      "RED WHEN: a 409 is not VaultPoolVersionAlreadyFiled by name, so the claim is not retried at the version after the other writer's"
+      "RED WHEN: a 409 is not VaultPoolVersionAlreadyFiled by name, so the line is not filed again at the version after the other writer's"
     ).toBe(before + 2);
     const direct = pageStore('deposit-journal', served('ada'));
     const taken = sealPool(VAULT, { notes: [] }, await signers(), before + 1, 'deposit-journal');
@@ -242,7 +239,7 @@ describe("a vault's sealed records, from the page to the server and back", () =>
     /* The server reads the seat directory, so it can tell whose key this is: Ada's session, Bob's key. */
     const bobsDevice = pageStore('nonce-secret', served('ada'), BOB.secret);
     await expect(
-      bobsDevice.put(VAULT, startNonceSecret(VAULT, [{ publicKey: signer.publicKey }])),
+      bobsDevice.put(VAULT, startNonceSecret(VAULT, [readerOf(SEAT)])),
       "RED WHEN: the server files a record signed by a key that is not the signed-in person's own seat key"
     ).rejects.toThrow(/refused and not filed \(403/);
     expect(
@@ -252,7 +249,7 @@ describe("a vault's sealed records, from the page to the server and back", () =>
     /* And a store that holds one anyway - a server that lies - is not believed by the device. */
     await stores['nonce-secret'].put(
       VAULT,
-      signFiling('nonce-secret', startNonceSecret(VAULT, [{ publicKey: signer.publicKey }]), BOB.secret)
+      signFiling('nonce-secret', startNonceSecret(VAULT, [readerOf(SEAT)]), BOB.secret)
     );
     await expect(
       pageStore('nonce-secret', served('ada')).get(VAULT),

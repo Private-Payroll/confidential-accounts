@@ -1,13 +1,23 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { privateAddressHere } from '../addresses-here.test-support.js';
 import { KitProvider, languagesFrom } from 'vaults-ui';
-import { DEFAULT_PREFERENCES } from '../preferences.js';
-import { VIEWS } from '../pages.js';
-import { ENGLISH } from '../english.test-support.js';
-import { ALL_VAULTS } from '../../../../src/core/seat-rights.js';
+import type * as keyringModule from 'vaults-web-shared/keyring.js';
+import type * as serviceTransportModule from 'vaults-web-shared/service-transport.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { ALL_VAULTS } from '../../../../src/core/seat-rights.js';
+import type * as companyRecordsModule from '../adapters/company-records.js';
+import type * as filingJudgeModule from '../adapters/filing-judge.js';
+import type * as handoverStateModule from '../adapters/handover-state.js';
+import type * as sessionModule from '../adapters/session.js';
+import type * as vaultPrivateMoneyModule from '../adapters/vault-private-money.js';
+import { privateAddressHere } from '../addresses-here.test-support.js';
+import { ENGLISH } from '../english.test-support.js';
+import { VIEWS } from '../pages.js';
+import { DEFAULT_PREFERENCES } from '../preferences.js';
+import type * as recordsCompanyRecordsModule from '../records/company-records.js';
+
+const LABEL = `co_${'c1'.repeat(32)}`;
 /*
  * THE SIGNERS PAGE'S COMPONENT, DRAWN over the real adapters and the real wallet wrappers, with only the call to the wallet and the
  * company's records stood in for: who stands where, which invitations wait for approvals, and what each press asks of the wallet.
@@ -33,12 +43,12 @@ const kr = vi.hoisted(() => ({
 }));
 /* The page's own judges and view, kept as one module across each load of the code under test, so a view a test opens is the one it reads. */
 vi.mock('../adapters/filing-judge.js', async (real) => ({
-  ...(await real<typeof import('../adapters/filing-judge.js')>())
+  ...(await real<typeof filingJudgeModule>())
 }));
 vi.mock('vaults-web-shared/keyring.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/keyring.js')>()),
+  ...(await real<typeof keyringModule>()),
   currentUser: () => kr.user,
-  forgetLocally: () => {},
+  forgetLocally: () => undefined,
   resumeSession: async () => null,
   actOnACompanyInTheWallet: async (
     intent: Record<string, string>,
@@ -53,12 +63,12 @@ vi.mock('vaults-web-shared/keyring.js', async (real) => ({
 }));
 vi.mock('vaults-web-shared/service-transport.js', async (real) =>
   (await import('../adapters/service-in-memory.test-support.js')).withTheView({
-    ...(await real<typeof import('vaults-web-shared/service-transport.js')>()),
-    api: async () => ({ companyLabel: 'label-1', contractAddress: 'c0'.repeat(32) })
+    ...(await real<typeof serviceTransportModule>()),
+    api: async () => ({ companyLabel: LABEL, contractAddress: 'c0'.repeat(32) })
   })
 );
 vi.mock('../records/company-records.js', async (real) => {
-  const actual = await real<typeof import('../records/company-records.js')>();
+  const actual = await real<typeof recordsCompanyRecordsModule>();
   const { useMemo } = await import('react');
   return {
     ...actual,
@@ -78,14 +88,14 @@ vi.mock('../records/company-records.js', async (real) => {
   };
 });
 vi.mock('../adapters/company-records.js', async (real) => ({
-  ...(await real<typeof import('../adapters/company-records.js')>()),
+  ...(await real<typeof companyRecordsModule>()),
   readCompany: async () => {
     kr.reads += 1;
     return kr.company;
   }
 }));
 vi.mock('../adapters/handover-state.js', async (real) => ({
-  ...(await real<typeof import('../adapters/handover-state.js')>()),
+  ...(await real<typeof handoverStateModule>()),
   readHandover: vi.fn(async () => kr.handover)
 }));
 vi.mock('../adapters/committee-change.js', () => ({
@@ -95,14 +105,14 @@ vi.mock('../adapters/committee-change.js', () => ({
   })
 }));
 vi.mock('../adapters/vault-private-money.js', async (real) => ({
-  ...(await real<typeof import('../adapters/vault-private-money.js')>()),
+  ...(await real<typeof vaultPrivateMoneyModule>()),
   seatAndRecordsHere: async () => kr.seat
 }));
 vi.mock('../adapters/vault-secrets-owed.js', () => ({
   vaultSecretsOwed: async () => ({ of: 'read', owed: [], unread: [] })
 }));
 vi.mock('../adapters/session.js', async (real) => ({
-  ...(await real<typeof import('../adapters/session.js')>()),
+  ...(await real<typeof sessionModule>()),
   companyNamesFor: async () => new Map()
 }));
 
@@ -113,11 +123,19 @@ const { CompanyRecordsProvider } = await import('../records/company-records.js')
 const { WHY } = await import('../adapters/signer-acts.js');
 
 (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
+  observe() {
+    return undefined;
+  }
+  unobserve() {
+    return undefined;
+  }
+  disconnect() {
+    return undefined;
+  }
 };
-Element.prototype.scrollIntoView ??= function scrollIntoView() {};
+Element.prototype.scrollIntoView ??= function scrollIntoView() {
+  return undefined;
+};
 Element.prototype.hasPointerCapture ??= function hasPointerCapture() {
   return false;
 };
@@ -141,6 +159,7 @@ const standing = (
   leaf: seatOnChain ? HEX(Number(id.slice(1)) || 9) : null,
   ...over
 });
+const read = (value: unknown) => ({ of: 'read', value });
 /* The founding seat saved under the create step's name for a person with none, and the seat this device holds, just added. */
 const youJustAdded = (entryFiled: boolean | null) =>
   read([
@@ -160,7 +179,6 @@ const invited = (over: Record<string, unknown> = {}) => ({
   needed: 3,
   ...over
 });
-const read = (value: unknown) => ({ of: 'read', value });
 const records = (over: Record<string, unknown> = {}) => ({
   of: 'open',
   id: 'c-1',
@@ -196,7 +214,7 @@ const session = () => ({
   choose: vi.fn(),
   signOut: vi.fn(),
   mac: true,
-  companiesChanged: vi.fn(async () => {})
+  companiesChanged: vi.fn(async () => undefined)
 });
 const inPage = (node: React.ReactNode) =>
   render(
@@ -220,6 +238,7 @@ const settle = async () => {
   });
 };
 const q = (s: string): HTMLElement | null => document.body.querySelector(s);
+const button = (s: string): HTMLButtonElement | null => document.body.querySelector<HTMLButtonElement>(s);
 const qa = (s: string): HTMLElement[] => [...document.body.querySelectorAll<HTMLElement>(s)];
 const press = async (selector: string) => {
   fireEvent.click(q(selector)!);
@@ -328,7 +347,7 @@ describe('finishing the addition of a signer', () => {
       {
         name: 'admit-signer',
         record: 'c-1',
-        company: 'label-1',
+        company: LABEL,
         account: 'c0'.repeat(32),
         signer: 's2',
         personName: 'Raj'
@@ -389,7 +408,7 @@ describe('you, and giving your keys once you are seated', () => {
     kr.ended = { of: 'done', steps: 4, relayed: 1, outcome: { upkeep: 'partial' } };
     await draw();
     await press('[data-action=give-vault-keys]');
-    expect(kr.acts).toEqual([{ name: 'give-vault-keys', record: 'c-1', company: 'label-1', account: 'c0'.repeat(32) }]);
+    expect(kr.acts).toEqual([{ name: 'give-vault-keys', record: 'c-1', company: LABEL, account: 'c0'.repeat(32) }]);
     expect(q('[data-acted=give-vault-keys]')!.textContent).toBe(en('signers.done.keysGiven'));
     expect(q('[data-next-steps]')!.textContent).toBe(en('signers.done.keysGivenNext'));
     expect(kr.reads).toBe(2);
@@ -622,7 +641,7 @@ describe('approving an invitation', () => {
       {
         name: 'approve-proposal',
         record: 'c-1',
-        company: 'label-1',
+        company: LABEL,
         account: 'c0'.repeat(32),
         proposal: 'prop_1',
         kind: 'add-signer',
@@ -719,7 +738,7 @@ describe('approving an invitation', () => {
       {
         name: 'admit-signer',
         record: 'c-1',
-        company: 'label-1',
+        company: LABEL,
         account: 'c0'.repeat(32),
         signer: 'sB',
         personName: 'Bea'
@@ -774,13 +793,13 @@ describe('approving an invitation', () => {
     };
     await draw();
     await press('[data-invited=prop_1] [data-action=approve-signer]');
-    expect((q('[data-invited=prop_1] [data-action=approve-signer]') as HTMLButtonElement).disabled).toBe(false);
+    expect(button('[data-invited=prop_1] [data-action=approve-signer]')!.disabled).toBe(false);
     expect(q('[data-approved-here]')).toBeNull();
     kr.ended = { of: 'done', steps: 4, relayed: 1, outcome: { state: 'waiting-for-approvals' } };
     await press('[data-invited=prop_1] [data-action=approve-signer]');
-    expect((q('[data-invited=prop_1] [data-action=approve-signer]') as HTMLButtonElement).disabled).toBe(true);
+    expect(button('[data-invited=prop_1] [data-action=approve-signer]')!.disabled).toBe(true);
     expect(q('[data-invited=prop_1] [data-approved-here]')!.textContent).toBe(en('signers.approvedHere'));
-    expect((q('[data-invited=prop_2] [data-action=approve-signer]') as HTMLButtonElement).disabled).toBe(false);
+    expect(button('[data-invited=prop_2] [data-action=approve-signer]')!.disabled).toBe(false);
     expect(q('[data-invited=prop_2] [data-approved-here]')).toBeNull();
     const asked = kr.acts.length;
     fireEvent.click(q('[data-invited=prop_1] [data-action=approve-signer]')!);
@@ -877,7 +896,7 @@ describe('approving an invitation', () => {
         code === WHY.filedNotEntered ||
         code === WHY.idTaken ||
         code === WHY.chainUnread;
-      if (asked) kr.ended = { ...(kr.ended as object), refused: `act.admit-signer.why.${code}` };
+      if (asked) kr.ended = Object.assign({}, kr.ended, { refused: `act.admit-signer.why.${code}` });
       await draw();
       await press(asked ? '[data-action=finish-adding]' : '[data-invited=prop_1] [data-action=approve-signer]');
       const shown = q('[data-signer-stopped]')!;
@@ -1003,7 +1022,7 @@ describe('approving an invitation', () => {
 
   /* RED WHEN: while the wallet works no status is spoken, a second press can start another act, the step is not shown, or the status region is not on the page before the act starts and still the same one when its outcome arrives. */
   it('says it is working with a status, with the step, and lets nothing else be pressed meanwhile', async () => {
-    let release = () => {};
+    let release: () => void = () => undefined;
     kr.hold = new Promise<void>((r) => {
       release = r;
     });
@@ -1017,7 +1036,9 @@ describe('approving an invitation', () => {
     expect(status.textContent).toBe(en('signers.working.step').replace('{step}', '2').replace('{steps}', '4'));
     expect(q('[data-invited=prop_1] [data-act-outcome]')).toBe(region);
     expect(
-      qa('[data-action=approve-signer], [data-action=finish-adding]').every((b) => (b as HTMLButtonElement).disabled)
+      qa('[data-action=approve-signer], [data-action=finish-adding]').every(
+        (b) => b instanceof HTMLButtonElement && b.disabled
+      )
     ).toBe(true);
     release();
     await settle();
@@ -1145,9 +1166,7 @@ describe('repairing the company key', () => {
     kr.ended = { of: 'done', steps: 5, relayed: 1, outcome: { state: 'rotated', epoch: 3, upkeep: 'done' } };
     await draw();
     await press('[data-action=repair-company-key]');
-    expect(kr.acts).toEqual([
-      { name: 'repair-company-key', record: 'c-1', company: 'label-1', account: 'c0'.repeat(32) }
-    ]);
+    expect(kr.acts).toEqual([{ name: 'repair-company-key', record: 'c-1', company: LABEL, account: 'c0'.repeat(32) }]);
     expect(q('[data-acted=repair-company-key]')!.textContent).toBe(en('signers.rotation.rotated'));
     expect(q('[data-repair-upkeep]')!.textContent).toBe(en('signers.repair.upkeepDone'));
     cleanup();
@@ -1203,7 +1222,7 @@ describe('a person waiting is withdrawn, an invitation sent again, and a signer 
         standing('s6', 'Vik', false, true, { entryFiled: null })
       ])
     });
-  const BASE = { record: 'c-1', company: 'label-1', account: 'c0'.repeat(32) };
+  const BASE = { record: 'c-1', company: LABEL, account: 'c0'.repeat(32) };
 
   it('offers Withdraw only to a person who accepted and waits, and asks the wallet to withdraw that request', async () => {
     kr.company = waiting();
@@ -1266,7 +1285,7 @@ describe('a person waiting is withdrawn, an invitation sent again, and a signer 
   });
 
   it("says each reason the wallet stops these for in the page's own words", async () => {
-    const tried: Array<[string, string, string]> = [
+    const tried: [string, string, string][] = [
       ['withdraw-waiting-signer', WHY.mayNot, 'signers.why.may-not'],
       ['withdraw-waiting-signer', WHY.notWithdrawn, 'signers.why.not-withdrawn'],
       ['withdraw-waiting-signer', WHY.withheld, 'signers.why.withheld'],
@@ -1280,7 +1299,7 @@ describe('a person waiting is withdrawn, an invitation sent again, and a signer 
       ['add-signer-by-code', WHY.noRole, 'signers.why.no-role'],
       ['add-signer-by-code', WHY.notACode, 'signers.why.not-a-code']
     ];
-    for (const [act, code, words] of tried) {
+    for (const [name, code, words] of tried) {
       cleanup();
       kr.acts = [];
       kr.company = waiting();
@@ -1291,16 +1310,16 @@ describe('a person waiting is withdrawn, an invitation sent again, and a signer 
         relayed: 0,
         unconfirmed: 0,
         why: 'check-failed',
-        refused: `act.${act}.why.${code}`
+        refused: `act.${name}.why.${code}`
       };
       await draw();
-      if (act === 'add-signer-by-code') {
+      if (name === 'add-signer-by-code') {
         fireEvent.change(q('[data-code-field=code]')!, { target: { value: 'mnjoin1.abc' } });
         fireEvent.change(q('[data-code-field=name]')!, { target: { value: 'Gil' } });
       }
-      await press(`[data-action=${act}]`);
+      await press(`[data-action=${name}]`);
       /* RED WHEN: a stop of these is said in another act's words, or in none. */
-      expect(q('[data-signer-stopped]')!.textContent, `${act} ${code}`).toContain(en(words));
+      expect(q('[data-signer-stopped]')!.textContent, `${name} ${code}`).toContain(en(words));
     }
   });
 });

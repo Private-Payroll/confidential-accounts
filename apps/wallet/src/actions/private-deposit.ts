@@ -1,68 +1,59 @@
 import type { Identity } from 'midnight-identity/keys/derivation';
-import type { ActIntent } from 'midnight-identity/profile/request';
 import { readVaultAddress, type VaultAddress } from 'midnight-identity/profile/company-label';
-import { fromHex, type Hex } from '../../../../src/core/crypto.js';
-import { recordsKeypairFrom } from '../../../../src/midnight/company-nonce-secret.js';
-import type { DepositMoney } from '../../../../src/midnight/deposit-nonce.js';
-import {
-  depositIntoCompanyVault,
-  DepositLandedNotYetRecorded,
-  DepositNotYetSeen,
-  type DepositDoors,
-  type DepositsInFlight
-} from '../../../../packages/web-shared/src/vault-private-deposit.js';
-import { type VaultService } from '../../../../packages/web-shared/src/vault-service.js';
+import type { ActIntent } from 'midnight-identity/profile/request';
+
+import { DepositLineNotEnded } from '../../../../packages/web-shared/src/deposit-line-ended.js';
+import { VaultSecretBeingChanged } from '../../../../packages/web-shared/src/deposit-on-device.js';
+import { readsJoinedIn } from '../../../../packages/web-shared/src/http-sealed-pool-store.js';
 import {
   browserDepositsInFlight,
   browserInFlightRecords
 } from '../../../../packages/web-shared/src/in-flight-in-this-browser.js';
-import { VaultSecretBeingChanged } from '../../../../packages/web-shared/src/deposit-on-device.js';
-import { DepositLineNotEnded } from '../../../../packages/web-shared/src/deposit-line-ended.js';
-import { deviceRecordsFor, deviceSignerFrom, readersIn } from '../../../../packages/web-shared/src/vault-page-doors.js';
-import { readsJoinedIn } from '../../../../packages/web-shared/src/http-sealed-pool-store.js';
-import { stopsFor } from './leaving-read-in-the-wallet.js';
-import { vaultServiceThrough } from '../../../../packages/web-shared/src/vault-service-through-the-view.js';
-import {
-  coinsKeptOnThisDevice,
-  type CoinsKeptHere
-} from '../../../../packages/web-shared/src/vault-coins-kept-here.js';
 import type { InFlightOpener } from '../../../../packages/web-shared/src/in-flight-on-this-device.js';
-import type { VaultBuilderClient } from '../../../../packages/web-shared/src/vault-worker-client.js';
-import { payForThePage, readWhatThePageAsks } from '../chain/balance-for-page.js';
-import { companyReachFor, keptReach, type CompanyChain, type CompanyReach } from './company-reach.js';
-import { UPKEEP_CHECK, upkeepShown, upkeepSteps } from './upkeep.js';
 import {
-  StepRefused,
+  type CoinsKeptHere,
+  coinsKeptOnThisDevice
+} from '../../../../packages/web-shared/src/vault-coins-kept-here.js';
+import { deviceRecordsFor, deviceSignerFrom, readersIn } from '../../../../packages/web-shared/src/vault-page-doors.js';
+import {
+  type DepositDoors,
+  depositIntoCompanyVault,
+  DepositLandedNotYetRecorded,
+  DepositNotYetSeen,
+  type DepositsInFlight
+} from '../../../../packages/web-shared/src/vault-private-deposit.js';
+import { type VaultService } from '../../../../packages/web-shared/src/vault-service.js';
+import { vaultServiceThrough } from '../../../../packages/web-shared/src/vault-service-through-the-view.js';
+import { timeShown } from '../../../../packages/web-shared/src/vault-step-reads.js';
+import type { VaultBuilderClient } from '../../../../packages/web-shared/src/vault-worker-client.js';
+import { bare, fromHex, type Hex } from '../../../../src/core/crypto.js';
+import { messageOf } from '../../../../src/core/what-was-thrown.js';
+import { recordsKeypairFrom } from '../../../../src/midnight/company-nonce-secret.js';
+import type { DepositMoney } from '../../../../src/midnight/deposits-on-the-chain.js';
+import { payForThePage, readWhatThePageAsks } from '../chain/balance-for-page.js';
+import { fieldOf } from '../chain/fields-read-off-unknown-values.js';
+import { type CompanyChain, type CompanyReach, companyReachFor, keptReach } from './company-reach.js';
+import {
   type ActionDefinition,
   type ActionStep,
   type ShownLine,
   type StepContext,
+  StepRefused,
   type Words
 } from './definition.js';
-import { ActionStopped } from './run.js';
 import {
-  depositSentFor,
-  depositWalletFor,
   type DepositBalanceDoors,
-  type DepositWallet
+  depositSentFor,
+  type DepositWallet,
+  depositWalletFor
 } from './deposit-sent-by-the-wallet.js';
-import { timeShown } from '../../../../packages/web-shared/src/vault-step-reads.js';
+import { stopsFor } from './leaving-read-in-the-wallet.js';
+import { ActionStopped } from './run.js';
+import { UPKEEP_CHECK, upkeepShown, upkeepSteps } from './upkeep.js';
 
 /*
- * A PRIVATE DEPOSIT, MADE WHOLE IN THE WALLET.
- *
- * The page names the company, the vault, the private token and the amount; the wallet does the rest from its own reads
- * and the saved keys the page handed it sealed. It finds its seat on the chain (`companyReachFor`), reads the vault at
- * its own indexer and checks it is the company's and takes money, records an earlier deposit of its own that landed,
- * files the vault's secret again where the chain's is not the newest filed, claims the coin (its line in the deposit
- * journal), builds and proves the deposit in its own vault builder, keeps the deposit on its way in its own storage,
- * pays it from the account the person chose, hands the one transaction to the page to send, waits for the chain to
- * show it, and files the vault's pool with it. Every record is signed with the seat's key here and filed through the
- * page, each with its signed entry in the company's record manifest. The page's answers are its word: a send the page
- * says it did not make is still a deposit on its way, so the wallet builds no other into this vault until the chain
- * shows it or its time to live has passed. Between the seat and the deposit, the action does what the company is owed
- * of this seat (its owed directory entry, its key changed, its roster followed); after the deposit it files each vault's
- * records again for the signers seated since and anchors what was filed (`upkeepSteps`).
+ * A PRIVATE DEPOSIT, MADE WHOLE IN THE WALLET: the page names company, vault, token and amount, and the wallet reads
+ * the chain itself, proves the deposit, hands one transaction to the page to send, and files the pool once it lands.
  */
 
 /** What a private deposit reaches beyond the action: the chain and the builder the wallet reads and proves with, its clock, and how it pays. */
@@ -93,7 +84,6 @@ const STATE = {
 } as const;
 
 const HEX64 = /^[0-9a-f]{64}$/u;
-const bare = (h: string): string => h.toLowerCase().replace(/^0x/u, '');
 
 /** The wallet's own storage for a deposit on its way and the coins it made: this origin's, which no page can reach. */
 const keptInTheWallet = (opener: InFlightOpener) => ({
@@ -110,10 +100,8 @@ export const moneyOf = (intent: ActIntent): DepositMoney | null => {
 };
 
 /**
- * **WHAT THE SHARED DEPOSIT STEP IS GIVEN IN THE WALLET**: the wallet's own reads of the chain and the vault builder,
- * the company's records filed and believed under this seat, the deposit on its way kept in the wallet's own storage,
- * a payment made only for the coin of `money` into `vault` from the account's wallet kept open until the service has
- * answered, and a send whose failure the page cannot turn into "nothing was sent" (`depositSentFor`).
+ * **WHAT THE SHARED DEPOSIT STEP IS GIVEN IN THE WALLET**: the wallet's own chain reads, builder, records and storage,
+ * a payment kept open until the service answers, and a send whose failure is never read as "nothing was sent".
  */
 export function depositDoorsFor(
   ctx: StepContext,
@@ -125,7 +113,7 @@ export function depositDoorsFor(
   wallet: DepositWallet = depositWalletFor(reach.balance, ctx.held.identity, ctx.held.account ?? 0, reach.now)
 ): DepositDoors {
   if (ctx.person === null) throw new StepRefused(why('no-person'));
-  const me = deviceSignerFrom(r.leaf, r.companyKey);
+  const me = deviceSignerFrom(r.leaf, r.companyKey, r.ownCopy);
   const opener = { signerId: me.signerId, wrappingSecret: me.wrappingSecret };
   const kept = (reach.kept ?? keptInTheWallet)(opener);
   const directory = r.judges.directoryHereFor(r.accountId, r.label, r.account, r.companyKeys, r.roster);
@@ -133,9 +121,6 @@ export function depositDoorsFor(
   const base = vaultServiceThrough(r.stepView);
   const service: VaultService = {
     ...base,
-    keys: async () => {
-      throw new Error('a private deposit reads no readers from the service.');
-    },
     deposit: depositSentFor(ctx, r, wallet, reach.now)
   };
   const account = ctx.held.account;
@@ -161,7 +146,7 @@ export function depositDoorsFor(
       if (account === undefined) throw new StepRefused(why('no-account'));
       wallet.paying();
       const doors = wallet.doors();
-      const read = readWhatThePageAsks(await doors.ledger(), ask.transaction, vault);
+      const read = readWhatThePageAsks(await doors.ledger(), ask.transaction, vault, r.account);
       const leaf = read.leaves[0];
       /* Paid only for the one coin this wallet built: of the amount and the token the window showed, into this vault. */
       if (
@@ -186,10 +171,8 @@ export function depositDoorsFor(
 }
 
 /**
- * A stop of the deposit whose line in the vault's deposit journal could not be marked as never sent: the stop's own
- * words, with the line said after them (`act.private-deposit.why.line-not-ended` nests the stop's key), and the stop's
- * own code, or its key's last part when it named none, so the page still reads which stop it was. A stop of the action
- * itself (`ActionStopped`) carries no words and is thrown as it is.
+ * A stop whose line in the deposit journal could not be marked as never sent: the stop's own words and code with the
+ * line said after them; a stop of the action itself (`ActionStopped`) is thrown as it is.
  */
 const lineNotEnded = (stop: Words, code: string | undefined): StepRefused =>
   new StepRefused(
@@ -198,9 +181,8 @@ const lineNotEnded = (stop: Words, code: string | undefined): StepRefused =>
   );
 
 /**
- * The deposit step's stop, as the person and the page read it. A stop whose journal line could not be marked is sorted
- * as the stop it wraps, and says the line beside its words. A deposit this wallet sent nothing for after the service
- * refused it says why and when this device takes a new deposit into the vault.
+ * The deposit step's stop, as the person and the page read it: a wrapped stop is sorted as the stop it wraps, and a
+ * refused deposit says when this device takes a new one into the vault.
  */
 function depositStopped(ctx: StepContext, thrown: unknown, wallet: DepositWallet): never {
   const notEnded = thrown instanceof DepositLineNotEnded ? thrown : null;
@@ -226,12 +208,13 @@ function depositStopped(ctx: StepContext, thrown: unknown, wallet: DepositWallet
     throw new StepRefused(why('landed-not-recorded'));
   }
   /* A wallet that could not balance says which token it was short of and by how much, so the words name it. */
-  const short = thrown as { message?: string; tokenType?: unknown; amount?: unknown } | null;
+  const tokenType = fieldOf(thrown, 'tokenType');
+  const amount = fieldOf(thrown, 'amount');
   const ofWhat =
-    short !== null && typeof short === 'object' && short.tokenType !== undefined
-      ? ` (short of token ${String(short.tokenType)}${short.amount === undefined ? '' : `, ${String(short.amount)} of its smallest unit needed`})`
+    tokenType !== undefined
+      ? ` (short of token ${String(tokenType)}${amount === undefined ? '' : `, ${String(amount)} of its smallest unit needed`})`
       : '';
-  throw new StepRefused(why('not-made', { says: `${short?.message ?? String(thrown)}${ofWhat}` }));
+  throw new StepRefused(why('not-made', { says: `${messageOf(thrown)}${ofWhat}` }));
 }
 
 /** The one private deposit an act asks for, run whole in the wallet. */
@@ -310,7 +293,7 @@ export function privateDepositAction(reach: PrivateDepositReach): ActionDefiniti
           try {
             const done = await depositIntoCompanyVault(
               depositDoorsFor(ctx, r, reach, vault, money, wallet),
-              vault as unknown as Hex,
+              vault,
               money
             );
             const created =

@@ -1,5 +1,5 @@
 /** A company whose roster was filed again before its first anchor still anchors its first roster first, so every device believes its founding seat. */
-import { foundedOnChainHere, FOUNDING_ASKED } from 'vaults-web-shared/vault-page-doors.js';
+import { foundedOnChainHere, FOUNDING_ASKED } from 'vaults-web-shared/founding-seat-here.js';
 import { describe, expect, it } from 'vitest';
 
 import type { Hex } from '../core/crypto.js';

@@ -1,9 +1,11 @@
 /** A change of who holds a vault's contracts is kept, handed back and sent only on a device's request, over the routes with the chain stood in. */
+import { ContractMaintenanceAuthority, MaintenanceUpdate, ReplaceAuthority } from '@midnightntwrk/ledger-v9';
 import { describe, expect, it } from 'vitest';
 
 import { ANOTHER_REQUEST_HOLDS_IT } from '../core/another-request-holds-it.js';
 import { NothingWasSent } from '../core/jobs.js';
 import { SUPER_ADMIN_HEADER, superAdminHeaderFor, superAdminRequestBytes } from '../midnight/super-admin-request.js';
+import { updateIn } from '../wiring/a-transaction-the-ledger-built.test-support.js';
 import { NONE_COUNTS } from './committee-signatures-kept.js';
 import { hex, key, LABEL, theVaultRoutes, VAULT } from './company-vaults.test-support.js';
 
@@ -48,23 +50,14 @@ describe("A CHANGE OF WHO HOLDS THE CONTRACTS: KEPT AND HANDED BACK, AND SENT ON
     };
   };
   /* What the fee payer reads the sent bytes as: one update of `address` at `counter`, installing `to`, signed once. */
-  const updateOf = (address: string, counter: bigint, installs = to) => ({
-    intents: new Map([
-      [
-        1,
-        {
-          actions: [
-            {
-              address,
-              counter,
-              updates: [{ authority: { ...installs, counter: counter + 1n } }],
-              signatures: [[0n, {}]]
-            }
-          ]
-        }
-      ]
-    ])
-  });
+  const updateOf = (address: string, counter: bigint, installs = to) =>
+    updateIn(
+      new MaintenanceUpdate(
+        address,
+        [new ReplaceAuthority(new ContractMaintenanceAuthority(installs.committee, installs.threshold, counter + 1n))],
+        counter
+      ).addSignature(0n, { tag: 'schnorr', value: 'aa'.repeat(64) })
+    );
   let checked: (string | null)[];
   const paying = () => {
     checked = [];

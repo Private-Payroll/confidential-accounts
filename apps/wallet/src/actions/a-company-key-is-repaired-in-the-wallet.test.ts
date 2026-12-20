@@ -1,15 +1,23 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { readOutcome } from 'midnight-identity/profile/act-channel';
-import { intentShapeOf, type ActIntent } from 'midnight-identity/profile/request';
-import { StepRefused, type StepContext } from './definition.js';
+import { intentShapeOf, readOutcome } from 'midnight-identity/profile/act-channel';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type * as CompanyKeySealedModule from '../../../../packages/web-shared/src/company-key-sealed.js';
+import { aWorkerAnswering } from '../../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
+import {
+  aChainServing,
+  aCompanyKeyHere,
+  aCompanyOfOneSeat,
+  aStepContext,
+  intent,
+  WORDS
+} from './a-company-reach.test-support.js';
+import { StepRefused } from './definition.js';
 import { NO_VIEW_OPENED } from './step-views.test-support.js';
+import type * as UpkeepModule from './upkeep.js';
 
 /*
- * The company's key repaired from the wallet: a new key made from the newest one this seat holds, wrapped to every
- * signer who stays, the payout seed kept. What is pinned: the person confirms it first; the change is asked of the
- * shared code as a repair (stood in for here; followed in company-key-here.test.ts); a change filed meanwhile by the
- * act's own upkeep files nothing more; and each way the shared code declines is said in the act's own words.
+ * The company's key repaired from the wallet: confirmed first, asked of the shared code as a repair between the
+ * upkeep's steps, and each decline said in the act's own words.
  */
 const t = vi.hoisted(() => ({
   calls: [] as string[],
@@ -17,17 +25,20 @@ const t = vi.hoisted(() => ({
   newest: 1,
   rotated: null as null | (() => unknown)
 }));
-vi.mock('../../../../packages/web-shared/src/company-key-here.js', async (real) => ({
-  ...(await real<typeof import('../../../../packages/web-shared/src/company-key-here.js')>()),
+vi.mock('../../../../packages/web-shared/src/company-key-sealed.js', async (real) => ({
+  ...(await real<typeof CompanyKeySealedModule>()),
   rotateTheCompanyKeyHere: async (_doors: unknown, o: unknown) => {
     t.calls.push('rotate');
     t.asked.push(o);
     return t.rotated!();
   }
 }));
+vi.mock('./upkeep-rotation-doors.js', async (real) => ({
+  ...(await real<object>()),
+  rotationDoorsIn: async () => ({})
+}));
 vi.mock('./upkeep.js', async (real) => ({
-  ...(await real<typeof import('./upkeep.js')>()),
-  rotationDoorsIn: async () => ({}),
+  ...(await real<typeof UpkeepModule>()),
   upkeepSteps: (company: { reach: (c: unknown) => Promise<unknown>; renew: () => void }) => ({
     first: {
       title: { key: 'act.upkeep.step.first' },
@@ -47,40 +58,27 @@ vi.mock('./upkeep.js', async (real) => ({
 }));
 const { repairCompanyKeyAction } = await import('./repair-company-key.js');
 
-const WORDS = JSON.parse(readFileSync(new URL('../locales/en.json', import.meta.url), 'utf8')) as Record<
-  string,
-  string
->;
-const INTENT = {
-  name: 'repair-company-key',
-  fields: { record: 'acc_1', company: 'co_x', account: 'c0'.repeat(32) }
-} as unknown as ActIntent;
-const reachOf = () => ({
-  accountId: 'acc_1',
-  api: async () => ({}),
-  stepView: NO_VIEW_OPENED,
-  companyKeys: { newest: t.newest }
-});
-const action = () =>
-  repairCompanyKeyAction({
-    chain: () => ({}) as never,
-    builder: () => ({}) as never,
-    reachFor: async () => reachOf() as never
-  });
-const runOf = async () => {
-  const told: Array<Record<string, unknown>> = [];
+const INTENT = intent('repair-company-key', { record: 'acc_1', company: 'co_x', account: 'c0'.repeat(32) });
+const reachOf = (newest: number) =>
+  aCompanyOfOneSeat({ stepView: NO_VIEW_OPENED, companyKeys: { ...aCompanyKeyHere(), newest } });
+const actionOver = (reachFor: () => Promise<ReturnType<typeof reachOf>>) =>
+  repairCompanyKeyAction({ chain: () => aChainServing({}), builder: () => aWorkerAnswering({}), reachFor });
+const runOf = async (action = actionOver(async () => reachOf(t.newest))) => {
+  const told: Record<string, string | number>[] = [];
   const confirmed: string[] = [];
-  const ctx = {
+  const ctx = aStepContext({
     intent: INTENT,
-    tell: (x: Record<string, unknown>) => {
+    steps: 4,
+    keys: { accounts: {} },
+    tell: (x) => {
       told.push(x);
     },
-    confirm: async (lines: readonly { key: string }[]) => {
+    confirm: async (lines) => {
       t.calls.push('confirm');
       confirmed.push(...lines.map((l) => l.key));
     }
-  } as unknown as StepContext;
-  for (const step of action().steps(INTENT)) await step.run(ctx);
+  });
+  for (const step of action.steps(INTENT)) await step.run(ctx);
   return { told, confirmed };
 };
 
@@ -104,27 +102,7 @@ describe("THE COMPANY'S KEY IS REPAIRED IN THE WALLET", () => {
 
   it("a change of the key filed during the act's own upkeep files nothing more", async () => {
     let read = 0;
-    t.newest = 1;
-    const bumped = () => ({
-      accountId: 'acc_1',
-      api: async () => ({}),
-      stepView: NO_VIEW_OPENED,
-      companyKeys: { newest: (read += 1) === 1 ? 1 : 2 }
-    });
-    const told: Array<Record<string, unknown>> = [];
-    const ctx = {
-      intent: INTENT,
-      tell: (x: Record<string, unknown>) => {
-        told.push(x);
-      },
-      confirm: async () => {}
-    } as unknown as StepContext;
-    const a = repairCompanyKeyAction({
-      chain: () => ({}) as never,
-      builder: () => ({}) as never,
-      reachFor: async () => bumped() as never
-    });
-    for (const step of a.steps(INTENT)) await step.run(ctx);
+    const { told } = await runOf(actionOver(async () => reachOf((read += 1) === 1 ? 1 : 2)));
     /* RED WHEN: a key the upkeep has just changed is changed a second time, so readers' grants are wrapped twice. */
     expect(t.calls).not.toContain('rotate');
     expect(told).toContainEqual({ state: 'rotated-elsewhere', epoch: 2 });
@@ -139,7 +117,7 @@ describe("THE COMPANY'S KEY IS REPAIRED IN THE WALLET", () => {
       );
       /* RED WHEN: a repair this seat could not make is told to the page as done. */
       expect(e, state).toBeInstanceOf(StepRefused);
-      expect((e as StepRefused).words).toEqual({
+      expect(e instanceof StepRefused ? e.words : null).toEqual({
         key: `act.repair-company-key.why.${state}`,
         values: { says: "this seat holds no copy of the company's newest key" }
       });
@@ -149,9 +127,9 @@ describe("THE COMPANY'S KEY IS REPAIRED IN THE WALLET", () => {
   it('its words say nothing of readers being granted again, and its outcome is one the page reads', () => {
     const mine = Object.entries(WORDS).filter(([k]) => k.startsWith('act.repair-company-key.'));
     expect(mine.length).toBeGreaterThan(5);
-    /* RED WHEN: the act tells a person readers must be granted again, which the upkeep's wrapping of the grants makes false. */
+    /* RED WHEN: the act tells a person readers must be granted again, which the upkeep's wrapping makes false. */
     for (const [k, v] of mine) expect(v, k).not.toMatch(/granted again|re-?grant/iu);
-    /* RED WHEN: the window says the new key is made from the newest, or promises the grants are wrapped again whatever the upkeep finds. */
+    /* RED WHEN: the window names the wrong source of the new key, or promises the grants are wrapped regardless. */
     expect(WORDS['act.repair-company-key.shown.what']).toMatch(
       /makes a new company key, seals the newest one your seat holds inside it/u
     );

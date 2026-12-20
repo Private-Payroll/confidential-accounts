@@ -1,3 +1,6 @@
+import { ACT_INTENTS, type IntentShape } from './act-intents.js';
+import { isRecord } from './answer-reads.js';
+import type { ActCall, ActEnded, ActKeep, ActRelay } from './channel.js';
 import {
   ACT_CALL_SCHEMA,
   ACT_ENDED_SCHEMA,
@@ -12,28 +15,14 @@ import {
   MOST_ACT_STEPS,
   MOST_ACT_TRANSACTION
 } from './channel.js';
-import type { ActCall, ActEnded, ActKeep, ActRelay, ActStop } from './channel.js';
-import { readKeysRead, readSealedKeyring } from './unlock.js';
-import { ACT_INTENTS, type IntentShape } from './act-intents.js';
 import { READER_KEYS_INTENT, readReleasedReadKeys } from './read-keys-release.js';
-export { READER_KEYS_INTENT, readReleasedReadKeys } from './read-keys-release.js';
+import { readKeysRead, readSealedKeyring } from './unlock.js';
 export { routeOf, sendsIn } from './act-intents.js';
 export { intentShapeOf } from './act-shape.js';
+export { READER_KEYS_INTENT, readReleasedReadKeys } from './read-keys-release.js';
 
-/**
- * READING WHAT AN ACTION HANDS THE PAGE. The messages a wallet sends while it
- * runs an action, and the answer it ends on, read by the page that relays
- * them: a transaction, saved keys sealed again, a call to the service, and how
- * the action ended, with the read keys a reader's wallet hands over when that
- * action is `reader-keys` and it ended done. The wallet's own channel (`channel.ts`) reads its outgoing
- * messages with the same readers before it sends them.
- *
- * They are their own module, apart from the channel's names and limits, because
- * they read sealed saved keys (`unlock.ts`) and the table of actions
- * (`act-intents.ts`), with the action's entry they are checked against. A page
- * that signs a person in imports the channel's names and not these, so neither
- * is in the page's first download.
- */
+/** What a page that relays an action reads of it: the wallet's messages while it runs and the answer it ends on, which the channel (`channel.ts`) also reads before it sends.
+ * Apart from the channel's names so a page that only signs in does not load sealed-keys code or the action table. */
 
 /** A count from 1 up to `most`, as every step and hand-over of an action is numbered. */
 export const countFrom1 = (n: unknown, most: number): n is number =>
@@ -43,8 +32,8 @@ const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/u;
 
 /** Reads saved keys an action hands back sealed, for the ask with this nonce; `null` for anything else. */
 export function readActKeep(raw: unknown, nonce: string): ActKeep | null {
-  if (typeof raw !== 'object' || raw === null) return null;
-  const m = raw as Record<string, unknown>;
+  if (!isRecord(raw)) return null;
+  const m = raw;
   if (m['schema'] !== ACT_KEEP_SCHEMA || m['nonce'] !== nonce) return null;
   if (
     !countFrom1(m['n'], MOST_ACT_RELAYS) ||
@@ -69,8 +58,8 @@ export function readActKeep(raw: unknown, nonce: string): ActKeep | null {
 
 /** A call as the page reads it, or null when it is not one: the shape only; whether the action may make it is the page's route check. */
 export function readActCall(raw: unknown, nonce: string): ActCall | null {
-  if (typeof raw !== 'object' || raw === null) return null;
-  const m = raw as Record<string, unknown>;
+  if (!isRecord(raw)) return null;
+  const m = raw;
   if (m['schema'] !== ACT_CALL_SCHEMA || m['nonce'] !== nonce) return null;
   if (
     !countFrom1(m['n'], MOST_ACT_CALLS) ||
@@ -97,10 +86,31 @@ export function readActCall(raw: unknown, nonce: string): ActCall | null {
   });
 }
 
+/** A relay's name: lower-case words joined by hyphens, as `act-intents.ts` lists them. */
+const RELAY_NAME = /^[a-z]+(?:-[a-z]+){0,5}$/u;
+
+const aTransaction = (t: unknown): t is string =>
+  typeof t === 'string' && t.length > 0 && t.length <= MOST_ACT_TRANSACTION && t.length % 4 === 0 && BASE64.test(t);
+
+/* A bound on what one relay may carry besides its own transaction, well above a creation's later steps. */
+const MOST_ALSO = 8;
+
+/** The later transactions a relay carries, at least one and at most `MOST_ALSO`; null for anything else. */
+function laterTransactions(raw: unknown): readonly string[] | null {
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > MOST_ALSO) return null;
+  const items: readonly unknown[] = raw;
+  const all: string[] = [];
+  for (const t of items) {
+    if (!aTransaction(t)) return null;
+    all.push(t);
+  }
+  return Object.freeze(all);
+}
+
 /** Reads one transaction an action hands over, for the ask with this nonce; `null` for anything else. */
 export function readActRelay(raw: unknown, nonce: string): ActRelay | null {
-  if (typeof raw !== 'object' || raw === null) return null;
-  const m = raw as Record<string, unknown>;
+  if (!isRecord(raw)) return null;
+  const m = raw;
   if (m['schema'] !== ACT_RELAY_SCHEMA || m['nonce'] !== nonce) return null;
   if (
     !countFrom1(m['n'], MOST_ACT_RELAYS) ||
@@ -112,8 +122,8 @@ export function readActRelay(raw: unknown, nonce: string): ActRelay | null {
   if (!aTransaction(transaction)) return null;
   const what = m['what'];
   if (what !== undefined && (typeof what !== 'string' || !RELAY_NAME.test(what))) return null;
-  const also = m['also'];
-  if (also !== undefined && (what === undefined || !aTransaction(also))) return null;
+  const also = m['also'] === undefined ? undefined : laterTransactions(m['also']);
+  if (also === null || (also !== undefined && what === undefined)) return null;
   return Object.freeze({
     schema: ACT_RELAY_SCHEMA,
     nonce,
@@ -122,15 +132,9 @@ export function readActRelay(raw: unknown, nonce: string): ActRelay | null {
     steps: m['steps'] as number,
     transaction,
     ...(what === undefined ? {} : { what: what as string }),
-    ...(also === undefined ? {} : { also: also as string })
+    ...(also === undefined ? {} : { also })
   });
 }
-
-/** A relay's name: lower-case words joined by hyphens, as `act-intents.ts` lists them. */
-const RELAY_NAME = /^[a-z]+(?:-[a-z]+){0,5}$/u;
-
-const aTransaction = (t: unknown): t is string =>
-  typeof t === 'string' && t.length > 0 && t.length <= MOST_ACT_TRANSACTION && t.length % 4 === 0 && BASE64.test(t);
 
 const OUTCOME_VAULT = /^[0-9a-f]{64}$/u;
 const OUTCOME_CODES = /^[a-z]+(?:-[a-z]+){0,7}(?:,[a-z]+(?:-[a-z]+){0,7}){0,7}$/u;
@@ -145,9 +149,9 @@ export function readOutcome(
   if (raw === undefined) return undefined;
   const shapes = ACT_INTENTS as Readonly<Record<string, IntentShape>>;
   const kinds = Object.prototype.hasOwnProperty.call(shapes, intent) ? shapes[intent]?.outcome : undefined;
-  if (kinds === undefined || typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
+  if (kinds === undefined || !isRecord(raw) || Array.isArray(raw)) return null;
   const out: Record<string, string | number> = {};
-  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+  for (const [k, v] of Object.entries(raw)) {
     const kind = Object.prototype.hasOwnProperty.call(kinds, k) ? kinds[k] : undefined;
     if (kind === 'vault' && typeof v === 'string' && OUTCOME_VAULT.test(v)) out[k] = v;
     else if (kind === 'count' && typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 && v <= 1_000_000_000)
@@ -164,8 +168,8 @@ export function readActEnded(
   raw: unknown,
   expecting: { readonly nonce: string; readonly intent: string }
 ): ActEnded | null {
-  if (typeof raw !== 'object' || raw === null) return null;
-  const m = raw as Record<string, unknown>;
+  if (!isRecord(raw)) return null;
+  const m = raw;
   const outcome = readOutcome(m['outcome'], expecting.intent);
   if (outcome === null) return null;
   const keys = m['keys'] === undefined ? undefined : readKeysRead(m['keys']);
@@ -212,12 +216,13 @@ export function readActEnded(
       ...told
     });
   }
-  if (ended !== 'stopped' || !(ACT_STOPS as readonly unknown[]).includes(m['why'])) return null;
+  const why = ACT_STOPS.find((stop) => stop === m['why']);
+  if (ended !== 'stopped' || why === undefined) return null;
   /* Which refusal a refused check stopped at, kept only in its own shape and only on `check-failed`; anything else is dropped. */
   const refused = m['refused'],
     code = m['code'];
   const said =
-    m['why'] === 'check-failed' && typeof refused === 'string' && ACT_REFUSED_KEY.test(refused)
+    why === 'check-failed' && typeof refused === 'string' && ACT_REFUSED_KEY.test(refused)
       ? { refused, ...(typeof code === 'string' && ACT_REFUSED_CODE.test(code) ? { code } : {}) }
       : {};
   return Object.freeze({
@@ -229,7 +234,7 @@ export function readActEnded(
     steps: m['steps'] as number,
     relayed,
     unconfirmed,
-    why: m['why'] as ActStop,
+    why,
     ...said,
     ...told
   });

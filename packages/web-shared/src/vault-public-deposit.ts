@@ -1,35 +1,36 @@
-/**
- * **A PUBLIC DEPOSIT INTO A COMPANY'S VAULT** (`depositPubliclyIntoCompanyVault`),
- * with the failures that name what happened to it.
- */
+/** A public deposit into a company's vault, with the failures that name what happened to it. */
+import { type AccountAddress, type CompanyLabel, readVaultAddress } from 'midnight-identity/profile/company-label';
+
 import type { Hex } from '../../../src/core/crypto.js';
 import type { VaultCallOnChain } from '../../../src/midnight/note-index.js';
-import { PUBLIC_DEPOSIT_ENTRY } from './public-deposit-call.js';
-import type { AccountAddress, CompanyLabel, VaultAddress } from 'midnight-identity/profile/company-label';
-import type { VaultBuilderClient } from './vault-worker-client.js';
-import { VaultAskFailed } from './vault-worker-client.js';
-import { ReadRanOutOfTime } from './read-bound.js';
 import { CompanyChangedMeanwhile, VaultNotAdopted } from './company-view-probe.js';
-import type { VaultService } from './vault-service.js';
-import { sentNothing } from './vault-start-stops.js';
-import { type ChainHereDoors, type Pacing, type VaultOnChainDoors, until } from './vault-doors.js';
-import { theWalletsIndexer } from './vault-read-here.js';
+import { whyNotTheDepositBuilt } from './deposit-as-built.js';
+import { PUBLIC_DEPOSIT_ENTRY } from './public-deposit-call.js';
+import { ReadRanOutOfTime } from './read-bound.js';
+import { type ChainHereDoors, type Pacing, until as lookUntil, type VaultOnChainDoors } from './vault-doors.js';
 import { takesDepositsOrThrow } from './vault-fundable-here.js';
 import {
   chainParametersForADeposit,
   DEPOSIT_CLOCKS_MAY_DIFFER_MS,
   type DepositDoors,
-  whyNotTheDepositBuilt
+  NotAVaultAddress
 } from './vault-private-deposit.js';
+import { theWalletsIndexer } from './vault-read-here.js';
+import type { VaultService } from './vault-service.js';
+import { sentNothing } from './vault-start-stops.js';
+import type { VaultBuilderClient } from './vault-worker-client.js';
+import { VaultAskFailed } from './vault-worker-client.js';
 
 /**
- * **WHEN A PUBLIC DEPOSIT CAN NO LONGER LAND**, on this device's clock: its own time to live (`until`, read from the
- * transaction the wallet signed) and the margin for a device clock ahead of the chain's. Before this the same money is
- * not put in again, and only after it is a deposit the chain does not show said never to have landed.
+ * When a public deposit can no longer land, on this device's clock: its own time to live and the margin for a clock
+ * ahead of the chain's; before then the same money is not put in again.
+ * @param until the time to live read from the transaction the wallet signed
  */
 export const publicDepositCannotLandAfter = (until: number): number => until + DEPOSIT_CLOCKS_MAY_DIFFER_MS;
 
-/* ----------------------------------------------------------- a public deposit */
+/** The message a thrown value carries, or the value itself as text. */
+const toldBy = (e: unknown): string =>
+  String((typeof e === 'object' && e !== null ? Reflect.get(e, 'message') : undefined) ?? e);
 
 /** What the vault receives in a public deposit: one public token, and an amount of it in its smallest unit. */
 export interface PublicDepositMoney {
@@ -38,10 +39,8 @@ export interface PublicDepositMoney {
 }
 
 /**
- * **THE SERVICE DID NOT SEND THIS PUBLIC DEPOSIT, AND THE WALLET HAS SIGNED IT.** No money has moved, but the signed
- * transaction can still land until `publicDepositCannotLandAfter(until)`, `until` being its own time to live, and if it
- * does, the money goes into this vault. So the same money must not be put in again before then. `refusal` is the
- * service's own answer.
+ * The service did not send this public deposit, and the wallet has signed it: it can still land until
+ * `publicDepositCannotLandAfter(until)`, so the same money is not put in again before then.
  */
 export class PublicDepositSignedNotSent extends Error {
   constructor(
@@ -54,18 +53,15 @@ export class PublicDepositSignedNotSent extends Error {
       `the public deposit was not sent, so no money has moved yet. Your wallet already signed it, and ` +
         `until ${at} anyone can still send it. If they do, the money goes into this vault and nowhere else. Do not put ` +
         `the same money in again before ${at}, or the vault may receive it twice. The service said: ` +
-        `${(refusal as Error)?.message ?? String(refusal)}`
+        `${toldBy(refusal)}`
     );
     this.name = 'PublicDepositSignedNotSent';
   }
 }
 
 /**
- * **THE WALLET SIGNED A PUBLIC DEPOSIT OTHER THAN THE ONE THIS DEVICE BUILT, AND
- * THIS PAGE DID NOT SEND IT.** The page cannot say no money moved: the wallet
- * holds what it signed and can send it itself until it can no longer land
- * (`publicDepositCannotLandAfter(until)`), so, as for any signed public deposit
- * this page did not send, the money is not put in again before then.
+ * The wallet signed a public deposit other than the one this device built, and this page did not send it; the wallet
+ * can still send what it signed, so the money is not put in again before it can no longer land.
  */
 export class PublicDepositNotAsBuilt extends PublicDepositSignedNotSent {
   constructor(vault: Hex, until: number, why: string) {
@@ -81,10 +77,8 @@ export class PublicDepositNotAsBuilt extends PublicDepositSignedNotSent {
 }
 
 /**
- * **THE COMPANY CHANGED WHILE THE PERSON APPROVED A PUBLIC DEPOSIT, AND THIS PAGE DID NOT SEND IT.** The company is
- * read again immediately before the send; this is a deposit that check stopped, because the company no longer adopts
- * the vault (`notAdopted`) or because who holds the company, or its records, moved meanwhile. As for any signed public
- * deposit this page did not send, the money is not put in again before it can no longer land.
+ * The company changed while the person approved a public deposit, so the check before the send stopped it: the vault
+ * is no longer adopted (`notAdopted`), or who holds the company or its records moved meanwhile.
  */
 export class PublicDepositStoppedByAChange extends PublicDepositSignedNotSent {
   constructor(
@@ -118,9 +112,8 @@ const changeFoundIn = (e: unknown): 'not-adopted' | 'changed' | null => {
 };
 
 /**
- * **THE CHAIN TOOK THIS PUBLIC DEPOSIT AND REFUSED IT.** The part of the transaction that carries the vault's public
- * deposit failed, so nothing went into the vault, and the chain will not apply the same transaction again: the money
- * can be put in again at once. Raised only on the chain's own result for that part, read at the wallet's indexer.
+ * The chain took this public deposit and refused its part for the vault, so nothing went in and the money can be put
+ * in again at once; raised only on the chain's own result for that part.
  */
 export class PublicDepositRefused extends Error {
   constructor(
@@ -136,9 +129,8 @@ export class PublicDepositRefused extends Error {
 }
 
 /**
- * **THIS PUBLIC DEPOSIT CAN NO LONGER LAND, AND THE CHAIN DOES NOT SHOW IT.** Raised only when the wallet's indexer
- * answered cleanly that it holds no such transaction, after the deposit's own time to live (`until`) and the margin for
- * clocks that differ have both passed. Nothing went into the vault, and the money can be put in again.
+ * This public deposit can no longer land and the chain does not show it: raised only on the indexer's clean answer
+ * after its time to live and the clock margin have passed, so the money can be put in again.
  */
 export class PublicDepositNeverLanded extends Error {
   constructor(
@@ -154,14 +146,8 @@ export class PublicDepositNeverLanded extends Error {
 }
 
 /**
- * **A PUBLIC DEPOSIT MAY HAVE BEEN SENT, AND THIS PAGE HAS NOT SEEN IT ARRIVE.** The
- * money may have moved. Raised for every failure after the service began
- * sending, and when the chain at the wallet's indexer has not shown the deposit
- * by the end of the wait or cannot be looked at, so no screen reads it as a
- * deposit that did not happen. `until` is the deposit's own time to live, read
- * from the transaction the wallet signed; the time it names is
- * `publicDepositCannotLandAfter(until)`. `cause`, when given, is why this page
- * could not see it, and is named for support.
+ * A public deposit may have been sent and this page has not seen it arrive, so the money may have moved; raised for
+ * every failure after the service began sending, so no screen reads it as a deposit that did not happen.
  */
 export class PublicDepositNotYetSeen extends Error {
   constructor(
@@ -174,19 +160,15 @@ export class PublicDepositNotYetSeen extends Error {
         `money in again before ${new Date(publicDepositCannotLandAfter(until)).toLocaleTimeString()}. If it has not arrived by then, it never will. ` +
         'Open your wallet: if its public balance has dropped by this amount and you spent nothing else from it, the ' +
         'vault has it. "Check my last deposit" finds only private deposits, so it cannot tell you about this one.' +
-        (cause === undefined ? '' : ` Details for support: ${(cause as Error)?.message ?? String(cause)}`),
+        (cause === undefined ? '' : ` Details for support: ${toldBy(cause)}`),
       cause === undefined ? undefined : { cause }
     );
     this.name = 'PublicDepositNotYetSeen';
   }
 }
 
-/**
- * Whether a failed look for a landed public deposit may come right if it is asked again: the read ran out of time,
- * the vault worker stopped or was too slow, or the indexer could not be read (`NoteIndexUnreadable`, which is also
- * what a transaction not yet indexed looks like). Anything else - the wallet naming no indexer, the indexer refusing
- * the question, bytes the worker cannot read or that carry no identifier - answers the same way every time.
- */
+// Whether a failed look for a landed deposit may come right if asked again; `NoteIndexUnreadable` is also what a
+// transaction not yet indexed looks like, and anything else answers the same way every time.
 const aLookThatMayClear = (e: unknown): boolean => {
   if (e instanceof ReadRanOutOfTime) return true;
   if (!(e instanceof VaultAskFailed)) return false;
@@ -208,17 +190,8 @@ export interface PublicDepositDoors extends Pacing {
 
 const HEX32_TOKEN = /^[0-9a-f]{64}$/u;
 
-/**
- * **A PUBLIC DEPOSIT IS DONE ONLY WHEN THE CHAIN SHOWS IT**, and its hash on the chain is returned. The service's
- * answer, its hash included, is its own word. The deposit is looked for at the indexer the wallet names, by the
- * identifiers of the very transaction the wallet signed, which the service's fee does not change, and judged by the
- * part of it that carries this vault's public deposit (`vaultCallOnChain`). Another deposit of the same token and
- * amount is another transaction and is never taken for this one. A part the chain refused ends the wait at once:
- * nothing went in. A read that may come right if asked again keeps the wait going; one that cannot, or an answer
- * that cannot say whether the deposit took effect, ends it at once as may have been sent. Only a clean answer that
- * the indexer holds no such transaction, once the deposit's own time and the margin for clocks have passed, says it
- * never landed.
- */
+// Done only when the wallet's indexer shows the very transaction the wallet signed with the vault's part applied, so
+// another deposit of the same token and amount is never taken for this one; returns that transaction's hash.
 async function publicDepositSeenOnChain(
   doors: PublicDepositDoors,
   vault: Hex,
@@ -229,7 +202,7 @@ async function publicDepositSeenOnChain(
   const clock = doors.clock ?? Date.now;
   let lastFailure: unknown;
   type Look = { readonly found: VaultCallOnChain } | { readonly cannot: unknown } | { readonly never: true };
-  const seen = await until<Look>(doors, async () => {
+  const seen = await lookUntil<Look>(doors, async () => {
     try {
       const found = await doors.builder.vaultCallOnChain!({
         vault,
@@ -258,52 +231,42 @@ async function publicDepositSeenOnChain(
   return seen.found.transactionHash;
 }
 
+/** Refuses a payment the wallet prepared that is not exactly this deposit's one public token and amount. */
+const refuseWhatWasNotAsked = (
+  paid: Awaited<ReturnType<PublicDepositDoors['pay']>>,
+  money: PublicDepositMoney
+): void => {
+  const leaves = Array.isArray(paid?.leaves)
+    ? (paid.leaves as readonly { token?: unknown; amount?: unknown; kind?: unknown }[])
+    : [];
+  if (
+    leaves.length !== 1 ||
+    leaves[0]?.kind !== 'unshielded' ||
+    String(leaves[0]?.token).toLowerCase() !== money.token ||
+    String(leaves[0]?.amount) !== money.value.toString()
+  ) {
+    throw new Error(
+      'your wallet prepared a payment for something other than this public deposit, so this page did not ' +
+        'send it and no money moved. You can put money in again now.'
+    );
+  }
+};
+
 /**
- * **A PUBLIC TOKEN PUT INTO THE COMPANY'S VAULT AS IT IS.**
- *
- * The vault's public deposit takes one token and one amount; the chain adds them
- * to the vault's public balance, which anyone can read. So, unlike a private
- * deposit, **NOTHING IS CHOSEN, KEPT OR RECORDED ON THIS DEVICE**: there is no
- * coin, no nonce, no journal line and no note, and a vault that holds only
- * public money needs no record of its own to be paid out of.
- *
- *   1. the vault, read on this device, must be adopted by the company's account,
- *      pinned to it and started, with every circuit of it and of the account this
- *      app's, as for a private deposit; the chain's parameters are read the same way;
- *   2. the deposit is built and proved in the vault worker, which refuses one
- *      that would ask for anything but this token and this amount;
- *   3. the signer's own wallet pays the public amount and signs, after showing
- *      the token, the amount, and that both are public;
- *   4. the wallet's answer must name exactly this token and this amount leaving
- *      it, or nothing is sent;
- *   5. the transaction the wallet signed is read on this device: its
- *      identifiers, its earliest time to live, and what it puts into the vault,
- *      which must be exactly the call built here, taking this token and this
- *      amount once (`whyNotTheDepositBuilt`). One this device cannot read, that
- *      is not the deposit built, or that can no longer land, is not sent;
- *   6. the service is handed the transaction and nothing else; it adds the
- *      network fee and sends it, and refuses one that is not exactly one
- *      public token, a positive amount of it, into this vault;
- *   7. this device waits until the chain at the wallet's indexer shows the very
- *      transaction the wallet signed with the part carrying this vault's public
- *      deposit applied, and only then says it is done. It returns the chain's
- *      hash of that transaction, never the service's. A deposit whose part the
- *      chain refused ends at once with nothing paid in, and one the indexer
- *      still does not hold once its time to live and the margin for clocks
- *      have passed never landed.
- *
- * **WHY NOTHING IS KEPT ON THIS DEVICE.** A private deposit is kept here
- * until the chain holds it because its coin was chosen here and its note must
- * be recorded, and a second deposit must not choose the same coin. A public
- * deposit has none of those: if this page closes during the wait there is
- * nothing on this device to finish, and the wallet's public balance and the
- * chain say whether it arrived.
+ * Puts one public token into the company's vault as it is: nothing is kept on this device, the wallet pays and signs,
+ * and the deposit is sent only when it is exactly the one built here, and done only when the chain shows it.
+ * @returns the service's reference and the chain's hash of the transaction the wallet signed
+ * @throws NotAVaultAddress, before anything is read, for a vault address that is not one in lower case
+ * @throws PublicDepositSignedNotSent, PublicDepositNotYetSeen, PublicDepositRefused or PublicDepositNeverLanded
  */
 export async function depositPubliclyIntoCompanyVault(
   doors: PublicDepositDoors,
   vault: Hex,
   money: PublicDepositMoney
 ): Promise<{ txRef: string; transactionHash: string; token: Hex; value: bigint }> {
+  // The vault is paid exactly as the wallet's reader of addresses takes it, so a name in another case is refused too.
+  const vaultAddress = readVaultAddress(vault);
+  if (vaultAddress === null || vaultAddress !== vault) throw new NotAVaultAddress(vault);
   /* The token as the asset's row names it: 64 lowercase hex characters, compared and sent as it is. */
   if (typeof money.token !== 'string' || !HEX32_TOKEN.test(money.token)) {
     throw new Error(
@@ -346,35 +309,12 @@ export async function depositPubliclyIntoCompanyVault(
   const paid = await doors.pay({
     company: doors.company,
     account: doors.account,
-    vault: vault as VaultAddress,
+    vault: vaultAddress,
     transaction: built.tx
   });
-  /*
-   * **WHAT THE WALLET SAYS LEFT IT MUST BE WHAT WAS ASKED.** The wallet reads the
-   * amount from the transaction, not from this page; an answer naming anything
-   * else is not sent. What it booked is let go when the transaction can no
-   * longer be sent.
-   */
-  const leaves = Array.isArray(paid?.leaves)
-    ? (paid.leaves as readonly { token?: unknown; amount?: unknown; kind?: unknown }[])
-    : [];
-  if (
-    leaves.length !== 1 ||
-    leaves[0]?.kind !== 'unshielded' ||
-    String(leaves[0]?.token).toLowerCase() !== money.token ||
-    String(leaves[0]?.amount) !== money.value.toString()
-  ) {
-    throw new Error(
-      'your wallet prepared a payment for something other than this public deposit, so this page did not ' +
-        'send it and no money moved. You can put money in again now.'
-    );
-  }
-  /*
-   * **WHEN IT CAN NO LONGER LAND, READ FROM WHAT THE WALLET SIGNED.** Every intent's time to live is checked by the
-   * chain, so the earliest is the deposit's; the fee the service merges in can only end it sooner. A transaction this
-   * device cannot read, or that names nothing to look for it by, could never be followed to the chain, and one already
-   * past its time could never land: neither is sent.
-   */
+  refuseWhatWasNotAsked(paid, money);
+  // When it can no longer land is read from what the wallet signed: the earliest intent's time to live, which the
+  // service's fee can only bring sooner. One this device cannot read or follow could never be watched, so is not sent.
   const read = await doors.builder.readTransaction!({ transaction: paid.transaction });
   if (read === null || read.timeToLive === null || read.identifiers.length === 0) {
     throw new Error(

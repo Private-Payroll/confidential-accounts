@@ -1,108 +1,47 @@
 /**
- * **A PAYROLL RUN RAISED AND APPROVED FROM A SIGNER'S DEVICE, THROUGH THE
- * WORKER'S OWN MESSAGE HANDLING, AND APPLIED BY THE CHAIN.**
- *
- * What is real here:
- *   · the chain is the ledger's own state machine, applying each transaction as
- *     its own block;
- *   · the company account is the compiled account, deployed with the state its
- *     own constructor writes for one founding signer and this build's circuits;
- *   · the raise and the approval are built by the device's own builder, reached
- *     through the page's own worker client and the worker's own handler, from
- *     key material shaped exactly as the keyring holds it, with the account's
- *     half of a raise as the service hands it over;
- *   · what the device sends is read by the service's own reader and passed by
- *     the service's own check before the chain applies it.
- *
- * **WHAT THIS DOES NOT SHOW, SAID HERE SO NOTHING RELIES ON IT:**
- *   · **no proof is made.** The call reaches the chain unproven and the ledger
- *     is told not to check proofs;
- *   · no fee is balanced and nothing reaches a network, an indexer, a browser
- *     or a wallet;
- *   · the service's routes and its records are not driven here.
+ * A payroll run raised and approved from a signer's device, through the page's worker client and the worker's own
+ * handler, read by the service's own check and applied by the ledger's own state machine. No proof is made.
  */
-import { describe, it, expect, beforeEach } from 'vitest';
 import { randomBytes } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import * as L from '@midnightntwrk/ledger-v9';
+
 import * as runtime from '@midnight-ntwrk/compact-runtime';
 import { CompiledContract } from '@midnightntwrk/compact-js';
+import * as L from '@midnightntwrk/ledger-v9';
 import * as contracts from '@midnightntwrk/midnight-js-contracts';
-import { callsBuiltBy } from './the-calls-the-product-builds.js';
 import { NodeZkConfigProvider } from '@midnightntwrk/midnight-js-node-zk-config-provider';
-import * as accountModule from '../managed/contract/index.js';
-import { witnesses, type AccountPrivateState } from '../src/witnesses.js';
-import { privateStateFor, leafOfDevice, change, COMPANY_LABEL } from './simulator.js';
-import { DEPLOYED_CIRCUITS } from '../../src/midnight/deferral.js';
-import { answerVaultAsk } from 'vaults-web-shared/vault-worker-entry.js';
-import {
-  vaultBuilderOver,
-  type AccountCallChainOnTheWire,
-  type VaultAnswer
-} from 'vaults-web-shared/vault-worker-client.js';
 import type { GovernedCallOrder, OpenedRound, SignerMaterial } from 'vaults-web-shared/governed-call-builder.js';
-import { refusalForProven } from '../../src/wiring/proven-submission.js';
-import { keysOnDisk } from './keys-on-disk.js';
-import { NO_LEG } from '../../src/midnight/spending-policy-record.js';
-import { vouchedFreshOf } from '../../src/midnight/record-tree.js';
-import type { Hex } from '../../src/core/crypto.js';
-import { newWrappingKeypair } from '../../src/core/crypto.js';
-import { payKeyStandingOf } from '../../src/midnight/pay-key-round.js';
-import { sealPayKeyTo } from '../../src/midnight/run-keys.js';
-import { NO_ASSET } from '../../src/core/assets.js';
+import { paymentEntriesOf } from 'vaults-web-shared/payment-entries.js';
+import type { Provable } from 'vaults-web-shared/vault-proof-workers.js';
+import { type AccountCallChainOnTheWire } from 'vaults-web-shared/vault-worker-client.js';
+import type { RunMadeHere } from 'vaults-web-shared/what-this-device-made.js';
+import { beforeEach, describe, expect, it } from 'vitest';
+
+import { paymentsInAccountState } from '../../apps/wallet/src/chain/company-label-on-chain.js';
 import { buildRun, type PaymentFacts } from '../../src/midnight/payout-tree.js';
+import { vouchedFreshOf } from '../../src/midnight/record-tree.js';
+import { NO_LEG } from '../../src/midnight/spending-policy-record.js';
+import { workerDepsWith } from '../../src/testing/a-worker-built-with-only-what-a-test-hands-it.js';
+import { TEST_TOKEN } from '../../src/testing/assets.js';
 import { payeeFor, payFor } from '../../src/testing/payees.js';
 import { vaultDetails } from '../../src/testing/vault-details.js';
-import { TEST_TOKEN } from '../../src/testing/assets.js';
-import type { RunMadeHere } from 'vaults-web-shared/what-this-device-made.js';
-import { paymentEntriesOf } from 'vaults-web-shared/payment-entries.js';
-import { paymentsInAccountState } from '../../apps/wallet/src/chain/company-label-on-chain.js';
+import { refusalForProven } from '../../src/wiring/proven-submission.js';
+import * as accountModule from '../managed/contract/index.js';
+import { type AccountPrivateState, witnesses } from '../src/witnesses.js';
+import { Chain } from './a-chain-of-one-transaction-a-block.js';
+import { aWorkerInThisProcess } from './a-vault-worker-in-this-process.js';
+import { keysOnDisk, provingKeysHere } from './keys-on-disk.js';
+import { accountDeployOf, change, PAY_RECORD_KEY, privateStateFor } from './simulator.js';
+import { callsBuiltBy } from './the-calls-the-product-builds.js';
 
 const NET = 'undeployed';
 const hex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
 const b64 = (b: Uint8Array): string => Buffer.from(b).toString('base64');
-const asRuntime = (state: { serialize(): Uint8Array }) => (runtime as any).ContractState.deserialize(state.serialize());
-const accountLedgerOf = (state: { serialize(): Uint8Array }) => (accountModule as any).ledger(asRuntime(state).data);
-const circuits = (accountModule as any).pureCircuits;
-
-/** The ledger's own state machine, one transaction per block. */
-class Chain {
-  state: any = L.LedgerState.blank(NET);
-  apply(tx: any): { ok: boolean; error: string } {
-    const s = new L.WellFormedStrictness();
-    s.enforceBalancing = false;
-    s.verifyNativeProofs = false;
-    s.verifyContractProofs = false;
-    s.enforceLimits = false;
-    s.verifySignatures = true;
-    const now = new Date();
-    const t = BigInt(Math.floor(now.getTime() / 1000));
-    const [next, result] = this.state.apply(
-      tx.wellFormed(this.state, s, now),
-      new L.TransactionContext(this.state, {
-        secondsSinceEpoch: t,
-        secondsSinceEpochErr: 30,
-        parentBlockHash: '00'.repeat(32),
-        lastBlockTime: t - 6n
-      })
-    );
-    const ok = result.type === 'success';
-    if (ok) this.state = next.postBlockUpdate(now);
-    return { ok, error: String(result.error ?? '') };
-  }
-  contract(address: string): any {
-    return this.state.index(address);
-  }
-}
-
-/*
- * **THE ACCOUNT'S VERIFIER KEYS, WHICH ONLY A FULL COMPILE PRODUCES.** Skipped
- * by name where they are absent, and the job that builds the keys runs this
- * file by name.
- */
+const asRuntime = (state: { serialize(): Uint8Array }) => runtime.ContractState.deserialize(state.serialize());
+const accountLedgerOf = (state: { serialize(): Uint8Array }) => accountModule.ledger(asRuntime(state).data);
+const circuits = accountModule.pureCircuits;
 /* Every circuit of the account and of the vault has its verifier key on disk, and each is the key this build compiled. */
 const KEYS = keysOnDisk();
-const KEYS_ON_DISK = KEYS.ok;
+const KEYS_ON_DISK = provingKeysHere();
 if (!KEYS_ON_DISK) {
   console.log(`  NOT CHECKED HERE: a run was not raised and approved from a device, because ${KEYS.why}`);
 }
@@ -117,39 +56,44 @@ describe.skipIf(!KEYS_ON_DISK)(
     let handed: AccountPrivateState[];
 
     const accountZk = new NodeZkConfigProvider(new URL('../managed', import.meta.url).pathname);
-    const accountCompiled = CompiledContract.make('ConfidentialAccount', (accountModule as any).Contract).pipe(
-      CompiledContract.withWitnesses(witnesses as never)
+    const accountCompiled = CompiledContract.make('ConfidentialAccount', accountModule.Contract).pipe(
+      CompiledContract.withWitnesses(witnesses)
     );
 
     /**
-     * **THE CALL BUILDERS THE WORKER IS GIVEN, AND ONLY ONE OF THEM MAY BE
-     * REACHED.** Every other name on the package - the ones that read and write a
-     * private-state store among them - throws when it is asked for, and every
-     * record handed to the one that is reached is kept here to be read after.
+     * The call builders the worker is given: any name but the one value builder throws (a private-state store among
+     * them), and each record handed to that one is kept to be read after.
      */
     const onlyTheValueBuilder = () =>
-      new Proxy(
-        {},
-        {
-          get: (_t, name) => {
-            asked.push(String(name));
-            if (name !== 'createUnprovenCallTxFromInitialStates')
-              throw new Error(`the builder reached ${String(name)}`);
-            return async (zk: unknown, options: { initialPrivateState: AccountPrivateState }, ...rest: unknown[]) => {
-              handed.push(options.initialPrivateState);
-              return (contracts as any).createUnprovenCallTxFromInitialStates(zk, options, ...rest);
-            };
-          }
+      new Proxy(contracts, {
+        get: (_t, name) => {
+          asked.push(String(name));
+          if (name !== 'createUnprovenCallTxFromInitialStates') throw new Error(`the builder reached ${String(name)}`);
+          return async (zk: unknown, options: { initialPrivateState: AccountPrivateState }, ...rest: unknown[]) => {
+            handed.push(options.initialPrivateState);
+            return Reflect.apply(contracts.createUnprovenCallTxFromInitialStates, contracts, [zk, options, ...rest]);
+          };
         }
-      );
+      });
 
-    /**
-     * What a signer's device opens from the company's own records for each run
-     * written down, by identity: the run's payload, its vault, the sealed salt and
-     * change. Every call is handed it, as the page hands it. The page's opening itself runs over real records in
-     * `packages/web-shared/src/the-device-proves-what-it-opened.test.ts`.
-     */
+    /** What a signer's device opens from the company's records for each run written down, handed to every call as the page does. */
     const opened = new Map<string, OpenedRound>();
+    /* Who is already paid and the pay key epochs, as the signer's own wallet reads them: the wallet's own parser, over the chain's bytes. */
+    const walletRead = (made: RunMadeHere): RunMadeHere => {
+      const entries = paymentEntriesOf(made, circuits.paidOnceOf);
+      const read = paymentsInAccountState(accountLedgerOf(chain.contract(company)), entries);
+      return {
+        ...made,
+        wallet: {
+          payKeyCommitments: [...read.payKeyCommitments],
+          asked: entries,
+          held: [...read.held],
+          heldBefore: [...read.heldBefore],
+          openRounds: [...read.openRounds],
+          entries: read.entries
+        }
+      };
+    };
     const openedFor = (order: GovernedCallOrder): OpenedRound => {
       const { half, made, ...record } = opened.get(order.proposal)!;
       /* A run is raised as this device made it again, with every round the company's records hold to check the chain against. */
@@ -164,116 +108,23 @@ describe.skipIf(!KEYS_ON_DISK)(
           }
         : { ...record, ...(made === undefined ? {} : { made: made.kind === 'payroll' ? walletRead(made) : made }) };
     };
-    /* Who is already paid and the pay-record key, as the signer's own wallet reads them: the wallet's own parser, over the chain's bytes. */
-    const walletRead = (made: RunMadeHere): RunMadeHere => {
-      const asked = paymentEntriesOf(made, circuits.paidOnceOf);
-      const read = paymentsInAccountState(chain.contract(company).serialize(), asked);
-      return {
-        ...made,
-        wallet: {
-          payKeyCommitment: read.payKeyCommitment,
-          asked,
-          held: [...read.held],
-          openRounds: [...read.openRounds],
-          entries: read.entries
-        }
-      };
-    };
 
     const builder = () => {
-      const deps = async () => ({
-        ledger: L,
-        runtimeState: (runtime as any).ContractState,
-        contracts: callsBuiltBy(onlyTheValueBuilder()),
-        accountCompiled,
-        accountZkConfig: accountZk,
-        accountPure: circuits,
-        /* What an approval of a run is checked against: the account's ledger as the chain holds it, and the vault's circuits. */
-        accountLedger: (accountModule as any).ledger,
-        vaultDetails,
-        /* No proof is made here: what the chain is handed is the unproven call. */
-        prove: async (unproven: any) => unproven
-      });
-      const listeners: Array<(e: { data: unknown }) => void> = [];
-      const client = vaultBuilderOver(
-        {
-          addEventListener: (_t, l) => {
-            listeners.push(l);
-          },
-          postMessage: (message) => {
-            void answerVaultAsk(deps as never, message as never).then(
-              (a: VaultAnswer) => listeners.forEach((l) => l({ data: a })),
-              (e: Error) =>
-                listeners.forEach((l) =>
-                  l({ data: { id: (message as { id: number }).id, ok: false, error: e.message } })
-                )
-            );
-          }
-        },
-        NET
-      );
+      const deps = async () =>
+        workerDepsWith({
+          contracts: callsBuiltBy(onlyTheValueBuilder()),
+          accountCompiled,
+          accountZkConfig: accountZk,
+          vaultDetails,
+          /* No proof is made here: what the chain is handed is the unproven call. */
+          prove: async (unproven: Provable) => unproven
+        });
+      const client = aWorkerInThisProcess(deps, NET);
       return {
         governedCall: (input: Omit<Parameters<typeof client.governedCall>[0], 'opened'>) =>
           client.governedCall({ ...input, opened: openedFor(input.order) }),
         client
       };
-    };
-
-    /**
-     * **THE COMPANY COMMITS TO ITS PAY-RECORD KEY**, from the founding signer's device, as
-     * a company created on its founding signer's device does: the proposal
-     * raised, approved and carried out. An approval of a run checks the run's
-     * pay-record key against this commitment.
-     */
-    const commitThePayKey = async (b: ReturnType<typeof builder>, key: string) => {
-      /* The standing the wallet's own builder reads (`apps/wallet/src/chain/account-builder.ts`, `pay-key-standing`). */
-      const wrapping = newWrappingKeypair().publicKey;
-      const standing = async () => {
-        const P = (accountModule as any).pureCircuits;
-        const ledger = (accountModule as any).ledger(
-          (runtime as any).ContractState.deserialize(Buffer.from(callState().accountState, 'base64')).data
-        );
-        const at = payKeyStandingOf(P, {
-          address: company.toLowerCase(),
-          account: ledger,
-          key: key.toLowerCase() as never,
-          secretKey: hex(founder.secretKey) as never
-        });
-        return {
-          ...at,
-          noVault: Buffer.from(P.noVault()).toString('hex'),
-          wrap: sealPayKeyTo(key.toLowerCase() as never, wrapping as never)
-        };
-      };
-      const s = await standing();
-      const r = s.round;
-      const payKey = { kind: 'pay-key', commitment: r.commitment } as const;
-      const half = { assetId: NO_ASSET, changeAmount: '0', changeBatchDigest: '00'.repeat(32) };
-      opened.set(r.proposal, {
-        chainId: r.proposal,
-        digest: r.payload,
-        vault: s.noVault,
-        salt: r.salt,
-        summary: '',
-        governance: payKey,
-        half
-      });
-      for (const order of [
-        /* The founding signer's raise counts as their approval, which meets a threshold of one. */
-        {
-          circuit: 'propose',
-          payKey,
-          half: { ...half, assetBlinding: hex(new Uint8Array(randomBytes(32))), proposalSalt: r.salt },
-          proposal: r.proposal
-        },
-        { circuit: 'sealPayKey', wrap: s.wrap, commitment: r.commitment, proposal: r.proposal, proposalSalt: r.salt }
-      ] as GovernedCallOrder[]) {
-        const sent = send(
-          (await b.governedCall({ account: company, order, material: keyringOf(founder), chain: callState() })).tx
-        );
-        if (!sent.ok) throw new Error(`committing the pay-record key: ${order.circuit} was refused: ${sent.error}`);
-      }
-      expect((await standing()).committed).toBe(r.commitment);
     };
 
     /** The account as the chain holds it now, the way the service hands it over. */
@@ -292,7 +143,12 @@ describe.skipIf(!KEYS_ON_DISK)(
 
     /** What the device sent, read by the service's own reader and check, then applied. */
     const send = (tx: string) => {
-      const read = L.Transaction.deserialize('signature', 'pre-proof', 'pre-binding', Buffer.from(tx, 'base64'));
+      const read = L.Transaction.deserialize<L.SignatureEnabled, L.PreProof, L.PreBinding>(
+        'signature',
+        'pre-proof',
+        'pre-binding',
+        Buffer.from(tx, 'base64')
+      );
       const refusal = refusalForProven(read, company);
       if (refusal !== null) throw new Error(`the service refused it: ${refusal}`);
       return chain.apply(read);
@@ -300,37 +156,24 @@ describe.skipIf(!KEYS_ON_DISK)(
 
     /** A run's order and the id the chain will hold it under. */
     const aRun = (seed: number) => {
-      /*
-       * Raised over a head of the company's records this device checked, as every device raises a run: its salt is made
-       * from that head and a random value, sealed beside it, and names no leg. **A STAND-IN, NAMED**: the head is random and
-       * marked checked here; what this file proves is the call the worker builds from it, not which head a run is raised over.
-       */
+      /* The head of the company's records is random here and marked checked: this file proves the call built from it. */
       const vouched = { head: hex(new Uint8Array(randomBytes(32))), r: hex(new Uint8Array(randomBytes(32))) };
       const c = {
         ...change(BigInt(1_000 + seed), seed),
-        salt: circuits.retrySaltOf(
-          NO_LEG(),
-          Buffer.from(vouchedFreshOf(vouched.head as Hex, vouched.r as Hex), 'hex')
-        ) as Uint8Array
+        salt: circuits.retrySaltOf(NO_LEG(), Buffer.from(vouchedFreshOf(vouched.head, vouched.r), 'hex'))
       };
       const now = BigInt(Math.floor(Date.now() / 1000));
-      /*
-       * **A REAL RUN, AS THE APPROVING DEVICE MAKES IT AGAIN**: three payees,
-       * their leaves from a payout seed and the pay-record key. Which seat's
-       * signature makes the state they come from believed is settled where the
-       * run is read, from the account's deploy: `src/server/the-company-state-is-believed-from-the-deploys-seat.test.ts`.
-       */
+      /* A real run, as the approving device makes it again: three payees, from a payout seed and the pay-record key. */
       const facts: PaymentFacts[] = [0, 1, 2].map((i) => ({
         payee: payeeFor(`a${i + 1}`.repeat(32), NET),
         token: TEST_TOKEN,
         amount: BigInt(100 + seed + i)
       }));
-      const pay = payFor(facts, { people: ['p1', 'p2', 'p3'] });
-      const seeds = [{ epoch: 0, seed: hex(new Uint8Array(randomBytes(32))) as never }];
-      const identity = { accountId: 'acc_page', runId: `run_${seed}`, epoch: 0 };
-      const tree = buildRun(seeds, identity, facts, vaultDetails, pay, TEST_TOKEN).tree;
+      const pay = payFor(facts, { key: hex(PAY_RECORD_KEY), people: ['p1', 'p2', 'p3'] });
+      const identity = { accountId: 'acc_page', runId: `run_${seed}`, payKeyEpoch: 0 };
+      const tree = buildRun(identity, facts, vaultDetails, pay, TEST_TOKEN).tree;
       const run = {
-        root: tree.root as string,
+        root: tree.root,
         payees: String(tree.payees),
         opensAt: String(now - 60n),
         closesAt: String(now + 3_600n),
@@ -338,8 +181,7 @@ describe.skipIf(!KEYS_ON_DISK)(
       };
       const made: RunMadeHere = {
         kind: 'payroll',
-        seeds,
-        payKey: pay.key,
+        payKeys: [pay.key],
         identity,
         facts,
         records: pay.records,
@@ -378,32 +220,21 @@ describe.skipIf(!KEYS_ON_DISK)(
         made,
         vouched: { ...vouched, checkedHere: true }
       });
-      return { order, id, made, payKey: pay.key };
+      return { order, id, made };
     };
     const ledgerNow = () => accountLedgerOf(chain.contract(company));
     const approvalsOf = (id: string): bigint | null => {
       const l = ledgerNow();
       const key = Buffer.from(id, 'hex');
-      return l.approvalCounts.member(key) ? l.approvalCounts.lookup(key) : null;
+      return l.approvalCounts.member(key) ? l.approvalCounts.lookup(key).read() : null;
     };
 
     beforeEach(async () => {
-      chain = new Chain();
+      chain = new Chain(NET);
       asked = [];
       handed = [];
       founder = privateStateFor(1);
-      const init = await new (accountModule as any).Contract(witnesses).initialState(
-        runtime.createConstructorContext(founder, '0'.repeat(64)),
-        leafOfDevice(founder),
-        COMPANY_LABEL
-      );
-      const accountState = L.ContractState.deserialize(init.currentContractState.serialize());
-      for (const c of DEPLOYED_CIRCUITS) {
-        const op = new L.ContractOperation();
-        op.verifierKey = new Uint8Array(readFileSync(new URL(`../managed/keys/${c}.verifier`, import.meta.url)));
-        accountState.setOperation(c, op);
-      }
-      const deploy = new L.ContractDeploy(accountState);
+      const deploy = await accountDeployOf(founder);
       const seeded = chain.apply(
         L.Transaction.fromParts(
           NET,
@@ -418,8 +249,6 @@ describe.skipIf(!KEYS_ON_DISK)(
 
     it('A RUN IS RAISED FROM THE DEVICE AND THE CHAIN HOLDS IT UNDER THE ID ITS OWN PARTS MAKE', async () => {
       const run = aRun(1);
-      /* A run is raised only against the pay-record key the company committed to on the chain. */
-      await commitThePayKey(builder(), aRun(0).payKey);
       const built = await builder().governedCall({
         account: company,
         order: run.order,
@@ -428,7 +257,7 @@ describe.skipIf(!KEYS_ON_DISK)(
       });
       /* RED WHEN: the builder drops the salt or the vault from the call, or builds another branch - the id then differs. */
       expect(send(built.tx)).toEqual({ ok: true, error: '' });
-      expect(ledgerNow().openProposals.member(Buffer.from(run.id, 'hex'))).toBe(true);
+      expect(ledgerNow().proposals.member(Buffer.from(run.id, 'hex'))).toBe(true);
       /* RED WHEN: the raise stops counting a raiser who may approve on the run's vault. */
       expect(approvalsOf(run.id)).toBe(1n);
     });
@@ -436,7 +265,6 @@ describe.skipIf(!KEYS_ON_DISK)(
     it("AND THE RAISE IS THE RAISER'S APPROVAL: THE CHAIN COUNTS ONE, AND A SECOND ONE FROM THE SAME SIGNER IS REFUSED", async () => {
       const run = aRun(2);
       const b = builder();
-      await commitThePayKey(b, aRun(0).payKey);
       expect(
         send(
           (
@@ -460,7 +288,6 @@ describe.skipIf(!KEYS_ON_DISK)(
     it('AN APPROVAL IS NOT BUILT FOR A RUN OTHER THAN THE ONE THIS DEVICE MADE AGAIN, READ AGAINST THE CHAIN ITSELF', async () => {
       const run = aRun(5);
       const b = builder();
-      await commitThePayKey(b, aRun(0).payKey);
       expect(
         send(
           (
@@ -475,7 +302,7 @@ describe.skipIf(!KEYS_ON_DISK)(
       ).toBe(true);
       const approve: GovernedCallOrder = { circuit: 'approve', proposal: run.id };
       const honest = opened.get(run.id)!;
-      for (const [why, made, says] of [
+      const others: [string, RunMadeHere, RegExp][] = [
         [
           'another amount',
           { ...run.made, facts: run.made.facts.map((f, i) => (i === 0 ? { ...f, amount: f.amount + 1n } : f)) },
@@ -483,12 +310,13 @@ describe.skipIf(!KEYS_ON_DISK)(
         ],
         [
           'a pay-record key the company did not commit to',
-          { ...run.made, payKey: '5b'.repeat(32) },
-          /pay-record key other than the one the company committed to/u
+          { ...run.made, payKeys: ['5b'.repeat(32)] },
+          /a pay key that the chain does not hold/u
         ]
-      ] as Array<[string, RunMadeHere, RegExp]>) {
+      ];
+      for (const [why, made, says] of others) {
         opened.set(run.id, { ...honest, made });
-        /* RED WHEN: the worker proves an approval for a run it did not make again, or with a pay-record key the chain does not hold. */
+        /* RED WHEN: the worker proves an approval of a run it did not make again, or under a pay-record key the chain lacks. */
         await expect(
           b.governedCall({ account: company, order: approve, material: keyringOf(founder), chain: callState() }),
           why
@@ -496,7 +324,7 @@ describe.skipIf(!KEYS_ON_DISK)(
       }
       expect(approvalsOf(run.id)).toBe(1n);
       opened.set(run.id, honest);
-      /* RED WHEN: the run this device made, read against the real chain, is refused by the device: it reaches the contract, which refuses only a second approval from the raiser. */
+      /* RED WHEN: the device refuses the run it made, read against the chain: only the contract may refuse, as a second approval. */
       await expect(
         b.governedCall({ account: company, order: approve, material: keyringOf(founder), chain: callState() })
       ).rejects.toThrow(/already approved/u);
@@ -505,9 +333,6 @@ describe.skipIf(!KEYS_ON_DISK)(
 
     it('FOUR GOVERNED CALLS IN A ROW THROUGH ONE CLIENT EACH LAND AS THEMSELVES: nothing one call staged is seen, or put back, by the next', async () => {
       const b = builder();
-      await commitThePayKey(b, aRun(0).payKey);
-      /* The four counted below are the four runs' raises: the pay-record key's two calls came before. */
-      handed.length = 0;
       const first = aRun(3);
       const second = aRun(4);
       const third = aRun(9);
@@ -533,9 +358,6 @@ describe.skipIf(!KEYS_ON_DISK)(
 
     it("REACHES ONE CALL BUILDER AND NO PRIVATE-STATE STORE, AND OVERWRITES THE SIGNER'S THREE WHEN THE CALL IS DONE", async () => {
       const run = aRun(5);
-      /* A run is raised only against the pay-record key the company committed to on the chain. */
-      await commitThePayKey(builder(), aRun(0).payKey);
-      asked = [];
       await builder().governedCall({
         account: company,
         order: run.order,
@@ -555,9 +377,6 @@ describe.skipIf(!KEYS_ON_DISK)(
 
     it('KEY MATERIAL SAVED BEFORE SCOPES WERE RECORDED IS REFUSED BY NAME, BEFORE ANYTHING IS BUILT', async () => {
       const run = aRun(6);
-      /* A run is raised only against the pay-record key the company committed to on the chain. */
-      await commitThePayKey(builder(), aRun(0).payKey);
-      handed.length = 0;
       const { scope: _none, ...beforeScopes } = keyringOf(founder);
       /* RED WHEN: the absence is read as some value - the build is then reached and fails as "not a signer", or worse, lands. */
       await expect(
@@ -568,8 +387,6 @@ describe.skipIf(!KEYS_ON_DISK)(
 
     it('AND A SCOPE READ AS THIRTY-TWO ZERO BYTES IS NOT A SIGNER: this is the failure the refusal above stands in front of', async () => {
       const run = aRun(7);
-      /* A run is raised only against the pay-record key the company committed to on the chain. */
-      await commitThePayKey(builder(), aRun(0).payKey);
       /* RED WHEN: a zero scope proves membership - the refusal above would then be protecting nothing. */
       await expect(
         builder().governedCall({
@@ -579,13 +396,11 @@ describe.skipIf(!KEYS_ON_DISK)(
           chain: callState()
         })
       ).rejects.toThrow(/not a signer/u);
-      expect(ledgerNow().openProposals.member(Buffer.from(run.id, 'hex'))).toBe(false);
+      expect(ledgerNow().proposals.member(Buffer.from(run.id, 'hex'))).toBe(false);
     });
 
     it('SOMEBODY WHO IS NOT A SIGNER CANNOT RAISE, AND A PROPOSAL THAT IS NOT OPEN CANNOT BE APPROVED', async () => {
       const run = aRun(8);
-      /* A run is raised only against the pay-record key the company committed to on the chain. */
-      await commitThePayKey(builder(), aRun(0).payKey);
       await expect(
         builder().governedCall({
           account: company,

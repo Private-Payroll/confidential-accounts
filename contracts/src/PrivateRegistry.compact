@@ -1,22 +1,18 @@
 pragma language_version 0.29.0;
+
 import CompactStandardLibrary;
 
 /*
- * THE PRIVATE REGISTRY. A write-once map from a tag to a sealed entry, so a
- * person who holds only their seed can find again the companies they hold a
- * seat in. Each tag and each entry is drawn and sealed on the person's own
- * device; the chain sees random bytes and keeps them. Nothing here can be
- * changed or removed once written: a tag already present is refused, and the
- * contract is deployed with no one able to replace its rules.
+ * A write-once map from a tag to an entry sealed on the person's own device, so a person who holds
+ * only their seed can find again the companies they hold a seat in.
  */
 
 /* Every entry ever written, by its tag. */
 export ledger entries: Map<Bytes<32>, Bytes<288>>;
 
 /*
- * Writes one sealed entry at one tag. Refuses the all-zero tag, which is the
- * value an unset tag would carry, and refuses a tag that already holds an
- * entry, so no one can overwrite what another person wrote.
+ * Writes one sealed entry at one tag, refusing the all-zero tag (an unset tag's value) and a tag
+ * that already holds an entry, so no one overwrites what another wrote.
  */
 export circuit put(tag: Bytes<32>, entry: Bytes<288>): [] {
   const at = disclose(tag);

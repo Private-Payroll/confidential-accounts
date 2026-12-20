@@ -4,7 +4,8 @@ import * as Ledger from '@midnightntwrk/ledger-v9';
 
 import * as AccountModule from '../../contracts/managed/contract/index.js';
 import * as VaultModule from '../../contracts/managed-vault/contract/index.js';
-import { answers, type VaultAnswer, type VaultAsk } from '../../packages/web-shared/src/vault-worker-client.js';
+import { answers } from '../../packages/web-shared/src/vault-worker-ask.js';
+import type { VaultAnswer, VaultAsk } from '../../packages/web-shared/src/vault-worker-client.js';
 import type { WorkerDeps } from '../../packages/web-shared/src/vault-worker-deps.js';
 
 const notHanded = (piece: string) => (): never => {
@@ -28,10 +29,6 @@ export const workerDepsWith = (handed: Partial<WorkerDeps>): WorkerDeps => ({
   accountCompiled: 'no compiled account was handed',
   accountZkConfig: 'no account configuration was handed',
   prove: notHanded('prove'),
-  accountKeys: {
-    ...keysNotHanded('accountKeys'),
-    getArtifactRuntimeVersion: notHanded('accountKeys.getArtifactRuntimeVersion')
-  },
   vaultKeys: keysNotHanded('vaultKeys'),
   provingWarmed: notHanded('provingWarmed'),
   ...handed

@@ -2,7 +2,7 @@
 import type { AssetRegistry, LedgerForm } from '../../../src/core/assets.js';
 import { assetIdBytes, symbolOf } from '../../../src/core/assets.js';
 import { keyOf, type KeysHeld } from '../../../src/core/company-key.js';
-import { parseCanonical, type Sealed, unseal } from '../../../src/core/crypto.js';
+import { HEX64, parseCanonical, type Sealed, unseal } from '../../../src/core/crypto.js';
 import { paymentChecked, paymentsOnTheWire } from '../../../src/core/device-raise.js';
 import type { StateChange } from '../../../src/core/ledger.js';
 import { isLiveRound } from '../../../src/core/retry-cover.js';
@@ -24,7 +24,7 @@ import type { GovernedCallOrder, OpenedRound } from './governed-call-builder.js'
 import { payableFactsHere } from './payees-here.js';
 import { payrollRoundsHere, type RoundIdentity } from './payroll-rounds-here.js';
 import type { LegPaymentsOnTheWire, RaiseOrderOnTheWire, RetryOrderOnTheWire } from './payroll-run-on-device.js';
-import { type CompanyRecordsHere, openedRunHere, proposalsListedHere, signedStateHere } from './run-rebuilt-here.js';
+import { assetBlindingHere, type CompanyRecordsHere, openedRunHere, proposalsListedHere } from './run-rebuilt-here.js';
 
 /** Why this device could not make what a raise, a retry or a seat is built from. Nothing is built without it. */
 export class NotMadeHere extends Error {
@@ -87,7 +87,7 @@ const openedProposal = (rec: SealedProposal, accountId: string, viewingKey: Keys
       "This device cannot read the company's record of a proposal this run names. Reload the page and " + 'try again.'
     );
   }
-  if (change === undefined || !/^[0-9a-f]{64}$/u.test(String(change.salt))) {
+  if (change === undefined || !HEX64.test(String(change.salt))) {
     throw new NotMadeHere(
       "A proposal this run names is incomplete in the company's records. Withdraw it and raise the run " + 'again.'
     );
@@ -218,12 +218,12 @@ export async function retryPaymentsHere(
 
 /** The account's half of a raise: the change sealed in the proposal, and the asset blinding of the state its founding seat signed. */
 const halfOf = async (records: CompanyRecordsHere, accountId: string, viewingKey: KeysHeld, p: ProposalHere) => {
-  const state = await signedStateHere(records, accountId, viewingKey);
+  const assetBlinding = await assetBlindingHere(records, accountId, viewingKey);
   /* The account's own name for the asset, which is what the asset witness answers with. */
   const named = { assetId: assetIdBytes(p.change.asset) };
   return {
     assetId: Array.from(named.assetId, (x) => x.toString(16).padStart(2, '0')).join(''),
-    assetBlinding: state.assetBlinding,
+    assetBlinding,
     proposalSalt: p.change.salt,
     changeAmount: String(p.change.amount),
     changeBatchDigest: p.change.batchDigest

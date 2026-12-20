@@ -1,10 +1,6 @@
 /** The fee sponsorship's answer held to being the proven call with only a DUST fee added. */
 import { fieldOf, isMethod } from './fields-read-off-unknown-values.js';
 
-export interface CallLike {
-  readonly address?: unknown;
-  readonly entryPoint?: unknown;
-}
 interface OfferLike {
   readonly inputs?: readonly unknown[];
   readonly outputs?: readonly unknown[];

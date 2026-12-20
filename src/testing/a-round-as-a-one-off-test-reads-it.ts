@@ -25,9 +25,8 @@ export const anEmptyRun = (accountId: string, period: string): PayrollRun => ({
 /** A payroll round made here from no payments, for an asset and a company. */
 export const nothingPaidOf = (accountId: string, asset: string): Omit<RunMadeHere, 'raising' | 'wallet'> => ({
   kind: 'payroll',
-  seeds: [],
-  payKey: '00'.repeat(32),
-  identity: { accountId, runId: 'run_x', epoch: 0 },
+  payKeys: ['00'.repeat(32)],
+  identity: { accountId, runId: 'run_x', payKeyEpoch: 0 },
   facts: [],
   records: [],
   asset,

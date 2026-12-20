@@ -9,6 +9,7 @@ import {
   canonical,
   commit,
   type Hex,
+  HEX64,
   parseCanonical,
   seal,
   type Sealed,
@@ -35,7 +36,6 @@ export {
 } from './add-signer-filing.js';
 
 const DOMAIN = 'confidential-accounts/proposal-filing/v1';
-const HEX64 = /^[0-9a-f]{64}$/u;
 
 /** A proposal's own name in this product: `prp_` and twelve characters. */
 export const PROPOSAL_ID = /^prp_[A-Za-z0-9_-]{12}$/u;
@@ -61,24 +61,61 @@ export interface ProposalFiling {
   readonly pays?: Hex;
 }
 
-/**
- * How long, in seconds, a written-down proposal may take to reach the chain: its raise carries the time it
- * was written down plus this as its deadline, and the chain refuses the raise from then on.
- */
+/** How long, in seconds, a run's raise may take to reach the chain from when it was written down. */
 export const RAISE_WINDOW_SECONDS = 86_400;
 
+/** How long, in seconds, the account keeps a governance proposal open; the contract's `governanceLife()`. */
+export const GOVERNANCE_LIFE_SECONDS = 604_800;
+
+/** How far past its raise, in seconds, the account lets a run's payment window close; the contract's `runWindowCap()`. */
+export const RUN_WINDOW_CAP_SECONDS = 2_419_200;
+
 /**
- * The last chain time, in whole seconds as digits, at which a proposal written down at `createdAt` may be
- * raised: every send and every resend of one record carries this one deadline.
+ * How far, in seconds, a filer's clock may run ahead of the newest block an indexer shows and its record still hold what
+ * it names: the chain's time trails the filer's clock by a block and the indexer's lag.
  */
-export const raiseByOf = (createdAt: string): string => {
+export const CLOCK_AHEAD_SECONDS = 600;
+
+/** How the account opens a proposal: as a run or as governance, the contract's own two kinds. */
+export type RaiseKind = 'run' | 'governance';
+
+const RAISE_KIND_OF: Readonly<Record<ProposalKind, RaiseKind>> = {
+  transfer: 'run',
+  payroll: 'run',
+  'vault-secret': 'run',
+  'add-signer': 'governance',
+  'remove-signer': 'governance',
+  'set-threshold': 'governance',
+  'set-vault-threshold': 'governance',
+  'set-spending-policy': 'governance',
+  'set-policy-bar': 'governance',
+  'adopt-vault': 'governance',
+  'pay-key': 'governance',
+  'retire-vault': 'governance'
+};
+
+const isProposalKind = (kind: string): kind is ProposalKind => Object.hasOwn(RAISE_KIND_OF, kind);
+
+/** How a proposal of this product's `kind` (a `ProposalKind`, as a sealed envelope names it) is opened on the account. */
+export const raiseKindOf = (kind: string): RaiseKind => (isProposalKind(kind) ? RAISE_KIND_OF[kind] : 'governance');
+
+/* A governance deadline is also its expiry, so it stays inside the account's limit even from a clock running ahead. */
+const raiseWindowOf = (kind: RaiseKind): number =>
+  kind === 'run' ? RAISE_WINDOW_SECONDS : GOVERNANCE_LIFE_SECONDS - CLOCK_AHEAD_SECONDS;
+
+/**
+ * The last chain time, in whole seconds as digits, at which a proposal of `kind` written down at `createdAt` may be
+ * raised: every send and every resend of one record carries this one deadline.
+ * @throws when `createdAt` is not a time.
+ */
+export const raiseByOf = (createdAt: string, kind: RaiseKind): string => {
   const at = Date.parse(createdAt);
   if (typeof createdAt !== 'string' || Number.isNaN(at)) {
     throw new Error(
       "this proposal's record does not say when it was written down, so the time it may be sent to the chain by is not known"
     );
   }
-  return String(Math.floor(at / 1000) + RAISE_WINDOW_SECONDS);
+  return String(Math.floor(at / 1000) + raiseWindowOf(kind));
 };
 
 /**
@@ -88,18 +125,12 @@ export const raiseByOf = (createdAt: string): string => {
 export const raiseMayStillLandAt = (raiseBy: string, atMs: number): boolean => atMs < Number(raiseBy) * 1000;
 
 /**
- * How far, in seconds, a filer's clock may run ahead of the newest block an indexer shows and its record still hold what
- * it names: the chain's time trails the filer's clock by a block and the indexer's lag.
+ * Whether a written-down proposal of `kind` not on the chain still holds what it names at chain time `atMs`: while its
+ * raise may land, and only when its deadline is within its kind's window and `CLOCK_AHEAD_SECONDS`, so nothing is held for ever.
  */
-export const CLOCK_AHEAD_SECONDS = 600;
-
-/**
- * Whether a written-down proposal not on the chain still holds what it names at chain time `atMs`: while its raise may
- * land, and only when its deadline is within one raise window and `CLOCK_AHEAD_SECONDS`, so no seat holds an address for ever.
- */
-export const raiseHoldsWhatItNamesAt = (raiseBy: string, atMs: number): boolean =>
+export const raiseHoldsWhatItNamesAt = (raiseBy: string, atMs: number, kind: RaiseKind): boolean =>
   raiseMayStillLandAt(raiseBy, atMs) &&
-  Number(raiseBy) * 1000 <= atMs + (RAISE_WINDOW_SECONDS + CLOCK_AHEAD_SECONDS) * 1000;
+  Number(raiseBy) * 1000 <= atMs + (raiseWindowOf(kind) + CLOCK_AHEAD_SECONDS) * 1000;
 
 /** The raising seat's signature over the filing, and the key it is checked against. */
 export interface ProposalFiledBy {
@@ -252,16 +283,10 @@ export type GovernancePayloadBody =
   | { readonly commitment: Hex };
 
 /**
- * What a removal's retirement says: the last version of each record the leaving seat filed, its records-key statement
- * where one exists, and the approvals it is signed at; every approving device refuses terms it would not have made.
+ * What a removal's retirement says: the leaving seat's records-key statement where one exists, and the approvals it is
+ * signed at; every approving device refuses terms it would not have made.
  */
 export interface RetirementTerms {
-  readonly filedUpTo: Readonly<Record<string, number>>;
-  /**
-   * The anchored head `filedUpTo` was taken at, which every approving device judges the boundary against; absent on
-   * terms raised before heads were named, which no device approves.
-   */
-  readonly atHead?: string;
   readonly statement?: { readonly recordsKey: string; readonly seat: string; readonly signature: string };
   readonly threshold: number;
 }

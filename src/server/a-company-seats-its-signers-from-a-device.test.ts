@@ -36,6 +36,7 @@ import type { RosterDoors } from 'vaults-web-shared/roster-here.js';
 import { standingOnChainHere } from 'vaults-web-shared/run-rebuilt-here.js';
 import { signedClaimRefusal } from 'vaults-web-shared/signed-claim-refusal.js';
 
+import { noRetirementOnChain } from '../testing/directory-seats.js';
 import { aDatabaseForTheWholeFile } from '../testing/fresh-store.js';
 import { anchoredOver, roundsOnATestChain } from '../testing/record-tree-double.js';
 import { aCompanyMade } from '../testing/scopes-through-their-checks.js';
@@ -179,7 +180,7 @@ const foundedForAWalletKey = async (
     ],
     wrappedKeys: [{ signerId, ...wrapKey(viewingKey, wk.publicKey) }]
   });
-  const stateBlinding = newStateBlinding();
+  const stateBlinding = newStateBlinding(MidnightCommitments.assetBlindingOf, `${'2a'.repeat(31)}00`);
   await ledger.open(account.id, {
     signerLeaves: [leaf],
     threshold: 1,
@@ -459,7 +460,8 @@ handInWiring({
       : {
           seats: { committee: [...h.committee], threshold: 1, seats: seats.filter((x) => h.seats.has(x)) },
           approvals: 1,
-          seatBar: 1
+          seatBar: 1,
+          retiredOnChain: () => null
         };
   }
 });
@@ -525,6 +527,7 @@ const readsOf = (who: Who) => ({
   filings: async () => await serviceSource(apiAs(who), company).filings(),
   /* What this person's vault worker makes of each entry's opening, with the account's own compiled `signerLeaf`. */
   leaves: leavesOfTheContract,
+  retiredOnChain: noRetirementOnChain,
   /* A seat invitation's proposal, as this person's vault worker makes it with the account's own functions. */
   proposalIdentity: async (change: SeatByAddressChange, salt: string) =>
     identityOfAChange({ accountPure: pureCircuits }, change, salt),
@@ -1384,7 +1387,8 @@ describe("A COMPANY SEATS ITS SIGNERS FROM THEIR OWN DEVICES, ON THE PRODUCT'S R
               }
             ],
             anchored: anchoredOver(apiAs('ada'), at),
-            leaves: leavesOfTheContract
+            leaves: leavesOfTheContract,
+            retiredOnChain: noRetirementOnChain
           },
           asked
         )

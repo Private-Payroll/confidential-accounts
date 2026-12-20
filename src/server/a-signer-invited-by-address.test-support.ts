@@ -53,6 +53,7 @@ import { storedSignerLeaf } from '../core/signer-leaf.js';
 import type { PendingSignerPayload } from '../core/types.js';
 import { MidnightCommitments } from '../midnight/commitments.js';
 import { theNetwork } from '../midnight/network.js';
+import { payKeyCircuitsHere } from '../midnight/pay-key-commitment.js';
 import { signerOfferOf } from '../testing/a-signer-offer-as-a-link-opens-it.js';
 import { aWorkerAnswering } from '../testing/a-worker-that-answers-only-what-a-test-hands-it.js';
 import { bodyString } from '../testing/answer-body.js';
@@ -142,6 +143,7 @@ export const openedOnThePage = (
     servedKeyFor: () => KEY as Hex
   };
   const judges = companyJudges({
+    payKeyCircuits: payKeyCircuitsHere,
     ...doors,
     indexer: async () =>
       o.noIndexer === true ? null : { indexerUri: 'http://indexer.test', indexerWsUri: 'ws://indexer.test' },

@@ -1,67 +1,42 @@
 /**
- * **AN APPROVED RUN CHARGED TO ITS VAULT'S PERIOD FROM A SIGNER'S DEVICE, AND
- * WHAT A PERIOD HAS BEEN CHARGED, WORKED OUT AGAIN ON ANY SIGNER'S DEVICE.**
- *
- * A vault under a spending policy pays a run only once it is charged to the
- * period its window lies in. The device that pays the run charges it first,
- * as the first thing paying it does (`payAnApprovedLeg`); a run from a vault
- * with no policy is paid as it always was, and a run the chain already holds
- * as charged is not charged again.
- *
- * **WHAT IS READ, AND FROM WHERE.** The vault's policy, through the one way a
- * policy is read on a device (`spendingPolicyHere`): the chain through the
- * person's own wallet, the opening from the company's records. The account's
- * state at one block, at the indexer the person's own wallet names - the state
- * the charge is built on and the period's total is worked out from. The
- * company's runs, each filed by a seat this device believes: every leg and
- * retry of this vault and currency whose window lies in the period, whatever
- * its proposal's status now, since the chain counts every root it marked
- * charged; and beside them, never among them, every one-off payment from the
- * vault in that currency whose window lies in the period, rebuilt from its
- * record (`oneOffsInThePeriod`). No total is kept anywhere: each charge works
- * it out again.
- *
- * **A CHARGE IS SEEN TO LAND BEFORE THE RUN IS PAID.** After relaying a
- * charge the device asks the chain, at the indexer the person's own wallet
- * names, until it holds the run as charged; nothing is paid before then. The
- * charge is kept on this device, sealed, from just before it is relayed until
- * the chain shows it or it can no longer land, so paying again while the
- * wallet's indexer lags waits for it rather than charging the run, or another
- * run of the vault, on a read that does not show it yet.
+ * Charges an approved run to its vault's spending-policy period on a signer's device, and works out again what a period
+ * has been charged; a run is paid only once the chain the person's own wallet reads holds it as charged.
  */
+import { type AssetId, assetIdHex } from '../../../src/core/assets.js';
 import type { KeysHeld } from '../../../src/core/company-key.js';
-import { handedOver, type HandOver } from './hand-over.js';
-import { vouchedFreshOf, vouchedRefusal, type Vouched } from '../../../src/midnight/record-tree.js';
-import { assetIdHex, type AssetId } from '../../../src/core/assets.js';
 import type { Hex } from '../../../src/core/crypto.js';
-import { assetOfLeg } from '../../../src/core/run-legs.js';
+import { assetOfLeg, isRunLeg } from '../../../src/core/run-legs.js';
 import type { PayrollRun } from '../../../src/core/types.js';
-import { periodOf, periodWindowOf } from '../../../src/midnight/spending-policy-record.js';
+import { messageOf } from '../../../src/core/what-was-thrown.js';
 import type { PrivatePaymentOrderOnTheWire } from '../../../src/midnight/private-payment-wire.js';
+import { type Vouched, vouchedFreshOf, vouchedRefusal } from '../../../src/midnight/record-tree.js';
+import { periodOf, periodWindowOf } from '../../../src/midnight/spending-policy-record.js';
+import { handedOver, type HandOver } from './hand-over.js';
+import type { KeptOnThisDevice } from './in-flight-on-this-device.js';
+import {
+  type OneOffBelieved,
+  oneOffOfTheProposalHere,
+  OneOffRefused,
+  oneOffsHere,
+  refuseAOneOffToAnotherVendorHere
+} from './one-off-here.js';
 import type { RunToChargeOnTheWire, RunTreeOnTheWire } from './run-charge-builder.js';
-import type { VaultBuilderClient } from './vault-worker-client.js';
 import {
   believedProposalIdsOnChainHere,
   believedRunsHere,
-  signedStateHere,
-  type CompanyRecordsHere
+  type CompanyRecordsHere,
+  payKeysHere
 } from './run-rebuilt-here.js';
-import { spendingPolicyHere } from './spending-policy-read-here.js';
 import { refuseARunALeaverRaisedHere } from './seats-leaving-here.js';
-import {
-  oneOffOfTheProposalHere,
-  oneOffsHere,
-  OneOffRefused,
-  refuseAOneOffToAnotherVendorHere,
-  type OneOffBelieved
-} from './one-off-here.js';
-import type { KeptOnThisDevice } from './in-flight-on-this-device.js';
-import { chainAtOneBlockHere } from './vault-read-here.js';
+import { spendingPolicyHere } from './spending-policy-read-here.js';
+import { type BuiltOnHereDoors, type Pacing, until } from './vault-doors.js';
 import { DEPOSIT_TIME_TO_LIVE_MS } from './vault-private-deposit.js';
-import { until, type BuiltOnHereDoors, type Pacing } from './vault-doors.js';
+import { chainAtOneBlockHere } from './vault-read-here.js';
+import type { VaultBuilderClient } from './vault-worker-client.js';
 
-/** Why this device did not charge a run to its period, or could not say what a period has been charged. Nothing was sent. */
+/** Why this device did not charge a run to its period. Nothing was sent. */
 export class RunNotChargedHere extends Error {
+  readonly nothingWasSent = true as const;
   constructor(why: string, options?: { cause?: unknown }) {
     super(
       `${why.replace(/\s*Nothing was (proved|built) or sent\.\s*$/u, '').replace(/\.?\s*$/u, '.')} Nothing was sent.`,
@@ -78,11 +53,7 @@ interface RecordsHereDoors {
   readonly viewingKey: KeysHeld;
 }
 
-/**
- * **A CHARGE THIS DEVICE HAS RELAYED AND NOT YET SEEN LAND**: the identity on
- * the chain of the run's proposal, and when it was kept, in milliseconds, just
- * before the relay. It holds no total and names no coin.
- */
+/** A charge this device relayed and has not yet seen land: its proposal's identity on the chain and when it was kept. */
 export interface ChargeInFlight {
   readonly proposal: string;
   readonly recordedAt: number;
@@ -91,9 +62,9 @@ export interface ChargeInFlight {
 /** One charge in flight per vault on this device, changed or forgotten only under the claim it was kept with. */
 export type ChargesInFlight = KeptOnThisDevice<ChargeInFlight>;
 
-/** What charging a run, and working out a period's total, needs of this device beyond the records. */
+/** What charging a run needs of this device beyond the records. */
 export interface ChargeDoors extends BuiltOnHereDoors, Pacing {
-  readonly builder: BuiltOnHereDoors['builder'] & Pick<VaultBuilderClient, 'clearRun' | 'periodTotal' | 'runCharged'>;
+  readonly builder: BuiltOnHereDoors['builder'] & Pick<VaultBuilderClient, 'clearRun' | 'runCharged'>;
   /**
    * The company's service's route a proven charge is relayed by: it sends the
    * call and takes the run's proposal, still open on the chain, as charged.
@@ -122,7 +93,8 @@ export class ChargeNotYetSeen extends Error {
   }
 }
 
-const sentNothing = (e: unknown): boolean => (e as { nothingWasSent?: unknown })?.nothingWasSent === true;
+const sentNothing = (e: unknown): boolean =>
+  typeof e === 'object' && e !== null && 'nothingWasSent' in e && e.nothingWasSent === true;
 
 /** Where the chain the person's own wallet reads holds a run's proposal now, at one block. */
 async function standingHere(doors: ChargeDoors, vault: Hex, proposal: string) {
@@ -131,11 +103,8 @@ async function standingHere(doors: ChargeDoors, vault: Hex, proposal: string) {
 }
 
 /**
- * **WAITS UNTIL THE CHAIN THE WALLET READS NO LONGER HOLDS THE PROPOSAL OPEN.**
- * A read that fails is waited past, as one that shows it open is, and the last
- * failure is said in the `ChargeNotYetSeen` the caller throws when the wait
- * ends unseen: a charge on its way is never forgotten, nor a second one sent,
- * because a read failed. Answers null when the wait ended unseen.
+ * Waits until the chain the wallet reads no longer holds the proposal open, waiting past failed reads; answers null
+ * when the wait ends unseen, so a charge on its way is never forgotten, nor a second one sent, because a read failed.
  */
 async function whereItStandsOnceSeen(
   doors: ChargeDoors,
@@ -148,7 +117,7 @@ async function whereItStandsOnceSeen(
       const now = await standingHere(doors, vault, proposal);
       return now === 'open' ? null : now;
     } catch (e) {
-      failed = String((e as Error)?.message ?? e).replace(/\.\s*$/u, '');
+      failed = messageOf(e).replace(/\.\s*$/u, '');
       return null;
     }
   });
@@ -158,12 +127,7 @@ async function whereItStandsOnceSeen(
 const butRead = (failed: string | null): string =>
   failed === null ? '' : ` The last read of it did not finish (${failed}).`;
 
-/**
- * **A CHARGE THIS DEVICE RELAYED EARLIER FROM THIS VAULT, SETTLED FIRST.**
- * Forgotten once the chain no longer holds its run's proposal open and not
- * charged, or once it can no longer land; otherwise waited for, and while it
- * still does not show, nothing is built or sent.
- */
+/** Settles a charge this device relayed earlier from this vault: forgotten once landed or unable to land, else waited for. */
 async function earlierChargeSettled(doors: ChargeDoors, kept: ChargesInFlight, vault: Hex): Promise<void> {
   const earlier = await kept.get(vault);
   if (earlier === null) return;
@@ -180,11 +144,27 @@ async function earlierChargeSettled(doors: ChargeDoors, kept: ChargesInFlight, v
   await kept.forget(vault, earlier.claim);
 }
 
+type Period = { readonly from: bigint; readonly until: bigint };
+
+const insideWindow = (w: { readonly opensAt: bigint; readonly closesAt: bigint }, period: Period): boolean =>
+  w.opensAt >= period.from && w.closesAt <= period.until;
+
+/* A retry's tree from the leg it pays again, by its places there; null when the leg no longer holds one of them. */
+const retryTreeOf = (
+  leg: { readonly leaves: readonly string[]; readonly amounts: readonly string[] },
+  r: { readonly root: string; readonly originalIndices: readonly number[] }
+): RunTreeOnTheWire | null =>
+  r.originalIndices.some((i) => leg.leaves[i] === undefined || leg.amounts[i] === undefined)
+    ? null
+    : {
+        root: r.root,
+        leaves: r.originalIndices.map((i) => leg.leaves[i]!),
+        amounts: r.originalIndices.map((i) => leg.amounts[i]!)
+      };
+
 /**
- * **FOR A RETRY, THE LEG IT PAYS AGAIN, FROM THE COMPANY'S RUNS THIS DEVICE
- * BELIEVES**: the leg's tree and the leg's other retries in the vault,
- * currency and period - what the charge works out the leg's take from. Nothing
- * for a run of its own. Refused when no believed run raised the proposal.
+ * For a retry, the leg it pays again and that leg's other retries in the vault, currency and period, from the runs this
+ * device believes; nothing for a run of its own, refused when no believed run raised the proposal.
  */
 function raisedAsHere(
   runs: readonly PayrollRun[],
@@ -198,32 +178,26 @@ function raisedAsHere(
   }
 ): Pick<RunToChargeOnTheWire, 'retry'> {
   const vault = input.vault.toLowerCase();
-  const inside = (w: { opensAt: bigint; closesAt: bigint }) =>
-    input.window !== null && w.opensAt >= input.window.from && w.closesAt <= input.window.until;
+  const period = input.window;
   for (const run of runs) {
     for (const [leg, payout] of Object.entries(run.payout ?? {})) {
       if (payout === undefined) continue;
       const amounts = payout.facts.map((f) => f.amount.toString());
-      const treeOfRetry = (r: NonNullable<typeof payout.retries>[number]): RunTreeOnTheWire | null =>
-        r.originalIndices.some((i) => payout.leaves[i] === undefined || amounts[i] === undefined)
-          ? null
-          : {
-              root: r.root,
-              leaves: r.originalIndices.map((i) => payout.leaves[i]!),
-              amounts: r.originalIndices.map((i) => amounts[i]!)
-            };
       if (run.proposalIds[leg as keyof typeof run.proposalIds] === proposalId) return {};
       const retry = payout.retries?.find((r) => r.proposalId === proposalId);
       if (retry === undefined) continue;
-      if (assetIdHex(assetOfLeg(leg as never)).toLowerCase() !== input.asset.toLowerCase()) {
+      if (!isRunLeg(leg)) {
+        throw new RunNotChargedHere(`the leg this retry pays again is kept under "${leg}", which is not a leg`);
+      }
+      if (assetIdHex(assetOfLeg(leg)).toLowerCase() !== input.asset.toLowerCase()) {
         throw new RunNotChargedHere(
           'the leg this retry pays again is in another currency than the retry, so it cannot be charged against it'
         );
       }
       const others = (payout.retries ?? [])
-        .filter((r) => r !== retry && r.vault.toLowerCase() === vault && inside(r))
+        .filter((r) => r !== retry && r.vault.toLowerCase() === vault && period !== null && insideWindow(r, period))
         .flatMap((r) => {
-          const tree = treeOfRetry(r);
+          const tree = retryTreeOf({ leaves: payout.leaves, amounts }, r);
           return tree === null
             ? []
             : [{ ...tree, proposal: r.proposalId === undefined ? null : (input.chainIds.get(r.proposalId) ?? null) }];
@@ -238,11 +212,8 @@ function raisedAsHere(
 }
 
 /**
- * **THE COMPANY'S RUNS THAT MAY HAVE BEEN CHARGED TO ONE PERIOD OF A VAULT'S
- * POLICY FOR ONE CURRENCY**: every leg and retry of every run this device
- * believes, from this vault, in this currency, whose window lies in the
- * period - each with its root and its tree's leaves and amounts, from which
- * the worker makes its total again, whatever its proposal's status now.
+ * Every leg and retry this device believes from this vault, in this currency, whose window lies in the period, whatever
+ * its proposal's status now, with the root, leaves and amounts the worker makes its total from.
  */
 export function runsInThePeriod(
   runs: readonly PayrollRun[],
@@ -250,36 +221,28 @@ export function runsInThePeriod(
 ): RunTreeOnTheWire[] {
   const vault = input.vault.toLowerCase();
   const asset = input.asset.toLowerCase();
-  const inside = (w: { opensAt: bigint; closesAt: bigint }) => w.opensAt >= input.from && w.closesAt <= input.until;
   const found: RunTreeOnTheWire[] = [];
   for (const run of runs) {
     for (const [leg, payout] of Object.entries(run.payout ?? {})) {
-      if (payout === undefined || assetIdHex(assetOfLeg(leg as never)).toLowerCase() !== asset) continue;
+      if (payout === undefined) continue;
+      if (!isRunLeg(leg))
+        throw new RunNotChargedHere(`a run of the company's records pays under "${leg}", which is not a leg`);
+      if (assetIdHex(assetOfLeg(leg)).toLowerCase() !== asset) continue;
       const amounts = payout.facts.map((f) => f.amount.toString());
-      if (payout.vault.toLowerCase() === vault && inside(payout)) {
+      if (payout.vault.toLowerCase() === vault && insideWindow(payout, input)) {
         found.push({ root: payout.root, leaves: [...payout.leaves], amounts });
       }
       for (const r of payout.retries ?? []) {
-        if (r.vault.toLowerCase() !== vault || !inside(r)) continue;
-        if (r.originalIndices.some((i) => payout.leaves[i] === undefined || amounts[i] === undefined)) continue;
-        found.push({
-          root: r.root,
-          leaves: r.originalIndices.map((i) => payout.leaves[i]!),
-          amounts: r.originalIndices.map((i) => amounts[i]!)
-        });
+        if (r.vault.toLowerCase() !== vault || !insideWindow(r, input)) continue;
+        const tree = retryTreeOf({ leaves: payout.leaves, amounts }, r);
+        if (tree !== null) found.push(tree);
       }
     }
   }
   return found;
 }
 
-/**
- * **THE COMPANY'S ONE-OFF PAYMENTS THAT MAY HAVE BEEN CHARGED TO ONE PERIOD OF
- * A VAULT'S POLICY FOR ONE CURRENCY**: every one-off this device believes, from
- * this vault, in this currency, whose window lies in the period, each with the
- * root, leaf and amount of its one-leaf tree, read beside the runs
- * (`runsInThePeriod`).
- */
+/** Every one-off payment this device believes from this vault, in this currency, whose window lies in the period. */
 function oneOffsInThePeriod(
   oneOffs: readonly OneOffBelieved[],
   input: { readonly vault: string; readonly asset: string; readonly from: bigint; readonly until: bigint }
@@ -291,8 +254,7 @@ function oneOffsInThePeriod(
       (o) =>
         o.oneOff.vault === vault &&
         assetIdHex(o.oneOff.asset).toLowerCase() === asset &&
-        o.oneOff.run.opensAt >= input.from &&
-        o.oneOff.run.closesAt <= input.until
+        insideWindow(o.oneOff.run, input)
     )
     .map((o) => ({ root: o.tree.tree.root, leaves: [...o.tree.tree.leaves], amounts: [o.oneOff.amount.toString()] }));
 }
@@ -318,50 +280,6 @@ async function policySetHere(doors: RecordsHereDoors, vault: string, asset: stri
   return standing;
 }
 
-/**
- * **WHAT A VAULT HAS BEEN CHARGED IN ONE PERIOD UNDER ITS POLICY FOR ONE
- * CURRENCY**, worked out again on this device - which need never have charged
- * anything - from the account's state at one block and the company's runs, and
- * taken only when it opens the commitment the chain holds for the period.
- */
-export async function periodTotalHere(
-  doors: RecordsHereDoors & ChargeDoors,
-  input: { readonly vault: string; readonly asset: string; readonly period: bigint }
-): Promise<bigint> {
-  const vault = input.vault.toLowerCase() as Hex;
-  const asset = input.asset.toLowerCase();
-  const standing = await policySetHere(doors, vault, asset);
-  if (standing === null)
-    throw new RunNotChargedHere('this vault has no spending policy, so nothing is charged to its periods');
-  const window = periodWindowOf(standing.policy, input.period);
-  const [runs, state, chain, oneOffs] = await Promise.all([
-    believedRunsHere(doors.records, doors.accountId, doors.viewingKey),
-    signedStateHere(doors.records, doors.accountId, doors.viewingKey),
-    chainAtOneBlockHere(doors, vault),
-    oneOffsHere(doors.records, doors.accountId)
-  ]);
-  try {
-    return BigInt(
-      await doors.builder.periodTotal({
-        accountState: chain.accountState,
-        total: {
-          vault,
-          asset,
-          assetBlinding: state.assetBlinding,
-          policy: standing.opening,
-          period: input.period.toString(),
-          runs: [
-            ...runsInThePeriod(runs, { vault, asset, ...window }),
-            ...oneOffsInThePeriod(oneOffs.believed, { vault, asset, ...window })
-          ]
-        }
-      })
-    );
-  } catch (e) {
-    throw new RunNotChargedHere(String((e as Error)?.message ?? e), { cause: e });
-  }
-}
-
 /** What charging an approved run did: no policy to charge it to, already charged, or charged now. */
 type RunCharged =
   | { readonly state: 'no-policy' }
@@ -378,16 +296,13 @@ async function oneOffChargedHere(
   runs: Awaited<ReturnType<typeof believedRunsHere>>,
   believed: Awaited<ReturnType<typeof oneOffsHere>>['believed']
 ): Promise<OneOffBelieved | null> {
-  /*
-   * A one-off payment, charged as a first payment with its fresh half from its record's seed: only when the proposal's own
-   * sealed body is a one-off's naming that record, tied both ways, so no record naming a payroll leg's proposal takes over
-   * its charge; and never one a payroll run also claims.
-   */
+  // A one-off payment only when its proposal's sealed body names that record, tied both ways, so no record takes over a
+  // payroll leg's charge, and never one a payroll run also claims.
   let oneOff: OneOffBelieved | null;
   try {
     oneOff = await oneOffOfTheProposalHere(doors.records, doors.accountId, doors.viewingKey, run.proposalId, believed);
   } catch (e) {
-    throw new RunNotChargedHere(String((e as Error)?.message ?? e).replace(/\.$/u, ''), { cause: e });
+    throw new RunNotChargedHere(messageOf(e).replace(/\.$/u, ''), { cause: e });
   }
   if (
     oneOff !== null &&
@@ -458,22 +373,56 @@ async function chargeSentAndSeen(
   return { state: 'charged', spentBefore: BigInt(built.spent ?? '0') };
 }
 
+/** Refuses a run, never a one-off payment, whose record does not say how its salt was made. */
+function refuseAnUnvouchedRun(
+  oneOff: Awaited<ReturnType<typeof oneOffChargedHere>>,
+  run: { readonly vouched?: Vouched }
+): void {
+  if (oneOff === null && (run.vouched === undefined || vouchedRefusal(run.vouched) !== null)) {
+    throw new RunNotChargedHere(
+      "the company's record of this run's proposal does not say how its salt was made, so the chain will " +
+        'not charge it and this device cannot. It was raised before this version: withdraw it and raise it again'
+    );
+  }
+}
+
+/** The vault, asset and policy a run is charged under, once nothing this device relayed earlier is still in flight; null with no policy. */
+async function chargeableHere(
+  doors: RecordsHereDoors & ChargeDoors,
+  run: {
+    readonly order: PrivatePaymentOrderOnTheWire;
+    readonly proposalId: string;
+    /** What the proposal's salt was made from, as its filing seals it beside the salt (`legToPayHere`). */
+    readonly vouched?: Vouched;
+  }
+): Promise<{
+  order: PrivatePaymentOrderOnTheWire;
+  vault: Hex;
+  asset: string;
+  standing: NonNullable<Awaited<ReturnType<typeof policySetHere>>>;
+  kept: NonNullable<ChargeDoors['chargesInFlight']>;
+  charge: NonNullable<ChargeDoors['charge']>;
+} | null> {
+  await refuseARunALeaverRaisedHere(doors.records, doors.accountId, doors.viewingKey, run.proposalId);
+  const { order } = run;
+  const vault = order.vault.toLowerCase() as Hex;
+  const asset = order.asset.toLowerCase();
+  const standing = await policySetHere(doors, vault, asset);
+  if (standing === null) return null;
+  const kept = doors.chargesInFlight;
+  if (doors.charge === undefined || kept === undefined) {
+    throw new RunNotChargedHere(
+      "this page cannot charge a run to its vault's period, and a vault under a spending policy pays " +
+        'only a run that is charged. Reload the page to get the current version'
+    );
+  }
+  await earlierChargeSettled(doors, kept, vault);
+  return { order, vault, asset, standing, kept, charge: doors.charge };
+}
+
 /**
- * **AN APPROVED RUN CHARGED TO ITS VAULT'S PERIOD FROM THIS DEVICE**, before
- * it is paid: `order` is what the vault is handed for it, with the approvals
- * its proposal was raised needing, as this device opened them
- * (`legToPayHere`, or `oneOffToPayHere` for a one-off payment, which is
- * charged as a first payment). A vault with no policy charges nothing; a run the chain
- * holds as charged is not charged again; otherwise the charge is built and
- * proved here against the period's total worked out again from one block's
- * state, and relayed. It answers `charged` only once the chain the person's
- * own wallet reads holds the run as charged. A charge this device relayed
- * earlier from the same vault and has not seen land is waited for first, and
- * while it does not show nothing is built or sent. A run its seat raised after
- * its own removal was raised, or one whose raiser this device cannot say, is
- * refused before anything is read or built (`refuseARunALeaverRaisedHere`). A
- * one-off naming a vendor entry is charged only when it pays that entry's own
- * address and keys (`refuseAOneOffToAnotherVendorHere`), as it is paid.
+ * Charges an approved run, or a one-off payment as a first payment, to its vault's period from this device, and answers
+ * `charged` only once the chain the person's own wallet reads holds it so; a vault with no policy charges nothing.
  */
 export async function chargeTheRunHere(
   doors: RecordsHereDoors & ChargeDoors,
@@ -484,43 +433,24 @@ export async function chargeTheRunHere(
     readonly vouched?: Vouched;
   }
 ): Promise<RunCharged> {
-  await refuseARunALeaverRaisedHere(doors.records, doors.accountId, doors.viewingKey, run.proposalId);
-  const { order } = run;
-  const vault = order.vault.toLowerCase() as Hex;
-  const asset = order.asset.toLowerCase();
-  const standing = await policySetHere(doors, vault, asset);
-  if (standing === null) return { state: 'no-policy' };
-  const kept = doors.chargesInFlight;
-  if (doors.charge === undefined || kept === undefined) {
-    throw new RunNotChargedHere(
-      "this page cannot charge a run to its vault's period, and a vault under a spending policy pays " +
-        'only a run that is charged. Reload the page to get the current version'
-    );
-  }
-  await earlierChargeSettled(doors, kept, vault);
+  const ready = await chargeableHere(doors, run);
+  if (ready === null) return { state: 'no-policy' };
+  const { order, vault, asset, standing, kept, charge } = ready;
   const opensAt = BigInt(order.opensAt);
   const closesAt = BigInt(order.closesAt);
   const [runs, state, chain, oneOffs] = await Promise.all([
     believedRunsHere(doors.records, doors.accountId, doors.viewingKey),
-    signedStateHere(doors.records, doors.accountId, doors.viewingKey),
+    payKeysHere(doors.records, doors.accountId, doors.viewingKey),
     chainAtOneBlockHere(doors, vault),
     oneOffsHere(doors.records, doors.accountId)
   ]);
   const oneOff = await oneOffChargedHere(doors, run, runs, oneOffs.believed);
-  /*
-   * **A RUN THE CHAIN ALREADY HOLDS AS CHARGED IS NOT CHARGED AGAIN**, and is
-   * asked about first: nothing the charge alone needs - what its salt was made
-   * from, its leg - can then stop a run already charged from being paid.
-   */
+  const { payKeys } = state;
+  // Asked first, so nothing only the charge needs can stop a run the chain already holds as charged from being paid.
   if ((await doors.builder.runCharged({ accountState: chain.accountState, proposal: order.proposal })) === 'charged') {
     return { state: 'already-charged' };
   }
-  if (oneOff === null && (run.vouched === undefined || vouchedRefusal(run.vouched) !== null)) {
-    throw new RunNotChargedHere(
-      "the company's record of this run's proposal does not say how its salt was made, so the chain will " +
-        'not charge it and this device cannot. It was raised before this version: withdraw it and raise it again'
-    );
-  }
+  refuseAnUnvouchedRun(oneOff, run);
   /* The runs that may share the run's period; a run in no single period is refused by the worker, with nothing summed. */
   const period = periodOf(standing.policy, { opensAt, closesAt });
   const window = period === null ? null : periodWindowOf(standing.policy, period);
@@ -548,6 +478,7 @@ export async function chargeTheRunHere(
         closesAt: closesAt.toString(),
         asset,
         assetBlinding: state.assetBlinding,
+        payKeys,
         policy: standing.opening,
         root: order.root,
         leaves: order.payments.map((p) => p.leaf),
@@ -566,13 +497,13 @@ export async function chargeTheRunHere(
       chain: { accountState: chain.accountState, parameters: chain.parameters }
     });
   } catch (e) {
-    throw new RunNotChargedHere(String((e as Error)?.message ?? e), { cause: e });
+    throw new RunNotChargedHere(messageOf(e), { cause: e });
   }
   if (built.tx === null) return { state: 'already-charged' };
   const proposal = String(order.proposal).toLowerCase();
   return chargeSentAndSeen(
     doors,
-    { kept, charge: doors.charge },
+    { kept, charge },
     { vault, proposal, proposalId: run.proposalId },
     { ...built, tx: built.tx },
     chain.account

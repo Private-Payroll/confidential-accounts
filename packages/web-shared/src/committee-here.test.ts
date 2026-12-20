@@ -216,7 +216,11 @@ describe('WHO THE SUPER ADMINS ARE, READ ON THIS DEVICE FROM THE ACCOUNT ON THE 
     );
     const noLists = chainOf(company({ [ACCOUNT]: { committee: [K1], threshold: 1, counter: 3n, view: {} } }));
     await expect(superAdminsHere(committeeReadsOf(noLists.deps, noLists.chain), ask())).rejects.toThrow(
-      /does not list the vaults it adopted and retired/
+      /does not read as a company's account: it lists no vaults adopted or retired/
+    );
+    /* RED WHEN: a contract that lists no vaults sends the person to whoever runs the service instead of to its address. */
+    await expect(superAdminsHere(committeeReadsOf(noLists.deps, noLists.chain), ask())).rejects.toThrow(
+      /Check that the address is the company's account\.$/
     );
   });
 });

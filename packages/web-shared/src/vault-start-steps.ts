@@ -1,40 +1,40 @@
+import type { AccountHolders } from 'midnight-identity/profile/records-key';
+
+import { NO_ASSET } from '../../../src/core/assets.js';
+import { type Hex, type Sealed, signingPublicKeyOf } from '../../../src/core/crypto.js';
+import { DEVICE_RAISE_VERSION } from '../../../src/core/device-raise.js';
 import {
   ADOPT_VAULT,
-  newProposalId,
   proposalFilingRefusal,
   raiseByOf,
-  sealGovernanceProposal,
-  signProposalFiling
+  type RaiseKind,
+  sealGovernanceProposal
 } from '../../../src/core/proposal-filing.js';
-import type { AccountHolders } from 'midnight-identity/profile/records-key';
-import type { CreateVaultDoors, Pacing, VaultStartProposals } from './vault-doors.js';
-import { DEVICE_RAISE_VERSION } from '../../../src/core/device-raise.js';
-import { type DirectoryRead, kindAsked, listedHere } from './vault-page-doors.js';
-import { mayNotFileSaid, seatMayFileIn } from './may-file-here.js';
+import type { SealedProposal } from '../../../src/core/types.js';
+import { messageOf } from '../../../src/core/what-was-thrown.js';
+import { proposalEntry } from '../../../src/midnight/record-manifest.js';
+import { READER_REFUSAL } from '../../../src/midnight/secret-readers.js';
 import type { FirstSecretRunParts } from '../../../src/midnight/vault-start.js';
 import type { GovernedCallOrder, OpenedRound } from './governed-call-builder.js';
-import { type Hex, type Sealed, signingPublicKeyOf } from '../../../src/core/crypto.js';
+import { handedOver, refusedBeforeSending } from './hand-over.js';
+import { mayNotFileSaid, seatMayFileIn } from './may-file-here.js';
+import { ReadRanOutOfTime, SERVICE_READ_BOUND_MS, SERVICE_READ_BOUND_SECONDS } from './read-bound.js';
+import { believedFilerHere } from './round-opened-here.js';
+import type { CreateVaultDoors, Pacing, VaultStartProposals } from './vault-doors.js';
+import { type DirectoryRead, kindAsked, listedHere } from './vault-page-doors.js';
+import type { RunSecret } from './vault-pool-opened.js';
+import { type chainAtOneBlockHere, oneBlockOrNotYet, theVaultAsItsSignersHoldIt } from './vault-read-here.js';
+import { raiseMayStillLand, sent, withdrawnForGood, writtenDownAfresh } from './vault-start-record.js';
 import {
   NOT_BUILT,
   type NotBuiltCode,
   START_READ_STOP,
   VaultNotTheCompanys,
-  VaultStartOwed,
-  sentNothing
+  VaultStartOwed
 } from './vault-start-stops.js';
-import { NO_ASSET } from '../../../src/core/assets.js';
-import { READER_REFUSAL } from '../../../src/midnight/secret-readers.js';
-import { ReadRanOutOfTime, SERVICE_READ_BOUND_MS, SERVICE_READ_BOUND_SECONDS } from './read-bound.js';
-import type { SealedProposal } from '../../../src/core/types.js';
-import type { RunSecret } from './vault-pool-opened.js';
 import type { StartStandingOnTheWire, VaultBuilderClient } from './vault-worker-client.js';
-import { believedFilerHere } from './round-opened-here.js';
-import { chainAtOneBlockHere, oneBlockOrNotYet, theVaultAsItsSignersHoldIt } from './vault-read-here.js';
-import { handedOver } from './hand-over.js';
-import { proposalEntry } from '../../../src/midnight/record-manifest.js';
-import { sealingWith } from '../../../src/core/company-key.js';
 
-/* ------------------------------------------------------------ starting a vault */
+export { raiseMayStillLand, sent };
 
 export const ZERO_HEX = '00'.repeat(32);
 export const randomHex = (): string =>
@@ -49,14 +49,8 @@ export const RAN_OUT: unique symbol = Symbol('the read ran out of time');
 /** What a wait says when every read in it ran out of time: the chain was never read, so nothing is said of what it holds. */
 export const NOT_READ_IN_TIME = `this device could not read the chain in time: no read answered within ${SERVICE_READ_BOUND_SECONDS} seconds.`;
 
-/**
- * Where a vault's start stands now, read off both contracts at one block on this device, with the chain it was read at,
- * and with `secret` where its secret run stands (over the commitment it replaces, finding the secret it must carry);
- * null only while the chain the wallet reads does not hold the vault and the account yet, and `RAN_OUT` when the read
- * of the block did not answer within SERVICE_READ_BOUND_MS, which a later read can clear. Anything else that stops the
- * read - a wallet that names no indexer, a read that fails, a standing the worker cannot work out - is the start not
- * finished at once, naming the vault and why: waiting would not change it.
- */
+/** Where a vault's start stands, read off both contracts at one block on this device; null while the chain does not
+ * hold them yet, `RAN_OUT` when the read did not answer in time, and anything else the start not finished at once. */
 async function standingIfRead(
   doors: CreateVaultDoors,
   vault: Hex,
@@ -78,7 +72,7 @@ async function standingIfRead(
     if (e instanceof ReadRanOutOfTime) return RAN_OUT;
     throw new VaultStartOwed(
       vault,
-      `this device could not read the chain at one block (${(e as Error)?.message ?? e}).`,
+      `this device could not read the chain at one block (${messageOf(e)}).`,
       START_READ_STOP.chainUnread
     );
   }
@@ -104,7 +98,7 @@ async function standingIfRead(
   } catch (e) {
     throw new VaultStartOwed(
       vault,
-      `where its start stands could not be worked out on this device (${(e as Error)?.message ?? e}).`,
+      `where its start stands could not be worked out on this device (${messageOf(e)}).`,
       START_READ_STOP.standingUnread
     );
   }
@@ -113,11 +107,8 @@ async function standingIfRead(
 
 export type StartStanding = Exclude<NonNullable<Awaited<ReturnType<typeof standingIfRead>>>, typeof RAN_OUT>;
 
-/**
- * `until` for a read on this device: a read that ran out of time is asked again, and is counted as the
- * SERVICE_READ_BOUND_MS it waited and the pause after it, so a wait whose every read runs out of time ends within
- * `waitMs`. Answers `RAN_OUT` when the wait ended and every read in it ran out, so the chain was never read.
- */
+/** Asks `ask` until it answers, counting a read that ran out of time as the time it waited, so the wait ends within
+ * `waitMs`; `RAN_OUT` when every read in it ran out. */
 export async function untilReadHere<T>(
   pacing: Pacing,
   ask: () => Promise<T | null | typeof RAN_OUT>
@@ -136,12 +127,8 @@ export async function untilReadHere<T>(
   return everyReadRanOut ? RAN_OUT : null;
 }
 
-/**
- * Where a vault's start stands now, waiting only while the chain the wallet reads does not hold the vault and the
- * account at all, or its read of the block ran out of time; a wait that runs out is the start not finished, naming
- * the vault. An indexer that holds both but has not yet caught up with this person's last send answers at once with
- * the older state: only `untilTheChainShows`, after a send, waits for what was sent.
- */
+/** Where a vault's start stands now, waiting only while the chain does not hold the vault and the account or its read
+ * ran out of time; `untilTheChainShows`, after a send, is what waits for what was sent. */
 export async function standingNow(
   doors: CreateVaultDoors,
   vault: Hex,
@@ -178,21 +165,6 @@ export const startDoorsOf = (
     copy: startCopy.bind(doors.service)
   };
 };
-
-/** Sends one step; a refusal or an answer lost on the way is the start not finished, naming why. */
-export async function sent(vault: Hex, what: string, send: () => Promise<unknown>): Promise<void> {
-  try {
-    await send();
-  } catch (e) {
-    const why = (e as Error)?.message ?? String(e);
-    throw new VaultStartOwed(
-      vault,
-      sentNothing(e)
-        ? `${what} was not sent (${why}).`
-        : `${what} may have been sent and the answer was lost (${why}). Wait a minute before creating it again.`
-    );
-  }
-}
 
 /**
  * Asks the chain until `seen` says yes, reading a secret run under `window` when one is named, so the run read is that
@@ -255,19 +227,58 @@ export async function accountStep(
       opened
     }));
   } catch (e) {
-    throw new VaultStartOwed(
-      vault,
-      `${what} could not be built on this device (${(e as Error)?.message ?? String(e)}). Nothing was sent.`
+    throw refusedBeforeSending(
+      new VaultStartOwed(vault, `${what} could not be built on this device (${messageOf(e)}). Nothing was sent.`)
     );
   }
+  await sentToTheAccount(doors, vault, step, order.circuit, tx, what);
+}
+
+/** One call to the account built here, sent through the wallet straight to the chain, or by the service. */
+async function sentToTheAccount(
+  doors: CreateVaultDoors,
+  vault: Hex,
+  step: 'adoption' | 'secret-run',
+  circuit: 'approve' | 'adopt' | 'closeDeadProposal',
+  tx: string,
+  what: string
+): Promise<void> {
   await sent(vault, what, () =>
     handedOver(doors.handOver, {
       tx,
-      call: { kind: 'account-call', contract: doors.account, circuit: order.circuit },
-      viaService: () => startDoorsOf(doors, vault).accountCall(vault, { tx, step, call: order.circuit }),
+      call: { kind: 'account-call', contract: doors.account, circuit },
+      viaService: () => startDoorsOf(doors, vault).accountCall(vault, { tx, step, call: circuit }),
       after: async () => undefined
     })
   );
+}
+
+/** Closes the vault's adoption the chain holds open past its time; anyone may, and it reads no private state. */
+export async function closedStep(
+  doors: CreateVaultDoors,
+  vault: Hex,
+  chain: ChainAtTheStart,
+  proposal: string,
+  what: string
+): Promise<void> {
+  const close = doors.builder.closeExpired;
+  if (close === undefined) {
+    throw refusedBeforeSending(
+      new VaultStartOwed(
+        vault,
+        `this page cannot build ${what}. Reload it to get the current version. Nothing was sent.`
+      )
+    );
+  }
+  let tx: string;
+  try {
+    ({ tx } = await close.call(doors.builder, { account: chain.account, proposal, chain: callChainOf(chain) }));
+  } catch (e) {
+    throw refusedBeforeSending(
+      new VaultStartOwed(vault, `${what} could not be built on this device (${messageOf(e)}). Nothing was sent.`)
+    );
+  }
+  await sentToTheAccount(doors, vault, 'adoption', 'closeDeadProposal', tx, what);
 }
 
 /**
@@ -288,11 +299,6 @@ export interface SeatRefusal {
   readonly code: NotBuiltCode;
   readonly says: string;
 }
-
-const seatMayRaiseIn = (
-  p: Pick<VaultStartProposals, 'signingSecret'>,
-  here: Awaited<ReturnType<DirectoryRead>>
-): string | null => seatRefusalIn(p, here)?.says ?? null;
 
 export const seatRefusalIn = (
   p: Pick<VaultStartProposals, 'signingSecret'>,
@@ -316,11 +322,17 @@ export const seatRefusalIn = (
   };
 };
 
+const seatMayRaiseIn = (
+  p: Pick<VaultStartProposals, 'signingSecret'>,
+  here: Awaited<ReturnType<DirectoryRead>>
+): string | null => seatRefusalIn(p, here)?.says ?? null;
+
 /** One of the two proposals a vault's start raises: its identity on the chain, and its record as this device seals it. */
 export interface StartRound {
   readonly what: string;
   /** The proposal by name, as a sentence says it after "the vault's": "adoption". */
   readonly called: string;
+  readonly raised: RaiseKind;
   readonly chainId: string;
   readonly digest: string;
   readonly salt: string;
@@ -331,15 +343,8 @@ export interface StartRound {
   readonly parts?: FirstSecretRunParts;
 }
 
-/**
- * **THE VAULT'S ADOPTION OR FIRST SECRET RUN THE CHAIN CARRIED OUT, WRITTEN
- * DOWN AS CARRIED OUT**: each record of it the company's proposals still hold
- * open, asked of the service by this seat once this device's own read of the
- * chain shows the vault adopted or its secret set (the service checks it is that
- * vault's round, from the run's public parts for a secret run, and reads the
- * chain again before it writes anything). Null when done or nothing is open;
- * otherwise a sentence of why, and the start carries on.
- */
+/** Each open record of the vault's adoption or secret run the chain carried out, asked of the service as carried out.
+ * @returns null when done or nothing is open, else a sentence of why, and the start carries on */
 export async function carriedOutWrittenDown(
   doors: CreateVaultDoors,
   vault: Hex,
@@ -363,170 +368,20 @@ export async function carriedOutWrittenDown(
   } catch (e) {
     return (
       `The vault's ${round.called} is carried out on the chain, and the company's proposals still show it open: ` +
-      `${String((e as Error)?.message ?? e).replace(/\.$/u, '')}. Pressing again writes it down.`
+      `${messageOf(e).replace(/\.$/u, '')}. Pressing again writes it down.`
     );
   }
 }
 
-/**
- * **WHETHER A SET-UP RAISE WRITTEN DOWN BEFORE MAY STILL REACH THE CHAIN**: in a block whose time is before the
- * deadline its record sets (`raiseByOf`, from when it was written down). Before it by this device's clock, it may, and
- * is sent again under that record. At or past it by this device's clock, the chain's time decides, so no record is
- * taken for dead while the chain may still take its raise: not read yet at the deadline, or not read at all, the press
- * stops with nothing sent. Once the chain's time is at or past the deadline, where the chain stands is read again
- * (`heldNow`): a raise that landed before its deadline shows in a read made after that time, so time first and where
- * it stands second, and one the chain now holds is never taken for dead.
- */
-export async function raiseMayStillLand(
-  doors: CreateVaultDoors,
-  vault: Hex,
-  rec: SealedProposal,
-  called: string,
-  heldNow: () => Promise<boolean>
-): Promise<boolean> {
-  const byMs = Number(raiseByOf(rec.createdAt)) * 1000;
-  if ((doors.clock?.() ?? Date.now()) < byMs) return true;
-  const raised = `the raise of the vault's ${called} written down as ${rec.id} could reach the chain only before ${new Date(byMs).toISOString()}`;
-  if (doors.chainTime === undefined) {
-    throw new VaultStartOwed(
-      vault,
-      `${raised}, and this page cannot read the chain's time to tell whether that has passed. Nothing was ` +
-        'sent. Reload the page to get the current version, and press again.'
-    );
-  }
-  const chainNow = await doors.chainTime().then(
-    (t) => (Number.isFinite(t) ? t : null),
-    () => {
-      /* a time not read is said below; nothing is sent */ return null;
-    }
-  );
-  if (chainNow === null) {
-    throw new VaultStartOwed(
-      vault,
-      `${raised}, and the chain's time could not be read just now to tell whether that has passed. Nothing ` +
-        'was sent. Press again in a minute.'
-    );
-  }
-  if (chainNow < byMs) {
-    throw new VaultStartOwed(
-      vault,
-      `the raise of the vault's ${called} written down as ${rec.id} may still reach the chain until ` +
-        `${new Date(byMs).toISOString()}: the newest block the wallet's indexer shows is before that time, though this device's clock ` +
-        "is past it, as when the indexer is behind or this device's clock is ahead. Nothing was sent. Press again after that time."
-    );
-  }
-  let held: boolean;
-  try {
-    held = await heldNow();
-  } catch (e) {
-    if (e instanceof VaultStartOwed) throw e;
-    throw new VaultStartOwed(
-      vault,
-      `${raised}, and where the chain stands could not be read again after its time (${String(
-        (e as Error)?.message ?? e
-      ).replace(/\.$/u, '')}). Nothing was sent. Press again in a minute.`
-    );
-  }
-  if (held) {
-    throw new VaultStartOwed(
-      vault,
-      `the chain now shows the vault's ${called} written down as ${rec.id} raised, so it is neither withdrawn ` +
-        'nor raised again. Nothing was sent. Press again to carry on with it.'
-    );
-  }
-  return false;
-}
-
-/**
- * **A SET-UP RECORD WHOSE RAISE CAN NO LONGER LAND, WITHDRAWN** from the company's proposals before another is raised
- * in its place, so they never hold two rounds for one set-up. Only this seat's own record: another signer's is
- * withdrawn by that signer, as any proposal is. A record not withdrawn stops the press with nothing sent.
- */
-async function withdrawnForGood(
-  doors: CreateVaultDoors,
-  vault: Hex,
-  rec: SealedProposal,
-  called: string
-): Promise<void> {
-  const p = doors.proposals;
-  const own = signingPublicKeyOf(p.signingSecret).toLowerCase();
-  const dead =
-    `the raise of the vault's ${called} written down as ${rec.id} can no longer reach the chain: the chain's time has reached ` +
-    `${new Date(Number(raiseByOf(rec.createdAt)) * 1000).toISOString()}, and it lands only in a block before that time`;
-  if (rec.filedBy?.publicKey.toLowerCase() !== own) {
-    throw new VaultStartOwed(
-      vault,
-      `${dead}. Another signer wrote it down, so this device neither withdraws it nor raises another beside ` +
-        "it. Nothing was sent. Once that signer withdraws it from the company's proposals, pressing again raises it afresh."
-    );
-  }
-  if (p.service.cancel === undefined) {
-    throw new VaultStartOwed(
-      vault,
-      `${dead}, and this page cannot withdraw it, so no other is raised beside it. Nothing was sent. Reload ` +
-        'the page to get the current version, and press again.'
-    );
-  }
-  let after: Awaited<ReturnType<NonNullable<VaultStartProposals['service']['cancel']>>>;
-  try {
-    after = await p.service.cancel(rec.id, { filer: own });
-  } catch (e) {
-    throw new VaultStartOwed(
-      vault,
-      `${dead}, and the company's proposals did not withdraw it (${String((e as Error)?.message ?? e).replace(
-        /\.$/u,
-        ''
-      )}), so no other is raised beside it. Nothing was sent. Press again in a minute.`
-    );
-  }
-  if (after.status !== 'cancelled') {
-    throw new VaultStartOwed(
-      vault,
-      `${dead}, and the company's proposals did not mark it withdrawn, so no other is raised beside it. ` +
-        'Nothing was sent. Press again in a minute.'
-    );
-  }
-}
-
-/**
- * **A START'S PROPOSAL WRITTEN DOWN AS THE COMPANY'S, AND RAISED WITH IT.**
- * Run on every pass, keyed by the proposal's identity on the chain: the record
- * the company's proposals already hold for it, read only through the company's
- * directory as this device believes it (`listedHere`), or none, in which case
- * this seat seals and signs one. With `raise`, the chain does not hold the
- * proposal yet: the call is built on the account's call state and sent with
- * the record in one request, written down first and then relayed
- * (`submitProvenCall`), or sent again under the record already there while
- * its raise may still land (`raiseMayStillLand`); once it never can, that
- * record is withdrawn (`withdrawnForGood`) and a new one written down and
- * raised, with its own deadline (`writtenDownAfresh`). A secret run's dead
- * record never reaches here: its run is raised over a new window instead
- * (`secretRunStillStanding`). A withdrawn record is never acted on. Without
- * it the chain holds it, and only the record is written down. What this seat
- * filed is then entered in the company's records. A record served under the
- * identity that this company could not have written down for this proposal -
- * its filing signature does not hold, or it is over another payload - is
- * refused by name and neither entered nor raised under, whatever key it names.
- *
- * The approvals, the adoption and the secret read nothing written here: they
- * are made from the chain. So once the raise is sent, or with none to send,
- * nothing here stops the start: a record the service will not give or keep,
- * one this device cannot seal while the company's key is being changed, one
- * not entered, or another seat's record that seat has not entered yet, is
- * returned as a sentence for the press to say, and written down or entered on
- * a later press. Null when the record is written down and believed.
- */
-export async function proposedAndWrittenDown(
+async function recordFoundHere(
   doors: CreateVaultDoors,
   vault: Hex,
   round: StartRound,
-  raise?: { readonly order: GovernedCallOrder; readonly opened: OpenedRound; readonly heldNow: () => Promise<boolean> }
-): Promise<string | null> {
+  raise: Parameters<typeof proposedAndWrittenDown>[3],
+  notWrittenDown: (why: string) => string
+): Promise<{ readonly found: SealedProposal | undefined } | string> {
   const p = doors.proposals;
   const own = signingPublicKeyOf(p.signingSecret).toLowerCase();
-  const notWrittenDown = (why: string): string =>
-    `The vault's ${round.called} is on the chain and is not written down in the ` +
-    `company's records yet: ${why}. Setting the vault up carries on; pressing again writes it down.`;
   const chainId = round.chainId.toLowerCase();
   let found: SealedProposal | undefined;
   let may: string | null;
@@ -540,36 +395,32 @@ export async function proposedAndWrittenDown(
     );
     may = seatMayRaiseIn(p, here);
   } catch (e) {
-    if (raise === undefined)
-      return notWrittenDown(`the company's proposals could not be read (${(e as Error)?.message ?? e})`);
+    if (raise === undefined) return notWrittenDown(`the company's proposals could not be read (${messageOf(e)})`);
     throw new VaultStartOwed(
       vault,
-      `the company's proposals could not be read, so ${round.what} was not sent (${(e as Error)?.message ?? e}).`
+      `the company's proposals could not be read, so ${round.what} was not sent (${messageOf(e)}).`
     );
   }
-  /*
-   * A record served under this proposal's identity is acted on only if it is one the company could have written down
-   * for this very proposal: signed by the seat it names, for this company, over this proposal's payload. Anything else
-   * is not entered or sent under, whoever it names as its filer.
-   */
+  /* A record served under this identity is acted on only when signed by the seat it names, for this company, over
+     this proposal's payload, whoever it names as its filer. */
   if (
     found !== undefined &&
     (proposalFilingRefusal(p.accountId, found) !== null ||
       String(found.digest).toLowerCase() !== round.digest.toLowerCase())
   ) {
-    throw new VaultStartOwed(
-      vault,
-      `the company's proposals hold a record, ${found.id}, under the identity of the vault's ${round.called} ` +
-        'that is not a record of it this company could have written down, so it is neither entered nor raised under. Nothing was sent.'
+    throw refusedBeforeSending(
+      new VaultStartOwed(
+        vault,
+        `the company's proposals hold a record, ${found.id}, under the identity of the vault's ${round.called} ` +
+          'that is not a record of it this company could have written down, so it is neither entered nor raised under. Nothing was sent.'
+      )
     );
   }
-  if (raise !== undefined && may !== null) throw new VaultStartOwed(vault, `${may} Nothing was sent.`);
+  if (raise !== undefined && may !== null)
+    throw refusedBeforeSending(new VaultStartOwed(vault, `${may} Nothing was sent.`));
   if (found === undefined && may !== null) return notWrittenDown(may.replace(/\.$/u, ''));
-  /*
-   * A raise sent under a record written down already carries that record's deadline, so the record must be one a seat
-   * of the company filed: this seat's own, its signature checked above, or one the company's records anchor to another
-   * seat. A record the service alone could have made sets no raise's deadline.
-   */
+  /* A raise sent under an existing record carries its deadline, so that record must be one a seat of the company
+     filed; a record the service alone could have made sets no deadline. */
   if (raise !== undefined && found !== undefined && found.filedBy?.publicKey.toLowerCase() !== own) {
     try {
       await believedFilerHere({ directory: p.directory }, p.accountId, found);
@@ -577,21 +428,41 @@ export async function proposedAndWrittenDown(
       throw new VaultStartOwed(
         vault,
         `the company's proposals hold a record, ${found.id}, under the identity of the vault's ${round.called} ` +
-          `that no seat of the company is believed to have written down (${(e as Error)?.message ?? e}), so ${round.what} was not sent ` +
+          `that no seat of the company is believed to have written down (${messageOf(e)}), so ${round.what} was not sent ` +
           'under it. Ask the signer who wrote it down to open the company so their device enters it, then press again.'
       );
     }
   }
-  /*
-   * The chain does not hold this proposal. A record whose raise can no longer reach it, by the chain's time, is withdrawn
-   * first, so the one written down below, with a deadline of its own, is the only one standing for it.
-   */
+  return { found };
+}
+
+/**
+ * A start's proposal written down as the company's, and with `raise` raised under that record, or under a fresh one
+ * once the old one can no longer land; a record this company could not have written is refused by name.
+ * @returns null once written down and believed, else a sentence for the press, since nothing here stops the start
+ */
+export async function proposedAndWrittenDown(
+  doors: CreateVaultDoors,
+  vault: Hex,
+  round: StartRound,
+  raise?: { readonly order: GovernedCallOrder; readonly opened: OpenedRound; readonly heldNow: () => Promise<boolean> }
+): Promise<string | null> {
+  const p = doors.proposals;
+  const own = signingPublicKeyOf(p.signingSecret).toLowerCase();
+  const notWrittenDown = (why: string): string =>
+    `The vault's ${round.called} is on the chain and is not written down in the ` +
+    `company's records yet: ${why}. Setting the vault up carries on; pressing again writes it down.`;
+  const read = await recordFoundHere(doors, vault, round, raise, notWrittenDown);
+  if (typeof read === 'string') return read;
+  let found = read.found;
+  /* A record whose raise can no longer land is withdrawn first, so the one written down below, with its own deadline,
+     is the only one standing. */
   if (
     raise !== undefined &&
     found !== undefined &&
-    !(await raiseMayStillLand(doors, vault, found, round.called, raise.heldNow))
+    !(await raiseMayStillLand(doors, vault, found, round, raise.heldNow))
   ) {
-    await withdrawnForGood(doors, vault, found, round.called);
+    await withdrawnForGood(doors, vault, found, round);
     found = undefined;
   }
   let tx: string | undefined;
@@ -606,12 +477,12 @@ export async function proposedAndWrittenDown(
           order: raise.order,
           material: doors.material,
           chain,
-          opened: { ...raise.opened, raiseBy: raiseByOf(writtenAt) }
+          opened: { ...raise.opened, raiseBy: raiseByOf(writtenAt, round.raised) }
         });
       })
     ).tx;
   }
-  let entry: ReturnType<typeof proposalEntry> | null = null;
+  let entry: ReturnType<typeof proposalEntry>;
   if (found !== undefined) {
     const id = found.id;
     if (tx !== undefined) {
@@ -644,95 +515,13 @@ export async function proposedAndWrittenDown(
     if (typeof written === 'string') return written;
     entry = written;
   }
-  if (entry === null) return null;
   try {
     await p.entered.enter([entry]);
     return null;
   } catch (e) {
     /* Written down: entered on the next press, which finds it here again. */
-    return notWrittenDown(
-      `it is written down and was not entered in the company's records (${(e as Error)?.message ?? e})`
-    );
+    return notWrittenDown(`it is written down and was not entered in the company's records (${messageOf(e)})`);
   }
-}
-
-/**
- * A record of the proposal written down afresh by this seat, sealed under the company's key in force: with the raise
- * it travels with (`tx`), the record first and then both; without one, the record alone, and a record that cannot be
- * sealed or kept now is a sentence for the press to say (`notWrittenDown`), written down on the next press. Answers
- * the record's entry for the company's records.
- */
-async function writtenDownAfresh(
-  doors: CreateVaultDoors,
-  vault: Hex,
-  round: StartRound,
-  at: { readonly writtenAt: string; readonly tx: string | undefined; readonly notWrittenDown: (why: string) => string }
-): Promise<ReturnType<typeof proposalEntry> | string> {
-  const p = doors.proposals;
-  const chainId = round.chainId.toLowerCase();
-  const { writtenAt, tx, notWrittenDown } = at;
-  const filed = (): {
-    readonly filing: ReturnType<typeof signProposalFiling>;
-    readonly body: Parameters<VaultStartProposals['service']['file']>[1];
-  } => {
-    const sealing = sealingWith(p.companyKeys, 0);
-    const filing = signProposalFiling(
-      p.accountId,
-      {
-        id: newProposalId(),
-        digest: round.digest.toLowerCase() as Hex,
-        chainId: chainId as Hex,
-        keyEpoch: sealing.epoch,
-        createdAt: writtenAt,
-        sealed: round.seal(sealing.key)
-      },
-      p.signingSecret
-    );
-    return {
-      filing,
-      body: {
-        proposal: filing,
-        salt: round.salt.toLowerCase(),
-        ...(round.named === undefined ? {} : { vault: round.named.toLowerCase() }),
-        ...(tx === undefined ? {} : { tx, version: DEVICE_RAISE_VERSION })
-      }
-    };
-  };
-  let made: ReturnType<typeof filed>;
-  if (tx === undefined) {
-    /* The chain holds it already: a record that cannot be sealed or kept now is written down on the next press. */
-    try {
-      made = filed();
-      await p.service.file(p.accountId, made.body);
-    } catch (e) {
-      return notWrittenDown(`${(e as Error)?.message ?? e}`.replace(/\.$/u, ''));
-    }
-  } else {
-    try {
-      made = filed();
-    } catch (e) {
-      throw new VaultStartOwed(
-        vault,
-        `${round.what} could not be sealed on this device (${(e as Error)?.message ?? e}). Nothing was sent.`
-      );
-    }
-    const raised = tx;
-    const recordOnly = {
-      proposal: made.body.proposal,
-      salt: made.body.salt,
-      ...(made.body.vault === undefined ? {} : { vault: made.body.vault })
-    };
-    await sent(vault, round.what, () =>
-      handedOver(doors.handOver, {
-        tx: raised,
-        call: { kind: 'account-call', contract: doors.account, circuit: 'propose' },
-        viaService: () => p.service.file(p.accountId, made.body),
-        before: () => p.service.file(p.accountId, recordOnly),
-        after: async () => undefined
-      })
-    );
-  }
-  return proposalEntry(p.accountId, made.filing);
 }
 
 /** A new vault's adoption, as its record is sealed: a governance proposal for no vault, naming the vault it adopts. */
@@ -744,6 +533,7 @@ export const adoptionRound = (
 ): StartRound => ({
   what: 'raising its adoption',
   called: 'adoption',
+  raised: 'governance',
   chainId: a.proposal,
   digest: a.payload,
   salt: a.salt,
@@ -766,7 +556,7 @@ export async function asTheWalletReadIt(doors: CreateVaultDoors, vault: Hex): Pr
     return await theVaultAsItsSignersHoldIt(doors, vault);
   } catch (e) {
     const stoppedAt = e instanceof VaultNotTheCompanys ? READER_REFUSAL.walletReadNothing : undefined;
-    throw new VaultStartOwed(vault, (e as Error)?.message ?? String(e), stoppedAt);
+    throw new VaultStartOwed(vault, messageOf(e), stoppedAt);
   }
 }
 
@@ -779,9 +569,8 @@ export async function buildOrOwe(
   try {
     return await build();
   } catch (e) {
-    throw new VaultStartOwed(
-      vault,
-      `${what} could not be built on this device (${(e as Error)?.message ?? e}). Nothing was sent.`
+    throw refusedBeforeSending(
+      new VaultStartOwed(vault, `${what} could not be built on this device (${messageOf(e)}). Nothing was sent.`)
     );
   }
 }

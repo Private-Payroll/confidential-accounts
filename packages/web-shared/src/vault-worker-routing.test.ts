@@ -1,21 +1,16 @@
-import { describe, it, expect } from 'vitest';
-import { accountCircuitsBeside, networkCircuitsBeside } from './circuits-served-beside.js';
-import type { ArtefactSource } from './key-material.js';
+import { describe, expect, it } from 'vitest';
+
+import { accountCircuitsProvedBy } from '../../../src/midnight/deferral.js';
 import {
-  ACCOUNT_CIRCUITS_A_DEVICE_ANCHORS,
-  ACCOUNT_CIRCUITS_AN_INVITEE_PROVES,
-  ACCOUNT_CIRCUITS_A_DEVICE_CHARGES,
-  ACCOUNT_CIRCUITS_A_DEVICE_GOVERNS,
   ACCOUNT_CIRCUITS_A_VAULT_CALLS,
   ACCOUNT_CIRCUITS_SERVED_TO_A_DEVICE,
   VAULT_CIRCUITS
 } from '../../../src/midnight/vault-contract.js';
+import { accountCircuitsBeside, networkCircuitsBeside } from './circuits-served-beside.js';
+import type { ArtefactSource } from './key-material.js';
 
-/*
- * Which of the served folders a location a prover asks for is fetched from. A
- * payment out proves the vault's `payout` and the account's `recordPaymentFromVault`,
- * and the SDK names each by its contract, circuit and key hash.
- */
+/* Which served folder a prover's location is fetched from: a payment out proves the vault's `payout` and the
+   account's `recordPaymentFromVault`, each named by contract, circuit and key hash. */
 const source = (name: string, log: string[]): ArtefactSource => ({
   lookupKey: async (l) => {
     log.push(`${name} key ${l}`);
@@ -73,17 +68,17 @@ describe("WHERE A PAYMENT OUT'S PROVING MATERIAL IS FETCHED FROM", () => {
     ]);
   });
 
-  it("A RETIRE PROVED ON A DEVICE TAKES THE ACCOUNT'S retireVault MATERIAL FROM THE ACCOUNT'S FOLDER, AND THE VAULT'S retire FROM THE VAULT'S", async () => {
-    /* RED WHEN: the account's retireVault, which the vault's retire calls in the same transaction, is asked of the vault's folder, which has none, so no retire is ever proved on a device. */
+  it("A RETIRE PROVED ON A DEVICE TAKES THE ACCOUNT'S vaultGovernance MATERIAL FROM THE ACCOUNT'S FOLDER, AND THE VAULT'S retire FROM THE VAULT'S", async () => {
+    /* RED WHEN: the account's vaultGovernance, which the vault's retire calls in the same transaction, is asked of the vault's folder, which has none, so no retire is ever proved on a device. */
     const log: string[] = [];
     const routed = networkCircuitsBeside(
       accountCircuitsBeside(source('vault', log), source('account', log)),
       source('network', log)
     );
     await routed.lookupKey(at('retire'));
-    await routed.lookupKey(at('retireVault', 'c0'.repeat(32)));
-    await routed.artefact('prover', at('retireVault', 'c0'.repeat(32)));
-    await routed.artefact('ir', at('retireVault', 'c0'.repeat(32)));
+    await routed.lookupKey(at('vaultGovernance', 'c0'.repeat(32)));
+    await routed.artefact('prover', at('vaultGovernance', 'c0'.repeat(32)));
+    await routed.artefact('ir', at('vaultGovernance', 'c0'.repeat(32)));
     expect(log.map((l) => l.split(' ').slice(0, 2).join(' '))).toEqual([
       'vault key',
       'account key',
@@ -106,26 +101,29 @@ describe("WHERE A PAYMENT OUT'S PROVING MATERIAL IS FETCHED FROM", () => {
 
   it('NO VAULT CIRCUIT SHARES A NAME WITH AN ACCOUNT CIRCUIT SERVED TO A DEVICE, which is what routing by name rests on', () => {
     /* RED WHEN: the served list is not exactly the lists above, or a vault circuit is named like one of them. */
-    /* A vault's creation adopts it on the account from the device that made it; a company's creation seals its pay-record key from its founding signer's. */
-    /* A withdrawal, a change of one vault's own approvals needed, a vault's spending policy and the approvals a policy change needs are proved on a signer's device too. */
-    expect(ACCOUNT_CIRCUITS_A_DEVICE_GOVERNS).toEqual([
-      'propose',
-      'approve',
-      'removeSignerAndSetThreshold',
-      'setThreshold',
+    /* A vault's creation adopts it on the account from the device that made it; each seat's sealing key and pay-key wrap from a signer's. */
+    /* A withdrawal, a change of one vault's own approvals needed, a vault's spending policy, the approvals a policy change needs and a change of the pay key are proved on a signer's device too. */
+    expect(accountCircuitsProvedBy('governs')).toEqual([
       'adopt',
-      'sealPayKey',
+      'approve',
       'cancel',
-      'setVaultThreshold',
+      'propose',
+      'removeSignerAndSetThreshold',
+      'rotateCompanyKeys',
+      'sealToSeat',
       'setPolicy',
-      'setPolicyBar'
+      'setPolicyBar',
+      'setThreshold',
+      'setVaultThreshold'
     ]);
     /* Charging an approved run to its vault's period is proved on the paying signer's device. */
-    expect(ACCOUNT_CIRCUITS_A_DEVICE_CHARGES).toEqual(['clearRun']);
+    expect(accountCircuitsProvedBy('charges')).toEqual(['clearRun']);
     /* The company's record anchor and its recovery are proved on a signer's device. */
-    expect(ACCOUNT_CIRCUITS_A_DEVICE_ANCHORS).toEqual(['anchor', 'recoverAnchor']);
+    expect(accountCircuitsProvedBy('anchors')).toEqual(['anchor', 'recoverAnchor']);
     /* The seat a person invited takes is proved on their own device, by their own wallet. */
-    expect(ACCOUNT_CIRCUITS_AN_INVITEE_PROVES).toEqual(['seatInvited']);
+    expect(accountCircuitsProvedBy('invitee')).toEqual(['seatInvited']);
+    /* A proposal past its time is closed from any device, with no private state. */
+    expect(accountCircuitsProvedBy('anyone')).toEqual(['closeDeadProposal']);
     expect([...ACCOUNT_CIRCUITS_SERVED_TO_A_DEVICE].sort()).toEqual([
       'adopt',
       'anchor',
@@ -133,18 +131,21 @@ describe("WHERE A PAYMENT OUT'S PROVING MATERIAL IS FETCHED FROM", () => {
       'approveVaultChange',
       'cancel',
       'clearRun',
+      'closeDeadProposal',
       'propose',
       'recordBatchFromVault',
       'recordPaymentFromVault',
       'recoverAnchor',
+      'removalCount',
       'removeSignerAndSetThreshold',
-      'retireVault',
-      'sealPayKey',
+      'rotateCompanyKeys',
+      'sealToSeat',
       'seatInvited',
       'setPolicy',
       'setPolicyBar',
       'setThreshold',
-      'setVaultThreshold'
+      'setVaultThreshold',
+      'vaultGovernance'
     ]);
     expect(
       (VAULT_CIRCUITS as readonly string[]).filter((c) => ACCOUNT_CIRCUITS_SERVED_TO_A_DEVICE.includes(c))
@@ -157,7 +158,8 @@ describe("WHERE A PAYMENT OUT'S PROVING MATERIAL IS FETCHED FROM", () => {
       'approveVaultChange',
       'recordBatchFromVault',
       'recordPaymentFromVault',
-      'retireVault'
+      'removalCount',
+      'vaultGovernance'
     ]);
     expect((VAULT_CIRCUITS as readonly string[]).filter((c) => ACCOUNT_CIRCUITS_A_VAULT_CALLS.includes(c))).toEqual([]);
   });

@@ -1,9 +1,14 @@
 // @vitest-environment jsdom
-import { aViewOf } from './page-view.test-support.js';
+import type * as keyringModule from 'vaults-web-shared/keyring.js';
+import type * as serviceTransportModule from 'vaults-web-shared/service-transport.js';
 import { describe, expect, it, vi } from 'vitest';
+
+import type * as filingJudgeModule from './filing-judge.js';
+import { aViewOf } from './page-view.test-support.js';
 import { ACT_REFUSAL } from './refusals.js';
 import type { SignerActed } from './signer-acts.js';
 
+const LABEL = `co_${'c1'.repeat(32)}`;
 /*
  * THE SIGNERS PAGE'S TWO ACTS OF THE SWITCH: removing a signer, and changing the vault secrets after one left. What is asked of the
  * wallet, what it tells back, and what its stops come to.
@@ -15,12 +20,12 @@ const kr = vi.hoisted(() => ({
 }));
 /* The page's own judges and view, kept as one module across each load of the code under test, so a view a test opens is the one it reads. */
 vi.mock('./filing-judge.js', async (real) => ({
-  ...(await real<typeof import('./filing-judge.js')>())
+  ...(await real<typeof filingJudgeModule>())
 }));
 vi.mock('vaults-web-shared/keyring.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/keyring.js')>()),
+  ...(await real<typeof keyringModule>()),
   currentUser: () => kr.user,
-  forgetLocally: () => {},
+  forgetLocally: () => undefined,
   resumeSession: async () => null,
   actOnACompanyInTheWallet: async (intent: Record<string, string>) => {
     kr.acts.push(intent);
@@ -29,8 +34,8 @@ vi.mock('vaults-web-shared/keyring.js', async (real) => ({
 }));
 vi.mock('vaults-web-shared/service-transport.js', async (real) =>
   (await import('./service-in-memory.test-support.js')).withTheView({
-    ...(await real<typeof import('vaults-web-shared/service-transport.js')>()),
-    api: async () => ({ companyLabel: 'label-1', contractAddress: 'c0'.repeat(32) })
+    ...(await real<typeof serviceTransportModule>()),
+    api: async () => ({ companyLabel: LABEL, contractAddress: 'c0'.repeat(32) })
   })
 );
 
@@ -62,7 +67,7 @@ describe('removing a signer', () => {
     const base = {
       name: m.SIGNER_ACT.remove,
       record: 'acc_Company00001',
-      company: 'label-1',
+      company: LABEL,
       account: 'c0'.repeat(32),
       leaf: LEAF
     };
@@ -98,9 +103,7 @@ describe('removing a signer', () => {
         rotation: 'rotated',
         vaultSecrets: null,
         vaultSecretsWhy: null,
-        vaults: { rotated: 1, awaiting: 2, owed: 0, waiting: 3, notChanged: 4 },
-        retirementSigned: null,
-        retirementNeeded: null
+        vaults: { rotated: 1, awaiting: 2, owed: 0, waiting: 3, notChanged: 4 }
       }
     } satisfies SignerActed);
     kr.ended = {
@@ -124,9 +127,7 @@ describe('removing a signer', () => {
         rotation: 'not-tried',
         vaultSecrets: 'not-started',
         vaultSecretsWhy: null,
-        vaults: null,
-        retirementSigned: null,
-        retirementNeeded: null
+        vaults: null
       }
     } satisfies SignerActed);
     /* RED WHEN: what stopped the vault secrets' change, as the wallet told it, is lost on the way to the page. */
@@ -181,30 +182,6 @@ describe('removing a signer', () => {
     expect(await m.removeSigner('u1', aViewOf('acc_Company00001'), { leaf: LEAF })).toMatchObject({
       why: m.WHY.other,
       partial: true
-    });
-  });
-
-  /* RED WHEN: the signatures on the leaving seat's retirement and the number it needs, as the wallet told them, are lost on the way to the page, or a count the wallet did not tell is made up. */
-  it('tells how many signatures the retirement has and needs while the removal waits on it, and none it did not tell', async () => {
-    const m = await load();
-    kr.ended = {
-      of: 'done',
-      steps: 5,
-      relayed: 1,
-      outcome: { state: 'waiting-for-the-retirement', retirementSigned: 1, retirementNeeded: 3 }
-    };
-    expect(await m.removeSigner('u1', aViewOf('acc_Company00001'), { leaf: LEAF })).toMatchObject({
-      state: 'waiting-for-the-retirement',
-      removal: { retirementSigned: 1, retirementNeeded: 3 }
-    });
-    kr.ended = {
-      of: 'done',
-      steps: 5,
-      relayed: 1,
-      outcome: { state: 'waiting-for-the-retirement', retirementSigned: 'many' }
-    };
-    expect(await m.removeSigner('u1', aViewOf('acc_Company00001'), { leaf: LEAF })).toMatchObject({
-      removal: { retirementSigned: null, retirementNeeded: null }
     });
   });
 
@@ -266,7 +243,7 @@ describe('changing the vault secrets after a signer left', () => {
       vaults: { vaults: { rotated: 1, awaiting: 0, owed: 2, waiting: 0, notChanged: 0 } }
     } satisfies SignerActed);
     expect(kr.acts).toEqual([
-      { name: m.SIGNER_ACT.rotate, record: 'acc_Company00001', company: 'label-1', account: 'c0'.repeat(32) }
+      { name: m.SIGNER_ACT.rotate, record: 'acc_Company00001', company: LABEL, account: 'c0'.repeat(32) }
     ]);
     expect(m.SIGNER_ACT.rotate).toBe('rotate-vault-secrets');
   });
@@ -316,7 +293,7 @@ describe('repairing the company key', () => {
       repair: { epoch: 4, upkeep: 'partial' }
     } satisfies SignerActed);
     expect(kr.acts).toEqual([
-      { name: m.SIGNER_ACT.repair, record: 'acc_Company00001', company: 'label-1', account: 'c0'.repeat(32) }
+      { name: m.SIGNER_ACT.repair, record: 'acc_Company00001', company: LABEL, account: 'c0'.repeat(32) }
     ]);
     expect(m.SIGNER_ACT.repair).toBe('repair-company-key');
     kr.ended = { of: 'done', steps: 5, relayed: 1, outcome: { state: 'rotated-elsewhere' } };

@@ -2,7 +2,7 @@
 import { openAccount } from '../../../src/core/account.js';
 import { answerOpenedWith } from '../../../src/core/answer-opened.js';
 import type { KeysHeld } from '../../../src/core/company-key.js';
-import type { Hex } from '../../../src/core/crypto.js';
+import { type Hex, HEX64 } from '../../../src/core/crypto.js';
 import {
   approvedInvitationRefusal,
   seatByAddressChangeOf,
@@ -14,8 +14,9 @@ import type { RetirementTerms } from '../../../src/core/proposal-filing.js';
 import { refuseASeatKeyNotFromTheInvitee, SeatKeyNotFromTheInvitee } from '../../../src/core/seat-invite-proof.js';
 import type { PendingSignerPayload, SealedAccount, SealedProposal } from '../../../src/core/types.js';
 import { wholeThreshold } from '../../../src/core/vault-approvers.js';
+import { retirementDigestOf, retirementTermsOf } from '../../../src/midnight/retirement-digest.js';
 import type { SealedCompanyRecord } from '../../../src/midnight/sealed-record-wire.js';
-import type { GovernanceOnTheWire } from './governed-call-builder.js';
+import type { GovernanceOnTheWire, RoundChangeOnTheWire } from './governed-call-builder.js';
 import type { GovernedCallService } from './governed-call-on-device.js';
 import { invitationByAddressRefusal, linkInvitationRefusal, NOT_APPROVED_SAID } from './invitation-signed-by-a-seat.js';
 import { NotOpenedOnThisDevice } from './not-opened-on-this-device.js';
@@ -23,56 +24,17 @@ import { NO_ROSTER_RECORD, provedSeatsOf } from './roster-here.js';
 import type { Envelope, ProposalBody, RecordsForTheRound } from './round-opened-here.js';
 import { refuseASeatNotForTheInvited, type SeatingReads } from './seat-request-here.js';
 
-const HEX64 = /^[0-9a-f]{64}$/u;
+/** What opening a proposal reads of the service: the company's sealed proposals and its sealed account, nothing it sends. */
+export type ProposalsServed = Pick<GovernedCallService, 'sealedProposals' | 'sealedAccount'>;
 
 /* Read only after the invitation's own refusal has passed, which checks this first; never shown otherwise. */
 const INVITATION_UNSIGNED =
   'This proposal does not carry an invitation signed by the seat that invited. Do not act on it.';
 const isSignedSeatInvitation = (x: unknown): x is SignedSeatInvitation => seatInvitationRefusal(x) === null;
 
-/* A removal's retirement terms as sealed, in their shape, or null; whether a device would sign them is `removalRefusalHere`'s. */
-const retirementTermsOf = (x: unknown): RetirementTerms | null => {
-  if (typeof x !== 'object' || x === null) return null;
-  const filedUpTo = 'filedUpTo' in x ? x.filedUpTo : undefined;
-  const threshold = 'threshold' in x ? x.threshold : undefined;
-  const atHead = 'atHead' in x ? x.atHead : undefined;
-  if (
-    typeof filedUpTo !== 'object' ||
-    filedUpTo === null ||
-    !Object.values(filedUpTo).every((v) => Number.isSafeInteger(v) && v >= 0) ||
-    typeof threshold !== 'number' ||
-    !Number.isSafeInteger(threshold) ||
-    threshold < 1 ||
-    (atHead !== undefined && (typeof atHead !== 'string' || !/^[0-9a-f]{64}$/u.test(atHead)))
-  )
-    return null;
-  const st = 'statement' in x ? x.statement : undefined;
-  let statement: RetirementTerms['statement'];
-  if (st !== undefined) {
-    if (
-      st === null ||
-      typeof st !== 'object' ||
-      !('recordsKey' in st) ||
-      typeof st.recordsKey !== 'string' ||
-      !('seat' in st) ||
-      typeof st.seat !== 'string' ||
-      !('signature' in st) ||
-      typeof st.signature !== 'string'
-    )
-      return null;
-    statement = { recordsKey: st.recordsKey, seat: st.seat, signature: st.signature };
-  }
-  return {
-    filedUpTo: { ...filedUpTo },
-    threshold,
-    ...(typeof atHead === 'string' ? { atHead } : {}),
-    ...(statement === undefined ? {} : { statement })
-  };
-};
-
 /* The person waiting for the seat a link or code proposal adds, held to everything a waiting request is held to. */
 async function waitingForTheSeatHere(
-  service: GovernedCallService,
+  service: ProposalsServed,
   accountId: string,
   viewingKey: KeysHeld,
   signerId: unknown,
@@ -166,7 +128,7 @@ async function waitingForTheSeatHere(
  * one set of checks whichever way the signer joined.
  */
 async function addSignerOpenedHere(
-  service: GovernedCallService,
+  service: ProposalsServed,
   accountId: string,
   viewingKey: KeysHeld,
   rec: { readonly chainId: string },
@@ -228,7 +190,10 @@ async function addSignerOpenedHere(
 }
 
 /** A removal opened here: the leaf it takes off, the threshold it leaves the company at, and its retirement terms when sealed. */
-function removalOpenedHere(body: ProposalBody): {
+function removalOpenedHere(
+  accountId: string,
+  body: ProposalBody
+): {
   readonly governance: GovernanceOnTheWire;
   readonly retirement: RetirementTerms | undefined;
 } {
@@ -260,14 +225,15 @@ function removalOpenedHere(body: ProposalBody): {
   const governance: GovernanceOnTheWire = {
     kind: 'remove-signer',
     leaf: body.leaf.toLowerCase(),
-    ...(t === undefined || t === 0 ? {} : { threshold: String(t) })
+    ...(t === undefined || t === 0 ? {} : { threshold: String(t) }),
+    retirement: retirementDigestOf(accountId, body.leaf.toLowerCase(), retirement)
   };
   return { governance, retirement };
 }
 
-/* What a change of seats, thresholds or a spending policy carries, read from the opened body; other kinds carry none. */
+/* What a change of seats, thresholds, a spending policy or the pay key carries, read from the opened body; other kinds carry none. */
 export async function governanceOpenedHere(
-  service: GovernedCallService,
+  service: ProposalsServed,
   accountId: string,
   viewingKey: KeysHeld,
   rec: SealedProposal,
@@ -276,11 +242,14 @@ export async function governanceOpenedHere(
   body: ProposalBody,
   records: RecordsForTheRound | undefined,
   leaves: SeatingReads['leaves'] | undefined
-): Promise<{ readonly governance: GovernanceOnTheWire | undefined; readonly retirement: RetirementTerms | undefined }> {
-  let governance: GovernanceOnTheWire | undefined;
+): Promise<{
+  readonly governance: RoundChangeOnTheWire | undefined;
+  readonly retirement: RetirementTerms | undefined;
+}> {
+  let governance: RoundChangeOnTheWire | undefined;
   let retirement: RetirementTerms | undefined;
   if (envelope.kind === 'remove-signer') {
-    ({ governance, retirement } = removalOpenedHere(body));
+    ({ governance, retirement } = removalOpenedHere(accountId, body));
   } else if (envelope.kind === 'add-signer') {
     governance = await addSignerOpenedHere(service, accountId, viewingKey, rec, body, change.salt, records, leaves);
   } else if (envelope.kind === 'set-threshold') {
@@ -322,6 +291,13 @@ export async function governanceOpenedHere(
       );
     }
     governance = { kind: 'policy-bar', bar: String(body.newPolicyBar) };
+  } else if (envelope.kind === 'pay-key') {
+    if (typeof body.commitment !== 'string' || !HEX64.test(body.commitment)) {
+      throw new NotOpenedOnThisDevice(
+        'This proposal does not say which pay key it changes the company to. Leave it; the signers who stay raise it again.'
+      );
+    }
+    governance = { kind: 'pay-key', commitment: body.commitment.toLowerCase() };
   }
   return { governance, retirement };
 }

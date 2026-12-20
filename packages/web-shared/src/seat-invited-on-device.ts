@@ -20,6 +20,7 @@ import {
   proposalIdentityOn
 } from './company-change-on-device.js';
 import type { OpenedRound } from './governed-call-builder.js';
+import { refusedBeforeSending } from './hand-over.js';
 import type { SignerByAddressDoors } from './invitation-on-device.js';
 import { invitationByAddressRefusal, NOT_APPROVED_SAID } from './invitation-signed-by-a-seat.js';
 import { ApprovalNotOwed } from './proposal-approved-on-device.js';
@@ -181,29 +182,37 @@ function heldAsShown(
     body.coinPublicKey === null ||
     body.coinPublicKey !== low(shown.coinPublicKey)
   ) {
-    throw new InvitationNotBound(
-      'The proposal the company holds under that name invites another person, address or rights than the ' +
-        'ones shown, so nothing was approved. Nothing was sent. Do not approve it: reload the page and check it again.'
+    throw refusedBeforeSending(
+      new InvitationNotBound(
+        'The proposal the company holds under that name invites another person, address or rights than the ' +
+          'ones shown, so nothing was approved. Nothing was sent. Do not approve it: reload the page and check it again.'
+      )
     );
   }
   /* The threshold the seat sets once taken is the signed invitation's, and must be the one shown: none and "0" both keep the one in force. */
   if ((invite.threshold ?? '0') !== (shown.threshold === undefined || shown.threshold === '' ? '0' : shown.threshold)) {
-    throw new InvitationNotBound(
-      `The proposal the company holds under that name sets the approvals needed to ${invite.threshold ?? 'what they are now'} ` +
-        `once the seat is taken, not to ${shown.threshold === undefined || shown.threshold === '' || shown.threshold === '0' ? 'what they are now' : shown.threshold} ` +
-        'as shown, so nothing was approved. Nothing was sent. Do not approve it: reload the page and check it again.'
+    throw refusedBeforeSending(
+      new InvitationNotBound(
+        `The proposal the company holds under that name sets the approvals needed to ${invite.threshold ?? 'what they are now'} ` +
+          `once the seat is taken, not to ${shown.threshold === undefined || shown.threshold === '' || shown.threshold === '0' ? 'what they are now' : shown.threshold} ` +
+          'as shown, so nothing was approved. Nothing was sent. Do not approve it: reload the page and check it again.'
+      )
     );
   }
   if (body.invited.terms.role !== shown.role) {
-    throw new InvitationNotBound(
-      `The proposal the company holds under that name invites this person as ${body.invited.terms.role}, ` +
-        `not as ${String(shown.role)} as shown, so nothing was approved. Nothing was sent. Do not approve it: reload the page and check it again.`
+    throw refusedBeforeSending(
+      new InvitationNotBound(
+        `The proposal the company holds under that name invites this person as ${body.invited.terms.role}, ` +
+          `not as ${String(shown.role)} as shown, so nothing was approved. Nothing was sent. Do not approve it: reload the page and check it again.`
+      )
     );
   }
   if (low(inviteAddressOf(body.coinPublicKey, low(invite.salt) as Hex)) !== low(invite.address)) {
-    throw new InvitationNotBound(
-      "The coin key this proposal carries is not the one its invitation's address commits to, so nothing " +
-        'was approved. Nothing was sent. Do not approve it.'
+    throw refusedBeforeSending(
+      new InvitationNotBound(
+        "The coin key this proposal carries is not the one its invitation's address commits to, so nothing " +
+          'was approved. Nothing was sent. Do not approve it.'
+      )
     );
   }
 }
@@ -221,9 +230,11 @@ export async function approveSeatInvitationOnDevice(
 ): Promise<GovernedOutcome> {
   const { shown } = input;
   if (!doors.service.sealedProposals) {
-    throw new NotOpenedOnThisDevice(
-      "This page cannot read the company's proposals, so it cannot approve this one. Reload the page " +
-        'to get the current version. Nothing was sent.'
+    throw refusedBeforeSending(
+      new NotOpenedOnThisDevice(
+        "This page cannot read the company's proposals, so it cannot approve this one. Reload the page " +
+          'to get the current version. Nothing was sent.'
+      )
     );
   }
   const rec = ((await doors.service.sealedProposals(doors.accountId)) as readonly SealedProposal[]).find(
@@ -231,10 +242,12 @@ export async function approveSeatInvitationOnDevice(
   );
   const body = rec === undefined ? null : addSignerByAddressIn(rec, doors.accountId, input.viewingKey);
   if (body === null) {
-    throw new InvitationNotBound(
-      (rec === undefined ? null : addSignerInvitationRefusalIn(rec, doors.accountId, input.viewingKey)) ??
-        'The company holds no proposal to add a seat by address under that name that this device can open, ' +
-          'so nothing was approved. Nothing was sent. Reload the page.'
+    throw refusedBeforeSending(
+      new InvitationNotBound(
+        (rec === undefined ? null : addSignerInvitationRefusalIn(rec, doors.accountId, input.viewingKey)) ??
+          'The company holds no proposal to add a seat by address under that name that this device can open, ' +
+            'so nothing was approved. Nothing was sent. Reload the page.'
+      )
     );
   }
   heldAsShown(body, shown, inviteAddressOf);
@@ -265,10 +278,12 @@ export async function approveSeatInvitationOnDevice(
     proposalIdentityOn(doors.builder)
   );
   if (beside.some((x) => !sameInvitation(x.invited, body.invited))) {
-    throw new InvitationNotBound(
-      'Another proposal the company holds under the same id on the network carries another invitation, ' +
-        'filed and signed by a seat that may invite, so the person could take the seat and never be admitted. Nothing was approved. ' +
-        'Nothing was sent. Do not approve it: ask the seats that raised them to withdraw both, and invite the person again.'
+    throw refusedBeforeSending(
+      new InvitationNotBound(
+        'Another proposal the company holds under the same id on the network carries another invitation, ' +
+          'filed and signed by a seat that may invite, so the person could take the seat and never be admitted. Nothing was approved. ' +
+          'Nothing was sent. Do not approve it: ask the seats that raised them to withdraw both, and invite the person again.'
+      )
     );
   }
   return raiseSeatInvitationOnDevice(

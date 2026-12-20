@@ -1,5 +1,11 @@
 import type { AccountAddress } from 'midnight-identity/profile/company-label';
 import type { AccountHolders } from 'midnight-identity/profile/records-key';
+
+import type { Hex } from '../../../src/core/crypto.js';
+import { messageOf } from '../../../src/core/what-was-thrown.js';
+import { ViewEnded } from './company-view-probe.js';
+import { refusedBeforeSending } from './hand-over.js';
+import { MONEY_UNREAD, type MoneyOnChain, moneyOnChainOf } from './money-on-chain.js';
 import type {
   BuiltOnHereDoors,
   ChainHereDoors,
@@ -13,20 +19,11 @@ import {
   VaultNotTheCompanys,
   VaultStartOwed
 } from './vault-start-stops.js';
-import type { Hex } from '../../../src/core/crypto.js';
 import type { PayoutChainOnTheWire, VaultBuilderClient } from './vault-worker-client.js';
-import { withoutTheAccount, type VaultsReadOnce } from './vaults-read-in-the-view.js';
-import { ViewEnded } from './company-view.js';
-import { MONEY_UNREAD, moneyOnChainOf, type MoneyOnChain } from './money-on-chain.js';
+import { type VaultsReadOnce, withoutTheAccount } from './vaults-read-in-the-view.js';
 
-/**
- * **THE VAULT IS ONE THE COMPANY'S ACCOUNT ADOPTED, AS THE CHAIN SHOWS IT, AND
- * NEVER AS THE SERVICE SAYS.** Read by the signer's own wallet for this step:
- * the vault is in the set of vaults the company's account itself has adopted,
- * or, for a step that admits them (`retiredAdmitted`), among the vaults it
- * retired, as the account itself admits a retired vault's change of secret.
- * Answers who holds the account, as read, for the step to go on with.
- */
+/** Who holds the company's account, read by the signer's own wallet, once the chain shows the vault adopted by it (or
+ * retired, where the step admits that), never as the service says. */
 export async function theVaultAsItsSignersHoldIt(doors: VaultOnChainDoors, vault: Hex): Promise<AccountHolders> {
   let read: VaultAsTheWalletRead;
   try {
@@ -34,7 +31,7 @@ export async function theVaultAsItsSignersHoldIt(doors: VaultOnChainDoors, vault
   } catch (e) {
     throw new VaultNotTheCompanys(
       vault,
-      `your wallet could not say who holds this vault's company (${(e as Error)?.message ?? e}).`,
+      `your wallet could not say who holds this vault's company (${messageOf(e)}).`,
       'wallet-silent'
     );
   }
@@ -51,17 +48,8 @@ export async function theVaultAsItsSignersHoldIt(doors: VaultOnChainDoors, vault
   return read.holders;
 }
 
-/**
- * **THE VAULT AS THE CHAIN HOLDS IT, READ ON THIS DEVICE**: its state, its
- * notes, every coin ever made for it, the account it is pinned to and whether
- * it is started, read by this device's vault worker at the indexer the
- * person's own wallet names. With `account`, the worker also says whether that
- * account's circuits are this app's.
- *
- * Nothing of it is the service's answer; when the wallet names no indexer
- * nothing is read, and a read that fails is a `VaultNotReadHere`.
- *
- */
+/** The vault as the chain holds it, read by this device's vault worker at the indexer the person's own wallet names,
+ * never the service's answer; with `account`, also whether that account's circuits are this app's. */
 export async function readHere(
   doors: Pick<ChainHereDoors, 'builder' | 'indexer'>,
   vault: Hex,
@@ -74,11 +62,9 @@ export async function readHere(
       account === undefined ? { vault, indexer } : { vault, account: String(account).toLowerCase(), indexer }
     );
   } catch (e) {
-    throw new VaultNotReadHere(
-      vault,
-      `this device could not read the vault from the chain (${(e as Error)?.message ?? e}).`,
-      { cause: e }
-    );
+    throw new VaultNotReadHere(vault, `this device could not read the vault from the chain (${messageOf(e)}).`, {
+      cause: e
+    });
   }
   return read;
 }
@@ -108,28 +94,24 @@ export async function moneyHeldHere(doors: ReadHereDoors, vault: Hex): Promise<M
   return read === null ? MONEY_UNREAD : moneyOnChainOf(read);
 }
 
-/**
- * The vault as `readHere` reads it, from the step's one read of its vaults (`vaultsReadInTheView`), with the account's
- * circuits only when they were asked for. A read that fails is a `VaultNotReadHere`, worded as `readHere` words it;
- * a read made after the step's view ended is that `ViewEnded`, unchanged.
- */
+/* The vault as `readHere` reads it, from the step's one read of its vaults; a failed read is a `VaultNotReadHere`, a
+ * read after the step's view ended is that `ViewEnded`, unchanged. */
 async function readInTheStep(
-  doors: ChainHereDoors & { readonly vaultsHere: VaultsReadOnce },
+  doors: ChainHereDoors,
+  vaultsHere: VaultsReadOnce,
   vault: Hex,
   withCircuits: boolean
 ): Promise<Awaited<ReturnType<VaultBuilderClient['vaultOnChain']>>> {
   const indexer = await theWalletsIndexer(doors, vault);
   let read: Awaited<ReturnType<VaultBuilderClient['vaultOnChain']>>;
   try {
-    read = await doors.vaultsHere.read(vault, indexer, doors.account);
+    read = await vaultsHere.read(vault, indexer, doors.account);
   } catch (e) {
     /* A read of the company that has ended is said as itself: the remedy is to open it again, not to read the chain. */
     if (e instanceof ViewEnded) throw e;
-    throw new VaultNotReadHere(
-      vault,
-      `this device could not read the vault from the chain (${(e as Error)?.message ?? e}).`,
-      { cause: e }
-    );
+    throw new VaultNotReadHere(vault, `this device could not read the vault from the chain (${messageOf(e)}).`, {
+      cause: e
+    });
   }
   return withCircuits ? read : withoutTheAccount(read);
 }
@@ -150,13 +132,8 @@ export async function theWalletsIndexer(
   return indexer;
 }
 
-/**
- * **WHAT A STEP OUT OF THE VAULT IS BUILT ON, READ ON THIS DEVICE AT ONE
- * BLOCK**: the vault's state, the commitment tree, the ledger's parameters and
- * the state of the account the vault is pinned to, read by this device's vault
- * worker at the indexer the person's own wallet names. The account is the one
- * this device holds for the company, never one an answer names.
- */
+/** What a step out of the vault is built on, read at one block at the person's own indexer: the vault's state, the
+ * commitment tree, the ledger's parameters and the state of the account this device holds for the company. */
 export async function chainAtOneBlockHere(
   doors: BuiltOnHereDoors,
   vault: Hex
@@ -166,10 +143,7 @@ export async function chainAtOneBlockHere(
   try {
     chain = await oneBlockOrNotYet(doors, vault, indexer);
   } catch (e) {
-    throw new VaultNotReadHere(
-      vault,
-      `this device could not read the chain at one block (${(e as Error)?.message ?? e}).`
-    );
+    throw new VaultNotReadHere(vault, `this device could not read the chain at one block (${messageOf(e)}).`);
   }
   if (chain === null) {
     throw new VaultNotReadHere(
@@ -207,7 +181,7 @@ export function notesOfARead(
     vault,
     onChain: true,
     state: read.state,
-    ...(read.notes === undefined ? {} : { notes: read.notes as Hex[] }),
+    ...(read.notes === undefined ? {} : { notes: read.notes }),
     ...(read.nonceCommitment === undefined ? {} : { nonceCommitment: read.nonceCommitment }),
     ...(read.splitJournal === undefined ? {} : { splitJournal: read.splitJournal }),
     notesFromThisBuild: read.notesFromThisBuild,
@@ -216,16 +190,8 @@ export function notesOfARead(
   };
 }
 
-/**
- * **THE VAULT AS ITS START READS IT, ON THIS DEVICE**: its notes and every coin
- * ever made for it, as this device's worker and the person's own wallet read
- * them. Whether it is started is not asked: this is the read a start is carried
- * on from. It reads the company's account too, and whether the circuits of
- * the vault and the account are the ones this app was built with. `refusal`
- * says why the start goes no further from this read (the read cannot be relied
- * on, a circuit is not this app's or the read did not say, or the vault is not
- * pinned to the company's account), and is null when it can.
- */
+/** The vault as its start reads it on this device, with the company's account and whether both circuits are this
+ * app's; `refusal` says why the start goes no further from this read, null when it can. */
 export async function theVaultReadForItsStart(
   doors: ChainHereDoors,
   vault: Hex
@@ -235,7 +201,7 @@ export async function theVaultReadForItsStart(
     return { view: standing.view, refusal: startRefusalFrom(standing) };
   } catch (e) {
     if (e instanceof VaultNotReadHere || e instanceof VaultNotTheCompanys)
-      throw new VaultStartOwed(vault, (e as Error).message);
+      throw refusedBeforeSending(new VaultStartOwed(vault, e.message));
     throw e;
   }
 }
@@ -298,18 +264,8 @@ export function circuitsOfARead(
   return null;
 }
 
-/**
- * **THE ONE READ OF A VAULT ON THIS DEVICE**: its notes, whether it is pinned to
- * the company's account the person's own wallet reads, and whether it is
- * started, with no verdict. Who holds the vault or the account is never read
- * here: which keys hold each contract is the super admins' own choice, and a
- * change of them left half done stops no payment and no deposit. The wallet is
- * asked only whether the account adopted the vault. A read that fails, or a
- * wallet that cannot say, throws `VaultNotReadHere` or `VaultNotTheCompanys`. `withCircuits` also reads the
- * company's account and whether the circuits of both are this app's: money and
- * a start read them, a rebuild reads neither. Given the step's
- * vaults read together (`vaultsHere`), the vault is read from that one read.
- */
+/** The one read of a vault on this device, with no verdict: its notes, whether it is pinned to the company's account
+ * and whether it is started; `withCircuits` also reads the account and whether both circuits are this app's. */
 export async function vaultStandingHere(
   doors: ChainHereDoors,
   vault: Hex,
@@ -318,7 +274,7 @@ export async function vaultStandingHere(
   const read =
     doors.vaultsHere === undefined
       ? await readHere(doors, vault, withCircuits ? doors.account : undefined)
-      : await readInTheStep(doors as ChainHereDoors & { vaultsHere: VaultsReadOnce }, vault, withCircuits);
+      : await readInTheStep(doors, doors.vaultsHere, vault, withCircuits);
   if (!read.onChain) return { onChain: false, view: notesOfARead(vault, read) };
   /* The worker reports no account when the vault's state could not be read as a vault's; that is not a vault pinned elsewhere. */
   const layout =

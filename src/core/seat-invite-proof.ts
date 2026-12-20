@@ -3,9 +3,7 @@
 import { hmac } from '@noble/hashes/hmac.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 
-import { canonical, fromHex, type Hex, randomBytes, toHex, utf8 } from './crypto.js';
-
-const HEX64 = /^[0-9a-f]{64}$/;
+import { canonical, fromHex, type Hex, HEX64, randomBytes, toHex, utf8 } from './crypto.js';
 
 /** What an invitee's device sends beside its keys. The secret is not in it. */
 export interface SeatProof {

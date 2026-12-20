@@ -44,11 +44,6 @@ export type WorkerDeps = Omit<VaultBuilderDeps, 'network' | 'ledger' | 'runtimeS
   accountPure: typeof AccountModule.pureCircuits;
 } & Omit<GovernedCallDeps, 'random' | 'network'> & {
     /**
-     * Every account verifying key from this app's origin, each checked against the compiled module's digest;
-     * Midnight.js reads the runtime version to tell which ledger a new account's deploy is for.
-     */
-    accountKeys: CheckedVerifierKeys & { getArtifactRuntimeVersion(): Promise<string> };
-    /**
      * The compiled account's digest of each circuit's verifying key, which a vault's account is held against;
      * absent, every read that holds an account against it refuses.
      */
@@ -133,7 +128,6 @@ export const loadDeps = (scope: LoaderScope): (() => Promise<WorkerDeps>) =>
     const busy = () => toldThePage(page, { kind: 'vault-worker-busy' });
     const source = toldOfEachCall(built.source, busy);
     const vaultFolder = toldOfEachCall(built.vault, busy);
-    const accountFolder = toldOfEachCall(built.account, busy);
     /* Each proof on a thread of its own where this thread can start one (`vault-proof-workers.ts`); on this thread where it cannot. */
     const prover = await proofProviderOnWorkers(source, scope, () => proving.wasmProofProvider(source));
     const { CompiledContract } = compactJs;
@@ -179,10 +173,6 @@ export const loadDeps = (scope: LoaderScope): (() => Promise<WorkerDeps>) =>
       ),
       accountZkConfig: zkConfigOver(source, byCircuitName, accountRuntime),
       accountPure: account.pureCircuits,
-      accountKeys: {
-        ...checkedAccountKeys((c) => accountFolder.artefact('verifier', c), account.expectedVk, sha256),
-        getArtifactRuntimeVersion: async () => accountRuntime
-      },
       accountExpectedVk: account.expectedVk,
       provingWarmed: () => provingWarmed(source, sizeOfCircuit),
       vaultKeys: checkedAccountKeys((c) => vaultFolder.artefact('verifier', c), vault.expectedVk, sha256, 'the vault'),

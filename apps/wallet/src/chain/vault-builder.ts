@@ -1,6 +1,5 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 
-import ACCOUNT_MANIFEST from '../../../../contracts/managed/compiler/contract-manifest.json' with { type: 'json' };
 import VAULT_MANIFEST from '../../../../contracts/managed-vault/compiler/contract-manifest.json' with { type: 'json' };
 import { once } from '../../../../packages/web-shared/src/company-view-doors.js';
 import type { WorkerDeps } from '../../../../packages/web-shared/src/vault-worker-entry.js';
@@ -90,10 +89,6 @@ export const vaultBuilderDeps = (options: VaultBuilderOptions = {}): (() => Prom
         byCircuitName,
         runtimeVersionOf(VAULT_MANIFEST, 'the vault')
       ),
-      accountKeys: {
-        ...verifiersFrom((c) => keyMaterial.accountVerifierKey(c), accountVk, 'the company account'),
-        getArtifactRuntimeVersion: async () => runtimeVersionOf(ACCOUNT_MANIFEST, 'the company account')
-      },
       accountExpectedVk: accountVk,
       provingWarmed: async () => {
         /* Every key this wallet proves with is vendored with it, so nothing is fetched ahead. */

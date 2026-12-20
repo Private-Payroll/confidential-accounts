@@ -1,29 +1,38 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+
 import * as L from '@midnightntwrk/ledger-v9';
+import { computeSha256Hex } from '@midnightntwrk/midnight-js-utils';
 import { operationsFromContractState, releasedVersionOf } from 'midnight-identity/profile/contract-keys';
 import {
+  type KeySlot,
   RELEASED_CONTRACTS,
   RELEASED_VERSIONS,
-  type KeySlot,
   type SlotDigests
 } from 'midnight-identity/wallet/released-versions';
+import { describe, expect, it } from 'vitest';
+
+import { provingKeysHere, walletKeysProblems } from '../../contracts/test/keys-on-disk.js';
+import {
+  UNRELEASED_DIGESTS_FILE,
+  unreleasedDigestsOf,
+  unreleasedDigestsText
+} from '../../contracts/test/the-unreleased-digests.js';
 import { CONTRACT_TABLE } from '../../scripts/contract-sources.mjs';
+import { PLUGIN_CIRCUITS } from '../../src/midnight/deferral.js';
+import { everyCompiledCircuit, parametersNeeded } from '../../src/server/proving-parameters-needed.js';
+import { everyOtherCircuit, sizesToVendor } from './scripts/vendor-network-keys.mjs';
+import { KEYS_DIR } from './scripts/vendor-places.mjs';
 import { accountKeyDigests } from './this-builds-account-keys.js';
 
-/*
- * The released list is written by hand and the build's keys are compiled, so
- * these hold the list's newest entry equal to the compiled keys of every
- * contract the contract table names, circuit by circuit and slot by slot, and
- * hold the digests the wallet is built with for a company's creation equal to
- * that same entry. A key rebuilt without the list updated turns this red.
- */
+/* The newest released entry equals the compiled keys of every contract in the table, and the wallet's creation digests. */
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const keysOf = (contract: keyof typeof CONTRACT_TABLE) => join(ROOT, CONTRACT_TABLE[contract].compiled, 'keys');
-const ON_DISK = RELEASED_CONTRACTS.every((c) => existsSync(keysOf(c)));
+/** Whether this run has the compiled keys: false only in the checks' job that builds none. */
+const KEYS_HERE = provingKeysHere();
 const SLOT_OF_HEADER: Record<string, KeySlot> = {
   'midnight:verifier-key[v6]:': 'v2',
   'midnight:verifier-key[v7]:': 'v3'
@@ -46,23 +55,53 @@ const builtDigests = (contract: keyof typeof CONTRACT_TABLE): Record<string, Slo
   );
 
 const NEWEST = RELEASED_VERSIONS[0]!;
+const PLUGINS: Readonly<Record<string, readonly string[]>> = { account: PLUGIN_CIRCUITS };
+const split = (contract: keyof typeof CONTRACT_TABLE) => {
+  const all = Object.entries(builtDigests(contract));
+  const later = PLUGINS[contract] ?? [];
+  return {
+    keys: Object.fromEntries(all.filter(([c]) => !later.includes(c))),
+    plugins: Object.fromEntries(all.filter(([c]) => later.includes(c)))
+  };
+};
+const manifestOf = (contract: keyof typeof CONTRACT_TABLE) =>
+  computeSha256Hex(
+    new Uint8Array(readFileSync(join(ROOT, CONTRACT_TABLE[contract].compiled, 'compiler', 'contract-manifest.json')))
+  );
 
-describe.skipIf(!ON_DISK)(
-  "THE NEWEST RELEASED VERSION IS THIS BUILD [needs every contract's compiled keys: `npm run compact`, then `npm run compact:vault -- --full`]",
+describe.skipIf(!KEYS_HERE)(
+  "THE NEWEST RELEASED VERSION IS THIS BUILD [needs every contract's compiled keys and the wallet's copies: `npm run compact`, `npm run compact:vault -- --full`, then `npm run vendor-keys:account`]",
   () => {
     it('HOLDS EXACTLY THE COMPILED KEYS OF EVERY CONTRACT THE CONTRACT TABLE NAMES, CIRCUIT BY CIRCUIT AND SLOT BY SLOT', () => {
       /* RED WHEN: a contract is added to the table and the released list does not release it. */
       expect([...RELEASED_CONTRACTS].sort()).toEqual(Object.keys(CONTRACT_TABLE).sort());
       /* RED WHEN: a key is rebuilt, a circuit added or removed, and the newest entry is not written again. */
+      for (const contract of RELEASED_CONTRACTS) {
+        const { keys, plugins } = split(contract);
+        expect(NEWEST.keys[contract], contract).toEqual(keys);
+        /* RED WHEN: a plug-in is released as a creation key, or a built plug-in is missing from the release. */
+        expect(NEWEST.plugins?.[contract] ?? {}, `${contract} plug-ins`).toEqual(plugins);
+      }
+    });
+
+    it("IS WRITTEN FROM THE COMPILER MANIFESTS ON DISK: THE UNRELEASED DIGESTS ARE THE GENERATOR'S OUTPUT, BYTE FOR BYTE", () => {
+      /* RED WHEN: a contract is compiled again and the unreleased version is not written again, or the file is edited by hand. */
+      expect(readFileSync(join(ROOT, UNRELEASED_DIGESTS_FILE), 'utf8')).toBe(
+        unreleasedDigestsText(unreleasedDigestsOf())
+      );
+    });
+
+    it('PINS THE MANIFEST EACH CONTRACT WAS BUILT WITH, THE ONE THE SERVICE READS ITS ARTEFACTS THROUGH', () => {
+      /* RED WHEN: the release names no manifest digest, or one this build's compile did not write. */
       for (const contract of RELEASED_CONTRACTS)
-        expect(NEWEST.keys[contract], contract).toEqual(builtDigests(contract));
+        expect(NEWEST.manifests?.[contract], contract).toBe(manifestOf(contract));
     });
 
     it("IS WHAT THE WALLET CHECKS A COMPANY'S CREATION AGAINST: THE DIGESTS IT IS BUILT WITH ARE THE ENTRY'S", () => {
       const built = accountKeyDigests(ROOT);
       expect(built.missing).toBeNull();
       /* RED WHEN: the wallet's built-in creation digests and the released list's newest account keys part. */
-      expect(Object.fromEntries([...built.first, ...built.second].map(([c, d]) => [c, { v3: d }]))).toEqual(
+      expect(Object.fromEntries([...built.first, ...built.later].map(([c, d]) => [c, { v3: d }]))).toEqual(
         NEWEST.keys.account
       );
     });
@@ -91,6 +130,46 @@ describe.skipIf(!ON_DISK)(
       });
       /* RED WHEN: a key put beside this build's, in the slot the ledger's own reading does not show, passes as released. */
       expect(releasedVersionOf(operationsFromContractState(hidden, 'a1'), 'registry').released).toBe(false);
+    });
+
+    it('SERVES A PARAMETER FOR EVERY SIZE THE CIRCUITS OF THIS BUILD NEED, THE SMALLEST CIRCUIT INCLUDED', async () => {
+      const at = (c: keyof typeof CONTRACT_TABLE) => join(ROOT, CONTRACT_TABLE[c].compiled);
+      const listed = everyCompiledCircuit({ compiled: at('vault'), account: at('account'), params: KEYS_DIR });
+      const { needs, unread } = await parametersNeeded(
+        everyOtherCircuit({ listed, repoRoot: ROOT, keysDir: KEYS_DIR })
+      );
+      /* RED WHEN: a circuit's size cannot be read, so the parameter it needs is never vendored. */
+      expect(unread).toEqual([]);
+      const smallest = Math.min(...needs.keys());
+      const { sizes } = sizesToVendor({ needs: [...needs.keys()], asked: null });
+      /* RED WHEN: the sizes vendored leave out the smallest a compiled circuit needs. */
+      expect(sizes[0]).toBe(smallest);
+      const pins = JSON.parse(readFileSync(join(KEYS_DIR, 'manifest.json'), 'utf8')).artefacts;
+      /* RED WHEN: the wallet serves no parameter for a size a circuit it may prove needs. */
+      expect(sizes.filter((k) => pins[`bls_midnight_2p${k}`] === undefined)).toEqual([]);
+    });
+
+    it('SERVES THE KEYS THIS BUILD COMPILED, AND REFUSES COPIES AN EARLIER COMPILE MADE', () => {
+      /* RED WHEN: the wallet serves keys this build did not compile (the VENDOR-KEYS door copies them). */
+      expect(walletKeysProblems()).toEqual([]);
+      const dir = mkdtempSync(join(tmpdir(), 'wallet-keys-'));
+      const { artefacts, ...rest } = JSON.parse(readFileSync(join(KEYS_DIR, 'manifest.json'), 'utf8'));
+      const stale = { bytes: 1, sha256: sha(Buffer.from('a key an earlier compile made')) };
+      const pins = {
+        ...Object.fromEntries(Object.entries(artefacts).filter(([served]) => served !== 'account/propose.prover'))
+      };
+      writeFileSync(
+        join(dir, 'manifest.json'),
+        JSON.stringify({ ...rest, artefacts: { ...pins, 'vault/setConverter.verifier': stale } })
+      );
+      const problems = walletKeysProblems(dir);
+      /* RED WHEN: a served key an earlier compile made passes the gate. */
+      expect(problems).toContain(
+        `${join(dir, 'vault/setConverter.verifier')} is stale: it is not the file this build's compile certifies`
+      );
+      /* RED WHEN: a key the wallet serves and was never copied passes the gate. */
+      expect(problems).toContain(`${join(dir, 'account/propose.prover')} is not vendored`);
+      rmSync(dir, { recursive: true });
     });
   }
 );

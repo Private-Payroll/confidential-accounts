@@ -1,45 +1,45 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from 'vitest';
-import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
-import type { LabelReader } from './company-on-chain.js';
-import { cleanup, fireEvent, render, screen } from '../testing/render.js';
-import { Buffer as PolyfillBuffer } from 'buffer/';
 import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
+import { DefaultForkSchedule, PublicKey } from '@midnightntwrk/wallet-sdk';
+import { Buffer as PolyfillBuffer } from 'buffer/';
 import { identityFromWords } from 'midnight-identity/keys/derivation';
-import { parseAsk } from 'midnight-identity/profile/request';
-import type { BalanceRequest } from 'midnight-identity/profile/request';
-import type { Channel } from 'midnight-identity/profile/channel';
-import { settled } from '../testing/settled-channel.js';
-import { recordingChannel } from '../testing/recording-channel.js';
-import { ApproveBalance } from './approve-balance.js';
-import { liveBalanceDoors } from '../chain/balance-doors.js';
-import { PublicKey } from '@midnightntwrk/wallet-sdk';
-import { unshieldedKeystoreFor } from '../chain/unshielded.js';
-import type { BalanceDoors, FacadeForBalancing, WalletPartForBalancing } from '../chain/balance-for-page.js';
+import type { Channel, ProgressStage } from 'midnight-identity/profile/channel';
+import { type BalanceRequest, parseAsk } from 'midnight-identity/profile/request';
 import { of } from 'rxjs';
-import { DefaultForkSchedule } from '@midnightntwrk/wallet-sdk';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-/*
- * The screen a person sees when a company's page asks this wallet to pay for a
- * PUBLIC deposit: the public token and amount that leave, and that they are
- * public, all before the one press; and the wallet balancing only public money,
- * and only as shown.
- */
+import { HEX64 } from '../../../../src/core/crypto.js';
+import { accountAddressFrom, companyLabelFrom } from '../../../../src/testing/branded-ids.js';
+import { callsIn, publicMoney } from '../../../../src/wiring/a-transaction-the-ledger-built.test-support.js';
+import { facadeOf } from '../chain/a-facade-for-balancing.test-support.js';
+import { liveBalanceDoors } from '../chain/balance-doors.js';
+import type { BalanceDoors, FacadeForBalancing, WalletPartForBalancing } from '../chain/balance-for-page.js';
+import { fieldOf } from '../chain/fields-read-off-unknown-values.js';
+import { unshieldedKeystoreFor } from '../chain/unshielded.js';
+import type { Consent } from '../framing.js';
+import { recordingChannel } from '../testing/recording-channel.js';
+import { cleanup, fireEvent, render, screen } from '../testing/render.js';
+import { settled } from '../testing/settled-channel.js';
+import { ApproveBalance } from './approve-balance.js';
+import type { LabelReader } from './company-on-chain.js';
+
+/* The screen a person sees when a page asks this wallet to pay for a PUBLIC deposit: the public token and amount that
+   leave, and that they are public, before the one press; and the wallet balancing only public money, only as shown. */
 (globalThis as { Buffer?: unknown }).Buffer = PolyfillBuffer;
 
 const NOW = 1_755_000_000_000;
 const identity = identityFromWords(TEST_MNEMONIC);
 const ORIGIN = 'https://payroll-a.example';
 /* The company's label, and the account that carries it on the chain. */
-const CO = 'co_1f2e3d4c5b6a79880a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f6071' as CompanyLabel;
-const ACCOUNT = 'dbe119a304f8e7ea882353435c1d536cf2faf4298236a9aae77670e750af65c8' as AccountAddress;
+const CO = companyLabelFrom('co_1f2e3d4c5b6a79880a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f6071');
+const ACCOUNT = accountAddressFrom('dbe119a304f8e7ea882353435c1d536cf2faf4298236a9aae77670e750af65c8');
 /* The chain, as this wallet reads it: the account carries the company's label. */
 const carries: LabelReader = async () => ({ of: 'carries', label: CO });
 const VAULT = '54ef954a25aefff8e1675af10a852ef29d5de5c63a51b64b978bf7bd0eaeca4e';
 const NIGHT = '00'.repeat(32);
 const ME = '46'.repeat(32);
 
-const ask = parseAsk(
+const asked = parseAsk(
   {
     schema: 'midnight-identity/disclosure-request/v1',
     kind: 'balance',
@@ -54,25 +54,18 @@ const ask = parseAsk(
   },
   ORIGIN,
   NOW
-) as BalanceRequest;
+);
+const isBalance = (a: typeof asked): a is BalanceRequest => a.kind === 'balance';
+if (!isBalance(asked)) throw new Error('the page asks for something other than a payment');
+const ask = asked;
+const CONSENTED: Consent = { ok: true };
 
-const effects = {
-  claimedNullifiers: [],
-  claimedShieldedReceives: [],
-  claimedShieldedSpends: [],
-  claimedContractCalls: [],
-  shieldedMints: new Map(),
-  unshieldedMints: new Map(),
-  unshieldedOutputs: new Map(),
-  claimedUnshieldedSpends: new Map(),
-  unshieldedInputs: new Map([[{ tag: 'unshielded', raw: NIGHT }, 2_500_000n]])
-};
 /** A part of the wallet that has read the chain to the end. */
 const read = (): WalletPartForBalancing => ({
   state: {
     subscribe: (o) => {
       o.next({ progress: { isConnected: true, isStrictlyComplete: () => true } });
-      return { unsubscribe: () => {} };
+      return { unsubscribe: () => undefined };
     }
   }
 });
@@ -81,26 +74,21 @@ const stillReading = (): WalletPartForBalancing => ({
   state: {
     subscribe: (o) => {
       o.next({ progress: { isConnected: true, isStrictlyComplete: () => false } });
-      return { unsubscribe: () => {} };
+      return { unsubscribe: () => undefined };
     }
   }
 });
 const doorsWith =
   (log: string[], facade: Record<string, unknown> = {}) =>
   (): BalanceDoors => ({
-    ledger: async () => ({
-      Transaction: {
-        deserialize: () => ({
-          intents: new Map([
-            [1, { actions: [{ address: VAULT, entryPoint: 'depositUnshielded', guaranteedTranscript: { effects } }] }]
-          ]),
-          imbalances: (s: number) => new Map(s === 0 ? [[{ tag: 'unshielded', raw: NIGHT }, -2_500_000n]] : []),
-          serialize: () => new Uint8Array([1])
-        })
-      }
-    }),
+    ledger: async () => {
+      const tx = callsIn([
+        [VAULT, 'depositUnshielded', { guaranteed: { unshieldedInputs: publicMoney(2_500_000n, NIGHT) } }]
+      ]);
+      return { Transaction: { deserialize: () => tx } };
+    },
     facade: async () =>
-      ({
+      facadeOf({
         state: () => of({ activeProtocolVersion: DefaultForkSchedule.v9 }),
         adoptTransaction: () => 'handle',
         balanceUnboundTransaction: async (_t: unknown, o: { tokenKindsToBalance?: 'all' | readonly string[] }) => {
@@ -138,9 +126,9 @@ const doorsWith =
         shielded: read(),
         unshielded: read(),
         ...facade
-      }) as unknown as FacadeForBalancing,
-    dustKeys: () => ({}) as never,
-    signSegment: () => async () => ({}) as never,
+      }),
+    dustKeys: vi.fn<BalanceDoors['dustKeys']>(),
+    signSegment: vi.fn<BalanceDoors['signSegment']>(),
     ownPublicAddress: () => ME,
     now: () => NOW
   });
@@ -153,10 +141,10 @@ const renderWith = (doors: () => BalanceDoors, answers: unknown[]) =>
       identity={identity}
       account={0}
       channel={channelFor(answers)}
-      consent={{ ok: true } as never}
+      consent={CONSENTED}
       whoIsAsking={<p>asker</p>}
       whichWallet={<p>picker</p>}
-      onDecline={() => {}}
+      onDecline={() => undefined}
       doorsFor={doors}
       now={() => NOW}
     />
@@ -191,9 +179,7 @@ describe('A PAGE ASKING THIS WALLET TO PAY FOR A PUBLIC DEPOSIT', () => {
     /* RED WHEN: a public deposit is balanced in anything but public money, or answered without the public amount it paid. */
     expect(log).toEqual(['balance unshielded', 'sign', 'finish']);
     expect(answers.length).toBe(1);
-    expect((answers[0] as { leaves: unknown }).leaves).toEqual([
-      { token: NIGHT, amount: '2500000', kind: 'unshielded' }
-    ]);
+    expect(fieldOf(answers[0], 'leaves')).toEqual([{ token: NIGHT, amount: '2500000', kind: 'unshielded' }]);
   });
 
   it('WHILE ITS PUBLIC COINS ARE STILL BEING READ, IT SAYS SO AND ADDS NOTHING', async () => {
@@ -214,18 +200,18 @@ describe('A PAGE ASKING THIS WALLET TO PAY FOR A PUBLIC DEPOSIT', () => {
   it('A PUBLIC DEPOSIT NEVER SAYS IT IS PROVING, TO THE PAGE OR ON ITS OWN SCREEN, AND STILL TELLS THE PAGE IT IS AT WORK', async () => {
     const log: string[] = [];
     const answers: unknown[] = [];
-    const progress: string[] = [];
+    const progress: ProgressStage[] = [];
     const watching: { to: ((e: { op: 'prove' | 'check'; at: 'start' | 'end' }) => void) | null } = { to: null };
-    let release: (v: unknown) => void = () => {};
+    let release: (v: unknown) => void = () => undefined;
     const held = new Promise((res) => {
       release = res;
     });
     const plain = doorsWith(log);
     const make = doorsWith(log, {
-      balanceUnboundTransaction: (async (...a: unknown[]) => {
+      balanceUnboundTransaction: async (...a: Parameters<FacadeForBalancing['balanceUnboundTransaction']>) => {
         await held;
-        return (await plain().facade()).balanceUnboundTransaction(...(a as [never, never]));
-      }) as never
+        return (await plain().facade()).balanceUnboundTransaction(...a);
+      }
     });
     const doors = (): BalanceDoors => ({
       ...make(),
@@ -242,11 +228,11 @@ describe('A PAGE ASKING THIS WALLET TO PAY FOR A PUBLIC DEPOSIT', () => {
         request={ask}
         identity={identity}
         account={0}
-        channel={recordingChannel(answers, progress as never)}
-        consent={{ ok: true } as never}
+        channel={recordingChannel(answers, progress)}
+        consent={CONSENTED}
         whoIsAsking={<p>asker</p>}
         whichWallet={<p>picker</p>}
-        onDecline={() => {}}
+        onDecline={() => undefined}
         doorsFor={doors}
         now={() => NOW}
       />
@@ -318,9 +304,9 @@ describe("THE WALLET'S OWN PUBLIC ADDRESS, AS THE PRESS CHECKS CHANGE AGAINST IT
   it("IS THE ADDRESS THE WALLET SDK WRITES ON THIS WALLET'S OWN CHANGE, AS THE LEDGER WRITES IT", () => {
     const doors = liveBalanceDoors(identity, 0);
     /* RED WHEN: the door answers the address in any other form, so every public deposit's change reads as a stranger's. */
-    expect(doors.ownPublicAddress!()).toMatch(/^[0-9a-f]{64}$/);
+    expect(doors.ownPublicAddress!()).toMatch(HEX64);
     expect(doors.ownPublicAddress!()).toBe(
-      String((PublicKey as any).fromKeyStore(unshieldedKeystoreFor(identity, 0)).addressHex)
+      String(PublicKey.fromKeyStore(unshieldedKeystoreFor(identity, 0)).addressHex)
     );
   });
 });

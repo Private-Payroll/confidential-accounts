@@ -1,22 +1,18 @@
-/**
- * **A READER'S WALLET DECIDES THE READ GRANTS IN FORCE AS THE COMPANY'S DEVICES DO.** Over the versions sealed to the
- * reader, `inForceForAReader` must answer what `grantsInForceOf` answers over every version: two changes at one
- * sequence are decided by the first at the bar, whichever order they were filed in; a take-away the company counts only
- * by signers who have since left is in force for the reader too; a version it cannot open breaks the fold, and a grant
- * given again after it is judged at the bar on its own.
- */
+// A reader's wallet decides the read grants in force as the company's devices do: `inForceForAReader` over the
+// versions sealed to the reader answers what `grantsInForceOf` answers over every version.
 import { describe, expect, it } from 'vitest';
-import { newSymmetricKey, sign, signingPublicKeyOf, type Hex } from '../../../src/core/crypto.js';
+
+import { type Hex, newSymmetricKey, sign, signingPublicKeyOf } from '../../../src/core/crypto.js';
 import { purposeKey } from '../../../src/core/sealed-records.js';
 import { recordsKeypairFrom } from '../../../src/midnight/company-nonce-secret.js';
 import {
   entriesInOrder,
+  type GrantEntry,
   grantEntryOf,
+  type Grants,
   grantsInForceOf,
   grantsMessage,
-  purposeWrapsFor,
-  type GrantEntry,
-  type Grants
+  purposeWrapsFor
 } from '../../../src/midnight/grants-record.js';
 import type { DirectorySeat } from '../../../src/midnight/seat-directory.js';
 import { inForceForAReader } from './purpose-wraps.js';
@@ -92,7 +88,7 @@ describe('THE READER FOLDS THE GRANTS AS THE COMPANY DOES', () => {
     const C = seatOf(3);
     /* A has left: retired in the directory, off the chain. */
     const gone = {
-      seats: [{ ...A.seat, retired: {} }, B.seat, C.seat],
+      seats: [{ ...A.seat, retired: true as const }, B.seat, C.seat],
       held: (s: DirectorySeat) => s.seat !== A.seat.seat,
       bar: 2,
       newest: 0

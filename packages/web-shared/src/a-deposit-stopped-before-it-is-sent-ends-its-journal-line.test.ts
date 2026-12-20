@@ -3,14 +3,16 @@
 import { assert, describe, expect, it } from 'vitest';
 
 import { recordsKeypairFrom } from '../../../src/midnight/company-nonce-secret.js';
-import { depositNonceKeyFor } from '../../../src/midnight/deposit-nonce.js';
 import type { WireRecord } from '../../../src/midnight/sealed-record-wire.js';
 import { DepositJournalInStore } from '../../../src/midnight/vault-journal.js';
 import { MemorySealedPoolStore, type SealedPool } from '../../../src/midnight/vault-pool.js';
+import { readerOf } from '../../../src/testing/a-seat-that-opens-its-own-copy.js';
 import { checkWhatThisBrowserDeposited } from './check-what-this-browser-sent.js';
 import { DepositLineNotEnded } from './deposit-line-ended.js';
 import {
   ACCOUNT,
+  ADA,
+  asTheLedgerReads,
   builder,
   indexerOf,
   inFlightInMemory,
@@ -34,11 +36,16 @@ import {
 import type { VaultBuilderClient } from './vault-worker-client.js';
 
 const wrapping = recordsKeypairFrom(new Uint8Array(32).fill(6));
-const me = { signerId: 'ada', wrappingSecret: wrapping.secret, companyKey: new Uint8Array(32).fill(6) };
+const me = {
+  signerId: ADA.seat,
+  wrappingSecret: wrapping.secret,
+  companyKey: new Uint8Array(32).fill(6),
+  ownCopy: ADA.open
+};
 const MONEY = { token: 'ab'.repeat(32), value: 9n };
 const NOW = Date.parse('2026-11-07T09:00:00Z');
 type Coin = { nonce: string; token: string; value: string };
-const signers = async () => [{ id: 'ada', wrappingPublicKey: wrapping.publicKey }];
+const signers = async () => [{ id: ADA.seat, wrappingPublicKey: wrapping.publicKey }];
 
 /** A deposit journal store whose writes can be refused, as a service that stops answering would. */
 class JournalStore extends MemorySealedPoolStore {
@@ -77,7 +84,7 @@ const aCompany = async () => {
       return {
         identifiers: [],
         timeToLive: w.ttl(builtAt[n - 1] ?? w.now),
-        calls: [{ address: VAULT, entryPoint: 'deposit', segments: [0] }],
+        ...asTheLedgerReads([{ address: VAULT, entryPoint: 'deposit', segments: [0] }]),
         coinsForContracts: coin === undefined ? [] : [{ contract: VAULT, commitment: `out:${coin.nonce}` }],
         publicTakes: []
       };
@@ -104,14 +111,12 @@ const aCompany = async () => {
       return { transaction: `${ask.transaction}+coins`, leaves: [] };
     }
   };
-  await openCompanyVaultPool(doors, VAULT, nothingToCheck);
-  /* Opening the journal derives no nonce, so the key only fills the reader's place. */
+  await openCompanyVaultPool(doors, VAULT, nothingToCheck, async () => [readerOf(ADA)]);
   const reader = new DepositJournalInStore(
     journal,
     VAULT,
     { id: me.signerId, wrappingSecret: me.wrappingSecret },
-    signers,
-    depositNonceKeyFor(me.companyKey, VAULT)
+    signers
   );
   const lines = async () => (await reader.open()).attempts;
   return { w, doors, journal, inFlight, lines };

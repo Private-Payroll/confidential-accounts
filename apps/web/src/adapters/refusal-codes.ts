@@ -18,6 +18,7 @@ export const ACT_REFUSAL = {
   gaveUp: 'gave-up',
   silent: 'silent',
   noKeysHere: 'no-keys-here',
+  seatKeptUnread: 'seat-kept-unread',
   committeeDisagrees: 'committee-disagrees',
   nothingToSign: 'nothing-to-sign',
   nothingSent: 'nothing-sent',
@@ -51,12 +52,8 @@ export type ActRefusal = (typeof ACT_REFUSAL)[keyof typeof ACT_REFUSAL];
 /** What an action's answer is. */
 export const ACTED = { done: 'done', refused: 'refused' } as const;
 
-/**
- * The wallet's codes for a stop because this person's seat could not act for the company: no company, no saved keys, no
- * seat, a seat not held, no account on the chain, a roster that did not open, or the wallet keeping no account, another
- * account, or two accounts as the company's, a lookup of the person's companies that could not be read, or a seat the
- * recovery words do not make. Each stops before anything is built. Each act turns them into its own `seat`.
- */
+/** The wallet's codes for a stop because this person's seat could not act for the company, each before anything is
+ * built; each act turns them into its own `seat`. */
 export const SEAT_REFUSALS = [
   'not-a-company',
   'no-saved-keys',

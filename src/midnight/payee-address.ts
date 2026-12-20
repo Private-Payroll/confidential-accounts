@@ -4,7 +4,7 @@
  */
 import { MidnightBech32m, ShieldedAddress, UnshieldedAddress } from '@midnightntwrk/wallet-sdk-address-format';
 
-import type { Hex } from '../core/crypto.js';
+import { type Hex, HEX64 as HEX32 } from '../core/crypto.js';
 import { messageOf } from '../core/what-was-thrown.js';
 import type { NetworkName } from './network.js';
 
@@ -25,8 +25,6 @@ export interface PayeeAddress {
   /** Who may read about the payment: 32 bytes of hex, from the same decode as `coinPublicKey`. */
   readonly encryptionPublicKey: Hex;
 }
-
-const HEX32 = /^[0-9a-f]{64}$/;
 
 /** 32 bytes of lowercase hex, or a refusal naming which half was wrong. */
 export const requireHex32 = (key: string | undefined, what: string): Hex => {

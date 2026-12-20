@@ -1,5 +1,22 @@
+/** The wallet reads a company's label, and who holds its account and vaults, off the chain over its own indexer
+ * connection, so a label and address a page names together are checked; a read that fails is never an answer. */
 import { ContractState } from '@midnightntwrk/ledger-v9';
-import { PAY_KEY_COMMITMENT_ENTRY } from 'midnight-identity/profile/records-key';
+import { countIn } from 'midnight-identity/profile/account-count';
+import {
+  holdersInAccountState,
+  seatsInAccountState,
+  vaultsInAccountState
+} from 'midnight-identity/profile/account-state';
+import type { ChainRead, ContractOnTheChain } from 'midnight-identity/profile/committee-sign';
+import type { AccountAddress, CompanyLabel, VaultAddress } from 'midnight-identity/profile/company-label';
+import {
+  COMPANY_LABEL_ENTRY,
+  companyLabelOf,
+  readAccountAddress,
+  readVaultAddress
+} from 'midnight-identity/profile/company-label';
+import type { ContractAuthority } from 'midnight-identity/profile/contract-authority';
+import { authorityIn } from 'midnight-identity/profile/contract-authority';
 import type {
   AccountHolders,
   AccountPaymentFacts,
@@ -7,77 +24,48 @@ import type {
   AccountSeats,
   VaultHolders
 } from 'midnight-identity/profile/records-key';
-import {
-  COMPANY_LABEL_ENTRY,
-  companyLabelOf,
-  readAccountAddress,
-  readVaultAddress
-} from 'midnight-identity/profile/company-label';
-import {
-  ACCOUNT_THRESHOLD_FIELD,
-  ADOPTED_VAULTS_FIELD,
-  as32,
-  holdersInAccountState,
-  ROLES_FIELD,
-  SIGNER_LEAVES_FIELD,
-  seatsInAccountState,
-  vaultsInAccountState
-} from 'midnight-identity/profile/account-state';
-import { authorityIn } from 'midnight-identity/profile/contract-authority';
-import type { ContractAuthority } from 'midnight-identity/profile/contract-authority';
-import type { ChainRead, ContractOnTheChain } from 'midnight-identity/profile/committee-sign';
-import type { AccountAddress, CompanyLabel, VaultAddress } from 'midnight-identity/profile/company-label';
-import VAULT_INFO from '../../../../contracts/managed-vault/compiler/contract-info.json' with { type: 'json' };
 
-/**
- * **THE WALLET READS A COMPANY'S LABEL OFF ITS ACCOUNT ITSELF.**
- *
- * Every key a signer holds for a company is derived from the company's label,
- * and a page asking for keys or a signature names the label and the account it
- * says carries it. Nothing on the chain stops a second account being deployed
- * with a label somebody learned from the first, so a label and an address
- * named together by a page are a claim. **This is where the claim is checked:
- * over this wallet's own connection to the indexer, not the page's and not the
- * page's service.** The account's constructor wrote the label into its shared
- * map of roles when it was deployed, and that entry is what is read here.
- *
- * A read that fails is never an answer. The screens give nothing and sign
- * nothing for an account until this says the account carries the label asked
- * about.
- *
- * **What the indexer learns** is that this wallet asked about that account's
- * address, as it learns from any read; the label is not sent.
- */
+import type { Ledger } from '../../../../contracts/managed/contract/index.js';
+import type { Ledger as VaultLedger } from '../../../../contracts/managed-vault/contract/index.js';
+import { foundingSealIn } from '../../../../src/midnight/founding-seal.js';
+import { wrapsSealedTo } from '../../../../src/midnight/pay-key-wraps.js';
+import { assertVaultLedgerIsThisBuilds } from '../../../../src/midnight/vault-ledger-shape.js';
 
-/* Read off an account's state where the wallet and a device both read them (`midnight-identity/profile/account-state`). */
-export {
-  ACCOUNT_THRESHOLD_FIELD,
-  ADOPTED_VAULTS_FIELD,
-  holdersInAccountState,
-  ROLES_FIELD,
-  SIGNER_LEAVES_FIELD,
-  seatsInAccountState
-};
+export { holdersInAccountState, seatsInAccountState };
 
-/** Where the account's record of payments sits among the fields of its public state. */
-export const MOVEMENTS_FIELD = 4;
+/* The compiled account contract's own `ledger()` over a state's bytes, once the runtime and the contract have loaded. */
+async function accountDecoder(): Promise<(serialized: Uint8Array) => Ledger> {
+  const [runtime, account] = await Promise.all([
+    import('@midnight-ntwrk/compact-runtime'),
+    import('../../../../contracts/managed/contract/index.js')
+  ]);
+  return (serialized) => account.ledger(runtime.ContractState.deserialize(serialized).data);
+}
 
-/** Where the account's map of the proposals it holds open sits among the fields of its public state. */
-export const OPEN_PROPOSALS_FIELD = 2;
+/** An account's fields as the compiled account contract's own `ledger()` decodes them from its state's bytes. */
+export async function accountFieldsIn(serialized: Uint8Array): Promise<Ledger> {
+  return (await accountDecoder())(serialized);
+}
 
-/** Where a vault's public state names the account it is pinned to: written once, by its constructor. */
-export const VAULT_ACCOUNT_FIELD = 0;
+const NOT_A_VAULT = "that contract's state is not laid out as a company's vault.";
 
-/** How many fields a vault's public state has: the compiled vault's own list of its ledger fields, so it moves with the contract. */
-export const VAULT_FIELDS = VAULT_INFO.ledger.length;
+/** A vault's fields as the compiled vault contract's own `ledger()` decodes them, once its state has this build's shape.
+ * @throws Error when the bytes are not a vault's state as this build lays it out */
+export async function vaultFieldsIn(serialized: Uint8Array): Promise<VaultLedger> {
+  const [runtime, vault] = await Promise.all([
+    import('@midnight-ntwrk/compact-runtime'),
+    import('../../../../contracts/managed-vault/contract/index.js')
+  ]);
+  const state = runtime.ContractState.deserialize(serialized);
+  try {
+    await assertVaultLedgerIsThisBuilds(state);
+  } catch (cause) {
+    throw new Error(NOT_A_VAULT, { cause });
+  }
+  return vault.ledger(state.data);
+}
 
-/**
- * **WHO HOLDS THE ACCOUNT, AS THIS WALLET READ IT FROM THE CHAIN**: the keys of
- * its maintenance committee and their threshold, and every seat the account
- * holds now. Read in the same answer as the label, so they are of one block. A
- * page checks every key a vault's secret is sealed to against this, and this is
- * the one copy of it no service handed over.
- */
+/** Who holds the account as this wallet read it, in the same answer as the label: the one copy no service handed over. */
 export type SeatsOnChain = AccountSeats;
 
 export type LabelOnAccount =
@@ -92,125 +80,67 @@ export type LabelOnAccount =
 
 const bytesOf = (hex: string): Uint8Array => Uint8Array.from(hex.match(/../gu) ?? [], (x) => Number.parseInt(x, 16));
 const ENTRY = bytesOf(COMPANY_LABEL_ENTRY);
+const hexOf32 = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
 
-const same = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && a.every((x, i) => x === b[i]);
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
 
-/**
- * **THE LABEL AN ACCOUNT'S SERIALISED STATE CARRIES**, or `null` when it
- * carries none. Throws when the bytes are not a contract's state, or not one
- * laid out as a company's account is.
- */
-export function labelInAccountState(serialized: Uint8Array): CompanyLabel | null {
-  const state = ContractState.deserialize(serialized);
-  const fields = state.data.state.asArray();
-  if (fields === undefined || fields.length <= ROLES_FIELD) {
-    throw new Error("that contract's state is not laid out as a company's account.");
-  }
-  const roles = fields[ROLES_FIELD]!.asMap();
-  if (roles === undefined) throw new Error("that contract's state is not laid out as a company's account.");
-  for (const key of roles.keys()) {
-    const k = as32(key.value[0]);
-    if (k === null || !same(k, ENTRY)) continue;
-    const cell = roles.get(key);
-    /* A value that is not a cell is not how this contract writes its label. */
-    const inner = cell === undefined ? undefined : (cell.asCell() as ReturnType<typeof cell.asCell> | undefined);
-    if (cell !== undefined && inner === undefined)
-      throw new Error("that contract's state is not laid out as a company's account.");
-    const value = inner === undefined ? null : as32(inner.value[0]);
-    if (value === null || value.every((b) => b === 0)) return null;
-    return companyLabelOf(value);
-  }
-  return null;
+/** The label an account's fields carry, or null when they carry none. */
+export function labelInAccountState(fields: Pick<Ledger, 'signerRoles'>): CompanyLabel | null {
+  if (!fields.signerRoles.member(ENTRY)) return null;
+  const value = fields.signerRoles.lookup(ENTRY);
+  return value.every((b) => b === 0) ? null : companyLabelOf(value);
 }
 
-/**
- * **WHAT AN ACCOUNT RECORDS ABOUT PAYMENTS, FROM ITS SERIALISED STATE**, for
- * the entries asked about: which of them its record of payments holds, in the
- * order asked, and the commitment its map of roles holds to the company's
- * pay-record key, or null when it holds none; and from the same state every
- * proposal it holds open and how many entries its record of payments holds.
- * Throws when the bytes are not a contract's state laid out as a company's
- * account is.
- */
-export function paymentsInAccountState(serialized: Uint8Array, asked: readonly string[]): AccountPaymentFacts {
-  const fields = ContractState.deserialize(serialized).data.state.asArray();
-  const notAnAccount = "that contract's state is not laid out as a company's account.";
-  if (fields === undefined || fields.length <= ROLES_FIELD) throw new Error(notAnAccount);
-  const movements = fields[MOVEMENTS_FIELD]!.asMap();
-  const roles = fields[ROLES_FIELD]!.asMap();
-  const open = fields[OPEN_PROPOSALS_FIELD]!.asMap();
-  if (movements === undefined || roles === undefined || open === undefined) throw new Error(notAnAccount);
-  const recorded = new Set<string>();
-  for (const key of movements.keys()) {
-    const entry = as32(key.value[0]);
-    if (entry === null) throw new Error(notAnAccount);
-    recorded.add(hexOf32(entry));
-  }
-  const openRounds: string[] = [];
-  for (const key of open.keys()) {
-    const id = as32(key.value[0]);
-    if (id === null) throw new Error(notAnAccount);
-    openRounds.push(hexOf32(id));
-  }
-  let payKeyCommitment: string | null = null;
-  for (const key of roles.keys()) {
-    const k = as32(key.value[0]);
-    if (k === null || hexOf32(k) !== PAY_KEY_COMMITMENT_ENTRY) continue;
-    const cell = roles.get(key);
-    const inner = cell === undefined ? undefined : (cell.asCell() as ReturnType<typeof cell.asCell> | undefined);
-    const value = inner === undefined ? null : as32(inner.value[0]);
-    if (value === null) throw new Error(notAnAccount);
-    payKeyCommitment = hexOf32(value);
-  }
+/** What an account's fields record about payments: the `asked` entries it and `before` hold, every epoch with its link,
+ * the wraps sealed to `leaf`, every proposal open, and how many entries its record of payments holds. */
+export function paymentsInAccountState(
+  fields: Pick<Ledger, 'movements' | 'payKeyEpochs' | 'proposals' | 'seatWraps'>,
+  asked: readonly string[],
+  before: Pick<Ledger, 'movements'> | null = null,
+  leaf: string | null = null
+): AccountPaymentFacts {
+  const epochs = Array.from({ length: countIn(fields.payKeyEpochs.size()) }, (_, e) =>
+    fields.payKeyEpochs.lookup(BigInt(e))
+  );
   return Object.freeze({
-    payKeyCommitment,
-    held: Object.freeze(asked.filter((e) => recorded.has(e))),
-    openRounds: Object.freeze(openRounds.sort()),
-    entries: recorded.size
+    payKeyCommitments: Object.freeze(epochs.map((e) => hexOf32(e.commitment))),
+    payKeyLinks: Object.freeze(epochs.map((e) => hexOf32(e.earlier))),
+    payKeyWraps: Object.freeze(leaf === null ? [] : wrapsSealedTo(fields, bytesOf(leaf))),
+    held: Object.freeze(asked.filter((e) => fields.movements.member(bytesOf(e)))),
+    heldBefore: Object.freeze(before === null ? [] : asked.filter((e) => before.movements.member(bytesOf(e)))),
+    openRounds: Object.freeze([...fields.proposals].map(([id]) => hexOf32(id)).sort()),
+    entries: countIn(fields.movements.size())
   });
 }
 
-const hexOf32 = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
-
-/**
- * **WHAT AN ACCOUNT HOLDS UNDER ENTRIES OF ITS MAP OF ROLES, FROM ITS
- * SERIALISED STATE**, for the entries asked about, in the order asked: the
- * thirty-two bytes held under each, or null where it holds nothing. Throws
- * when the bytes are not a contract's state laid out as a company's account
- * is, or an entry holds something that is not thirty-two bytes.
- */
-export function rolesInAccountState(serialized: Uint8Array, asked: readonly string[]): readonly AccountRoleEntry[] {
-  const fields = ContractState.deserialize(serialized).data.state.asArray();
-  const notAnAccount = "that contract's state is not laid out as a company's account.";
-  if (fields === undefined || fields.length <= ROLES_FIELD) throw new Error(notAnAccount);
-  const roles = fields[ROLES_FIELD]!.asMap();
-  if (roles === undefined) throw new Error(notAnAccount);
-  const wanted = new Set(asked);
-  const held = new Map<string, string>();
-  for (const key of roles.keys()) {
-    const k = as32(key.value[0]);
-    if (k === null) throw new Error(notAnAccount);
-    const entry = hexOf32(k);
-    if (!wanted.has(entry)) continue;
-    const cell = roles.get(key);
-    const inner = cell === undefined ? undefined : (cell.asCell() as ReturnType<typeof cell.asCell> | undefined);
-    const value = inner === undefined || inner.value.length !== 1 ? null : as32(inner.value[0]);
-    if (value === null) throw new Error(notAnAccount);
-    held.set(entry, hexOf32(value));
-  }
-  return Object.freeze(asked.map((key) => Object.freeze({ key, value: held.get(key) ?? null })));
+export async function predecessorFieldsOf(
+  fields: Pick<Ledger, 'predecessor'>,
+  read: ContractStateHex
+): Promise<Ledger | null> {
+  if (fields.predecessor.every((b) => b === 0)) return null;
+  const hex = await read(hexOf32(fields.predecessor));
+  if (hex === null)
+    throw new Error('the account this one replaces is not on the chain, so no payment it made can be checked.');
+  return accountFieldsIn(bytesOf(hex));
 }
 
-/**
- * **WHO HOLDS A VAULT, AND WHICH ACCOUNT IT IS PINNED TO, FROM ITS SERIALISED
- * STATE.** The committee and threshold are the vault's own maintenance
- * authority, read exactly as an account's are; the account is the one its
- * constructor wrote. Throws when the bytes are not a contract's state laid out
- * as a vault is, and when `authorityIn` refuses the state's authority, saying
- * why.
- */
-export function vaultInState(vault: VaultAddress, serialized: Uint8Array): VaultHolders {
-  const { account, authority } = vaultPartsIn(serialized);
+export function rolesInAccountState(
+  fields: Pick<Ledger, 'signerRoles'>,
+  asked: readonly string[]
+): readonly AccountRoleEntry[] {
+  return Object.freeze(
+    asked.map((key) => {
+      const entry = bytesOf(key);
+      const value = fields.signerRoles.member(entry) ? hexOf32(fields.signerRoles.lookup(entry)) : null;
+      return Object.freeze({ key, value });
+    })
+  );
+}
+
+/** Who holds a vault and the account its constructor pinned it to, from its serialised state.
+ * @throws Error when the bytes are not a vault's state, or `authorityIn` refuses its authority */
+export async function vaultInState(vault: VaultAddress, serialized: Uint8Array): Promise<VaultHolders> {
+  const { account, authority } = vaultPartsIn(serialized, await vaultFieldsIn(serialized));
   return Object.freeze({
     vault: String(vault),
     account,
@@ -220,32 +150,27 @@ export function vaultInState(vault: VaultAddress, serialized: Uint8Array): Vault
 }
 
 /** The account a vault's state is pinned to and its authority, each read once; throws as `vaultInState` says. */
-function vaultPartsIn(serialized: Uint8Array): { readonly account: string; readonly authority: ContractAuthority } {
-  const state = ContractState.deserialize(serialized);
-  const fields = state.data.state.asArray();
-  const notAVault = "that contract's state is not laid out as a company's vault.";
-  if (fields === undefined || fields.length !== VAULT_FIELDS) throw new Error(notAVault);
-  const field = fields[VAULT_ACCOUNT_FIELD]!;
-  const cell = field.asCell() as ReturnType<typeof field.asCell> | undefined;
-  /* The account is a reference to a contract: one thirty-two byte address, which is all the cell holds. */
-  const account = cell === undefined || cell.value.length !== 1 ? null : as32(cell.value[0]);
-  if (account === null || account.every((b) => b === 0)) throw new Error(notAVault);
-  const authority = authorityIn(state);
-  if ('why' in authority) throw new Error(notAVault.slice(0, -1) + ': ' + authority.why);
-  return { account: Array.from(account, (b) => b.toString(16).padStart(2, '0')).join(''), authority };
+function vaultPartsIn(
+  serialized: Uint8Array,
+  fields: Pick<VaultLedger, 'account'>
+): { readonly account: string; readonly authority: ContractAuthority } {
+  const account = fields.account.bytes;
+  if (account.every((b) => b === 0)) throw new Error(NOT_A_VAULT);
+  const authority = authorityIn(ContractState.deserialize(serialized));
+  if ('why' in authority) throw new Error(NOT_A_VAULT.slice(0, -1) + ': ' + authority.why);
+  return { account: hexOf32(account), authority };
 }
 
-/**
- * **ONE CONTRACT A COMMITTEE ASK NAMES, FROM ITS SERIALISED STATE**: who holds
- * it, its counter, for a vault the account its constructor pinned it to, and
- * for the account every vault it lists, adopted and retired.
- * The company's account is the contract at `account`'s address and every
- * other address is read as a vault, so which rules a contract is judged by
- * comes from its address and never from what a page calls it. Throws when the
- * bytes are not laid out as that contract is.
- */
-export function contractInState(address: string, account: AccountAddress, serialized: Uint8Array): ContractOnTheChain {
+/** One contract a committee ask names, judged as the account only at `account`'s address and as a vault anywhere else,
+ * never by what a page calls it. @throws Error when the bytes are not laid out as that contract is */
+export function contractInState(
+  address: string,
+  account: AccountAddress,
+  serialized: Uint8Array,
+  fields: Pick<Ledger, 'vaults' | 'retiredAt'> | Pick<VaultLedger, 'account'>
+): ContractOnTheChain {
   if (address === account) {
+    if (!('vaults' in fields)) throw new Error("the company's account was read without its fields.");
     const authority = authorityIn(ContractState.deserialize(serialized));
     if ('why' in authority)
       throw new Error("that contract's state is not laid out as a company's account: " + authority.why);
@@ -255,10 +180,11 @@ export function contractInState(address: string, account: AccountAddress, serial
       threshold: authority.threshold,
       counter: authority.counter,
       pinnedTo: null,
-      vaults: vaultsInAccountState(serialized)
+      vaults: vaultsInAccountState(fields)
     });
   }
-  const { account: pinnedTo, authority } = vaultPartsIn(serialized);
+  if ('vaults' in fields) throw new Error(NOT_A_VAULT);
+  const { account: pinnedTo, authority } = vaultPartsIn(serialized, fields);
   return Object.freeze({
     of: 'read',
     committee: authority.committee,
@@ -268,12 +194,8 @@ export function contractInState(address: string, account: AccountAddress, serial
   });
 }
 
-/**
- * Reads every contract at `addresses` through `read`, the indexer this wallet
- * reads its own balance from, for a committee ask about `account`. Never
- * throws: a failed read, no contract, or a state that does not read is
- * `unreadable`, and nothing is signed for it.
- */
+/** Reads every contract at `addresses` for a committee ask about `account`. Never throws: a read that fails is
+ * `unreadable`, and nothing is signed for it. */
 export async function contractsOnChain(
   account: AccountAddress,
   addresses: readonly string[],
@@ -284,13 +206,14 @@ export async function contractsOnChain(
     addresses.map(async (raw) => {
       const address = raw.toLowerCase();
       try {
-        const hex = await read(address as AccountAddress);
-        out.set(
-          address,
-          hex === null
-            ? { of: 'unreadable', why: 'the indexer holds no contract at that address.' }
-            : contractInState(address, account, bytesOf(hex))
-        );
+        const hex = await read(address);
+        if (hex === null) {
+          out.set(address, { of: 'unreadable', why: 'the indexer holds no contract at that address.' });
+          return;
+        }
+        const bytes = bytesOf(hex);
+        const fields = address === account ? await accountFieldsIn(bytes) : await vaultFieldsIn(bytes);
+        out.set(address, contractInState(address, account, bytes, fields));
       } catch (e) {
         out.set(address, { of: 'unreadable', why: e instanceof Error ? e.message : 'the read did not come back.' });
       }
@@ -312,20 +235,20 @@ export async function vaultOnChain(vault: VaultAddress, read: ContractStateHex):
   if (readVaultAddress(vault) === null) return { of: 'unreadable', why: "that is not a vault's address." };
   let hex: string | null;
   try {
-    hex = await read(vault as unknown as AccountAddress);
+    hex = await read(vault);
   } catch (e) {
     return { of: 'unreadable', why: e instanceof Error ? e.message : 'the read did not come back.' };
   }
   if (hex === null) return { of: 'no-vault' };
   try {
-    return { of: 'read', holders: vaultInState(vault, bytesOf(hex)) };
+    return { of: 'read', holders: await vaultInState(vault, bytesOf(hex)) };
   } catch (e) {
     return { of: 'unreadable', why: e instanceof Error ? e.message : 'the state did not read.' };
   }
 }
 
 /** What the read goes through: the indexer's own answer for one contract, as hex, or null. */
-export type ContractStateHex = (account: AccountAddress) => Promise<string | null>;
+export type ContractStateHex = (address: string) => Promise<string | null>;
 
 const QUERY = 'query ($address: HexEncoded!) { contract(address: $address) { state } }';
 
@@ -339,9 +262,10 @@ export const fromIndexerAt =
       body: JSON.stringify({ query: QUERY, variables: { address: account } })
     });
     if (!response.ok) throw new Error(`the indexer answered ${response.status}.`);
-    const body = (await response.json()) as { data?: { contract?: { state?: unknown } | null }; errors?: unknown };
-    if (body.errors !== undefined) throw new Error('the indexer refused the read.');
-    const state = body.data?.contract?.state;
+    const body: unknown = await response.json();
+    if (!isRecord(body) || body.errors !== undefined) throw new Error('the indexer refused the read.');
+    const contract = isRecord(body.data) ? body.data.contract : undefined;
+    const state = isRecord(contract) ? contract.state : undefined;
     /* An action that left no state is not a contract this read can say anything about: no contract, not unreadable. */
     if (state === undefined || state === null || state === '') return null;
     if (typeof state !== 'string' || !/^([0-9a-fA-F]{2})+$/u.test(state))
@@ -355,12 +279,7 @@ export type DeployStateHex = (account: AccountAddress) => Promise<string | null>
 const DEPLOY_QUERY =
   'query ($address: HexEncoded!) { contract(address: $address) { actions(type: DEPLOY, limit: 1) { state } } }';
 
-/**
- * The read of a contract's deploy through one indexer: the screens pass the one
- * this wallet reads its own balance from. A contract is deployed once, so the
- * one deploy action the indexer holds for it is the deploy, however many calls
- * and updates came after.
- */
+/** The read of a contract's deploy through one indexer: a contract is deployed once, so its one deploy action is it. */
 export const deployFromIndexerAt =
   (indexerUri: string): DeployStateHex =>
   async (account) => {
@@ -370,42 +289,42 @@ export const deployFromIndexerAt =
       body: JSON.stringify({ query: DEPLOY_QUERY, variables: { address: account } })
     });
     if (!response.ok) throw new Error(`the indexer answered ${response.status}.`);
-    const body = (await response.json()) as { data?: { contract?: { actions?: unknown } | null }; errors?: unknown };
-    if (body.errors !== undefined) throw new Error('the indexer refused the read.');
-    const contract = body.data?.contract;
+    const body: unknown = await response.json();
+    if (!isRecord(body) || body.errors !== undefined) throw new Error('the indexer refused the read.');
+    const contract = isRecord(body.data) ? body.data.contract : undefined;
     if (contract === undefined || contract === null) return null;
-    const actions = contract.actions;
+    const actions = isRecord(contract) ? contract.actions : undefined;
     if (!Array.isArray(actions) || actions.length !== 1)
       throw new Error("the indexer did not answer with the account's one deploy.");
-    const state = (actions[0] as { state?: unknown } | null)?.state;
+    const only: unknown = actions[0];
+    const state = isRecord(only) ? only.state : undefined;
     if (typeof state !== 'string' || !/^([0-9a-fA-F]{2})+$/u.test(state))
       throw new Error('the indexer answered with something that is not a state.');
     return state;
   };
 
-/**
- * **THE SEAT AN ACCOUNT'S DEPLOY SEATED, AND THE COMMITTEE IT WAS HELD BY**:
- * the one leaf in the set of seated signers' leaves of the state the deploy
- * left, and the deploy's maintenance committee, for an account carrying
- * `label`. A company's account is deployed with exactly one seat, its founding
- * signer's, held by that signer's own committee key; both stay the founding
- * signer's whoever is removed or seated after. Throws when the bytes are not a
- * company's account as deployed: another label, not exactly one seat, or held
- * by no committee.
- */
+/** The one seat an account's deploy seated and the committee that held it, which stay the founding signer's whoever
+ * comes after. @throws Error for another label, not exactly one seat, or no committee */
 export function foundingInDeployState(
   serialized: Uint8Array,
+  fields: Pick<Ledger, 'signerRoles' | 'signerLeaves'>,
   label: CompanyLabel
 ): {
   readonly seat: string;
   readonly committee: readonly { readonly tag: string; readonly value: string }[];
 } {
-  if (labelInAccountState(serialized) !== label)
+  if (labelInAccountState(fields) !== label)
     throw new Error("the account's deploy does not carry this company's label.");
-  const { seats, committee } = seatsInAccountState(serialized);
+  const { seats, committee } = seatsInAccountState(serialized, fields);
   if (seats.length !== 1) throw new Error("the account's deploy did not seat exactly one signer.");
   if (committee.length === 0) throw new Error("the account's deploy was held by no committee.");
   return { seat: seats[0]!, committee };
+}
+
+/** A reader of the label an account's state carries, made once the compiled account contract has loaded. */
+export async function labelReader(): Promise<(serialized: Uint8Array) => CompanyLabel | null> {
+  const fieldsOf = await accountDecoder();
+  return (serialized) => labelInAccountState(fieldsOf(serialized));
 }
 
 /** Reads the label the account at `account` carries. Never throws: a failed read is `unreadable`. */
@@ -420,8 +339,9 @@ export async function labelOnAccount(account: AccountAddress, read: ContractStat
   if (hex === null) return { of: 'no-account' };
   try {
     const bytes = bytesOf(hex);
-    const label = labelInAccountState(bytes);
-    return label === null ? { of: 'no-label' } : { of: 'carries', label, seats: seatsInAccountState(bytes) };
+    const fields = await accountFieldsIn(bytes);
+    const label = labelInAccountState(fields);
+    return label === null ? { of: 'no-label' } : { of: 'carries', label, seats: seatsInAccountState(bytes, fields) };
   } catch (e) {
     return { of: 'unreadable', why: e instanceof Error ? e.message : 'the state did not read.' };
   }
@@ -432,15 +352,14 @@ export const accountCarries = (read: LabelOnAccount, label: CompanyLabel): boole
   read.of === 'carries' && read.label === label;
 
 export type HoldersOnChain =
-  /**
-   * The account exists and carries this label; who holds it and what it has
-   * adopted, read in the same answer, with what it records about the payments
-   * asked about when any were.
-   */
+  /** The account carries this label; who holds it, with the payments and roles asked about, read in one answer. */
   | {
       readonly of: 'read';
       readonly holders: AccountHolders;
-      readonly payments?: AccountPaymentFacts;
+      /** Whether the founding seat's sealing key and its wrap of the pay key are both on the account. */
+      readonly foundingSealed: boolean;
+      /** The account's record of payments, read with the holders, answering any entries asked of it. */
+      readonly payments?: (asked: readonly string[], leaf?: string) => AccountPaymentFacts;
       /** What the account holds under the entries of its map of roles asked about, when any were. */
       readonly roles?: readonly AccountRoleEntry[];
     }
@@ -449,33 +368,23 @@ export type HoldersOnChain =
   | { readonly of: 'other-label' }
   | { readonly of: 'unreadable'; readonly why: string };
 
-/**
- * The key the account keeps the approvals a policy change needs under, as 64
- * lower-case hex characters: what the account's own `policyBarKey` makes.
- */
+/** The key the account keeps a policy change's approvals under, as the account's own `policyBarKey` makes it. */
 export type PolicyBarKeyRead = () => Promise<string>;
 
 /** The account's own `policyBarKey`, run in this wallet from the compiled contract it already loads. */
 export const barKeyOfTheContract: PolicyBarKeyRead = async () => {
-  const account = (await import('../../../../contracts/managed/contract/index.js')) as unknown as {
-    pureCircuits: { policyBarKey(): Uint8Array };
-  };
+  const account = await import('../../../../contracts/managed/contract/index.js');
   return hexOf32(account.pureCircuits.policyBarKey());
 };
 
-/**
- * Reads who holds the account at `account`, which must carry `label`, and the
- * seat its deploy seated (`readDeploy`), with the approvals it asks for, the
- * policy bar's row found under the key `barKey` reads off the compiled
- * contract. Never throws.
- */
+/** Reads who holds the account at `account`, which must carry `label`, with the seat its deploy seated. Never throws. */
 export async function holdersOnChain(
   account: AccountAddress,
   label: CompanyLabel,
   read: ContractStateHex,
   readDeploy: DeployStateHex,
-  /** Entries of the account's record of payments to say whether it holds, read in the same answer. */
-  movements?: readonly string[],
+  /** Whether to read the account's record of payments in the same answer. */
+  payments = false,
   /** Entries of the account's map of roles to say what it holds under, read in the same answer. */
   roles?: readonly string[],
   barKey: PolicyBarKeyRead = barKeyOfTheContract
@@ -492,20 +401,27 @@ export async function holdersOnChain(
   if (hex === null) return { of: 'no-account' };
   try {
     const bytes = bytesOf(hex);
-    if (labelInAccountState(bytes) !== label) return { of: 'other-label' };
+    const fields = await accountFieldsIn(bytes);
+    if (labelInAccountState(fields) !== label) return { of: 'other-label' };
     /* An account the indexer holds a state for and no deploy is not one this wallet can say who founded. */
     if (deployHex === null) return { of: 'unreadable', why: 'the indexer holds no deploy for that account.' };
-    const founding = foundingInDeployState(bytesOf(deployHex), label);
+    const deployBytes = bytesOf(deployHex);
+    const founding = foundingInDeployState(deployBytes, await accountFieldsIn(deployBytes), label);
     const holders = {
-      ...holdersInAccountState(bytes, key),
+      ...holdersInAccountState(bytes, fields, key),
       founding: founding.seat,
       foundingCommittee: founding.committee
     };
+    const { pureCircuits } = await import('../../../../contracts/managed/contract/index.js');
+    const before = payments ? await predecessorFieldsOf(fields, read) : null;
     return {
       of: 'read',
       holders,
-      ...(movements === undefined ? {} : { payments: paymentsInAccountState(bytes, movements) }),
-      ...(roles === undefined ? {} : { roles: rolesInAccountState(bytes, roles) })
+      foundingSealed: foundingSealIn(fields, bytesOf(founding.seat), pureCircuits.retiredSeatKeyOf).sealed,
+      ...(payments
+        ? { payments: (asked: readonly string[], leaf?: string) => paymentsInAccountState(fields, asked, before, leaf) }
+        : {}),
+      ...(roles === undefined ? {} : { roles: rolesInAccountState(fields, roles) })
     };
   } catch (e) {
     return { of: 'unreadable', why: e instanceof Error ? e.message : 'the state did not read.' };

@@ -1,42 +1,44 @@
-import { describe, expect, it, vi } from 'vitest';
 import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
-import type { ActIntent } from 'midnight-identity/profile/request';
-import { seatAt } from '../keyring/seat-at.js';
-import { FOUNDING_SEAT, foundingSeatOf } from '../keyring/founding-seat.js';
-import { MidnightCommitments } from '../../../../src/midnight/commitments.js';
+import { describe, expect, it, vi } from 'vitest';
+
+import type * as companyJudgesModule from '../../../../packages/web-shared/src/company-judges.js';
 import type { Keyring } from '../../../../packages/web-shared/src/keyring-blob.js';
-import type { StepContext } from './definition.js';
-import { firstReadsAnswered, stepOverItsCall } from './step-views.test-support.js';
-import { pinnedIn } from './seats-the-words-make.test-support.js';
+import { AccountNotServed } from '../../../../packages/web-shared/src/roster-here.js';
+import { MidnightCommitments } from '../../../../src/midnight/commitments.js';
+import { aServedAccount } from '../../../../src/testing/a-sealed-account-of-members.js';
+import { aWorkerAnswering } from '../../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
+import { holdersAdopting } from '../../../../src/testing/account-holders-adopting.js';
+import { accountAddressFrom } from '../../../../src/testing/branded-ids.js';
 import type { RegistryReads } from '../chain/private-registry-on-chain.js';
+import type * as privateRegistryOnChainModule from '../chain/private-registry-on-chain.js';
 import {
   ACCOUNT_STATE,
+  entryFor,
+  type Held,
+  leafOf,
   NETWORK,
   REGISTRY_STATE,
-  entryFor,
-  leafOf,
-  registryWorld,
-  type Held
+  registryWorld
 } from '../chain/registry-entries.test-support.js';
+import { FOUNDING_SEAT, foundingSeatOf } from '../keyring/founding-seat.js';
+import { seatAt } from '../keyring/seat-at.js';
+import { aChainServing, aKeyringReading, aStepContext, intent } from './a-company-reach.test-support.js';
+import { pinnedIn } from './seats-the-words-make.test-support.js';
+import { firstReadsAnswered } from './step-views.test-support.js';
 
-/*
- * **EVERY REACH OF A COMPANY IS HELD TO THE ACCOUNT ITS LABEL IS PINNED TO, AND TO THE SEAT THIS WALLET'S WORDS MAKE
- * FOR IT.** The head refuses before any read when the saved keys pin the label to another account, or when none are
- * open; with no pin it asks the registry once and refuses; once the seat is chosen, it must be the one the words make
- * for the pinned label, the founding seat 0 among them. A reach a step is handed is held to the pin too, and the head
- * names the seat's registry entry owed when the chain offers a way to write it.
- */
+// Every reach of a company is held to the account its label is pinned to, and to the seat this wallet's words make
+// for it; with no pin the registry is asked once and the reach refused.
 
 vi.mock('../../../../packages/web-shared/src/company-judges.js', async (real) => ({
-  ...(await real<typeof import('../../../../packages/web-shared/src/company-judges.js')>()),
+  ...(await real<typeof companyJudgesModule>()),
   companyJudges: () => ({ companyKeysFor: async () => ({}), openedHere: async () => ({ signers: [] }) })
 }));
 
 /* The reads restore runs on, in place of this wallet's indexer and builder; each find the head asks for is counted. */
 const live: { reads: RegistryReads | null; asked: number } = { reads: null, asked: 0 };
 vi.mock('../chain/private-registry-on-chain.js', async (real) => {
-  const actual = await real<typeof import('../chain/private-registry-on-chain.js')>();
+  const actual = await real<typeof privateRegistryOnChainModule>();
   return {
     ...actual,
     liveRegistryReads: (...a: Parameters<typeof actual.liveRegistryReads>) => {
@@ -54,7 +56,7 @@ const ACCOUNT = 'c0'.repeat(32);
 const ELSEWHERE = 'c1'.repeat(32);
 const LEAF = 'aa'.repeat(32);
 const SCOPE = MidnightCommitments.allVaults().toLowerCase();
-const seatOfTheWords = (n: number) => seatAt(identity, LABEL, n, SCOPE as never, MidnightCommitments);
+const seatOfTheWords = (n: number) => seatAt(identity, LABEL, n, SCOPE, MidnightCommitments);
 const savedSeat = (n?: number, signingSecret = seatOfTheWords(n ?? FOUNDING_SEAT).signingSecret) => ({
   signerId: 's1',
   signingSecret,
@@ -65,7 +67,7 @@ const savedSeat = (n?: number, signingSecret = seatOfTheWords(n ?? FOUNDING_SEAT
 });
 const why = (key: string) => ({ key });
 
-const world = (kept: Keyring, o: { restoring?: Held; entry?: boolean } = {}) => {
+const world = (kept: Keyring, o: { restoring?: Held; entry?: boolean; served?: unknown } = {}) => {
   const reads: string[] = [];
   const owed: unknown[] = [];
   live.asked = 0;
@@ -80,20 +82,11 @@ const world = (kept: Keyring, o: { restoring?: Held; entry?: boolean } = {}) => 
           }
         }).reads;
   let keys = kept;
-  const chain = {
+  const chain = aChainServing({
     indexer: { indexerUri: 'https://indexer.example', indexerWsUri: 'wss://indexer.example' },
     holders: async () => {
       reads.push('holders');
-      return {
-        seats: [LEAF],
-        committee: [],
-        threshold: 1,
-        approvals: 1,
-        vaultThresholds: [],
-        adoptedVaults: [],
-        account: ACCOUNT,
-        founding: LEAF
-      } as never;
+      return { ...holdersAdopting([]), seats: [LEAF], account: accountAddressFrom(ACCOUNT), founding: LEAF };
     },
     callState: async () => null,
     ...(o.entry === true
@@ -116,32 +109,31 @@ const world = (kept: Keyring, o: { restoring?: Held; entry?: boolean } = {}) => 
             }
           }
         })
-  };
-  const builder = { ownSeat: async () => LEAF } as never;
-  const ctx = stepOverItsCall({
-    intent: { name: 'give-vault-keys', fields: { record: 'acc_1', company: LABEL, account: ACCOUNT } } as ActIntent,
-    asker: { origin: 'https://app.example', name: 'Payroll', rdns: 'example.payroll' },
-    person: 'usr_a',
+  });
+  const builder = aWorkerAnswering({ ownSeat: async () => LEAF });
+  const ctx = aStepContext({
+    intent: intent('give-vault-keys', { record: 'acc_1', company: LABEL, account: ACCOUNT }),
     held: { identity, secret: newSecret() },
-    at: { step: 1, steps: 1 },
-    signal: new AbortController().signal,
-    relay: async () => {},
+    step: 1,
+    steps: 1,
+    relay: async () => undefined,
     call: firstReadsAnswered(async () => ({
       status: 200,
-      body: { id: 'acc_1', companyLabel: LABEL, contractAddress: ACCOUNT, wrappedKeys: [] }
+      body: o.served ?? aServedAccount('acc_1', [], { companyLabel: LABEL, contractAddress: ACCOUNT })
     })),
-    tell: () => {},
-    keyring: {
-      open: () => ({ read: () => structuredClone(keys) }),
-      keep: async (change: (k: Keyring) => Keyring) => {
+    tell: () => undefined,
+    keys,
+    keyring: aKeyringReading(
+      () => structuredClone(keys),
+      async (change) => {
         keys = change(structuredClone(keys));
       }
-    },
-    registryEntryOwed: (write: unknown) => {
+    ),
+    registryEntryOwed: (write) => {
       owed.push(write);
     }
-  }) as unknown as StepContext;
-  return { ctx, reads, owed, chain, builder, reach: () => companyReachFor(ctx, chain as never, builder, why) };
+  });
+  return { ctx, reads, owed, chain, builder, reach: () => companyReachFor(ctx, chain, builder, why) };
 };
 
 describe('every reach of a company is held to the pin for its label', () => {
@@ -152,9 +144,9 @@ describe('every reach of a company is held to the pin for its label', () => {
     expect(w.reads).toEqual([]);
     const shut = world({ accounts: {} });
     /* RED WHEN: a reach runs with no saved keys open to read a pin from. */
-    await expect(
-      companyReachFor({ ...shut.ctx, keyring: null }, shut.chain as never, shut.builder, why)
-    ).rejects.toMatchObject({ words: { key: 'no-saved-keys' } });
+    await expect(companyReachFor({ ...shut.ctx, keyring: null }, shut.chain, shut.builder, why)).rejects.toMatchObject({
+      words: { key: 'no-saved-keys' }
+    });
     expect(shut.reads).toEqual([]);
   });
 
@@ -199,7 +191,7 @@ describe('every reach of a company is held to the pin for its label', () => {
     const asked: string[] = [];
     const kept = keptReach(async () => {
       asked.push('reach');
-      return {} as never;
+      throw new Error('the reach was asked before the pin was checked');
     });
     /* RED WHEN: a reach handed to the steps skips the pin check, so another account under a pinned label is acted for. */
     await expect(kept.at(w.ctx)).rejects.toMatchObject({ words: { key: 'act.give-vault-keys.why.pinned-elsewhere' } });
@@ -208,10 +200,17 @@ describe('every reach of a company is held to the pin for its label', () => {
     await expect(
       keptReach(async () => {
         asked.push('reach');
-        return {} as never;
+        throw new Error('the reach was asked with no saved keys open');
       }).at({ ...shut.ctx, keyring: null })
     ).rejects.toMatchObject({ words: { key: 'act.give-vault-keys.why.no-saved-keys' } });
     expect(asked).toEqual([]);
+  });
+
+  it('refuses an account the service served that is not one, by name, before anything is read of it', async () => {
+    const served = { id: 'acc_1', companyLabel: LABEL, contractAddress: ACCOUNT, wrappedKeys: [] };
+    const w = world(pinnedIn({ accounts: { acc_1: savedSeat() } }, LABEL, ACCOUNT), { served });
+    /* RED WHEN: the account the service served is taken as one without being read whole. */
+    await expect(w.reach()).rejects.toBeInstanceOf(AccountNotServed);
   });
 
   it("names the seat's registry entry owed when the chain offers a way to write it, and not when the entry was found written", async () => {

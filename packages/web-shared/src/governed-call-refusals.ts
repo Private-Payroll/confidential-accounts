@@ -1,7 +1,6 @@
 /**
- * **WHY A CALL TO THE COMPANY ACCOUNT IS REFUSED BEFORE IT IS BUILT**: a field an approval never reads, a
- * wallet's key handed to a page, a proposal that is not the recorded one, a round this device did not open, and
- * a raise past its time. Each refusal names what was refused, and nothing is built or sent.
+ * Why a call to the company account is refused before it is built, each refusal naming what was refused, with nothing
+ * built or sent.
  */
 import { raiseMayStillLandAt } from '../../../src/core/proposal-filing.js';
 import { sameGovernance } from './governance-compared.js';
@@ -21,6 +20,7 @@ import {
   thresholdOf,
   vaultThresholdPayloadOf
 } from './governance-payload.js';
+import { raisedChange, runPartsOf } from './governed-call-arguments.js';
 import type { GovernedCallDeps } from './governed-call-builder.js';
 import {
   type GovernedCallOrder,
@@ -30,13 +30,8 @@ import {
   RecordDoesNotAddUp,
   type RoundChangeOnTheWire
 } from './governed-call-wire.js';
-import { partsFor, raisedChange } from './governed-call-arguments.js';
 
-/**
- * **A FIELD AN APPROVAL NEVER READS.** Reading one means the circuit has
- * changed under this device, and answering with any value would be answering
- * with a guess.
- */
+/** A field an approval never reads: reading one means the circuit changed under this device, so no value is guessed. */
 export class NotReadByAnApproval extends Error {
   constructor(readonly field: string) {
     super(
@@ -69,11 +64,8 @@ export const ACCOUNT_FIELDS = [
 ] as const;
 
 /**
- * **A WALLET'S COIN SECRET KEY NEVER REACHES A RECORD THIS PAGE BUILDS.** The
- * invitation a person takes their seat by (`invite`) holds the secret key that
- * spends every shielded coin they own, and only their own wallet proves the
- * seat with it. Thrown, with nothing built or sent, when anything handed to the
- * page's builder carries one.
+ * Thrown when anything handed to the page's builder carries a wallet's coin secret key, which spends every shielded coin
+ * the person owns; only their own wallet proves a seat with it.
  */
 export class WalletKeyNotForAPage extends Error {
   constructor() {
@@ -106,7 +98,6 @@ const CALLED: Readonly<Record<string, string>> = {
   removeSignerAndSetThreshold: 'removal',
   setThreshold: 'threshold change',
   adopt: 'adoption of the vault',
-  sealPayKey: 'sealing of the pay-record key',
   setVaultThreshold: "change of a vault's approvals needed",
   cancel: 'withdrawal',
   setPolicy: 'spending policy',
@@ -114,11 +105,8 @@ const CALLED: Readonly<Record<string, string>> = {
 };
 
 /**
- * **WHY A CALL COULD NOT BE BUILT, IN THE CONTRACT'S OR THE WITNESS'S OWN
- * WORDS.** The call builder lifts a failed assertion's sentence to the top, but
- * a witness that refuses - "you are not a signer on this account" - arrives
- * wrapped as a generic failure to run the circuit, with the sentence one level
- * down. That sentence is the one a person can act on, so it is brought up.
+ * Why a call could not be built, in the contract's or the witness's own words: a witness's refusal arrives one level
+ * down inside a generic failure, so its sentence is brought up.
  */
 export class CallNotBuilt extends Error {
   constructor(
@@ -135,92 +123,59 @@ export class CallNotBuilt extends Error {
 }
 
 export const theWitnessSaid = (circuit: string, e: unknown): unknown => {
-  const outer = e as { _tag?: unknown; cause?: unknown } | null;
-  const inner = outer?.cause as { message?: unknown } | undefined;
-  if (
-    outer?._tag === 'ContractRuntimeError' &&
-    inner instanceof Error &&
-    typeof inner.message === 'string' &&
-    inner.message !== ''
-  ) {
-    return new CallNotBuilt(circuit, inner.message, { cause: e });
-  }
-  return e;
+  if (typeof e !== 'object' || e === null || !('_tag' in e) || e._tag !== 'ContractRuntimeError' || !('cause' in e))
+    return e;
+  const inner = e.cause;
+  return inner instanceof Error && inner.message.length > 0
+    ? new CallNotBuilt(circuit, inner.message, { cause: e })
+    : e;
 };
 
-/**
- * **A CALL IS BUILT ONLY FOR THE PROPOSAL THE SERVICE WROTE DOWN.** Its
- * identity is made here, by the contract's own functions, from what this device
- * was handed - the run or the change, and the salt - and compared with the
- * identity the service recorded. A mismatch - a salt, a window, a vault, a leaf
- * or a threshold that is not the recorded proposal's - is refused before
- * anything is built, because the chain would otherwise hold, or act on, a
- * proposal the service's record does not describe. Each carrying out this device
- * builds (the circuits of `GovernedCallOrder`) is checked the same way: its change
- * and its salt must make the approved round's identity. A recovery of the record
- * anchor is checked where it is built (`buildRecoverAnchorCall`).
- */
-export function refuseARaiseThatIsNotTheRecordedOne(
+/** The identity the change or run and the salt `order` was handed make, by the contract's own functions. */
+function identityOrdered(
   deps: Pick<GovernedCallDeps, 'accountPure'>,
-  order: GovernedCallOrder
-): void {
-  if ((order.circuit === 'approve' && order.of === undefined) || order.circuit === 'cancel') return;
+  order: Exclude<GovernedCallOrder, { readonly circuit: 'cancel' }>
+): Uint8Array {
   const P = deps.accountPure;
-  let made: Uint8Array;
   if (order.circuit === 'approve') {
-    made = P.proposalIdOf(
+    return P.proposalIdOf(
       governancePayloadOf(deps, order.of!.governance),
       P.noVault(),
       bytesOf("proposal's salt", order.of!.proposalSalt)
     );
   } else if (order.circuit === 'propose' && raisesARun(order)) {
-    const [, root, payees, opensAt, closesAt, required, , vault] = partsFor(order) as [
-      unknown,
-      Uint8Array,
-      bigint,
-      bigint,
-      bigint,
-      bigint,
-      unknown,
-      Uint8Array
-    ];
-    made = P.proposalIdOf(
+    const [, root, payees, opensAt, closesAt, required, , vault] = runPartsOf(order);
+    return P.proposalIdOf(
       P.runPayload(root, payees, opensAt, closesAt, required),
       vault,
       bytesOf("proposal's salt", order.half.proposalSalt)
     );
   } else if (order.circuit === 'propose') {
-    made = P.proposalIdOf(
+    return P.proposalIdOf(
       governancePayloadOf(deps, raisedChange(order)),
       P.noVault(),
       bytesOf("proposal's salt", order.half.proposalSalt)
     );
   } else if (order.circuit === 'removeSignerAndSetThreshold') {
-    made = P.proposalIdOf(
-      removalPayloadOf(deps, order.leaf, removalThresholdOf(order.threshold)),
+    return P.proposalIdOf(
+      removalPayloadOf(deps, order.leaf, removalThresholdOf(order.threshold), order.retirement),
       P.noVault(),
       bytesOf("proposal's salt", order.proposalSalt)
     );
   } else if (order.circuit === 'adopt') {
-    made = P.proposalIdOf(
+    return P.proposalIdOf(
       adoptionPayloadOf(deps, order.vault),
       P.noVault(),
       bytesOf("proposal's salt", order.proposalSalt)
     );
-  } else if (order.circuit === 'sealPayKey') {
-    made = P.proposalIdOf(
-      payKeyPayloadOf(deps, order.commitment),
-      P.noVault(),
-      bytesOf("proposal's salt", order.proposalSalt)
-    );
   } else if (order.circuit === 'setVaultThreshold') {
-    made = P.proposalIdOf(
+    return P.proposalIdOf(
       vaultThresholdPayloadOf(deps, order.vault, order.threshold),
       P.noVault(),
       bytesOf("proposal's salt", order.proposalSalt)
     );
   } else if (order.circuit === 'setPolicy') {
-    made = P.proposalIdOf(
+    return P.proposalIdOf(
       spendingPolicyPayloadOf(
         deps,
         order.vault,
@@ -230,21 +185,38 @@ export function refuseARaiseThatIsNotTheRecordedOne(
       P.noVault(),
       bytesOf("proposal's salt", order.proposalSalt)
     );
+  } else if (order.circuit === 'rotateCompanyKeys') {
+    return P.proposalIdOf(
+      payKeyPayloadOf(deps, order.commitment),
+      P.noVault(),
+      bytesOf("proposal's salt", order.proposalSalt)
+    );
   } else if (order.circuit === 'setPolicyBar') {
-    made = P.proposalIdOf(
+    return P.proposalIdOf(
       policyBarPayloadOf(deps, order.bar),
       P.noVault(),
       bytesOf("proposal's salt", order.proposalSalt)
     );
   } else {
-    made = P.proposalIdOf(
+    return P.proposalIdOf(
       P.setThresholdPayload(thresholdOf(order.threshold)),
       P.noVault(),
       bytesOf("proposal's salt", order.proposalSalt)
     );
   }
-  const hex = Array.from(made, (b) => b.toString(16).padStart(2, '0')).join('');
-  if (hex !== String(order.proposal).toLowerCase()) {
+}
+
+/**
+ * A call is built only for the proposal the service wrote down: the identity its change or run and salt make here must
+ * be the recorded one, since the chain would otherwise hold or act on a proposal the record does not describe.
+ */
+export function refuseARaiseThatIsNotTheRecordedOne(
+  deps: Pick<GovernedCallDeps, 'accountPure'>,
+  order: GovernedCallOrder
+): void {
+  if ((order.circuit === 'approve' && order.of === undefined) || order.circuit === 'cancel') return;
+  const made = identityOrdered(deps, order);
+  if (hexOf(made) !== String(order.proposal).toLowerCase()) {
     throw new Error(
       order.circuit === 'propose'
         ? 'the proposal this device was asked to raise is not the one the company wrote down: its parts and its salt ' +
@@ -279,9 +251,8 @@ const changeNamed = (g: RoundChangeOnTheWire | undefined): string =>
                   : 'leaf';
 
 /**
- * **EACH CARRYING OUT IS THE CHANGE ITS PROPOSAL APPROVED.** A removal, a threshold, a vault's threshold, an adoption,
- * the pay-record key, a spending policy and its bar are each held to the change this device opened, and refused by
- * name where they differ. Answers whether `order` is one of them, so its check is done.
+ * Each carrying out is held to the change this device opened and refused by name where it differs; answers whether
+ * `order` is one of them, so its check is done.
  */
 type CarryingOut = Extract<
   GovernedCallOrder,
@@ -291,9 +262,9 @@ type CarryingOut = Extract<
       | 'setThreshold'
       | 'setVaultThreshold'
       | 'adopt'
-      | 'sealPayKey'
       | 'setPolicy'
-      | 'setPolicyBar';
+      | 'setPolicyBar'
+      | 'rotateCompanyKeys';
   }
 >;
 const carryingOutRefused = (
@@ -307,6 +278,7 @@ const carryingOutRefused = (
     /* The threshold carried out is the one the removal was raised with: none or 0 keeps the threshold in force. */
     const raised = g?.kind === 'remove-signer' ? (g.threshold ?? '0') : '0';
     if (removalThresholdOf(order.threshold) !== removalThresholdOf(raised)) refuse('threshold');
+    if (g?.kind !== 'remove-signer' || !same(order.retirement, g.retirement)) refuse('retirement');
     return true;
   }
   if (order.circuit === 'setThreshold') {
@@ -329,16 +301,9 @@ const carryingOutRefused = (
     if (g?.kind !== 'adopt-vault' || !same(order.vault, g.vault)) refuse('vault adopted');
     return true;
   }
-  if (order.circuit === 'sealPayKey') {
-    if (g?.kind !== 'pay-key' || !same(order.commitment, g.commitment)) refuse('pay-record key');
-    return true;
-  }
   if (order.circuit === 'setPolicy') {
-    /*
-     * The policy carried out is the one approved: the vault, the currency's key
-     * made here from what this device is handed, and a commitment the opening
-     * this device holds makes, all the proposal's own.
-     */
+    // The vault, the currency's key made here and the commitment the opening this device holds makes must all be the
+    // approved proposal's own.
     if (
       g?.kind !== 'spending-policy' ||
       !same(order.vault, g.vault) ||
@@ -354,26 +319,24 @@ const carryingOutRefused = (
     if (g?.kind !== 'policy-bar' || policyBarOf(order.bar) !== policyBarOf(g.bar)) refuse('policy bar');
     return true;
   }
+  if (order.circuit === 'rotateCompanyKeys') {
+    const made = deps.accountPure.payKeyCommitmentOf?.(bytesOf('pay key', order.payKey));
+    if (
+      g?.kind !== 'pay-key' ||
+      !same(order.commitment, g.commitment) ||
+      made === undefined ||
+      !same(hexOf(made), g.commitment)
+    ) {
+      refuse('pay-record key');
+    }
+    return true;
+  }
   return false;
 };
 
 /**
- * **NOTHING IS PROVED WITH A VALUE THIS DEVICE DID NOT READ ITSELF, BUT TWO.**
- *
- * The proposal's identity is remade, with the contract's own functions, from
- * the payload and vault its record carries and the salt sealed inside it, and
- * must be the identity the record names. Then every value the service sent -
- * the proposal's identity, the salt, the leaf or the threshold, the run, the
- * vault and the account's half - must be the one read here, or the call is
- * refused naming the value, before anything is built. A seat or a threshold
- * change must also be the change whose payload the record carries.
- *
- * **THE FIRST IS THE ACCOUNT'S ASSET BLINDING**, which is the service's: see
- * the account's half above. **THE SECOND IS THE RUN ITSELF - ITS PAYOUT ROOT,
- * ITS COUNT OF PAYEES AND ITS WINDOW - WHICH IS ONLY AS GOOD AS THE RECORD**:
- * the payload the run must make is kept on the record beside the sealed part,
- * not inside it, so a record written down with another run passes here. And
- * the chain's state a call is built against is the one the service read.
+ * Every value the service sent must be the one this device opened, or the call is refused naming it, but two: the
+ * account's asset blinding, which is the service's, and the run itself, only as good as the record it is kept beside.
  */
 export function refuseWhatThisDeviceDidNotOpen(
   deps: Pick<GovernedCallDeps, 'accountPure'>,
@@ -425,16 +388,7 @@ export function refuseWhatThisDeviceDidNotOpen(
   if (carryingOutRefused(deps, order, g, refuse)) return;
   if (raisesARun(order)) {
     if (g !== undefined) refuse('change');
-    const [, root, payees, opensAt, closesAt, required, , vault] = partsFor(order) as [
-      unknown,
-      Uint8Array,
-      bigint,
-      bigint,
-      bigint,
-      bigint,
-      unknown,
-      Uint8Array
-    ];
+    const [, root, payees, opensAt, closesAt, required, , vault] = runPartsOf(order);
     if (!same(hexOf(P.runPayload(root, payees, opensAt, closesAt, required)), opened.digest)) refuse('run');
     if (!same(hexOf(vault), opened.vault)) refuse('run vault');
   } else if (g === undefined || !sameGovernance(raisedChange(order), g)) {

@@ -1,27 +1,23 @@
 /**
- * Seating a signer invited at a wallet address, against the compiled account.
- *
- * The signers raise and approve an invitation that names a hiding commitment to
- * the invitee's address and the rights the seat will carry. The invitee carries
- * it out with `seatInvited`, proving inside the call that they hold the coin
- * secret key behind that address. Each test states one way a seat could be
- * taken that the signers did not approve, and asserts the chain refuses it.
+ * Seating a signer invited at a wallet address, against the compiled account; each test names one way to take a seat
+ * the signers did not approve and asserts the chain refuses it.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, expect, it } from 'vitest';
+
+import { pureCircuits } from '../managed/contract/index.js';
+import { type AccountPrivateState, ALL_VAULTS, scopeOfRights, type SignerRights } from '../src/witnesses.js';
 import {
   AccountSimulator,
-  privateStateFor,
+  type Change,
   change,
-  ZERO_32,
-  invitePayloadFor,
-  invitedAddressFor,
   invitedAddressCommitmentOf,
+  invitedAddressFor,
+  invitePayloadFor,
+  privateStateFor,
   removalPayloadFor,
-  type Change
+  ZERO_32
 } from './simulator.js';
-import { pureCircuits } from '../managed/contract/index.js';
 import { Transcript } from './transcript.js';
-import { ALL_VAULTS, scopeOfRights, type AccountPrivateState, type SignerRights } from '../src/witnesses.js';
 
 type Device = AccountPrivateState;
 
@@ -300,12 +296,12 @@ describe('a signer is added only by invitation', () => {
     expect(circuits).not.toContain('amendSigner');
     expect(circuits).toContain('removeSignerAndSetThreshold');
     expect(Object.keys(pureCircuits)).not.toContain('signerAddPayload');
-    /* The generated circuit takes the call context, the leaf being removed, the threshold and the proposal: nothing that could seat. */
-    const remove = sim.contract.impureCircuits.removeSignerAndSetThreshold as unknown as (
-      ...args: unknown[]
-    ) => Promise<unknown>;
-    await expect(remove({}, sim.leafOf(B), 0n, ZERO_32, false)).rejects.toThrow(
-      /removeSignerAndSetThreshold: expected 4 arguments/
+    /* The generated circuit takes the call context, the leaf, the threshold, the retirement and the proposal: nothing that seats. */
+    // RED WHEN: the circuit takes a sixth argument, so something beyond the five could seat a leaf.
+    const sixArguments = [{}, sim.leafOf(B), 0n, ZERO_32, ZERO_32, false];
+    const impure = sim.contract.impureCircuits;
+    await expect(Reflect.apply(impure.removeSignerAndSetThreshold, impure, sixArguments)).rejects.toThrow(
+      /removeSignerAndSetThreshold: expected 5 arguments/
     );
   });
 });

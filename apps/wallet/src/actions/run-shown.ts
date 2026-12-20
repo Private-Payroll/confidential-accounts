@@ -3,7 +3,7 @@ import { readVaultAddress } from 'midnight-identity/profile/company-label';
 import type { ActIntent } from 'midnight-identity/profile/request';
 
 import { type AssetId, type AssetRegistry, formatAmount, type LedgerForm } from '../../../../src/core/assets.js';
-import type { Hex } from '../../../../src/core/crypto.js';
+import { type Hex, HEX64 } from '../../../../src/core/crypto.js';
 import { canonicalPeriod, legEmployees, listOfRun } from '../../../../src/core/run-legs.js';
 import type { Employee, PayrollRun, RunLeg, RunList } from '../../../../src/core/types.js';
 import type { ShownLine, Words } from './definition.js';
@@ -12,7 +12,6 @@ export const raiseRunWhy = (key: string, values?: Readonly<Record<string, string
   key: `act.raise-run.why.${key}`,
   ...(values === undefined ? {} : { values })
 });
-const HEX64 = /^[0-9a-f]{64}$/u;
 const WHOLE = /^[1-9][0-9]*$/u;
 export const SECONDS = /^[0-9]+$/u;
 const INDICES = /^(0|[1-9][0-9]{0,5})(,(0|[1-9][0-9]{0,5})){0,999}$/u;

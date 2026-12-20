@@ -20,6 +20,7 @@ import { type Hex, toHex } from '../core/crypto.js';
 import { sealRoster } from '../core/roster-record.js';
 import type { SealedProposal } from '../core/types.js';
 import { vaultKeyIndexOf } from '../core/vault-keys.js';
+import { payKeyCircuitsHere } from '../midnight/pay-key-commitment.js';
 import { companyRecordEntry } from '../midnight/record-manifest.js';
 import { signCompanyFiling, toCompanyWire } from '../midnight/sealed-record-wire.js';
 import { aWorkerAnswering } from '../testing/a-worker-that-answers-only-what-a-test-hands-it.js';
@@ -144,6 +145,7 @@ describe("A SIGNER'S PAGE READS A SEAT TAKEN BY ADDRESS AS WAITED FOR ONLY AS TH
       expect([unread.held, noIndexerRead.held]).toEqual([null, null]);
       /* RED WHEN: a wallet that names no indexer is read as an answer that no invitation's proposal took a seat. */
       const noIndexer = companyJudges({
+        payKeyCircuits: payKeyCircuitsHere,
         view: freshViews(api(ADA.person)),
         keysFor: () => null,
         servedKeyFor: () => KEY as Hex,

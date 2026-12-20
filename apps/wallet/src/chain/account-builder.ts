@@ -13,9 +13,11 @@ import { once } from '../../../../packages/web-shared/src/company-view-doors.js'
 import type { ContractCalls } from '../../../../packages/web-shared/src/contract-call-built.js';
 import {
   buildGovernedCall,
+  buildSealToSeatCall,
   type GovernedCallDeps,
   type GovernedCallOrder,
   type OpenedRound,
+  type SealToSeatInput,
   type SignerMaterial
 } from '../../../../packages/web-shared/src/governed-call-builder.js';
 import {
@@ -29,6 +31,7 @@ import {
   verifierOnlySource,
   zkConfigOver
 } from '../../../../packages/web-shared/src/zk-config.js';
+import { type FoundingSeal, foundingSealIn } from '../../../../src/midnight/founding-seal.js';
 import { describeFailure } from '../lib/failure-text.js';
 import { ACCOUNT_CIRCUITS_THE_WALLET_PROVES, REGISTRY_CIRCUITS_THE_WALLET_PROVES } from './account-circuits.js';
 import { accountTreeOf, contractPieces } from './contract-pieces.js';
@@ -90,19 +93,24 @@ export type AccountBuilderAsk =
     } & AnchorAsked)
   | {
       readonly id: number;
-      readonly ask: 'pay-key-standing';
-      readonly account: string;
+      readonly ask: 'founding-seal-standing';
       readonly accountState: string;
       readonly key: string;
-      readonly signingSecret: string;
-      readonly wrappingPublicKey: string;
+      readonly leaf: string;
     }
+  | ({
+      readonly id: number;
+      readonly ask: 'seal-to-seat';
+      readonly network: string;
+      readonly chain: CallChainOnTheWire;
+    } & Omit<SealToSeatInput, 'chain'>)
   | {
       readonly id: number;
       readonly ask: 'account-deploy';
       readonly network: string;
       readonly foundingLeaf: string;
       readonly label: string;
+      readonly payKeyCommitment: string;
       readonly foundingKey: { readonly tag: string; readonly value: string };
       /** The chain's time the steps are built by, in milliseconds; this device's clock when absent. */
       readonly now?: number;
@@ -115,9 +123,11 @@ export type AccountBuilderAsk =
       readonly ask: 'finished-creation';
       readonly network: string;
       readonly account: string;
+      /** The later step's index in the creation's steps: 1 for the first maintenance update. */
+      readonly step: number;
       readonly signature: { readonly tag: string; readonly value: string };
       readonly now?: number;
-      /** The verifier key of each circuit the second step inserts, base64, as this wallet was built with them. */
+      /** The verifier key of each circuit that step inserts, base64, as this wallet was built with them. */
       readonly verifiers: readonly (readonly [string, string])[];
     }
   | {
@@ -125,7 +135,7 @@ export type AccountBuilderAsk =
       readonly ask: 'creation-again';
       readonly network: string;
       readonly deploy: string;
-      readonly insert: string;
+      readonly inserts: readonly string[];
       readonly now?: number;
     }
   /** One write to a private registry: `value` (base64) at `tag` (hex), built on the registry's state and the chain's parameters (base64). */
@@ -146,29 +156,19 @@ export type AccountBuilderAsk =
       readonly tags: readonly string[];
     };
 
-/** Where the company's pay-record key stands, read from the account's state. */
-export interface PayKeyStandingAnswered {
+/** Where the founding seal stands on the account: the key epoch 0 commits to, and the founding seat's seal. */
+export interface FoundingSealStanding extends FoundingSeal {
   readonly committed: string | null;
   readonly isThisKey: boolean;
-  readonly sealedMine: boolean;
-  readonly round: {
-    readonly commitment: string;
-    readonly payload: string;
-    readonly salt: string;
-    readonly proposal: string;
-    readonly open: boolean;
-    readonly approvals: string;
-    readonly needed: string;
-    readonly stale: boolean;
-    /** The account holds this seat's approval of it: its raise counted as its approval, or its approve. */
-    readonly approvedHere: boolean;
-  };
-  readonly noVault: string;
-  readonly wrap: readonly string[];
 }
 
 export type AccountBuilderAnswer =
-  | { readonly id: number; readonly ok: true; readonly ask: 'governed-call' | 'anchor'; readonly tx: string }
+  | {
+      readonly id: number;
+      readonly ok: true;
+      readonly ask: 'governed-call' | 'anchor' | 'seal-to-seat';
+      readonly tx: string;
+    }
   | {
       readonly id: number;
       readonly ok: true;
@@ -179,8 +179,8 @@ export type AccountBuilderAnswer =
   | {
       readonly id: number;
       readonly ok: true;
-      readonly ask: 'pay-key-standing';
-      readonly standing: PayKeyStandingAnswered;
+      readonly ask: 'founding-seal-standing';
+      readonly standing: FoundingSealStanding;
     }
   | {
       readonly id: number;
@@ -196,7 +196,7 @@ export type AccountBuilderAnswer =
       readonly ask: 'creation-again';
       readonly account: string;
       readonly deploy: string;
-      readonly insert: string;
+      readonly inserts: readonly string[];
     }
   | { readonly id: number; readonly ok: true; readonly ask: 'registry-put'; readonly tx: string }
   /** Each tag's value, base64, in the order asked, or null for a tag the registry does not hold. */
@@ -347,53 +347,28 @@ const verifiersOf = (verifiers: readonly (readonly [string, string])[]) => {
 };
 
 /** Where a signer's pay-record key stands on the account, and the key sealed to the wrapping key; refuses an ask that is not four keys. */
-const payKeyStandingAnswer = async (
+const foundingSealStandingAnswer = (
   d: AccountBuildingDeps,
-  ask: Extract<AccountBuilderAsk, { ask: 'pay-key-standing' }>
-): Promise<AccountBuilderAnswer> => {
-  if (![ask.account, ask.key, ask.signingSecret, ask.wrappingPublicKey].every((h) => HEX64.test(String(h)))) {
-    throw new Error(
-      "that is not an account, a pay-record key, a signer's key and a wrapping key, so nothing was read."
-    );
-  }
-  const [{ payKeyStandingOf }, { sealPayKeyTo }] = await Promise.all([
-    import('../../../../src/midnight/pay-key-round.js'),
-    import('../../../../src/midnight/run-keys.js')
-  ]);
-  const P = d.accountPure;
+  ask: Extract<AccountBuilderAsk, { ask: 'founding-seal-standing' }>
+): AccountBuilderAnswer => {
+  if (![ask.key, ask.leaf].every((h) => HEX64.test(String(h))))
+    throw new Error("that is not a pay key and a seat's leaf, so nothing was read.");
   const ledger = d.accountLedger!(d.runtimeState.deserialize(fromBase64(ask.accountState)).data);
-  const s = payKeyStandingOf(P, {
-    address: ask.account.toLowerCase(),
-    account: ledger,
-    key: ask.key.toLowerCase(),
-    secretKey: ask.signingSecret.toLowerCase()
-  });
+  const leaf = bytesOfHex(ask.leaf);
+  const committed = ledger.payKeyEpochs.member(0n) ? hexOf(ledger.payKeyEpochs.lookup(0n).commitment) : null;
+  const mine = hexOf(d.accountPure.payKeyCommitmentOf(bytesOfHex(ask.key)));
   return {
     id: ask.id,
     ok: true,
-    ask: 'pay-key-standing',
+    ask: 'founding-seal-standing',
     standing: {
-      committed: s.committed,
-      isThisKey: s.isThisKey,
-      sealedMine: s.sealedMine,
-      round: {
-        commitment: s.round.commitment,
-        payload: s.round.payload,
-        salt: s.round.salt,
-        proposal: s.round.proposal,
-        open: s.round.open,
-        approvals: String(s.round.approvals),
-        needed: String(s.round.needed),
-        stale: s.round.stale,
-        approvedHere: s.round.approvedHere
-      },
-      noVault: hexOf(P.noVault()),
-      wrap: sealPayKeyTo(ask.key.toLowerCase(), ask.wrappingPublicKey.toLowerCase())
+      committed,
+      isThisKey: committed === mine,
+      ...foundingSealIn(ledger, leaf, d.accountPure.retiredSeatKeyOf)
     }
   };
 };
 
-/** What a private registry holds at each of the tags asked, read from the state the ask carries. */
 const registryValuesAnswered = (
   loaded: AccountBuildingDeps,
   ask: Extract<AccountBuilderAsk, { ask: 'registry-values' }>
@@ -426,7 +401,12 @@ const creationAnswered = async (
           accountKeys: verifiersOf(ask.verifiers).zkConfig,
           now: clockOf(ask.now)
         },
-        { foundingLeaf: ask.foundingLeaf, label: ask.label, foundingKey: ask.foundingKey }
+        {
+          foundingLeaf: ask.foundingLeaf,
+          label: ask.label,
+          payKeyCommitment: ask.payKeyCommitment,
+          foundingKey: ask.foundingKey
+        }
       );
       return { id: ask.id, ok: true, ask: 'account-deploy', account: built.address, tx: toBase64(built.proven) };
     }
@@ -435,6 +415,7 @@ const creationAnswered = async (
         { ledger: d.ledger, prove: d.prove, network, now: clockOf(ask.now) },
         {
           account: ask.account,
+          step: ask.step,
           keys: verifiersOf(ask.verifiers).keys,
           signature: ask.signature
         }
@@ -446,7 +427,7 @@ const creationAnswered = async (
         { ledger: d.ledger, prove: d.prove, network, now: clockOf(ask.now) },
         {
           deploy: fromBase64(ask.deploy),
-          insert: fromBase64(ask.insert)
+          inserts: ask.inserts.map((i) => fromBase64(i))
         }
       );
       return {
@@ -455,13 +436,22 @@ const creationAnswered = async (
         ask: 'creation-again',
         account: again.account,
         deploy: toBase64(again.deploy),
-        insert: toBase64(again.insert)
+        inserts: again.inserts.map((i) => toBase64(i))
       };
     }
   }
 };
 
 /** The company account or registry address an ask names, or undefined when it names none. */
+const sealToSeatAnswered = async (
+  d: AccountBuildingDeps & { readonly network: string },
+  ask: Extract<AccountBuilderAsk, { ask: 'seal-to-seat' }>
+): Promise<AccountBuilderAnswer> => {
+  const { id, ask: _ask, network: _network, chain, ...input } = ask;
+  const built = await buildSealToSeatCall(d, { ...input, chain: chainOf(chain) });
+  return { id, ok: true, ask: 'seal-to-seat', tx: toBase64(built.proven) };
+};
+
 const addressNamedBy = (ask: AccountBuilderAsk): unknown =>
   'account' in ask ? ask.account : 'registry' in ask ? ask.registry : undefined;
 
@@ -479,7 +469,7 @@ export const answerAccountAsk = async (
 ): Promise<AccountBuilderAnswer> => {
   try {
     const loaded = await deps();
-    if (ask.ask === 'pay-key-standing') return await payKeyStandingAnswer(loaded, ask);
+    if (ask.ask === 'founding-seal-standing') return foundingSealStandingAnswer(loaded, ask);
     if (ask.ask === 'registry-values') return registryValuesAnswered(loaded, ask);
     /* The network travels with each ask into what it builds; the builder holds no network of its own. */
     const d = { ...loaded, network: ask.network };
@@ -494,6 +484,8 @@ export const answerAccountAsk = async (
         });
         return { id: ask.id, ok: true, ask: 'governed-call', tx: toBase64(built.proven) };
       }
+      case 'seal-to-seat':
+        return await sealToSeatAnswered(d, ask);
       case 'anchor': {
         const built = await buildAnchorCall(d, {
           account: ask.account,
@@ -556,7 +548,8 @@ const ASK_KINDS = {
   'governed-call': true,
   anchor: true,
   'recover-anchor': true,
-  'pay-key-standing': true,
+  'founding-seal-standing': true,
+  'seal-to-seat': true,
   'account-deploy': true,
   'finished-creation': true,
   'creation-again': true,

@@ -1,58 +1,16 @@
-/**
- * **EVERY WITNESS HANDS BACK THE PRIVATE STATE IT WAS GIVEN, AND THIS IS THE
- * ALARM THAT GOES OFF WHEN ONE STOPS.**
- *
- * -- WHAT THE PROPERTY IS ------------------------------------------------
- *
- * A witness is handed the calling device's private state and returns a pair:
- * the state to carry forward, and the value the circuit reads. Every witness in
- * `contracts/src/witnesses.ts` returns THE SAME OBJECT it was handed - not a
- * copy of it, not a merge into it, the identical reference - because none of
- * them changes anything about the device. `same()` is that statement written
- * once, and this file is the check that it is still true.
- *
- * -- WHY IT IS LOAD-BEARING RATHER THAN TIDY -----------------------------
- *
- * After a call settles entirely, the SDK writes the state the circuit ran with
- * back into whatever store the call was configured against. While every witness
- * hands back what it was given, that write puts back exactly what it read, so
- * it can add nothing to a store that was not already there.
- *
- * **THAT IS THE WHOLE REASON A DEVICE CAN ANSWER FOR ITS SIGNING SECRET
- * WITHOUT STORING ONE.** A device may compose the record a circuit reads - its
- * secret key, its blinding, its scope - in memory at the moment it is asked,
- * hand it to the scheme, and keep none of it, and nothing downstream can
- * persist it, because nothing downstream ever holds anything but the object it
- * was passed. The day one witness returns a NEW object instead, that stops
- * being true, and it stops being true SILENTLY: the call still succeeds, the
- * proof is still valid, and a signer's secret key is simply in a store
- * afterwards.
- *
- * -- WHY IT IS A TEST AND NOT A COMMENT ----------------------------------
- *
- * It is a property nothing declares, nothing enforces and nothing reads. It
- * survives today because no one has yet written the code that would end it, and
- * the code that would end it is one defensive copy inside a witness somebody
- * adds for a reason that looks entirely sensible where they are standing.
- *
- * -- AND IDENTITY IS THE ASSERTION, NOT EQUALITY -------------------------
- *
- * `{ ...state }` is deeply equal to `state` and is a different object, so a
- * check written with a deep comparison passes on exactly the change this file
- * exists to catch. Every comparison here is a reference comparison, in
- * `witness-identity.ts`.
- */
+/** Every witness hands back the very state it was given, since the SDK writes that state back to a store after a call. */
 import { describe, expect, it } from 'vitest';
 
-import { witnesses, type AccountPrivateState } from '../src/witnesses.js';
+import { type AccountPrivateState, witnesses } from '../src/witnesses.js';
+import { privateStateFor } from './simulator.js';
 import {
+  aTreeThatFindsAPath,
+  calledAsPairs,
   EXTRA_ARGUMENTS,
   PINNED_PATH,
-  aTreeThatFindsAPath,
   witnessesThatDidNotHandBackWhatTheyWereGiven,
   type WitnessFn
 } from './witness-identity.js';
-import { privateStateFor } from './simulator.js';
 
 describe('the private half hands back the state it was given', () => {
   /** A policy opening, so the witness that reads one has one to hand back. */
@@ -66,6 +24,9 @@ describe('the private half hands back the state it was given', () => {
     blinding: new Uint8Array(32).fill(7)
   };
 
+  /** The blinding a period's total is kept under, so the witness that reads one has one to hand back. */
+  const totalBlinding = new Uint8Array(32).fill(6);
+
   /** The address an invitee was invited at, so the two witnesses that read one have one to hand back. */
   const invite = { coinSecretKey: new Uint8Array(32).fill(8), addressSalt: new Uint8Array(32).fill(9) };
 
@@ -76,32 +37,24 @@ describe('the private half hands back the state it was given', () => {
     pinAnyLeaf: true,
     policy,
     periodSpent: 5n,
+    totalBlinding,
     invite
   });
 
-  /**
-   * A device with no pin, which is every real one. `signerPath` goes to the
-   * tree, and that is its OTHER branch - the one a check that only ever ran
-   * pinned would never execute.
-   */
+  /** A device with no pin, which is every real one: `signerPath` takes its other branch, to the tree. */
   const unpinned = (): AccountPrivateState => ({
     ...privateStateFor(1),
     pinnedPath: null,
     pinAnyLeaf: false,
     policy,
     periodSpent: 5n,
+    totalBlinding,
     invite
   });
 
-  const real = witnesses as unknown as Record<string, WitnessFn>;
+  const real = calledAsPairs(witnesses);
 
-  /**
-   * **THE ALARM.**
-   *
-   * Goes red the day any witness returns an object that is not the one it was
-   * handed - a spread, a merge, a normalisation, a defensive copy - and the
-   * message says which one it was and what it costs.
-   */
+  /* RED WHEN any witness returns an object that is not the one it was handed: a spread, a merge or a defensive copy. */
   it('EVERY witness returns the identical object, so a call can add nothing to a device', () => {
     expect(
       witnessesThatDidNotHandBackWhatTheyWereGiven(real, pinned()),
@@ -112,14 +65,7 @@ describe('the private half hands back the state it was given', () => {
     ).toEqual([]);
   });
 
-  /**
-   * **AND AGAIN ON THE BRANCH A PINNED RECORD NEVER REACHES.** `signerPath` is
-   * the one witness with two answers: replay the path this device already
-   * holds, or resolve one out of the signer tree. Only the second runs on a
-   * real device, and it is the one where a resolved path is sitting in a local
-   * variable next to the record - which is where somebody memoises it into the
-   * record and ends this property without touching anything else.
-   */
+  /* RED WHEN `signerPath`'s tree branch, the one a real device takes, hands back a copy. */
   it('EVERY witness does it again with no pin, so the branch a real device takes is covered', () => {
     expect(
       witnessesThatDidNotHandBackWhatTheyWereGiven(real, unpinned(), aTreeThatFindsAPath()),
@@ -129,12 +75,6 @@ describe('the private half hands back the state it was given', () => {
     ).toEqual([]);
   });
 
-  /**
-   * **AND THE MAP IS COVERED, NOT SAMPLED.** The loop is only as good as the
-   * map it walks, so what the check knows how to call is asserted against what
-   * the contract's private half actually declares. The compiler already refuses
-   * a missing entry; this refuses a stale one.
-   */
   it('the alarm covers every witness the contract declares, not a list written beside it', () => {
     const declared = Object.keys(witnesses).sort();
     expect(
@@ -142,25 +82,15 @@ describe('the private half hands back the state it was given', () => {
       'a witness has been added or removed and the check was not told how to call it, so it ' +
         'has been walking past it'
     ).toEqual(declared);
-    /* Eighteen: the signer's rights record and what a run's id opens to joined the thirteen,
-       what a leg's retries have taken joined them, and the invited address's coin secret key and
-       its salt joined those. */
-    expect(declared).toHaveLength(18);
+    /* RED WHEN the contract declares a witness this count does not name. */
+    expect(declared).toHaveLength(20);
   });
 
-  /**
-   * **THE NEGATIVE CONTROL, ONE PER WITNESS AND NOT ONE PER FILE.**
-   *
-   * Each REAL witness is wrapped in turn so that it returns a spread of the
-   * state it was handed - deeply equal, different object - which is the exact
-   * change this file exists to catch and the exact change a deep comparison
-   * would miss. One mutation per witness, one red result each, so the green case above is
-   * known to be a claim that CAN fail rather than a loop that reports nothing.
-   */
+  /* Each real witness in turn made to return a spread of its state: deeply equal, a different object. */
   it.each(Object.keys(witnesses))('goes red when %s returns a copy instead', (name) => {
     const mutated: Record<string, WitnessFn> = { ...real };
     mutated[name] = (context, ...rest) => {
-      const [ps, value] = real[name](context, ...rest);
+      const [ps, value] = real[name]!(context, ...rest);
       return [{ ...ps }, value];
     };
 
@@ -172,20 +102,13 @@ describe('the private half hands back the state it was given', () => {
     ]);
   });
 
-  /**
-   * **THE CONTROL FOR THE BRANCH ITSELF, AND IT IS THE ONE THAT WOULD HAVE
-   * BEEN MISSED.** The change this models is the realistic one: remember the
-   * path that was just resolved, so the next call does not walk the tree again.
-   * It is invisible to a pinned record, because a pinned record never gets
-   * there.
-   */
+  /* The realistic change: the path just resolved from the tree remembered in the record, which a pinned run never sees. */
   it('goes red when the RESOLVED path is memoised into the record, and only then', () => {
     const mutated: Record<string, WitnessFn> = { ...real };
     mutated.signerPath = (context, ...rest) => {
-      const [ps, found] = real.signerPath(context, ...rest);
-      /* Only when the answer came from the tree, which is what a memoisation is. */
-      if ((ps as AccountPrivateState).pinnedPath === null) {
-        return [{ ...(ps as AccountPrivateState), pinnedPath: found as any }, found];
+      const [ps, found] = real.signerPath!(context, ...rest);
+      if ('pinnedPath' in ps && ps.pinnedPath === null) {
+        return [{ ...ps, pinnedPath: found }, found];
       }
       return [ps, found];
     };
@@ -200,12 +123,7 @@ describe('the private half hands back the state it was given', () => {
     expect(witnessesThatDidNotHandBackWhatTheyWereGiven(mutated, pinned())).toEqual([]);
   });
 
-  /**
-   * **AND THE OTHER WAY A SILENT FAILURE ARRIVES: A WITNESS THAT CANNOT BE
-   * CALLED AT ALL.** A check that treated a throw as "not a copy" would report
-   * a clean private half for a contract whose witnesses all fail, which is the
-   * shape of green this repository has paid for more than once.
-   */
+  /* RED WHEN a witness that throws is read as one that handed its state back. */
   it('goes red when a witness throws rather than reporting it clean', () => {
     const mutated: Record<string, WitnessFn> = { ...real };
     mutated.localSecretKey = () => {
@@ -217,19 +135,23 @@ describe('the private half hands back the state it was given', () => {
     ]);
   });
 
-  /**
-   * **AND A WITNESS THE CHECK DOES NOT KNOW HOW TO CALL IS NAMED RATHER THAN
-   * SKIPPED.** The compiler catches one added to the contract; this catches a
-   * map that grew at run time, which is what a wrapper or a seam does.
-   */
+  /* RED WHEN a witness added to the map at run time, as a wrapper adds one, is skipped rather than named. */
   it('goes red when a witness arrives that it does not know how to call', () => {
     const mutated: Record<string, WitnessFn> = {
       ...real,
-      somethingNew: ((c: any) => [c.privateState, 1]) as unknown as WitnessFn
+      somethingNew: (context) => [context.privateState, 1]
     };
 
     expect(witnessesThatDidNotHandBackWhatTheyWereGiven(mutated, pinned())).toEqual([
       'somethingNew: this check does not know how to call it'
+    ]);
+  });
+
+  it("refuses by name a charge from a device that holds no period total's blinding", () => {
+    const { totalBlinding: _none, ...without } = unpinned();
+    /* RED WHEN the witness answers a default blinding, so the charge is refused for the wrong cause. */
+    expect(witnessesThatDidNotHandBackWhatTheyWereGiven({ totalBlinding: real.totalBlinding! }, without)).toEqual([
+      "totalBlinding: threw - this device does not hold the blinding the period's total is kept under, so it cannot charge a run. Open the company's keys on this device first."
     ]);
   });
 });

@@ -14,6 +14,7 @@ import {
   refuseToPersistWhatMustNotBeStored,
   type SignerOnlyField
 } from '../../../src/midnight/what-a-device-may-persist.js';
+import { ABSENT_FROM_A_SIGNERS_CALL, recordAnswering } from './account-record.js';
 
 /** The signer's own material as the keyring holds it; structural, so a thread with no wallet loaded can compose a record. */
 export interface SignerMaterial {
@@ -41,11 +42,19 @@ export const signerMaterialOf = (seat: {
   ...(seat.rights === undefined ? {} : { rights: seat.rights })
 });
 
-/** The composed record: the signer's fields and the path always present, the account's half optional, as an approval needs none of it. */
-export type ComposedRecord = Pick<AccountPrivateState, SignerOnlyField | 'pinnedPath'> & Partial<AccountPrivateState>;
+/** The account's half of a record, every field that must not be written taken out; optional, as a device stages only what its call needs. */
+export type StorableHalf = Omit<Partial<AccountPrivateState>, NeverPersistedField>;
 
-/** The composed record with every field that must not be written taken out; optional throughout, as a device stages only what its call needs. */
-export type StorableHalf = Omit<ComposedRecord, NeverPersistedField>;
+/** A field of the account's record a call read that this device has not staged for the company. */
+export class NotStagedOnThisDevice extends Error {
+  constructor(readonly field: string) {
+    super(
+      `this call reads the company's "${field}", and this device has not staged it for the call. ` +
+        'Nothing was proved or sent.'
+    );
+    this.name = 'NotStagedOnThisDevice';
+  }
+}
 
 /** Where the account's half is kept between staging a call and proving it; every method names its contract address. */
 export interface AccountHalfStore {
@@ -192,14 +201,19 @@ export interface DerivedPrivateStateOptions {
 /** The scheme's private-state provider over the signer's material and the account's half store. */
 export const derivedPrivateState = (
   options: DerivedPrivateStateOptions
-): PrivateStateProvider<string, ComposedRecord> => {
+): PrivateStateProvider<string, AccountPrivateState> => {
   /* The signer's fields are spread last, so nothing a store returns can be the value a circuit reads. */
-  const compose = (stored: unknown, material: SignerMaterial): ComposedRecord => ({
-    /* What a store returns is untrusted bytes, named as a record's shape only to be stripped at once. */
-    ...persistableAccountHalf((stored ?? {}) as Partial<AccountPrivateState>),
-    pinnedPath: null,
-    ...signerHalfOf(material)
-  });
+  const compose = (stored: unknown, material: SignerMaterial): AccountPrivateState =>
+    recordAnswering(
+      {
+        /* What a store returns is untrusted bytes, named as a record's shape only to be stripped at once. */
+        ...persistableAccountHalf((stored ?? {}) as Partial<AccountPrivateState>),
+        pinnedPath: null,
+        ...signerHalfOf(material)
+      },
+      (field) => new NotStagedOnThisDevice(field),
+      ABSENT_FROM_A_SIGNERS_CALL
+    );
 
   const refuse = (what: string, instead: string) => async (): Promise<never> => {
     throw new Error(`${what} is not something this device can do with a company's call material. ` + `${instead}`);
@@ -218,7 +232,7 @@ export const derivedPrivateState = (
   );
 
   /** One company's call material, reached under the address the scheme named, in lower case. */
-  const forContract = (contractAddress: string): ContractPrivateStates<string, ComposedRecord> => {
+  const forContract = (contractAddress: string): ContractPrivateStates<string, AccountPrivateState> => {
     const address = options.canonicalAddress(contractAddress);
     return {
       contractAddress: address,

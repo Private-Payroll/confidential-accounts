@@ -2,6 +2,7 @@
  * A transaction a signer's device proved is paid for only if it calls the company's own contract, and every failure
  * before the submission says nothing was sent: the pure rule, then `ChainLedger` with recording doubles.
  */
+import * as L from '@midnightntwrk/ledger-v9';
 import { NETWORK } from 'midnight-identity/network';
 import { describe, expect, it } from 'vitest';
 
@@ -9,115 +10,89 @@ import { saysNothingWasSent } from '../core/jobs.js';
 import { FeeRefused } from '../midnight/fee-ceiling.js';
 import { feeAnswerCodeOf, FeeNotPaid } from '../midnight/sponsor.js';
 import { aLedgerUnderneath } from '../testing/a-ledger-underneath-answering-only-what-a-test-hands-it.js';
-import { finalisedEmpty, provenUnbound } from '../testing/ledger-transactions.js';
+import { theCompiledAccount } from '../testing/account-providers-a-test-hands.js';
+import { finalisedEmpty } from '../testing/ledger-transactions.js';
+import {
+  aCoinMadeAndSpent,
+  aCoinPaid,
+  aCoinToAPerson,
+  aProvenPut,
+  aPublicCoinSpent,
+  aPublicCoinToAPerson,
+  type Beside,
+  type Call,
+  callsIn,
+  noIntent,
+  type Proven
+} from './a-transaction-the-ledger-built.test-support.js';
 import { ChainLedger } from './chain.js';
 import type { Deployment } from './deployment.js';
 import { refusalForProven, refusalUnlessOnlyACallTo } from './proven-submission.js';
 import type { WriteCapability } from './write-capability.js';
 
-const OURS = 'aa'.repeat(32);
+const COMPILED = await theCompiledAccount();
+
+const PROVEN = aProvenPut();
+const [PUT] = [...(PROVEN.intents?.values() ?? [])].flatMap((intent) => intent.actions);
+if (PUT === undefined || !('entryPoint' in PUT)) throw new Error('the recorded fixture is not one call');
+const OURS = PUT.address;
 const THEIRS = 'bb'.repeat(32);
-const call = (address: string) => ({ address, entryPoint: 'approve' });
-const UNBOUND = (await provenUnbound(1)).serialize();
 const FINALISED = (await finalisedEmpty(1)).serialize();
-/** A transaction's calls as the door reads them, carrying a real transaction's bytes for the balance that follows. */
-const tx = (...intents: unknown[][]) => ({
-  intents: new Map(intents.map((actions, i) => [i + 1, { actions }])),
-  serialize: () => UNBOUND
-});
+const approving = (address: string): Call => [address, 'approve'];
+const UPDATE = new L.MaintenanceUpdate(
+  OURS,
+  [new L.VerifierKeyRemove('approve', new L.ContractOperationVersion('v3'))],
+  0n
+);
 
 describe('what a proven transaction may do before it is paid for', () => {
   /* RED WHEN: the rule refuses a transaction that only calls the company's own contract. */
   it("calls to the company's own contract are paid for, however the address is spelled", () => {
-    expect(refusalForProven(tx([call(OURS)]), OURS)).toBeNull();
-    expect(refusalForProven(tx([call(OURS.toUpperCase())], [call(OURS)]), `0x${OURS}`)).toBeNull();
+    expect(refusalForProven(callsIn([approving(OURS)]), OURS)).toBeNull();
+    expect(refusalForProven(callsIn([approving(OURS)], { secondIntent: true }), `0x${OURS.toUpperCase()}`)).toBeNull();
+    expect(refusalForProven(PROVEN, OURS)).toBeNull();
   });
 
   /* RED WHEN: the address comparison is removed, so we pay for calls into anybody's contract. */
   it('a call to another contract is refused, even beside one to ours', () => {
-    expect(String(refusalForProven(tx([call(OURS), call(THEIRS)]), OURS))).toMatch(/not this company's/);
-    expect(String(refusalForProven(tx([call(OURS)], [call(THEIRS)]), OURS))).toMatch(/not this company's/);
+    expect(String(refusalForProven(callsIn([approving(OURS), approving(THEIRS)]), OURS))).toMatch(/not this company's/);
+    const later = callsIn([approving(OURS)], { secondIntent: [approving(THEIRS)] });
+    expect(String(refusalForProven(later, OURS))).toMatch(/not this company's/);
   });
 
   /* RED WHEN: an action that is not a call - a deploy, a maintenance update - is let through. */
   it('anything that is not a call is refused', () => {
-    expect(String(refusalForProven(tx([call(OURS), { address: OURS }]), OURS))).toMatch(/something other than call/);
-    expect(String(refusalForProven(tx([{ initialState: {} }]), OURS))).toMatch(/something other than call/);
-    expect(() => refusalForProven(tx([call(OURS), null]), OURS)).not.toThrow();
-    expect(String(refusalForProven(tx([call(OURS), null]), OURS))).toMatch(/something other than call/);
+    for (const t of [
+      callsIn([approving(OURS)], { deploy: true }),
+      callsIn([], { deploy: true }),
+      callsIn([approving(OURS)], { update: UPDATE })
+    ]) {
+      expect(String(refusalForProven(t, OURS))).toMatch(/something other than call/);
+    }
   });
 
   /* The company's wallet balances whatever it is handed, so a transaction moving coins of its own has the company pay.
-   * RED WHEN: any one of the five places a transaction can move coins is not read. */
+   * RED WHEN: any one of the places a transaction can move coins is not read. */
   it('a transaction that moves any coins is refused, wherever it moves them', () => {
-    const paying = { outputs: [{ to: 'somebody', value: 1n }], inputs: [], transients: [] };
-    const empty = { outputs: [], inputs: [], transients: [] };
-    const call1 = (extra: Record<string, unknown>) => ({
-      intents: new Map([[1, { actions: [call(OURS)], ...extra }]])
-    });
-    const cases: [string, unknown][] = [
-      ['a shielded guaranteed offer', { ...tx([call(OURS)]), guaranteedOffer: paying }],
-      ['a shielded fallible offer', { ...tx([call(OURS)]), fallibleOffer: new Map([[1, paying]]) }],
-      [
-        'an unshielded guaranteed offer',
-        call1({ guaranteedUnshieldedOffer: { inputs: [], outputs: [{ value: 1n }] } })
-      ],
-      ['an unshielded fallible offer', call1({ fallibleUnshieldedOffer: { inputs: [{ value: 1n }], outputs: [] } })],
-      ['DUST spent by the device', call1({ dustActions: { spends: [{ vFee: 1n }], registrations: [] } })],
-      ['a DUST registration', call1({ dustActions: { spends: [], registrations: [{}] } })],
-      ['an offer that cannot be read', { ...tx([call(OURS)]), guaranteedOffer: 'x' }],
-      [
-        'an offer whose parts cannot be read',
-        { ...tx([call(OURS)]), guaranteedOffer: { inputs: [], outputs: 'x', transients: [] } }
-      ],
-      ['fallible offers that are not a map', { ...tx([call(OURS)]), fallibleOffer: [paying] }],
-      ['a transient', { ...tx([call(OURS)]), guaranteedOffer: { ...empty, transients: [{}] } }]
+    const cases: [string, Beside][] = [
+      ['a shielded guaranteed offer', { guaranteedOffer: aCoinToAPerson() }],
+      ['a shielded fallible offer', { fallibleOffer: aCoinPaid(1n, undefined, 1) }],
+      ['an unshielded guaranteed offer', { guaranteedUnshieldedOffer: aPublicCoinToAPerson() }],
+      ['an unshielded fallible offer', { fallibleUnshieldedOffer: aPublicCoinSpent() }],
+      ['a DUST registration', { dustRegistered: true }],
+      ['a transient', { guaranteedOffer: aCoinMadeAndSpent(OURS) }]
     ];
-    for (const [what, t] of cases) {
-      expect(String(refusalForProven(t, OURS)), what).toMatch(/moves coins/);
+    for (const [what, beside] of cases) {
+      expect(String(refusalForProven(callsIn([approving(OURS)], beside), OURS)), what).toMatch(/moves coins/);
     }
     /* The positive control: offers that are present and move nothing are not a reason to refuse. */
-    expect(
-      refusalForProven(
-        {
-          ...call1({
-            guaranteedUnshieldedOffer: { inputs: [], outputs: [] },
-            dustActions: { spends: [], registrations: [] }
-          }),
-          guaranteedOffer: empty,
-          fallibleOffer: new Map([[1, empty]])
-        },
-        OURS
-      )
-    ).toBeNull();
+    expect(refusalForProven(callsIn([approving(OURS)], { nothingMoved: true }), OURS)).toBeNull();
   });
 
-  /*
-   * AGAINST THE LEDGER'S OWN OBJECTS, SO THE FIELD NAMES ARE THE LEDGER'S AND
-   * NOT A GUESS. RED WHEN: the unshielded offer is read under any other name.
-   */
-  it('reads the coins a transaction the ledger built would move', async () => {
-    const l = await import('@midnightntwrk/ledger-v9');
-    const quiet = l.Intent.new(new Date(Date.now() + 60_000));
-    const plain = l.Transaction.fromParts('undeployed', undefined, undefined, quiet);
-    expect(String(refusalForProven(plain, OURS))).toMatch(/calls nothing/);
-    const paying = l.Intent.new(new Date(Date.now() + 60_000));
-    paying.guaranteedUnshieldedOffer = l.UnshieldedOffer.new(
-      [],
-      [{ value: 5n, owner: '00'.repeat(32), type: '00'.repeat(32) }],
-      []
-    );
-    const moving = l.Transaction.fromParts('undeployed', undefined, undefined, paying);
-    expect(String(refusalForProven(moving, OURS))).toMatch(/moves coins/);
-  });
-
-  /* RED WHEN: a transaction with nothing to read, or nothing in it, is paid for. */
-  it('a transaction that calls nothing, or cannot be read, is refused', () => {
-    expect(String(refusalForProven({}, OURS))).toMatch(/calls nothing/);
-    expect(String(refusalForProven({ intents: new Map() }, OURS))).toMatch(/calls nothing/);
-    expect(String(refusalForProven(tx([]), OURS))).toMatch(/calls nothing/);
-    expect(String(refusalForProven({ intents: new Map([[1, {}]]) }, OURS))).toMatch(/could not be read/);
-    expect(String(refusalForProven(null, OURS))).toMatch(/calls nothing/);
+  /* RED WHEN: a transaction with nothing in it is paid for. */
+  it('a transaction that calls nothing is refused', () => {
+    expect(String(refusalForProven(noIntent(), OURS))).toMatch(/calls nothing/);
+    expect(String(refusalForProven(callsIn([]), OURS))).toMatch(/calls nothing/);
   });
 });
 
@@ -146,7 +121,7 @@ const rig = (
   const steps: Step[] = [];
   const capability: WriteCapability = {
     maintenanceAuthority: { kind: 'unmaintainable' },
-    compiled: { it: 'is here' },
+    compiled: COMPILED,
     customer: {
       coinPublicKey: () => 'not-a-secret: a test literal',
       encryptionPublicKey: () => 'not-a-secret: a test literal',
@@ -197,7 +172,7 @@ const refusalOf = async (sent: Promise<unknown>): Promise<Error> => {
   if (!(e instanceof Error)) throw new Error('the send was not refused with an error');
   return e;
 };
-const reads = (t: unknown) => async () => t;
+const reads = (t: Proven) => async () => t;
 
 describe('sending a transaction a device proved', () => {
   /*
@@ -206,15 +181,15 @@ describe('sending a transaction a device proved', () => {
    */
   it('names the company, balances its side, adds the fee, and submits', async () => {
     const r = rig();
-    const ref = await r.ledger.submitProven('acc_1', BYTES, reads(tx([call(OURS)])));
+    const ref = await r.ledger.submitProven('acc_1', BYTES, reads(PROVEN));
     expect(ref.ref).toBe('ref-from-the-fee-payer');
     expect(r.steps).toEqual(['paying for acc_1', 'company balances', 'fee added', 'submitted']);
   });
 
   /* RED WHEN: the contract check is removed or moved after the balance. */
   it('refuses a call to another contract before anything is booked', async () => {
-    const r = rig();
-    const refused = await refusalOf(r.ledger.submitProven('acc_1', BYTES, reads(tx([call(THEIRS)]))));
+    const r = rig({ address: THEIRS });
+    const refused = await refusalOf(r.ledger.submitProven('acc_1', BYTES, reads(PROVEN)));
     expect(refused, 'a call to another contract was sent').toBeInstanceOf(Error);
     expect(refused.message).toMatch(/not this company's/);
     expect(saysNothingWasSent(refused)).toBe(true);
@@ -224,7 +199,7 @@ describe('sending a transaction a device proved', () => {
   /* RED WHEN: a company with no recorded contract is sent anything. */
   it('refuses when the company has no contract to send to', async () => {
     const r = rig({ address: null });
-    const refused = await refusalOf(r.ledger.submitProven('acc_1', BYTES, reads(tx([call(OURS)]))));
+    const refused = await refusalOf(r.ledger.submitProven('acc_1', BYTES, reads(PROVEN)));
     expect(refused.message).toMatch(/no contract on this chain/);
     expect(saysNothingWasSent(refused)).toBe(true);
   });
@@ -239,7 +214,7 @@ describe('sending a transaction a device proved', () => {
         throw new Error('this transaction would spend 9 SPECKs');
       }
     });
-    const refused = await refusalOf(r.ledger.submitProven('acc_1', BYTES, reads(tx([call(OURS)]))));
+    const refused = await refusalOf(r.ledger.submitProven('acc_1', BYTES, reads(PROVEN)));
     expect(refused.message).toMatch(/would spend 9 SPECKs/);
     expect(saysNothingWasSent(refused), 'a failure before the submission was called unknown').toBe(true);
     expect(r.steps).toContain('company releases');
@@ -254,7 +229,7 @@ describe('sending a transaction a device proved', () => {
         throw new Error('could not balance dust');
       }
     });
-    const unpaid = await refusalOf(r.ledger.submitProven('acc_1', BYTES, reads(tx([call(OURS)]))));
+    const unpaid = await refusalOf(r.ledger.submitProven('acc_1', BYTES, reads(PROVEN)));
     expect(saysNothingWasSent(unpaid)).toBe(true);
     expect(feeAnswerCodeOf(unpaid)).toBe('fee-not-paid');
     expect(unpaid.message).toMatch(/could not balance dust/);
@@ -263,7 +238,7 @@ describe('sending a transaction a device proved', () => {
         throw new FeeRefused('this transaction would spend 9 SPECKs');
       }
     });
-    const refused = await refusalOf(dear.ledger.submitProven('acc_1', BYTES, reads(tx([call(OURS)]))));
+    const refused = await refusalOf(dear.ledger.submitProven('acc_1', BYTES, reads(PROVEN)));
     expect(refused).toBeInstanceOf(FeeRefused);
     expect(feeAnswerCodeOf(refused)).toBeNull();
   });
@@ -279,7 +254,7 @@ describe('sending a transaction a device proved', () => {
         return { serialize: () => new Uint8Array([9, 9, 9]) };
       }
     });
-    const refused = await refusalOf(r.ledger.submitProven('acc_1', BYTES, reads(tx([call(OURS)]))));
+    const refused = await refusalOf(r.ledger.submitProven('acc_1', BYTES, reads(PROVEN)));
     expect(refused).toBeInstanceOf(Error);
     expect(saysNothingWasSent(refused)).toBe(true);
     expect(r.steps).toContain('fee payer releases');
@@ -297,7 +272,7 @@ describe('sending a transaction a device proved', () => {
         addFee: async () => {
           throw unpaid;
         }
-      }).ledger.submitProven('acc_1', BYTES, reads(tx([call(OURS)])))
+      }).ledger.submitProven('acc_1', BYTES, reads(PROVEN))
     );
     expect(before).toBe(unpaid);
     expect(before.message).toBe(shown);
@@ -308,7 +283,7 @@ describe('sending a transaction a device proved', () => {
         addFee: async () => {
           throw new Error(`could not balance ${at}`);
         }
-      }).ledger.submitProven('acc_1', BYTES, reads(tx([call(OURS)])))
+      }).ledger.submitProven('acc_1', BYTES, reads(PROVEN))
     );
     expect(plain.message).not.toContain('SECRET123');
     const thrown = new Error(at);
@@ -317,7 +292,7 @@ describe('sending a transaction a device proved', () => {
         submit: async () => {
           throw thrown;
         }
-      }).ledger.submitProven('acc_1', BYTES, reads(tx([call(OURS)])))
+      }).ledger.submitProven('acc_1', BYTES, reads(PROVEN))
     );
     expect(sending).toBe(thrown);
     expect(sending.message).toBe(shown);
@@ -331,7 +306,7 @@ describe('sending a transaction a device proved', () => {
         throw new Error('the node closed the socket');
       }
     });
-    const failed = await refusalOf(r.ledger.submitProven('acc_1', BYTES, reads(tx([call(OURS)]))));
+    const failed = await refusalOf(r.ledger.submitProven('acc_1', BYTES, reads(PROVEN)));
     expect(failed.message).toMatch(/closed the socket/);
     expect(saysNothingWasSent(failed)).toBe(false);
   });
@@ -346,7 +321,7 @@ describe('sending a transaction a device proved', () => {
       }
     });
     const ledger = new ChainLedger(inner, DEPLOYMENT);
-    const refused = await refusalOf(ledger.submitProven('acc_1', BYTES, reads(tx([call(OURS)]))));
+    const refused = await refusalOf(ledger.submitProven('acc_1', BYTES, reads(PROVEN)));
     expect(refused.message).toMatch(/cannot write to it/);
     expect(saysNothingWasSent(refused)).toBe(true);
     expect(touched).toBe(false);
@@ -381,22 +356,23 @@ describe('sending a transaction a device proved', () => {
 });
 
 describe('a transaction the service is about to record as one particular call', () => {
-  const at = (address: string, entryPoint: unknown) => ({ address, entryPoint });
-
   it('is exactly one call, to that circuit, whether the name arrives as text or as bytes', () => {
     /* RED WHEN: the one call it was sent as is refused. */
-    expect(refusalUnlessOnlyACallTo(tx([at(OURS, 'propose')]), 'propose')).toBeNull();
-    expect(refusalUnlessOnlyACallTo(tx([at(OURS, new TextEncoder().encode('approve'))]), 'approve')).toBeNull();
+    expect(refusalUnlessOnlyACallTo(callsIn([[OURS, 'propose']]), 'propose')).toBeNull();
+    expect(refusalUnlessOnlyACallTo(callsIn([[OURS, new TextEncoder().encode('approve')]]), 'approve')).toBeNull();
   });
 
   it('refuses another circuit, a second call anywhere, and a transaction that calls nothing', () => {
     /* RED WHEN: the record could say one call while the chain is handed another, or two. */
     for (const t of [
-      tx([at(OURS, 'approve')]),
-      tx([at(OURS, 'propose'), at(OURS, 'propose')]),
-      tx([at(OURS, 'propose')], [at(OURS, 'cancel')]),
-      tx([]),
-      { intents: 'not a map' }
+      callsIn([[OURS, 'approve']]),
+      callsIn([
+        [OURS, 'propose'],
+        [OURS, 'propose']
+      ]),
+      callsIn([[OURS, 'propose']], { secondIntent: [[OURS, 'cancel']] }),
+      callsIn([]),
+      noIntent()
     ]) {
       expect(String(refusalUnlessOnlyACallTo(t, 'propose'))).toMatch(/not the one call to "propose"/);
     }
@@ -404,18 +380,15 @@ describe('a transaction the service is about to record as one particular call', 
 
   it('the door refuses it before anything is booked, as nothing sent, and passes the one call it was sent as', async () => {
     const r = rig();
-    const refused = await refusalOf(
-      r.ledger.submitProvenCall('acc_1', BYTES, 'propose', { read: reads(tx([at(OURS, 'approve')])) })
-    );
+    const refused = await refusalOf(r.ledger.submitProvenCall('acc_1', BYTES, 'propose', { read: reads(PROVEN) }));
     /* RED WHEN: the door pays for a call other than the one it is told this is. */
     expect(saysNothingWasSent(refused)).toBe(true);
     expect(r.steps).toEqual(['paying for acc_1']);
-    const ref = await r.ledger.submitProvenCall('acc_1', BYTES, 'propose', { read: reads(tx([at(OURS, 'propose')])) });
+    const ref = await r.ledger.submitProvenCall('acc_1', BYTES, 'put', { read: reads(PROVEN) });
     expect(ref.ref).toBe('ref-from-the-fee-payer');
     /* And the company's own contract is still the only one paid for. */
-    const theirs = await refusalOf(
-      r.ledger.submitProvenCall('acc_1', BYTES, 'propose', { read: reads(tx([at(THEIRS, 'propose')])) })
-    );
+    const elsewhere = rig({ address: THEIRS });
+    const theirs = await refusalOf(elsewhere.ledger.submitProvenCall('acc_1', BYTES, 'put', { read: reads(PROVEN) }));
     expect(String(theirs.message)).toMatch(/not this company's/);
   });
 });

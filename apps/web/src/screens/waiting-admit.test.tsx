@@ -1,12 +1,20 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KitProvider, languagesFrom, publicAmount } from 'vaults-ui';
-import { DEFAULT_PREFERENCES } from '../preferences.js';
+import type * as keyringModule from 'vaults-web-shared/keyring.js';
+import type * as serviceTransportModule from 'vaults-web-shared/service-transport.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type * as companyRecordsModule from '../adapters/company-records.js';
+import type * as creationStandingModule from '../adapters/creation-standing.js';
+import type * as filingJudgeModule from '../adapters/filing-judge.js';
+import type * as sessionModule from '../adapters/session.js';
+import { ENGLISH } from '../english.test-support.js';
 import { untilPageShown } from '../page-shown.test-support.js';
 import { VIEWS } from '../pages.js';
-import { ENGLISH } from '../english.test-support.js';
+import { DEFAULT_PREFERENCES } from '../preferences.js';
 
+const LABEL = `co_${'c1'.repeat(32)}`;
 /*
  * THE PEOPLE WAITING FOR THE FINGERPRINT CHECK, ON HOME AND ON INVITATIONS, over the real adapters and the real wallet wrappers, with only
  * the call to the wallet and the company's records stood in for: who is listed, which control each row has, and what its press asks of the wallet.
@@ -23,12 +31,12 @@ const kr = vi.hoisted(() => ({
 }));
 /* The page's own judges and view, kept as one module across each load of the code under test, so a view a test opens is the one it reads. */
 vi.mock('../adapters/filing-judge.js', async (real) => ({
-  ...(await real<typeof import('../adapters/filing-judge.js')>())
+  ...(await real<typeof filingJudgeModule>())
 }));
 vi.mock('vaults-web-shared/keyring.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/keyring.js')>()),
+  ...(await real<typeof keyringModule>()),
   currentUser: () => ({ id: 'u1' }),
-  forgetLocally: () => {},
+  forgetLocally: () => undefined,
   resumeSession: async () => null,
   actOnACompanyInTheWallet: async (intent: Record<string, string>) => {
     kr.acts.push(intent);
@@ -38,20 +46,20 @@ vi.mock('vaults-web-shared/keyring.js', async (real) => ({
 }));
 vi.mock('vaults-web-shared/service-transport.js', async (real) =>
   (await import('../adapters/service-in-memory.test-support.js')).withTheView({
-    ...(await real<typeof import('vaults-web-shared/service-transport.js')>()),
-    api: async () => ({ companyLabel: 'label-1', contractAddress: 'c0'.repeat(32) })
+    ...(await real<typeof serviceTransportModule>()),
+    api: async () => ({ companyLabel: LABEL, contractAddress: 'c0'.repeat(32) })
   })
 );
 vi.mock('../adapters/company-records.js', async (real) => ({
-  ...(await real<typeof import('../adapters/company-records.js')>()),
+  ...(await real<typeof companyRecordsModule>()),
   readCompany: async () => {
     kr.reads += 1;
     return kr.company;
   },
-  companyPagesOpen: () => () => {}
+  companyPagesOpen: () => () => undefined
 }));
 vi.mock('../adapters/creation-standing.js', async (real) => ({
-  ...(await real<typeof import('../adapters/creation-standing.js')>()),
+  ...(await real<typeof creationStandingModule>()),
   creationOf: async () => ({
     company: 'c-1',
     standing: null,
@@ -62,7 +70,7 @@ vi.mock('../adapters/creation-standing.js', async (real) => ({
   })
 }));
 vi.mock('../adapters/session.js', async (real) => ({
-  ...(await real<typeof import('../adapters/session.js')>()),
+  ...(await real<typeof sessionModule>()),
   companyNamesFor: async () => new Map()
 }));
 
@@ -73,11 +81,19 @@ const { PanelProvider, RightPanel } = await import('../shell/right-panel.js');
 const { CompanyRecordsProvider } = await import('../records/company-records.js');
 
 (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
+  observe() {
+    return undefined;
+  }
+  unobserve() {
+    return undefined;
+  }
+  disconnect() {
+    return undefined;
+  }
 };
-Element.prototype.scrollIntoView ??= function scrollIntoView() {};
+Element.prototype.scrollIntoView ??= function scrollIntoView() {
+  return undefined;
+};
 Element.prototype.hasPointerCapture ??= function hasPointerCapture() {
   return false;
 };
@@ -153,7 +169,7 @@ const session = () => ({
   choose: vi.fn(),
   signOut: vi.fn(),
   mac: true,
-  companiesChanged: vi.fn(async () => {})
+  companiesChanged: vi.fn(async () => undefined)
 });
 const settle = async () => {
   await act(async () => {
@@ -164,6 +180,7 @@ const settle = async () => {
   });
 };
 const q = (s: string): HTMLElement | null => document.body.querySelector(s);
+const button = (s: string): HTMLButtonElement | null => document.body.querySelector<HTMLButtonElement>(s);
 const qa = (s: string): HTMLElement[] => [...document.body.querySelectorAll<HTMLElement>(s)];
 const press = async (selector: string) => {
   fireEvent.click(q(selector)!);
@@ -204,7 +221,7 @@ describe.each(['home', 'invitations'] as const)('the people waiting for the fing
     {
       name: 'admit-person',
       record: 'c-1',
-      company: 'label-1',
+      company: LABEL,
       account: 'c0'.repeat(32),
       kind: 'employee',
       person: 'e5',
@@ -218,8 +235,8 @@ describe.each(['home', 'invitations'] as const)('the people waiting for the fing
     await draw(page);
     expect(qa(`${WHERE[page]} [data-person]`).map((r) => r.dataset['person'])).toEqual(['e5', 'ven_bb']);
     for (const id of ['e5', 'ven_bb']) {
-      const button = q(`${WHERE[page]} [data-person=${id}] button[data-action=check-fingerprint]`) as HTMLButtonElement;
-      expect([button.textContent, button.disabled, button.hasAttribute('data-soon')]).toEqual([
+      const check = button(`${WHERE[page]} [data-person=${id}] button[data-action=check-fingerprint]`)!;
+      expect([check.textContent, check.disabled, check.hasAttribute('data-soon')]).toEqual([
         en('people.checkFingerprint'),
         false,
         false
@@ -267,7 +284,7 @@ describe.each(['home', 'invitations'] as const)('the people waiting for the fing
       expect(q(`${WHERE[page]} [data-unreadable]`)).not.toBeNull();
       expect(q(`${WHERE[page]} [data-person]`)).toBeNull();
       expect(q(`${WHERE[page]} [data-slot=empty-state]`)).toBeNull();
-      const invite = q('[data-action=invite]') as HTMLButtonElement | null;
+      const invite = button('[data-action=invite]');
       expect([invite === null, invite?.disabled]).toEqual([false, false]);
     }
   });

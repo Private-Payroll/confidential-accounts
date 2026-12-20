@@ -1,41 +1,34 @@
-/**
- * **A CHANGE OF THE SUPER ADMINS, RAISED, JOINED, APPROVED AND FINISHED ON A DEVICE.** One more kind of proposal
- * (`governance-from-the-chain.ts` dispatches to it), and never a proposal on the account: the super admins'
- * approvals are their wallets' signatures on each contract's maintenance update, counted only where they verify under
- * that contract's committee on the chain. Nothing here holds or reads a seat's secret, so a page with no seat runs it.
- */
+/* A change of the super admins, raised, joined, approved and finished on a device: the approvals are wallets' signatures
+ * on each contract's maintenance update, counted only where they verify on the chain; no seat's secret is read. */
 import { sha256 } from '@noble/hashes/sha2.js';
-import { whyNotInstallable, type SuperAdminChangeOnTheWire } from 'midnight-identity/profile/request';
 import { superAdminChangeBytes } from 'midnight-identity/profile/committee-sign';
 import {
-  readAccountAddress,
-  readCompanyLabel,
   type AccountAddress,
-  type CompanyLabel
+  type CompanyLabel,
+  readAccountAddress,
+  readCompanyLabel
 } from 'midnight-identity/profile/company-label';
 import type { ContractAuthority } from 'midnight-identity/profile/contract-authority';
+import { type SuperAdminChangeOnTheWire, whyNotInstallable } from 'midnight-identity/profile/request';
+
 import { sameCommittee } from '../../../src/midnight/vault-committee.js';
 import {
   authorityHere,
   committeeWarning,
-  superAdminsSeenHere,
   type SuperAdminChangeInProgress,
-  type SuperAdminsSeen
+  type SuperAdminsSeen,
+  superAdminsSeenHere
 } from './committee-here.js';
-import type { FromTheChainDoors } from './governance-from-the-chain.js';
+import { refusedBeforeSending } from './hand-over.js';
 import {
   PROPOSAL_FILE_FORMAT,
+  type ProposalFile,
   proposalFileRefusal,
   signatureListRefusal,
-  type JoiningSignature,
-  type ProposalFile,
   type SuperAdminSignature
 } from './proposal-file.js';
-import type { CommitteeReads } from './committee-reads.js';
-import type { SuperAdminLedger } from './super-admin-ledger.js';
+import type { Key, SuperAdminDoors } from './super-admin-change-doors.js';
 import { watchedOnTheChain } from './watched-on-the-chain.js';
-
-type Key = { readonly tag: string; readonly value: string };
 
 const hexOf = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
 
@@ -47,96 +40,6 @@ export interface SuperAdminsAskedFor {
   /** The company's account, by its address. */
   readonly account: string;
   readonly summary: string;
-}
-
-/**
- * **WHAT A CHANGE OF THE SUPER ADMINS ASKS OF THIS DEVICE.** Every fact is read
- * at the indexer the person's own wallet names (`chain`) or asked of their own
- * wallet; the company's service is only a way to send, and to fetch
- * signatures each device checks for itself. Nothing here needs a seat in the
- * company, its records or a sign-in with its service.
- */
-export interface SuperAdminDoors {
-  /** The chain, read at the indexer the person's own wallet names (`committee-reads.ts`). */
-  readonly chain: CommitteeReads;
-  /** The ledger's part: the very bytes each contract's update is signed over, and its signature checks (`super-admin-ledger.ts`). */
-  readonly ledger: SuperAdminLedger;
-  /** Every vault the company's own records say it created, where this device holds those records; empty where it does not. */
-  readonly createdByTheCompany: readonly string[];
-  /** The seats this device believes, to name a committee key beside the seat whose opening proves it; empty where it holds none. */
-  readonly seats: Parameters<typeof superAdminsSeenHere>[1]['seats'];
-  readonly wallet: {
-    /** This person's key for the company, as their own wallet gives it. */
-    readonly key: (company: { readonly company: CompanyLabel; readonly account: AccountAddress }) => Promise<Key>;
-    /**
-     * One press: the wallet signs the update of every contract named, at its
-     * counter, at each place its key holds. Asked only once every key the
-     * change adds has signed it. The ask carries the change whole and its
-     * salt, from which the wallet rebuilds the bytes (`superAdminChangeBytes`)
-     * and compares them with `bytes`; and `joined`, every joining key's
-     * signature over them, which the wallet checks against the joins it works
-     * out from each contract's committee as it reads the chain itself. Who
-     * holds each contract is never sent: the wallet reads it.
-     */
-    readonly signUpdates: (ask: {
-      readonly company: CompanyLabel;
-      readonly account: AccountAddress;
-      readonly salt: string;
-      readonly change: SuperAdminChangeOnTheWire;
-      readonly bytes: Uint8Array;
-      readonly joined: readonly JoiningSignature[];
-      readonly contracts: ReadonlyArray<{
-        readonly contract: 'account' | 'vault';
-        readonly address: string;
-        readonly counter: string;
-      }>;
-    }) => Promise<{
-      readonly signer: Key;
-      readonly signatures: ReadonlyArray<{
-        readonly address: string;
-        readonly counter: string;
-        readonly seat: number;
-        readonly signature: Key;
-      }>;
-    }>;
-    /**
-     * A joining key signs the change with its own key: the wallet rebuilds the
-     * bytes from the change and its salt, compares them with `bytes`, and
-     * shows who joins and leaves each contract as it reads the chain itself.
-     */
-    readonly signJoin: (ask: {
-      readonly company: CompanyLabel;
-      readonly account: AccountAddress;
-      readonly salt: string;
-      readonly change: SuperAdminChangeOnTheWire;
-      readonly bytes: Uint8Array;
-    }) => Promise<{ readonly signer: Key; readonly signature: string }>;
-  };
-  /**
-   * The company's service: the one way a maintenance update is sent and paid
-   * for today, and a place signatures may be fetched from. Whatever it says,
-   * a send is believed only when the chain shows it, and a signature it hands
-   * over counts only where it verifies. Each send carries the change whole,
-   * its salt and every joining key's signature, so the service can refuse an
-   * update whose joins are not all signed.
-   */
-  readonly service?: {
-    readonly send: (update: {
-      readonly address: string;
-      readonly counter: string;
-      readonly to: { readonly committee: readonly Key[]; readonly threshold: number };
-      readonly signatures: ReadonlyArray<{ readonly index: number; readonly signature: Key }>;
-      readonly change: {
-        readonly company: string;
-        readonly salt: string;
-        readonly change: SuperAdminChangeOnTheWire;
-        readonly joined: readonly JoiningSignature[];
-      };
-    }) => Promise<unknown>;
-    readonly collected?: () => Promise<readonly SuperAdminSignature[]>;
-  };
-  readonly watch?: FromTheChainDoors['watch'];
-  readonly random?: (n: number) => Uint8Array;
 }
 
 export const isSuperAdminFile = (file: ProposalFile): boolean =>
@@ -154,16 +57,11 @@ const superAdminChangeId = (
   change: SuperAdminChangeOnTheWire
 ): string => hexOf(sha256(superAdminChangeBytes(company, account, salt, change)));
 
-/**
- * **THE KEYS A CHANGE OF THE SUPER ADMINS PUTS ON A CONTRACT**: every key of
- * the committee it installs that the committee holding some contract still to
- * move, as the chain holds it now, does not hold - in the installed order.
- * Read from the chain and never from the committee a file says it replaces,
- * so a stale or altered file cannot put a key on a contract unsigned.
- */
+/** The keys a change of the super admins puts on a contract: those its installed committee holds that the chain's
+ * committee of some contract still to move does not, read from the chain, never from the file. */
 export const joiningKeys = (
   committee: readonly Key[],
-  holders: ReadonlyArray<{ readonly committee: readonly Key[] }>
+  holders: readonly { readonly committee: readonly Key[] }[]
 ): readonly Key[] => committee.filter((k) => holders.some((h) => !keyAt(h.committee, k)));
 
 /** Why nothing goes further while joining keys are missing, in words for the person. */
@@ -183,20 +81,15 @@ const updateBytes = (
     to: { committee: change.committee, threshold: change.threshold }
   });
 
-/**
- * **THE SIGNATURES THAT COUNT FOR ONE CONTRACT NOW**: each at the counter the
- * chain holds the contract at, at a place on the committee holding it on the
- * chain, verifying under that place's key over that contract's update - one
- * per place, in increasing order. Anything else, from any device or the
- * service, counts for nothing.
- */
+/* The signatures that count for one contract now: at its counter on the chain, at a place on its committee there,
+ * verifying under that place's key over its update, one per place in increasing order. */
 async function countedFor(
   doors: Pick<SuperAdminDoors, 'ledger'>,
   change: SuperAdminChangeOnTheWire,
   address: string,
   now: ContractAuthority,
   signatures: readonly SuperAdminSignature[]
-): Promise<ReadonlyArray<{ readonly index: number; readonly signature: Key }>> {
+): Promise<readonly { readonly index: number; readonly signature: Key }[]> {
   const data = await updateBytes(doors, address, now.counter, change);
   const byIndex = new Map<number, Key>();
   for (const s of signatures) {
@@ -213,15 +106,8 @@ async function countedFor(
 export interface SuperAdminContractStanding {
   readonly contract: 'account' | 'vault';
   readonly address: string;
-  /**
-   * `current`: it holds the change's committee at a counter past the one the
-   * change named for it. `waiting`: not enough
-   * signatures count yet. `ready`: enough count. `sent`: sent and shown on
-   * the chain. `not-shown`: sent, and the chain does not show it yet.
-   * `moved`: its counter moved and it does not hold the change's committee, so
-   * every signature at the old counter is spent. `unreadable`: the chain could
-   * not be asked who holds it.
-   */
+  /** `current`, `waiting`, `ready`, `sent`, `not-shown` (sent, not on the chain yet), `moved` (its counter moved and it
+   * holds another committee, so the old signatures are spent) or `unreadable`. */
   readonly state: 'current' | 'waiting' | 'ready' | 'sent' | 'not-shown' | 'moved' | 'unreadable';
   readonly have: number;
   readonly required: number;
@@ -291,16 +177,8 @@ function companyOf(file: Pick<ProposalFile, 'company' | 'account'>): {
   return { company, account };
 }
 
-/**
- * **A CHANGE OF THE SUPER ADMINS RAISED ON THIS DEVICE.** The committee asked
- * for must pass the one install rule; the person must be a super admin, their
- * own wallet's key on the account's committee as the chain holds it at their
- * wallet's indexer; every contract the company has made is read there, and
- * every one is named with its counter, the account first, those already
- * holding the committee asked for too. Nothing is sent: the file is handed to every joining key's
- * holder, who signs it with their own key, and to the super admins. No seat,
- * signer, signers' threshold or roster is read.
- */
+/** Raises a change of the super admins on this device, as a file to hand to every joining key's holder and the super
+ * admins: the committee passes the install rule, the person is a super admin on the chain, every contract is named. */
 export async function raiseSuperAdminChange(
   doors: SuperAdminDoors,
   input: SuperAdminsAskedFor
@@ -336,12 +214,8 @@ export async function raiseSuperAdminChange(
   const moving = seen.contracts.filter((c) => c.authority !== null && !sameCommittee(c.authority, to));
   if (moving.length === 0)
     throw new Error('every contract of this company already holds that committee. Nothing was raised');
-  /*
-   * Every contract of the company is named, the account first, those already
-   * holding the committee asked for too: each gets its update, so landing the
-   * change moves every counter and no update signed for an earlier change can
-   * still land on any of them.
-   */
+  /* Every contract is named, the account first: landing the change moves every counter, so no update signed for an
+   * earlier change can still land on any of them. */
   const named = seen.contracts;
   const change: SuperAdminChangeOnTheWire = {
     kind: 'super-admins',
@@ -384,24 +258,14 @@ export async function raiseSuperAdminChange(
   };
 }
 
-/**
- * **A FILE'S CHANGE OF THE SUPER ADMINS, CHECKED AGAINST THE CHAIN AT THE
- * PERSON'S OWN WALLET'S INDEXER**: the file's shape and identity; every
- * joining signature it carries verifying over the change's bytes under the key
- * it names, which must be one the change installs; and the committee holding
- * the account on the chain being the one the change says it replaces at the
- * counter it was raised at, or the one it installs one counter on.
- * The joining keys are each contract's to-be committee less the committee the
- * chain holds it at now. Each contract it names is read there; one that is
- * not the company's as the account's lists and the company's own records on
- * this device find it is still read and counted, so nothing is sent while it
- * lacks its signatures, but this device never asks its wallet to sign it and
- * never sends it: a device holding the company's records does.
- */
+/* A file's change checked against the chain at the person's own indexer: its shape, identity and joining signatures,
+ * and the account held by the committee it replaces at its counter, or the one it installs one counter on. */
 async function superAdminChangeAgainstTheChain(doors: SuperAdminDoors, file: ProposalFile, mine: Key | null) {
   const why = proposalFileRefusal(file);
   if (why !== null) throw new Error(`${why}. Nothing was built or sent`);
-  const change = file.change as SuperAdminChangeOnTheWire;
+  const change = file.change;
+  if (change.kind !== 'super-admins')
+    throw refusedBeforeSending(new Error('this file is not a change of the super admins. Nothing was built or sent'));
   const { company, account } = companyOf(file);
   if (superAdminChangeId(company, account, file.salt, change) !== file.chainId.toLowerCase()) {
     throw new Error(
@@ -427,12 +291,8 @@ async function superAdminChangeAgainstTheChain(doors: SuperAdminDoors, file: Pro
     seats: doors.seats,
     ownWalletKey: mine
   });
-  /*
-   * The change is the account's next one only while the account sits at the
-   * counter it was raised at, held by the committee it replaces, or has just
-   * taken it, one counter on: a change that ran or was turned down is never
-   * taken again, whatever committee the account has come back to since.
-   */
+  /* The change is the account's next only while the account sits at its raised counter under the committee it replaces,
+   * or has just taken it: a change that ran or was turned down is never taken again. */
   const raisedAt = BigInt(change.contracts[0]!.counter);
   const atFrom = sameCommittee(seen.superAdmins, change.from) && seen.superAdmins.counter === raisedAt;
   const atTo =
@@ -444,13 +304,8 @@ async function superAdminChangeAgainstTheChain(doors: SuperAdminDoors, file: Pro
         'it was raised at, nor by the committee it installs one counter on. Nothing was built or sent. Do not approve it; ask the super admin who raised it'
     );
   }
-  /*
-   * Every change names every contract of the company. One this device finds on
-   * the chain - the account's lists, or the company's own records here - that
-   * the change leaves out, and that does not hold the change's committee, could
-   * still take an update signed for an earlier change, so nothing is signed,
-   * joined or sent for this one.
-   */
+  /* A contract of the company the change leaves out and that does not hold its committee could still take an update
+   * signed for an earlier change, so nothing is signed, joined or sent for this one. */
   const inTheChange = new Set(change.contracts.map((c) => c.address.toLowerCase()));
   const leftOut = seen.contracts
     .filter((c) => !c.current && !inTheChange.has(c.address.toLowerCase()))
@@ -499,14 +354,8 @@ async function superAdminChangeAgainstTheChain(doors: SuperAdminDoors, file: Pro
   return { company, account, change, bytes, seen, named, joining, joinsMissing };
 }
 
-/**
- * **A JOINING KEY'S HOLDER SIGNS THE CHANGE WITH THAT KEY**, on their own
- * device: the file checked against the chain, their wallet's key for the
- * company being one the change adds, and their wallet asked to sign the
- * change's bytes exactly, after it shows who joins and leaves and the
- * threshold. The signature is checked here before it is added. Returns the
- * file to hand on; nothing is sent.
- */
+/** A joining key's holder signs the change with that key on their own device, after the file is checked against the
+ * chain and their wallet shows who joins and leaves; returns the file to hand on, nothing is sent. */
 export async function joinFromAFile(doors: SuperAdminDoors, file: ProposalFile): Promise<ProposalFile> {
   if (!isSuperAdminFile(file))
     throw new Error("only a change of the super admins is joined with a key's own signature. Nothing was signed");
@@ -520,8 +369,10 @@ export async function joinFromAFile(doors: SuperAdminDoors, file: ProposalFile):
   }
   const signed = await doors.wallet.signJoin({ company, account, salt: file.salt, change, bytes });
   if (!sameKey(signed.signer, mine) || !(await doors.ledger.joinedBy(bytes, mine, signed.signature.toLowerCase()))) {
-    throw new Error(
-      'the wallet did not sign this change with the key it gives for this company, so nothing was added. Nothing was sent'
+    throw refusedBeforeSending(
+      new Error(
+        'the wallet did not sign this change with the key it gives for this company, so nothing was added. Nothing was sent'
+      )
     );
   }
   return {
@@ -533,17 +384,8 @@ export async function joinFromAFile(doors: SuperAdminDoors, file: ProposalFile):
   };
 }
 
-/**
- * **A SUPER ADMIN'S ONE PRESS**: the file checked against the chain; refused,
- * with no wallet asked, while any key the change puts on a contract has not
- * signed the change itself; then their wallet asked once to sign the update
- * of every contract still to move on whose committee, as the chain holds it
- * now, their key sits at a place not yet signed, at that contract's counter
- * now, the ask carrying the change's bytes and its joining signatures. A key's standing to sign a
- * contract's update is being on that contract's committee on the chain and
- * nothing else. Then the change is taken as far as it can go
- * (`resumeFromAFile`), so the device whose signature completes it sends it.
- */
+/** A super admin's one press: once every joining key signed, their wallet signs every update their key may sign on
+ * the chain, then the change is taken as far as it can go (`resumeFromAFile`). */
 export async function approveSuperAdminChange(
   doors: SuperAdminDoors,
   file: ProposalFile
@@ -558,7 +400,7 @@ export async function approveSuperAdminChange(
     );
   }
   const held = file.signatures ?? [];
-  const toSign: Array<{ contract: 'account' | 'vault'; address: string; counter: string }> = [];
+  const toSign: { contract: 'account' | 'vault'; address: string; counter: string }[] = [];
   for (const c of named) {
     if (c.authority === null || c.current || !c.confirmed) continue;
     const counted = new Set((await countedFor(doors, change, c.address, c.authority, held)).map((s) => s.index));
@@ -578,8 +420,10 @@ export async function approveSuperAdminChange(
       contracts: toSign
     });
     if (!sameKey(signed.signer, mine))
-      throw new Error(
-        'the wallet signed with a key other than the one it gives for this company, so nothing was kept. Nothing was sent'
+      throw refusedBeforeSending(
+        new Error(
+          'the wallet signed with a key other than the one it gives for this company, so nothing was kept. Nothing was sent'
+        )
       );
     const added = signed.signatures.map((s) => ({
       address: s.address.toLowerCase(),
@@ -596,31 +440,8 @@ export async function approveSuperAdminChange(
   return { file: next, asked: toSign.length > 0, ...(await resumeFromAFile(doors, next)) };
 }
 
-/**
- * **A CHANGE OF THE SUPER ADMINS TAKEN AS FAR AS IT CAN GO FROM THIS DEVICE**,
- * from the file it holds and the signatures the service hands over, each
- * counted only where it verifies (`countedFor`). Nothing is sent while a
- * joining key has not signed the change itself, or any contract still to move
- * lacks its committee's threshold of signatures at its counter now. Then the
- * account's update is sent first through the company's service, the one way a
- * maintenance update is sent today, and believed only once the account reads
- * current at the wallet's indexer; only then is each vault's sent, one at a
- * time, each judged the same way. A send the chain does not show stops the
- * rest; reading the file again later finishes it from any super admin's
- * device, and a contract that already moved is never sent again.
- */
-export async function resumeFromAFile(doors: SuperAdminDoors, file: ProposalFile): Promise<SuperAdminChangeProgress> {
-  if (!isSuperAdminFile(file))
-    throw new Error('only a change of the super admins is finished from this device this way. Nothing was sent');
-  const { company, account } = companyOf(file);
-  const mine = await doors.wallet.key({ company, account }).catch(() => null);
-  const {
-    account: accountRead,
-    change,
-    seen,
-    named,
-    joinsMissing
-  } = await superAdminChangeAgainstTheChain(doors, file, mine);
+/* The signatures the file carries and, where the service hands any over in a shape that reads, the service's too. */
+async function signaturesHandedIn(doors: SuperAdminDoors, file: ProposalFile): Promise<SuperAdminSignature[]> {
   let fromService: readonly SuperAdminSignature[] = [];
   if (doors.service?.collected !== undefined) {
     try {
@@ -630,9 +451,19 @@ export async function resumeFromAFile(doors: SuperAdminDoors, file: ProposalFile
       /* the service's signatures are a convenience: without them, the file's are counted alone */
     }
   }
-  const all = [...(file.signatures ?? []), ...fromService];
+  return [...(file.signatures ?? []), ...fromService];
+}
+
+/* Where each contract the change names stands, and the signatures counted for each one still to move. */
+async function standingsCounted(
+  doors: SuperAdminDoors,
+  change: SuperAdminChangeOnTheWire,
+  named: readonly NamedContract[],
+  joinsMissing: readonly Key[],
+  all: readonly SuperAdminSignature[]
+) {
   const standing = new Map<string, SuperAdminContractStanding>();
-  const counted = new Map<string, ReadonlyArray<{ readonly index: number; readonly signature: Key }>>();
+  const counted = new Map<string, readonly { readonly index: number; readonly signature: Key }[]>();
   for (const c of named) {
     if (c.authority === null) {
       standing.set(c.address, {
@@ -677,6 +508,27 @@ export async function resumeFromAFile(doors: SuperAdminDoors, file: ProposalFile
               : null
     });
   }
+  return { standing, counted };
+}
+
+/** Takes a change of the super admins as far as it can go from this device: nothing is sent until every joining key
+ * signed and every contract has its threshold; the account first, then each vault, each believed once the chain shows it. */
+export async function resumeFromAFile(doors: SuperAdminDoors, file: ProposalFile): Promise<SuperAdminChangeProgress> {
+  if (!isSuperAdminFile(file))
+    throw refusedBeforeSending(
+      new Error('only a change of the super admins is finished from this device this way. Nothing was sent')
+    );
+  const { company, account } = companyOf(file);
+  const mine = await doors.wallet.key({ company, account }).catch(() => null);
+  const {
+    account: accountRead,
+    change,
+    seen,
+    named,
+    joinsMissing
+  } = await superAdminChangeAgainstTheChain(doors, file, mine);
+  const all = await signaturesHandedIn(doors, file);
+  const { standing, counted } = await standingsCounted(doors, change, named, joinsMissing, all);
   const order = named.map((c) => c.address);
   let sentAny = false;
   const result = async (heldBack: string | null): Promise<SuperAdminChangeProgress> => {
@@ -779,3 +631,6 @@ export async function resumeFromAFile(doors: SuperAdminDoors, file: ProposalFile
   }
   return result(leftForTheRecords);
 }
+
+/* What a change of the super admins asks of its device is kept in its own file. */
+export type { SuperAdminDoors } from './super-admin-change-doors.js';

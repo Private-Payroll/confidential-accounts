@@ -1,35 +1,11 @@
-/**
- * **A DEPOSIT, A PAYMENT OR A CHARGE THIS DEVICE SENT AND HAS NOT YET SEEN
- * LAND, KEPT ON THIS DEVICE AND SEALED UNDER THE SIGNER'S OWN KEY.** The same
- * sealed store keeps, under its own kind, the deposit coins this device has
- * believed for a vault (`vault-coins-kept-here.ts`).
- *
- * What is kept names a coin: its nonce, its token and its amount. Anybody who
- * learns a coin's nonce and reads the chain can confirm a guessed amount, so
- * none of it is kept where it can be read without the signer. Each record is
- * sealed with AES-256-GCM under a key derived from the signer's own wrapping
- * secret, which this page holds only while the signer's keys are open and
- * never writes down. After a reload the same signer, back on the same device,
- * opens it again; the record itself never leaves this browser.
- *
- * **NOTHING OUTSIDE THE SEAL SAYS WHICH VAULT OR WHICH COIN.** A record is
- * filed under a slot derived from the same key and the vault, so the store
- * shows only that this signer keeps something, not where. The vault and the
- * kind of record are bound into the seal as well, so a record moved to another
- * slot does not open there.
- *
- * **ONE RECORD PER VAULT, AND A RECORD IS CHANGED ONLY BY WHOEVER KEPT IT.**
- * Each record carries a claim: random, made when it is first kept, and the
- * only thing outside the seal. A new record is kept only where none is; it is
- * replaced or forgotten only under the claim it was kept with. Each of the
- * three is one step of the store, so two tabs of one browser cannot overwrite
- * or forget each other's.
- */
+/* A deposit, payment or charge this device sent and has not yet seen land, and the deposit coins it believed for a
+ * vault, kept on this device sealed under the signer's own key; outside the seal only a random claim and a keyed slot. */
+import { gcm } from '@noble/ciphers/aes.js';
 import { hkdf } from '@noble/hashes/hkdf.js';
 import { hmac } from '@noble/hashes/hmac.js';
 import { sha256 } from '@noble/hashes/sha2.js';
-import { gcm } from '@noble/ciphers/aes.js';
-import { fromHex, randomBytes, toHex, utf8, type Hex } from '../../../src/core/crypto.js';
+
+import { fromHex, type Hex, randomBytes, toHex, utf8 } from '../../../src/core/crypto.js';
 
 /** The signer this device keeps records for: their seat, and the secret only they open with. */
 export interface InFlightOpener {
@@ -37,12 +13,8 @@ export interface InFlightOpener {
   readonly wrappingSecret: Hex;
 }
 
-/**
- * What is kept: a deposit this device sent, a payment, or a charge of a run to
- * its vault's period; or, under `coins`, the deposit coins this device has
- * believed for a vault (`vault-coins-kept-here.ts`). Each kind has its own
- * record per vault.
- */
+/** What is kept: a deposit this device sent, a payment, a charge of a run to its vault's period, or the deposit coins
+ * this device believed for a vault; one record of each kind per vault. */
 export type InFlightKind = 'deposit' | 'payment' | 'charge' | 'coins';
 
 /** One record as the store keeps it. Only the claim is outside the seal, and it is random. */
@@ -87,6 +59,7 @@ const SALT = utf8('vault operation in flight on this device');
 
 /** Raised when the signer's secret is not open here: nothing can be kept or read until it is. */
 export class InFlightKeysNotOpen extends Error {
+  readonly nothingWasSent = true as const;
   constructor() {
     super(
       'your keys for this company are not open on this device, so nothing about a deposit or a payment on its way ' +
@@ -140,20 +113,15 @@ export const openInFlight = <T>(
   const key = keysOf(me).seal;
   try {
     const plain = gcm(key, fromHex(sealed.iv), bound(kind, vault, sealed.claim)).decrypt(fromHex(sealed.body));
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the seal binds kind and vault, so only a record this signer kept as T opens.
     return JSON.parse(new TextDecoder().decode(plain)) as T;
   } catch {
-    return null;
+    return null; // a record this signer's key does not open is one nothing here can use: read as absent
   }
 };
 
-/**
- * **ONE KIND OF RECORD, SEALED, OVER ANY STORE.**
- *
- * A record kept in this signer's slot that their key does not open is one
- * nothing on this device can use: it is treated as absent, and a new record
- * takes its place. It names no coin anybody here can recover, and the vault's
- * own journals name every coin a deposit or a payment was about to make.
- */
+/** One kind of record, sealed, over any store; a record in this signer's slot that their key does not open is read
+ * as absent and replaced, since the vault's own journals name every coin it was about to make. */
 export function sealedOnThisDevice<T>(
   records: InFlightRecords,
   me: InFlightOpener,

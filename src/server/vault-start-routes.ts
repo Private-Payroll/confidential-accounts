@@ -5,13 +5,14 @@ import { z } from 'zod';
 import { vaultStandingIsFunded } from '../../packages/web-shared/src/vault-standing.js';
 import type { CompanyVault, SealedAccount } from '../core/types.js';
 import { messageOf } from '../core/what-was-thrown.js';
+import type { SubmittedTransaction } from '../midnight/account-deploy.js';
+import type { VaultStartingLedger } from '../midnight/vault-circuits.js';
 import {
   refusalForSecretCopy,
   refusalForSetNonceSecret,
-  refusalForStartAccountCall,
-  vaultIsTheCompanys,
-  type VaultStartingLedger
-} from '../wiring/vault-submission.js';
+  refusalForStartAccountCall
+} from '../wiring/calls-moving-nothing.js';
+import { vaultIsTheCompanys } from '../wiring/vault-funding-gate.js';
 import { personSignedInOf } from './authed.js';
 import { type CompanyVaultReads, VAULT_TX_LIMIT, vaultState } from './company-vault-reads-and-sends.js';
 import { companyScopeOf } from './request-scope.js';
@@ -113,7 +114,7 @@ export function vaultStartRoutes(r: express.Router, reads: CompanyVaultReads) {
     accountId: string,
     what: string,
     bytes: Uint8Array,
-    check: (tx: unknown) => string | null
+    check: (tx: SubmittedTransaction) => string | null
   ) => {
     const claim = await claimed(deps.store.at(companyScopeOf(res)), stepKey(key), HANDOVER_LIFETIME_MS);
     if (claim === null) {
@@ -137,11 +138,11 @@ export function vaultStartRoutes(r: express.Router, reads: CompanyVaultReads) {
       .object({
         tx: z.string().min(1).max(VAULT_TX_LIMIT),
         step: z.enum(['adoption', 'secret-run']),
-        call: z.enum(['approve', 'adopt'])
+        call: z.enum(['approve', 'adopt', 'closeDeadProposal'])
       })
       .strict()
       .safeParse(req.body);
-    if (!body.success || (body.data.step === 'secret-run' && body.data.call === 'adopt')) {
+    if (!body.success || (body.data.step === 'secret-run' && body.data.call !== 'approve')) {
       res.status(400).json({
         nothingWasSent: true,
         error: "this is not a step of a vault's start on the company's account. Nothing was sent."
@@ -154,11 +155,13 @@ export function vaultStartRoutes(r: express.Router, reads: CompanyVaultReads) {
     /* Carrying out happens once per vault; an approval once per person. */
     const key = `${at.record.vault}:${step}:${call}${call === 'approve' ? `:${personSignedInOf(res).person}` : ''}`;
     const what =
-      step === 'adoption'
-        ? call === 'approve'
+      step === 'secret-run'
+        ? "approving this vault's first secret"
+        : call === 'approve'
           ? 'approving the adoption of this vault'
-          : 'adopting this vault'
-        : "approving this vault's first secret";
+          : call === 'adopt'
+            ? 'adopting this vault'
+            : 'closing the adoption of this vault, past its time';
     await sendStep(res, key, at.account.id, what, new Uint8Array(Buffer.from(body.data.tx, 'base64')), (tx) =>
       refusalForStartAccountCall(tx, { account: at.company.address, circuit: call })
     );

@@ -1,91 +1,73 @@
 /**
- * **A SIGNER REMOVED, IN THE WALLET**, with or without a new threshold for once they are gone: raised from the seat this
- * wallet holds through the account's `propose` on the removal's payload (`removeAndSetThresholdPayload(leaf, threshold)`,
- * where 0 keeps the threshold in force), approved by the other signers through the one approval (`proposalKinds`, kind
- * `removal`), and carried out by the one carry step through `removeSignerAndSetThreshold` once the chain counts the
- * approvals a change of who is seated needs. At a bar of one the raise is carried out in the same window.
- *
- * The removal itself is the shared device code's (`removeSignerOnDevice`): the retirement of the leaving seat in the
- * company's directory, built and signed at the raise, signed again with every approval, filed and anchored before the
- * chain is asked; the leaving seat's filings judged; the company's key changed once the removal is carried out. This
- * file gives it the wallet's own doors (`removalDoorsFor`) and the checks made before anything is built.
- *
- * Every fact a check rests on is read from the chain through this wallet's own indexer (the seats, the threshold, the
- * bars, the vaults the account holds, and every open run a removal has outrun) or from the company's records this wallet
- * opens (who may approve each vault's runs), never from the service. A removal the chain would refuse when it is carried
- * out, or one that would leave a vault unable to pay, is refused before anything is built (`refuseARemovalHere`, at the
- * first step), and the shared code checks it again before the raise, every approval and the carrying out.
- *
- * **WHERE THE VAULT SECRETS' CHANGE PLUGS IN**: `RemoveSignerReach.afterCarried`, run by the removal's carrying out
- * once the chain has taken the leaf off, from this action and from the one approval alike, on the company read again
- * after its key change; the page is told the key change's state and how many vaults ended in each state. No page asks
- * for this action yet.
+ * A signer removed in the wallet, with or without a new threshold: raised, approved and carried out by the shared device
+ * code (`removeSignerOnDevice`) through this wallet's own doors, checked first from its own read of the chain.
  */
-import type { ActIntent } from 'midnight-identity/profile/request';
 import type { AccountGovernance } from 'midnight-identity/profile/records-key';
-import type { Hex } from '../../../../src/core/crypto.js';
-import { isSignerRole, type SignerRole } from '../../../../src/core/roles.js';
-import { removalRefusal } from '../../../../src/core/vault-approvers.js';
-import type { GovernanceOnTheWire } from '../../../../packages/web-shared/src/governed-call-builder.js';
-import { nothingWasSentBy, withCompanyKeys } from '../../../../packages/web-shared/src/governed-call-on-device.js';
+import type { ActIntent } from 'midnight-identity/profile/request';
+
+import { directoryChangeFiledHere } from '../../../../packages/web-shared/src/anchored-on-the-way-in.js';
 import type { ThresholdChangeSteps } from '../../../../packages/web-shared/src/company-change-on-device.js';
+import type { RoundChangeOnTheWire } from '../../../../packages/web-shared/src/governed-call-builder.js';
+import { nothingWasSentBy, withCompanyKeys } from '../../../../packages/web-shared/src/governed-call-on-device.js';
 import {
   ApprovalNotOwed,
   WithdrawnWhileSent
 } from '../../../../packages/web-shared/src/proposal-approved-on-device.js';
+import { anchorTheRecordsHere } from '../../../../packages/web-shared/src/records-anchored-here.js';
+import { removalApproversHere } from '../../../../packages/web-shared/src/removal-approvers-here.js';
+import { openTheRoundHere } from '../../../../packages/web-shared/src/round-opened-here.js';
 import { removalsOpenHere } from '../../../../packages/web-shared/src/seats-leaving-here.js';
 import {
-  removeSignerOnDevice,
   type RemovalDoors,
-  type RemovalOutcome
+  type RemovalOutcome,
+  removeSignerOnDevice
 } from '../../../../packages/web-shared/src/signer-removed-on-device.js';
-import { anchorTheRecordsHere } from '../../../../packages/web-shared/src/records-anchored-here.js';
-import { directoryChangeFiledHere } from '../../../../packages/web-shared/src/anchored-on-the-way-in.js';
-import { openTheRoundHere } from '../../../../packages/web-shared/src/round-opened-here.js';
-import { treeKeptHere } from '../../../../packages/web-shared/src/tree-kept-here.js';
-import { removalApproversHere } from '../../../../packages/web-shared/src/removal-approvers-here.js';
 import { attestedIn, leaversStatementIn } from '../../../../packages/web-shared/src/vault-page-doors.js';
 import type { VaultBuilderClient } from '../../../../packages/web-shared/src/vault-worker-client.js';
-import { approversHere, runsOutrunHere } from './approvers-here.js';
+import { type Hex, HEX64 as LEAF } from '../../../../src/core/crypto.js';
+import { isSignerRole, type SignerRole } from '../../../../src/core/roles.js';
+import { removalRefusal } from '../../../../src/core/vault-approvers.js';
+import { messageOf } from '../../../../src/core/what-was-thrown.js';
+import { payKeyCircuitsHere } from '../../../../src/midnight/pay-key-commitment.js';
+import { admittedSeatsHere, approversHere, runsOutrunHere } from './approvers-here.js';
 import {
+  type CompanyChain,
+  type CompanyReach,
   companyReachFor,
   governanceDoorsFor,
   governanceRecordsFor,
-  keptReach,
-  type CompanyChain,
-  type CompanyReach
+  keptReach
 } from './company-reach.js';
-import { type Handed } from './hand-over-in-the-wallet.js';
 import {
-  codeOfError,
-  StepRefused,
   type ActionDefinition,
   type ActionStep,
+  codeOfError,
   type ShownLine,
   type StepContext,
+  StepRefused,
   type Words
 } from './definition.js';
-import type { VaultsChangedTold } from './vault-secrets-changed-here.js';
+import { type Handed } from './hand-over-in-the-wallet.js';
+import { removed } from './holders-moved-here.js';
 import {
+  type ApprovalStop,
   approving,
+  type CarryOut,
   carryStep,
   onTheChain,
-  type ApprovalStop,
-  type CarryOut,
   type ProposalKind,
   type RoundHere
 } from './proposal-kinds.js';
-import { ActionStopped } from './run.js';
-import { removed } from './holders-moved-here.js';
 import { removalReachFor, rosterForARemovalHere, UNREAD_SEAT_NAME } from './roster-for-a-removal.js';
-import { anchorDoorsIn, rotationDoorsIn, UPKEEP_CHECK, upkeepShown, upkeepSteps } from './upkeep.js';
+import { ActionStopped } from './run.js';
+import { UPKEEP_CHECK, upkeepShown, upkeepSteps } from './upkeep.js';
+import { anchorDoorsIn } from './upkeep-anchor-doors.js';
+import { rotationDoorsIn } from './upkeep-rotation-doors.js';
+import type { VaultsChangedTold } from './vault-secrets-changed-here.js';
 
 /**
- * **THE POINT THE VAULT SECRETS' CHANGE PLUGS IN.** Run once for a removal this wallet found carried out on the chain
- * (the leaf taken off, its retirement filed and anchored), after the company's key change was tried, before the step
- * reports. It gets the step's context, the company as this wallet reads it again after that key change, and the leaf
- * removed with the proposal that removed it, and answers how many vaults ended in each state. The removal on the chain
- * stands whatever it answers or throws.
+ * Run once for a removal found carried out on the chain, after the company's key change was tried, on the company read
+ * again: answers how many vaults ended in each state. The removal stands whatever it answers or throws.
  */
 export type AfterRemovalCarried = (
   ctx: StepContext,
@@ -122,7 +104,6 @@ export interface RemoveSignerReach {
 export const REMOVE_SIGNER_STATE = {
   waiting: 'waiting-for-approvals',
   atItsBar: 'ready-to-carry',
-  retirement: 'waiting-for-the-retirement',
   carried: 'carried-out'
 } as const;
 
@@ -139,8 +120,7 @@ const why = (key: string, values?: Readonly<Record<string, string | number>>): W
   key: `act.remove-signer.why.${key}`,
   ...(values === undefined ? {} : { values })
 });
-const said = (e: unknown): string => String((e as Error)?.message ?? e);
-const LEAF = /^[0-9a-f]{64}$/u;
+const said = (e: unknown): string => messageOf(e);
 const WHOLE = /^(0|[1-9][0-9]{0,8})$/u;
 
 type Asked = { readonly leaf: Hex; readonly threshold: number; readonly becomes?: SignerRole };
@@ -156,18 +136,15 @@ const askedOf = (intent: ActIntent): Asked | Words => {
 };
 
 /** Whether a proposal this wallet opened removes exactly the leaf asked, at exactly the threshold asked. */
-const isAsked = (g: GovernanceOnTheWire | undefined, a: Asked): boolean =>
+const isAsked = (g: RoundChangeOnTheWire | undefined, a: Asked): boolean =>
   g !== undefined &&
   g.kind === 'remove-signer' &&
   g.leaf.toLowerCase() === a.leaf &&
   Number(g.threshold ?? '0') === a.threshold;
 
 /**
- * **A REMOVAL THE CHAIN WOULD REFUSE, OR ONE THAT WOULD LEAVE A VAULT UNABLE TO PAY, IS REFUSED HERE** (`removalRefusal`),
- * from the seats, the threshold and the bars the chain holds, the vaults the account holds, who may approve each vault's
- * runs as the company's roster says, counted at the bands of the spending policies in force exactly as the device's check
- * before each send counts them (`removalApproversHere`), and every open run a removal has outrun. The roster is read as
- * a removal reads it (`rosterForARemovalHere`), so a seat it names no one for can still be removed.
+ * Refuses (`RemovalRefused`) a removal the chain would refuse or that would leave a vault unable to pay, from the chain,
+ * the roster as a removal reads it (`rosterForARemovalHere`) and every open run a removal has outrun.
  */
 export const refuseARemovalHere = async (r: CompanyReach, a: Asked): Promise<void> => {
   const rr = removalReachFor(r, a.leaf);
@@ -195,10 +172,8 @@ export const refuseARemovalHere = async (r: CompanyReach, a: Asked): Promise<voi
 type Leaving = { readonly name: string };
 
 /**
- * Reads whose seat `a` takes from the company's list of signers this wallet opens with the seat's keys, and the lines
- * the window shows for the person to confirm: the name and the leaf, and the threshold it leaves the company at. A seat
- * the network shows and the list names no one for (`rosterForARemovalHere`) is named by fixed words and its leaf, and
- * those words are the name sealed. Refuses a leaf that list holds no seat for, before anything is sent.
+ * Whose seat `a` takes, from the list of signers this wallet opens, with the lines the person confirms; a seat the list
+ * names no one for is named by fixed words and its leaf. Refuses a leaf the list holds no seat for.
  */
 const leavingRead = async (
   r: CompanyReach,
@@ -236,9 +211,8 @@ const leavingRead = async (
 };
 
 /**
- * The line the window adds where a removal of this seat was raised before and closed without being carried out, so the
- * person knows confirming raises a new one. Only words: where that read cannot be made no line is added and nothing is
- * refused, since the device checks the removal in full before every send.
+ * The line the window adds where a removal of this seat was raised before and closed without being carried out. Only
+ * words: where that read cannot be made no line is added, since the device checks the removal before every send.
  */
 const withdrawnBeforeOf = async (doors: RemovalDoors, r: CompanyReach, a: Asked): Promise<Words[]> => {
   let ids: string[];
@@ -258,19 +232,16 @@ const withdrawnBeforeOf = async (doors: RemovalDoors, r: CompanyReach, a: Asked)
 
 /** Whose seat the person confirmed, as the first step read it; refused when nothing was read. */
 const leavingOf = (round: RoundHere, whyOf: (k: string, v?: Readonly<Record<string, string>>) => Words): Leaving => {
-  const read = round.read as Leaving | undefined;
-  if (read === undefined || typeof read.name !== 'string') {
+  const read = round.read;
+  if (typeof read !== 'object' || read === null || !('name' in read) || typeof read.name !== 'string') {
     throw new StepRefused(whyOf('not-read'));
   }
-  return read;
+  return { name: read.name };
 };
 
 /**
- * **THE WALLET'S DOORS FOR A REMOVAL**: the governance doors every change uses, and what a removal needs beyond them,
- * each from this wallet's own reads: the leaving seat's records-key statement from the roster it opened; the directory
- * change filed and anchored at once, and the directory anchored, through the anchor the upkeep uses; the directory
- * changes kept on this device; and the company's key changed once the removal is carried out. Each that sends sets
- * `handed.over`. The anchor and key doors are read only when a removal reaches them.
+ * The wallet's doors for a removal: the governance doors, plus the leaving seat's statement, the directory's change and
+ * anchor, the changes kept here and the company key's change, each from this wallet's own reads; each send sets `handed.over`.
  */
 export function removalDoorsFor(
   r: CompanyReach,
@@ -286,6 +257,7 @@ export function removalDoorsFor(
     ...governanceDoorsFor(r, sleep, handed, o),
     /* The vault check the shared code runs at the raise, every approval and the carrying out counts every open run. */
     approvers: () => approversHere(r, () => runsOutrunHere(r), { removal: true }),
+    admittedSeats: () => admittedSeatsHere(r),
     leaversStatement: async (seat) => leaversStatementIn(attestedIn(await r.roster()), seat, r.label, r.account),
     directoryChange: async (change, signedFor) => {
       handed.over = true;
@@ -295,12 +267,13 @@ export function removalDoorsFor(
       handed.over = true;
       return anchorTheRecordsHere(await anchored());
     },
-    kept: treeKeptHere().changes,
     companyKey: {
       filings: async () => (await rotating()).filings(),
       served: async () => (await rotating()).served(),
-      released: () => r.companyKey,
-      askTheWallet: async () => r.companyKey,
+      payKeyOpened: async (copy, ask) => (await rotating()).payKeyOpened(copy, ask),
+      payKeyCircuits: payKeyCircuitsHere,
+      account: r.account.toLowerCase() as Hex,
+      onChain: async () => (await rotating()).onChain(),
       waiting: async () => (await rotating()).waiting!(),
       admitted: async () => (await rotating()).admitted!(),
       revoked: async () => (await rotating()).revoked(),
@@ -370,9 +343,8 @@ const stoppedAs = (
 };
 
 /**
- * Carries the removal out, once the carry step has read it at its bar; then changes the vault secrets on the company read
- * again, and tells the page the company key's change and how many vaults ended in each state. A change that could not
- * start is told as `not-started`: the removal stands, and the next upkeep or a press of the change finishes it.
+ * Carries the removal out, then changes the vault secrets on the company read again and tells the page how each ended;
+ * a change that could not start is told as `not-started`, and the next upkeep or a press of the change finishes it.
  */
 const carryOutFor =
   (reach: Pick<RemoveSignerReach, 'pause' | 'waitMs' | 'everyMs' | 'afterCarried' | 'beforeCarried'>): CarryOut =>
@@ -388,10 +360,6 @@ const carryOutFor =
       approveOnly: round.chainId,
       carryOnly: true
     });
-    if (out.state === 'waiting-for-the-retirement') {
-      ctx.tell({ retirementSigned: out.signed, retirementNeeded: out.needed });
-      return { state: REMOVE_SIGNER_STATE.retirement };
-    }
     if (out.state !== 'done') {
       throw Object.assign(
         new Error(
@@ -410,11 +378,8 @@ const carryOutFor =
       });
     } catch (e) {
       /*
-       * The chain has carried the removal out, so nothing here undoes it or hides it: whatever stopped the change, a person's
-       * Stop included, the removal is told as carried out and the change as not started. A Stop still ends the action at
-       * the next step; the change is made by a staying signer's press, or finished by the upkeep where it was raised.
-       * What kind of stop it was is told as a code, never its message, which the page's outcome cannot carry; a Stop
-       * the person pressed is told with none.
+       * The chain has carried the removal out, so nothing here undoes or hides it: the change is told as not started, with
+       * the stop's code (never its message) unless the person pressed Stop; a staying signer or the upkeep finishes it.
        */
       ctx.tell(
         e instanceof ActionStopped
@@ -444,14 +409,8 @@ const removalShown = (intent: ActIntent): ShownLine[] => {
 };
 
 /**
- * **A REMOVAL, AS THE ONE APPROVAL KNOWS IT** (kind `removal`): the proposal opened from the company's records must
- * remove exactly the leaf the page showed at exactly the threshold it showed, and that leaf must be a seat the company's
- * list of signers, as this wallet opens it, holds: the window names whose seat it is from that list, never by the page's
- * word, in the first step and before anything is sent, and goes on only on the person's Confirm; the approval and the
- * carrying out seal the name confirmed. A seat the list does not hold is approved by nobody here; it is judged at the approvals a change of
- * who is seated needs, the higher of that and what the chain's hold says it needed when raised; approving it signs the
- * retirement it carries; it is carried out by the one carry step, which then changes the vault secrets
- * (`afterCarried`).
+ * A removal as the one approval knows it: it must remove exactly the leaf and threshold the page showed, of a seat the
+ * signers' list this wallet opens holds, named from that list before anything is sent; carried out by the one carry step.
  */
 export function removalKind(
   reach: Pick<RemoveSignerReach, 'pause' | 'waitMs' | 'everyMs' | 'afterCarried' | 'beforeCarried'>
@@ -477,7 +436,7 @@ export function removalKind(
       if ('key' in a) throw new StepRefused(a);
       const id = intent.fields['proposal']!;
       const doors = doorsOf(r, reach, ctx, { over: false }, a.leaf);
-      let governance: GovernanceOnTheWire | undefined;
+      let governance: RoundChangeOnTheWire | undefined;
       let chainId: string;
       let summary: string;
       try {
@@ -492,7 +451,7 @@ export function removalKind(
           false,
           'remove-signer'
         );
-        governance = opened.governance as GovernanceOnTheWire | undefined;
+        governance = opened.governance;
         chainId = opened.chainId;
         summary = opened.summary;
       } catch (e) {
@@ -540,12 +499,8 @@ export function removalKind(
 }
 
 /**
- * **THE REMOVAL ACTION**: read the company and this seat, and whose seat the removal takes from the company's list of
- * signers, which the window shows for the person to confirm before anything is sent; the upkeep, the raise (checked first, then proposed, with this
- * seat's signature over the retirement handed at once), the one carry step, the upkeep again. The page names the
- * company, the leaf and, where it changes, the threshold; it is told where the removal got to, its approvals and the
- * approvals it needs, read from the chain, and, once it is carried out, the company key's change and how many vaults
- * ended in each state of their secret's change.
+ * The removal action: read the company and whose seat it takes, for the person to confirm before anything is sent; the
+ * upkeep, the raise (checked first), the one carry step, the upkeep again, telling the page where it got to.
  */
 export function removeSignerAction(reach: RemoveSignerReach): ActionDefinition {
   return Object.freeze({
@@ -581,13 +536,14 @@ export function removeSignerAction(reach: RemoveSignerReach): ActionDefinition {
           const r = await read.at(ctx);
           const a = askedOf(intent);
           if ('key' in a) throw new StepRefused(a);
-          /* A removal the chain would refuse is refused here, before the person is asked to confirm it. */
+          /* A removal the chain would refuse, or a roster that cannot be read, is refused here, before the person is asked to confirm it. */
+          let named: Awaited<ReturnType<typeof leavingRead>>;
           try {
             await refuseARemovalHere(r, a);
+            named = await leavingRead(r, a, (k, v) => why(k === 'no-such-seat' ? 'no-such-seat-to-raise' : k, v));
           } catch (e) {
-            stoppedAs(e, { over: false }, 'not-raised', why);
+            return stoppedAs(e, { over: false }, 'not-raised', why);
           }
-          const named = await leavingRead(r, a, (k, v) => why(k === 'no-such-seat' ? 'no-such-seat-to-raise' : k, v));
           await ctx.confirm([
             ...named.confirm,
             ...(await withdrawnBeforeOf(doorsOf(r, reach, ctx, { over: false }, a.leaf), r, a))
@@ -609,14 +565,6 @@ export function removeSignerAction(reach: RemoveSignerReach): ActionDefinition {
             out = await onDevice(doorsOf(r, reach, ctx, handed, a.leaf), r, a, leaving, { stopBeforeCarry: true });
           } catch (e) {
             return stoppedAs(e, handed, 'not-raised', why);
-          }
-          if (out.state === 'waiting-for-the-retirement') {
-            ctx.tell({
-              state: REMOVE_SIGNER_STATE.retirement,
-              retirementSigned: out.signed,
-              retirementNeeded: out.needed
-            });
-            return;
           }
           if (out.round === null)
             throw new StepRefused(

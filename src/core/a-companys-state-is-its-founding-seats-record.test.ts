@@ -1,14 +1,19 @@
 /** A company made on its founding signer's device keeps its state only as the first record that signer's seat signed, and the service reads its copy from it. */
+import { FieldKeyError } from 'midnight-identity/profile/field-key';
 import { describe, expect, it } from 'vitest';
 
+import { accountStartOf, assetBlindingOf } from '../midnight/commitments.js';
 import { type SealedCompanyRecord, signCompanyFiling } from '../midnight/sealed-record-wire.js';
 import { companyLabelFrom } from '../testing/branded-ids.js';
 import { foundTheCompanyHere } from './company-founding.js';
+import { companyKeyOfPayKey } from './company-key.js';
 import { type Hex, newSigningKeypair, newWrappingKeypair, unwrapKey, wrapKey } from './crypto.js';
+import { newStateBlinding } from './founding-parts.js';
 import { foundingStateRefusal, signedFoundingState, stateRecordId } from './founding-state.js';
 import { openRoster } from './roster-record.js';
 
 const LABEL = companyLabelFrom(`co_${'3d'.repeat(32)}`);
+const FIRST_PAY_KEY: Hex = `${'2a'.repeat(31)}00`;
 
 const founded = () => {
   const signing = newSigningKeypair();
@@ -19,7 +24,10 @@ const founded = () => {
     userId: 'usr_founder',
     label: LABEL,
     seat: { signingPublicKey: signing.publicKey, wrappingPublicKey: wrapping.publicKey, leaf: '4e'.repeat(32) },
-    signingSecret: signing.secret
+    signingSecret: signing.secret,
+    firstPayKey: FIRST_PAY_KEY,
+    assetBlindingOf,
+    startOf: accountStartOf
   });
   const viewingKey = unwrapKey(f.account.wrappedKeys[0]!, wrapping.secret) as Hex;
   return { f, signing, viewingKey };
@@ -105,7 +113,10 @@ describe('THE FIRST STATE, AS ITS FOUNDING SEAT SIGNED IT', () => {
           wrappingPublicKey: newWrappingKeypair().publicKey,
           leaf: '4e'.repeat(32)
         },
-        signingSecret: signing.secret
+        signingSecret: signing.secret,
+        firstPayKey: FIRST_PAY_KEY,
+        assetBlindingOf,
+        startOf: accountStartOf
       })
     ).toThrow(/is not the one its secret makes/);
   });
@@ -118,5 +129,23 @@ describe('THE FIRST ROSTER, AS ITS FOUNDING SEAT SIGNED IT', () => {
     /* RED WHEN: the device that founds the company writes a role into its roster, a second place a seat's role is held. */
     expect(seat).toMatchObject({ name: 'Priya', userId: 'usr_founder' });
     expect(seat).not.toHaveProperty('role');
+  });
+});
+
+describe("THE COMPANY'S FIRST PAY KEY", () => {
+  it('is refused unless it is one field element, so no company is made with a key its circuits refuse', () => {
+    /* RED WHEN: a company is made with a first pay key whose last byte is set. */
+    const unshaped = `${'2a'.repeat(31)}01`;
+    expect(() => newStateBlinding(assetBlindingOf, unshaped)).toThrow(FieldKeyError);
+    expect(newStateBlinding(assetBlindingOf, FIRST_PAY_KEY).payRecordKey).toBe(FIRST_PAY_KEY);
+  });
+
+  it('derives the first company key and the first payout seed from it, so a holder of that key rebuilds both', () => {
+    const { viewingKey } = founded();
+    const blinding = newStateBlinding(assetBlindingOf, FIRST_PAY_KEY);
+    /* RED WHEN: the founding device makes its first company key at random (broken: newSymmetricKey). */
+    expect(viewingKey).toBe(companyKeyOfPayKey(FIRST_PAY_KEY));
+    /* RED WHEN: the state keeps a payout seed beside the pay key every seed derives from. */
+    expect(Object.keys(blinding).sort()).toEqual(['assetBlinding', 'payRecordKey']);
   });
 });

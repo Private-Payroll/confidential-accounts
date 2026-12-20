@@ -1,117 +1,114 @@
-/**
- * **THE TREE OF A SECRET'S SEALED COPIES, AS SIGNERS APPROVE IT AND AS EACH
- * COPY IS WRITTEN AGAINST IT.**
- *
- * When a vault's nonce secret is set, every signer is given a copy of it sealed
- * to a key their own recovery words derive, and each copy is kept on the
- * chain, so a signer with nothing but their words can open the secret again.
- * The signers approve one root over all of the copies and how many there are;
- * then each copy is written on its own, by anyone, and the vault checks it
- * against that root. One copy that cannot be written holds up no other, and
- * the vault takes no money until every one is in.
- *
- * The tree has ten levels, as deep as the account's own tree of signers, so it
- * holds one copy for every signer the account can seat. Places past the last
- * copy hold zero, which no copy's leaf can equal, so nothing can be written
- * there; the run is set with the path to the first of them (`edge`), which
- * shows the vault every place from the count on is empty, so no copy sits past
- * the count and none can be left unwritten when the count reaches zero.
- *
- * The leaf and node functions are the vault's own (`copyLeafOf`,
- * `copyNodeOf`), run here exactly as the circuit runs them, so a root built
- * here is the root the vault checks.
- */
+/** The tree of a secret's sealed copies, built on the ledger's own bounded Merkle tree, as the vault checks it. */
+import {
+  CompactTypeBytes,
+  CompactTypeMerkleTreeDigest,
+  CompactTypeMerkleTreePath,
+  type MerkleTreePath,
+  type MerkleTreePathEntry,
+  StateBoundedMerkleTree
+} from '@midnight-ntwrk/compact-runtime';
 
-/** How many levels the tree of copies has. The vault's `writeSecretCopy` takes a path of exactly this many steps. */
+import { bytesOfCells, SEALED_KEY_BYTES } from './on-chain-seal.js';
+
+/** How many levels the tree of copies has; the vault's `writeSecretCopy` takes a path of exactly this many steps. */
 export const COPIES_TREE_DEPTH = 10;
 
-/** The most copies one secret's tree holds. */
+/** The most copies one secret can have: one for each signer the account can seat. */
 export const MOST_COPIES = 2 ** COPIES_TREE_DEPTH;
 
-/** One signer's sealed copy, as the vault stores it: four parts, found by the reader's key. */
+/** One seat's sealed copy: the seat's leaf and the cells sealed to its key. */
 export interface SealedCopy {
   readonly reader: Uint8Array;
   readonly parts: readonly Uint8Array[];
 }
 
-/** One level of a copy's path: the node beside it, and whether the copy's side is the left one. */
+/** One step of a path as devices keep it: the sibling's digest and whether the path goes left. */
 export interface CopyStep {
   readonly sibling: bigint;
   readonly goesLeft: boolean;
 }
 
-/** What the signers approve, and what each copy is written with. */
+/** A tree of copies: its root's digest, its count, each copy's leaf and path, and the path to the first empty place. */
 export interface CopiesTree {
-  /** The root the secret run approves. */
-  readonly root: Uint8Array;
-  /** How many copies the run approves, so the vault knows when every one is in. */
+  readonly root: bigint;
   readonly count: bigint;
-  /** Each copy's path, in the order the copies were given. */
+  readonly leaves: readonly Uint8Array[];
   readonly paths: readonly (readonly CopyStep[])[];
-  /**
-   * The path to the first place past the last copy, which the vault checks is empty with
-   * everything to its right. A tree with every place full has no such place, and the vault
-   * reads no edge for it; this is then the path to place 0, which it does not check.
-   */
   readonly edge: readonly CopyStep[];
 }
 
-/** The vault's own functions this tree is built from. */
+/** The vault's own leaf of a copy, so a root built here is the root the vault checks. */
 export interface CopiesTreeCircuits {
-  copyLeafOf(commitment: Uint8Array, reader: Uint8Array, parts: Uint8Array[]): bigint;
-  copyNodeOf(left: bigint, right: bigint): bigint;
-  copiesRootOf(leaf: bigint, path: CopyStep[]): Uint8Array;
+  copyLeafOf(commitment: Uint8Array, reader: Uint8Array, parts: Uint8Array[]): Uint8Array;
 }
 
+const LEAF = new CompactTypeBytes(32);
+const PATH = new CompactTypeMerkleTreePath(COPIES_TREE_DEPTH, LEAF);
+
+const stepsOf = (tree: StateBoundedMerkleTree, index: bigint, leaf: Uint8Array): CopyStep[] => {
+  const path = tree.pathForLeaf(index, { value: LEAF.toValue(leaf), alignment: LEAF.alignment() });
+  return PATH.fromValue(path.value).path.map((e) => ({ sibling: e.sibling.field, goesLeft: e.goes_left }));
+};
+
+// A path's siblings do not depend on its own leaf, and the ledger gives paths only to filled places, so the empty
+// place at `count` is filled with a stand-in in a copy of the tree whose root is never used.
+const edgeOf = (tree: StateBoundedMerkleTree, count: bigint): CopyStep[] => {
+  const stand = new Uint8Array(32).fill(1);
+  return stepsOf(
+    tree.update(count, { value: LEAF.toValue(stand), alignment: LEAF.alignment() }).rehash(),
+    count,
+    stand
+  );
+};
+
+/** The path entries the vault's circuits take, from the steps a device keeps. */
+export const pathEntriesOf = (steps: readonly CopyStep[]): MerkleTreePathEntry[] =>
+  steps.map((s) => ({ sibling: { field: s.sibling }, goes_left: s.goesLeft }));
+
+/** A path the vault's circuits take, from a copy's leaf and the steps a device keeps. */
+export const copyPathOf = (leaf: Uint8Array, steps: readonly CopyStep[]): MerkleTreePath<Uint8Array> => ({
+  leaf,
+  path: pathEntriesOf(steps)
+});
+
 /**
- * **THE TREE OVER `copies`, FOR THE SECRET `commitment` NAMES.** Refuses no
- * copies and more than the tree holds, and a copy that is not four parts of
- * thirty-two bytes, before anything is approved.
+ * The tree of `copies` for the secret committed to by `commitment`, in the order given.
+ * @throws Error for no copies, more than the tree holds, or a copy that is not a 32-byte seat and its cells
+ * (ChainCellsRefused for the cells).
  */
 export function copiesTreeOf(
   circuits: CopiesTreeCircuits,
   commitment: Uint8Array,
-  copies: readonly SealedCopy[],
+  copies: readonly SealedCopy[]
 ): CopiesTree {
-  if (copies.length === 0) {
+  if (copies.length === 0)
     throw new Error('a secret with no sealed copy can be opened by nobody. Nothing is approved.');
-  }
-  if (copies.length > MOST_COPIES) {
-    throw new Error(`the tree of sealed copies holds at most ${MOST_COPIES}, one for each signer the account can seat, `
-      + `and ${copies.length} were given. Nothing is approved.`);
-  }
+  if (copies.length > MOST_COPIES)
+    throw new Error(
+      `the tree of sealed copies holds at most ${MOST_COPIES}, one for each signer the account can seat, ` +
+        `and ${copies.length} were given. Nothing is approved.`
+    );
   for (const c of copies) {
-    if (!(c.reader instanceof Uint8Array) || c.reader.length !== 32
-      || c.parts.length !== 4 || c.parts.some((p) => !(p instanceof Uint8Array) || p.length !== 32)) {
-      throw new Error('a sealed copy is a 32-byte reader key and four 32-byte parts, and this is not one. Nothing is approved.');
-    }
+    if (!(c.reader instanceof Uint8Array) || c.reader.length !== 32)
+      throw new Error('a sealed copy names a 32-byte seat, and this does not. Nothing is approved.');
+    bytesOfCells(c.parts, SEALED_KEY_BYTES);
   }
-  /* The empty subtree at each level: zero leaves, then each level's node over two of the level below. */
-  const empty: bigint[] = [0n];
-  for (let l = 0; l < COPIES_TREE_DEPTH; l++) empty.push(circuits.copyNodeOf(empty[l]!, empty[l]!));
-
-  const levels: bigint[][] = [copies.map((c) => circuits.copyLeafOf(commitment, c.reader, [...c.parts]))];
-  for (let l = 0; l < COPIES_TREE_DEPTH; l++) {
-    const below = levels[l]!;
-    const here: bigint[] = [];
-    for (let i = 0; i < below.length; i += 2) {
-      here.push(circuits.copyNodeOf(below[i]!, i + 1 < below.length ? below[i + 1]! : empty[l]!));
-    }
-    levels.push(here);
-  }
-  const pathTo = (index: number): CopyStep[] => {
-    const path: CopyStep[] = [];
-    let at = index;
-    for (let l = 0; l < COPIES_TREE_DEPTH; l++) {
-      const level = levels[l]!;
-      const beside = at ^ 1;
-      path.push({ sibling: beside < level.length ? level[beside]! : empty[l]!, goesLeft: (at & 1) === 0 });
-      at >>= 1;
-    }
-    return path;
+  const leaves = copies.map((c) => circuits.copyLeafOf(commitment, c.reader, [...c.parts]));
+  const tree = leaves
+    .reduce(
+      (t, leaf, i) => t.update(BigInt(i), { value: LEAF.toValue(leaf), alignment: LEAF.alignment() }),
+      new StateBoundedMerkleTree(COPIES_TREE_DEPTH)
+    )
+    .rehash();
+  const root = tree.root();
+  if (root === undefined)
+    throw new Error('the root of the sealed copies could not be worked out. Nothing is approved.');
+  const count = BigInt(copies.length);
+  return {
+    root: CompactTypeMerkleTreeDigest.fromValue(root.value).field,
+    count,
+    leaves,
+    paths: leaves.map((leaf, i) => stepsOf(tree, BigInt(i), leaf)),
+    edge: count < MOST_COPIES ? edgeOf(tree, count) : stepsOf(tree, 0n, leaves[0]!)
   };
-  const paths = copies.map((_, index) => pathTo(index));
-  const root = circuits.copiesRootOf(levels[0]![0]!, paths[0]!);
-  const edge = pathTo(copies.length < MOST_COPIES ? copies.length : 0);
-  return { root, count: BigInt(copies.length), paths, edge };
 }

@@ -175,9 +175,8 @@ const aRetry = async (c: Company, indices: number[], w: { opensAt: number; close
     vault: VAULT,
     made: {
       kind: 'payroll' as const,
-      seeds: c.here.seeds,
-      payKey: c.here.payKey,
-      identity: { accountId: c.account, runId: leg.runId, epoch: leg.epoch },
+      payKeys: [c.here.payKey],
+      identity: { accountId: c.account, runId: leg.runId, payKeyEpoch: leg.payKeyEpoch },
       facts: leg.facts,
       records: leg.records ?? [],
       asset: PRIVATE.code,

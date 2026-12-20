@@ -1,10 +1,16 @@
 // @vitest-environment jsdom
-import { aViewOf } from './page-view.test-support.js';
+import type * as keyringModule from 'vaults-web-shared/keyring.js';
+import type * as serviceTransportModule from 'vaults-web-shared/service-transport.js';
 import { describe, expect, it, vi } from 'vitest';
-import { SEED_ASSETS } from '../../../../src/core/assets.js';
-import { ACT_REFUSAL } from './refusals.js';
-import { TERMS } from './invite.js';
 
+import { SEED_ASSETS } from '../../../../src/core/assets.js';
+import type * as filingJudgeModule from './filing-judge.js';
+import { TERMS } from './invite.js';
+import { aViewOf } from './page-view.test-support.js';
+import { ACT_REFUSAL } from './refusals.js';
+import type * as sessionModule from './session.js';
+
+const LABEL = `co_${'c1'.repeat(32)}`;
 /*
  * THE PEOPLE PAGE'S WALLET ACTS: what is asked of the wallet to admit a person and to change one, what the page checks before it
  * asks, and what the wallet's stops come to in the page's codes.
@@ -13,18 +19,18 @@ const kr = vi.hoisted(() => ({
   user: { id: 'u1' } as { id: string } | null,
   acts: [] as Record<string, string>[],
   ended: { of: 'done', steps: 1, relayed: 0 } as unknown,
-  named: { companyLabel: 'label-1', contractAddress: 'c0'.repeat(32) } as unknown,
+  named: { companyLabel: `co_${'c1'.repeat(32)}`, contractAddress: 'c0'.repeat(32) } as unknown,
   calls: 0,
   throws: null as Error | null
 }));
 /* The page's own judges and view, kept as one module across each load of the code under test, so a view a test opens is the one it reads. */
 vi.mock('./filing-judge.js', async (real) => ({
-  ...(await real<typeof import('./filing-judge.js')>())
+  ...(await real<typeof filingJudgeModule>())
 }));
 vi.mock('vaults-web-shared/keyring.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/keyring.js')>()),
+  ...(await real<typeof keyringModule>()),
   currentUser: () => kr.user,
-  forgetLocally: () => {},
+  forgetLocally: () => undefined,
   resumeSession: async () => null,
   actOnACompanyInTheWallet: async (intent: Record<string, string>) => {
     kr.calls += 1;
@@ -35,7 +41,7 @@ vi.mock('vaults-web-shared/keyring.js', async (real) => ({
 }));
 vi.mock('vaults-web-shared/service-transport.js', async (real) =>
   (await import('./service-in-memory.test-support.js')).withTheView({
-    ...(await real<typeof import('vaults-web-shared/service-transport.js')>()),
+    ...(await real<typeof serviceTransportModule>()),
     api: async () => kr.named
   })
 );
@@ -77,7 +83,7 @@ describe('admitting a person', () => {
       {
         name: m.PERSON_ACT.admit,
         record: COMPANY,
-        company: 'label-1',
+        company: LABEL,
         account: 'c0'.repeat(32),
         kind: 'employee',
         person: 'emp_ana',
@@ -104,7 +110,7 @@ describe('admitting a person', () => {
       {
         name: m.PERSON_ACT.admit,
         record: COMPANY,
-        company: 'label-1',
+        company: LABEL,
         account: 'c0'.repeat(32),
         kind: 'employee',
         person: 'emp_bo',
@@ -178,7 +184,7 @@ describe('changing a person', () => {
   const base = {
     name: 'change-person',
     record: COMPANY,
-    company: 'label-1',
+    company: LABEL,
     account: 'c0'.repeat(32),
     kind: 'employee',
     person: 'emp_ana',
@@ -358,7 +364,7 @@ describe('admitting a vendor', () => {
     const base = {
       name: m.PERSON_ACT.admit,
       record: COMPANY,
-      company: 'label-1',
+      company: LABEL,
       account: 'c0'.repeat(32),
       kind: 'vendor'
     };
@@ -378,7 +384,7 @@ describe('changing a vendor', () => {
   const base = {
     name: 'change-person',
     record: COMPANY,
-    company: 'label-1',
+    company: LABEL,
     account: 'c0'.repeat(32),
     kind: 'vendor',
     person: 'ven_vee',
@@ -482,7 +488,7 @@ describe('before either act reaches the wallet', () => {
       why: ACT_REFUSAL.didNotFinish
     });
     expect(kr.calls).toBe(0);
-    kr.named = { companyLabel: 'label-1', contractAddress: 'c0'.repeat(32) };
+    kr.named = { companyLabel: LABEL, contractAddress: 'c0'.repeat(32) };
     kr.throws = new TypeError('fetch failed');
     expect(await m.admitPerson('u1', aViewOf(COMPANY), who)).toEqual({ of: 'refused', why: ACT_REFUSAL.unreachable });
     expect(await m.changePerson('u1', aViewOf(COMPANY), ANA, change)).toEqual({
@@ -497,7 +503,7 @@ describe('before either act reaches the wallet', () => {
     vi.resetModules();
     vi.stubEnv('VITE_WALLET_ORIGIN', 'http://wallet.localhost:5180');
     vi.doMock('./session.js', async (real) => ({
-      ...(await real<typeof import('./session.js')>()),
+      ...(await real<typeof sessionModule>()),
       ACCOUNT_ORIGIN: ''
     }));
     kr.calls = 0;

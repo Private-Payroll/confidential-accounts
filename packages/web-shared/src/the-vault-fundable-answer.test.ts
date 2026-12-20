@@ -1,20 +1,27 @@
-import { describe, it, expect } from 'vitest';
+import { describe, expect, it } from 'vitest';
+
 import type { Hex } from '../../../src/core/crypto.js';
+import { messageOf } from '../../../src/core/what-was-thrown.js';
+import type {
+  PrivatePaymentOnTheWire,
+  PrivatePaymentOrderOnTheWire
+} from '../../../src/midnight/private-payment-wire.js';
+import { checkWhatThisBrowserSent } from './check-what-this-browser-sent.js';
 import { vaultFundableHere } from './vault-fundable-here.js';
+import { vaultNotesHere } from './vault-notes-here.js';
+import { standIn } from './vault-operation.test-support.js';
+import { mergeNotesInCompanyVault, payPrivatelyFromCompanyVault } from './vault-pay-privately-and-merge.js';
+import { openCompanyVaultPool } from './vault-pool-opened.js';
 import { depositIntoCompanyVault } from './vault-private-deposit.js';
 import { depositPubliclyIntoCompanyVault } from './vault-public-deposit.js';
-import { mergeNotesInCompanyVault, payPrivatelyFromCompanyVault } from './vault-pay-privately-and-merge.js';
 import { payPubliclyFromCompanyVault } from './vault-public-payout.js';
-import { vaultNotesHere } from './vault-notes-here.js';
-import { openCompanyVaultPool } from './vault-pool-opened.js';
-import { checkWhatThisBrowserSent } from './check-what-this-browser-sent.js';
+import type { ServedVaultChain } from './vault-service.js';
 import { VaultNotReadHere, VaultNotTheCompanys, VaultStartOwed } from './vault-start-stops.js';
 import type { VaultOnChainOnTheWire } from './vault-worker-client.js';
 
 /*
  * Whether money may go in or out of a vault is one answer, read on this device from the chain at the wallet's indexer and
- * the person's own wallet. These tests give the answer a stand-in wallet and indexer and nothing else: a door the answer
- * reaches for beyond them is a door it should not use.
+ * the person's own wallet; a stand-in wallet and indexer are all it is given, so a door it reaches beyond them is wrong.
  */
 const VAULT = 'b1'.repeat(32) as Hex;
 const ACCOUNT = 'ac'.repeat(32);
@@ -25,8 +32,8 @@ const INDEXER = {
 };
 
 type Chain = Extract<VaultOnChainOnTheWire, { onChain: true }>;
-/** The vault as this device's worker reads it: this build's layout and circuits, and its account's, pinned to the company's account, started, empty. */
-const startedVault = (over: Partial<Chain> = {}): VaultOnChainOnTheWire => ({
+/** The vault as the worker reads it: this build's layout and circuits, pinned to the company's account, started, empty. */
+const startedVault = (over: Partial<Chain> = {}): Chain => ({
   onChain: true,
   state: 'AAAA',
   notes: [],
@@ -48,19 +55,39 @@ interface Stand {
   /** The wallet names no indexer. */
   noIndexer?: boolean;
   /** What the company's service would say of the vault's chain; it must never be what decides. */
-  served?: Record<string, unknown>;
+  served?: Partial<ServedVaultChain>;
 }
+
+/** Every door the readers under test are handed, as one set. */
+type Doors = Parameters<typeof depositIntoCompanyVault>[0] &
+  Parameters<typeof depositPubliclyIntoCompanyVault>[0] &
+  Parameters<typeof mergeNotesInCompanyVault>[0] &
+  Parameters<typeof payPubliclyFromCompanyVault>[0] &
+  Parameters<typeof vaultFundableHere>[0] &
+  Parameters<typeof openCompanyVaultPool>[0] &
+  Parameters<typeof vaultNotesHere>[0] &
+  Parameters<typeof checkWhatThisBrowserSent>[0];
+
+/** What a refusal's `why` says; throws for an answer that carries none. */
+const whyOf = (answer: Awaited<ReturnType<typeof vaultFundableHere>>): string => {
+  if (!('why' in answer)) throw new Error(`this answer, ${answer.of}, carries no reason`);
+  return answer.why;
+};
+
+/** What the person's wallet reads of the company: only the vaults its account has adopted. */
+const walletReads = (adoptedVaults: readonly string[]) =>
+  standIn<Awaited<ReturnType<Doors['onChain']>>>({ holders: { adoptedVaults } });
 
 /** The doors every reader of the answer has, and a count of how often the service was asked. */
 const doorsFor = (stand: Stand = {}) => {
   const asked = { service: 0, reads: 0 };
   const inputs: unknown[] = [];
-  const doors = {
+  const doors = standIn<Doors>({
     account: ACCOUNT,
     indexer: async () => (stand.noIndexer === true ? null : INDEXER),
     onChain: async () => {
       if (stand.adopted instanceof Error) throw stand.adopted;
-      return { holders: { adoptedVaults: stand.adopted ?? [VAULT] } };
+      return walletReads(stand.adopted ?? [VAULT]);
     },
     builder: {
       vaultOnChain: async (input: unknown) => {
@@ -77,11 +104,11 @@ const doorsFor = (stand: Stand = {}) => {
         return { vault: VAULT, onChain: true, ...stand.served };
       }
     },
-    sleep: async () => {},
+    sleep: async (): Promise<void> => undefined,
     waitMs: 3,
     everyMs: 1
-  };
-  return { doors: doors as never, asked, inputs };
+  });
+  return { doors, asked, inputs };
 };
 
 const NOT_PINNED =
@@ -91,6 +118,11 @@ const ACCOUNT_UNREAD =
 const NOT_STARTED =
   /^this vault has not been started: its first secret is not set, or not every signer's sealed copy is written\.$/;
 const NOT_ON_CHAIN = 'the chain shows no vault at this address yet.';
+/* Each start here stops before a secret is sealed, so no seat is ever read for one. */
+const nothingToCheck = async (): Promise<void> => undefined;
+const theWalletReadsNoSeat = async (): Promise<never> => {
+  throw new Error('no seat is read: the start stopped before a secret was sealed');
+};
 const NOT_ADOPTED =
   /^this vault is not one your company's account has adopted, as your own wallet read the chain, so nothing is put into or paid from it\. Nothing was sent\.$/;
 
@@ -116,32 +148,30 @@ describe('WHETHER MONEY MAY GO IN OR OUT OF A VAULT, AS THIS DEVICE READS IT', (
     /* RED WHEN: a vault missing from the account's adopted vaults, as the wallet reads them, is answered as fundable or as a failed read. */
     const unadopted = await vaultFundableHere(doorsFor({ adopted: [OTHER_ACCOUNT] }).doors, VAULT);
     expect(unadopted.of).toBe('not-adopted');
-    expect((unadopted as { why: string }).why).toMatch(NOT_ADOPTED);
+    expect(whyOf(unadopted)).toMatch(NOT_ADOPTED);
     /* RED WHEN: the account the vault is pinned to is not compared with the company's - its money would be paid out on somebody else's approvals. */
     const elsewhere = await vaultFundableHere(
       doorsFor({ chain: startedVault({ account: OTHER_ACCOUNT }) }).doors,
       VAULT
     );
     expect(elsewhere).toMatchObject({ of: 'pinned-elsewhere', view: { vault: VAULT } });
-    expect((elsewhere as { why: string }).why).toMatch(NOT_PINNED);
+    expect(whyOf(elsewhere)).toMatch(NOT_PINNED);
     /* RED WHEN: a vault whose first secret or sealed copies are missing is answered as fundable. */
     const unstarted = await vaultFundableHere(doorsFor({ chain: startedVault({ started: false }) }).doors, VAULT);
     expect(unstarted).toMatchObject({ of: 'not-started', view: { vault: VAULT } });
-    expect((unstarted as { why: string }).why).toMatch(NOT_STARTED);
+    expect(whyOf(unstarted)).toMatch(NOT_STARTED);
     /* RED WHEN: a read that failed, a wallet that cannot say who holds the company or one that names no indexer is answered as a vault that is not the company's. */
     const failed = await vaultFundableHere(doorsFor({ chain: new Error('the indexer did not answer') }).doors, VAULT);
     expect(failed.of).toBe('unreadable');
-    expect((failed as { why: string }).why).toMatch(
-      /could not read the vault from the chain \(the indexer did not answer\)/
-    );
+    expect(whyOf(failed)).toMatch(/could not read the vault from the chain \(the indexer did not answer\)/);
     const silent = await vaultFundableHere(doorsFor({ adopted: new Error('the wallet is locked') }).doors, VAULT);
     expect(silent.of).toBe('unreadable');
-    expect((silent as { why: string }).why).toMatch(
+    expect(whyOf(silent)).toMatch(
       /^your wallet could not say who holds this vault's company \(the wallet is locked\)\./
     );
     const noIndexer = await vaultFundableHere(doorsFor({ noIndexer: true }).doors, VAULT);
     expect(noIndexer.of).toBe('unreadable');
-    expect((noIndexer as { why: string }).why).toMatch(/did not say which indexer it reads the chain through/);
+    expect(whyOf(noIndexer)).toMatch(/did not say which indexer it reads the chain through/);
   });
 
   it('A READ OF THE VAULT THAT CANNOT BE RELIED ON IS UNREADABLE, BEFORE IT IS PINNED ELSEWHERE OR NOT STARTED', async () => {
@@ -153,8 +183,8 @@ describe('WHETHER MONEY MAY GO IN OR OUT OF A VAULT, AS THIS DEVICE READS IT', (
     /* RED WHEN: a read that threw (no account, not started) is answered as pinned elsewhere or not started. */
     expect(noAccount.of).toBe('unreadable');
     /* RED WHEN: the answer for a state that is not a vault's says the vault is pinned to somebody else's account, which it does not know. */
-    expect((noAccount as { why: string }).why).toMatch(ACCOUNT_UNREAD);
-    expect((noAccount as { why: string }).why).not.toMatch(NOT_PINNED);
+    expect(whyOf(noAccount)).toMatch(ACCOUNT_UNREAD);
+    expect(whyOf(noAccount)).not.toMatch(NOT_PINNED);
     /* A ledger not laid out as this build's vault is: which notes it holds, and whether it is started, are not known. */
     const layout = await vaultFundableHere(
       doorsFor({
@@ -169,9 +199,7 @@ describe('WHETHER MONEY MAY GO IN OR OUT OF A VAULT, AS THIS DEVICE READS IT', (
     );
     /* RED WHEN: a vault whose ledger is not this build's is answered by its account or its start flag, or as fundable. */
     expect(layout.of).toBe('unreadable');
-    expect((layout as { why: string }).why).toMatch(
-      /not laid out the way this version of the product reads one.*\(a field is missing\)/
-    );
+    expect(whyOf(layout)).toMatch(/not laid out the way this version of the product reads one.*\(a field is missing\)/);
     const layoutAlone = await vaultFundableHere(
       doorsFor({ chain: startedVault({ notesFromThisBuild: false }) }).doors,
       VAULT
@@ -185,12 +213,12 @@ describe('WHETHER MONEY MAY GO IN OR OUT OF A VAULT, AS THIS DEVICE READS IT', (
       let asked = 0;
       const { doors } = doorsFor({ chain, adopted: [] });
       const counted = {
-        ...(doors as object),
+        ...doors,
         onChain: async () => {
           asked += 1;
-          return { holders: { adoptedVaults: [] } };
+          return walletReads([]);
         }
-      } as never;
+      };
       const answer = await vaultFundableHere(counted, VAULT);
       /* RED WHEN: the adoption is judged before the read, so a vault that cannot be read is answered as not adopted. */
       expect(answer.of).toBe('unreadable');
@@ -199,9 +227,7 @@ describe('WHETHER MONEY MAY GO IN OR OUT OF A VAULT, AS THIS DEVICE READS IT', (
     }
     /* RED WHEN: the vault both unadopted and wrongly laid out is answered with the adoption's sentence. */
     const both = await vaultFundableHere(doorsFor({ chain: startedVault(layoutOver), adopted: [] }).doors, VAULT);
-    expect((both as { why: string }).why).toMatch(
-      /not laid out the way this version of the product reads one.*\(a field is missing\)/
-    );
+    expect(whyOf(both)).toMatch(/not laid out the way this version of the product reads one.*\(a field is missing\)/);
   });
 
   it('A SERVICE THAT SAYS THE VAULT IS FUNDABLE DOES NOT MAKE AN UNSTARTED, UNADOPTED OR UNREADABLE ONE FUNDABLE', async () => {
@@ -227,12 +253,15 @@ describe('WHETHER MONEY MAY GO IN OR OUT OF A VAULT, AS THIS DEVICE READS IT', (
 
 /** The four doors that move money and what each says when the answer is not fundable: today's words. */
 const NOTE = { nonce: 'aa'.repeat(32), token: 'bb'.repeat(32), value: '5' };
-const gates: ReadonlyArray<
-  readonly [string, (doors: never) => Promise<unknown>, (reason: string) => RegExp, (reason: string) => RegExp]
-> = [
+const gates: readonly (readonly [
+  string,
+  (doors: Doors) => Promise<unknown>,
+  (reason: string) => RegExp,
+  (reason: string) => RegExp
+])[] = [
   [
     'a private deposit',
-    (doors) => depositIntoCompanyVault(doors, VAULT, { token: 'bb'.repeat(32), value: 5n } as never),
+    (doors) => depositIntoCompanyVault(doors, VAULT, { token: 'bb'.repeat(32), value: 5n }),
     (reason) => new RegExp(`^${reason}$`, 'u'),
     (reason) => new RegExp(`^${reason}$`, 'u')
   ],
@@ -241,12 +270,9 @@ const gates: ReadonlyArray<
     (doors) =>
       depositPubliclyIntoCompanyVault(
         {
-          ...(doors as object),
-          service: {
-            ...(doors as { service: object }).service,
-            depositPublicly: async () => ({ txRef: 'r', transactionHash: null })
-          }
-        } as never,
+          ...doors,
+          service: { ...doors.service, depositPublicly: async () => ({ txRef: 'r', transactionHash: null }) }
+        },
         VAULT,
         { token: 'bb'.repeat(32), value: 5n }
       ),
@@ -255,8 +281,7 @@ const gates: ReadonlyArray<
   ],
   [
     'a private payment step',
-    (doors) =>
-      mergeNotesInCompanyVault(doors, { vault: VAULT, notes: [NOTE, { ...NOTE, nonce: 'cc'.repeat(32) }] } as never),
+    (doors) => mergeNotesInCompanyVault(doors, { vault: VAULT, notes: [NOTE, { ...NOTE, nonce: 'cc'.repeat(32) }] }),
     (reason) =>
       new RegExp(
         `^the chain, as this device read it, does not show this vault, so its record is not opened here and nothing is paid out of it\\. Nothing was sent\\. Reason: ${reason}$`,
@@ -272,8 +297,8 @@ const gates: ReadonlyArray<
     'a private payment',
     (doors) =>
       payPrivatelyFromCompanyVault(doors, {
-        order: { vault: VAULT, opensAt: '0', closesAt: '99999999999' } as never,
-        payment: { kind: 'shielded', paid: false } as never
+        order: standIn<PrivatePaymentOrderOnTheWire>({ vault: VAULT, opensAt: '0', closesAt: '99999999999' }),
+        payment: standIn<PrivatePaymentOnTheWire>({ kind: 'shielded', paid: false })
       }),
     (reason) =>
       new RegExp(
@@ -290,8 +315,8 @@ const gates: ReadonlyArray<
     'a public payment',
     (doors) =>
       payPubliclyFromCompanyVault(doors, {
-        order: { vault: VAULT, opensAt: '0', closesAt: '99999999999' } as never,
-        payment: { kind: 'unshielded', paid: false } as never
+        order: standIn<PrivatePaymentOrderOnTheWire>({ vault: VAULT, opensAt: '0', closesAt: '99999999999' }),
+        payment: standIn<PrivatePaymentOnTheWire>({ kind: 'unshielded', paid: false })
       }),
     (reason) =>
       new RegExp(
@@ -330,7 +355,7 @@ describe('EVERY DOOR THAT MOVES MONEY REFUSES ON THE ONE ANSWER, IN ITS OWN WORD
           .doors
       ).catch((e: unknown) => e);
       expect(both).not.toBeInstanceOf(VaultNotTheCompanys);
-      expect((both as Error).message).toMatch(/not laid out the way this version of the product reads one/);
+      expect(messageOf(both)).toMatch(/not laid out the way this version of the product reads one/);
       /* A ledger of another layout is refused, with the product's own sentence. */
       await expect(
         door(doorsFor({ chain: startedVault({ notesFromThisBuild: false, notesWhy: 'a field is missing' }) }).doors)
@@ -343,17 +368,17 @@ describe('EVERY DOOR THAT MOVES MONEY REFUSES ON THE ONE ANSWER, IN ITS OWN WORD
         (e: unknown) => e
       );
       expect(silent).toBeInstanceOf(VaultNotTheCompanys);
-      expect((silent as VaultNotTheCompanys).kind).toBe('wallet-silent');
+      expect(silent instanceof VaultNotTheCompanys && silent.kind).toBe('wallet-silent');
       const unadopted = await door(doorsFor({ adopted: [] }).doors).catch((e: unknown) => e);
       expect(unadopted).toBeInstanceOf(VaultNotTheCompanys);
-      expect((unadopted as VaultNotTheCompanys).kind).toBe('not-adopted');
-      expect((unadopted as Error).message).toMatch(NOT_ADOPTED);
+      expect(unadopted instanceof VaultNotTheCompanys && unadopted.kind).toBe('not-adopted');
+      expect(messageOf(unadopted)).toMatch(NOT_ADOPTED);
       /* RED WHEN: a read that fails on this device escapes as anything but `VaultNotReadHere`, which says the service is not asked in its place. */
       const failed = await door(doorsFor({ chain: new Error('the indexer did not answer') }).doors).catch(
         (e: unknown) => e
       );
       expect(failed).toBeInstanceOf(VaultNotReadHere);
-      expect((failed as Error).message).toMatch(
+      expect(messageOf(failed)).toMatch(
         /could not read the vault from the chain \(the indexer did not answer\)\. The company's service is not asked in its place\. Nothing was sent\.$/
       );
     });
@@ -376,7 +401,7 @@ describe('A VAULT CARRYING ITS OWN RETIRED MARK TAKES NO DEPOSIT, AND STILL PAYS
       /* RED WHEN: a payment door refuses on the retired mark, so money in a vault adopted again can never be paid out. */
       const said = await door(marked().doors).then(
         () => null,
-        (e: unknown) => (e as Error).message
+        (e: unknown) => messageOf(e)
       );
       expect(said ?? '').not.toMatch(/has been retired/);
     });
@@ -386,9 +411,9 @@ describe('A VAULT CARRYING ITS OWN RETIRED MARK TAKES NO DEPOSIT, AND STILL PAYS
 describe('A READ THAT DOES NOT SAY WHETHER THE VAULT WAS RETIRED IS NEVER TAKEN AS NOT RETIRED', () => {
   for (const [name, door] of gates.slice(0, 2)) {
     it(`${name.toUpperCase()} IS REFUSED WHEN THE READ CARRIES NO RETIRED MARK, BEFORE ANYTHING IS BUILT OR ASKED`, async () => {
-      const { retired: _r, ...unsaid } = startedVault() as Chain;
+      const { retired: _r, ...unsaid } = startedVault();
       /* RED WHEN: a read with no retired mark is taken as a vault not retired, so money is offered to a vault that may refuse it. */
-      await expect(door(doorsFor({ chain: unsaid as VaultOnChainOnTheWire }).doors)).rejects.toThrow(
+      await expect(door(doorsFor({ chain: standIn<VaultOnChainOnTheWire>(unsaid) }).doors)).rejects.toThrow(
         /does not say whether it was retired/u
       );
     });
@@ -396,32 +421,37 @@ describe('A READ THAT DOES NOT SAY WHETHER THE VAULT WAS RETIRED IS NEVER TAKEN 
 });
 
 describe('THE READS THAT SHARE THE ONE READ KEEP THEIR CLASSES AND WORDS', () => {
-  const poolDoors = (stand: Stand) => ({ ...(doorsFor(stand).doors as object) }) as never;
-  const nothingToCheck = async () => {};
+  const poolDoors = (stand: Stand) => doorsFor(stand).doors;
 
   it('THE READ A START IS CARRIED ON FROM TURNS A VAULT NOT READ OR NOT ADOPTED INTO A SETTING UP THAT DID NOT FINISH, AND STAYS A PLAIN REFUSAL FOR ONE NOT PINNED', async () => {
     /* RED WHEN: a vault not adopted, or one this device could not read, stops a start as anything but `VaultStartOwed`, which names the vault. */
-    const unadopted = await openCompanyVaultPool(poolDoors({ adopted: [] }), VAULT, nothingToCheck).catch(
-      (e: unknown) => e
-    );
+    const unadopted = await openCompanyVaultPool(
+      poolDoors({ adopted: [] }),
+      VAULT,
+      nothingToCheck,
+      theWalletReadsNoSeat
+    ).catch((e: unknown) => e);
     expect(unadopted).toBeInstanceOf(VaultStartOwed);
-    expect((unadopted as VaultStartOwed).vault).toBe(VAULT);
-    expect((unadopted as Error).message).toMatch(/this vault is not one your company's account has adopted/);
+    expect(unadopted instanceof VaultStartOwed && unadopted.vault).toBe(VAULT);
+    expect(messageOf(unadopted)).toMatch(/this vault is not one your company's account has adopted/);
     const unread = await openCompanyVaultPool(
       poolDoors({ chain: new Error('the indexer did not answer') }),
       VAULT,
-      nothingToCheck
+      nothingToCheck,
+      theWalletReadsNoSeat
     ).catch((e: unknown) => e);
     expect(unread).toBeInstanceOf(VaultStartOwed);
-    expect((unread as Error).message).toMatch(/could not read the vault from the chain \(the indexer did not answer\)/);
+    expect(messageOf(unread)).toMatch(/could not read the vault from the chain \(the indexer did not answer\)/);
     /* RED WHEN: a vault pinned to another account, or to nothing, is let into the pool, or refused as a start that can be finished. */
     for (const chain of [startedVault({ account: OTHER_ACCOUNT }), startedVault({ account: null, started: false })]) {
-      const e = await openCompanyVaultPool(poolDoors({ chain }), VAULT, nothingToCheck).catch((x: unknown) => x);
+      const e = await openCompanyVaultPool(poolDoors({ chain }), VAULT, nothingToCheck, theWalletReadsNoSeat).catch(
+        (x: unknown) => x
+      );
       expect(e).not.toBeInstanceOf(VaultStartOwed);
-      expect((e as Error).message).toMatch(NOT_PINNED);
+      expect(messageOf(e)).toMatch(NOT_PINNED);
     }
     /* RED WHEN: a vault not laid out as this build's, or whose account could not be read, is let into the pool because the start read works out pinned alone. */
-    const cannotBeRelied: ReadonlyArray<readonly [VaultOnChainOnTheWire, RegExp]> = [
+    const cannotBeRelied: readonly (readonly [VaultOnChainOnTheWire, RegExp])[] = [
       [
         startedVault({ notesFromThisBuild: false, notesWhy: 'a field is missing' }),
         /not laid out the way this version of the product reads one/
@@ -429,25 +459,31 @@ describe('THE READS THAT SHARE THE ONE READ KEEP THEIR CLASSES AND WORDS', () =>
       [startedVault({ account: null }), NOT_PINNED]
     ];
     for (const [chain, words] of cannotBeRelied) {
-      const e = await openCompanyVaultPool(poolDoors({ chain, adopted: [] }), VAULT, nothingToCheck).catch(
-        (x: unknown) => x
-      );
+      const e = await openCompanyVaultPool(
+        poolDoors({ chain, adopted: [] }),
+        VAULT,
+        nothingToCheck,
+        theWalletReadsNoSeat
+      ).catch((x: unknown) => x);
       expect(e).toBeInstanceOf(Error);
       expect(e).not.toBeInstanceOf(VaultNotTheCompanys);
-      expect((e as Error).message).toMatch(words);
+      expect(messageOf(e)).toMatch(words);
     }
     /* RED WHEN: the vault the chain does not show yet is refused in other words than the chain's. */
-    const absent = await openCompanyVaultPool(poolDoors({ chain: { onChain: false } }), VAULT, nothingToCheck).catch(
-      (e: unknown) => e
-    );
-    expect((absent as Error).message).toBe(NOT_ON_CHAIN);
+    const absent = await openCompanyVaultPool(
+      poolDoors({ chain: { onChain: false } }),
+      VAULT,
+      nothingToCheck,
+      theWalletReadsNoSeat
+    ).catch((e: unknown) => e);
+    expect(messageOf(absent)).toBe(NOT_ON_CHAIN);
   });
 
   it("A CHECK OF WHAT THIS BROWSER SENT SAYS THE CHAIN SHOWS NO VAULT IN THE CHAIN'S OWN WORDS, WITHOUT ASKING WHO HOLDS IT", async () => {
     /* RED WHEN: the read for a vault the chain does not show carries other words, or a reason that is not the chain's. */
     const { doors } = doorsFor({ chain: { onChain: false }, adopted: new Error('never asked') });
     const e = await checkWhatThisBrowserSent(doors, VAULT).catch((x: unknown) => x);
-    expect((e as Error).message).toBe(NOT_ON_CHAIN);
+    expect(messageOf(e)).toBe(NOT_ON_CHAIN);
     expect(e).not.toBeInstanceOf(VaultNotTheCompanys);
   });
 });
@@ -473,8 +509,8 @@ describe("A VAULT OR AN ACCOUNT WHOSE CIRCUITS ARE NOT THIS APP'S TAKES AND PAYS
       circuit: 'deposit',
       view: { vault: VAULT }
     });
-    expect((vault as { why: string }).why.startsWith(vaultNot.why)).toBe(true);
-    expect((vault as { why: string }).why).toMatch(CHANGED);
+    expect(whyOf(vault).startsWith(vaultNot.why)).toBe(true);
+    expect(whyOf(vault)).toMatch(CHANGED);
     const account = await vaultFundableHere(
       doorsFor({ chain: startedVault({ accountCircuits: accountNot }) }).doors,
       VAULT
@@ -492,21 +528,25 @@ describe("A VAULT OR AN ACCOUNT WHOSE CIRCUITS ARE NOT THIS APP'S TAKES AND PAYS
       /* RED WHEN: a vault whose circuits are not this app's is answered pinned elsewhere or not started, which tell a screen nothing about updating the app. */
       expect(answer.of).toBe('not-this-build');
       /* RED WHEN: the refusal does not say that a vault moved to a newer build stays refused until this device runs it. */
-      expect((answer as { why: string }).why).toMatch(CHANGED);
+      expect(whyOf(answer)).toMatch(CHANGED);
     }
   });
 
   it("A READ THAT DOES NOT SAY WHETHER THE CIRCUITS ARE THIS APP'S IS REFUSED, NEVER PASSED", async () => {
-    const { circuits: _v, ...noVaultWord } = startedVault() as Chain;
-    const { accountCircuits: _a, ...noAccountWord } = startedVault() as Chain;
+    const { circuits: _v, ...noVaultWord } = startedVault();
+    const { accountCircuits: _a, ...noAccountWord } = startedVault();
     /* RED WHEN: a read with no word on the vault's circuits is taken as this build's. */
-    expect(await vaultFundableHere(doorsFor({ chain: noVaultWord as never }).doors, VAULT)).toMatchObject({
+    expect(
+      await vaultFundableHere(doorsFor({ chain: standIn<VaultOnChainOnTheWire>(noVaultWord) }).doors, VAULT)
+    ).toMatchObject({
       of: 'not-this-build',
       contract: 'vault',
       circuit: null
     });
     /* RED WHEN: a read with no word on the account's circuits is taken as this build's. */
-    expect(await vaultFundableHere(doorsFor({ chain: noAccountWord as never }).doors, VAULT)).toMatchObject({
+    expect(
+      await vaultFundableHere(doorsFor({ chain: standIn<VaultOnChainOnTheWire>(noAccountWord) }).doors, VAULT)
+    ).toMatchObject({
       of: 'not-this-build',
       contract: 'account',
       circuit: null
@@ -519,14 +559,18 @@ describe("A VAULT OR AN ACCOUNT WHOSE CIRCUITS ARE NOT THIS APP'S TAKES AND PAYS
     /* RED WHEN: the read money waits on does not ask the worker to check the company's account. */
     expect(money.inputs).toEqual([{ vault: VAULT, account: ACCOUNT, indexer: INDEXER }]);
     const start = doorsFor({ chain: startedVault({ circuits: vaultNot }) });
-    const e = await openCompanyVaultPool(start.doors, VAULT, async () => {}).catch((x: unknown) => x);
+    const e = await openCompanyVaultPool(start.doors, VAULT, nothingToCheck, theWalletReadsNoSeat).catch(
+      (x: unknown) => x
+    );
     /* RED WHEN: a start reads the vault without the company's account, or goes on with a vault this app cannot prove for. */
     expect(start.inputs[0]).toEqual({ vault: VAULT, account: ACCOUNT, indexer: INDEXER });
-    expect(String((e as Error)?.message ?? '')).toContain(vaultNot.why);
+    expect(messageOf(e)).toContain(vaultNot.why);
     const account = doorsFor({ chain: startedVault({ accountCircuits: accountNot }) });
-    const onAccount = await openCompanyVaultPool(account.doors, VAULT, async () => {}).catch((x: unknown) => x);
+    const onAccount = await openCompanyVaultPool(account.doors, VAULT, nothingToCheck, theWalletReadsNoSeat).catch(
+      (x: unknown) => x
+    );
     /* RED WHEN: a start goes on with a company account this app cannot prove for. */
-    expect(String((onAccount as Error)?.message ?? '')).toContain(accountNot.why);
+    expect(messageOf(onAccount)).toContain(accountNot.why);
     const rebuild = doorsFor({ chain: startedVault({ circuits: vaultNot }) });
     const notes = await vaultNotesHere(rebuild.doors, VAULT);
     /* RED WHEN: a rebuild of the vault's notes reads the account, or is refused on the circuits, which only the money doors judge. */

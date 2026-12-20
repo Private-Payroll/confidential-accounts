@@ -1,52 +1,38 @@
-/**
- * WHICH VAULTS ARE THIS COMPANY'S, AND WHEN ONE STOPS BEING.
- *
- * The gap this closes is a recovery gap rather than a security one, and the
- * distinction is the reason the tests below assert what they do.
- *
- * Anyone may deploy a vault naming anyone's account — nothing consents to a
- * deployment. **That is not a theft hole:** to spend, a proposal must exist
- * whose id was computed with that vault inside it, and only a seated signer can
- * raise one. What a stranger's vault can do is exist, and be paid into. Every
- * vault that has ever PAID is already on chain by name, because `payout`
- * discloses `kernel.self().bytes` to `recordPaymentFromVault`. So the chain records
- * every vault except the one that most needs recording: one that has been
- * funded and has never paid.
- *
- * Two circuits, and they are deliberately not symmetrical:
- *
- *   `adopt`        the account's alone. Nothing is asked of the vault, because
- *                  a vault that does not exist yet must not be able to stop a
- *                  company writing down what it intends to fund.
- *   `retire`       raised at the VAULT, because the vault must mark itself
- *                  retired, so it takes no more money, and only the vault can
- *                  write its own state. It then calls the account, which owns
- *                  the rule, and mints it the receipt the account's half needs,
- *                  so no retirement reaches the account without the mark.
- *                  Retiring never needs the vault empty.
- *
- * The one to read last, and the one a future reader is most likely to try to
- * "fix": **a retired vault can still pay.** Nothing consults `vaults` on the
- * spend path, on purpose.
- */
-import { describe, it, expect, beforeEach } from 'vitest';
-import { createConstructorContext, createCircuitContext, sampleContractAddress } from '@midnight-ntwrk/compact-runtime';
+/** Which vaults are a company's, and when one stops being: `adopt` is the account's alone, `retire` is raised at the vault, and a retired vault can still pay. */
+import { ContractState, createConstructorContext, sampleContractAddress } from '@midnight-ntwrk/compact-runtime';
+import { beforeEach, describe, expect, it } from 'vitest';
+
+import { fromHex, toHex } from '../../src/core/crypto.js';
+import { type PayoutLeafInput } from '../../src/midnight/payout-tree.js';
+import { type AccountStartPure, adoptionRoundOf } from '../../src/midnight/vault-start.js';
+import { noFurtherNote } from '../../src/midnight/vault-step-notes.js';
+import { ledger as accountLedger, pureCircuits } from '../managed/contract/index.js';
 import {
-  Contract as Vault,
+  type Contract as Vault,
   ledger as vaultLedger,
   pureCircuits as vaultCircuits
 } from '../managed-vault/contract/index.js';
-import { pureCircuits, ledger as accountLedger } from '../managed/contract/index.js';
-import { AccountSimulator, privateStateFor, change, type Change, payoutTreeOf, vaultRunOf } from './simulator.js';
-import { carryTheAccount, startTheVault, TEST_VAULT_SECRET } from './start-a-vault.js';
-import { type PayoutLeafInput } from '../../src/midnight/payout-tree.js';
-import { toHex, fromHex } from '../../src/core/crypto.js';
-import { adoptionRoundOf, type AccountStartPure } from '../../src/midnight/vault-start.js';
-import { noFurtherNote } from '../../src/midnight/vault-step-notes.js';
-import { ACCOUNT_KEYS, keysOnDisk } from './keys-on-disk.js';
+import {
+  aDepositInto,
+  newVault,
+  vaultCallContext,
+  type VaultPrivate,
+  type VaultState
+} from './a-vault-spending-one-note.js';
+import { provingKeysHere } from './keys-on-disk.js';
+import {
+  AccountSimulator,
+  type Change,
+  change,
+  payoutTreeOf,
+  privateStateFor,
+  retirePayloadOf,
+  vaultRunOf
+} from './simulator.js';
+import { carryTheAccount, type StartCircuits, startTheVault } from './start-a-vault.js';
 
 /* A vault's call into its account binds to the account's verifier keys, read from this build's own keys folder. */
-const ACCOUNT_KEYS_ON_DISK = keysOnDisk([ACCOUNT_KEYS]).ok;
+const ACCOUNT_KEYS_ON_DISK = provingKeysHere(['account']);
 
 const VAULT_NOW = 1_800_000_000;
 const WIN_FROM = BigInt(VAULT_NOW - 3_600);
@@ -64,20 +50,9 @@ const ALICE = bytes(0x0a);
 /** A vault address that is not a deployed vault. The account never dereferences one. */
 const STRANGER = bytes(0xf1);
 
-interface VaultPrivate {
-  coin: { nonce: Uint8Array; color: Uint8Array; value: bigint; mt_index: bigint };
-}
-
-const vaultWitnesses = {
-  noteToSpend: (ctx: { privateState: VaultPrivate }) => [ctx.privateState, ctx.privateState.coin],
-  nonceSecret: (ctx: { privateState: { secret?: Uint8Array } }) => [
-    ctx.privateState,
-    ctx.privateState.secret ?? TEST_VAULT_SECRET
-  ]
-};
-
 const govChange = (seed: number): Change => change(0n, seed);
 const carrying = (sim: AccountSimulator, d: ReturnType<typeof privateStateFor>, c: Change) => sim.applying(d, c);
+const ledgerOf = (state: VaultState) => vaultLedger(state instanceof ContractState ? state.data : state);
 
 describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
   'an account keeps a register of its own vaults [needs contracts/managed/keys; `npm run compact` builds them]',
@@ -85,32 +60,22 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
     let sim: AccountSimulator;
     let vault: Vault<VaultPrivate>;
     let vaultAddr: string;
-    let vaultState: any;
+    let vaultState: VaultState;
     let priv: VaultPrivate;
 
     const vaultBytes = () => Uint8Array.from(Buffer.from(vaultAddr, 'hex'));
-    const ctx = (circuit: string) =>
-      createCircuitContext<VaultPrivate>({
-        circuitId: circuit,
-        contractAddress: vaultAddr as never,
-        coinPublicKeyOrZswapState: BLOCK,
-        contractState: vaultState,
-        privateState: priv,
-        crossContract: sim.crossContract(),
-        time: VAULT_NOW,
-        parentBlockHash: BLOCK
-      });
+    const ctx = (circuit: string) => vaultCallContext(circuit, vaultAddr, vaultState, priv, { sim, now: VAULT_NOW });
 
     beforeEach(async () => {
       sim = await AccountSimulator.liveAccount([A, B], 2n);
       sim.at(VAULT_NOW);
 
-      vault = new Vault<VaultPrivate>(vaultWitnesses as never);
-      vaultAddr = sampleContractAddress() as never as string;
+      vault = newVault();
+      vaultAddr = sampleContractAddress();
       priv = { coin: { nonce: bytes(0x77), color: TOKEN_BYTES, value: 1_000n, mt_index: 0n } };
-      const init = await vault.initialState(createConstructorContext({} as VaultPrivate, BLOCK), {
-        bytes: Uint8Array.from(Buffer.from(String(sim.address), 'hex'))
-      } as never);
+      const init = await vault.initialState(createConstructorContext<VaultPrivate>({}, BLOCK), {
+        bytes: fromHex(sim.address)
+      });
       vaultState = init.currentContractState;
     });
 
@@ -125,7 +90,7 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
 
     /** The same, for a retirement. */
     const retirementRound = async (v: Uint8Array, c: Change) => {
-      const payload = pureCircuits.retireVaultPayload(v);
+      const payload = retirePayloadOf(v);
       await sim.as(carrying(sim, A, c)).propose(payload);
       const id = sim.proposalId(payload, c.salt);
       await sim.as(carrying(sim, B, c)).approve(id);
@@ -134,8 +99,9 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
 
     /** Puts one note in the vault, so a retirement has something to refuse over. */
     const fund = async () => {
-      const coin = { nonce: bytes(0x77), color: TOKEN_BYTES, value: 1_000n };
-      const dep = await vault.impureCircuits.deposit(ctx('deposit'), coin);
+      const { coin, args } = aDepositInto(vaultState, { color: TOKEN_BYTES, value: 1_000n }, 0x77n);
+      priv = { coin: { ...coin, mt_index: 0n } };
+      const dep = await vault.impureCircuits.deposit(ctx('deposit'), ...args);
       vaultState = dep.context.callContext.currentQueryContext.state;
     };
 
@@ -160,11 +126,8 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
     });
 
     it('publishes HOW MANY vaults a company runs, which is the decided cost', async () => {
-      /*
-       * How many vaults a company runs is public by design. Asserted here so
-       * that a later change which quietly made the set private would fail a
-       * test rather than a review.
-       */
+      /* How many vaults a company runs is public by design; a change that made the set private
+       * would fail here rather than in a review. */
       const c1 = govChange(82);
       await sim.as(carrying(sim, A, c1)).adopt(vaultBytes(), await adoptionRound(vaultBytes(), c1));
       const c2 = govChange(83);
@@ -197,11 +160,8 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
     });
 
     it('REFUSES TO ADOPT A VAULT THE PROPOSAL DID NOT NAME', async () => {
-      /*
-       * The attack this exists for: a round the signers approved for the
-       * company's own vault, replayed against an address they never saw. The
-       * vault is inside the payload, so the id simply does not recompute.
-       */
+      /* A round approved for the company's own vault, replayed against an address the signers never saw:
+       * the vault is inside the payload, so the id does not recompute. */
       const c = govChange(86);
       const id = await adoptionRound(vaultBytes(), c);
 
@@ -223,13 +183,10 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
     });
 
     it('an approval to adopt is not an approval to retire, or to change a threshold', async () => {
-      /*
-       * Domain separation, played rather than asserted about. The payload for
-       * adopting a vault and the payload for setting its threshold are different
-       * bytes, so a round raised for one is not a round for the other.
-       */
+      /* Domain separation, played rather than asserted: the payloads for adopting a vault and for setting its
+       * threshold are different bytes, so a round raised for one is not a round for the other. */
       const v = vaultBytes();
-      expect(toHex(pureCircuits.adoptVaultPayload(v))).not.toBe(toHex(pureCircuits.retireVaultPayload(v)));
+      expect(toHex(pureCircuits.adoptVaultPayload(v))).not.toBe(toHex(retirePayloadOf(v)));
       expect(toHex(pureCircuits.adoptVaultPayload(v))).not.toBe(toHex(pureCircuits.setVaultThresholdPayload(v, 2n)));
 
       const c = govChange(89);
@@ -251,40 +208,14 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
       expect(sim.adopted(vaultBytes())).toBe(false);
       expect(sim.isOpen(id)).toBe(false);
 
-      /*
-       * AND THE RETIREMENT IS RECORDED.
-       *
-       * The account keeps its own log of what it retired, because the company
-       * that needs it is one whose device, database and supplier have all gone —
-       * the same recovery argument that put `vaults` on chain rather than in our
-       * records.
-       *
-       * MEMBERSHIP AND NOT A DATE, DELIBERATELY. No circuit can read the block
-       * time (`blockTimeGte`/`blockTimeLt` are predicates and there is no
-       * `kernel.blockTime()`), and a time taken as an argument would be the
-       * caller's word for it — here, a VAULT's. So the value is a marker and the
-       * date lives in the block that carries the write. The field is `Uint<64>`
-       * so a real time can be written by a later circuit; the TYPE is the half
-       * that can never be changed.
-       */
+      /* The retirement is recorded as membership and not a date: no circuit reads block time, and a time passed in
+       * would be the caller's word; the date lives in the block that carries the write. */
       expect(sim.ledger.retiredAt.member(vaultBytes())).toBe(true);
     });
 
     it('RETIREMENT IS HALF BUILT: the retirement is logged and the STALE THRESHOLD SURVIVES', async () => {
-      /*
-       * WRITTEN AS AN ASSERTION RATHER THAN A SENTENCE IN A DOCUMENT, because
-       * retiring a vault has two halves and only one of them is built.
-       *
-       * `setVaultThreshold` inserts into `thresholds` and NOTHING ANYWHERE
-       * REMOVES. So a retired vault keeps its own governing
-       * threshold — a number for an address the account has just declared it no
-       * longer runs, which `thresholdFor` would hand straight back to
-       * `requireApprovedForVault` if that address were ever adopted again.
-       *
-       * THIS TEST GOES RED THE DAY SOMEBODY CLOSES IT, which is the point: the
-       * gap stops being something a reader has to be told and becomes something
-       * the suite states. Whoever closes it changes this test in the same round.
-       */
+      /* `setVaultThreshold` inserts and nothing removes, so a retired vault keeps its threshold. This goes red the day
+       * someone closes that gap, and whoever closes it changes this test. */
       const c1 = govChange(94);
       await sim.as(carrying(sim, A, c1)).adopt(vaultBytes(), await adoptionRound(vaultBytes(), c1));
 
@@ -310,45 +241,32 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
     });
 
     /** A vault takes no money until the account has adopted it and approved its first secret. */
-    const startHere = () =>
-      startTheVault({
+    const startHere = () => {
+      const circuits: StartCircuits<VaultPrivate> = vault.impureCircuits;
+      return startTheVault({
         sim,
-        vault: Uint8Array.from(Buffer.from(String(vaultAddr), 'hex')),
+        vault: vaultBytes(),
         approvers: [A, B],
         now: VAULT_NOW,
         call: async (circuit, ...a) => {
-          const r: any = await (vault.impureCircuits as any)[circuit](
-            createCircuitContext({
-              circuitId: circuit as never,
-              contractAddress: vaultAddr as never,
-              coinPublicKeyOrZswapState: BLOCK,
-              contractState: vaultState,
-              privateState: {} as never,
-              crossContract: sim.crossContract(),
-              time: VAULT_NOW,
-              parentBlockHash: BLOCK
-            }),
+          const r = await circuits[circuit](
+            vaultCallContext(circuit, vaultAddr, vaultState, {}, { sim, now: VAULT_NOW }),
             ...a
           );
           vaultState = r.context.callContext.currentQueryContext.state;
           carryTheAccount(sim, r.context);
         }
       });
+    };
 
     it('THE ONE THAT MATTERS: a vault still holding notes is retired, keeps them, and takes no more', async () => {
-      /*
-       * Retiring never needs the vault empty, so nobody outside the company can
-       * block a retirement by paying a vault something. What it holds stays
-       * payable through the account (below). What the vault refuses from its
-       * retirement on is new money, and the refusal is the VAULT's: it marks
-       * itself retired before it asks the account, so no retired vault is left
-       * taking deposits whatever the account says of it later.
-       */
+      /* Retiring never needs the vault empty, so no outsider can block it by paying in; the vault marks itself retired
+       * before it asks the account, so a retired vault takes no more deposits. */
       const c1 = govChange(92);
       await sim.as(carrying(sim, A, c1)).adopt(vaultBytes(), await adoptionRound(vaultBytes(), c1));
       await startHere();
       await fund();
-      expect(vaultLedger(vaultState as never).notes.size()).toBe(1n);
+      expect(ledgerOf(vaultState).notes.size()).toBe(1n);
 
       const c2 = govChange(93);
       const id = await retirementRound(vaultBytes(), c2);
@@ -357,9 +275,9 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
       expect(sim.adopted(vaultBytes())).toBe(false);
       expect(sim.isOpen(id)).toBe(false);
       /* RED WHEN retiring takes or drops what the vault holds. */
-      expect(vaultLedger(vaultState as never).notes.size()).toBe(1n);
+      expect(ledgerOf(vaultState).notes.size()).toBe(1n);
       /* RED WHEN the vault stops marking itself, or stops refusing money once marked. */
-      expect(vaultLedger(vaultState as never).retired).toBe(true);
+      expect(ledgerOf(vaultState).retired).toBe(true);
       await expect(fund()).rejects.toThrow(/has been retired, so it takes no more money/);
     });
 
@@ -370,19 +288,15 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
     });
 
     it("refuses a retirement claimed without the proposal's salt", async () => {
-      /*
-       * The salt is the proof of possession that stands in for `requireSigner`,
-       * which a cross-contract callee cannot use: a contract holds no secret key
-       * and sits in no signer tree. Without the right salt the id does not
-       * recompute.
-       */
+      /* The salt stands in for `requireSigner`, which a cross-contract callee cannot use (a contract holds no key);
+       * without the right salt the id does not recompute. */
       const c = govChange(95);
       await sim.as(carrying(sim, A, c)).adopt(vaultBytes(), await adoptionRound(vaultBytes(), c));
       const c2 = govChange(96);
       const id = await retirementRound(vaultBytes(), c2);
 
       await expect(vault.impureCircuits.retire(ctx('retire'), id, bytes(0xee))).rejects.toThrow(
-        /does not authorise retiring this vault/i
+        /does not authorise this change to this vault/i
       );
     });
 
@@ -391,7 +305,7 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
       await sim.as(carrying(sim, A, c)).adopt(vaultBytes(), await adoptionRound(vaultBytes(), c));
 
       const c2 = govChange(98);
-      const payload = pureCircuits.retireVaultPayload(vaultBytes());
+      const payload = retirePayloadOf(vaultBytes());
       await sim.as(carrying(sim, A, c2)).propose(payload);
       const id = sim.proposalId(payload, c2.salt);
       /* A's raise counted A: one approval of two. */
@@ -401,18 +315,8 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
     });
 
     it('A RETIRED VAULT CAN STILL PAY, and that is the decision rather than an oversight', async () => {
-      /*
-       * Nothing on the spend path consults `vaults`, deliberately. The list
-       * answers "which vaults are this company's" for somebody who has lost
-       * everything else; making it an access check would turn a governance
-       * mistake — a round raised against the wrong address, a vault retired in
-       * error — into money that cannot be moved. Retirement means the product
-       * stops OFFERING the vault, and nothing more.
-       *
-       * The account's payment step takes a vault it adopted now or before it was
-       * retired. If a later change narrows that to the vaults it holds today, this
-       * test is the one that will say so.
-       */
+      /* Nothing on the spend path consults `vaults`: retirement stops the product offering a vault, and a wrongly retired vault's
+       * money stays movable. A later change that narrows this fails here. */
       const c1 = govChange(99);
       await sim.as(carrying(sim, A, c1)).adopt(vaultBytes(), await adoptionRound(vaultBytes(), c1));
       /* Started and funded while it is the company's: a retired vault can be given no secret and takes no money. */
@@ -462,16 +366,16 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
         noFurtherNote()
       );
 
-      expect(vaultLedger(paid.context.callContext.currentQueryContext.state as never).payments).toBe(1n);
+      expect(vaultLedger(paid.context.callContext.currentQueryContext.state).payments).toBe(1n);
       /* And the account recorded it. */
       expect(
-        accountLedger((paid.context as any).queryContexts[sim.address as never].state).movements.member(
+        accountLedger(paid.context.queryContexts[sim.address]!.state).movements.member(
           pureCircuits.paidOnceOf(bytes(0xc1))
         )
       ).toBe(true);
     });
     it("A RETIRED VAULT STILL HOLDING MONEY IS ADOPTED AGAIN AT THE COMPANY'S THRESHOLD AND PAID OUT OF, AND TAKES NO MORE", async () => {
-      const P = pureCircuits as unknown as AccountStartPure;
+      const P: AccountStartPure = pureCircuits;
       const first = adoptionRoundOf(P, vaultAddr);
       const c1 = { ...govChange(110), salt: fromHex(first.salt) };
       await sim.as(carrying(sim, A, c1)).adopt(vaultBytes(), await adoptionRound(vaultBytes(), c1));
@@ -482,15 +386,16 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
       const retiredBy = await retirementRound(vaultBytes(), c2);
       await retire(retiredBy, c2);
 
-      /* The first adoption made again is the same proposal, and the account remembers both seats approved it once. */
+      /* The first adoption made again is the same proposal, opened afresh: carrying it closed it with its approvals. */
       await sim.as(carrying(sim, A, c1)).propose(pureCircuits.adoptVaultPayload(vaultBytes()));
-      await expect(sim.as(carrying(sim, B, c1)).approve(fromHex(first.proposal))).rejects.toThrow(/already approved/u);
+      /* RED WHEN a carried proposal's approvals outlive it: the seat's approval of the first carrying would count again. */
+      expect(sim.ledger.approvalCounts.lookup(fromHex(first.proposal)).read()).toBe(1n);
       await sim.as(carrying(sim, A, c1)).cancel(fromHex(first.proposal));
 
       const again = adoptionRoundOf(P, vaultAddr, toHex(retiredBy));
       const c3 = { ...govChange(112), salt: fromHex(again.salt) };
       const id = await adoptionRound(vaultBytes(), c3);
-      /* RED WHEN: a retired vault's adoption made again is the first one, which can never gather its approvals, so its money is stuck. */
+      /* RED WHEN a retired vault's adoption made again is not the one its retirement names. */
       expect(toHex(id)).toBe(again.proposal);
       await sim.as(carrying(sim, A, c3)).adopt(vaultBytes(), id);
       expect(sim.adopted(vaultBytes())).toBe(true);
@@ -534,7 +439,7 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
         noFurtherNote()
       );
       /* RED WHEN: the money left in the retired vault cannot be paid out once the vault is adopted again. */
-      expect(vaultLedger(paid.context.callContext.currentQueryContext.state as never).payments).toBe(1n);
+      expect(vaultLedger(paid.context.callContext.currentQueryContext.state).payments).toBe(1n);
     });
   }
 );

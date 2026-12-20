@@ -1,42 +1,61 @@
-/**
- * **WHERE AN ACT'S CALLS GO IS THE COMPANY'S CHOICE OF SERVICE, READ FROM ITS OWN RECORD, NEVER THE ACT'S, AND THE
- * WALLET FALLS BACK ON ITS OWN, SAYING SO IN ONE LINE.**
- *
- * The record's versions are sealed and signed here as two seats would file them; which filer the company's directory
- * believes is a stand-in judge. The company's own service is a stand-in that logs what it is handed; the fee
- * sponsorship is a stand-in that hands a call back with one DUST spend added.
- */
-import { describe, it, expect, vi } from 'vitest';
-import { newSigningKeypair, unwrapKey, type Hex } from '../../../../src/core/crypto.js';
+/** Where an act's calls go is the company's choice of service, read from its own record, and the wallet falls back on its own, saying so in one line. */
+import type * as L from '@midnightntwrk/ledger-v9';
+import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
+import { DefaultForkSchedule } from '@midnightntwrk/wallet-sdk';
+import { identityFromWords } from 'midnight-identity';
+import { readActEnded } from 'midnight-identity/profile/act-channel';
+import type { ActEnded } from 'midnight-identity/profile/channel';
+import type { AccountHoldersRead } from 'midnight-identity/profile/records-key';
+import type { ActIntentName, ActRequest } from 'midnight-identity/profile/request';
+import { of } from 'rxjs';
+import type { DirectoryHere } from 'vaults-web-shared/vault-page-doors.js';
+import { describe, expect, it, vi } from 'vitest';
+
+import { handedOver, notThroughOurService } from '../../../../packages/web-shared/src/hand-over.js';
+import { treeKeptInMemory } from '../../../../packages/web-shared/src/tree-kept-here.js';
+import { type Hex, newSigningKeypair, unwrapKey } from '../../../../src/core/crypto.js';
+import { messageOf } from '../../../../src/core/what-was-thrown.js';
 import { recordsKeypairFrom } from '../../../../src/midnight/company-nonce-secret.js';
 import {
   COMPANY_WRAP_ID,
-  OUR_SERVICE,
+  type CompanyService,
   openedWithTheCompanyKey,
-  sealCompanyService,
-  type CompanyService
+  OUR_SERVICE,
+  sealCompanyService
 } from '../../../../src/midnight/company-service-record.js';
-import {
-  signCompanyFiling,
-  toCompanyWire,
-  type SealedCompanyRecord
-} from '../../../../src/midnight/sealed-record-wire.js';
 import { recordKeyOf } from '../../../../src/midnight/record-manifest.js';
-import { handedOver, notThroughOurService } from '../../../../packages/web-shared/src/hand-over.js';
+import {
+  type SealedCompanyRecord,
+  signCompanyFiling,
+  toCompanyWire
+} from '../../../../src/midnight/sealed-record-wire.js';
+import { aOneSeatDirectory } from '../../../../src/testing/a-companys-records-read-here.js';
+import { accountAddressFrom } from '../../../../src/testing/branded-ids.js';
+import {
+  dustSpentOn,
+  theFeeFor,
+  withItsFeeAdded
+} from '../../../../src/wiring/a-call-with-only-its-fee-added.test-support.js';
+import { callsIn, type Unproven } from '../../../../src/wiring/a-transaction-the-ledger-built.test-support.js';
+import { fieldOf } from '../chain/fields-read-off-unknown-values.js';
+import type { OwnWalletDoors } from '../chain/sent-straight-to-the-chain.js';
+import {
+  aCompanyOfOneSeat,
+  anActingChannel,
+  anActRequest,
+  endedInto,
+  judgesServing
+} from './a-company-reach.test-support.js';
+import { type CompanyReach, writesOfTheStep } from './company-reach.js';
 import { companyServiceHere, serviceFromVersions, serviceOpenerFor, versionsNamedIn } from './company-service-read.js';
+import { type ActionDefinition, type ActionStep, type Held, type StepContext, StepRefused } from './definition.js';
 import { handOverFor, handOverMarked, sponsorFor } from './hand-over-in-the-wallet.js';
-import { StepRefused, type ActionDefinition, type ActionStep, type Held, type StepContext } from './definition.js';
+import { facadeOf } from './own-wallet-double.test-support.js';
 import { RELAY_PATIENCE_MS, runAction } from './run.js';
-import { readActEnded } from 'midnight-identity/profile/act-channel';
-import type { ActEnded, ActingChannel } from 'midnight-identity/profile/channel';
-import type { ActRequest } from 'midnight-identity/profile/request';
-import { of } from 'rxjs';
-import { DefaultForkSchedule } from '@midnightntwrk/wallet-sdk';
-import { NO_OWN_CHAIN_READS, viewsOfTheStep } from './step-views.test-support.js';
 import { serviceCallOver, StepViews } from './step-views.js';
-import { writesOfTheStep } from './company-reach.js';
-import { treeKeptInMemory } from '../../../../packages/web-shared/src/tree-kept-here.js';
-
+import { NO_OWN_CHAIN_READS, viewsOfTheStep } from './step-views.test-support.js';
+type SubmittedTransaction = L.Transaction<L.SignatureEnabled, L.Proofish, L.Bindingish>;
+const person = identityFromWords(TEST_MNEMONIC);
 const COMPANY = 'acc_choice';
 const ACCOUNT = 'ac'.repeat(32);
 const LEAF = 'ae'.repeat(32) as Hex;
@@ -95,83 +114,116 @@ const read = (
   });
 const unread = (why: RegExp) => ({ unread: expect.stringMatching(why) });
 
-const anAct = (fields: Record<string, string>, name = 'approve-proposal', shown: unknown[] = []) =>
-  ({
-    intent: { name, fields },
-    held: { identity: {} as never, account: 0 },
-    signal: new AbortController().signal,
-    show: (words: unknown) => {
-      shown.push(words);
-    },
-    /* The person says yes when their own DUST is offered for a fee. */
-    confirmFee: async () => true,
-    /* The runner's door for a call this wallet sends itself, with no read of the company to check here. */
-    sendStraight: viewsOfTheStep(async () => {
-      throw new Error('a hand-over reads nothing of the company here');
-    }).sendStraight
-  }) as unknown as Pick<StepContext, 'intent' | 'held' | 'signal' | 'show' | 'sendStraight' | 'confirmFee'>;
-const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64');
-const intentOf = (actions: readonly unknown[]) => ({
-  actions,
-  guaranteedUnshieldedOffer: undefined,
-  fallibleUnshieldedOffer: undefined,
-  dustActions: undefined
+const anAct = (
+  fields: Record<string, string>,
+  name: ActIntentName = 'approve-proposal',
+  shown: unknown[] = []
+): Pick<StepContext, 'intent' | 'held' | 'signal' | 'show' | 'sendStraight' | 'confirmFee'> => ({
+  intent: { name, fields },
+  held: { identity: person, secret: new Uint8Array(32), account: 0 },
+  signal: new AbortController().signal,
+  show: (words) => {
+    shown.push(words);
+  },
+  /* The person says yes when their own DUST is offered for a fee. */
+  confirmFee: async () => true,
+  /* The runner's door for a call this wallet sends itself, with no read of the company to check here. */
+  sendStraight: viewsOfTheStep(async () => {
+    throw new Error('a hand-over reads nothing of the company here');
+  }).sendStraight
 });
-/** This wallet's ledger, reading a call as the one call its words name, with one DUST spend when it says a fee was added. */
-const ledger = async () =>
-  ({
-    Transaction: {
-      deserialize: (_s: 'signature', _p: 'proof', _b: 'pre-binding' | 'binding', raw: Uint8Array) => {
-        const t = JSON.parse(Buffer.from(raw).toString()) as { circuit: string; to: string; fee?: true };
-        const intents = new Map<number, unknown>([
-          [1, intentOf([{ address: t.to, entryPoint: t.circuit, toString: () => `${t.to}:${t.circuit}` }])]
-        ]);
-        if (t.fee === true) intents.set(2, { ...intentOf([]), dustActions: { spends: [1], registrations: [] } });
-        return {
-          guaranteedOffer: undefined,
-          fallibleOffer: undefined,
-          intents,
-          imbalances: () => new Map(),
-          identifiers: () => [`id:${t.to}:${t.circuit}`, ...(t.fee === true ? ['id:fee'] : [])]
-        };
-      }
-    }
-  }) as never;
+const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64');
+/** The ledger's own transactions for the words a test wrote, built once each: the call, or it with its fee added. */
+const callsRead = new Map<string, Unproven>();
+const finished = new Map<string, SubmittedTransaction>();
+const callOf = (t: { readonly circuit: string; readonly to: string }): Unproven => {
+  const key = JSON.stringify([t.to, t.circuit]);
+  const call = callsRead.get(key) ?? callsIn([[t.to, t.circuit]]);
+  callsRead.set(key, call);
+  return call;
+};
+/** A call read as the ledger's own, with its fee added when its words say one was. */
+const wireOf = (raw: Uint8Array): { circuit: string; to: string; fee: boolean } => {
+  const parsed: unknown = JSON.parse(Buffer.from(raw).toString());
+  const circuit = fieldOf(parsed, 'circuit');
+  const to = fieldOf(parsed, 'to');
+  if (typeof circuit !== 'string' || typeof to !== 'string') throw new Error('the words name no call');
+  return { circuit, to, fee: fieldOf(parsed, 'fee') === true };
+};
+const readWords = (raw: Uint8Array): SubmittedTransaction => {
+  const t = wireOf(raw);
+  if (!t.fee) return callOf(t);
+  const key = JSON.stringify([t.to, t.circuit]);
+  const known = finished.get(key) ?? withItsFeeAdded(callOf(t));
+  finished.set(key, known);
+  return known;
+};
+/** This wallet's ledger. */
+const ledger = async () => ({
+  Transaction: {
+    deserialize: (_s: 'signature', _p: 'proof', _b: 'pre-binding' | 'binding', raw: Uint8Array) => readWords(raw)
+  }
+});
 /* The person's wallet: no DUST of its own to pay with, and every call it sends logged. */
 const aChain = (log: unknown[]) => ({
   ownWallet: () => ({
     ledger,
-    signSegment: () => ({}) as never,
+    signSegment: () => vi.fn<ReturnType<OwnWalletDoors['signSegment']>>(),
     facade: async () =>
-      ({
+      facadeOf({
         dust: {
           state: {
             subscribe: (w: { next: (s: unknown) => void }) => {
               w.next({ progress: { isConnected: true, isStrictlyComplete: () => true } });
-              return { unsubscribe: () => {} };
+              return { unsubscribe: () => undefined };
             }
           }
         },
         state: () => of({ activeProtocolVersion: DefaultForkSchedule.v9 }),
-        adoptTransaction: (bytes: Uint8Array) => ({ adopted: bytes }),
+        adoptTransaction: readWords,
+        estimateTransactionFee: async (call: Unproven) => dustSpentOn(call),
         balanceUnboundTransaction: async () => {
           throw new Error('no fee is paid from this wallet');
         },
+        signRecipe: async (r: unknown) => r,
+        finalizeRecipe: async (r: unknown) => r,
         submitTransaction: async () => {
           log.push('sent to the chain');
         },
         revert: async () => undefined
-      }) as never
+      })
   }),
-  ownServiceSend: (async (url: string, init: RequestInit) => {
-    log.push({ url, init });
+  ownServiceSend: async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    log.push({ url: input instanceof Request ? input.url : String(input), init: init ?? {} });
     return new Response('{}', { status: 200 });
-  }) as typeof fetch
+  }
 });
 /* Our fee sponsorship: hands the call back with one DUST spend added, logging that it was asked. */
 const sponsorship = (log: unknown[]) => async (tx: string) => {
   log.push('sponsored');
-  return { tx: b64({ ...JSON.parse(Buffer.from(tx, 'base64').toString()), fee: true }) };
+  return { tx: b64({ ...wireOf(Buffer.from(tx, 'base64')), fee: true }) };
+};
+const APPROVE = { kind: 'account-call', contract: ACCOUNT, circuit: 'approve' } as const;
+
+/** What handing one call over does: whether our service relayed it, and what refused it. */
+const handing = async (
+  over: ReturnType<typeof handOverFor>,
+  viaService: () => Promise<void> = async () => undefined
+) => {
+  let relayed = false;
+  const e = await handedOver(over, {
+    tx: b64({ circuit: 'approve', to: ACCOUNT }),
+    call: APPROVE,
+    viaService: async () => {
+      relayed = true;
+      await viaService();
+    },
+    after: async () => undefined
+  }).then(
+    () => null,
+    (x: unknown) => x
+  );
+  return { relayed, refused: e === null ? null : messageOf(e), nothingWasSent: fieldOf(e, 'nothingWasSent') };
 };
 
 describe("THE CHOICE IN FORCE IS READ FROM THE COMPANY'S RECORD", () => {
@@ -294,7 +346,7 @@ describe('A SIGNER SEATED AFTER THE CHOICE WAS FILED, WITH NOBODY FILING IT AGAI
     /* RED WHEN: a version this seat holds no key to open is read as a company that never chose, or as ours. */
     expect(service).toEqual(
       unread(
-        /version 2 of the company's choice of service was not sealed to this seat, and the company's key at epoch 1 does not open it here/u
+        /version 2 of the company's choice of service was not sealed to this seat, and this device does not hold the company's key it was sealed under/u
       )
     );
     const log: unknown[] = [];
@@ -403,46 +455,58 @@ describe('READING THE CHOICE THROUGH THE PAGE', () => {
   /** The company's anchored records as a directory read holds them: the versions anchored, and those entered since. */
   const anchoredAs =
     (history: readonly number[], entered: readonly number[] = []) =>
-    async () => ({
-      records: {
-        asked: { records: new Set([KEY]), kinds: new Set() },
-        stopped: null,
-        history: new Map(
-          history.length === 0
-            ? []
-            : [[KEY, history.map((version) => ({ version, digest: 'd', filedBy: ADA.publicKey, batch: 1 }))]]
-        ),
-        notYetAnchored: entered.map((version) => ({
-          store: 'company',
-          kind: 'policy',
-          id: 'company-service',
-          version,
-          digest: 'd',
-          filedBy: { publicKey: ADA.publicKey }
-        }))
-      },
-      holders: { approvals: 2, policyBar: null },
-      dir: { seats: [] },
-      another: new Set()
-    });
+    async (): Promise<DirectoryHere> => {
+      const base = await aOneSeatDirectory(COMPANY, 'p1', ADA.publicKey);
+      return {
+        ...base,
+        records: {
+          ...base.records,
+          asked: { records: new Set([KEY]), kinds: new Set() },
+          stopped: null,
+          history: new Map(
+            history.length === 0
+              ? []
+              : [
+                  [
+                    KEY,
+                    history.map((version) => ({
+                      version,
+                      digest: 'd',
+                      filedBy: ADA.publicKey,
+                      batch: 1,
+                      dirVersion: 1
+                    }))
+                  ]
+                ]
+          ),
+          notYetAnchored: entered.map((version) => ({
+            store: 'company',
+            kind: 'policy',
+            id: 'company-service',
+            version,
+            digest: 'd',
+            filedBy: { publicKey: ADA.publicKey, signature: '00'.repeat(64) }
+          }))
+        },
+        holders: { ...base.holders, approvals: 2, policyBar: null },
+        dir: { ...base.dir, seats: [] },
+        another: new Set()
+      };
+    };
   /* The record's versions as the step's view reads them: one answer for each record asked. */
-  type Records = (
-    asked: readonly { readonly kind: string; readonly id: string; readonly every?: boolean }[]
-  ) => Promise<readonly unknown[]>;
+  type Records = CompanyReach['records'];
   const reach = (
     records: Records,
-    directory: () => Promise<unknown> = async () => {
+    directory: () => Promise<DirectoryHere> = async () => {
       throw new Error('the directory could not be read');
     }
   ) => ({
-    accountId: COMPANY,
-    records,
-    label: 'l' as never,
-    account: ACCOUNT as never,
-    companyKeys: {} as never,
-    roster: async () => ({}) as never,
-    opener: me,
-    judges: { directoryHereFor: () => directory } as never
+    ...aCompanyOfOneSeat({
+      accountId: COMPANY,
+      records,
+      judges: judgesServing({ directoryHereFor: () => directory })
+    }),
+    opener: me
   });
   /* A record of which the service holds no version: nothing in its place. */
   const notFound: Records = async (asked) => asked.map(() => null);
@@ -483,7 +547,7 @@ describe('READING THE CHOICE THROUGH THE PAGE', () => {
   });
 
   it('the versions named are those anchored and those entered since, of this record alone', async () => {
-    const records = (await anchoredAs([1, 2], [3])()).records as never;
+    const { records } = await anchoredAs([1, 2], [3])();
     /* RED WHEN: a version entered and not yet anchored can be withheld without the choice being left unread. */
     expect(versionsNamedIn(records)).toEqual([1, 2, 3]);
   });
@@ -526,32 +590,10 @@ describe('READING THE CHOICE THROUGH THE PAGE', () => {
   });
 });
 
-const APPROVE = { kind: 'account-call', contract: ACCOUNT, circuit: 'approve' } as const;
-
-/** What handing one call over does: whether our service relayed it, and what refused it. */
-const handing = async (
-  over: ReturnType<typeof handOverFor>,
-  viaService: () => Promise<void> = async () => undefined
-) => {
-  let relayed = false;
-  const e = await handedOver(over, {
-    tx: b64({ circuit: 'approve', to: ACCOUNT }),
-    call: APPROVE,
-    viaService: async () => {
-      relayed = true;
-      await viaService();
-    },
-    after: async () => undefined
-  }).then(
-    () => null,
-    (x: unknown) => x as Error & { nothingWasSent?: unknown }
-  );
-  return { relayed, refused: e === null ? null : e.message, nothingWasSent: e?.nothingWasSent };
-};
-
 describe('WHERE EACH CALL GOES UNDER EACH CHOICE', () => {
   it("the way is the company's setting, never what the act names, and is never asked", () => {
-    for (const fields of [{}, { path: 'service' }, { path: 'chain' }] as Record<string, string>[]) {
+    const named: Record<string, string>[] = [{}, { path: 'service' }, { path: 'chain' }];
+    for (const fields of named) {
       /* RED WHEN: a page naming a way in the act sends a company's calls anywhere but where the company chose. */
       expect(handOverFor(anAct(fields), aChain([]), { choice: OUR_SERVICE }).path).toBe('service');
       expect(handOverFor(anAct(fields), aChain([]), { choice: OWN }).path).toBe('company-service');
@@ -638,31 +680,23 @@ describe('WHERE EACH CALL GOES UNDER EACH CHOICE', () => {
   it("each falls back on its own: our service and the sponsorship both unable, the person's wallet sends and pays, said in one line", async () => {
     const log: unknown[] = [];
     const shown: unknown[] = [];
+    const chain = aChain(log);
     const paying = {
-      ...aChain(log),
-      ownWallet: () => ({
-        ...aChain(log).ownWallet(),
-        facade: async () =>
-          ({
-            ...((await aChain(log).ownWallet().facade()) as object),
-            estimateTransactionFee: async () => 1n,
-            balanceUnboundTransaction: async (call: unknown) => {
-              log.push('own DUST');
-              return {
-                baseTransaction: call,
-                balancingTransaction: {
-                  guaranteedOffer: undefined,
-                  fallibleOffer: undefined,
-                  intents: new Map([
-                    [2, { ...intentOf([]), dustActions: { spends: [{ vFee: 1n }], registrations: [] } }]
-                  ])
-                }
-              };
-            },
-            signRecipe: async (r: unknown) => r,
-            finalizeRecipe: async (r: unknown) => r
-          }) as never
-      })
+      ...chain,
+      ownWallet: () => {
+        const own = chain.ownWallet();
+        return {
+          ...own,
+          facade: async () =>
+            facadeOf({
+              ...(await own.facade()),
+              balanceUnboundTransaction: async (call: Unproven) => {
+                log.push('own DUST');
+                return { baseTransaction: call, balancingTransaction: theFeeFor(call) };
+              }
+            })
+        };
+      }
     };
     const down = async () => {
       log.push('sponsorship down');
@@ -721,7 +755,7 @@ describe('WHERE EACH CALL GOES UNDER EACH CHOICE', () => {
   });
 
   it('its own: the call with only its fee added goes to the address the company chose, and nothing else is handed to it', async () => {
-    const log: Array<{ url: string; init: RequestInit } | string> = [];
+    const log: (string | { url: string; init: RequestInit })[] = [];
     const over = handOverFor(anAct({}), aChain(log), { choice: OWN }, Date.now, sponsorship(log));
     /* RED WHEN: the window cannot say where the call goes. */
     expect(over).toMatchObject({ path: 'company-service', at: 'https://relay.example.com' });
@@ -743,7 +777,8 @@ describe('WHERE EACH CALL GOES UNDER EACH CHOICE', () => {
     expect(kept).toBe(true);
     /* RED WHEN: the company's own service is handed anything but the call with its fee paid, or anything that signs the person in. */
     expect(log[0]).toBe('sponsored');
-    const handedTo = log.slice(1) as Array<{ url: string; init: RequestInit }>;
+    const handedTo = log.slice(1).filter((x) => typeof x !== 'string');
+    expect(handedTo).toEqual(log.slice(1));
     expect(handedTo).toHaveLength(1);
     expect(handedTo[0]!.url).toBe('https://relay.example.com/relay');
     expect(JSON.parse(String(handedTo[0]!.init.body))).toEqual({
@@ -766,11 +801,11 @@ describe('WHERE EACH CALL GOES UNDER EACH CHOICE', () => {
       }
     }).then(
       () => null,
-      (x: unknown) => x as Error & { nothingWasSent?: unknown }
+      (x: unknown) => x
     );
     /* RED WHEN: a call the company's own service was handed is said as not sent, so it is sent again. */
-    expect(e?.nothingWasSent).toBe(false);
-    expect(e?.message).toMatch(
+    expect(fieldOf(e, 'nothingWasSent')).toBe(false);
+    expect(messageOf(e)).toMatch(
       /^the call was handed to the company's own service, and the service that keeps the company's records could not say where it stands \(the service answered 503\)\. Do not send it again/u
     );
   });
@@ -781,10 +816,10 @@ describe('WHERE EACH CALL GOES UNDER EACH CHOICE', () => {
     const handed = { over: false };
     const e = await handOverMarked(over, handed).toChain!(b64({ circuit: 'cancel', to: ACCOUNT }), APPROVE).then(
       () => null,
-      (x: unknown) => x as { nothingWasSent?: unknown }
+      (x: unknown) => x
     );
     /* RED WHEN: another call than the step's rides along to the company's own service, or is paid for. */
-    expect(e?.nothingWasSent).toBe(true);
+    expect(fieldOf(e, 'nothingWasSent')).toBe(true);
     expect(log).toEqual([]);
     expect(handed.over).toBe(false);
   });
@@ -810,33 +845,22 @@ describe('WHERE EACH CALL GOES UNDER EACH CHOICE', () => {
 describe('AN ACT THAT STOPS AFTER THE WALLET SENT A CALL ITSELF SAYS IT MAY BE ON THE CHAIN', () => {
   const NONCE = 'n-straight';
   const request: ActRequest = {
-    schema: 'midnight-identity/disclosure-request/v1',
-    kind: 'act',
-    requester: { origin: 'https://app.example', name: 'Payroll', rdns: 'example.payroll' },
-    purpose: 'A test.',
-    nonce: NONCE,
-    expiresAt: Date.now() + 20 * 60_000,
-    hearsProgress: true,
-    intent: { name: 'approve-proposal' as never, fields: {} }
-  } as ActRequest;
-  const held = { identity: {}, secret: new Uint8Array(32), account: 0 } as unknown as Held;
+    ...anActRequest({ name: 'approve-proposal', fields: {} }, Date.now() + 20 * 60_000),
+    nonce: NONCE
+  };
+  const held: Held = { identity: person, secret: new Uint8Array(32), account: 0 };
   /* The page: it is handed nothing to send in these acts, since every call goes straight to the chain from the wallet. */
   const aPage = () => {
     const ended: ActEnded[] = [];
     const relayed: string[] = [];
-    const channel = {
-      step: () => true,
-      relay: async (_at: unknown, tx: string) => {
+    const channel = anActingChannel({
+      relay: async (_at, tx) => {
         relayed.push(tx);
         return 'relayed';
       },
       call: async () => 'refused',
-      keep: async () => 'refused',
-      answer: (a: unknown) => {
-        ended.push(a as ActEnded);
-        return true;
-      }
-    } as unknown as ActingChannel;
+      answer: endedInto(ended)
+    });
     return { channel, ended, relayed };
   };
   const act = (steps: readonly ActionStep[]): ActionDefinition => ({
@@ -847,7 +871,7 @@ describe('AN ACT THAT STOPS AFTER THE WALLET SENT A CALL ITSELF SAYS IT MAY BE O
     steps: () => steps
   });
   /* A step that sends one call under a company that chose no service; its record is then filed or fails to be. */
-  const sendsStraight = (log: unknown[], filed: () => Promise<void>): ActionStep => ({
+  const sendsStraight = (log: unknown[], recorded: () => Promise<void>): ActionStep => ({
     title: { key: 'x' },
     run: async (c: StepContext) => {
       const over = handOverFor(c, aChain(log), { choice: NONE }, Date.now, sponsorship(log));
@@ -856,7 +880,7 @@ describe('AN ACT THAT STOPS AFTER THE WALLET SENT A CALL ITSELF SAYS IT MAY BE O
           tx: b64({ circuit: 'approve', to: ACCOUNT }),
           call: APPROVE,
           viaService: async () => undefined,
-          after: filed
+          after: recorded
         });
       } catch {
         throw new StepRefused({ key: 'act.approve-proposal.why.may-be-sent' }, 'sent-straight-not-recorded');
@@ -939,30 +963,15 @@ describe('AN ACT THAT STOPS AFTER THE WALLET SENT A CALL ITSELF SAYS IT MAY BE O
 
 describe('A CALL OUR SERVICE DID NOT ANSWER IN TIME, WHICH THE CHAIN THEN SHOWS, IS NO LONGER UNCONFIRMED', () => {
   const NONCE = 'n-late';
-  const request = {
-    schema: 'midnight-identity/disclosure-request/v1',
-    kind: 'act',
-    requester: { origin: 'https://app.example', name: 'Payroll', rdns: 'example.payroll' },
-    purpose: 'A test.',
-    nonce: NONCE,
-    expiresAt: Date.now() + 20 * 60_000,
-    hearsProgress: true,
-    intent: { name: 'approve-proposal' as never, fields: {} }
-  } as ActRequest;
-  const held = { identity: {}, secret: new Uint8Array(32), account: 0 } as unknown as Held;
+  const request: ActRequest = {
+    ...anActRequest({ name: 'seat-invited', fields: {} }, Date.now() + 20 * 60_000),
+    nonce: NONCE
+  };
+  const held: Held = { identity: person, secret: new Uint8Array(32), account: 0 };
   /* The page: it passes the call on and never answers, so the wallet's patience runs out. */
   const aSilentPage = () => {
     const ended: ActEnded[] = [];
-    const channel = {
-      step: () => true,
-      relay: async () => 'relayed',
-      keep: async () => 'refused',
-      call: () => new Promise(() => {}),
-      answer: (a: unknown) => {
-        ended.push(a as ActEnded);
-        return true;
-      }
-    } as unknown as ActingChannel;
+    const channel = anActingChannel({ call: () => new Promise<never>(() => undefined), answer: endedInto(ended) });
     return { channel, ended };
   };
   /* The person's wallet, which finds the call on the chain when it reads for it. */
@@ -979,9 +988,9 @@ describe('A CALL OUR SERVICE DID NOT ANSWER IN TIME, WHICH THE CHAIN THEN SHOWS,
         tx: b64({ circuit: 'approve', to: ACCOUNT }),
         call: APPROVE,
         after: async () => undefined,
-        /* The call handed to our service, as one of the act's own sending routes: the page never answers it. */
+        /* The call handed to our service, as one of the act's own sending routes (the invited seat taken): the page never answers it. */
         viaService: async () => {
-          await c.creation.payKey('acc_1', {});
+          await c.invitations.seat('inv_1', {});
         }
       });
     }
@@ -1017,14 +1026,14 @@ describe('A CALL OUR SERVICE DID NOT ANSWER IN TIME, WHICH THE CHAIN THEN SHOWS,
     const ended = await ran([carried]);
     /* RED WHEN: a finished act ends with a call counted unconfirmed, which the page will not read, so it says the wallet went quiet. */
     expect(ended).toEqual([expect.objectContaining({ ended: 'done', unconfirmed: 0 })]);
-    expect(readActEnded(ended[0], { nonce: NONCE, intent: 'approve-proposal' })).not.toBeNull();
+    expect(readActEnded(ended[0], { nonce: NONCE, intent: 'seat-invited' })).not.toBeNull();
   });
 
   it('an act that went around a call our service did not answer, not yet on the chain, by sending it itself, ends done with nothing unconfirmed', async () => {
     const ended = await ran([carriedWhen(false)]);
     /* RED WHEN: a finished act ends with the call it sent itself still counted unconfirmed, which the page will not read. */
     expect(ended).toEqual([expect.objectContaining({ ended: 'done', unconfirmed: 0 })]);
-    expect(readActEnded(ended[0], { nonce: NONCE, intent: 'approve-proposal' })).not.toBeNull();
+    expect(readActEnded(ended[0], { nonce: NONCE, intent: 'seat-invited' })).not.toBeNull();
   });
 
   it('an act that stops after that call was found on the chain does not count it as still unconfirmed', async () => {
@@ -1039,11 +1048,11 @@ describe('A CALL OUR SERVICE DID NOT ANSWER IN TIME, WHICH THE CHAIN THEN SHOWS,
 describe("OUR FEE SPONSORSHIP IS ASKED THROUGH THE COMPANY'S WRITES, AND ONLY BY AN ACT THAT LISTS IT", () => {
   it('hands the call to the fee write, takes the call handed back, and tells its booking done', async () => {
     const written: unknown[] = [];
-    const sponsor = sponsorFor({ name: 'create-vault' } as never, async (w) => {
+    const sponsor = sponsorFor({ name: 'create-vault' }, async (w) => {
       written.push(w);
       return w.to === 'fee' ? { tx: 'FINISHED', booking: 'bk_1' } : {};
     });
-    const back = await sponsor!('RAW', { kind: 'account-call', contract: 'c0', circuit: 'adopt' } as never);
+    const back = await sponsor!('RAW', { kind: 'account-call', contract: 'c0', circuit: 'adopt' });
     await back.done?.();
     /* RED WHEN: the call goes to another write than the fee's, or its booking is told done by another write or not at all. */
     expect(written).toEqual([
@@ -1052,20 +1061,20 @@ describe("OUR FEE SPONSORSHIP IS ASKED THROUGH THE COMPANY'S WRITES, AND ONLY BY
     ]);
     expect(back.tx).toBe('FINISHED');
     /* RED WHEN: an act whose list does not carry the fee route is given a sponsorship that would stop its window. */
-    expect(sponsorFor({ name: 'reader-keys' } as never, async () => ({}))).toBeUndefined();
+    expect(sponsorFor({ name: 'reader-keys' }, async () => ({}))).toBeUndefined();
   });
 });
 
 describe("A SPONSORED SEND IS TOLD DONE ONCE THE RUNNER HAS TAKEN THE SEND'S OWN MOVES", () => {
   /*
-   * One step's view of the company over a service in memory, the runner's door around a call this wallet sends itself
-   * (checked first, the send's declared move taken once it is handed over), and our sponsorship asked through the
-   * step's writes. Who holds the company moves once the call is on the chain: the approval it carries is counted.
+   * A step's view of the company over a service in memory, the runner's door around a call this wallet sends itself,
+   * and our sponsorship asked through the step's writes.
    */
   const aSponsoredStep = () => {
-    const holders = {
+    let approvals = 1;
+    const holders = async (): Promise<AccountHoldersRead> => ({
       seats: [LEAF],
-      approvals: 1,
+      approvals,
       adoptedVaults: [],
       threshold: 2,
       committee: [],
@@ -1074,14 +1083,17 @@ describe("A SPONSORED SEND IS TOLD DONE ONCE THE RUNNER HAS TAKEN THE SEND'S OWN
       seatBar: 1,
       founding: '',
       foundingCommittee: [],
-      account: ACCOUNT
-    } as never as { approvals: number };
+      account: accountAddressFrom(ACCOUNT)
+    });
     const asked: { readonly door: 'gate' | 'step'; readonly ask: string }[] = [];
     const service = (door: 'gate' | 'step') => async (method: 'GET' | 'PUT' | 'POST', path: string, body?: string) => {
       asked.push({ door, ask: `${method} ${path.replace(`/api/accounts/${COMPANY}`, '')}` });
       if (path.endsWith('/directory')) return { status: 200, body: { filings: [] } };
-      if (path.endsWith('/manifest/newest'))
-        return { status: 200, body: { versions: (JSON.parse(body!) as { records: unknown[] }).records.map(() => 0) } };
+      if (path.endsWith('/manifest/newest')) {
+        const records = fieldOf(JSON.parse(body ?? 'null'), 'records');
+        if (!Array.isArray(records)) throw new Error('the ask for the newest versions names no records');
+        return { status: 200, body: { versions: records.map(() => 0) } };
+      }
       if (path.endsWith('/fee'))
         return { status: 200, body: { tx: b64({ circuit: 'cancel', to: ACCOUNT, fee: true }), booking: 'bk_1' } };
       if (path.endsWith('/fee/done')) return { status: 200, body: {} };
@@ -1094,7 +1106,7 @@ describe("A SPONSORED SEND IS TOLD DONE ONCE THE RUNNER HAS TAKEN THE SEND'S OWN
     const view = views.viewFor(
       COMPANY,
       {
-        holders: async () => ({ ...holders }) as never,
+        holders,
         onChain: notRead,
         builder: { anchorHeads: notRead },
         kept: () => treeKeptInMemory(),
@@ -1109,7 +1121,7 @@ describe("A SPONSORED SEND IS TOLD DONE ONCE THE RUNNER HAS TAKEN THE SEND'S OWN
       ...h,
       approvals: h.approvals + 1
     }));
-    let handedOver = 0;
+    let handCount = 0;
     /* The runner's door, as run.ts holds it: the gate first and again when asked, the send's move taken once handed over. */
     const sendStraight = async <T>(
       send: (door: { ready(): Promise<void>; handedOver(): void }) => Promise<T>,
@@ -1123,7 +1135,7 @@ describe("A SPONSORED SEND IS TOLD DONE ONCE THE RUNNER HAS TAKEN THE SEND'S OWN
           ready: () => views.check(into, calls),
           handedOver: () => {
             handed = true;
-            handedOver += 1;
+            handCount += 1;
           }
         });
       } finally {
@@ -1141,22 +1153,22 @@ describe("A SPONSORED SEND IS TOLD DONE ONCE THE RUNNER HAS TAKEN THE SEND'S OWN
         return {
           ...own,
           facade: async () =>
-            ({
-              ...((await own.facade()) as object),
+            facadeOf({
+              ...(await own.facade()),
               submitTransaction: async () => {
                 log.push('sent to the chain');
-                holders.approvals = 2;
+                approvals = 2;
               }
-            }) as never
+            })
         };
       }
     };
-    const act = { ...anAct({}, 'withdraw-proposal'), sendStraight } as never;
-    const sponsor = sponsorFor({ name: 'withdraw-proposal' } as never, (w) =>
+    const act = { ...anAct({}, 'withdraw-proposal'), sendStraight };
+    const sponsor = sponsorFor({ name: 'withdraw-proposal' }, (w) =>
       writesOfTheStep({ accountId: COMPANY, stepView: view })(COMPANY, w)
     );
     const over = handOverFor(act, counting, { choice: NONE }, Date.now, sponsor);
-    return { view, views, asked, log, over, CALL, handed: () => handedOver };
+    return { view, views, asked, log, over, CALL, handed: () => handCount };
   };
 
   it("tells the booking done after the send, and ends the step as sent when the send's own approval is what moved", async () => {

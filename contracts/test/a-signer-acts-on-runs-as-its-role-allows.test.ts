@@ -1,16 +1,12 @@
-/*
- * A signer seated through the product's own path - its role's rights (`rightsOfRole`), the scope its leaf commits to
- * (`scopeOfRole`), and the record its device proves with (`signerMaterialOf`, `signerHalfOf`) - raises, approves and
- * holds runs on the chain exactly as its role allows, and no more.
- */
-import { describe, it, expect } from 'vitest';
-import { AccountSimulator, privateStateFor, change, payoutTreeOf, sumArgsOf } from './simulator.js';
+/** A signer seated through the product's own path, its role's rights, scope and proving record, raises, approves and
+ * holds runs on the chain exactly as its role allows, and no more. */
+import { describe, expect, it } from 'vitest';
+
+import { fromHex, toHex } from '../../src/core/crypto.js';
+import { COMPANY_WIDE } from '../../src/core/seat-rights.js';
 import { pureCircuits } from '../managed/contract/index.js';
 import type { AccountPrivateState } from '../src/witnesses.js';
-import { fromHex, toHex, type Hex } from '../../src/core/crypto.js';
-import { COMPANY_WIDE, scopeOfRole, seatRightsRecordOf } from '../../src/core/seat-rights.js';
-import type { SignerRole } from '../../src/core/roles.js';
-import { signerHalfOf, signerMaterialOf } from '../../packages/web-shared/src/private-state.js';
+import { AccountSimulator, change, payoutTreeOf, privateStateFor, seatedAs, sumArgsOf } from './simulator.js';
 
 type Device = AccountPrivateState;
 
@@ -21,20 +17,6 @@ const NOW = 1_800_000_000;
 const OPENS = BigInt(NOW - 3_600);
 const CLOSES = BigInt(NOW + 3_600);
 const hex = (b: Uint8Array) => Buffer.from(b).toString('hex');
-
-/** A device seated at `role` on `vaults`, its private state composed from its saved seat as every wallet act composes it. */
-const seatedAs = (seed: number, role: SignerRole, vaults?: Uint8Array[]): Device => {
-  const base = privateStateFor(seed);
-  const named = vaults?.map((v) => toHex(v) as Hex);
-  const record = seatRightsRecordOf(role, named);
-  const material = signerMaterialOf({
-    signingSecret: toHex(base.secretKey),
-    blinding: toHex(base.blinding),
-    scope: scopeOfRole(role, named),
-    ...(record === null ? {} : { rights: record })
-  });
-  return { ...base, ...signerHalfOf(material) };
-};
 
 const A = privateStateFor(1);
 

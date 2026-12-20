@@ -1,5 +1,6 @@
 /** One signer removed, followed from the signers' own devices to the chain, with every record still open to those who stay. */
-import { companyKeyHere, rotateTheCompanyKeyHere } from 'vaults-web-shared/company-key-here.js';
+import { companyKeyHere } from 'vaults-web-shared/company-key-here.js';
+import { rotateTheCompanyKeyHere } from 'vaults-web-shared/company-key-sealed.js';
 import { anchorTheRecordsHere } from 'vaults-web-shared/records-anchored-here.js';
 import { rosterHere } from 'vaults-web-shared/roster-here.js';
 import { seatsLeavingHere } from 'vaults-web-shared/seats-leaving-here.js';
@@ -7,6 +8,7 @@ import { removeSignerOnDevice } from 'vaults-web-shared/signer-removed-on-device
 import { attestedIn } from 'vaults-web-shared/vault-page-doors.js';
 import { describe, expect, it } from 'vitest';
 
+import { payoutSeedOfPayKey } from '../core/company-key.js';
 import { throughAView } from '../testing/anchor-doors-through-a-view.js';
 import { aRecordFiledBy, keptNow } from './a-company-of-two-seats.test-support.js';
 import {
@@ -82,25 +84,18 @@ describe("A SIGNER REMOVED FROM THE SIGNERS' OWN DEVICES, TRACED TO THE CHAIN", 
 
     /* Bo's device approves it, which reaches the seat bar of two, and carries it out. */
     const carried = await removeSignerOnDevice(deviceOf(BO), remove).catch((e: unknown) => e);
-    /*
-     * RED WHEN: an approval does not carry its seat's signature over the retirement, or the service does not keep it
-     * beside the proposal, or the retirement is filed and not anchored at once.
-     */
     expect(carried).toMatchObject({ state: 'done' });
     const proposal = (await keptNow.at(CO).read((r) => r.listProposals())).at(-1)!;
     expect(proposal.status).toBe('executed');
-    expect(new Set(proposal.retirementSignatures?.map((x) => `${x.signedFor} ${x.publicKey}`))).toEqual(
-      new Set([`5 ${ADA.statement.signingKey}`, `5 ${BO.statement.signingKey}`])
-    );
 
-    /* RED WHEN: the chain is asked to take the leaf off before the retirement is filed and anchored, or the leaver's own policy before it. */
+    /* RED WHEN: the retirement is filed before the chain takes the leaf off, or is not anchored after it. */
     expect(events).toEqual([
       'anchored',
       'chain propose',
       'chain approve',
+      `chain removeSignerAndSetThreshold removing ${CY.seat}`,
       'directory 5 retire',
-      'anchored',
-      `chain removeSignerAndSetThreshold removing ${CY.seat}`
+      'anchored'
     ]);
     /* RED WHEN: the chain call is not relayed, or the chain keeps the leaf. */
     expect(seatsOnTheChain()).toEqual([ADA.seat, BO.seat]);
@@ -114,10 +109,15 @@ describe("A SIGNER REMOVED FROM THE SIGNERS' OWN DEVICES, TRACED TO THE CHAIN", 
       statement: { recordsKey: walletOf(CY).recordsKey.recordsKey }
     });
     for (const s of [ADA, BO]) {
-      const here = await directoryOf(s)();
+      const here = await directoryOf(s)({
+        ...EVERY_POLICY,
+        records: [{ store: 'company', kind: 'policy', id: 'pol_filed_by_cy' }]
+      });
       const cy = here.dir.seats.find((x) => x.seat === CY.seat)!;
-      /* RED WHEN: the directory judge does not retire the seat its quorum signed off. */
-      expect(Object.entries(cy.retired ?? {}).sort(), s.person).toEqual([
+      /* RED WHEN: the directory judge does not retire the seat whose removal the chain recorded. */
+      expect(cy.retired, s.person).toBe(true);
+      /* RED WHEN: the boundary is not worked out at the head the removal was raised over, which anchored the policy. */
+      expect(Object.entries(here.records.leaving?.get(cy.signingKey) ?? {}).sort(), s.person).toEqual([
         ['policy:pol_filed_by_cy', 1],
         [expect.stringMatching(/^spending-policy:/u), 1]
       ]);
@@ -166,8 +166,9 @@ describe("A SIGNER REMOVED FROM THE SIGNERS' OWN DEVICES, TRACED TO THE CHAIN", 
     const held = (await everyRowHeld()).toLowerCase();
     /* RED WHEN: the change of the company's key leaves the new key, or the payout seed it carries, readable in what the service stores. */
     expect(held).not.toContain(keys.key.toLowerCase().replace(/^0x/u, ''));
-    expect(keys.seeds.map((x) => x.epoch)).toEqual([1]);
-    for (const x of keys.seeds) expect(held).not.toContain(String(x.seed).toLowerCase().replace(/^0x/u, ''));
+    const rotated = keys.payKey === null ? [] : [keys.payKey];
+    expect(rotated).toHaveLength(1);
+    for (const k of rotated) for (const v of [k, payoutSeedOfPayKey(k)]) expect(held).not.toContain(v.toLowerCase());
     /* RED WHEN: the company's name is stored in the clear. */
     expect(held).not.toContain('acme');
   }, 170_000);

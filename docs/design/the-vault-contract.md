@@ -23,6 +23,44 @@ rulebook it cannot argue with.
 Deliberately small. This is the only contract in the system that can lose the
 money, so it has to be readable in one sitting by somebody a customer hires.
 
+WHAT IT HOLDS, WHAT IT REFUSES
+
+It holds two kinds side by side: private notes, recorded here only as
+commitments in `notes`, and public money, whose balance the chain itself
+keeps. Every payment out asks the company's account, naming this vault, and
+the account checks that this vault itself made the call, so the account records
+a payment only when this vault really made one.
+Every other change to the vault's money or its secret - splitting a note,
+setting the nonce secret - is approved the same way and recorded by the
+account as no payment.
+
+Every coin it makes takes a nonce worked out here from the spent note's
+nullifier, never one the caller chose, so no caller can make a coin the
+company cannot name. Money is accepted only once the account has adopted the
+vault and approved its first nonce secret.
+
+A payment, or a batch of up to four payees approved together, may draw on
+several held notes of its token, and returns one coin of change; a merge
+combines held notes into one, needs no approval and sends nothing out.
+
+It refuses a note it does not hold, a note of the wrong token, notes that
+together hold too little, a payment of nothing, a merge of fewer than two
+notes, a public payment it cannot cover, a deposit of nothing, any deposit
+before its first secret or after it was retired, a secret that is zero, repeated or does
+not follow the one it replaces, a secret set by a caller who does not hold it
+or, once the vault has taken money, the last secret it took money under, a
+secret whose last byte is not zero, a tree of copies holding a copy past its
+count, and a sealed copy the secret run did not approve.
+
+Retiring it never needs it empty: whatever it still holds stays payable
+through the account, and from its retirement on it takes no deposit, even
+if the account adopts it again.
+
+Each new secret carries the last secret the vault took money under, sealed
+under itself, so a signer given only the newest secret can open every earlier
+secret that took money and name every note the vault still holds, while a
+signer who left, holding only earlier secrets, opens nothing newer.
+
 WHY THE VAULT CALLS THE ACCOUNT AND NEVER THE OTHER WAY ROUND
 
 A cross-contract callee may not read a witness — the compiler permits it and

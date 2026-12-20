@@ -15,9 +15,9 @@ import { openTheRoundHere } from 'vaults-web-shared/governed-call-on-device.js';
 import { governedCallServiceThrough } from 'vaults-web-shared/governed-call-through-the-view.js';
 import { inviteHere, type InvitingCompany } from 'vaults-web-shared/invitation-on-device.js';
 import { acceptAsPayeeHere, openInvitationHere } from 'vaults-web-shared/invitation-taken-on-device.js';
+import { type LegRaiseDoors } from 'vaults-web-shared/leg-raise-doors.js';
 import { admitHere, type PeopleDevice, readPeopleHere } from 'vaults-web-shared/people-on-device.js';
 import { drawRunHere, type RunDrawDoors } from 'vaults-web-shared/run-drawn-here.js';
-import { type LegRaiseDoors } from 'vaults-web-shared/run-raised-here.js';
 import { type CompanyRecordsHere } from 'vaults-web-shared/run-rebuilt-here.js';
 import { signedClaimRefusal } from 'vaults-web-shared/signed-claim-refusal.js';
 import { chainReadThroughTheWallet } from 'vaults-web-shared/spending-policy-here.js';
@@ -34,7 +34,7 @@ import { type Hex, newWrappingKeypair, randomBytes, type Sealed, toHex } from '.
 import { signedFoundingState } from '../core/founding-state.js';
 import { NothingWasSent } from '../core/jobs.js';
 import type { LedgerStatus } from '../core/ledger.js';
-import { newProposalId } from '../core/proposal-filing.js';
+import { CLOCK_AHEAD_SECONDS, newProposalId } from '../core/proposal-filing.js';
 import { openSealedRun } from '../core/run-legs.js';
 import type { Policy, SealedProposal, StateBlinding } from '../core/types.js';
 import { MidnightCommitments } from '../midnight/commitments.js';
@@ -45,7 +45,9 @@ import { companyRecordEntry, proposalEntry } from '../midnight/record-manifest.j
 import type { RecordsAsked } from '../midnight/records-held.js';
 import { type SealedCompanyRecord } from '../midnight/sealed-record-wire.js';
 import { TEST_NETWORK_COLOUR } from '../testing/a-test-network.js';
+import { anAccountLedger, payKeyEpochsOf } from '../testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
 import { noOneOffsHere } from '../testing/no-one-offs.js';
+import { payKeysReadOff } from '../testing/pay-keys-a-wallet-reads-off-the-chain.js';
 import { payeeFor } from '../testing/payees.js';
 import { anchoredOver, roundsOnATestChain } from '../testing/record-tree-double.js';
 import { vaultDetails } from '../testing/vault-details.js';
@@ -161,6 +163,8 @@ export const knobs = {
   theChainTookOnly: null as ReadonlySet<string> | null,
   /** While set, the account state the service serves says nobody is paid and commits to another pay-record key. */
   servedLies: false,
+  /** The chain's pay keys after its first, oldest first, never put back: a chain's epochs only grow. */
+  laterPayKeys: [] as Hex[],
   policy: { limitsByRole: {} } as Policy
 };
 const payRecordKeyOf = (blinding: StateBlinding): Hex => {
@@ -168,9 +172,21 @@ const payRecordKeyOf = (blinding: StateBlinding): Hex => {
     throw new Error('the state blinding this file makes carries no pay-record key');
   return blinding.payRecordKey;
 };
-export const STATE_BLINDING = newStateBlinding();
+export const STATE_BLINDING = newStateBlinding(MidnightCommitments.assetBlindingOf, `${'2a'.repeat(31)}00`);
 export const PAY_RECORD_KEY = payRecordKeyOf(STATE_BLINDING);
 const COMMITMENT = payKeyCommitmentOf(PAY_RECORD_KEY);
+const commitmentsNow = (): Hex[] => [COMMITMENT, ...knobs.laterPayKeys.map(payKeyCommitmentOf)];
+/** The entries the account this one replaces holds in its record of payments. */
+export const movementsBefore = new Set<string>();
+/** A device's keys: the company's one key, and the pay keys of the later epochs it was given, by their commitments. */
+export const holdingPayKeys = (payKeys: readonly Hex[]) => ({
+  epoch: 0,
+  key: KEY,
+  newest: 0,
+  payKeys: new Map(payKeys.map((k) => [payKeyCommitmentOf(k), k] as const)),
+  keyAt: (): Hex => KEY,
+  sealing: () => ({ key: KEY, epoch: 0 })
+});
 export let records!: CompanyRecordsHereStore;
 type CompanyRecordsHereStore = Parameters<Parameters<typeof aCompanyOfTwoSeats>[0] & {}>[1]['records'];
 
@@ -348,13 +364,15 @@ export const recordsOn = (s: Seat): CompanyRecordsHere & { proposals: () => Prom
   },
   roundIdentity: pureCircuits,
   payments: {
+    payKeyCircuits: pureCircuits,
     paidOnceOf: pureCircuits.paidOnceOf,
     paidMovementOf: pureCircuits.paidMovementOf,
     read: async (entries) => {
       walletReads.push([...entries]);
       return {
-        payKeyCommitment: COMMITMENT,
+        ...payKeysReadOff([PAY_RECORD_KEY, ...knobs.laterPayKeys]),
         held: entries.filter((e) => movements.has(e)),
+        heldBefore: entries.filter((e) => movementsBefore.has(e)),
         openRounds: [...open.keys()].sort(),
         entries: movements.size
       };
@@ -383,7 +401,7 @@ const DRAWS_OVER_EVERY_EPOCH = {
   epoch: 0,
   key: KEY,
   newest: 0,
-  seeds: [],
+  payKeys: new Map(),
   keyAt: (e: number): Hex => (e === 2 ? KEY1 : KEY),
   sealing: () => ({ key: KEY, epoch: 0 })
 };
@@ -400,10 +418,12 @@ export const drawingOn = (s: Seat): RunDrawDoors => ({
 });
 
 /** The account as the service serves it to the worker; while `servedLies`, it hides the open rounds and the payments. */
-export const theChainNow = (): AccountLedgerView => ({
-  openProposals: { member: (id) => !knobs.servedLies && open.has(toHex(id)) },
-  movements: { member: (e) => !knobs.servedLies && movements.has(toHex(e)) }
-});
+export const theChainNow = (): AccountLedgerView =>
+  anAccountLedger({
+    proposals: { member: (id) => !knobs.servedLies && open.has(toHex(id)) },
+    movements: { member: (e) => !knobs.servedLies && movements.has(toHex(e)) },
+    payKeyEpochs: payKeyEpochsOf(commitmentsNow())
+  });
 export const proved: { order: GovernedCallOrder; opened: OpenedRound }[] = [];
 /** What the worker runs before it builds a call, over the chain as the test holds it; the "proof" names the call. */
 const builder = {
@@ -545,6 +565,7 @@ beforeEach(async () => {
   installClock();
   open.clear();
   movements.clear();
+  movementsBefore.clear();
   roles.clear();
   policyVersions.length = 0;
   rolesAsked.length = 0;
@@ -563,8 +584,8 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-/** After the leg's window has closed, and a retry's window after that. */
-export const AFTER = NOW + 7300;
+/** After the chain surely holds the leg's window closed, and a retry's window after that. */
+export const AFTER = NOW + 7200 + CLOCK_AHEAD_SECONDS + 100;
 export const RETRY = { viewingKey: KEY, vault: VAULT, opensAt: String(NOW + 8000), closesAt: String(NOW + 9000) };
 /** An approver's device judged at `at`: a retry is approved only once its leg's own round can no longer pay everybody on it. */
 export const atTime = async <T>(at: number, act: () => Promise<T>): Promise<T> => {

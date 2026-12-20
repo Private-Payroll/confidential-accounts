@@ -1,15 +1,13 @@
 /**
- * The record of frozen facts (`contracts/frozen-facts.json`), read: for each released version, by its version id,
- * what its account, vault and registry hold on the chain and work out, and what the wallet works out to find a
- * person's registry entries. A contract already deployed keeps these facts for good, so every version still in force
- * must keep agreeing with the wallet; the record is written from the build by `add-frozen-facts.ts`, only ever added
- * to, and `the-frozen-facts-hold.test.ts` holds the build to its newest entry and each entry to its own digest.
+ * The record of frozen facts (`contracts/frozen-facts.json`), read: per released version, what its contracts hold and
+ * work out on the chain and what the wallet works out to find a person's registry entries.
  */
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { RELEASED_VERSIONS, type ReleasedVersion } from '../../packages/identity/src/wallet/released-versions.js';
+import { fieldPathsOf } from '../../packages/web-shared/src/ledger-field-paths.js';
 import type { JsonValue } from './values-in-json.js';
 
 /** A compiled description as `contract-info.json` gives it, its largest numbers kept as digits. */
@@ -19,7 +17,7 @@ export type CompiledJson =
 /** One ledger field: its place, its name, how it is stored, and the shape of what it holds. */
 export interface LedgerFieldFact {
   readonly name: string;
-  readonly index: number;
+  readonly index: number | readonly number[];
   readonly storage: string;
   readonly [k: string]: CompiledJson;
 }
@@ -64,8 +62,6 @@ export interface AddressFacts {
   readonly internal: Readonly<Record<string, DerivationFact>>;
   /** Each place a circuit derives a key from the account's own address. */
   readonly callSites: Readonly<Record<string, readonly CallSiteFact[]>>;
-  /** The colour of each receipt the vault at `vault` mints. */
-  readonly receiptColours: { readonly payment: string; readonly change: string; readonly retire: string };
 }
 
 /** What the wallet works out to find a person's entries in the registry, for one fixed person. */
@@ -140,11 +136,11 @@ export function versionsInForce(
     .map(([v, facts]) => [Number(v), facts]);
 }
 
-/** A recorded field's place in its contract's ledger; refuses a name the contract has no field for. */
-export function fieldIndexOf(facts: ContractFacts, name: string): number {
-  const field = facts.fields.find((f) => f.name === name);
+/** A recorded field's whole path in its contract's ledger, as `1.3`; refuses a name the contract has no field for. */
+export function fieldPathOf(facts: Pick<ContractFacts, 'fields'>, name: string): string {
+  const field = fieldPathsOf({ ledger: facts.fields }).find((f) => f.name === name);
   if (field === undefined) throw new Error(`the record holds no field called ${name}`);
-  return field.index;
+  return field.path.join('.');
 }
 
 /** A recorded derivation's 32 bytes as hex, from its first input set; refuses one that refused or returned something else. */
@@ -164,19 +160,19 @@ export const ACCOUNT_FIELDS_THE_WALLET_READS = [
   'vaults',
   'retiredAt',
   'movements',
-  'openProposals'
+  'proposals'
 ] as const;
 
 /** The entries the wallet looks up in the account's shared map, by the derivation that keys each. */
-export const ENTRIES_THE_WALLET_READS = ['companyLabelKey', 'payKeyCommitmentKey'] as const;
+export const ENTRIES_THE_WALLET_READS = ['companyLabelKey'] as const;
 
 /** What the wallet reads a version's contracts by: field places, the vault's field count, and entry keys. */
 export function walletReadFactsOf(facts: VersionFacts): Record<string, string | number> {
   return {
     ...Object.fromEntries(
-      ACCOUNT_FIELDS_THE_WALLET_READS.map((n) => [`account field ${n}`, fieldIndexOf(facts.account, n)])
+      ACCOUNT_FIELDS_THE_WALLET_READS.map((n) => [`account field ${n}`, fieldPathOf(facts.account, n)])
     ),
-    'vault field account': fieldIndexOf(facts.vault, 'account'),
+    'vault field account': fieldPathOf(facts.vault, 'account'),
     'vault field count': facts.vault.fields.length,
     ...Object.fromEntries(ENTRIES_THE_WALLET_READS.map((n) => [`entry key ${n}`, recordedHexOf(facts.account, n)]))
   };

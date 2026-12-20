@@ -2,294 +2,48 @@
  * The boundary between the product and Midnight: the Ledger, ProofSystem and CommitmentScheme interfaces and their simulations.
  * Browser entry points import it, so reach `src/midnight/` only through a dynamic import or the SDK's WebAssembly joins the page.
  */
-import { hmac } from '@noble/hashes/hmac.js';
 import { sha256 } from '@noble/hashes/sha2.js';
-import type { CompanyLabel } from 'midnight-identity/profile/company-label';
 
-import type { Vouched } from '../midnight/record-tree.js';
-import type { AssetId } from './assets.js';
+import type { CommitmentScheme } from './commitment-scheme.js';
 import type { Hex, Sealed } from './crypto.js';
-import { fromHex as fromHexKey, randomBytes, toHex, utf8 } from './crypto.js';
-import type { WiringName } from './provenance.js';
-
+import { randomBytes, toHex, utf8 } from './crypto.js';
+import type {
+  AccountOpening,
+  Ledger,
+  LedgerAddress,
+  LedgerRecord,
+  LedgerStatus,
+  PaymentsAmong,
+  RunProposal,
+  SignerRef,
+  StateChange,
+  TxRef
+} from './ledger-port.js';
 export { type Circuit, type ProofSystem, SimulatedProofSystem } from './proof-system.js';
+import { SIMULATED_COMPANY_CHANGE_MARK } from './simulated-payloads.js';
 
-/** A transaction handed to the chain; `transactionHash` is set when the fee was paid again and another transaction was sent. */
-export interface TxRef {
-  ref: string;
-  at: string;
-  transactionHash?: string | null;
-}
-
-export interface LedgerRecord {
-  commitment: Hex;
-  sealedState: Sealed;
-  updatedAt: string;
-}
-
-/**
- * A sealed state and the epoch of the viewing key that sealed it.
- * The epoch travels with it because the value a state is filed under is one constant for every state.
- */
-export interface SealedStateAt {
-  keyEpoch: number;
-  sealed: Sealed;
-}
-
-/** The change a proposal makes rather than the state it results in, so a deposit made during a round is not discarded. */
-export interface StateChange {
-  /** The asset that moves; nothing opens the change commitment, so the payout leaf's token is what refuses another token. */
-  asset: AssetId;
-  /** How much leaves the account, in `asset`'s smallest unit; zero for every governance round. */
-  amount: bigint;
-  /** Digest over the entries this change appends to the log. */
-  batchDigest: Hex;
-  /** The proposal's salt: every governance circuit recomputes the proposal's id from it, so it travels in the sealed payload. */
-  salt: Hex;
-  /** A payroll run's records head and random value, from which its salt is made; absent on every other proposal. */
-  vouched?: Vouched;
-}
-
-/** The caller's view of one asset before a transition. */
-export interface StateView {
-  /** The asset this call concerns. */
-  asset: AssetId;
-  /** The account's asset blinding, passed on each call because only a key holder can read it from the sealed state. */
-  assetBlinding: Hex;
-}
-
-/** What the chain says publicly about an account's rounds; every field is public in the contract by design. */
-export interface LedgerStatus {
-  /**
-   * One entry per asset held; both ledgers answer `[]`, since the account keeps no books.
-   * An entry's `key` is opaque (`assetKeyOf(assetId, accountBlinding)`), not an asset code.
-   */
-  assets: { key: string; commitment: Hex }[];
-  /** Every proposal open now: `id` is its blinded commitment, `approvals` its public count. */
-  openProposals: { id: Hex; change: Hex; approvals: number }[];
-  /** The account's own threshold: the bar for whatever concerns no vault, and for every vault with no rule of its own. */
-  threshold: number;
-  /**
-   * One entry per vault given its own rule, as the contract's `thresholds` map holds them; a vault absent inherits.
-   * Never write a row holding the account's own number: it stops agreeing the day the account's threshold moves.
-   */
-  vaultThresholds: { vault: Hex; threshold: number }[];
-  /** How many signers are seated; a threshold is never set above it. */
-  signerCount: number;
-  /**
-   * How many payments the account has recorded as completed, account-wide (the contract's `movements`).
-   * The simulated ledger answers 0 as a constant: read no evidence into it.
-   */
-  movementCount: number;
-  /** Every vault this account has ever retired (the keys of the contract's `retiredAt`); the simulated ledger answers `[]`. */
-  retiredVaults: Hex[];
-}
-
-/** Who is acting: an id and the public leaf; the secrets a call needs are witness data and never travel here. */
-export interface SignerRef {
-  signerId: string;
-  /** The signer's blinded leaf, as the on-chain tree holds it. */
-  leaf: Hex;
-}
-
-/** What it takes to bring an account into existence on a ledger. */
-export interface AccountOpening {
-  /**
-   * The blinded leaves of the founding signers, `[0]` the founding signer; both ledgers refuse an empty array.
-   * `MidnightLedger.open` seats only the first and refuses more: every later seat comes from an invitation.
-   */
-  signerLeaves: Hex[];
-  threshold: number;
-  /** The company's label, written into the account by its constructor; drawn by the founding signer's wallet, never here. */
-  companyLabel?: CompanyLabel | null;
-  /** The account's asset blinding, made once: every approved change commitment names its asset under it. */
-  assetBlinding: Hex;
-  sealedState: SealedStateAt;
-}
-
-/** Where an address came from: `'simulated'` means this process invented it, in the shape a chain address has. */
-export const ADDRESS_SOURCES = ['chain', 'simulated'] as const;
-export type AddressSource = (typeof ADDRESS_SOURCES)[number];
-
-/** An address and where it came from, handed out together so a caller cannot read one without the other. */
-export interface LedgerAddress {
-  readonly value: string;
-  readonly source: AddressSource;
-}
-
-/**
- * A payroll run as the chain is asked to open one: the run branch's arguments, in their order.
- * `opensAt` and `closesAt` are seconds, not milliseconds; `vault` is folded into the proposal's id and is never `noVault()`.
- */
-export interface RunProposal {
-  /** The payout tree's root. The chain never sees a payee. */
-  root: Hex;
-  /** How many leaves the tree has. Bound into the payload, so a run cannot be declared finished early. */
-  payees: bigint;
-  opensAt: bigint;
-  closesAt: bigint;
-  vault: Hex;
-  /** The approvals the run's total needs under its vault's spending policy, bound into the payload; absent is zero. */
-  required?: bigint;
-}
-
-/** Which of the payees asked about the account has recorded a completed payment for, bounded by the caller's list. */
-export interface PaymentsAmong {
-  /**
-   * Whether this ledger can answer at all.
-   * False is not "nobody was paid": never show it as people still owed money.
-   */
-  known: boolean;
-  /** The leaves asked about that the account holds a completed payment for, in the order asked; empty when `known` is false. */
-  paid: Hex[];
-}
-
-/** An account on a ledger: its reads, and a write per contract circuit, so a caller drives one sequence on simulation and chain. */
-/** What a send hands the fee payer's lane: `started` is awaited as its write leaves the queue, before anything is sent. */
-export interface WriteStart {
-  readonly started?: () => Promise<void>;
-}
-
-export interface Ledger {
-  /** Brings the account into being. On Midnight, deploying the contract. */
-  open(accountId: string, opening: AccountOpening): Promise<TxRef>;
-
-  /**
-   * The company's own address as the ledger assigned it, or null when it has no such account; nothing above may mint one.
-   * Kept on the record at opening: the company's keyring key is derived from it, so a changed address stops opening.
-   */
-  address(accountId: string): Promise<LedgerAddress | null>;
-
-  /** The public lifecycle state. Null when the account is not on this ledger. */
-  status(accountId: string): Promise<LedgerStatus | null>;
-
-  /**
-   * Which of a run's payout leaves have been paid, or null when the account is not on this ledger.
-   * A read, never an authorisation: the contract is what refuses paying a payee twice.
-   */
-  paidAmong(accountId: string, leaves: Hex[]): Promise<PaymentsAmong | null>;
-
-  /** Which of these nonces the account has recorded a payment for, answered as `paidAmong` answers; null when not here. */
-  paidOnceAmong(accountId: string, nonces: Hex[]): Promise<PaymentsAmong | null>;
-
-  /** Whether the account's signer set holds this leaf now, read from the chain; null when the account is not there. */
-  holdsSigner?(accountId: string, leaf: Hex): Promise<boolean | null>;
-
-  /**
-   * Opens a governance round on commitments to its payload and its change, for `vault` (`noVault()` when none).
-   * `vault` has no default: it is folded into the proposal's id. `raiseBy` is the block time, in seconds, the raise ends.
-   */
-  propose(
-    accountId: string,
-    payloadHash: Hex,
-    change: StateChange,
-    by: SignerRef,
-    vault: Hex,
-    raiseBy?: bigint
-  ): Promise<TxRef>;
-  /** Raises a company change as the `proposeCompanyChange` circuit does: no vault, no payment window, the raiser counted. */
-  proposeCompanyChange?(
-    accountId: string,
-    payloadHash: Hex,
-    salt: Hex,
-    by: SignerRef,
-    raiseBy?: bigint
-  ): Promise<TxRef>;
-
-  /**
-   * Raises a payroll run through the circuit's run branch; a run raised through `propose` could never be paid.
-   * @returns the proposal's id, which only the chain's `runPayload` derives.
-   */
-  proposeRun(
-    accountId: string,
-    run: RunProposal,
-    change: StateChange,
-    by: SignerRef,
-    raiseBy?: bigint
-  ): Promise<TxRef & { proposalId: Hex }>;
-
-  /** One approval by one signer for the proposal `proposalId` names. */
-  approve(accountId: string, proposalId: Hex, by: SignerRef): Promise<TxRef>;
-
-  /** Withdraws one proposal; the account's other proposals and their approvals are untouched. */
-  cancel(accountId: string, proposalId: Hex, by: SignerRef): Promise<TxRef>;
-
-  /** Removes a signer by clearing their slot in the signer tree, named only by their already public blinded leaf. */
-  removeSigner(accountId: string, removedLeaf: Hex, proposalId: Hex, by: SignerRef): Promise<TxRef>;
-
-  /** Changes the account's threshold on chain; either direction needs the current threshold's approvals. */
-  setThreshold(accountId: string, newThreshold: number, proposalId: Hex, by: SignerRef): Promise<TxRef>;
-
-  /** Gives one vault its own threshold or changes it, a governance round measured against the account's threshold. */
-  setVaultThreshold(
-    accountId: string,
-    vault: Hex,
-    newThreshold: number,
-    proposalId: Hex,
-    by: SignerRef
-  ): Promise<TxRef>;
-
-  /** True only on a ledger whose companies are sealed, signed and deployed on their founding signer's device. */
-  readonly takesCompaniesFromTheirFoundingSigner?: boolean;
-
-  /** The state as sealed under `keyEpoch`. Null when there is none at that epoch. */
-  fetch(accountId: string, keyEpoch: number): Promise<LedgerRecord | null>;
-
-  describe(): string;
-
-  /**
-   * The write this ledger is waiting on, or null when none; absent on a ledger that sends nothing that can stall.
-   * It names the kind of write and its age, never the company.
-   */
-  writeInFlight?(): WriteInFlight | null;
-
-  /** Sends a transaction a signer's device already proved, paying its fee; a refusal before sending says nothing was sent. */
-  submitProven?(accountId: string, proven: Uint8Array): Promise<TxRef>;
-
-  /** Sends a proved transaction only when it is exactly one call to `circuit` on the company's contract. */
-  submitProvenCall?(accountId: string, proven: Uint8Array, circuit: string, sending?: WriteStart): Promise<TxRef>;
-
-  /** Sends a transaction a signer's device built for one of the company's vaults; `check` refuses it before anything is booked. */
-  sendVault?(
-    accountId: string,
-    what: string,
-    arrival: VaultTxArrival,
-    bytes: Uint8Array,
-    check: (tx: unknown) => string | null | Promise<string | null>,
-    read: (bytes: Uint8Array) => Promise<unknown>,
-    sending?: WriteStart
-  ): Promise<VaultTxSent>;
-
-  /** Adds only the network fee to a transaction a signer's device proved and hands it back, for its own sender to submit. */
-  feeAddedTo?(
-    accountId: string,
-    what: string,
-    arrival: VaultTxArrival,
-    bytes: Uint8Array,
-    check: (tx: unknown) => string | null | Promise<string | null>,
-    read: (bytes: Uint8Array) => Promise<unknown>
-  ): Promise<FeeAdded>;
-
-  /**
-   * Which implementation is answering, as a closed word written onto records; `describe()` is prose and may change.
-   * Read off the ledger that did the writing, never from whatever chose it.
-   */
-  readonly wiring: WiringName;
-}
-
-/** A write that has started and not yet settled, as a person reading a health check sees it. */
-export interface WriteInFlight {
-  /** What the write is, in the product's words: `opening an account`. */
-  readonly what: string;
-  /** When it started, as an ISO 8601 instant. */
-  readonly since: string;
-  /** Whole seconds it has been running. */
-  readonly seconds: number;
-  /** True once it has run longer than a write should; later writes through the same fee payer are then refused, not queued. */
-  readonly overdue: boolean;
-  /** Later writes queued behind it and not yet refused. */
-  readonly waiting: number;
-}
+export { type CommitmentScheme, SimulatedCommitments } from './commitment-scheme.js';
+export {
+  type AccountOpening,
+  ADDRESS_SOURCES,
+  type AddressSource,
+  type FeeAdded,
+  type Ledger,
+  type LedgerAddress,
+  type LedgerRecord,
+  type LedgerStatus,
+  type PaymentsAmong,
+  type RunProposal,
+  type SealedStateAt,
+  type SignerRef,
+  type StateChange,
+  type StateView,
+  type TxRef,
+  type VaultTxArrival,
+  type VaultTxSent,
+  type WriteInFlight,
+  type WriteStart
+} from './ledger-port.js';
 
 /**
  * The value a sealed blob is filed under; both ledgers call it with `[]`, so it is one constant and tells no states apart.
@@ -308,42 +62,6 @@ export const viewDigestOf = (assets: readonly { key: string; commitment: Hex }[]
     )
   );
 
-/** The simulated half of the contract's `signerInvitePayload`, domain separated so an approval to pay cannot seat anybody. */
-const simulatedSignerInvitePayload = (address: Hex, scope: Hex, newThreshold: number): Hex =>
-  toHex(sha256(utf8('midnight-accounts:invite-signer:' + address + ':' + scope + ':' + newThreshold)));
-
-/** The SIMULATED half of the contract's `inviteAddressOf`: a commitment to a coin public key under a salt. */
-const simulatedInviteAddressOf = (coinPublicKey: Hex, salt: Hex): Hex =>
-  toHex(hmac(sha256, fromHexKey(salt), utf8('invite-address:' + coinPublicKey)));
-
-/** The SIMULATED half of the contract's `coinPublicKeyOf`. */
-const simulatedCoinPublicKeyOf = (coinSecretKey: Hex): Hex => toHex(sha256(utf8('simulated-coin-pk:' + coinSecretKey)));
-
-/** The simulated half of the contract's `removeAndSetThresholdPayload`, separated so an approval to seat cannot remove. */
-const simulatedSignerRemovePayload = (removedLeaf: Hex, newThreshold: number): Hex =>
-  toHex(sha256(utf8('midnight-accounts:remove-thresh:' + removedLeaf + ':' + newThreshold)));
-
-/** The simulated half of the contract's `setThresholdPayload`, separated from the payment, seat and removal payloads. */
-const simulatedSignerThresholdPayload = (newThreshold: number): Hex =>
-  toHex(sha256(utf8('midnight-accounts:set-threshold:' + newThreshold)));
-
-/**
- * The simulated half of `setVaultThresholdPayload`, with its own domain so moving one vault's bar cannot move the account's.
- * The vault is in the payload (the vault it is about) as well as in the id (`noVault()`, the vault it is for).
- */
-const simulatedVaultThresholdPayload = (vault: Hex, newThreshold: number): Hex =>
-  toHex(sha256(utf8('midnight-accounts:vault-thresh:' + vault + ':' + newThreshold)));
-
-/**
- * What the simulated ledger stores beside an open company change: the contract's `companyChangeMark()`, its text's
- * own bytes padded to 32 as the contract's `pad(32, ...)` writes them.
- */
-export const SIMULATED_COMPANY_CHANGE_MARK: Hex = (() => {
-  const padded = new Uint8Array(32);
-  padded.set(utf8('midnight-accounts:company-change'));
-  return toHex(padded);
-})();
-
 /**
  * Simulated state for one account, mirroring the contract's public ledger fields one for one.
  * Its approval marks are `leaf@proposal`, which show who approved where the contract's nullifiers hide it.
@@ -355,10 +73,7 @@ interface SimAccount {
   address: string;
   /** The account's asset blinding, so `status()` reports the opaque keys a chain would. */
   assetBlinding: Hex;
-  /**
-   * Every approval mark ever given, as the contract's `approvals` set.
-   * Kept after a proposal closes, so one raised again with the same salt takes no second approval from a signer.
-   */
+  /** Every approval mark ever given, kept after its proposal closes, so a raise again with one salt counts a signer once. */
   spentApprovals: Set<string>;
   /** Every open proposal, keyed by its blinded id; settling one burns no approvals given to another. */
   openProposals: Map<
@@ -372,8 +87,8 @@ interface SimAccount {
     }
   >;
   /**
-   * The window of every open run, as the contract's `runWindow`; governance rounds have no row.
-   * The chain's block-time rules on it (`cancel`, `closeExpiredRun`) are not enforced here: this layer has no clock.
+   * The window of every open run, as the contract's proposal record holds it; governance rounds have no row.
+   * The chain's closing rules on it (`cancel`, `closeDeadProposal`) are not enforced here: this layer has no clock.
    */
   runWindows: Map<Hex, { opensAt: bigint; closesAt: bigint }>;
   /** The vaults given their own threshold, as the contract's `thresholds`; empty on a new account, absence meaning inherit. */
@@ -428,13 +143,13 @@ export class SimulatedLedger implements Ledger {
       /* Sixty-four lower-case hex characters, the chain's spelling of a contract address. */
       address: toHex(randomBytes(32)),
       assetBlinding: opening.assetBlinding,
-      // Empty, exactly as the contract's constructor leaves `openProposals`.
+      // Empty, exactly as the contract's constructor leaves `proposals`.
       openProposals: new Map(),
-      // Empty, exactly as the contract's constructor leaves `approvals`.
+      // Empty, as the contract's constructor leaves `approvals`.
       spentApprovals: new Set(),
       // Empty, exactly as the contract's constructor leaves `thresholds`.
       vaultThresholds: new Map(),
-      // Empty, exactly as the contract's constructor leaves `runWindow`.
+      // Empty, as the contract's constructor leaves `proposals`.
       runWindows: new Map(),
       movements: new Set(),
       sealedStates: new Map([[opening.sealedState.keyEpoch, opening.sealedState.sealed]]),
@@ -656,10 +371,16 @@ export class SimulatedLedger implements Ledger {
     return this.touch(a);
   }
 
-  async removeSigner(accountId: string, removedLeaf: Hex, proposalId: Hex, by: SignerRef): Promise<TxRef> {
+  async removeSigner(
+    accountId: string,
+    removedLeaf: Hex,
+    retirement: Hex,
+    proposalId: Hex,
+    by: SignerRef
+  ): Promise<TxRef> {
     const a = this.requireSigner(accountId, by);
     const approved = this.requireApproved(a, proposalId);
-    if (approved.payloadHash !== this.commitments.signerRemovePayload(removedLeaf, 0)) {
+    if (approved.payloadHash !== this.commitments.signerRemovePayload(removedLeaf, 0, retirement)) {
       throw new Error('that proposal is not for this removal');
     }
     if (!a.signerLeaves.has(removedLeaf)) throw new Error('that leaf is not on this account');
@@ -814,125 +535,3 @@ export class SimulatedLedger implements Ledger {
     return { ref: 'sim:' + toHex(randomBytes(8)), at };
   }
 }
-
-/**
- * How the client computes the commitments the contract checks; `core/` cannot import the generated circuits, so it asks a scheme.
- * A leaf or commitment is only checked under the scheme that made it: never add a third definition.
- */
-export interface CommitmentScheme {
-  /**
-   * A signer's public identity from their signing secret, the first argument of `signerLeaf`.
-   * Not the ed25519 public key: a seat written from that is a seat no device could prove.
-   */
-  signerPublicKey(signingSecret: Hex): Hex;
-  /** A signer's blinded leaf in the signer tree: a commitment to the public key under the blinding and scope. */
-  signerLeaf(signerPublicKey: Hex, blinding: Hex, scope?: Hex): Hex;
-  /**
-   * The blinded key a change commitment names its asset by.
-   * Every signer derives it from the account's blinding, so the id one signer approved is the id the next recomputes.
-   */
-  assetKey(asset: AssetId, assetBlinding: Hex): Hex;
-  /** What a payroll run is before it has an identity; times in seconds, as on `RunProposal`. */
-  runPayload(root: Hex, payees: bigint, opensAt: bigint, closesAt: bigint, required?: bigint): Hex;
-  /** What the chain calls a proposal: a commitment to its payload and vault under a fresh salt. */
-  proposalId(payloadHash: Hex, salt: Hex, vault?: Hex): Hex;
-  /** The two reserved sentinels: `noVault` for a proposal that concerns no vault, `allVaults` for a seat on every vault. */
-  noVault(): Hex;
-  allVaults(): Hex;
-  /** The commitment to an approved change. */
-  changeCommitment(assetKey: Hex, amount: bigint, batchDigest: Hex, salt: Hex): Hex;
-  /**
-   * What is being approved in each governance round; the circuits recompute each and refuse a payload made otherwise.
-   * Three names differ from the circuits': `signerRemovePayload`, `signerThresholdPayload`, `vaultThresholdPayload`.
-   */
-  signerInvitePayload(address: Hex, scope: Hex, newThreshold: number): Hex;
-  /** A hiding commitment to an invited address's coin public key under `salt`. */
-  inviteAddressOf(coinPublicKey: Hex, salt: Hex): Hex;
-  /** The coin public key a wallet's coin secret key makes. */
-  coinPublicKeyOf(coinSecretKey: Hex): Hex;
-  signerRemovePayload(removedLeaf: Hex, newThreshold: number): Hex;
-  signerThresholdPayload(newThreshold: number): Hex;
-  vaultThresholdPayload(vault: Hex, newThreshold: number): Hex;
-  describe(): string;
-}
-
-export const SimulatedCommitments: CommitmentScheme = {
-  /* Deliberately not the contract's derivation, and never to become it: no simulated value may pass for one the chain takes. */
-  signerPublicKey(signingSecret) {
-    return toHex(hmac(sha256, fromHexKey(signingSecret), utf8('simulated-signer-pk')));
-  },
-
-  /* `scope` defaults to `allVaults()`, so a caller with no business choosing one cannot. */
-  signerLeaf(signerPublicKey, blinding, scope) {
-    /* `this`, not `SimulatedCommitments`, so a scheme that overrides a sentinel is honoured. */
-    const sc = scope ?? this.allVaults();
-    return toHex(hmac(sha256, fromHexKey(blinding), utf8('signer-leaf:' + signerPublicKey + ':' + sc)));
-  },
-
-  /* Domain separated, so neither sentinel can arise by accident. */
-  noVault() {
-    return toHex(sha256(utf8('midnight-accounts:vault:none')));
-  },
-  allVaults() {
-    return toHex(sha256(utf8('midnight-accounts:scope:all')));
-  },
-  assetKey(asset, assetBlinding) {
-    return toHex(hmac(sha256, fromHexKey(assetBlinding), utf8('asset-key:' + asset)));
-  },
-  /* Not the contract's derivation; every argument is stringified whole, as a `Number()` would merge two windows into one id. */
-  runPayload(root, payees, opensAt, closesAt, required = 0n) {
-    return toHex(sha256(utf8(`midnight-accounts:run:${root}:${payees}:${opensAt}:${closesAt}:${required}`)));
-  },
-  proposalId(payloadHash, salt, vault) {
-    const v = vault ?? this.noVault(); // `this`, not the name.
-    return toHex(hmac(sha256, fromHexKey(salt), utf8('proposal:' + payloadHash + ':' + v)));
-  },
-  changeCommitment(assetKey, amount, batchDigest, salt) {
-    // `${amount}` on a bigint is its decimal digits, with nothing to round.
-    return toHex(hmac(sha256, fromHexKey(salt), utf8(`change:${assetKey}:${amount}:${batchDigest}`)));
-  },
-  /* The four governance payloads, simulated: deliberately not the contract's, as `one-definition.test.ts` pins. */
-  signerInvitePayload(address, scope, newThreshold) {
-    return simulatedSignerInvitePayload(address, scope, newThreshold);
-  },
-  inviteAddressOf(coinPublicKey, salt) {
-    return simulatedInviteAddressOf(coinPublicKey, salt);
-  },
-  coinPublicKeyOf(coinSecretKey) {
-    return simulatedCoinPublicKeyOf(coinSecretKey);
-  },
-  signerRemovePayload(removedLeaf, newThreshold) {
-    return simulatedSignerRemovePayload(removedLeaf, newThreshold);
-  },
-  signerThresholdPayload(newThreshold) {
-    return simulatedSignerThresholdPayload(newThreshold);
-  },
-  vaultThresholdPayload(vault, newThreshold) {
-    return simulatedVaultThresholdPayload(vault, newThreshold);
-  },
-  describe() {
-    return 'simulated commitments (HMAC-SHA256, not provable in a circuit)';
-  }
-};
-
-/** What a paid vault transaction came to: the fee payer's reference and the hash of the transaction as sent. */
-export interface VaultTxSent extends TxRef {
-  readonly transactionHash: string | null;
-}
-
-/** A device's transaction with only the network fee added, ready for whoever submits it, and the hash it will land under. */
-export interface FeeAdded {
-  readonly tx: Uint8Array;
-  readonly transactionHash: string | null;
-  /** Tells the fee payer whoever was handed it is done with it, submitted or not; nothing is released. */
-  readonly done?: () => Promise<void>;
-}
-
-/** How a transaction a device sends for a vault arrives. */
-export type VaultTxArrival =
-  /** Proven by the device and moving no coins: a vault's deploy, or its handover. */
-  | 'proven-moving-nothing'
-  /** Proven by the device and finished by the depositor's own wallet: a deposit. */
-  | 'finished-by-the-depositor'
-  /** Proven by the device, moving only a vault's own coins: a private payment out, bound where it is paid for. */
-  | 'proven-moving-the-vaults-own-coins';

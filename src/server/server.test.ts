@@ -6,6 +6,7 @@ import type { Server } from 'node:http';
 
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { HEX64 } from '../core/crypto.js';
 import { PostgresStore } from '../db/postgres-store.js';
 import { bodyField, bodyList, bodyString } from '../testing/answer-body.js';
 import { aDatabaseForTheWholeFile } from '../testing/fresh-store.js';
@@ -79,7 +80,7 @@ const againAs = async (theirSlot: number) =>
 describe('the HTTP layer', () => {
   it('a wallet sign-in returns a working session', async () => {
     const { token, user } = await signedIn();
-    expect(token).toMatch(/^[0-9a-f]{64}$/);
+    expect(token).toMatch(HEX64);
 
     const me = await call('GET', '/api/me', { token });
     expect(me.status).toBe(200);

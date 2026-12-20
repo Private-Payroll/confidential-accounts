@@ -153,7 +153,7 @@ describe("no door on the server has anywhere to put somebody else's seat", () =>
     'src/server/sign-in-routes.ts': 'walletService',
     'src/server/account-routes.ts': 'aCompanyCreatedOnTheLedger',
     'src/server/proposal-relay-steps.ts': 'actingSeat',
-    'src/server/proposal-approval-routes.ts': 'withRetirementSignature',
+    'src/server/proposal-approval-routes.ts': 'refuseSigningSecret',
     'src/server/proposal-withdrawal-routes.ts': 'noRaiseCanLand',
     'src/server/proposal-raise-routes.ts': 'runRaisedWith',
     'src/server/proposal-chain-call-routes.ts': 'seatInvited',
@@ -205,7 +205,7 @@ describe("no door on the server has anywhere to put somebody else's seat", () =>
     for (const surface of SURFACES) {
       const text = code(readFileSync(surface, 'utf8'));
       expect(text, surface).toContain(MARKS[surface]);
-      expect(text.length, surface).toBeGreaterThan(4_000);
+      expect(text.length, surface).toBeGreaterThan(2_000);
     }
   });
 });

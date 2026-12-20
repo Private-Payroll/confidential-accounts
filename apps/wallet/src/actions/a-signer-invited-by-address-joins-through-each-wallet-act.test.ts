@@ -13,7 +13,6 @@ import { checkShieldedAddress } from 'midnight-identity/wallet/address-shape';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { pureCircuits } from '../../../../contracts/managed/contract/index.js';
-import { recordsReaderOf } from '../../../../packages/web-shared/src/deposit-on-device.js';
 import type { Keyring } from '../../../../packages/web-shared/src/keyring-blob.js';
 import type {
   InvitedSeatOnTheWire,
@@ -39,6 +38,7 @@ import {
   startNonceSecret
 } from '../../../../src/midnight/company-nonce-secret.js';
 import { theNetwork } from '../../../../src/midnight/network.js';
+import { sealingKeyPairOf } from '../../../../src/midnight/on-chain-seal.js';
 import type { SealedPool } from '../../../../src/midnight/vault-pool.js';
 import {
   acmeChain,
@@ -70,6 +70,7 @@ import {
 import { aWorkerAnswering } from '../../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
 import { bodyField, bodyString } from '../../../../src/testing/answer-body.js';
 import { anchorFunctions, anchorSentInATest } from '../../../../src/testing/record-tree-double.js';
+import { ownCopyOpenerFor } from '../keyring/own-copy-opener.js';
 import { approveProposalAction } from './approve-proposal.js';
 import type { CompanyChain } from './company-reach.js';
 import { companyKeyOf, companyReachFor, keptReach } from './company-reach.js';
@@ -185,6 +186,19 @@ const deesSeat = (n: number, scope: Hex) => {
   };
 };
 
+/* Each seat's sealing key, published on the account as its wallet takes the seat: every seat here is its wallet's seat 0. */
+const sealingKeyOf = (w: Wallet): Hex =>
+  toHex(sealingKeyPairOf(seatKeysFor(w.identity, LABEL, 0).sealingSeed).publicKey).toLowerCase() as Hex;
+const published = new Map<string, Wallet>([
+  [ADA.seat.toLowerCase(), ada],
+  [BO.seat.toLowerCase(), bo]
+]);
+/* How a wallet's seat at `leaf` opens a vault's record: with the opener of its own copies, which only that wallet holds. */
+const openerOf = (w: Wallet, leaf: string) => ({
+  seat: leaf.toLowerCase() as Hex,
+  open: ownCopyOpenerFor(w.identity, LABEL, 0, leaf.toLowerCase() as Hex)
+});
+
 /* ---- the chain, as the company's other tests stand it in, read through the wallet's own reach ---- */
 
 const chain: CompanyChain = {
@@ -218,6 +232,7 @@ const seatProofOf = async (input: InvitedSeatOnTheWire): Promise<string> => {
     throw new Error('the proposal named is not the one this address, rights, threshold and salt make');
   const leaf = storedSignerLeaf(input.material, MidnightCommitments).toLowerCase();
   committeeKeyOfLeaf.set(leaf, committeeKeyFor(invitee.identity, LABEL));
+  published.set(leaf, invitee);
   return Buffer.from(
     JSON.stringify({
       proposal: input.proposal,
@@ -252,7 +267,20 @@ const builderOf = (s: Seat | null): VaultBuilderClient =>
     /* No run is open on the test's chain, so no removal has outrun one. */
     runsOutrun: async () => ({}),
     vouchedRunIdentity: async () => null,
-    seatInvited: seatProofOf
+    seatInvited: seatProofOf,
+    chainAtOneBlock: async () => ({
+      blockHash: 'b',
+      vaultState: '',
+      zswapState: '',
+      parameters: 'PP',
+      accountState: acmeChain.head(),
+      account: ADDRESS
+    }),
+    sealingKeys: async (_state: string, seats: readonly string[]) =>
+      seats.map((seat) => {
+        const w = published.get(seat.toLowerCase());
+        return w === undefined ? null : sealingKeyOf(w);
+      })
   });
 
 /* ---- the page: it carries each ask to the service, and hands a proven transaction to the chain ---- */
@@ -457,7 +485,7 @@ const ACTS = {
     builder: () => builderOf(null),
     network: NETWORK,
     commitments: COMMITMENTS,
-    payKeyWrapKeyOf: async () => pureCircuits.payKeyWrapKeyOf
+    retiredSeatKeyOf: async () => pureCircuits.retiredSeatKeyOf
   }),
   admit: admitSignerAction({
     chain: () => chain,
@@ -532,13 +560,15 @@ beforeAll(async () => {
         0
       )
     );
-  /* Each vault's nonce secret, filed by the inviting seat's wallet and sealed to its own records key alone. */
+  /* Each vault's nonce secret, filed by the inviting seat's wallet and sealed to its own seat's key alone. */
   const intent: ActIntent = { name: 'invite', fields: companyFields };
   const ctx = ctxOf(ada, intent, 1, 1, {});
   const r = await keptReach((c) => companyReachFor(c, chain, builderOf(ADA), why)).at(ctx);
   const doors = rebuildDoorsIn(ctx, r, {});
   for (const v of VAULTS)
-    await doors.records('nonce-secret').put(v, startNonceSecret(v, [recordsReaderOf(fromHex(companyKeyHeldBy(ada)))]));
+    await doors
+      .records('nonce-secret')
+      .put(v, startNonceSecret(v, [{ seat: ADA.seat as Hex, sealingKey: fromHex(sealingKeyOf(ada)) }]));
 }, 120_000);
 afterAll(
   () =>
@@ -738,7 +768,7 @@ describe(
       expect((await companyNow()).signers.find((x) => x.id === signerId)?.vaultKeys ?? null).toBeNull();
     });
 
-    it("the upkeep of the inviting seat's next act gives the new seat each vault's secret, which the new signer opens with their own records key", async () => {
+    it("the upkeep of the inviting seat's next act gives the new seat each vault's secret, which the new signer opens with their own seat's key", async () => {
       const intent: ActIntent = { name: 'invite', fields: companyFields };
       const read = keptReach((c) => companyReachFor(c, chain, builderOf(ADA), why));
       const upkeep = upkeepSteps({ reach: read.at, renew: read.renew }, {});
@@ -756,9 +786,9 @@ describe(
       expect(seen).toMatchObject({ person: 'dee', role: 'approver', wrappingKey: recordsKeyOf(dee) });
       for (const v of VAULTS) {
         const filed = (await vaultStoreOf('nonce-secret').get(v))!;
-        const adas = openNonceSecrets(filed, v, recordsKeypairFrom(fromHex(companyKeyHeldBy(ada)))).secrets;
-        /* RED WHEN: a vault's secret is not given to the new seat, or the secret the new signer opens with their own records key is not that vault's. */
-        expect(openNonceSecrets(filed, v, recordsKeypairFrom(fromHex(companyKeyHeldBy(dee)))).secrets, v).toEqual(adas);
+        const adas = openNonceSecrets(filed, v, openerOf(ada, ADA.seat)).secrets;
+        /* RED WHEN: a vault's secret is not given to the new seat, or the secret the new signer opens with their own seat's key is not that vault's. */
+        expect(openNonceSecrets(filed, v, openerOf(dee, leaf)).secrets, v).toEqual(adas);
       }
     });
 
@@ -852,7 +882,7 @@ describe('AT ONE APPROVAL TO ADD A SIGNER, THE RAISING SEAT FINISHES ADDING THE 
     });
   });
 
-  it("the admitted signer gives their keys, their own act cannot give them a vault's secret, and the raising seat's next act does", async () => {
+  it("the admitted signer holds each vault's secret by the sealing key their seat published, and keeps it after the raising seat's next act", async () => {
     await run(ACTS.give, eve, 'give-vault-keys', companyFields);
     const leaf = String(
       (await companyNow()).signers.find((x) => x.id === eve.kept.accounts[CO]!.signerId)!.leafCommitment
@@ -865,17 +895,20 @@ describe('AT ONE APPROVAL TO ADD A SIGNER, THE RAISING SEAT FINISHES ADDING THE 
     expect((await claims()).filter((c) => c.entry.statement.seat.toLowerCase() === leaf)).toHaveLength(1);
     const vaultRecordsSeen = new Map<string, SealedPool | null>();
     for (const v of VAULTS) vaultRecordsSeen.set(v, await vaultStoreOf('nonce-secret').get(v));
-    const opens = (w: Wallet, v: string): unknown => {
+    const opens = (w: Wallet, at: string, v: string): unknown => {
       const seen = vaultRecordsSeen.get(v);
       if (seen === undefined || seen === null) return null;
       try {
-        return openNonceSecrets(seen, v, recordsKeypairFrom(fromHex(companyKeyHeldBy(w)))).secrets;
+        return openNonceSecrets(seen, v, openerOf(w, at)).secrets;
       } catch {
         return null;
       }
     };
-    /* RED WHEN: a signer's own act, from a seat that holds no vault's secret, is said to have given themselves one. */
-    for (const v of VAULTS) expect(opens(eve, v), v).toBeNull();
+    for (const v of VAULTS) {
+      expect(opens(ada, ADA.seat, v), v).not.toBeNull();
+      /* RED WHEN: a seat that published its sealing key when seated waits on its directory entry for each vault's secret. */
+      expect(opens(eve, leaf, v), v).toEqual(opens(ada, ADA.seat, v));
+    }
     const intent: ActIntent = { name: 'invite', fields: companyFields };
     const read = keptReach((c) => companyReachFor(c, chain, builderOf(ADA), why));
     const upkeep = upkeepSteps({ reach: read.at, renew: read.renew }, {});
@@ -884,8 +917,8 @@ describe('AT ONE APPROVAL TO ADD A SIGNER, THE RAISING SEAT FINISHES ADDING THE 
     await upkeep.last.run(ctxOf(ada, intent, 2, 2, told));
     for (const v of VAULTS) vaultRecordsSeen.set(v, await vaultStoreOf('nonce-secret').get(v));
     for (const v of VAULTS) {
-      /* RED WHEN: the upkeep of the raising seat's next act, after the new signer gave their keys, does not give them each vault's secret. */
-      expect(opens(eve, v), v).toEqual(opens(ada, v));
+      /* RED WHEN: the upkeep of the raising seat's next act, after the new signer gave their keys, takes each vault's secret from them. */
+      expect(opens(eve, leaf, v), v).toEqual(opens(ada, ADA.seat, v));
     }
   });
 });

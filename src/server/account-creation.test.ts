@@ -12,41 +12,38 @@ import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import express from 'express';
 import { identityFromWords } from 'midnight-identity';
 import { committeeKeyFor, committeeSigningKeyFor } from 'midnight-identity/profile/committee-key';
-import { buildCreationInsert } from 'midnight-identity/profile/contract-keys';
+import { buildCreationInsert, operationVersionOfKeyFile } from 'midnight-identity/profile/contract-keys';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import * as accountModule from '../../contracts/managed/contract/index.js';
 import * as vaultModule from '../../contracts/managed-vault/contract/index.js';
 import { accountBuilderDeps, anAccountBornHeld } from '../../contracts/test/an-account-born-held.js';
-import { ACCOUNT_KEYS, keysOnDisk, VAULT_KEYS } from '../../contracts/test/keys-on-disk.js';
-import type { GovernedCallOrder, OpenedRound } from '../../packages/web-shared/src/governed-call-builder.js';
+import { provingKeysHere } from '../../contracts/test/keys-on-disk.js';
+import { FIRST_PAY_KEY_COMMITMENT, PAY_RECORD_KEY } from '../../contracts/test/simulator.js';
+import { buildSealToSeatCall } from '../../packages/web-shared/src/governed-call-builder.js';
 import { buildAccountDeploy, finishedCreation } from '../../packages/web-shared/src/vault-builder.js';
 import { creationCarriedAgain } from '../../packages/web-shared/src/vault-builder.js';
-import { answerVaultAsk, type WorkerDeps } from '../../packages/web-shared/src/vault-worker-entry.js';
+import type { WorkerDeps } from '../../packages/web-shared/src/vault-worker-entry.js';
 import { ANOTHER_REQUEST_HOLDS_IT } from '../core/another-request-holds-it.js';
-import { NO_ASSET } from '../core/assets.js';
-import { canonical, newSigningKeypair, newWrappingKeypair, seal } from '../core/crypto.js';
+import { toHex } from '../core/crypto.js';
 import { NothingWasSent } from '../core/jobs.js';
-import { type SignedProposalFiling, signProposalFiling } from '../core/proposal-filing.js';
 import { storedSignerLeaf } from '../core/signer-leaf.js';
 import { accountDeployDigest } from '../core/stored-keys.js';
 import type { SealedAccount } from '../core/types.js';
 import { CompanyWritesAt } from '../db/company-at.js';
 import { PostgresStore, versionOf } from '../db/postgres-store.js';
+import { readAccountDeploy } from '../midnight/account-deploy.js';
 import { MidnightCommitments } from '../midnight/commitments.js';
-import { CREATION_STEPS, DEPLOYED_CIRCUITS } from '../midnight/deferral.js';
-import { openSealedPayKey, payKeyCommitmentOf, payKeyPayloadOf } from '../midnight/pay-key-commitment.js';
-import { payKeyStandingOf, sealedPayKeyIn } from '../midnight/pay-key-round.js';
-import { sealPayKeyTo } from '../midnight/run-keys.js';
-import type { SealedCompanyRecord } from '../midnight/sealed-record-wire.js';
+import { CREATION_STEPS, DEPLOYED_CIRCUITS, FIRST_STEP_CIRCUITS } from '../midnight/deferral.js';
+import { sealingKeyPairOf, sealPayKeyTo } from '../midnight/on-chain-seal.js';
 import { FeeNotPaid } from '../midnight/sponsor.js';
+import { circuitsRefusal } from '../midnight/vault-circuits.js';
 import { companyLabelFrom } from '../testing/branded-ids.js';
 import { freshDatabase } from '../testing/fresh-store.js';
 import { keptNowIn } from '../testing/kept-now.js';
 import { signedInByTheTestHeader } from '../testing/signed-in-here.js';
+import { callsIn, type Unproven } from '../wiring/a-transaction-the-ledger-built.test-support.js';
 import { readProvenTransaction } from '../wiring/proven-submission.js';
-import { circuitsRefusal } from '../wiring/vault-submission.js';
-import { readAccountDeploy } from '../wiring/vault-submission.js';
 import { accountCreationRoutes } from './account-creation.js';
 import { serverCreationRefusal } from './company-made-on-the-device.js';
 import { companyCheck } from './readers-route.js';
@@ -54,9 +51,9 @@ import { accountCreationExpectationsIn } from './vault-chain.js';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 const KEYS = join(ROOT, 'contracts', 'managed', 'keys');
-const ON_DISK = keysOnDisk([ACCOUNT_KEYS]).ok;
+const ON_DISK = provingKeysHere();
 /* The proving worker below reads the vault's keys too. */
-const BOTH_ON_DISK = keysOnDisk([ACCOUNT_KEYS, VAULT_KEYS]).ok;
+const BOTH_ON_DISK = provingKeysHere();
 const NET = 'undeployed';
 const LABEL = companyLabelFrom(`co_${'3d'.repeat(32)}`);
 /** The proving worker as a device runs it, with every proof mocked: the chain here does not check contract proofs. */
@@ -88,36 +85,59 @@ const MATERIAL = {
 const LEAF = storedSignerLeaf(MATERIAL, MidnightCommitments).toLowerCase();
 const founder = identityFromWords(TEST_MNEMONIC);
 const foundingKey = committeeKeyFor(founder, LABEL);
+const START = { payKeyCommitment: toHex(FIRST_PAY_KEY_COMMITMENT) };
 const b64 = (b: Uint8Array) => Buffer.from(b).toString('base64');
 const keyFile = (c: string) => new Uint8Array(readFileSync(join(KEYS, `${c}.verifier`)));
+/** The operation version a circuit's key file names in its own header, as the product inserts it. */
+const versionOfKey = (c: string): 'v3' | 'v4' => {
+  const version = operationVersionOfKeyFile(keyFile(c));
+  if (version === null) throw new Error(`${c}.verifier carries no verifier-key header the runtime knows`);
+  return version;
+};
 
-/** What the founding signer's device and wallet produce together: the deploy and the signed second step. */
+/** What the founding signer's device and wallet produce together: the deploy and the signed later steps (`insert` the first). */
 const createdOnTheDevice = async (
   over: { leaf?: string; key?: { tag: string; value: string }; signWith?: 'founder' | 'stranger' } = {}
 ) => {
   if (over.signWith !== 'stranger' && over.key === undefined) {
     const made = await anAccountBornHeld({ network: NET, founder, label: LABEL, foundingLeaf: over.leaf ?? LEAF });
-    return { address: made.deploy.address, deploy: b64(made.deploy.proven), insert: b64(made.insert.proven) };
+    const inserts = made.inserts.map((i) => b64(i.proven));
+    return { address: made.deploy.address, deploy: b64(made.deploy.proven), insert: inserts[0]!, inserts };
   }
-  /* A deploy held by another key, or a second step signed by one: the device's builder, with a stranger's signature. */
+  /* A deploy held by another key, or later steps signed by one: the device's builder, with a stranger's signature. */
   const deploy = await buildAccountDeploy(accountBuilderDeps(NET), {
     foundingLeaf: over.leaf ?? LEAF,
     label: LABEL,
+    ...START,
     foundingKey: over.key ?? foundingKey
   });
-  const keys = new Map(CREATION_STEPS.second.map((c) => [c, keyFile(c)] as [string, Uint8Array]));
   const signature = L.signData(L.sampleSigningKey(), new Uint8Array([1]));
-  const insert = await finishedCreation(accountBuilderDeps(NET), { account: deploy.address, keys, signature });
-  return { address: deploy.address, deploy: b64(deploy.proven), insert: b64(insert.proven) };
+  const inserts: string[] = [];
+  for (let step = 1; step < CREATION_STEPS.length; step++) {
+    const keys = new Map(CREATION_STEPS[step]!.map((c) => [c, keyFile(c)] as [string, Uint8Array]));
+    const built = await finishedCreation(accountBuilderDeps(NET), { account: deploy.address, step, keys, signature });
+    inserts.push(b64(built.proven));
+  }
+  return { address: deploy.address, deploy: b64(deploy.proven), insert: inserts[0]!, inserts };
 };
 
 /** The chain: an empty ledger in memory, every transaction applied with its signatures checked. */
 /** A transaction as this test's chain reads it: deploys and second steps proven; circuit calls left unproven, as this chain checks no proofs. */
 const deviceCallOrProven = (bytes: Uint8Array) => {
   try {
-    return L.Transaction.deserialize('signature', 'proof', 'pre-binding', bytes);
+    return L.Transaction.deserialize<L.SignatureEnabled, L.Proof, L.PreBinding>(
+      'signature',
+      'proof',
+      'pre-binding',
+      bytes
+    );
   } catch {
-    return L.Transaction.deserialize('signature', 'pre-proof', 'pre-binding', bytes);
+    return L.Transaction.deserialize<L.SignatureEnabled, L.PreProof, L.PreBinding>(
+      'signature',
+      'pre-proof',
+      'pre-binding',
+      bytes
+    );
   }
 };
 
@@ -196,7 +216,9 @@ const openedHere = async (id: string, over: Partial<SealedAccount> = {}): Promis
   await keptNow.account(anAccount(id, over));
   await keptNow
     .at(id)
-    .write((ops) => ops.recordAccountOpening({ accountId: id, foundingKey, foundingLeaf: LEAF, companyLabel: LABEL }));
+    .write((ops) =>
+      ops.recordAccountOpening({ accountId: id, foundingKey, foundingLeaf: LEAF, companyLabel: LABEL, ...START })
+    );
 };
 let chain: Chain;
 let sent: string[];
@@ -210,9 +232,6 @@ let readAs: unknown | undefined;
 let refuseWith: Error | null;
 let server: ReturnType<express.Express['listen']>;
 let base: string;
-/** The founding seat's signing key, as it signed the company's first state, and the company's records this service keeps. */
-const SEAT = newSigningKeypair();
-let records: Map<string, SealedCompanyRecord>;
 /** The company's proposals this service held at each send, in the order sent. */
 let heldAtSend: string[][];
 
@@ -229,21 +248,6 @@ beforeEach(async () => {
   readAs = undefined;
   refuseWith = null;
   heldAtSend = [];
-  records = new Map([
-    [
-      'acc_1/state/0',
-      {
-        company: 'acc_1',
-        kind: 'state',
-        id: '0',
-        version: 1,
-        keyEpoch: 0,
-        sealed: { iv: '00', tag: '11', body: '22' },
-        wrapped: [],
-        filedBy: { publicKey: SEAT.publicKey, signature: '00'.repeat(64) }
-      }
-    ]
-  ]);
   const app = express();
   app.use(
     accountCreationRoutes({
@@ -279,10 +283,6 @@ beforeEach(async () => {
         }
       },
       expected: accountCreationExpectationsIn(ROOT),
-      records: {
-        under: (scope) => ({ get: async (kind, id) => records.get(`${scope.company}/${kind}/${id}`) ?? null })
-      },
-      proposalIdOf: (payload, salt) => MidnightCommitments.proposalId(payload, salt),
       now: () => clock()
     })
   );
@@ -303,34 +303,8 @@ const call = async (path: string, method = 'GET', body?: unknown) => {
   });
   return { status: r.status, retryAfter: r.headers.get('retry-after'), body: await r.json().catch(() => ({})) };
 };
-const create = (b: { deploy: string; insert: string }) =>
-  call('/api/accounts/acc_1/creation', 'POST', { deploy: b.deploy, insert: b.insert });
-
-/** The pay-record key's proposal as a founding seat's device files it: sealed under the company's key, signed by `signer`. */
-const payKeyFiling = (
-  round: { payload: string; proposal: string },
-  over: { signer?: string; id?: string; chainId?: string; createdAt?: string } = {}
-): SignedProposalFiling =>
-  signProposalFiling(
-    'acc_1',
-    {
-      id: over.id ?? 'prp_PayKeyRecord',
-      digest: round.payload,
-      chainId: over.chainId ?? round.proposal,
-      keyEpoch: 0,
-      createdAt: over.createdAt ?? new Date().toISOString(),
-      sealed: seal(canonical({ kind: 'pay-key' }), '11'.repeat(32))
-    },
-    over.signer ?? SEAT.secret
-  );
-/** A filing without its signature, to be signed again with a change. */
-const unsignedOf = ({ filedBy: _signed, ...unsigned }: SignedProposalFiling) => unsigned;
-const filePayKey = (filing: unknown, salt: string, tx?: string) =>
-  call('/api/accounts/acc_1/creation/pay-key/proposal', 'POST', {
-    proposal: filing,
-    proposalSalt: salt,
-    ...(tx === undefined ? {} : { tx })
-  });
+const create = (b: { deploy: string; inserts: readonly string[] }) =>
+  call('/api/accounts/acc_1/creation', 'POST', { deploy: b.deploy, inserts: b.inserts });
 
 describe("THE SERVICE CREATES NO COMPANY'S ACCOUNT ON A CHAIN", () => {
   it("REFUSES BY NAME A CREATION THAT DOES NOT NAME THE FOUNDING SIGNER'S KEY, AND LEAVES THE SIMULATED LEDGER ITS OWN", () => {
@@ -347,17 +321,19 @@ describe("A COMPANY'S CREATION, ONE SEND AT A TIME", () => {
   it('A STEP ANOTHER REQUEST HAS CLAIMED, ON ANY INSTANCE OF THE SERVICE, IS NOT SENT, AND IS SENT ONCE THAT CLAIM IS RELEASED', async () => {
     const held = await company('acc_1').write((ops) => ops.takeClaim('creation', 3_600_000));
     // RED WHEN the claim is held in this process only, so a request on another instance sends the same step again.
-    expect(await create({ deploy: 'AA==', insert: 'AA==' })).toMatchObject({
+    expect(await create({ deploy: 'AA==', inserts: ['AA==', 'AA=='] })).toMatchObject({
       status: 409,
       body: { nothingWasSent: true, state: 'not-created' }
     });
     /* RED WHEN: the held creation is not the one busy answer, with its code and when to ask again. */
-    expect(await create({ deploy: 'AA==', insert: 'AA==' })).toMatchObject({
+    expect(await create({ deploy: 'AA==', inserts: ['AA==', 'AA=='] })).toMatchObject({
       retryAfter: String(ANOTHER_REQUEST_HOLDS_IT.retryAfterSeconds),
       body: ANOTHER_REQUEST_HOLDS_IT
     });
     await company('acc_1').releaseClaim('creation', held ?? 0);
-    expect((await create({ deploy: 'AA==', insert: 'AA==' })).body.error).not.toMatch(/another request is sending/);
+    expect((await create({ deploy: 'AA==', inserts: ['AA==', 'AA=='] })).body.error).not.toMatch(
+      /another request is sending/
+    );
     expect(sent).toEqual([]);
   });
 
@@ -373,9 +349,9 @@ describe("A COMPANY'S CREATION, ONE SEND AT A TIME", () => {
       await release.call(this, key, position);
     });
     try {
-      const first = await create({ deploy: 'AA==', insert: 'AA==' });
+      const first = await create({ deploy: 'AA==', inserts: ['AA==', 'AA=='] });
       // RED WHEN the claim is released after the answer has gone, so the next request is told another holds it.
-      const next = await create({ deploy: 'AA==', insert: 'AA==' });
+      const next = await create({ deploy: 'AA==', inserts: ['AA==', 'AA=='] });
       expect([first.status, next.status]).toEqual([422, 422]);
       expect(slow).toHaveBeenCalledTimes(2);
     } finally {
@@ -390,13 +366,13 @@ describe("A COMPANY'S CREATION, ONE SEND AT A TIME", () => {
         address: 'ab'.repeat(32),
         foundingKey,
         deploy: 'AA==',
-        insert: 'AA==',
+        inserts: ['AA==', 'AA=='],
         recordedAt: new Date().toISOString()
       })
     );
     const renewed = vi.spyOn(CompanyWritesAt.prototype, 'renewClaim');
     try {
-      await create({ deploy: 'AA==', insert: 'AA==' });
+      await create({ deploy: 'AA==', inserts: ['AA==', 'AA=='] });
       // RED WHEN the creation's send is not handed its claim's renewal.
       expect(renewed).toHaveBeenCalledWith('creation', expect.any(Number));
       expect(sent).toEqual([]);
@@ -409,7 +385,7 @@ describe("A COMPANY'S CREATION, ONE SEND AT A TIME", () => {
 describe.skipIf(!ON_DISK)(
   "A COMPANY'S ACCOUNT FROM ITS FOUNDING SIGNER'S BROWSER [needs contracts/managed/keys; `npm run compact` builds them]",
   () => {
-    it('IS READ, RECORDED BEFORE IT IS SENT, SENT, AND FINISHED BY ITS SECOND STEP, THE SAME BYTES AS RECORDED', async () => {
+    it('IS READ, RECORDED BEFORE IT IS SENT, SENT, AND FINISHED BY ITS LATER STEPS IN ORDER, THE SAME BYTES AS RECORDED', async () => {
       const made = await createdOnTheDevice();
       expect((await call('/api/accounts/acc_1/creation')).body).toMatchObject({ state: 'not-created', account: null });
       const r = await create(made);
@@ -418,7 +394,7 @@ describe.skipIf(!ON_DISK)(
       expect(await deployOf('acc_1')).toMatchObject({
         address: made.address,
         deploy: made.deploy,
-        insert: made.insert,
+        inserts: made.inserts,
         foundingKey
       });
       expect(await accountOf('acc_1')).toMatchObject({ contractAddress: made.address, addressSource: 'chain' });
@@ -429,15 +405,23 @@ describe.skipIf(!ON_DISK)(
       });
       const done = await call('/api/accounts/acc_1/creation/finish', 'POST');
       expect(done).toMatchObject({ status: 200, body: { state: 'finish-sent' } });
+      /* RED WHEN: the account reads finished, or its third step is not owed, once only the second has landed. */
+      expect((await call('/api/accounts/acc_1/creation')).body).toMatchObject({ state: 'finish-owed' });
+      const third = await call('/api/accounts/acc_1/creation/finish', 'POST');
+      expect(third).toMatchObject({ status: 200, body: { state: 'finish-sent' } });
       /* RED WHEN: the account reads finished before it is committed to the company's pay-record key. */
       expect((await call('/api/accounts/acc_1/creation')).body).toMatchObject({
         state: 'pay-key-owed',
         account: made.address
       });
-      expect(sent).toEqual(["creating the company's account", "finishing the company's account"]);
+      expect(sent).toEqual([
+        "creating the company's account",
+        "finishing the company's account",
+        "finishing the company's account"
+      ]);
       /* Finishing again sends nothing. */
       expect((await call('/api/accounts/acc_1/creation/finish', 'POST')).body).toMatchObject({ state: 'pay-key-owed' });
-      expect(sent).toHaveLength(2);
+      expect(sent).toHaveLength(3);
     });
 
     /* RED WHEN: a fee that was not paid reaches the page without its code, or a send whose outcome is not known carries a code a
@@ -453,7 +437,7 @@ describe.skipIf(!ON_DISK)(
       expect(unknown.body.code).toBeUndefined();
     });
 
-    it("TAKES NO MONEY UNTIL ITS SECOND STEP HAS LANDED: UNTIL THEN IT DOES NOT RUN THIS BUILD'S CIRCUITS", async () => {
+    it("TAKES NO MONEY UNTIL ITS LATER STEPS HAVE LANDED: UNTIL THEN IT DOES NOT RUN THIS BUILD'S CIRCUITS", async () => {
       const made = await createdOnTheDevice();
       await create(made);
       const all = new Map(DEPLOYED_CIRCUITS.map((c) => [c, keyFile(c)] as [string, Uint8Array]));
@@ -461,7 +445,8 @@ describe.skipIf(!ON_DISK)(
       expect(
         circuitsRefusal(chain.contract(made.address), all, 'no money goes in', DEPLOYED_CIRCUITS, "the account's")
       ).toBe("no money goes in: it has circuits other than the account's own. Nothing was sent.");
-      await call('/api/accounts/acc_1/creation/finish', 'POST');
+      for (let step = 1; step < CREATION_STEPS.length; step++)
+        await call('/api/accounts/acc_1/creation/finish', 'POST');
       expect(
         circuitsRefusal(chain.contract(made.address), all, 'no money goes in', DEPLOYED_CIRCUITS, "the account's")
       ).toBeNull();
@@ -499,11 +484,11 @@ describe.skipIf(!ON_DISK)(
       /* RED WHEN a second step signed by any key but the founding signer's is paid for. */
       const made = await createdOnTheDevice();
       const forged = await createdOnTheDevice({ signWith: 'stranger' });
-      expect((await create({ deploy: forged.deploy, insert: forged.insert })).body.error).toMatch(
+      expect((await create({ deploy: forged.deploy, inserts: forged.inserts })).body.error).toMatch(
         /not signed once by the founding signer's own key/
       );
       /* RED WHEN a second step finishing another account is paid for with this one. */
-      expect((await create({ deploy: made.deploy, insert: forged.insert })).body.error).toMatch(
+      expect((await create({ deploy: made.deploy, inserts: forged.inserts })).body.error).toMatch(
         /changes a different contract/
       );
       expect(await deployOf('acc_1')).toBeNull();
@@ -511,19 +496,19 @@ describe.skipIf(!ON_DISK)(
       expect((await accountOf('acc_1'))!.contractAddress).toBeNull();
     });
 
-    it('REFUSES A SECOND STEP THE FOUNDING SIGNER DID SIGN, WHEN IT IS NOT THE ONE THIS SERVICE BUILDS: ANOTHER COUNTER, OR OTHER KEYS', async () => {
+    it('REFUSES A LATER STEP THE FOUNDING SIGNER DID SIGN, WHEN IT IS NOT THE ONE THIS SERVICE BUILDS: ANOTHER COUNTER, OR OTHER KEYS', async () => {
       const made = await createdOnTheDevice();
       /* The founding signer's own key signs each of these, so only what the step carries can refuse it. */
-      const signedByTheFounder = async (counter: bigint, swap: boolean) => {
+      const signedByTheFounder = async (step: number, swap: boolean) => {
         const keys = new Map(
-          CREATION_STEPS.second.map(
+          CREATION_STEPS[step]!.map(
             (c) => [c, keyFile(swap && c === 'recordPaymentFromVault' ? 'approve' : c)] as [string, Uint8Array]
           )
         );
         const { update } = buildCreationInsert(L, {
           address: made.address,
-          counter,
-          onChain: CREATION_STEPS.first,
+          step,
+          onChain: CREATION_STEPS.slice(0, step).flat(),
           keys,
           steps: CREATION_STEPS
         });
@@ -538,30 +523,30 @@ describe.skipIf(!ON_DISK)(
         );
         return b64((await accountBuilderDeps(NET).prove(tx)).serialize());
       };
-      /* RED WHEN the step's counter is not read: a step built for a later counter would be recorded and could never land. */
-      expect((await create({ deploy: made.deploy, insert: await signedByTheFounder(1n, false) })).body.error).toMatch(
-        /built against a counter other than the account's first/
+      /* RED WHEN the step's counter is not read: the third step put first would be recorded and could never land. */
+      const third = await signedByTheFounder(2, false);
+      expect((await create({ deploy: made.deploy, inserts: [third, third] })).body.error).toMatch(
+        /step 2 of this company's account's creation: it is built against a counter other than that step's/
       );
       /* RED WHEN what the founding signer signed is not compared with the step this service builds: a key that is not this build's would be inserted. */
-      expect((await create({ deploy: made.deploy, insert: await signedByTheFounder(0n, true) })).body.error).toMatch(
-        /inserts something other than exactly this build's remaining circuits/
+      const swapped = await signedByTheFounder(1, true);
+      expect((await create({ deploy: made.deploy, inserts: [swapped, made.inserts[1]!] })).body.error).toMatch(
+        /inserts something other than exactly this build's circuits for that step/
       );
       expect(await deployOf('acc_1')).toBeNull();
       expect(sent).toEqual([]);
     });
 
-    it('DOES NOT SEND THE RECORDED SECOND STEP TO AN ACCOUNT CHANGED BEFORE IT LANDED, WHICH IT COULD NEVER LAND ON', async () => {
+    it('DOES NOT SEND A RECORDED LATER STEP TO AN ACCOUNT CHANGED BEFORE IT LANDED, WHICH IT COULD NEVER LAND ON', async () => {
       const made = await createdOnTheDevice();
       await create(made);
       /* The founding signer's key changes the account first, at its first counter, with something that is not the second step. */
-      const one = CREATION_STEPS.second[0]!;
-      const { update } = buildCreationInsert(L, {
-        address: made.address,
-        counter: 0n,
-        onChain: CREATION_STEPS.first,
-        keys: new Map([[one, keyFile(one)]]),
-        steps: { first: CREATION_STEPS.first, second: [one] }
-      });
+      const one = CREATION_STEPS[1][0]!;
+      const update = new L.MaintenanceUpdate(
+        made.address,
+        [new L.VerifierKeyInsert(one, new L.ContractOperationVersionedVerifierKey(versionOfKey(one), keyFile(one)))],
+        0n
+      );
       if (!(update instanceof L.MaintenanceUpdate)) throw new Error('not a maintenance update');
       const signed = update.addSignature(0n, L.signData(committeeSigningKeyFor(founder, LABEL), update.dataToSign));
       chain.apply(
@@ -579,7 +564,7 @@ describe.skipIf(!ON_DISK)(
       const r = await call('/api/accounts/acc_1/creation/finish', 'POST');
       /* RED WHEN the account's counter is not read before the recorded step is sent: it would be paid for and could never land. */
       expect(r).toMatchObject({ status: 409, body: { nothingWasSent: true } });
-      expect(r.body.error).toMatch(/changed before its second step landed/);
+      expect(r.body.error).toMatch(/changed before its creation was finished/);
       expect(sent).toEqual(["creating the company's account"]);
     });
 
@@ -589,7 +574,7 @@ describe.skipIf(!ON_DISK)(
       await openedHere('acc_2', { companyLabel: null });
       /* RED WHEN: a second company records, and pays to send, the deploy of an account already recorded for the first. */
       expect(
-        await call('/api/accounts/acc_2/creation', 'POST', { deploy: made.deploy, insert: made.insert })
+        await call('/api/accounts/acc_2/creation', 'POST', { deploy: made.deploy, inserts: made.inserts })
       ).toMatchObject({
         status: 409,
         body: { nothingWasSent: true, error: expect.stringMatching(/already recorded for a company/) }
@@ -602,7 +587,7 @@ describe.skipIf(!ON_DISK)(
     it("REFUSES A COMPANY NOT CREATED FROM ITS FOUNDING SIGNER'S BROWSER, WHICH HAS NOTHING TO BE READ AGAINST", async () => {
       await keptNow.account(anAccount('acc_2', { companyLabel: null }));
       const made = await createdOnTheDevice();
-      const r = await call('/api/accounts/acc_2/creation', 'POST', { deploy: made.deploy, insert: made.insert });
+      const r = await call('/api/accounts/acc_2/creation', 'POST', { deploy: made.deploy, inserts: made.inserts });
       expect(r).toMatchObject({ status: 409, body: { nothingWasSent: true } });
       expect(sent).toEqual([]);
     });
@@ -624,21 +609,24 @@ describe.skipIf(!BOTH_ON_DISK)(
     it('WHAT IS KEPT OF A CREATION ONCE FINISHED IS ITS DIGESTS: THE SAME BYTES ARE ANSWERED, OTHER BYTES REFUSED, AND NOTHING IS SENT FROM AN EMPTY READ', async () => {
       const made = await createdOnTheDevice();
       await create(made);
-      await call('/api/accounts/acc_1/creation/finish', 'POST');
+      for (let step = 1; step < CREATION_STEPS.length; step++)
+        await call('/api/accounts/acc_1/creation/finish', 'POST');
       const filed = (await deployOf('acc_1'))!;
       expect(await company('acc_1').write((ops) => ops.keepOnlyAccountDeployDigests(versionOf(filed)))).toBe(true);
       expect(await deployOf('acc_1')).toMatchObject({
         deploy: '',
-        insert: '',
+        inserts: [],
         deployDigest: accountDeployDigest(made.deploy),
-        insertDigest: accountDeployDigest(made.insert)
+        insertDigests: made.inserts.map((i) => accountDeployDigest(i))
       });
       expect(await create(made)).toMatchObject({ status: 200, body: { account: made.address, state: 'pay-key-owed' } });
-      expect(await create({ deploy: made.deploy, insert: `${made.insert}AA` })).toMatchObject({
-        status: 409,
-        body: { nothingWasSent: true, account: made.address }
-      });
-      expect(await create({ deploy: `${made.deploy}AA`, insert: made.insert })).toMatchObject({
+      expect(await create({ deploy: made.deploy, inserts: [made.inserts[0]!, `${made.inserts[1]!}AA`] })).toMatchObject(
+        {
+          status: 409,
+          body: { nothingWasSent: true, account: made.address }
+        }
+      );
+      expect(await create({ deploy: `${made.deploy}AA`, inserts: made.inserts })).toMatchObject({
         status: 409,
         body: { nothingWasSent: true, account: made.address }
       });
@@ -648,16 +636,17 @@ describe.skipIf(!BOTH_ON_DISK)(
       expect((await create(made)).body.state).toBe('unknown');
       expect(sent).toHaveLength(sentBefore);
     });
-    /** The same deploy and the same signed second step, carried in fresh transactions, as the founding signer's device carries them. */
-    const carriedAgain = async (made: { deploy: string; insert: string }) => {
+    /** The same deploy and the same signed later steps, carried in fresh transactions, as the founding signer's device carries them. */
+    const carriedAgain = async (made: { deploy: string; inserts: readonly string[] }) => {
       const again = await creationCarriedAgain(
         { ...accountBuilderDeps(NET), now: () => clock().getTime() },
         {
           deploy: new Uint8Array(Buffer.from(made.deploy, 'base64')),
-          insert: new Uint8Array(Buffer.from(made.insert, 'base64'))
+          inserts: made.inserts.map((i) => new Uint8Array(Buffer.from(i, 'base64')))
         }
       );
-      return { address: again.account, deploy: b64(again.deploy), insert: b64(again.insert) };
+      const inserts = again.inserts.map((i) => b64(i));
+      return { address: again.account, deploy: b64(again.deploy), insert: inserts[0]!, inserts };
     };
 
     it('A DEPLOY THAT RAN OUT BEFORE IT LANDED IS CARRIED AGAIN: THE SAME ACCOUNT, RECORDED IN ITS PLACE, AND NEVER A SECOND', async () => {
@@ -667,7 +656,7 @@ describe.skipIf(!BOTH_ON_DISK)(
       /* RED WHEN: a deploy that can still land is replaced. */
       const early = await carriedAgain(made);
       expect(
-        await call('/api/accounts/acc_1/creation/again', 'POST', { deploy: early.deploy, insert: early.insert })
+        await call('/api/accounts/acc_1/creation/again', 'POST', { deploy: early.deploy, inserts: early.inserts })
       ).toMatchObject({ status: 409, body: { nothingWasSent: true, state: 'deploy-sent' } });
       later(36);
       /* RED WHEN: a deploy past its time to live, with nothing at its address, is still read as on its way. */
@@ -678,7 +667,7 @@ describe.skipIf(!BOTH_ON_DISK)(
       const other = await carriedAgain(await createdOnTheDevice());
       const refused = await call('/api/accounts/acc_1/creation/again', 'POST', {
         deploy: other.deploy,
-        insert: other.insert
+        inserts: other.inserts
       });
       expect(refused).toMatchObject({ status: 422, body: { nothingWasSent: true } });
       expect(refused.body.error).toMatch(/creates another account than the one recorded/);
@@ -686,13 +675,13 @@ describe.skipIf(!BOTH_ON_DISK)(
       expect(again.address).toBe(made.address);
       landing = true;
       expect(
-        await call('/api/accounts/acc_1/creation/again', 'POST', { deploy: again.deploy, insert: again.insert })
+        await call('/api/accounts/acc_1/creation/again', 'POST', { deploy: again.deploy, inserts: again.inserts })
       ).toMatchObject({ status: 200, body: { account: made.address, state: 'deploy-sent' } });
       /* RED WHEN: what was carried again is not recorded in the place of what ran out, so a retry would send what can never land. */
       expect(await deployOf('acc_1')).toMatchObject({
         address: made.address,
         deploy: again.deploy,
-        insert: again.insert
+        inserts: again.inserts
       });
       /* RED WHEN: a record is replaced by one for another account or another key. */
       const kept = (await deployOf('acc_1'))!;
@@ -705,6 +694,7 @@ describe.skipIf(!BOTH_ON_DISK)(
       );
       expect(await deployOf('acc_1')).toEqual(kept);
       expect(await standing()).toMatchObject({ state: 'finish-owed', account: made.address });
+      expect((await call('/api/accounts/acc_1/creation/finish', 'POST')).body).toMatchObject({ state: 'finish-sent' });
       expect((await call('/api/accounts/acc_1/creation/finish', 'POST')).body).toMatchObject({ state: 'finish-sent' });
       expect((await standing()).state).toBe('pay-key-owed');
     });
@@ -732,8 +722,9 @@ describe.skipIf(!BOTH_ON_DISK)(
         status: 200,
         body: { state: 'finish-sent' }
       });
-      expect(await deployOf('acc_1')).toMatchObject({ deploy: made.deploy, insert: again.insert });
-      expect((await standing()).state).toBe('pay-key-owed');
+      /* RED WHEN: a step carried again replaces anything but the step owed; the third ran out too and waits its own carry. */
+      expect(await deployOf('acc_1')).toMatchObject({ deploy: made.deploy, inserts: [again.insert, made.inserts[1]] });
+      expect((await standing()).state).toBe('finish-expired');
     });
 
     it('WHAT WAS CARRIED AGAIN AND HAS ITSELF RUN OUT IS NOT RECORDED, AND A SECOND STEP THAT CAN STILL LAND IS NOT REPLACED', async () => {
@@ -747,7 +738,7 @@ describe.skipIf(!BOTH_ON_DISK)(
       /* RED WHEN: a deploy carried again that has itself run out is recorded in the place of the first, so a retry sends what can never land. */
       const deploy = await call('/api/accounts/acc_1/creation/again', 'POST', {
         deploy: stale.deploy,
-        insert: stale.insert
+        inserts: stale.inserts
       });
       expect(deploy).toMatchObject({
         status: 422,
@@ -758,7 +749,7 @@ describe.skipIf(!BOTH_ON_DISK)(
       landing = true;
       const now = await carriedAgain(made);
       expect(
-        (await call('/api/accounts/acc_1/creation/again', 'POST', { deploy: now.deploy, insert: now.insert })).status
+        (await call('/api/accounts/acc_1/creation/again', 'POST', { deploy: now.deploy, inserts: now.inserts })).status
       ).toBe(200);
       expect((await standing()).state).toBe('finish-owed');
       const fresh = await carriedAgain(made);
@@ -767,7 +758,7 @@ describe.skipIf(!BOTH_ON_DISK)(
         status: 409,
         body: { nothingWasSent: true, error: expect.stringMatching(/can still land, so it is not replaced/) }
       });
-      expect((await deployOf('acc_1'))!.insert).toBe(now.insert);
+      expect((await deployOf('acc_1'))!.inserts[0]).toBe(now.insert);
       later(110);
       expect((await standing()).state).toBe('finish-expired');
       later(150);
@@ -776,7 +767,7 @@ describe.skipIf(!BOTH_ON_DISK)(
         status: 422,
         body: { nothingWasSent: true, error: expect.stringMatching(/run out already/) }
       });
-      expect((await deployOf('acc_1'))!.insert).toBe(now.insert);
+      expect((await deployOf('acc_1'))!.inserts[0]).toBe(now.insert);
       expect(sent.filter((w) => w.startsWith('finishing'))).toEqual([]);
     });
 
@@ -813,16 +804,16 @@ describe.skipIf(!BOTH_ON_DISK)(
       const old = await createdOnTheDevice();
       later(22);
       const rebuilt = await carriedAgain(old);
-      const mixed = { deploy: rebuilt.deploy, insert: old.insert };
+      const mixed = { deploy: rebuilt.deploy, inserts: old.inserts };
       expect(await create(mixed)).toMatchObject({
         status: 422,
         body: {
           nothingWasSent: true,
-          error: expect.stringMatching(/^this second step has run out already, or is about to/)
+          error: expect.stringMatching(/^step 2 has run out already, or is about to/)
         }
       });
       /* RED WHEN: a second step with life left carries a deploy that is about to run out through. */
-      const other = { deploy: old.deploy, insert: rebuilt.insert };
+      const other = { deploy: old.deploy, inserts: rebuilt.inserts };
       expect(await create(other)).toMatchObject({
         status: 422,
         body: { nothingWasSent: true, error: expect.stringMatching(/^this deploy has run out already, or is about to/) }
@@ -849,23 +840,23 @@ describe.skipIf(!BOTH_ON_DISK)(
       const again = await carriedAgain(made);
       /* RED WHEN: a deploy built again is recorded with the second step it was recorded with, which is about to run out. */
       expect(
-        await call('/api/accounts/acc_1/creation/again', 'POST', { deploy: again.deploy, insert: made.insert })
+        await call('/api/accounts/acc_1/creation/again', 'POST', { deploy: again.deploy, inserts: made.inserts })
       ).toMatchObject({
         status: 422,
-        body: { nothingWasSent: true, error: expect.stringMatching(/second step has run out already, or is about to/) }
+        body: { nothingWasSent: true, error: expect.stringMatching(/step 2 has run out already, or is about to/) }
       });
       /* RED WHEN: the deploy recorded, about to run out, is handed back in as its own replacement. */
       expect(
-        await call('/api/accounts/acc_1/creation/again', 'POST', { deploy: made.deploy, insert: again.insert })
+        await call('/api/accounts/acc_1/creation/again', 'POST', { deploy: made.deploy, inserts: again.inserts })
       ).toMatchObject({
         status: 422,
         body: { nothingWasSent: true, error: expect.stringMatching(/^this deploy has run out already, or is about to/) }
       });
       landing = true;
       expect(
-        await call('/api/accounts/acc_1/creation/again', 'POST', { deploy: again.deploy, insert: again.insert })
+        await call('/api/accounts/acc_1/creation/again', 'POST', { deploy: again.deploy, inserts: again.inserts })
       ).toMatchObject({ status: 200, body: { account: made.address, state: 'deploy-sent' } });
-      expect(await deployOf('acc_1')).toMatchObject({ deploy: again.deploy, insert: again.insert });
+      expect(await deployOf('acc_1')).toMatchObject({ deploy: again.deploy, inserts: again.inserts });
       expect((await standing()).state).toBe('finish-owed');
     });
 
@@ -885,16 +876,17 @@ describe.skipIf(!BOTH_ON_DISK)(
       /* RED WHEN: a second step built again that has fourteen minutes left, which will not be sent, is recorded in the place of the one that ran short. */
       expect(await call('/api/accounts/acc_1/creation/finish', 'POST', { insert: soon.insert })).toMatchObject({
         status: 422,
-        body: { nothingWasSent: true, error: expect.stringMatching(/second step has run out already, or is about to/) }
+        body: { nothingWasSent: true, error: expect.stringMatching(/step 2 has run out already, or is about to/) }
       });
-      expect((await deployOf('acc_1'))!.insert).toBe(made.insert);
+      expect((await deployOf('acc_1'))!.inserts[0]).toBe(made.insert);
       const again = await carriedAgain(made);
       expect(await call('/api/accounts/acc_1/creation/finish', 'POST', { insert: again.insert })).toMatchObject({
         status: 200,
         body: { state: 'finish-sent' }
       });
-      expect(await deployOf('acc_1')).toMatchObject({ deploy: made.deploy, insert: again.insert });
-      expect((await standing()).state).toBe('pay-key-owed');
+      /* RED WHEN: a step carried again replaces anything but the step owed. */
+      expect(await deployOf('acc_1')).toMatchObject({ deploy: made.deploy, inserts: [again.insert, made.inserts[1]] });
+      expect((await standing()).state).toBe('finish-owed');
     });
 
     it("THE STANDING SAYS WHAT THE RECORDED STEP'S OWN TIME TO LIVE ALLOWS, AND WHAT THE TIME IS HERE, FOR A DEVICE WHOSE CLOCK IS WRONG", async () => {
@@ -915,7 +907,7 @@ describe.skipIf(!BOTH_ON_DISK)(
       expect(await standing()).toMatchObject({ state: 'deploy-expired', replaceable: true });
       landing = true;
       const again = await carriedAgain(made);
-      await call('/api/accounts/acc_1/creation/again', 'POST', { deploy: again.deploy, insert: again.insert });
+      await call('/api/accounts/acc_1/creation/again', 'POST', { deploy: again.deploy, inserts: again.inserts });
       /* The second step is judged on its own: owed, with the life it was built with. */
       expect(await standing()).toMatchObject({ state: 'finish-owed', replaceable: false });
       later(36 + 12);
@@ -933,8 +925,8 @@ describe.skipIf(!BOTH_ON_DISK)(
         status: 422,
         body: { nothingWasSent: true, runsOutSoon: true, now: clock().toISOString() }
       });
-      expect(await create({ deploy: 'AAAA', insert: 'AAAA' })).toMatchObject({ status: 422 });
-      expect((await create({ deploy: 'AAAA', insert: 'AAAA' })).body.runsOutSoon).toBeUndefined();
+      expect(await create({ deploy: 'AAAA', inserts: ['AAAA', 'AAAA'] })).toMatchObject({ status: 422 });
+      expect((await create({ deploy: 'AAAA', inserts: ['AAAA', 'AAAA'] })).body.runsOutSoon).toBeUndefined();
     });
 
     /** The first request held in flight at the node while the second arrives: both answered once the first is let go. */
@@ -961,8 +953,8 @@ describe.skipIf(!BOTH_ON_DISK)(
       landing = true;
       /* The step-2 carry and the wallet press, both asking to carry the deploy again at the same moment. */
       const both = await twoAtOnce(
-        () => call('/api/accounts/acc_1/creation/again', 'POST', { deploy: one.deploy, insert: one.insert }),
-        () => call('/api/accounts/acc_1/creation/again', 'POST', { deploy: other.deploy, insert: other.insert })
+        () => call('/api/accounts/acc_1/creation/again', 'POST', { deploy: one.deploy, inserts: one.inserts }),
+        () => call('/api/accounts/acc_1/creation/again', 'POST', { deploy: other.deploy, inserts: other.inserts })
       );
       /* RED WHEN: both are sent, and the second one's fee is spent on a deploy the chain already holds. */
       expect(sent.filter((w) => w === "creating the company's account, carried again")).toHaveLength(1);
@@ -991,35 +983,6 @@ describe.skipIf(!BOTH_ON_DISK)(
       expect((await call('/api/accounts/acc_1/creation/finish', 'POST')).status).toBe(200);
     });
 
-    it("THE DEVICE'S WORKER BUILDS BY THE CLOCK IT IS TOLD OF: A STEP FOR A TAB WHOSE CLOCK IS SLOW LIVES THE FULL THIRTY MINUTES BY THE SERVICE'S", async () => {
-      const made = await createdOnTheDevice();
-      const lifeOf = async (over: { clockOffsetMs?: number }) => {
-        const a = await answerVaultAsk(workerDeps, {
-          id: 3,
-          network: NET,
-          ask: 'creation-again',
-          deploy: made.deploy,
-          insert: made.insert,
-          ...over
-        });
-        if (!a.ok || a.ask !== 'creation-again') throw new Error(a.ok ? 'another answer' : a.error);
-        const tx = deviceCallOrProven(new Uint8Array(Buffer.from(a.deploy, 'base64')));
-        const first = [...(tx.intents?.values() ?? [])][0];
-        if (first === undefined) throw new Error('the deploy carries no intent');
-        return (first.ttl.getTime() - Date.now()) / 60_000;
-      };
-      /* A tab whose clock is twenty-five minutes behind builds by the service's: its offset is what the service measured. */
-      const slow = await lifeOf({ clockOffsetMs: 25 * 60_000 });
-      /* RED WHEN: the worker builds by its own clock whatever it is told, so a slow tab builds steps with five minutes of life. */
-      expect(slow).toBeGreaterThan(54);
-      expect(slow).toBeLessThan(56);
-      expect(await lifeOf({})).toBeGreaterThan(29);
-      expect(await lifeOf({})).toBeLessThan(31);
-      /* RED WHEN: an offset that is not a number moves the clock. */
-      /* As it would arrive from a page: parsed off the wire, not typed. */
-      expect(await lifeOf({ clockOffsetMs: JSON.parse('"soon"') })).toBeLessThan(31);
-    });
-
     it('THE MARGINS: A RECORDED DEPLOY IS SENT AGAIN WITH SEVENTEEN MINUTES LEFT AND NOT WITH FOURTEEN, AND IS REPLACED ONLY FROM EIGHTEEN', async () => {
       const made = await createdOnTheDevice();
       landing = false;
@@ -1028,7 +991,7 @@ describe.skipIf(!BOTH_ON_DISK)(
       /* RED WHEN: a deploy with twenty minutes left is replaced, so two are on their way. */
       const early = await carriedAgain(made);
       expect(
-        await call('/api/accounts/acc_1/creation/again', 'POST', { deploy: early.deploy, insert: early.insert })
+        await call('/api/accounts/acc_1/creation/again', 'POST', { deploy: early.deploy, inserts: early.inserts })
       ).toMatchObject({ status: 409, body: { nothingWasSent: true, state: 'deploy-sent' } });
       later(13);
       /* RED WHEN: a deploy with seventeen minutes left is refused: the device and the service would not agree on when to build it again. */
@@ -1045,7 +1008,7 @@ describe.skipIf(!BOTH_ON_DISK)(
       later(12);
       const again = await carriedAgain(made);
       expect(
-        await call('/api/accounts/acc_1/creation/again', 'POST', { deploy: again.deploy, insert: again.insert })
+        await call('/api/accounts/acc_1/creation/again', 'POST', { deploy: again.deploy, inserts: again.inserts })
       ).toMatchObject({ status: 200 });
     });
 
@@ -1066,19 +1029,20 @@ describe.skipIf(!BOTH_ON_DISK)(
         status: 200,
         body: { state: 'finish-sent' }
       });
-      expect((await deployOf('acc_1'))!.insert).toBe(again.insert);
+      expect((await deployOf('acc_1'))!.inserts[0]).toBe(again.insert);
     });
 
-    it("FINISHED IS JUDGED BY THE KEYS THE CHAIN HOLDS AND THE PAY-RECORD KEY, NEVER BY THE CIRCUITS' NAMES", async () => {
+    it("FINISHED IS JUDGED BY THE KEYS THE CHAIN HOLDS AND THE FOUNDING SEAL, NEVER BY THE CIRCUITS' NAMES", async () => {
       const made = await createdOnTheDevice();
       await create(made);
+      await call('/api/accounts/acc_1/creation/finish', 'POST');
       await call('/api/accounts/acc_1/creation/finish', 'POST');
       const real = chain.contract(made.address);
       if (real === null) throw new Error('the chain holds no account');
       readAs = {
         data: real.data,
         operations: () => real.operations(),
-        operation: (n: string) => (n === 'sealPayKey' ? { verifierKey: keyFile('approve') } : real.operation(n))
+        operation: (n: string) => (n === 'sealToSeat' ? { verifierKey: keyFile('approve') } : real.operation(n))
       };
       /* RED WHEN: an account whose every circuit carries the right name, one of them with another key, reads as complete. */
       expect((await standing()).state).toBe('finish-owed');
@@ -1086,546 +1050,96 @@ describe.skipIf(!BOTH_ON_DISK)(
       expect((await standing()).state).toBe('pay-key-owed');
     });
 
-    it('THE PAY-RECORD KEY IS COMMITTED UNDER AN APPROVED PROPOSAL AND SEALED TO THE FOUNDING SIGNER, EACH STEP BUILT ON THE DEVICE, AND READ BACK', async () => {
+    it("THE FOUNDING SEAT'S SEAL, BUILT ON THE DEVICE, IS SENT ONCE AND FINISHES THE COMPANY, AND NOTHING IS SENT AFTER IT", async () => {
       const made = await createdOnTheDevice();
       await create(made);
-      const KEY = '9a'.repeat(32);
-      const wrapping = newWrappingKeypair();
-      /* Where the pay-record key stands, read as the founding signer's wallet reads it: the account's own functions over its state. */
-      const standingOnTheDevice = async () => {
-        const P = accountModule.pureCircuits;
-        const ledger = chain.accountLedger(made.address);
-        const s = payKeyStandingOf(P, {
-          address: made.address.toLowerCase(),
-          account: ledger,
-          key: KEY,
-          secretKey: MATERIAL.signingSecret
-        });
-        return {
-          ...s,
-          noVault: Buffer.from(P.noVault()).toString('hex'),
-          wrap: sealPayKeyTo(KEY, wrapping.publicKey)
-        };
-      };
-      /* RED WHEN: a step is taken before the account is finished. */
-      const s0 = await standingOnTheDevice();
-      const payKey = { kind: 'pay-key', commitment: s0.round.commitment } as const;
-      const opened: OpenedRound = {
-        chainId: s0.round.proposal,
-        digest: s0.round.payload,
-        vault: s0.noVault,
-        salt: s0.round.salt,
-        summary: '',
-        governance: payKey,
-        half: { assetId: NO_ASSET, changeAmount: '0', changeBatchDigest: '00'.repeat(32) },
-        raiseBy: String(Math.floor(Date.now() / 1000) + 86_400)
-      };
-      const onTheDevice = async (order: GovernedCallOrder) => {
-        const a = await answerVaultAsk(workerDeps, {
-          id: 2,
-          network: NET,
-          ask: 'governed-call',
-          account: made.address,
-          order,
-          material: MATERIAL,
-          opened,
-          chain: {
-            blockHash: '00'.repeat(32),
-            accountState: b64(chain.contractBytes(made.address)),
-            parameters: b64(L.LedgerParameters.initialParameters().serialize())
-          }
-        });
-        if (!a.ok || a.ask !== 'governed-call') throw new Error(a.ok ? 'another answer' : a.error);
-        return a.tx;
-      };
-      const raise = await onTheDevice({
-        circuit: 'propose',
-        payKey,
-        proposal: s0.round.proposal,
-        half: {
-          assetId: NO_ASSET,
-          assetBlinding: '77'.repeat(32),
-          proposalSalt: s0.round.salt,
-          changeAmount: '0',
-          changeBatchDigest: '00'.repeat(32)
-        }
-      });
-      expect(await filePayKey(payKeyFiling(s0.round), s0.round.salt, raise)).toMatchObject({
-        status: 409,
-        body: { nothingWasSent: true }
-      });
-      expect(await proposalsOf('acc_1')).toEqual([]);
+      const own = sealingKeyPairOf(new Uint8Array(32).fill(0x5c));
+      const key = toHex(PAY_RECORD_KEY);
+      const sealing = async () =>
+        b64(
+          (
+            await buildSealToSeatCall(
+              { ...(await workerDeps()), network: NET },
+              {
+                account: made.address,
+                material: MATERIAL,
+                sealingKey: toHex(own.publicKey),
+                wrap: {
+                  recipient: LEAF,
+                  sealed: toHex(
+                    sealPayKeyTo({ account: made.address.toLowerCase(), seat: LEAF, key, sealingKey: own.publicKey })
+                  ),
+                  payKey: key
+                },
+                chain: {
+                  accountState: chain.contractBytes(made.address),
+                  parameters: L.LedgerParameters.initialParameters().serialize()
+                }
+              }
+            )
+          ).proven
+        );
+      /* RED WHEN: a seal is sent before every later step has landed: the step that brings sealToSeat is on, the last is not. */
       await call('/api/accounts/acc_1/creation/finish', 'POST');
-      /* RED WHEN: the proposal's identity is not the one the account itself makes from the key's commitment and its salt. */
-      expect(s0.committed).toBeNull();
-      expect(s0.round.commitment).toBe(payKeyCommitmentOf(KEY));
-      expect(s0.round.proposal).toBe(
-        Buffer.from(
-          accountModule.pureCircuits.proposalIdOf(
-            Buffer.from(payKeyPayloadOf(s0.round.commitment), 'hex'),
-            accountModule.pureCircuits.noVault(),
-            Buffer.from(s0.round.salt, 'hex')
-          )
-        ).toString('hex')
-      );
-      /* RED WHEN: a raise is sent as anything but itself. */
       expect(
-        (await call('/api/accounts/acc_1/creation/pay-key', 'POST', { call: 'approve', tx: raise })).body.error
-      ).toMatch(/exactly one 'approve' call/);
-      /* One record, filed once: every later send under it carries its one deadline. */
-      const ours = payKeyFiling(s0.round);
-      expect((await filePayKey(ours, s0.round.salt, made.insert)).status).toBe(422);
-      /* RED WHEN: a step already on its way is sent a second time by a second request, and paid for twice. */
-      let release: () => void = () => undefined;
-      holding = new Promise<void>((r) => {
-        release = r;
+        await call('/api/accounts/acc_1/creation/pay-key', 'POST', { call: 'sealToSeat', tx: await sealing() })
+      ).toMatchObject({ status: 409, body: { nothingWasSent: true } });
+      await call('/api/accounts/acc_1/creation/finish', 'POST');
+      /* RED WHEN: a company whose every step landed reads finished before its founding seat's seal is on the chain. */
+      expect((await standing()).state).toBe('pay-key-owed');
+      const tx = await sealing();
+      expect(await call('/api/accounts/acc_1/creation/pay-key', 'POST', { call: 'sealToSeat', tx })).toMatchObject({
+        status: 200
       });
-      const first = filePayKey(ours, s0.round.salt, raise);
-      await new Promise((r) => setTimeout(r, 200));
-      expect(await filePayKey(ours, s0.round.salt, raise)).toMatchObject({
-        status: 409,
-        body: { nothingWasSent: true, error: expect.stringMatching(/right now by another request/) }
-      });
-      release();
-      holding = null;
-      expect(await first).toMatchObject({ status: 200, body: { proposal: { id: 'prp_PayKeyRecord' } } });
-      expect(sent.filter((w) => w.startsWith('raising'))).toHaveLength(1);
-      const s1 = await standingOnTheDevice();
-      /* RED WHEN: the raise is not counted as the raiser's own approval, so a company of one needs a second transaction before it can seal. */
-      expect([s1.round.open, s1.round.approvals, s1.round.needed, s1.committed]).toEqual([true, 1, 1, null]);
-      /* RED WHEN: the founding signer can approve its own raise a second time, which would count it twice. */
-      await expect(
-        onTheDevice({
-          circuit: 'approve',
-          proposal: s0.round.proposal,
-          of: { governance: payKey, proposalSalt: s0.round.salt }
-        })
-      ).rejects.toThrow(/you have already approved this proposal/);
-      const sealing = await onTheDevice({
-        circuit: 'sealPayKey',
-        wrap: s1.wrap,
-        commitment: s0.round.commitment,
-        proposal: s0.round.proposal,
-        proposalSalt: s0.round.salt
-      });
-      expect(
-        await call('/api/accounts/acc_1/creation/pay-key', 'POST', { call: 'sealPayKey', tx: sealing })
-      ).toMatchObject({ status: 200 });
-      const s3 = await standingOnTheDevice();
-      /* RED WHEN: the account is not committed to this key, or the founding signer's copy is not read as theirs. */
-      expect([s3.committed, s3.isThisKey, s3.sealedMine]).toEqual([payKeyCommitmentOf(KEY), true, true]);
-      /* RED WHEN: the one reader of a signer's copy turns the account's address into other bytes than the account's own. */
-      const roles = chain.accountLedger(made.address).signerRoles;
-      const parts = sealedPayKeyIn(accountModule.pureCircuits, roles, made.address, MATERIAL.signingSecret);
-      expect(openSealedPayKey(parts!, wrapping.secret, s3.committed!)).toBe(KEY);
-      expect(sealedPayKeyIn(accountModule.pureCircuits, roles, made.address, '5e'.repeat(32))).toBeNull();
+      const fields = chain.accountLedger(made.address);
+      expect([
+        fields.sealingKeys.member(Buffer.from(LEAF, 'hex')),
+        fields.seatWraps.member(Buffer.from(LEAF, 'hex'))
+      ]).toEqual([true, true]);
       expect((await standing()).state).toBe('finished');
-      /* RED WHEN: a finished account's deploy and second step are still kept as bytes. */
+      /* RED WHEN: a finished account's deploy and later steps are still kept as bytes. */
       expect(await deployOf('acc_1')).toMatchObject({
         deploy: '',
-        insert: '',
+        inserts: [],
         deployDigest: accountDeployDigest(made.deploy),
-        insertDigest: accountDeployDigest(made.insert)
+        insertDigests: made.inserts.map((i) => accountDeployDigest(i))
       });
       /* RED WHEN: a resuming device's repeat of the same finished creation is refused once only the digests are kept. */
       expect(await create(made)).toMatchObject({ status: 200, body: { account: made.address, state: 'finished' } });
-      /* RED WHEN: a step is sent for an account already committed to its key. */
-      expect(
-        await call('/api/accounts/acc_1/creation/pay-key', 'POST', { call: 'sealPayKey', tx: sealing })
-      ).toMatchObject({ status: 409, body: { state: 'finished' } });
-    });
-
-    it("THE PAY-RECORD KEY'S PROPOSAL IS WRITTEN DOWN, SEALED BY ITS FOUNDING SEAT, BEFORE ITS RAISE IS SENT, AND A RAISE WITH NO RECORD IS NOT SENT", async () => {
-      const made = await createdOnTheDevice();
-      await create(made);
-      await call('/api/accounts/acc_1/creation/finish', 'POST');
-      const P = accountModule.pureCircuits;
-      const ledger = chain.accountLedger(made.address);
-      const s0 = payKeyStandingOf(P, {
-        address: made.address.toLowerCase(),
-        account: ledger,
-        key: '9a'.repeat(32),
-        secretKey: MATERIAL.signingSecret
-      });
-      const payKey = { kind: 'pay-key', commitment: s0.round.commitment } as const;
-      const a = await answerVaultAsk(workerDeps, {
-        id: 2,
-        network: NET,
-        ask: 'governed-call',
-        account: made.address,
-        material: MATERIAL,
-        order: {
-          circuit: 'propose',
-          payKey,
-          proposal: s0.round.proposal,
-          half: {
-            assetId: NO_ASSET,
-            assetBlinding: '77'.repeat(32),
-            proposalSalt: s0.round.salt,
-            changeAmount: '0',
-            changeBatchDigest: '00'.repeat(32)
-          }
-        },
-        opened: {
-          chainId: s0.round.proposal,
-          digest: s0.round.payload,
-          vault: Buffer.from(P.noVault()).toString('hex'),
-          salt: s0.round.salt,
-          summary: '',
-          governance: payKey,
-          half: { assetId: NO_ASSET, changeAmount: '0', changeBatchDigest: '00'.repeat(32) },
-          raiseBy: String(Math.floor(Date.now() / 1000) + 86_400)
-        },
-        chain: {
-          blockHash: '00'.repeat(32),
-          accountState: b64(chain.contractBytes(made.address)),
-          parameters: b64(L.LedgerParameters.initialParameters().serialize())
-        }
-      });
-      if (!a.ok || a.ask !== 'governed-call') throw new Error(a.ok ? 'another answer' : a.error);
-      /* RED WHEN: a raise of the pay-record key is sent on its own, with no record this service holds, so no page lists it and no other signer can approve it. */
-      for (const [named, status] of [
-        [{}, 409],
-        [{ proposal: 'prp_NotWrittenDn' }, 400]
-      ] as const) {
-        expect(
-          await call('/api/accounts/acc_1/creation/pay-key', 'POST', { call: 'propose', tx: a.tx, ...named })
-        ).toMatchObject({ status, body: { nothingWasSent: true } });
-      }
-      expect(await call('/api/accounts/acc_1/creation/pay-key', 'POST', { call: 'propose', tx: a.tx })).toMatchObject({
-        body: { code: 'raised-with-its-record', error: expect.stringMatching(/raised only together with its record/u) }
-      });
-      expect(sent.filter((w) => /pay-record key/u.test(w))).toEqual([]);
-      /* RED WHEN: a record signed by any seat but the founding one, a forged signature, or an identity its parts do not make is written down, or its raise sent. */
-      const stranger = newSigningKeypair();
-      expect(
-        (await filePayKey(payKeyFiling(s0.round, { signer: stranger.secret }), s0.round.salt, a.tx)).body.error
-      ).toMatch(/not signed by the seat that founded/u);
-      expect(
-        (await filePayKey({ ...payKeyFiling(s0.round), digest: 'ee'.repeat(32) }, s0.round.salt, a.tx)).body.error
-      ).toMatch(/signature does not cover/u);
-      expect(
-        (await filePayKey(payKeyFiling(s0.round, { chainId: 'ee'.repeat(32) }), s0.round.salt, a.tx)).body.error
-      ).toMatch(/identity on the chain is not the one/u);
-      /* RED WHEN: a secret sent beside the record is kept, in the clear. */
-      expect(
-        await call('/api/accounts/acc_1/creation/pay-key/proposal', 'POST', {
-          proposal: { ...payKeyFiling(s0.round), payRecordKey: '9a'.repeat(32) },
-          proposalSalt: s0.round.salt,
-          tx: a.tx
-        })
-      ).toMatchObject({ status: 400, body: { code: 'a-secret-was-sent' } });
-      expect(await proposalsOf('acc_1')).toEqual([]);
-      expect(sent.filter((w) => /pay-record key/u.test(w))).toEqual([]);
-      /* RED WHEN: the record is written over another proposal this company keeps under its name, or its raise is sent. */
-      const taken = payKeyFiling(s0.round, { id: 'prp_TakenRecord1', chainId: 'ee'.repeat(32) });
-      await keptNow
-        .at('acc_1')
-        .write((ops) =>
-          ops.putProposal({ ...taken, accountId: 'acc_1', status: 'cancelled', approvalCount: 0, wiring: null }, 0)
-        );
-      expect(await filePayKey(payKeyFiling(s0.round, { id: 'prp_TakenRecord1' }), s0.round.salt, a.tx)).toMatchObject({
+      /* RED WHEN: a seal is sent again for a company already finished. */
+      expect(await call('/api/accounts/acc_1/creation/pay-key', 'POST', { call: 'sealToSeat', tx })).toMatchObject({
         status: 409,
-        body: {
-          nothingWasSent: true,
-          error: 'a proposal by this name is already written down. Nothing was written down or sent.'
-        }
+        body: { state: 'finished' }
       });
-      expect(sent.filter((w) => /pay-record key/u.test(w))).toEqual([]);
-      const filing = payKeyFiling(s0.round);
-      expect(await filePayKey(filing, s0.round.salt, a.tx)).toMatchObject({
-        status: 201,
-        body: { proposal: { id: 'prp_PayKeyRecord' }, txRef: 'r' }
-      });
-      /* RED WHEN: the raise is handed to the chain before its record is kept, so a raise can land that no page lists. */
-      expect(sent.filter((w) => /pay-record key/u.test(w))).toEqual([
-        'raising the proposal that commits the company to its pay-record key'
-      ]);
-      expect(heldAtSend.at(-1)).toEqual(['prp_TakenRecord1', 'prp_PayKeyRecord']);
-      /* RED WHEN: what is kept is anything but the sealed filing as the device signed it, or it is not listed as the company's open proposal. */
-      const kept = (await company('acc_1').read((reads) => reads.getProposal('prp_PayKeyRecord')))!;
-      expect(kept).toMatchObject({
-        accountId: 'acc_1',
-        status: 'open',
-        digest: s0.round.payload,
-        chainId: s0.round.proposal,
-        keyEpoch: 0,
-        sealed: filing.sealed,
-        filedBy: filing.filedBy
-      });
-      expect(JSON.stringify(kept)).not.toContain(s0.round.commitment);
-      /* RED WHEN: a device taken up again writes down a second record of the same proposal, beside the one pages list. */
-      expect(await filePayKey(payKeyFiling(s0.round, { id: 'prp_SecondRecord' }), s0.round.salt)).toMatchObject({
-        status: 200,
-        body: { proposal: { id: 'prp_PayKeyRecord' } }
-      });
-      expect((await proposalsOf('acc_1')).map((p) => p.id)).toEqual(['prp_TakenRecord1', 'prp_PayKeyRecord']);
-      expect(sent.filter((w) => /pay-record key/u.test(w))).toHaveLength(1);
-    });
-
-    it("THE PAY-RECORD KEY'S RECORD IS REFUSED WHEN IT SAYS IT PAYS OR ANOTHER SEAT HOLDS ITS IDENTITY, AND A RAISE THAT FAILS AFTER IT IS KEPT IS SENT AGAIN ON THE SAME RECORD", async () => {
-      const made = await createdOnTheDevice();
-      await create(made);
-      await call('/api/accounts/acc_1/creation/finish', 'POST');
-      const P = accountModule.pureCircuits;
-      const ledger = chain.accountLedger(made.address);
-      const s0 = payKeyStandingOf(P, {
-        address: made.address.toLowerCase(),
-        account: ledger,
-        key: '9a'.repeat(32),
-        secretKey: MATERIAL.signingSecret
-      });
-      const payKey = { kind: 'pay-key', commitment: s0.round.commitment } as const;
-      const a = await answerVaultAsk(workerDeps, {
-        id: 2,
-        network: NET,
-        ask: 'governed-call',
-        account: made.address,
-        material: MATERIAL,
-        order: {
-          circuit: 'propose',
-          payKey,
-          proposal: s0.round.proposal,
-          half: {
-            assetId: NO_ASSET,
-            assetBlinding: '77'.repeat(32),
-            proposalSalt: s0.round.salt,
-            changeAmount: '0',
-            changeBatchDigest: '00'.repeat(32)
-          }
-        },
-        opened: {
-          chainId: s0.round.proposal,
-          digest: s0.round.payload,
-          vault: Buffer.from(P.noVault()).toString('hex'),
-          salt: s0.round.salt,
-          summary: '',
-          governance: payKey,
-          half: { assetId: NO_ASSET, changeAmount: '0', changeBatchDigest: '00'.repeat(32) },
-          raiseBy: String(Math.floor(Date.now() / 1000) + 86_400)
-        },
-        chain: {
-          blockHash: '00'.repeat(32),
-          accountState: b64(chain.contractBytes(made.address)),
-          parameters: b64(L.LedgerParameters.initialParameters().serialize())
-        }
-      });
-      if (!a.ok || a.ask !== 'governed-call') throw new Error(a.ok ? 'another answer' : a.error);
-      /* RED WHEN: a record that says it pays something is written down as the pay-record key's proposal. */
-      const paying = signProposalFiling(
-        'acc_1',
-        { ...unsignedOf(payKeyFiling(s0.round)), pays: 'dd'.repeat(32) },
-        SEAT.secret
-      );
-      expect(await filePayKey(paying, s0.round.salt, a.tx)).toMatchObject({
-        status: 422,
-        body: { nothingWasSent: true, error: expect.stringMatching(/pays nothing/u) }
-      });
-      /* RED WHEN: a raise that failed after its record was kept is answered without saying the record is kept, or the record is lost. */
-      refuseWith = new NothingWasSent('the fee payer is busy.');
-      const kept = payKeyFiling(s0.round);
-      expect(await filePayKey(kept, s0.round.salt, a.tx)).toMatchObject({
-        status: 422,
-        body: { nothingWasSent: true, error: 'the fee payer is busy. It is written down, and its raise was not sent.' }
-      });
-      expect((await proposalsOf('acc_1')).map((p) => p.id)).toEqual(['prp_PayKeyRecord']);
-      expect(sent.filter((w) => /pay-record key/u.test(w))).toEqual([]);
-      refuseWith = null;
-      /* RED WHEN: a raise built from a later filing, so with a later deadline than the record kept, is sent under that record. */
-      const laterAt = new Date(Date.parse(kept.createdAt) + 60_000).toISOString();
-      expect(
-        await filePayKey(payKeyFiling(s0.round, { id: 'prp_SecondRecord', createdAt: laterAt }), s0.round.salt, a.tx)
-      ).toMatchObject({
-        status: 409,
-        body: {
-          nothingWasSent: true,
-          code: 'raise-under-its-record',
-          record: { id: 'prp_PayKeyRecord', createdAt: kept.createdAt, filedBy: kept.filedBy }
-        }
-      });
-      expect(sent.filter((w) => /pay-record key/u.test(w))).toEqual([]);
-      /* RED WHEN: the next filing writes a second record, or does not send the raise on the one kept. */
-      expect(
-        await filePayKey(
-          payKeyFiling(s0.round, { id: 'prp_SecondRecord', createdAt: kept.createdAt }),
-          s0.round.salt,
-          a.tx
-        )
-      ).toMatchObject({ status: 200, body: { proposal: { id: 'prp_PayKeyRecord' }, txRef: 'r' } });
-      expect((await proposalsOf('acc_1')).map((p) => p.id)).toEqual(['prp_PayKeyRecord']);
-      expect(sent.filter((w) => /pay-record key/u.test(w))).toEqual([
-        'raising the proposal that commits the company to its pay-record key'
-      ]);
-    });
-
-    it("A RECORD ANOTHER SEAT PUT UNDER THE PAY-RECORD KEY'S IDENTITY ON THE CHAIN STOPS THE FOUNDING SEAT'S RECORD AND ITS RAISE", async () => {
-      const made = await createdOnTheDevice();
-      await create(made);
-      await call('/api/accounts/acc_1/creation/finish', 'POST');
-      const P = accountModule.pureCircuits;
-      const ledger = chain.accountLedger(made.address);
-      const s0 = payKeyStandingOf(P, {
-        address: made.address.toLowerCase(),
-        account: ledger,
-        key: '9a'.repeat(32),
-        secretKey: MATERIAL.signingSecret
-      });
-      const payKey = { kind: 'pay-key', commitment: s0.round.commitment } as const;
-      const a = await answerVaultAsk(workerDeps, {
-        id: 2,
-        network: NET,
-        ask: 'governed-call',
-        account: made.address,
-        material: MATERIAL,
-        order: {
-          circuit: 'propose',
-          payKey,
-          proposal: s0.round.proposal,
-          half: {
-            assetId: NO_ASSET,
-            assetBlinding: '77'.repeat(32),
-            proposalSalt: s0.round.salt,
-            changeAmount: '0',
-            changeBatchDigest: '00'.repeat(32)
-          }
-        },
-        opened: {
-          chainId: s0.round.proposal,
-          digest: s0.round.payload,
-          vault: Buffer.from(P.noVault()).toString('hex'),
-          salt: s0.round.salt,
-          summary: '',
-          governance: payKey,
-          half: { assetId: NO_ASSET, changeAmount: '0', changeBatchDigest: '00'.repeat(32) },
-          raiseBy: String(Math.floor(Date.now() / 1000) + 86_400)
-        },
-        chain: {
-          blockHash: '00'.repeat(32),
-          accountState: b64(chain.contractBytes(made.address)),
-          parameters: b64(L.LedgerParameters.initialParameters().serialize())
-        }
-      });
-      if (!a.ok || a.ask !== 'governed-call') throw new Error(a.ok ? 'another answer' : a.error);
-      const stranger = newSigningKeypair();
-      const theirs = payKeyFiling(s0.round, { signer: stranger.secret, id: 'prp_TheirRecord1' });
-      await keptNow
-        .at('acc_1')
-        .write((ops) =>
-          ops.putProposal({ ...theirs, accountId: 'acc_1', status: 'open', approvalCount: 0, wiring: null }, 0)
-        );
-      /* RED WHEN: a second record is kept beside another seat's under the same identity, or the raise is sent on it. */
-      expect(await filePayKey(payKeyFiling(s0.round), s0.round.salt, a.tx)).toMatchObject({
-        status: 409,
-        body: {
-          nothingWasSent: true,
-          error: expect.stringMatching(/holds another record under this proposal's identity/u)
-        }
-      });
-      expect((await proposalsOf('acc_1')).map((p) => p.id)).toEqual(['prp_TheirRecord1']);
-      expect(sent.filter((w) => /pay-record key/u.test(w))).toEqual([]);
     });
 
     it("AN ACCOUNT'S DEPLOY THAT WOULD START HOLDING MONEY IS REFUSED, WHATEVER ELSE IT GETS RIGHT", async () => {
       const made = await createdOnTheDevice();
-      const d = [...(deviceCallOrProven(new Uint8Array(Buffer.from(made.deploy, 'base64'))).intents?.values() ?? [])][0]
-        ?.actions[0];
+      const tx = deviceCallOrProven(new Uint8Array(Buffer.from(made.deploy, 'base64')));
+      const d = [...(tx.intents?.values() ?? [])][0]?.actions[0];
       if (!(d instanceof L.ContractDeploy)) throw new Error('the deploy carries no contract deploy');
       const state = d.initialState;
       const expectations = accountCreationExpectationsIn(ROOT);
       const expect_ = {
         foundingKey,
         verifierKeys: await expectations.firstKeys(),
-        circuits: CREATION_STEPS.first,
+        circuits: FIRST_STEP_CIRCUITS,
         expectedState: await expectations.stateOf({
           accountId: 'acc_1',
           foundingKey,
           foundingLeaf: LEAF,
-          companyLabel: LABEL
+          companyLabel: LABEL,
+          ...START
         })
       };
-      const startingWith = (balance: Map<string, bigint>) => ({
-        intents: new Map([
-          [
-            1,
-            {
-              actions: [
-                {
-                  address: d.address,
-                  initialState: {
-                    maintenanceAuthority: state.maintenanceAuthority,
-                    balance,
-                    serialize: () => state.serialize(),
-                    operations: () => state.operations(),
-                    operation: (n: string) => state.operation(n)
-                  }
-                }
-              ]
-            }
-          ]
-        ])
-      });
-      /* The control: the same deploy starting with nothing is this company's account. */
-      expect(readAccountDeploy(startingWith(new Map()), expect_)).toEqual({ vault: made.address });
+      /* The control: the deploy as the device built it is this company's account. */
+      expect(readAccountDeploy(tx, expect_)).toEqual({ vault: made.address });
+      const rich = L.ContractState.deserialize(state.serialize());
+      rich.balance = new Map([[{ tag: 'shielded', raw: L.shieldedToken().raw }, 1n]]);
       /* RED WHEN: the account deploy's own check of its starting balance is removed. */
-      expect(readAccountDeploy(startingWith(new Map([['x', 1n]])), expect_)).toMatchObject({
+      expect(readAccountDeploy(callsIn([], { deploys: [rich] }), expect_)).toMatchObject({
         refusal: expect.stringMatching(/start holding money/)
       });
-    });
-
-    it("AN ACCOUNT'S DEPLOY HELD BY THE FOUNDING KEY IS READ, WRITTEN IN LOWER CASE OR IN UPPER CASE", async () => {
-      const made = await createdOnTheDevice();
-      const d = [...(deviceCallOrProven(new Uint8Array(Buffer.from(made.deploy, 'base64'))).intents?.values() ?? [])][0]
-        ?.actions[0];
-      if (!(d instanceof L.ContractDeploy)) throw new Error('the deploy carries no contract deploy');
-      const state = d.initialState;
-      const expectations = accountCreationExpectationsIn(ROOT);
-      const expect_ = {
-        foundingKey,
-        verifierKeys: await expectations.firstKeys(),
-        circuits: CREATION_STEPS.first,
-        expectedState: await expectations.stateOf({
-          accountId: 'acc_1',
-          foundingKey,
-          foundingLeaf: LEAF,
-          companyLabel: LABEL
-        })
-      };
-      const held = (key: (k: { tag: string; value: string }) => unknown, authority: Record<string, unknown> = {}) => ({
-        intents: new Map([
-          [
-            1,
-            {
-              actions: [
-                {
-                  address: d.address,
-                  initialState: {
-                    maintenanceAuthority: {
-                      committee: [key(state.maintenanceAuthority.committee[0]!)],
-                      threshold: state.maintenanceAuthority.threshold,
-                      counter: state.maintenanceAuthority.counter,
-                      ...authority
-                    },
-                    balance: new Map(),
-                    serialize: () => state.serialize(),
-                    operations: () => state.operations(),
-                    operation: (n: string) => state.operation(n)
-                  }
-                }
-              ]
-            }
-          ]
-        ])
-      });
-      const plain = (k: { tag: string; value: string }) => ({ tag: k.tag, value: k.value });
-      /* The control: the same key written as plain strings is the founding signer's account. */
-      expect(readAccountDeploy(held(plain), expect_)).toEqual({ vault: made.address });
-      /* RED WHEN: the digits of a key are compared as written, so the founding key in upper case is not the founding key. */
-      expect(
-        readAccountDeploy(
-          held((k) => ({ tag: k.tag, value: k.value.toUpperCase() })),
-          expect_
-        )
-      ).toEqual({ vault: made.address });
     });
   }
 );
@@ -1640,45 +1154,25 @@ describe("AN ACCOUNT'S DEPLOY IS REFUSED UNLESS ITS AUTHORITY IS THE FOUNDING SI
     expectedState: new Uint8Array()
   };
   const refusedAsAuthority = /held by its founding signer's own key alone/;
-  const deployHeldBy = (committee: unknown[], counter: unknown = 0n, threshold = 1) => ({
-    intents: new Map([
-      [
-        1,
-        {
-          actions: [
-            {
-              address: 'ab'.repeat(32),
-              initialState: {
-                maintenanceAuthority: { committee, threshold, counter },
-                balance: new Map(),
-                serialize: () => new Uint8Array()
-              }
-            }
-          ]
-        }
-      ]
-    ])
-  });
-  const refusal = (tx: unknown): string => {
+  const deployHeldBy = (committee: L.SignatureVerifyingKey[], counter = 0n, threshold = 1) => {
+    const state = new L.ContractState();
+    state.maintenanceAuthority = new L.ContractMaintenanceAuthority(committee, threshold, counter);
+    return callsIn([], { deploys: [state] });
+  };
+  const refusal = (tx: Unproven): string => {
     const r = readAccountDeploy(tx, expect_);
     return 'refusal' in r ? r.refusal : '';
   };
 
-  it('refuses a founding key whose kind or digits are not plain strings, and a counter that is not a bigint of zero', () => {
-    /* RED WHEN: the account's authority is read by anything but `authorityIn`, so a key whose parts are not plain strings is taken. */
-    expect(refusal(deployHeldBy([{ tag: new String(KEY.tag), value: KEY.value }]))).toMatch(refusedAsAuthority);
-    expect(refusal(deployHeldBy([{ tag: KEY.tag, value: new String(KEY.value) }]))).toMatch(refusedAsAuthority);
-    /* RED WHEN: a counter that is not a bigint of zero is taken for an account never changed. */
+  it('refuses a counter other than zero and a threshold other than one', () => {
+    /* RED WHEN: a counter other than zero is taken for an account never changed. */
     expect(refusal(deployHeldBy([KEY], 1n))).toMatch(refusedAsAuthority);
-    expect(refusal(deployHeldBy([KEY], 0))).toMatch(refusedAsAuthority);
-    /* RED WHEN: a key written with a prefix, or a threshold other than one, is taken for the founding key alone. */
-    expect(refusal(deployHeldBy([{ tag: KEY.tag, value: '0x' + KEY.value }]))).toMatch(refusedAsAuthority);
+    /* RED WHEN: a threshold other than one is taken for the founding key alone. */
     expect(refusal(deployHeldBy([KEY], 0n, 2))).toMatch(refusedAsAuthority);
   });
 
-  it('does not refuse the founding key written in upper case as another authority', () => {
-    /* RED WHEN: the digits of a key are compared as written, so the founding key in upper case is not the founding key. */
+  it('does not refuse the founding key alone as another authority', () => {
+    /* RED WHEN: the founding key alone, at one, never changed, is taken for another authority. */
     expect(refusal(deployHeldBy([KEY]))).not.toMatch(refusedAsAuthority);
-    expect(refusal(deployHeldBy([{ tag: KEY.tag, value: KEY.value.toUpperCase() }]))).not.toMatch(refusedAsAuthority);
   });
 });

@@ -1,30 +1,27 @@
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
 import type { AccountHolders } from 'midnight-identity/profile/records-key';
-import type { ApproverRoster } from '../../../src/core/vault-approvers.js';
-import type { CoinsKeptHere } from './vault-coins-kept-here.js';
-import type { DeviceRecords, DeviceSigner } from './deposit-on-device.js';
-import type { DirectoryAsBelieved, SeatsAsTheWalletRead } from '../../../src/midnight/secret-readers.js';
-import type { DirectoryRead } from './vault-page-doors.js';
-import type { FirstSecretRunParts } from '../../../src/midnight/vault-start.js';
 import type { FirstSecretShown } from 'midnight-identity/profile/request';
+
+import type { KeysHeld } from '../../../src/core/company-key.js';
+import type { Hex } from '../../../src/core/crypto.js';
+import type { ApproverRoster } from '../../../src/core/vault-approvers.js';
+import type { RosterVaultKeys } from '../../../src/core/vault-keys.js';
+import type { SeatsAsTheWalletRead } from '../../../src/midnight/secret-readers.js';
+import type { PoolSigner, SealedPool } from '../../../src/midnight/vault-pool.js';
+import type { FirstSecretRunParts } from '../../../src/midnight/vault-start.js';
+import type { DeviceRecords, DeviceSigner } from './deposit-on-device.js';
+import type { SignerMaterial } from './governed-call-builder.js';
 import type { GovernedCallService } from './governed-call-on-device.js';
 import type { HandOver } from './hand-over.js';
-import type { Hex } from '../../../src/core/crypto.js';
-import type { KeysHeld } from '../../../src/core/company-key.js';
-import type { PoolSigner, SealedPool } from '../../../src/midnight/vault-pool.js';
 import type { RecordsEntered } from './record-entered-here.js';
-import type { RosterVaultKeys } from '../../../src/core/vault-keys.js';
-import type { SignerMaterial } from './governed-call-builder.js';
-import type { SecretRunOnTheWire, VaultBuilderClient } from './vault-worker-client.js';
+import type { CoinsKeptHere } from './vault-coins-kept-here.js';
 import type { VaultInfoRecords } from './vault-info-here.js';
+import type { DirectoryRead } from './vault-page-doors.js';
 import type { VaultService } from './vault-service.js';
+import type { SecretRunOnTheWire, VaultBuilderClient } from './vault-worker-client.js';
 import type { VaultsReadOnce } from './vaults-read-in-the-view.js';
 
-/**
- * **A VAULT'S COMPANY ACCOUNT, AS THE SIGNER'S OWN WALLET READ IT OFF THE CHAIN
- * FOR THIS STEP**: who holds the account and which vaults it has adopted.
- * Asked afresh every time, with no press; never what the service reports.
- */
+/** A vault's company account as the signer's own wallet read it off the chain for this step, never what the service says. */
 export interface VaultAsTheWalletRead {
   readonly holders: AccountHolders;
 }
@@ -32,11 +29,7 @@ export interface VaultAsTheWalletRead {
 /** Where a step reads its vault's company account from the person's own wallet. */
 export interface VaultOnChainDoors {
   readonly onChain: (vault: Hex) => Promise<VaultAsTheWalletRead>;
-  /**
-   * The vaults the account retired that this step admits as the company's, beside the ones it has adopted: a change of
-   * a retired vault's secret, which the account approves as of an adopted vault's. Read off the account's own list of
-   * the vaults it retired; absent, only an adopted vault is the company's.
-   */
+  /** Retired vaults this step admits as the company's beside the adopted ones, read off the account's own list; absent, none. */
   readonly retiredAdmitted?: readonly string[];
 }
 
@@ -45,20 +38,13 @@ export interface ChainHereDoors extends VaultOnChainDoors {
   /** The company's account, which a vault must be pinned to for money to go in or out of it. */
   readonly account: AccountAddress;
   readonly builder: Pick<VaultBuilderClient, 'vaultOnChain'>;
-  /**
-   * The indexer the person's own wallet reads the chain through, exactly as
-   * the wallet said it; null when the wallet said none.
-   */
+  /** The indexer the person's own wallet reads the chain through, exactly as it said it; null when it said none. */
   readonly indexer: () => Promise<{ readonly indexerUri: string; readonly indexerWsUri: string } | null>;
   /** The step's vaults, read together once for it and kept in its view (`vaultsReadInTheView`); absent, each standing is read alone. */
   readonly vaultsHere?: VaultsReadOnce;
 }
 
-/**
- * Where a step out of or into the vault reads what it is built on and judged
- * by: this device's vault worker, at the indexer the person's own wallet names,
- * for the company's account as this device holds it.
- */
+/** Where a step into or out of the vault reads what it is built on: this device's vault worker, at the wallet's indexer. */
 export interface BuiltOnHereDoors {
   readonly account: AccountAddress;
   readonly builder: Pick<VaultBuilderClient, 'chainAtOneBlock' | 'eventsOf' | 'createdBy'>;
@@ -75,7 +61,7 @@ export interface VaultChainView {
   readonly everCreated?: readonly string[];
   /** The vault's secret's commitment and its split journal (nullifier, masked amount), read only with `notes`. */
   readonly nonceCommitment?: string;
-  readonly splitJournal?: ReadonlyArray<readonly [string, string]>;
+  readonly splitJournal?: readonly (readonly [string, string])[];
   /** Why the chain shows no vault at the address; only when `onChain` is false. */
   readonly why?: string;
   /** `true` only when the notes were read off a ledger of the shape this build's vault has. */
@@ -136,10 +122,7 @@ export async function until<T>(pacing: Pacing, ask: () => Promise<T | null>): Pr
 }
 
 export interface CreateVaultDoors extends PoolDoors {
-  /**
-   * The address of the company's account, which the new vault is pinned to. Its
-   * own type: a company's label, or another vault's address, does not build here.
-   */
+  /** The address of the company's account, which the new vault is pinned to; a label or another vault's address does not build. */
   readonly account: AccountAddress;
   readonly service: VaultService;
   readonly builder: VaultBuilderClient;
@@ -147,44 +130,22 @@ export interface CreateVaultDoors extends PoolDoors {
   readonly material: SignerMaterial;
   /** What every key the vault's secret is sealed to is checked against, before this device raises or approves it. */
   readonly secretReaders: SecretReaderSources;
-  /**
-   * The company as this device counts it for the vault check
-   * (`approverRosterFrom`), before it raises, approves or carries out the
-   * adoption, with each vault's name to say it by.
-   */
+  /** The company as this device counts it for the vault check before it raises, approves or carries out the adoption. */
   readonly approvers: () => Promise<ApproverRoster>;
   readonly vaultName: (vault: Hex) => string;
   /** The time now, in milliseconds. */
   readonly clock?: () => number;
-  /**
-   * The chain's time, in milliseconds: the newest block's at the indexer the person's own wallet names. What says a
-   * raise of the vault's adoption or first secret run, written down before, can no longer reach the chain, so its
-   * record is withdrawn and the proposal raised afresh. A page without it never takes a raise for dead.
-   */
+  /** The newest block's time at the wallet's indexer: it says a written-down raise can no longer reach the chain. */
   readonly chainTime?: () => Promise<number>;
   /** Where the vault's adoption and first secret run are written down as the company's proposals, and raised. */
   readonly proposals: VaultStartProposals;
-  /**
-   * Where the vault's name and description are filed, right after the deploy,
-   * when the press gives them: the company's records through the one check.
-   * The seat, keys and entry are the ones the proposals are filed with.
-   */
+  /** Where the vault's name and description are filed right after the deploy, with the seat and keys the proposals use. */
   readonly vaultInfo?: VaultInfoRecords;
-  /**
-   * For a vault the company retired and now adopts again, the proposal that retired it: the adoption is made from it,
-   * so it is a new proposal the signers can approve. Absent for a vault never retired.
-   */
+  /** For a vault adopted again, the proposal that retired it: the adoption is made from it. Absent for one never retired. */
   readonly again?: Hex;
 }
 
-/**
- * **WHERE A NEW VAULT'S TWO PROPOSALS ARE WRITTEN DOWN AND RAISED**: the
- * company's proposals as the service keeps them, believed only through the
- * company's directory as this device reads it (`listedHere`); the account's
- * call state a raise is built on; the company's keys the record is sealed
- * under; and the one call that enters what this seat files in the company's
- * records.
- */
+/** Where a new vault's two proposals are written down and raised, believed only through the directory this device reads. */
 export interface VaultStartProposals {
   /** The company's id at the service, which its proposals are kept under. */
   readonly accountId: string;
@@ -197,10 +158,7 @@ export interface VaultStartProposals {
   /** This seat's filing key: what the company's directory names the seat by, and what signs each record and relay. */
   readonly signingSecret: Hex;
   readonly entered: RecordsEntered;
-  /**
-   * Asks the service to write the vault's adoption, or with `run` its first secret run, down as carried out, for this
-   * seat; it checks the proposal and the chain itself. `run` is the run's public parts, given only once its secret is set.
-   */
+  /** Asks the service to write the adoption, or with `run` the first secret run, down as carried out; `run` is public parts. */
   readonly carried?: (
     proposalId: string,
     body: {
@@ -212,31 +170,12 @@ export interface VaultStartProposals {
   ) => Promise<unknown>;
 }
 
-/**
- * **WHAT A SECRET'S READERS ARE CHECKED AGAINST**, none of it the service's
- * word alone: the company's label, the seats the account holds and the
- * account the vault is pinned to as this signer's own wallet read them off the
- * chain, the roster this device opened, whose every records key carries its
- * signer's wallet's signature, and the company's directory as this device
- * believes it, whose entries this device opened for each seat's opening. No
- * committee is read.
- */
+/** What a secret's readers are checked against, none of it the service's word alone; no committee is read. */
 export interface SecretReaderSources {
   readonly company: CompanyLabel;
-  /**
-   * Who holds the company's account and `vault`, asked of this signer's own
-   * wallet afresh every time a set of readers is checked, so no check rests on
-   * a read made before a wait; null when the wallet read nothing. With
-   * `firstSecret`, the same wallet screen also shows the person the vault and
-   * every key its first secret will be sealed to, named as the roster names
-   * them: a confirmation shown to the person, not a lock, because the approval
-   * is proved with the seat's key this device holds and the chain asks for
-   * nothing from the wallet.
-   */
+  /** Who holds the account and `vault`, asked of the wallet afresh each check; `firstSecret` also shows the person its keys. */
   readonly read: (vault: Hex, firstSecret?: FirstSecretShown) => Promise<SeatsAsTheWalletRead | null>;
   readonly roster: () => Promise<readonly RosterVaultKeys[]>;
-  /** The company's directory as this device believes it, read afresh for each check: each reader's seat's opening. */
-  readonly directory: () => Promise<DirectoryAsBelieved>;
 }
 
 export interface PoolDoors extends Pacing {
@@ -257,21 +196,11 @@ export interface PoolDoors extends Pacing {
   readonly records: DeviceRecords;
   /** The deposit coins this device has believed, kept sealed in this browser (`vault-coins-kept-here.ts`); absent, none are kept. */
   readonly kept?: CoinsKeptHere;
-  /**
-   * A new vault's secret as this device kept it in its own store before the
-   * company's records were asked to file it, and dropped once the vault has
-   * started: so a secret the service did not file is filed again rather than
-   * made anew, and one made here is known as made here when it is read back.
-   * Absent where the device keeps none.
-   */
+  /** A new vault's secret kept here until the vault has started, so one the service did not file is filed again, not remade. */
   readonly secretKeptHere?: SecretKeptHere;
 }
 
-/**
- * Where a device keeps a new vault's secret, sealed as it is filed, from before it is filed until the vault has started;
- * and, in a signer's wallet, each secret run's public copies tree (`RunKept`, never the secret), kept before the run
- * is raised or approved, so the copies can be written from that wallet whatever the service holds.
- */
+/** Where a device keeps a new vault's secret until the vault has started, and a wallet each run's public copies tree. */
 export interface SecretKeptHere {
   keep(vault: Hex, filed: SealedPool): Promise<void>;
   held(vault: Hex): Promise<SealedPool | null>;

@@ -1,20 +1,10 @@
-import { describe, expect, it } from 'vitest';
-import { newSigningKeypair, sign } from '../../../src/core/crypto.js';
-import { directoryChangeMessage, type DirectoryChange } from '../../../src/midnight/seat-directory.js';
-import { withRoleChangeDone, withRoleChangeKept } from './keyring-blob.js';
-import {
-  addressTieOf,
-  keptRoleChangeRefusal,
-  retiredInTheDirectory,
-  roleAskedRefusal,
-  roleChangeStageOf
-} from './role-change-on-device.js';
+/** A signer's role changes by the seat's removal and an invitation by address at the new role, as the device decides each step. */
 
-/*
- * A signer's role changes by the seat's removal and an invitation by address at the new role. What the device
- * decides from the company's directory and the chain: which of the two is next, whether the role asked is one a seat
- * can be given, and whether the address given is the one the seat was invited at.
- */
+import { describe, expect, it } from 'vitest';
+
+import { withRoleChangeDone, withRoleChangeKept } from './keyring-blob.js';
+import { addressTieOf, keptRoleChangeRefusal, roleAskedRefusal, roleChangeStageOf } from './role-change-on-device.js';
+
 const LEAF = 'a4'.repeat(32);
 const OTHER = 'a1'.repeat(32);
 const LINK = '7e'.repeat(32);
@@ -24,9 +14,9 @@ describe('A ROLE CHANGE GOES ON TO ITS NEXT STEP AS THE CHAIN AND THE DIRECTORY 
     /* RED WHEN: an invitation at the new role is raised while the chain still holds the seat, so the person would hold two seats. */
     expect(roleChangeStageOf([{ seat: LEAF, retired: null }], [OTHER, LEAF.toUpperCase()], LEAF)).toBe('remove');
     /* RED WHEN: a second removal is raised for a seat whose removal is already under way. */
-    expect(roleChangeStageOf([{ seat: LEAF, retired: {} }], [OTHER, LEAF], LEAF)).toBe('removal-under-way');
+    expect(roleChangeStageOf([{ seat: LEAF, retired: true }], [OTHER, LEAF], LEAF)).toBe('removal-under-way');
     /* RED WHEN: a seat the chain no longer holds is removed again instead of the person being invited at the new role. */
-    expect(roleChangeStageOf([{ seat: LEAF, retired: {} }], [OTHER], LEAF)).toBe('invite');
+    expect(roleChangeStageOf([{ seat: LEAF, retired: true }], [OTHER], LEAF)).toBe('invite');
     expect(roleChangeStageOf([], [OTHER], LEAF)).toBe('invite');
   });
 });
@@ -102,56 +92,5 @@ describe('THE INVITATION AFTER THE REMOVAL IS HELD TO WHAT THE REMOVAL WAS RAISE
     expect(done.roleChangesKept).toEqual({});
     expect(keptRoleChangeRefusal(done, 'acc_1', LEAF, 'ef01', 'initiator')).toBe('not-started-here');
     expect(withRoleChangeDone({ accounts: {} }, 'acc_1', LEAF)).toEqual({ accounts: {} });
-  });
-});
-
-describe("A SEAT IS SET ASIDE ONLY WHEN THE COMPANY'S DIRECTORY ALSO HOLDS ITS RETIREMENT", () => {
-  const named = newSigningKeypair();
-  const claim = {
-    company: 'acc_1',
-    version: 1,
-    change: { kind: 'claim', entry: { statement: { signingKey: named.publicKey } } }
-  };
-  const second = newSigningKeypair();
-  const claimed = {
-    company: 'acc_1',
-    version: 1,
-    change: { kind: 'claim', entry: { statement: { signingKey: second.publicKey } } }
-  };
-  const retirementBy = (
-    seat: string,
-    by: ReadonlyArray<{ secret: string; publicKey: string }>,
-    threshold: unknown = 1,
-    version = 2,
-    signedFor = version
-  ) => {
-    const unsigned = { kind: 'retire', seat, filedUpTo: {}, threshold, signatures: [] } as unknown as DirectoryChange;
-    const signatures = by.map((k) => ({
-      publicKey: k.publicKey,
-      signature: sign(directoryChangeMessage('acc_1', signedFor, unsigned), k.secret as never)
-    }));
-    return { company: 'acc_1', version, change: { ...unsigned, signatures } };
-  };
-  const retirement = (seat: string, by: { secret: string; publicKey: string }, version = 2, signedFor = version) =>
-    retirementBy(seat, [by], 1, version, signedFor);
-  it('a retirement of the seat signed by a seat the directory names is held', () => {
-    expect(retiredInTheDirectory('acc_1', [claim, retirement(LEAF, named)], LEAF.toUpperCase())).toBe(true);
-  });
-  it("a retirement is held only when signed by as many named seats as its own threshold, whatever the chain's bar is now", () => {
-    /* RED WHEN: a seat is set aside on a retirement signed by fewer seats than its own threshold. */
-    expect(retiredInTheDirectory('acc_1', [claim, claimed, retirementBy(LEAF, [named], 2)], LEAF)).toBe(false);
-    expect(retiredInTheDirectory('acc_1', [claim, claimed, retirementBy(LEAF, [named, second], 2)], LEAF)).toBe(true);
-    /* RED WHEN: a retirement whose threshold is not a whole number of at least one is counted at all. */
-    expect(retiredInTheDirectory('acc_1', [claim, retirementBy(LEAF, [named], 0)], LEAF)).toBe(false);
-    expect(retiredInTheDirectory('acc_1', [claim, retirementBy(LEAF, [named], 1.5)], LEAF)).toBe(false);
-  });
-  it("REFUSES as not held: another seat's retirement, one signed for another version, and one signed by a key no entry names", () => {
-    /* RED WHEN: another seat's retirement sets this seat aside. */
-    expect(retiredInTheDirectory('acc_1', [claim, retirement(OTHER, named)], LEAF)).toBe(false);
-    /* RED WHEN: a retirement whose signatures do not verify for the version it is filed at is taken as held. */
-    expect(retiredInTheDirectory('acc_1', [claim, retirement(LEAF, named, 2, 3)], LEAF)).toBe(false);
-    /* RED WHEN: a retirement signed by a key no entry of the directory names is taken as held. */
-    expect(retiredInTheDirectory('acc_1', [claim, retirement(LEAF, newSigningKeypair())], LEAF)).toBe(false);
-    expect(retiredInTheDirectory('acc_1', [], LEAF)).toBe(false);
   });
 });

@@ -1,6 +1,6 @@
 /**
- * A run raised by the one code that raises runs is made again the same on an approving device, from the company's records
- * with the compiled circuits, or every honest approval would be refused; the raised run is a fixed record beside this file.
+ * A run raised as a device raises one is made again the same on an approving device, from the company's records with the
+ * compiled circuits, or every honest approval would be refused; the company is a fixed record beside this file.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -12,6 +12,11 @@ import { signedFoundingState } from '../../../src/core/founding-state.js';
 import { vouchedFreshOf } from '../../../src/midnight/record-tree.js';
 import { aCompanyAsWritten, aFixtureRead } from '../../../src/testing/a-company-as-written.js';
 import { aOneSeatDirectory, ONE_SEAT, ONE_SEATS_COMMITTEE } from '../../../src/testing/a-companys-records-read-here.js';
+import { aRunRaisedAgainHere } from '../../../src/testing/a-run-raised-again-here.js';
+import {
+  anAccountLedger,
+  payKeyEpochsOf
+} from '../../../src/testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
 import { registryWithTestPrivateForms } from '../../../src/testing/assets.js';
 import { noOneOffsHere } from '../../../src/testing/no-one-offs.js';
 import { everyRunAndProposalEntered, roundsOnATestChain } from '../../../src/testing/record-tree-double.js';
@@ -20,18 +25,17 @@ import { vaultDetails } from '../../../src/testing/vault-details.js';
 import { type CompanyRecordsHere, runRebuiltHere } from './run-rebuilt-here.js';
 import { refuseWhatThisDeviceDidNotMake } from './what-this-device-made.js';
 
-/** What the service wrote when it drew and raised the run, kept as it was. */
+/** What the service wrote when it drew and raised the run, kept as it was; its leg is raised again here. */
 const wrote = aCompanyAsWritten
-  .extend({
-    payKey: z.string(),
-    proposal: z.object({ id: z.string(), chainId: z.string(), digest: z.string() })
-  })
+  .extend({ proposal: z.object({ id: z.string() }) })
   .parse(aFixtureRead(new URL('./a-run-the-service-raised-is-made-again-the-same-here.fixture.json', import.meta.url)));
 
-describe('A RUN THE SERVICE RAISED', () => {
+describe('A RUN RAISED AS A DEVICE RAISES ONE', () => {
   it('IS MADE AGAIN THE SAME ON THE APPROVING DEVICE, AND ITS APPROVAL IS BUILT', async () => {
     const registry = registryWithTestPrivateForms();
-    const { account, viewingKey, proposal } = wrote;
+    const { account, viewingKey } = wrote;
+    const again = aRunRaisedAgainHere(wrote, wrote.runs.find((r) => r.proposalIds?.includes(wrote.proposal.id))!.id);
+    const { proposal } = again;
     /* The company's first state, as its founding seat would have signed it. */
     const founder = newSigningKeypair();
     const state = signedFoundingState(account, { keyEpoch: 0, sealed: wrote.sealedState }, founder.secret);
@@ -45,19 +49,23 @@ describe('A RUN THE SERVICE RAISED', () => {
           notPayable: []
         }),
         state: async (id) => (id === '0' ? state : null),
-        runs: async () => runsFiledBy(wrote.runs, account, founder.secret),
-        proposals: async () => wrote.proposals,
+        runs: async () => runsFiledBy(again.runs, account, founder.secret),
+        proposals: async () => again.proposals,
         /* Where each proposal stands, as the person's own wallet reads this file's chain. */
-        roundsOnChain: roundsOnATestChain(async () => wrote.openProposals),
+        roundsOnChain: roundsOnATestChain(async () => again.openProposals),
         registry,
         roundIdentity: pureCircuits,
-        /* The person's own wallet reads nobody paid, the commitment to the pay-record key the service holds, and the proposal open. */
+        /* The person's own wallet reads nobody paid, the chain's one pay key epoch, and the proposal open. */
         payments: {
+          payKeyCircuits: pureCircuits,
           paidOnceOf: pureCircuits.paidOnceOf,
           paidMovementOf: pureCircuits.paidMovementOf,
           read: async () => ({
-            payKeyCommitment: toHex(pureCircuits.payKeyCommitmentOf(fromHex(wrote.payKey))),
+            payKeyCommitments: [toHex(pureCircuits.payKeyCommitmentOf(fromHex(again.payKey)))],
+            payKeyLinks: ['00'.repeat(32)],
+            payKeyWraps: [],
             held: [],
+            heldBefore: [],
             openRounds: [proposal.chainId.toLowerCase()],
             entries: 0
           })
@@ -70,31 +78,25 @@ describe('A RUN THE SERVICE RAISED', () => {
       { seat: ONE_SEAT, signingSecret: founder.secret, records: [state], committee: [ONE_SEATS_COMMITTEE] }
     );
     const { made } = await runRebuiltHere(records, account, proposal.id, viewingKey);
-    const payKey = wrote.payKey;
-    const chain = {
-      openProposals: { member: (id: Uint8Array) => toHex(id) === proposal.chainId },
+    const chain = anAccountLedger({
+      proposals: { member: (id: Uint8Array) => toHex(id) === proposal.chainId },
       movements: { member: () => false },
-      /* The pay-record key the company committed to: the one the service holds. */
-      signerRoles: {
-        member: (k: Uint8Array) => toHex(k) === toHex(pureCircuits.payKeyCommitmentKey()),
-        lookup: () => pureCircuits.payKeyCommitmentOf(fromHex(payKey))
-      }
-    };
+      payKeyEpochs: payKeyEpochsOf([toHex(pureCircuits.payKeyCommitmentOf(fromHex(again.payKey)))])
+    });
     const deps = {
       runPayload: pureCircuits.runPayload,
       vaultDetails,
       payKeyCommitmentOf: pureCircuits.payKeyCommitmentOf,
       retrySaltOf: pureCircuits.retrySaltOf
     };
-    /* The service's raise seals no fresh half in its proposal, so no device approves it: a device's salt is always retrySaltOf.
-     * RED WHEN: a run whose record does not say how its salt was made is approved. */
+    /* RED WHEN: a run whose record does not say how its salt was made is approved. */
     expect(() =>
       refuseWhatThisDeviceDidNotMake(deps, { chainId: proposal.chainId, digest: proposal.digest, made }, chain)
     ).toThrow(/does not say how its salt was made/);
-    /* What the run pays is made the same: given a salt made as a device makes one, the payload is the service's. */
+    /* What the run pays is made the same: given a salt made as a device makes one, the payload is the raise's. */
     const vouched = { head: '1a'.repeat(32) as Hex, r: 'f8'.repeat(32) as Hex, checkedHere: true };
     const salt = toHex(pureCircuits.retrySaltOf(new Uint8Array(32), fromHex(vouchedFreshOf(vouched.head, vouched.r))));
-    /* RED WHEN: the device makes any leaf, the month, the order or the payload other than the service raised it. */
+    /* RED WHEN: the approving device makes any leaf, the month, the order or the payload other than the raise made it. */
     expect(() =>
       refuseWhatThisDeviceDidNotMake(
         deps,

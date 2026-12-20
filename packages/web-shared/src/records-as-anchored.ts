@@ -1,22 +1,17 @@
-/**
- * **THE COMPANY'S RECORDS AS ANCHORED, IN THE TERMS EVERY READ AND ANCHOR
- * SHARES**: what one read of them gives (`ReadHere`), the head the account
- * holds, which seat signed a batch already anchored, what this device keeps
- * once a header is checked, and the refusal said when nothing was anchored.
- */
+/** The company's records as anchored, in the terms every read and anchor shares: a read, the head, a batch's signer, what is kept. */
 import type { Hex } from '../../../src/core/crypto.js';
 import {
   boundaryKeyOfEntry,
+  type DirectoryAsAnchored,
   EMPTY_HEAD,
   filedKindOfEntry,
-  WITNESSED_AS,
-  type DirectoryAsAnchored,
-  type ManifestEntryBody
+  type ManifestEntryBody,
+  WITNESSED_AS
 } from '../../../src/midnight/record-manifest.js';
 import type { CheckedHead } from '../../../src/midnight/record-tree.js';
 import { mayFile, mayFileTheRecord } from '../../../src/midnight/seat-directory.js';
 import type { AnchorLanded, AnchorsOnChain } from './governed-call-builder.js';
-import { RECENT_KEPT, type CheckedHeads } from './tree-kept-here.js';
+import { type CheckedHeads, RECENT_KEPT } from './tree-kept-here.js';
 import type { DirectoryBelieved, HeldAsAnchored, RecordsHeldHere } from './vault-page-doors.js';
 
 /** Thrown when this device anchored nothing; the reason, and what resolves it, are in the message. */
@@ -28,17 +23,8 @@ export class AnchorNotMade extends Error {
 }
 
 /**
- * **WHICH SEAT SIGNED A BATCH ALREADY ANCHORED, OR AN ENTRY IN IT, BY THE
- * DIRECTORY AS IT WAS ANCHORED WITH THAT BATCH.** The directory this device
- * was served is replayed up to the version anchored with the batch, and every
- * version of it must be the bytes the anchor holds for that version. The seat
- * holding the key is then judged by the role it held and whether it had
- * retired, at that version: what a seat may file is `mayFileTheRecord`'s. The chain's
- * own check when the batch landed is only that a signer sent the call; nothing
- * on chain ties the header's filing key to that signer. Each version of that
- * directory is counted against who held the account as the batch that first
- * anchored it named them and its call checked them (`held`). Nothing of who
- * holds the account now, or of the seat's role now, enters into it.
+ * Which seat signed an anchored batch, or an entry in it, by the directory as anchored with that batch and who held the
+ * account then (`held`); none for a seat retired there, whose retirement is filed only after all it may file is anchored.
  */
 export const seatAsAnchoredHere = (
   here: DirectoryBelieved,
@@ -57,9 +43,7 @@ export const seatAsAnchoredHere = (
   const may = mayFile(seat);
   if (entry === undefined) return seat.retired === null && may.includes(WITNESSED_AS) ? seat.seat : null;
   if (!mayFileTheRecord(seat, filedKindOfEntry(entry), boundaryKeyOfEntry(entry))) return null;
-  if (seat.retired === null) return seat.seat;
-  const last = seat.retired[boundaryKeyOfEntry(entry)];
-  return last !== undefined && entry.version <= last ? seat.seat : null;
+  return seat.retired === null ? seat.seat : null;
 };
 
 /** What one read gave: every anchor call that landed and who holds the account now, and the company's records as the head the last of them left holds them. */
@@ -78,11 +62,8 @@ export const headOn = (landed: readonly AnchorLanded[]): Hex =>
   landed.length === 0 ? EMPTY_HEAD : (landed[landed.length - 1]!.head.toLowerCase() as Hex);
 
 /**
- * What this device keeps once a header is checked: the head, every head before it from the first when it checked from
- * there, and the heads before its start it found. A head it had not checked, at or below its latest's seq, is where a
- * recovery moved it back to: it carries on from there, its heads become those below that seq and then that head, and
- * the write says the latest it gave up (`gaveUp`). A head it checked before, walked again from the first batch, leaves
- * the latest where it was.
+ * What this device keeps once a header is checked; a head it had not checked, at or below its latest's seq, is where a
+ * recovery moved it back to, and the write names the latest it gave up (`gaveUp`).
  */
 export const keptAfter = (kept: CheckedHeads | null, c: CheckedHead, fromZero: boolean): CheckedHeads => {
   const checkedBefore = kept?.heads.includes(c.head) ?? false;

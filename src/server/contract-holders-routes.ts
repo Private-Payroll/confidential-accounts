@@ -14,7 +14,7 @@ import { type ContractOwingAChange, contractsOwingAChange } from '../midnight/co
 import { authorityView, type ContractAuthorityView } from '../midnight/company-authority.js';
 import type { AuthorityRead } from '../midnight/ledger.js';
 import { type Committee, sameCommittee } from '../midnight/vault-committee.js';
-import { refusalForCommitteeChange } from '../wiring/vault-submission.js';
+import { refusalForCommitteeChange } from '../wiring/deploy-and-handover-submission.js';
 import { aGivenSignatureCounts, committeeSignaturesKept, NONE_COUNTS } from './committee-signatures-kept.js';
 import { type CompanyVaultReads, fold, HEX64 } from './company-vault-reads-and-sends.js';
 import type { CompanyVaultDeps } from './company-vaults.js';

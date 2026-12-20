@@ -1,10 +1,9 @@
 /** A payroll proposal's run, read on this device from the company's own records so it can be made again before approval. */
 import type { AccountPaymentFacts } from 'midnight-identity/profile/records-key';
-import { MOST_ENTRIES_ASKED } from 'midnight-identity/profile/request';
 
 import type { AssetRegistry } from '../../../src/core/assets.js';
-import { keyOf, type KeysHeld, rotationSeedsOf } from '../../../src/core/company-key.js';
-import type { Hex } from '../../../src/core/crypto.js';
+import { keyOf, type KeysHeld, payKeysHeld } from '../../../src/core/company-key.js';
+import { fromHex, type Hex, toHex } from '../../../src/core/crypto.js';
 import {
   CREATED_BEFORE_SIGNED_STATE,
   FOUNDING_KEY_EPOCH,
@@ -21,25 +20,36 @@ import {
   payRecordsOf,
   runIdForLeg
 } from '../../../src/core/run-legs.js';
-import type { Account, PayrollRun, RunLeg, SealedProposal, SealedRun, StateBlinding } from '../../../src/core/types.js';
+import type { Account, PayrollRun, RunLeg, RunPayout, SealedProposal, SealedRun } from '../../../src/core/types.js';
 import { messageOf } from '../../../src/core/what-was-thrown.js';
+import {
+  payKeyAmong,
+  payKeyEpochsRead,
+  payKeyHeldAt,
+  type PayKeyLinks,
+  PayKeyNotOnTheChain,
+  payKeysWalkedBack
+} from '../../../src/midnight/pay-key-epochs.js';
+import { type OwnPayKeyOpener, payKeysFromOwnWrap } from '../../../src/midnight/pay-key-wraps.js';
 import { runEntry } from '../../../src/midnight/record-manifest.js';
-import { payRecordNonceOf } from '../../../src/midnight/run-keys.js';
+import { type PayRecord, payRecordNonceOf } from '../../../src/midnight/run-keys.js';
 import type { SealedCompanyRecord } from '../../../src/midnight/sealed-record-wire.js';
 import { companyRecordKey } from '../../../src/midnight/seat-directory.js';
+import { FOUNDING_ASKED, foundingRecordRefusalHere } from './founding-seat-here.js';
 import type { RoundOnChain } from './governed-call-builder.js';
 import { keysByPurpose } from './keys-by-purpose.js';
 import { type OneOffsHere, oneOffsHere } from './one-off-here.js';
+import { payKeyMadeWith } from './pay-key-made-with.js';
 import { knownEntriesOf, paymentEntriesOf } from './payment-entries.js';
+import { paymentsReadFor } from './payments-read-here.js';
 import type { RoundIdentity } from './payroll-rounds-here.js';
 import type { PeopleHere } from './people-on-device.js';
 import { proposalRefusalHere } from './proposal-believed-here.js';
+import { standingOnChainHere } from './proposal-standing-here.js';
 import type { SpendingPoliciesHere } from './spending-policy-read-here.js';
 import type { CheckedHeads } from './tree-kept-here.js';
 import {
   type DirectoryRead,
-  FOUNDING_ASKED,
-  foundingRecordRefusalHere,
   judgeIn,
   kindAsked,
   type Listed,
@@ -48,8 +58,9 @@ import {
   withLeftOut
 } from './vault-page-doors.js';
 import type { VendorsHere } from './vendors-on-device.js';
-import type { RaisingHere } from './what-this-device-made.js';
-import type { RunMadeHere, WalletReadFacts } from './what-this-device-made.js';
+import type { RaisingHere, RunMadeHere, WalletReadFacts } from './what-this-device-made.js';
+
+export { type ClosedAs, closedAs, standingOnChainHere, statusOfAClose } from './proposal-standing-here.js';
 
 /** The company's records this device reads a run from. */
 export interface CompanyRecordsHere {
@@ -82,7 +93,12 @@ export interface CompanyRecordsHere {
   readonly payments: {
     readonly paidOnceOf: (nonce: Uint8Array) => Uint8Array;
     readonly paidMovementOf: (leaf: Uint8Array) => Uint8Array;
+    /** Every read within one step answers from one chain read, so the parts of a long ask agree on the chain's facts. */
     readonly read: (entries: readonly string[]) => Promise<AccountPaymentFacts>;
+    /** Opens a pay key sealed to this seat on the chain; only the seat's wallet can, so a page is given none. */
+    readonly ownPayKey?: OwnPayKeyOpener;
+    /** The account's pay-key circuits, where the contract is loaded; a page's refuse, and nothing it does reads them. */
+    readonly payKeyCircuits: PayKeyLinks & { readonly assetBlindingOf: (firstPayKey: Uint8Array) => Uint8Array };
   };
   /** The account's own functions a payroll round's identity on chain is made with: what a round's own window is checked against (`roundClosesAtHere`). */
   readonly roundIdentity: RoundIdentity;
@@ -124,93 +140,6 @@ export async function proposalsListedHere(
   return withLeftOut<SealedProposal>(await standingOnChainHere(records, listed), listed.leftOut, listed.setAside);
 }
 
-/** The calls that close a round without carrying it out: withdrawing it, and closing one whose window has closed. */
-const CLOSED_UNPAID = new Set(['cancel', 'closeExpiredRun']);
-
-/**
- * How the chain closed a proposal from the calls that closed it: `closed` when none was read or they were a mix, since
- * then nobody can be said to have withdrawn it.
- */
-export type ClosedAs = 'executed' | 'cancelled' | 'expired' | 'closed';
-export function closedAs(closedBy: readonly string[]): ClosedAs {
-  if (closedBy.length === 0) return 'closed';
-  if (closedBy.every((c) => c === 'cancel')) return 'cancelled';
-  if (closedBy.every((c) => c === 'closeExpiredRun')) return 'expired';
-  return closedBy.some((c) => CLOSED_UNPAID.has(c)) ? 'closed' : 'executed';
-}
-
-/** A closed proposal's status: `executed` when it was carried out, and `cancelled` however else it closed (`closedAs`). */
-export const statusOfAClose = (closedBy: readonly string[]): 'executed' | 'cancelled' =>
-  closedAs(closedBy) === 'executed' ? 'executed' : 'cancelled';
-
-/** Where a proposal stands as the chain says it does (`standingOnChainHere`). */
-interface StandingOnChain {
-  readonly status: 'open' | 'executed' | 'cancelled';
-  readonly approvalCount: number;
-  readonly raisedAt?: string;
-  readonly txRef?: string;
-  readonly approvedHere?: boolean;
-  readonly outrun?: true;
-}
-
-/**
- * Where each proposal stands as the chain says, never the service's fields: one never held reads `open`, since its proof
- * may still be sent. Refused, saying what resolves it, when the page cannot read the chain.
- */
-export async function standingOnChainHere<
-  P extends {
-    readonly id: string;
-    readonly chainId: string;
-    readonly status: string;
-    readonly approvalCount?: number;
-    readonly raisedAt?: string;
-    readonly txRef?: string;
-    readonly executedAt?: string;
-    readonly approvedHere?: boolean;
-    readonly outrun?: true;
-  }
->(
-  records: Pick<CompanyRecordsHere, 'roundsOnChain'>,
-  proposals: readonly P[]
-): Promise<(Omit<P, keyof StandingOnChain | 'executedAt'> & StandingOnChain)[]> {
-  if (proposals.length === 0) return [];
-  if (records.roundsOnChain === undefined) {
-    throw new Error(
-      "this page cannot read where the company's proposals stand on the chain, so it decides nothing from them. " +
-        'Reload the page to get the current version'
-    );
-  }
-  const rounds = await records.roundsOnChain([...new Set(proposals.map((p) => String(p.chainId).toLowerCase()))]);
-  return proposals.map((p) => {
-    const r = rounds[String(p.chainId).toLowerCase()];
-    if (r === undefined) {
-      throw new Error(
-        `where proposal ${p.id} stands on the chain was not read, so nothing is decided from it. Reload the page`
-      );
-    }
-    const {
-      raisedAt: _r,
-      txRef: _t,
-      executedAt: _e,
-      approvedHere: _a,
-      outrun: _o,
-      status: _s,
-      approvalCount: _c,
-      ...rest
-    } = p;
-    const status = r.held !== 'closed' ? 'open' : statusOfAClose(r.closedBy ?? []);
-    return {
-      ...rest,
-      status,
-      approvalCount: r.approvals,
-      ...(r.raisedAt === undefined ? {} : { raisedAt: new Date(r.raisedAt).toISOString() }),
-      ...(r.txRef === undefined ? {} : { txRef: r.txRef }),
-      ...(r.approvedHere === undefined ? {} : { approvedHere: r.approvedHere }),
-      ...(r.held !== 'closed' && r.outrun === true ? { outrun: true as const } : {})
-    };
-  });
-}
-
 /** Why this device could not read a run from the company's records. Nothing is built without it. */
 export class RunNotReadHere extends Error {
   constructor(why: string, options?: { cause?: unknown }) {
@@ -222,36 +151,14 @@ export class RunNotReadHere extends Error {
 const IF_AGAIN = 'If it happens again, do not approve it.';
 
 /**
- * The first state's payout seeds, then every seed a believed change of the key carried. Refused when a change reuses a
- * first-state seed: two epochs paying from one seed would make their runs' payments one another's.
- */
-export const seedsOfEveryEpoch = (
-  first: NonNullable<StateBlinding['payoutSeeds']>,
-  keys: KeysHeld
-): NonNullable<StateBlinding['payoutSeeds']> => {
-  const later = rotationSeedsOf(keys);
-  const reused = later.find((s) => first.some((f) => String(f.seed).toLowerCase() === String(s.seed).toLowerCase()));
-  if (reused !== undefined) {
-    throw new RunNotReadHere(
-      `The change of the company's key at epoch ${reused.epoch} carries a payout seed the company's first state ` +
-        `already had, so no run of it is checked here. Tell the company's other signers. ${IF_AGAIN}`
-    );
-  }
-  return [...first, ...later.map((s) => ({ epoch: s.epoch, seed: s.seed }))] as NonNullable<
-    StateBlinding['payoutSeeds']
-  >;
-};
-
-/**
- * The payout seeds and pay-record key from the state the founding seat signed, as the company's first anchor holds it
- * (`foundingRecordRefusalHere`), believed through any later change of seats.
+ * The first pay key and the asset blinding from the state the founding seat signed, as the company's first anchor holds
+ * it (`foundingRecordRefusalHere`), believed through any later change of seats.
  */
 export async function signedStateHere(
-  records: CompanyRecordsHere,
+  records: Pick<CompanyRecordsHere, 'state' | 'directory'>,
   accountId: string,
   viewingKey: KeysHeld
 ): Promise<{
-  readonly seeds: NonNullable<StateBlinding['payoutSeeds']>;
   readonly payKey: string;
   readonly assetBlinding: string;
 }> {
@@ -281,12 +188,107 @@ export async function signedStateHere(
   if (!/^[0-9a-f]{64}$/u.test(payKey)) {
     throw new RunNotReadHere("The company's state carries no pay-record key, so no run of it can be checked here.");
   }
-  return {
-    seeds: seedsOfEveryEpoch(blinding.payoutSeeds ?? [], viewingKey),
-    payKey,
-    assetBlinding: blinding.assetBlinding
-  };
+  return { payKey, assetBlinding: blinding.assetBlinding };
 }
+
+/** The company's pay keys as this device holds them, and the asset blinding its first one makes. */
+export interface PayKeysHere {
+  /** Every chain epoch's pay key, at its epoch's place, each checked against the chain. */
+  readonly payKeys: readonly Hex[];
+  readonly assetBlinding: string;
+}
+
+const chainFactsHere = async (records: Pick<CompanyRecordsHere, 'payments'>): Promise<AccountPaymentFacts> => {
+  let read: AccountPaymentFacts;
+  try {
+    read = await records.payments.read([]);
+  } catch (e) {
+    throw new RunNotReadHere(
+      `Your wallet could not read the company's pay keys from the network (${messageOf(e)}). Try again in a minute.`,
+      { cause: e }
+    );
+  }
+  if (read.payKeyCommitments.length === 0)
+    throw new RunNotReadHere('The chain holds no pay key of the company, so no run of it can be checked here.');
+  return read;
+};
+
+/** Every pay key walked back from the newest this device holds as a copy, or, while the chain holds one key, the founding record's. */
+async function payKeysFromHeldCopies(
+  records: Pick<CompanyRecordsHere, 'state' | 'directory' | 'payments'>,
+  accountId: string,
+  viewingKey: KeysHeld,
+  read: AccountPaymentFacts
+): Promise<readonly Hex[]> {
+  const newest = read.payKeyCommitments.length - 1;
+  const fields = { payKeyEpochs: payKeyEpochsRead(read.payKeyCommitments, read.payKeyLinks) };
+  const key =
+    payKeyAmong(fields, records.payments.payKeyCircuits, newest, payKeysHeld(viewingKey)) ??
+    (newest === 0 ? ((await signedStateHere(records, accountId, viewingKey)).payKey as Hex) : null);
+  if (key === null)
+    throw new RunNotReadHere(
+      "This device does not hold the company's newest pay key, so it cannot check this run. A signer who holds it " +
+        'will share it with you next time they use their wallet.'
+    );
+  return payKeysWalkedBack(fields, records.payments.payKeyCircuits, { epoch: newest, key });
+}
+
+/**
+ * Every pay key of the company, walked back through the chain's links from the newest this seat holds: from its own wrap
+ * on the chain, else its copy in a change of the key, else, while the chain holds one key, the founding record.
+ */
+export async function payKeysHere(
+  records: Pick<CompanyRecordsHere, 'payments' | 'state' | 'directory'>,
+  accountId: string,
+  viewingKey: KeysHeld
+): Promise<PayKeysHere> {
+  const read = await chainFactsHere(records);
+  const open = records.payments.ownPayKey;
+  let payKeys: readonly Hex[];
+  try {
+    const own = open === undefined ? [] : await payKeysFromOwnWrap(read, open, records.payments.payKeyCircuits);
+    payKeys = own.length > 0 ? own : await payKeysFromHeldCopies(records, accountId, viewingKey, read);
+  } catch (e) {
+    if (!(e instanceof PayKeyNotOnTheChain)) throw e;
+    throw new RunNotReadHere(`This device cannot check a run: ${e.message} ${IF_AGAIN}`, { cause: e });
+  }
+  const assetBlinding = toHex(records.payments.payKeyCircuits.assetBlindingOf(fromHex(payKeys[0]!)));
+  return { payKeys, assetBlinding };
+}
+
+/**
+ * The company's first pay key and the asset blinding it makes: off the chain where this device opens its seat's wrap,
+ * else from the founding record (a page, which holds no seat's sealing secret).
+ */
+export async function firstPayKeyHere(
+  records: Pick<CompanyRecordsHere, 'payments' | 'state' | 'directory'>,
+  accountId: string,
+  viewingKey: KeysHeld
+): Promise<{ readonly payKey: string; readonly assetBlinding: string }> {
+  if (records.payments.ownPayKey === undefined) return signedStateHere(records, accountId, viewingKey);
+  const { payKeys, assetBlinding } = await payKeysHere(records, accountId, viewingKey);
+  return { payKey: payKeys[0]!, assetBlinding };
+}
+
+/** The company's asset blinding, as `firstPayKeyHere` reads it. */
+export const assetBlindingHere = async (
+  records: Pick<CompanyRecordsHere, 'payments' | 'state' | 'directory'>,
+  accountId: string,
+  viewingKey: KeysHeld
+): Promise<string> => (await firstPayKeyHere(records, accountId, viewingKey)).assetBlinding;
+
+/** The pay key of chain epoch `epoch` among `payKeys`, refused by name when this device holds none. */
+export const payKeyAt = (payKeys: readonly (Hex | null)[], epoch: number): Hex => {
+  try {
+    return payKeyHeldAt(payKeys, epoch);
+  } catch (e) {
+    if (!(e instanceof PayKeyNotOnTheChain)) throw e;
+    throw new RunNotReadHere(
+      "This device does not hold the company's pay key this run is under, so it cannot check it.",
+      { cause: e }
+    );
+  }
+};
 
 /** A run of the company opened here with the key of the epoch it was sealed at, or refused by name. */
 const openedHere = (sealed: SealedRun, viewingKey: KeysHeld, what: string): PayrollRun => {
@@ -431,6 +433,7 @@ export async function runRebuiltHere(
         readonly opensAt: bigint;
         readonly closesAt: bigint;
         readonly required?: bigint;
+        readonly payKeyEpoch: number;
       }
     | undefined;
   if (leg === undefined) {
@@ -454,21 +457,20 @@ export async function runRebuiltHere(
       `The payroll run this proposal names was built for another run or another company. ${IF_AGAIN}`
     );
   }
-  const state = await signedStateHere(records, accountId, viewingKey);
   const paid = legEmployees(run, leg);
   const window = retry ?? payout;
+  const { payKeys } = await payKeysHere(records, accountId, viewingKey);
   const made: RunMadeHere = {
     kind: 'payroll',
-    seeds: state.seeds,
-    payKey: state.payKey,
-    identity: { accountId, runId: payout.runId, epoch: payout.epoch },
+    payKeys,
+    identity: { accountId, runId: payout.runId, payKeyEpoch: payout.payKeyEpoch },
     facts: [...payout.facts],
     records: payRecordsOf(run, paid),
     asset: assetOfLeg(leg),
     opensAt: String(window.opensAt),
     closesAt: String(window.closesAt),
     required: String(window.required ?? 0n),
-    ...(retry === undefined ? {} : { retry: [...retry.originalIndices] })
+    ...(retry === undefined ? {} : { retry: [...retry.originalIndices], retryPayKeyEpoch: retry.payKeyEpoch })
   };
   return { run, leg, made: await checkedAgainstTheRecordsAndTheWallet(records, accountId, run, viewingKey, made) };
 }
@@ -484,22 +486,18 @@ export async function checkedAgainstTheRecordsAndTheWallet(
 ): Promise<RunMadeHere> {
   return withWhatTheWalletRead(records, {
     ...made,
-    raising: await whatTheRecordsAccountFor(records, accountId, run, viewingKey, proposals)
+    raising: await whatTheRecordsAccountFor(records, accountId, viewingKey, { run, payKeys: made.payKeys }, proposals)
   });
 }
 
-/**
- * A run made here with what the person's own wallet read about its payments and the chain, asked `MOST_ENTRIES_ASKED`
- * entries at a time; every part must find the chain as the first did, or none is taken.
- */
+/** A run made here with what the person's own wallet read about its payments and the chain (`paymentsReadFor`). */
 export async function withWhatTheWalletRead(records: CompanyRecordsHere, made: RunMadeHere): Promise<RunMadeHere> {
   const own = paymentEntriesOf(made, records.payments.paidOnceOf);
   const known = made.raising === undefined ? [] : knownEntriesOf(made.raising, records.payments);
   const asked = [...new Set([...own, ...known])];
-  const reads: AccountPaymentFacts[] = [];
+  let read: AccountPaymentFacts | null;
   try {
-    for (let at = 0; at < asked.length; at += MOST_ENTRIES_ASKED)
-      reads.push(await records.payments.read(asked.slice(at, at + MOST_ENTRIES_ASKED)));
+    read = await paymentsReadFor(records.payments, asked);
   } catch (e) {
     throw new RunNotReadHere(
       `Your wallet could not read from the network whether the people on this run were already paid ` +
@@ -507,28 +505,29 @@ export async function withWhatTheWalletRead(records: CompanyRecordsHere, made: R
       { cause: e }
     );
   }
-  const first = reads[0];
-  if (first === undefined) return made;
-  const same = (r: AccountPaymentFacts): boolean =>
-    r.payKeyCommitment === first.payKeyCommitment &&
-    r.entries === first.entries &&
-    r.openRounds.length === first.openRounds.length &&
-    r.openRounds.every((x, i) => x === first.openRounds[i]);
-  if (!reads.every(same)) {
-    throw new RunNotReadHere(
-      'The chain changed while your wallet was reading it, so what it read cannot be taken as one ' +
-        'reading. Try again in a minute.'
-    );
-  }
+  if (read === null) return made;
   const wallet: WalletReadFacts = {
-    payKeyCommitment: first.payKeyCommitment,
+    payKeyCommitments: [...read.payKeyCommitments],
     asked,
-    held: reads.flatMap((r) => [...r.held]),
-    openRounds: [...first.openRounds],
-    entries: first.entries
+    held: [...read.held],
+    heldBefore: [...read.heldBefore],
+    openRounds: [...read.openRounds],
+    entries: read.entries
   };
   return { ...made, wallet };
 }
+
+const legNoncesOf = (leg: RunPayout, payKeys: readonly (string | null)[]): string[] => {
+  const records = leg.records ?? [];
+  const under = (epoch: number, rec: PayRecord): string =>
+    payRecordNonceOf(payKeyMadeWith({ payKeys }, epoch), rec).toLowerCase();
+  return [
+    ...records.map((rec) => under(leg.payKeyEpoch, rec)),
+    ...(leg.retries ?? []).flatMap((r) =>
+      r.originalIndices.flatMap((i) => (records[i] === undefined ? [] : [under(r.payKeyEpoch, records[i])]))
+    )
+  ];
+};
 
 /**
  * What the company's records account for on the chain for a raise of `run`: every proposal, leaf and payment nonce they
@@ -537,8 +536,8 @@ export async function withWhatTheWalletRead(records: CompanyRecordsHere, made: R
 async function whatTheRecordsAccountFor(
   records: CompanyRecordsHere,
   accountId: string,
-  run: PayrollRun,
   viewingKey: KeysHeld,
+  { run, payKeys }: { readonly run: PayrollRun; readonly payKeys: readonly (string | null)[] },
   read?: readonly SealedProposal[]
 ): Promise<RaisingHere> {
   const readProposals = records.proposals;
@@ -548,10 +547,9 @@ async function whatTheRecordsAccountFor(
         'the current version.'
     );
   }
-  const [proposals, runs, state, oneOffs] = await Promise.all([
+  const [proposals, runs, oneOffs] = await Promise.all([
     proposalsListedHere({ ...records, proposals: readProposals }, read),
     runsListedHere(records),
-    signedStateHere(records, accountId, viewingKey),
     oneOffsHere(records, accountId)
   ]);
   const opened = runs
@@ -562,9 +560,7 @@ async function whatTheRecordsAccountFor(
     period: run.period,
     knownRounds: proposals.filter((p: SealedProposal) => p.accountId === accountId).map((p) => p.chainId.toLowerCase()),
     knownLeaves: legs.flatMap((l) => l.leaves.map((x) => x.toLowerCase())),
-    knownNonces: legs.flatMap((l) =>
-      (l.records ?? []).map((rec) => payRecordNonceOf(state.payKey as Hex, rec).toLowerCase())
-    ),
+    knownNonces: legs.flatMap((l) => legNoncesOf(l, payKeys)),
     ...(oneOffs.believed.length === 0
       ? {}
       : {

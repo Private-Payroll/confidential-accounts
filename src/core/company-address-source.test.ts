@@ -6,6 +6,7 @@ import type { CompanyWriteScopeOf } from '../db/scopes.js';
 import { freshStore } from '../testing/fresh-store.js';
 import { AccountService, openAccount, sealAccount } from './account.js';
 import { companyForSession, NoCompanyAddress } from './company-address.js';
+import { HEX64 } from './crypto.js';
 import { SimulatedCommitments, SimulatedLedger } from './ledger.js';
 import type { SealedAccount } from './types.js';
 
@@ -62,7 +63,7 @@ describe('§1 — THE LEDGER SAYS WHERE THE ADDRESS CAME FROM, IN THE SAME VALUE
     const assigned = await ledger.address(made.account.id);
 
     /* The shape cannot tell them apart, which is why the source is carried. */
-    expect(assigned?.value).toMatch(/^[0-9a-f]{64}$/);
+    expect(assigned?.value).toMatch(HEX64);
     expect(assigned?.source).toBe('simulated');
   });
 

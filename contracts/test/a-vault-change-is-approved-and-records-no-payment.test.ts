@@ -1,24 +1,21 @@
-/**
- * A CHANGE TO A VAULT THAT MOVES NO MONEY IS APPROVED LIKE A PAYMENT AND RECORDED AS NONE.
- *
- * A vault's nonce secret and a split of one of its notes move no money, but each
- * needs the same approval as a payment from that vault. The account approves one
- * in `approveVaultChange`: at the bar a payment from that vault needs, only for a
- * vault it holds, against that vault's own receipt for a change, and it writes
- * nothing - no payment, no person paid for a month.
- *
- * The runtime simulator runs the contract's asserts and not the network's
- * balancing check, so a change call here succeeds as though the vault had minted
- * its receipt; what the step receives is read from its effects.
- *
- * Every assertion names the change that turns it red.
- */
+/** A change to a vault that moves no money (`approveVaultChange`) is approved once, at that vault's payment bar, called
+ * by the vault itself, and records no payment. */
 import { describe, expect, it } from 'vitest';
 
-import { AccountSimulator, change, privateStateFor, type Change, payoutTreeOf, sumArgsOf } from './simulator.js';
-import { pureCircuits } from '../managed/contract/index.js';
-import { type PayoutLeafInput } from '../../src/midnight/payout-tree.js';
+import { paymentsInAccountState } from '../../apps/wallet/src/chain/company-label-on-chain.js';
 import { fromHex, toHex } from '../../src/core/crypto.js';
+import { type PayoutLeafInput } from '../../src/midnight/payout-tree.js';
+import { pureCircuits } from '../managed/contract/index.js';
+import {
+  AccountSimulator,
+  type Change,
+  change,
+  payoutTreeOf,
+  privateStateFor,
+  removalPayloadFor,
+  retirePayloadOf,
+  sumArgsOf
+} from './simulator.js';
 
 const A = privateStateFor(1);
 const B = privateStateFor(2);
@@ -97,6 +94,9 @@ const oneChange = (seed: number): PayoutLeafInput[] => [
 /** Everything the account records as paid, as hex, sorted. */
 const paidRecord = (sim: AccountSimulator) => [...sim.ledger.movements].map(hex).sort();
 
+/** Every vault change the account records as carried, as hex, sorted. */
+const changeRecord = (sim: AccountSimulator) => [...sim.ledger.vaultChanges].map(hex).sort();
+
 const setBar = async (sim: AccountSimulator, vault: Uint8Array, to: bigint, seed: number) => {
   const tc = change(0n, seed);
   const bar = pureCircuits.setVaultThresholdPayload(vault, to);
@@ -106,8 +106,6 @@ const setBar = async (sim: AccountSimulator, vault: Uint8Array, to: bigint, seed
   await sim.as(sim.applying(A, tc)).setVaultThreshold(vault, to, bid);
 };
 
-const unshielded = (m: Map<any, bigint>) => [...m].map(([t, v]) => [typeof t === 'string' ? t : (t.raw ?? t), v]);
-
 describe('an approved change to a vault records no payment', () => {
   it("THE HEADLINE: a change approved at the vault's bar leaves the record of payments exactly as it was", async () => {
     const sim = await live();
@@ -116,15 +114,68 @@ describe('an approved change to a vault records no payment', () => {
     const c = change(0n, 51);
     const run = await approvedChanges(sim, PAYROLL, leaves, c);
     const before = paidRecord(sim);
-    const out: any = await sim.as(sim.applying(A, c)).approveVaultChange(ask(run, leaves, PAYROLL, c, 0));
-    /* RED WHEN the step writes the leaf or the person-month value, as a payment does. */
+    const entries = paymentsInAccountState(sim.ledger, []).entries;
+    const out = await sim.as(sim.applying(A, c)).approveVaultChange(ask(run, leaves, PAYROLL, c, 0));
+    const leaf = pureCircuits.payoutLeaf(fromHex(leaves[0]!.details), fromHex(leaves[0]!.nonce));
+    /* RED WHEN the step writes any mark into the record of payments, its own change mark included. */
     expect(paidRecord(sim)).toEqual(before);
+    /* RED WHEN a device reading the account counts a change as a payment's entry. */
+    expect(paymentsInAccountState(sim.ledger, []).entries).toBe(entries);
+    /* RED WHEN the step records no mark of its own for the change. */
+    expect(changeRecord(sim)).toEqual([hex(pureCircuits.changedMovementOf(leaf))]);
+    expect(sim.ledger.movements.member(pureCircuits.paidMovementOf(leaf))).toBe(false);
     expect(sim.ledger.movements.member(pureCircuits.paidOnceOf(fromHex(leaves[0]!.nonce)))).toBe(false);
-    /* RED WHEN the step returns any address but its own, which the vault mints its receipt to. */
-    expect(hex(out.bytes)).toBe(String(sim.address));
+    /* RED WHEN the step returns anything but the removal count the run was raised at. */
+    expect(out).toBe(0n);
   });
 
-  it("receives exactly one unit of the vault's CHANGE receipt, never its payment receipt, and moves nothing else", async () => {
+  it('A CHANGE IS CARRIED ONCE: the same leaf again is refused, and leaves the run as it was', async () => {
+    const sim = await live();
+    await sim.adoptVault(PAYROLL, [A, B]);
+    const leaves = [...oneChange(8), ...oneChange(9)];
+    const c = change(0n, 81);
+    const run = await approvedChanges(sim, PAYROLL, leaves, c);
+    await sim.as(sim.applying(A, c)).approveVaultChange(ask(run, leaves, PAYROLL, c, 0));
+    const before = changeRecord(sim);
+    /* RED WHEN a change leaf may be carried again: it would spend the run's uses and close it before its other leaves. */
+    await expect(sim.as(sim.applying(A, c)).approveVaultChange(ask(run, leaves, PAYROLL, c, 0))).rejects.toThrow(
+      /that change has already been made/
+    );
+    expect(changeRecord(sim)).toEqual(before);
+    expect(paidRecord(sim)).toEqual([]);
+    expect(sim.ledger.proposals.member(run.id)).toBe(true);
+  });
+
+  it('A CHANGE IS NEVER RECORDED AS A PAYMENT OF NOTHING: a payment checks its place as a batch place is checked', async () => {
+    const sim = await live();
+    await sim.adoptVault(PAYROLL, [A, B]);
+    const leaves = oneChange(11);
+    const c = change(0n, 111);
+    const run = await approvedChanges(sim, PAYROLL, leaves, c);
+    /* RED WHEN a single payment skips the place check a batch place gets: a zero leaf would mark a person paid. */
+    await expect(
+      sim.as(sim.applying(A, c)).recordPaymentFromVault({ ...ask(run, leaves, PAYROLL, c, 0), amount: 0n })
+    ).rejects.toThrow(/a batch place either pays someone something or is unused and pays nothing/);
+    expect(sim.ledger.movements.size()).toBe(0n);
+  });
+
+  it('returns the removal count the run was raised at, read before its last change closes it', async () => {
+    const sim = await live([A, B, C], 2n);
+    await sim.adoptVault(PAYROLL, [A, B]);
+    const r = change(0n, 91);
+    const removal = removalPayloadFor(sim.leafOf(C));
+    await sim.as(sim.applying(A, r)).propose(removal);
+    const rid = sim.proposalId(removal, r.salt);
+    await sim.as(B).approve(rid);
+    await sim.as(sim.applying(A, r)).removeSignerAndSetThreshold(sim.leafOf(C), 0n, rid);
+    const leaves = oneChange(10);
+    const c = change(0n, 92);
+    const run = await approvedChanges(sim, PAYROLL, leaves, c);
+    /* RED WHEN the count is read after the run closes, or from the account's count now and not the run's. */
+    expect(await sim.as(sim.applying(A, c)).approveVaultChange(ask(run, leaves, PAYROLL, c, 0))).toBe(1n);
+  });
+
+  it('takes, mints, sends and claims nothing', async () => {
     const sim = await live();
     await sim.adoptVault(PAYROLL, [A, B]);
     const leaves = oneChange(6);
@@ -132,13 +183,8 @@ describe('an approved change to a vault records no payment', () => {
     const run = await approvedChanges(sim, PAYROLL, leaves, c);
     await sim.as(sim.applying(A, c)).approveVaultChange(ask(run, leaves, PAYROLL, c, 0));
     const fx = sim.lastEffects;
-    const L: any = await import('@midnightntwrk/midnight-js-protocol/v9');
-    const changeReceipt = L.rawTokenType(pureCircuits.changeReceiptTag(), hex(PAYROLL));
-    /* RED WHEN the step takes the payment receipt's tag, so one mint could stand for both. */
-    expect(changeReceipt).not.toBe(L.rawTokenType(pureCircuits.paymentReceiptTag(), hex(PAYROLL)));
-    /* RED WHEN the receipt's amount or token changes. */
-    expect(unshielded(fx.unshieldedInputs)).toEqual([[changeReceipt, 1n]]);
-    /* RED WHEN the step also mints, sends or claims anything. */
+    /* RED WHEN the step takes, mints, sends or claims anything. */
+    expect([...fx.unshieldedInputs]).toEqual([]);
     expect([...fx.unshieldedMints]).toEqual([]);
     expect([...fx.unshieldedOutputs]).toEqual([]);
     expect([...fx.claimedUnshieldedSpends]).toEqual([]);
@@ -153,13 +199,15 @@ describe('an approved change to a vault records no payment', () => {
     const run = await approvedChanges(sim, PAYROLL, leaves, c);
     await sim.as(sim.applying(A, c)).approveVaultChange(ask(run, leaves, PAYROLL, c, 0));
     /* RED WHEN a run of one change is left open once that change is used. */
-    expect(sim.ledger.openProposals.member(run.id)).toBe(false);
-    expect(sim.ledger.runWindow.member(run.id)).toBe(false);
+    expect(sim.ledger.proposals.member(run.id)).toBe(false);
+    expect(sim.ledger.proposalState.member(run.id)).toBe(false);
     /* RED WHEN the same approval is taken again once its run is closed. */
     await expect(sim.as(sim.applying(A, c)).approveVaultChange(ask(run, leaves, PAYROLL, c, 0))).rejects.toThrow(
       /there is no open proposal with that id/
     );
+    /* RED WHEN the change writes a mark into the record of payments: its own mark goes to the record of changes. */
     expect(sim.ledger.movements.size()).toBe(0n);
+    expect(sim.ledger.vaultChanges.size()).toBe(1n);
   });
 
   it('A RUN OF TWO CHANGES STAYS OPEN AFTER THE FIRST, and closes after the second', async () => {
@@ -170,14 +218,14 @@ describe('an approved change to a vault records no payment', () => {
     const run = await approvedChanges(sim, PAYROLL, leaves, c);
     await sim.as(sim.applying(A, c)).approveVaultChange(ask(run, leaves, PAYROLL, c, 0));
     /* RED WHEN a run closes before every one of its changes is used: the second could never be made. */
-    expect(sim.ledger.openProposals.member(run.id)).toBe(true);
+    expect(sim.ledger.proposals.member(run.id)).toBe(true);
     /* RED WHEN the first change is not counted. */
-    expect(sim.ledger.signerRoles.lookup(pureCircuits.changesUsedKeyOf(run.id))[0]).toBe(1);
+    expect(sim.ledger.uses.lookup(run.id).read()).toBe(1n);
     await sim.as(sim.applying(A, c)).approveVaultChange(ask(run, leaves, PAYROLL, c, 1));
     /* RED WHEN the run is not closed once the count reaches its leaves. */
-    expect(sim.ledger.openProposals.member(run.id)).toBe(false);
+    expect(sim.ledger.proposals.member(run.id)).toBe(false);
     /* RED WHEN the count of changes used is left behind once the run closes. */
-    expect(sim.ledger.signerRoles.member(pureCircuits.changesUsedKeyOf(run.id))).toBe(false);
+    expect(sim.ledger.uses.member(run.id)).toBe(false);
   });
 
   it('A RUN OF CHANGES CANNOT BE HELD ONCE ONE OF ITS CHANGES IS APPLIED, and its next change is still made', async () => {
@@ -187,16 +235,16 @@ describe('an approved change to a vault records no payment', () => {
     const c = change(0n, 73);
     const run = await approvedChanges(sim, PAYROLL, leaves, c);
     await sim.as(sim.applying(A, c)).approveVaultChange(ask(run, leaves, PAYROLL, c, 0));
-    /* RED WHEN the change step stops marking its run as paid from: B's hold below would be placed. */
-    expect(hex(sim.runHoldOf(run.id)!.placedBy)).toBe(hex(pureCircuits.paidFromMark()));
-    /* RED WHEN the mark is read as a hold: the second change would be refused. */
+    /* RED WHEN the change step stops counting its use: B's hold below would be placed. */
+    expect(sim.ledger.uses.lookup(run.id).read()).toBe(1n);
+    /* RED WHEN a use is read as a hold: the second change would be refused. */
     await sim.as(sim.applying(A, c)).approveVaultChange(ask(run, leaves, PAYROLL, c, 1));
     /* RED WHEN holdRun's paid-from refusal goes: it is then refused for another reason. */
     await expect(sim.as(sim.applying(B, c)).holdRun(run.id)).rejects.toThrow(
       /a payment or a change from that run has already been made, so it can no longer be held/
     );
     await sim.as(sim.applying(A, c)).approveVaultChange(ask(run, leaves, PAYROLL, c, 2));
-    expect(sim.ledger.openProposals.member(run.id)).toBe(false);
+    expect(sim.ledger.proposals.member(run.id)).toBe(false);
   });
 });
 
@@ -219,7 +267,7 @@ describe('who a change can be approved for, and at what bar', () => {
     const c = change(0n, 91);
     const run = await approvedChanges(sim, PAYROLL, leaves, c);
     const rc = change(0n, 92);
-    const retire = pureCircuits.retireVaultPayload(PAYROLL);
+    const retire = retirePayloadOf(PAYROLL);
     await sim.as(sim.applying(A, rc)).propose(retire);
     const rid = sim.proposalId(retire, rc.salt);
     await sim.as(B).approve(rid);
@@ -227,7 +275,7 @@ describe('who a change can be approved for, and at what bar', () => {
     expect(sim.adopted(PAYROLL)).toBe(false);
     /* RED WHEN the step goes back to "holds now": a funded retired vault's secret could then never change after a removal. */
     await expect(sim.as(sim.applying(A, c)).approveVaultChange(ask(run, leaves, PAYROLL, c, 0))).resolves.toBeDefined();
-    expect(sim.ledger.openProposals.member(run.id)).toBe(false);
+    expect(sim.ledger.proposals.member(run.id)).toBe(false);
   });
 
   it("A RUN BELOW THE VAULT'S OWN THRESHOLD is refused", async () => {
@@ -285,7 +333,7 @@ describe('who a change can be approved for, and at what bar', () => {
         asset: sumArgsOf(tree, 0).asset,
         path: sumArgsOf(tree, 0).path
       })
-    ).rejects.toThrow(/a governance proposal changes no vault/);
+    ).rejects.toThrow(/a governance proposal pays or changes nothing/);
   });
 
   it('A LEAF NOT IN THE RUN, OR ONE CARRYING AN AMOUNT, is refused', async () => {
@@ -369,7 +417,7 @@ describe('who a change can be approved for, and at what bar', () => {
     sim.at(Number(OPENS) - 60);
     /* RED WHEN the step stops reading the window's opening: a change would apply while the signers may still cancel it. */
     await expect(sim.as(sim.applying(A, c)).approveVaultChange(ask(run, leaves, PAYROLL, c, 0))).rejects.toThrow(
-      /that run has not started yet, so it can change nothing/
+      /that run has not started yet/
     );
   });
 
@@ -411,7 +459,9 @@ describe('a company-wide change: each vault its own leaf, never a stricter vault
       /that change is not in the approved run/
     );
     await expect(sim.as(sim.applying(A, c)).approveVaultChange(args)).resolves.toBeDefined();
+    /* RED WHEN a company-wide change is marked in the record of payments rather than the record of changes. */
     expect(sim.ledger.movements.size()).toBe(0n);
+    expect(sim.ledger.vaultChanges.size()).toBe(1n);
   });
 
   it("THE STRICTER-VAULT REFUSAL: a vault whose own bar is above the company's gets its own run", async () => {
@@ -420,8 +470,6 @@ describe('a company-wide change: each vault its own leaf, never a stricter vault
     await setBar(sim, TREASURY, 3n, 94);
     const { args, c } = await companyChange(sim, TREASURY, 17);
     /* RED WHEN the step stops comparing the vault's own bar with the company's. */
-    await expect(sim.as(sim.applying(A, c)).approveVaultChange(args)).rejects.toThrow(
-      /change it through a run of its own/
-    );
+    await expect(sim.as(sim.applying(A, c)).approveVaultChange(args)).rejects.toThrow(/raise this on a run of its own/);
   });
 });

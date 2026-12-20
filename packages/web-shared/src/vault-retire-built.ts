@@ -1,13 +1,8 @@
-/**
- * **A VAULT'S RETIRE, BUILT AND PROVED ON THE SIGNER'S OWN DEVICE.** The vault's own `retire` marks the vault retired,
- * whatever it holds, asks the company's account to retire it under the proposal its signers approved and that
- * proposal's salt, and mints the account the receipt that call takes; the account checks the proposal, the salt, the
- * receipt and that the vault is one it adopted. Runs in the proving worker beside the vault's other transactions. The
- * proposal and the salt come from the company's sealed record as the page opened it; the chain's state from one block
- * the wallet's indexer showed.
- */
-import { HEX64, fromHex, vaultCallWithTheAccount, type PayoutChain, type VaultBuilderDeps } from './vault-builder.js';
-import { fromBase64, toBase64 } from './base64-bytes.js';
+/** A vault's retire, built and proved on the signer's own device: the vault marks itself retired and asks the account
+ * to retire it under the proposal its signers approved and that proposal's salt. */
+import { toBase64 } from './base64-bytes.js';
+import { payoutChainFromWire } from './one-block-read.js';
+import { fromHex, HEX64, type PayoutChain, type VaultBuilderDeps, vaultCallWithTheAccount } from './vault-builder.js';
 import type { PayoutChainOnTheWire } from './vault-worker-client.js';
 
 /** The page's ask for a vault's retire: the approved proposal, its salt, and both contracts at one block, as base64. */
@@ -46,8 +41,13 @@ export async function buildRetire(
   const account = String(input.account).toLowerCase();
   bytes32Of('vault', vault);
   bytes32Of('account', account);
-  const args = [bytes32Of('proposal', input.proposal), bytes32Of('salt', input.salt)];
-  return vaultCallWithTheAccount(deps, { vault, account, circuitId: 'retire', args, chain: input.chain });
+  return vaultCallWithTheAccount(deps, {
+    vault,
+    account,
+    circuitId: 'retire',
+    args: [bytes32Of('proposal', input.proposal), bytes32Of('salt', input.salt)],
+    chain: input.chain
+  });
 }
 
 /** The worker's answer to a retire, with the proven transaction as base64. */
@@ -55,20 +55,12 @@ export async function retireAnswered(
   deps: VaultBuilderDeps,
   ask: RetireAsk
 ): Promise<{ id: number; ok: true; ask: 'retire'; tx: string }> {
-  const c = ask.chain;
-  const chain = {
-    blockHash: c.blockHash,
-    vaultState: fromBase64(c.vaultState),
-    zswapState: fromBase64(c.zswapState),
-    parameters: fromBase64(c.parameters),
-    accountState: fromBase64(c.accountState)
-  };
   const built = await buildRetire(deps, {
     vault: ask.vault,
     account: ask.account,
     proposal: ask.proposal,
     salt: ask.salt,
-    chain
+    chain: payoutChainFromWire(ask.chain)
   });
   return { id: ask.id, ok: true, ask: ask.ask, tx: toBase64(built.proven) };
 }

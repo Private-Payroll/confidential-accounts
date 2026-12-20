@@ -14,6 +14,7 @@ import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 
 import { servedProposalsOf, servedRunsOf } from '../core/company-records-served.js';
 import type { Hex } from '../core/crypto.js';
+import { CLOCK_AHEAD_SECONDS } from '../core/proposal-filing.js';
 import { aDatabaseForTheWholeFile } from '../testing/fresh-store.js';
 import { noOneOffsHere } from '../testing/no-one-offs.js';
 import { everyRunAndProposalEntered, roundsOnATestChain } from '../testing/record-tree-double.js';
@@ -31,6 +32,7 @@ const ORIGIN = 'https://payroll.example';
 
 const { SimulatedLedger, SimulatedProofSystem } = await import('../core/ledger.js');
 const { MidnightCommitments } = await import('../midnight/commitments.js');
+const { payKeyCommitmentOf } = await import('../midnight/pay-key-commitment.js');
 const { handInWiring } = await import('../wiring/handed-in.js');
 const { walletKeyOf } = await import('../core/stored-keys.js');
 const { AccountService, openAccount } = await import('../core/account.js');
@@ -114,7 +116,8 @@ const LEG_WINDOW = { opensAt: String(now - 60), closesAt: String(now + 30) };
 /* A retry's window, open from when the leg's closes. */
 const WINDOW = { opensAt: String(now + 30), closesAt: String(now + 3_600) };
 const atTheLegsRaise = () => vi.setSystemTime(now * 1000);
-const afterTheLegsWindow = () => vi.setSystemTime((now + 60) * 1000);
+/* Once the chain surely holds the leg's window closed and a retry's surely open, by a clock that may be off the chain's. */
+const afterTheLegsWindow = () => vi.setSystemTime((now + 60 + 2 * CLOCK_AHEAD_SECONDS) * 1000);
 
 const { store } = database;
 await store.makePerson({
@@ -300,9 +303,9 @@ beforeEach(() => {
   paidLeaves.clear();
 });
 
-/** Paying a run reads neither what the wallet says of payments nor the company's ceilings. */
+/** A read a view of this file never makes. */
 const notReadHere = (): never => {
-  throw new Error("paying reads neither what the wallet says of payments nor the company's ceilings");
+  throw new Error('this view never makes this read');
 };
 const viewHere = (c: Company) => {
   const api = async (path: string) => (await call('GET', path, { token })).body;
@@ -324,7 +327,12 @@ const viewHere = (c: Company) => {
         roundsOnChain: roundsOnATestChain(async () => (await ledger.status(c.account))?.openProposals ?? []),
         registry: productAssets,
         roundIdentity: pureCircuits,
-        payments: { paidOnceOf: notReadHere, paidMovementOf: notReadHere, read: async () => notReadHere() },
+        payments: {
+          payKeyCircuits: pureCircuits,
+          paidOnceOf: notReadHere,
+          paidMovementOf: notReadHere,
+          read: async () => notReadHere()
+        },
         policy: async () => notReadHere()
       },
       c.account,
@@ -364,7 +372,20 @@ const paysHere = async (c: Company, retry?: string) => {
         roundsOnChain: roundsOnATestChain(async () => (await ledger.status(c.account))?.openProposals ?? []),
         registry: productAssets,
         roundIdentity: pureCircuits,
-        payments: { paidOnceOf: notReadHere, paidMovementOf: notReadHere, read: async () => notReadHere() },
+        payments: {
+          payKeyCircuits: pureCircuits,
+          paidOnceOf: pureCircuits.paidOnceOf,
+          paidMovementOf: pureCircuits.paidMovementOf,
+          read: async () => ({
+            payKeyCommitments: [payKeyCommitmentOf(c.here.payKey)],
+            payKeyLinks: ['00'.repeat(32)],
+            payKeyWraps: [],
+            held: [],
+            heldBefore: [],
+            openRounds: [],
+            entries: 0
+          })
+        },
         policy: async () => notReadHere()
         /* Founded on the chain by that seat, its first anchor holding the first state. */
       },
@@ -415,8 +436,7 @@ describe('1. AN APPROVED PRIVATE RETRY IS PAID, AND ONLY ITS PEOPLE ARE PAID', (
     const leg = await legNow(c);
     const retryTree = buildRetryRun(
       buildRun(
-        c.here.seeds,
-        { accountId: c.account, runId: leg.runId, epoch: leg.epoch },
+        { accountId: c.account, runId: leg.runId, payKeyEpoch: leg.payKeyEpoch },
         [...leg.facts],
         vaultDetails,
         { key: c.here.payKey, records: [...(leg.records ?? [])] },

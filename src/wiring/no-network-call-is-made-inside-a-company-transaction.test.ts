@@ -2,6 +2,7 @@
 import { NETWORK } from 'midnight-identity/network';
 import { describe, expect, it } from 'vitest';
 
+import type { AccountOpening } from '../core/ledger.js';
 import { finalisedTransactionCodec, RemoteFeeSponsor } from '../fee-payer/client.js';
 import type { FeeSponsor } from '../midnight/ledger.js';
 import { freshStore } from '../testing/fresh-store.js';
@@ -23,17 +24,22 @@ const DEPLOYMENT: Deployment = {
   vaultZkConfigPath: '/nowhere/contracts/managed-vault'
 };
 
-const BY = { signerId: 'ada', leaf: 'ab'.repeat(32) };
+const OPENING: AccountOpening = {
+  signerLeaves: [],
+  threshold: 1,
+  assetBlinding: '00',
+  sealedState: { keyEpoch: 0, sealed: { iv: '', tag: '', body: '' } }
+};
 
 describe('no network call is made while a company transaction is open', () => {
   // RED WHEN a chain write reaches the lane while a company transaction is open.
   it('a chain write is refused at the chain ledger, and outside a transaction it goes on to its own answer', async () => {
     const store = await freshStore();
     const ledger = chainLedger(DEPLOYMENT, new ContractBook(async () => null, 'chain'));
-    await expect(
-      store.makeCompany('co_1', async () => ledger.setThreshold('co_1', 2, 'cd'.repeat(32), BY))
-    ).rejects.toThrow(/changing the approval threshold was called while company co_1's transaction is open/u);
-    await expect(ledger.setThreshold('co_1', 2, 'cd'.repeat(32), BY)).rejects.toThrow(/needs to write to the chain/u);
+    await expect(store.makeCompany('co_1', async () => ledger.open('co_1', OPENING))).rejects.toThrow(
+      /opening an account was called while company co_1's transaction is open/u
+    );
+    await expect(ledger.open('co_1', OPENING)).rejects.toThrow(/needs to write to the chain/u);
   });
 
   // RED WHEN a chain read reaches the indexer while a company transaction is open.

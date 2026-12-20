@@ -848,15 +848,18 @@ describe('EACH ACTION CALLS ONLY THE ROUTES ITS INTENT LISTS, AND HAS ITS WORDS'
     ] as const) {
       expect(routeOf(shape, m, p), `${m} ${p}`).not.toBeNull();
     }
-    /* RED WHEN: admitting or changing a person may hand a transaction to the chain or raise a proposal. */
+    /* RED WHEN: admitting or changing a person may hand a transaction to the chain other than through its upkeep. */
     for (const shape of [admit, change]) {
-      /* Only the upkeep sends: the anchor, and the finish of a vault secret's change that stopped part way. */
+      /* Only the upkeep sends: the anchor, the finish of a vault secret's change, and the change of the pay key. */
       expect(
         (shape.calls ?? []).filter(
-          (c) => c.sends === true && !c.path.endsWith('/proven') && !/\/start\/(secret|copy)$/u.test(c.path)
+          (c) =>
+            c.sends === true &&
+            !c.path.endsWith('/proven') &&
+            !/\/start\/(secret|copy)$/u.test(c.path) &&
+            !/\/proposals(\/:proposal\/(send|approve|carry))?$/u.test(c.path)
         )
       ).toEqual([]);
-      expect(routeOf(shape, 'POST', '/api/accounts/acc_1/proposals')).toBeNull();
     }
     expect(routeOf(admit, 'POST', '/api/accounts/acc_1/people/emp_ada/details')).toBeNull();
     const keys = new Set<string>();

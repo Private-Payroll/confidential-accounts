@@ -260,6 +260,7 @@ const seeded = await (async () => {
           another: new Set(),
           at: () => null,
           leafOf: () => null,
+          retiredOnChain: () => null,
           records: await heldEntering(account)
         }),
         people: async () => ({
@@ -283,11 +284,15 @@ const seeded = await (async () => {
         roundIdentity: pureCircuits,
         /* The person's own wallet over this file's chain: the pay-record key the service holds, nobody paid, the rounds it holds open. */
         payments: {
+          payKeyCircuits: pureCircuits,
           paidOnceOf: pureCircuits.paidOnceOf,
           paidMovementOf: pureCircuits.paidMovementOf,
           read: async () => ({
-            payKeyCommitment: toHex(pureCircuits.payKeyCommitmentOf(fromHex(here.payKey))),
+            payKeyCommitments: [toHex(pureCircuits.payKeyCommitmentOf(fromHex(here.payKey)))],
+            payKeyLinks: ['00'.repeat(32)],
+            payKeyWraps: [],
             held: [],
+            heldBefore: [],
             openRounds: ((await ledger.status(account))?.openProposals ?? []).map((p) => p.id.toLowerCase()).sort(),
             entries: 0
           })
@@ -395,8 +400,15 @@ const apiAs = (who: keyof typeof USERS) => async (path: string, init?: RequestIn
     ...init,
     headers: { 'content-type': 'application/json', authorization: `Bearer ${tokens[who]}` }
   });
-  const body = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(body?.error ?? `request failed: ${r.status}`);
+  const body: unknown = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const said = bodyField(body, 'error');
+    /* As the page's transport does: the service's own mark that nothing was sent is kept, never read from words. */
+    throw Object.assign(
+      new Error(typeof said === 'string' ? said : `request failed: ${r.status}`),
+      bodyField(body, 'nothingWasSent') === true ? { nothingWasSent: true } : {}
+    );
+  }
   return body;
 };
 

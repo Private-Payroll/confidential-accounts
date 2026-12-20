@@ -1,25 +1,24 @@
 /**
- * **A RETIRED VAULT ADOPTED AGAIN AFTER THE COMPANY'S SUPER ADMINS CHANGED.** A change of super admins moves every vault
- * the company holds or retired, so a vault deployed before it is held now by the committee the company holds now, and
- * its deploy never will be again. Adopt again reads who holds it off its state today; a first adoption still reads its
- * deploy. The chain is a stand-in that refuses a deploy-held reading of the vault and answers the one made today.
+ * A retired vault adopted again after the super admins changed is read from its state today, since its deploy is no
+ * longer held by the company's committee and never will be; a first adoption still reads its deploy.
  */
 import { describe, expect, it } from 'vitest';
-import { VaultNotTheCompanys } from './vault-start-stops.js';
+
+import type { Hex } from '../../../src/core/crypto.js';
 import { createCompanyVault } from './vault-created-and-started.js';
-import type { VaultBuilderClient } from './vault-worker-client.js';
 import {
   ACCOUNT,
-  VAULT,
   builder,
   filedAlready,
   held,
   pacing,
   serviceFrom,
   startDoors,
+  VAULT,
   walletReadsTheVault
 } from './vault-operation.test-support.js';
-import type { Hex } from '../../../src/core/crypto.js';
+import { VaultNotTheCompanys } from './vault-start-stops.js';
+import type { VaultBuilderClient } from './vault-worker-client.js';
 
 const RETIRED_BY = '0d'.repeat(32) as Hex;
 const DEPLOY_HELD =
@@ -51,7 +50,12 @@ describe('A RETIRED VAULT ADOPTED AGAIN AFTER ITS SUPER ADMINS CHANGED', () => {
       VAULT
     );
     /* RED WHEN: a vault adopted again is held to its deploy's committee, which no change since can match, so the money paid into it is reached by no device. */
-    expect(log).toEqual(['read who holds it today', 'read the block here', 'read the block here']);
+    expect(log).toEqual([
+      'read who holds it today',
+      'read the block here',
+      'read the block here',
+      'read the block here'
+    ]);
     expect(done).toEqual({ vault: VAULT, state: 'started' });
   });
 
@@ -84,9 +88,9 @@ describe('A RETIRED VAULT ADOPTED AGAIN AFTER ITS SUPER ADMINS CHANGED', () => {
         again: RETIRED_BY
       },
       VAULT
-    ).catch((x: Error) => x);
+    ).catch((x: unknown) => x);
     /* RED WHEN: a vault adopted again and held today by other keys is carried on, or is told to be replaced by a new vault, which leaves its money where it is. */
     expect(e).toBeInstanceOf(VaultNotTheCompanys);
-    expect((e as Error).message).toBe(today);
+    expect(e instanceof Error ? e.message : e).toBe(today);
   });
 });

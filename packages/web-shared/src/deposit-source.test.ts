@@ -1,39 +1,41 @@
 /**
- * **A DEPOSIT IS A SOURCE ENDING IN THE VAULT'S ONE PRIVATE DEPOSIT STEP.** The
- * page's source, a private token paid in by the signer's own wallet, goes
- * through that step; a second source, which exists only in this file, plugs
- * into the same step without either the page's source or the step changing.
- * The service and the vault worker are stood in; the step is the page's own.
+ * A deposit is a source ending in the vault's one private deposit step: the page's source, a private token paid in by
+ * the signer's own wallet, and a second source that exists only here both plug into it, the service and worker stood in.
  */
-import { describe, it, expect } from 'vitest';
 import { seatBarOf } from 'midnight-identity/profile/records-key';
-import type { AccountAddress, CompanyLabel, VaultAddress } from 'midnight-identity/profile/company-label';
-import { StaticAssetRegistry, type Asset } from '../../../src/core/assets.js';
+import { describe, expect, it } from 'vitest';
+
+import { type Asset, StaticAssetRegistry } from '../../../src/core/assets.js';
+import type { Hex } from '../../../src/core/crypto.js';
+import { messageOf } from '../../../src/core/what-was-thrown.js';
+import { recordsKeypairFrom } from '../../../src/midnight/company-nonce-secret.js';
 import type { WireRecord } from '../../../src/midnight/sealed-record-wire.js';
 import { MemorySealedPoolStore } from '../../../src/midnight/vault-pool.js';
-import type { Hex } from '../../../src/core/crypto.js';
-import { recordsKeypairFrom } from '../../../src/midnight/company-nonce-secret.js';
+import { aSeat, readerOf } from '../../../src/testing/a-seat-that-opens-its-own-copy.js';
+import { accountAddressFrom, companyLabelFrom, vaultAddressFrom } from '../../../src/testing/branded-ids.js';
+import {
+  type DepositAsk,
+  depositFromSource,
+  type DepositSource,
+  type PaidIn,
+  privateTokenFromTheWallet
+} from './deposit-source.js';
+import { inFlightInMemory, type SealedInFlight, sealedOnThisDevice } from './in-flight-on-this-device.js';
+import { type VaultChainView } from './vault-doors.js';
+import { asTheLedgerReads, standIn } from './vault-operation.test-support.js';
 import { openCompanyVaultPool } from './vault-pool-opened.js';
 import { type DepositInFlight, type DepositsInFlight } from './vault-private-deposit.js';
-import { type VaultChainView } from './vault-doors.js';
 import { type ServedVaultChain, type VaultService } from './vault-service.js';
 import type { VaultBuilderClient } from './vault-worker-client.js';
-import { inFlightInMemory, sealedOnThisDevice, type SealedInFlight } from './in-flight-on-this-device.js';
 import { creatingTransactionOfNote } from './vault-worker-entry.js';
-import {
-  depositFromSource,
-  privateTokenFromTheWallet,
-  type DepositAsk,
-  type DepositSource,
-  type PaidIn
-} from './deposit-source.js';
-/** A test stand-in for what a chain read says: the device's view, the service's answer and the one knob the worker stand-in turns into `started`. */
+
+/** What a chain read says: the device's view and the service's answer, with the one knob the worker stand-in turns into `started`. */
 type TestView = VaultChainView & ServedVaultChain & { readonly started?: boolean };
 
-const VAULT = 'ab'.repeat(32) as VaultAddress;
+const VAULT = vaultAddressFrom('ab'.repeat(32));
 /* The company's account, and the label it carries. */
-const ACCOUNT = 'c0'.repeat(32) as AccountAddress;
-const LABEL = `co_${'c1'.repeat(32)}` as CompanyLabel;
+const ACCOUNT = accountAddressFrom('c0'.repeat(32));
+const LABEL = companyLabelFrom(`co_${'c1'.repeat(32)}`);
 const PRIVATE_TOKEN = '5e'.repeat(32);
 const OTHER_TOKEN = '7a'.repeat(32);
 const PARAMS = btoa('midnight:ledger-parameters[v8]:stand-in');
@@ -69,7 +71,6 @@ const setUp = async () => {
   });
   let lastBuilt: { nonce: string; token: string; value: string } | null = null;
   const service: VaultService = {
-    keys: async () => ({ committee: null, why: null, readers: [] }),
     deploy: async () => {
       throw new Error('no deploy');
     },
@@ -148,10 +149,12 @@ const setUp = async () => {
     afterPayment: refuse,
     stepKept: refuse,
     /* A deposit reads the account's count of removals at the block it is built on: none here. */
-    startStanding: async () => ({ standing: { adopted: true, removals: 0 } }) as never,
+    startStanding: async () =>
+      standIn<Awaited<ReturnType<VaultBuilderClient['startStanding']>>>({ standing: { adopted: true, removals: 0 } }),
     confirmPayment: refuse,
     setNonceSecret: refuse,
     writeSecretCopy: refuse,
+    sealingKeys: refuse,
     proposalIdentity: refuse,
     vouchedRunIdentity: refuse,
     companyWide: refuse,
@@ -164,9 +167,9 @@ const setUp = async () => {
     ownSeat: refuse,
     spendingPolicyKeys: refuse,
     spendingPolicyKeysOfEach: refuse,
+    retiredSeatKeys: refuse,
     policyBarKey: refuse,
     clearRun: refuse,
-    periodTotal: refuse,
     runCharged: refuse,
     lastRecovery: refuse,
     anchorHeads: refuse,
@@ -178,10 +181,20 @@ const setUp = async () => {
     runsOutrun: refuse,
     invitedSeats: refuse,
     seatInvited: refuse,
+    sealToSeat: refuse,
+    payKeyWraps: refuse,
+    payKeyCommitmentOf: refuse,
+    payKeyLinkedFrom: refuse,
     anchor: refuse,
     recoverAnchor: refuse,
     accountCallChain: refuse,
     secretIsTheVaults: async () => true,
+    depositCoin: async (i) => ({
+      coin: { nonce: 'ee'.repeat(32), token: i.money.token, value: i.money.value },
+      sender: '1',
+      secretMadeAt: 0,
+      removals: 0
+    }),
     deposit: async (i) => {
       lastBuilt = i.coin;
       log.push(`built ${i.coin.token.slice(0, 2)} ${i.coin.value}`);
@@ -191,7 +204,7 @@ const setUp = async () => {
     readTransaction: async () => ({
       identifiers: [],
       timeToLive: Date.now() + 60 * 60_000,
-      calls: [{ address: VAULT, entryPoint: 'deposit', segments: [0] }],
+      ...asTheLedgerReads([{ address: VAULT, entryPoint: 'deposit', segments: [0] }]),
       coinsForContracts: [{ contract: VAULT, commitment: `out:${lastBuilt!.nonce}` }],
       publicTakes: []
     })
@@ -199,16 +212,22 @@ const setUp = async () => {
   const kept = new Map<WireRecord, MemorySealedPoolStore>();
   const records = (r: WireRecord) => kept.get(r) ?? kept.set(r, new MemorySealedPoolStore()).get(r)!;
   const wrapping = recordsKeypairFrom(new Uint8Array(32).fill(9));
+  const ada = aSeat(9);
   const inFlight = new Map<string, SealedInFlight>();
   const doors = {
-    sleep: async () => {},
+    sleep: async (): Promise<void> => undefined,
     waitMs: 3,
     everyMs: 1,
     service,
     records,
-    me: { signerId: 'ada', wrappingSecret: wrapping.secret, companyKey: new Uint8Array(32).fill(9) },
+    me: {
+      signerId: ada.seat,
+      wrappingSecret: wrapping.secret,
+      companyKey: new Uint8Array(32).fill(9),
+      ownCopy: ada.open
+    },
     myRecordsKey: 'ff'.repeat(32) as Hex,
-    signers: async () => [{ id: 'ada', wrappingPublicKey: wrapping.publicKey }],
+    signers: async () => [{ id: ada.seat, wrappingPublicKey: wrapping.publicKey }],
     company: LABEL,
     account: ACCOUNT,
     builder,
@@ -233,11 +252,17 @@ const setUp = async () => {
     }),
     inFlight: sealedOnThisDevice<DepositInFlight>(
       inFlightInMemory(inFlight),
-      { signerId: 'ada', wrappingSecret: wrapping.secret },
+      { signerId: ada.seat, wrappingSecret: wrapping.secret },
       'deposit'
     ) as DepositsInFlight
   };
-  await openCompanyVaultPool(doors, VAULT, async () => {});
+  /* The vault's secret is sealed to Ada's seat alone, the one reader her wallet read. */
+  await openCompanyVaultPool(
+    doors,
+    VAULT,
+    async (): Promise<void> => undefined,
+    async () => [readerOf(ada)]
+  );
   return { log, doors, records };
 };
 
@@ -288,14 +313,14 @@ describe('A DEPOSIT FROM A SOURCE', () => {
         return { transaction: 'T', leaves: [] };
       }, REGISTRY);
       /* RED WHEN: the source's refusal or the amount is asked after the vault's step has chosen and filed a coin. */
-      const e = await depositFromSource(doors, VAULT, source, brought).catch((x: Error) => x);
+      const e = await depositFromSource(doors, VAULT, source, brought).catch((x: unknown) => x);
       /* RED WHEN: the source's own check is gone, and the asset registry's refusal, worded for a payment, reaches the screen. */
-      expect((e as Error).message, why).toMatch(
+      expect(messageOf(e), why).toMatch(
         brought.value === 0n
           ? /^an amount of nothing is not a deposit/
           : /^PUB cannot be put into a vault privately\. Nothing was sent\. Choose a token that can be held privately\.$/
       );
-      expect((e as Error).message, why).not.toMatch(/pa(id|y)(ment| out)/i);
+      expect(messageOf(e), why).not.toMatch(/pa(id|y)(ment| out)/i);
       expect(log, why).toEqual([]);
       expect(await records('deposit-journal').get(VAULT), why).toBeNull();
     }
@@ -334,8 +359,9 @@ describe('A DEPOSIT FROM A SOURCE', () => {
   it('A SOURCE THAT ENDS IN A STEP THIS PAGE DOES NOT HAVE IS REFUSED BEFORE ITS MONEY IS ASKED', async () => {
     const { log, doors, records } = await setUp();
     let asked = false;
-    const unknown = {
-      endsIn: 'somewhere-else',
+    const unknown: DepositSource = {
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- a step the type does not name: the refusal under test
+      endsIn: 'somewhere-else' as DepositSource['endsIn'],
       money: () => {
         asked = true;
         return { token: OTHER_TOKEN as Hex, value: 1n };
@@ -344,7 +370,7 @@ describe('A DEPOSIT FROM A SOURCE', () => {
         log.push('paid');
         return { transaction: 'T', leaves: [] };
       }
-    } as unknown as DepositSource;
+    };
     /* RED WHEN: a source is sent down the private step whatever step it says it ends in. */
     await expect(depositFromSource(doors, VAULT, unknown, { code: PRIVATE_TOKEN, value: 1n })).rejects.toThrow(
       /cannot make this kind of deposit/

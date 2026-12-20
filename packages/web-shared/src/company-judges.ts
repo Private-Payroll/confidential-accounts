@@ -9,14 +9,16 @@ import type { ProposalIdentityOf } from '../../../src/core/invitation.js';
 import type { RefusedEntry } from '../../../src/core/roster-record.js';
 import type { Account, SealedAccount } from '../../../src/core/types.js';
 import type { SealedCompanyRecord } from '../../../src/midnight/sealed-record-wire.js';
+import type { PayKeyCopy } from '../../../src/midnight/seat-directory.js';
 import { builderAnswersOf, type OpeningAsked } from './builder-answers-kept.js';
 import {
   type CompanyKeyHere,
   companyKeyHere,
   type CompanyKeyHereOptions,
   CompanyKeyNotOpened,
-  keysInTheFilings
+  type PayKeyCircuitsAsked
 } from './company-key-here.js';
+import { keysInTheFilings } from './company-keys-in-the-filings.js';
 import type { HeldReader } from './company-view.js';
 import {
   type HeldDoorsHere,
@@ -111,6 +113,8 @@ interface CompanyJudgeDoors {
     account: AccountAddress
   ) => Promise<{ readonly indexerUri: string; readonly indexerWsUri: string } | null>;
   readonly builder: () => Promise<VaultBuilderClient>;
+  /** The account's pay-key circuits: the page asks its worker, the wallet runs them itself. */
+  readonly payKeyCircuits: PayKeyCircuitsAsked;
   /**
    * This device's seat on a company, by its public halves only, or null: its signer id and signing public key. A judge
    * reads with these and never with a seat's secret, on the page and in the wallet alike.
@@ -122,6 +126,13 @@ interface CompanyJudgeDoors {
   readonly released: (companyId: string) => Hex | null;
   /** Asks for the released company key when none is held yet; null when it cannot be had. */
   readonly askReleased: (companyId: string) => Promise<Hex | null>;
+  /**
+   * This seat's pay key opened from its copy, by the wallet, asked only when `ask`; absent where no seat is held.
+   * @throws CompanyKeyNotOpened when the wallet released none and was not asked
+   */
+  readonly payKeyOpened?: (companyId: string, copy: PayKeyCopy, ask: boolean) => Promise<Hex | null>;
+  /** Every chain epoch's pay key this seat opens from its own wrap (`CompanyKeyDoors.chainPayKeys`); absent where no seat is held. */
+  readonly chainPayKeys?: (companyId: string) => Promise<readonly Hex[]>;
   /** This device's own copy of the records' tree as it anchored them. */
   readonly treeKept: () => TreeKept;
   /** Opens the company's roster as this device believes it (`openAccountWith`, or the page's own). */
@@ -147,6 +158,12 @@ interface CompanyJudgeDoors {
   /** Throws what this device throws for a company that has no account on the chain yet. */
   readonly noAccount: () => never;
 }
+
+/* A device that holds no seat opens no copy of a pay key. */
+const payKeyOpenedFor =
+  (d: Pick<CompanyJudgeDoors, 'payKeyOpened'>, companyId: string, ask: boolean) =>
+  async (copy: PayKeyCopy): Promise<Hex | null> =>
+    d.payKeyOpened === undefined ? null : d.payKeyOpened(companyId, copy, ask);
 
 /** What a roster is opened with: the company's view, and this device's seat and served key. */
 type RosterDoors = Pick<CompanyJudgeDoors, 'view' | 'keysFor' | 'servedKeyFor'>;
@@ -202,6 +219,7 @@ async function rosterReadWith(
         holders: () => holders(label, account),
         anchored: anchored(rec.id, label, account),
         leaves: leaves(label, account),
+        retiredOnChain: (seats) => judgeReadsOf(d, rec.id).retiredOnChain(seats),
         ...(invitedSeats === undefined ? {} : { invitedSeats: invitedSeats(label, account) }),
         ...(identity === undefined ? {} : { proposalIdentity: identity })
       },
@@ -281,14 +299,10 @@ function chainReadsOf(d: CompanyJudgeDoors) {
   };
 
   /** The company's key of each epoch, found in its directory's filings and each one checked there before it is used. */
-  const keysFoundFor = async (
-    companyId: string,
-    sealed: SealedAccount,
-    released: () => Promise<Hex | null> = async () => d.released(companyId)
-  ): Promise<CompanyKeys> =>
+  const keysFoundFor = async (companyId: string, sealed: SealedAccount, ask = false): Promise<CompanyKeys> =>
     keysInTheFilings(companyId, await readsFor(companyId).filings(), {
       served: async () => d.servedKeyFor(sealed),
-      released
+      payKeyOpened: payKeyOpenedFor(d, companyId, ask)
     });
 
   /** How the anchor vouches for a run: its approved proposal, opened under the company's keys, and its identity worked out by the builder. */
@@ -358,6 +372,12 @@ function chainReadsOf(d: CompanyJudgeDoors) {
     async (openings) =>
       (await builderAnswersOf(await d.builder()).openings(account, openings)).map((o) => o.leaf);
 
+  /** What the account recorded for each seat's retirement, read through the company's view (`JudgeReads.retiredOnChain`). */
+  const retiredOnChainFor =
+    (companyId: string, company: CompanyLabel, account: AccountAddress): DirectoryHereDeps['retiredOnChain'] =>
+    (seats) =>
+      readsFor(companyId, { company, account }).retiredOnChain(seats);
+
   /** A proposal's identity from its change and salt, worked out by the builder with the account's own functions, asked once on this device. */
   const identityHere: ProposalIdentityOf = async (change, salt) =>
     builderAnswersOf(await d.builder()).proposalIdentity(change, salt);
@@ -391,6 +411,7 @@ function chainReadsOf(d: CompanyJudgeDoors) {
     anchoredHere,
     anchoredForAReader,
     leavesFor,
+    retiredOnChainFor,
     identityHere,
     invitedSeatsFor
   };
@@ -412,6 +433,7 @@ function directoryDepsOf(d: CompanyJudgeDoors, c: ChainReads) {
     holders: () => c.readsFor(companyId, { company, account }).holders(),
     anchored: c.anchoredHere(companyId, company, account),
     leaves: c.leavesFor(account),
+    retiredOnChain: c.retiredOnChainFor(companyId, company, account),
     invitedSeats: c.invitedSeatsFor(company, account, companyId),
     proposalIdentity: c.identityHere
   });
@@ -495,7 +517,7 @@ const openingOfFor =
       `${unreleased ?? 'asked'}:${'signingPublicKey' in material ? 'shown' : 'signs'}:${signingPublicKey}`,
       {
         directoryForKeys: async () =>
-          deps(await c.keysFoundFor(companyId, sealed, released), async () => ({ signers: [] })),
+          deps(await c.keysFoundFor(companyId, sealed, !quietly), async () => ({ signers: [] })),
         companyKeys: (directory) =>
           companyKeyHere(
             {
@@ -504,8 +526,9 @@ const openingOfFor =
               records: { directory },
               filings: () => c.readsFor(companyId).filings(),
               served: async () => d.servedKeyFor(sealed),
-              released: () => d.released(companyId),
-              askTheWallet: quietly ? async () => null : released,
+              ...(d.chainPayKeys === undefined ? {} : { chainPayKeys: () => d.chainPayKeys!(companyId) }),
+              payKeyOpened: (copy, ask) => payKeyOpenedFor(d, companyId, ask)(copy),
+              payKeyCircuits: d.payKeyCircuits,
               /* A press asks the wallet for the key the grants open with; a quiet read uses the one released, and pauses without it. */
               revoked: () =>
                 revokedAtHere({
@@ -516,7 +539,6 @@ const openingOfFor =
                   signingPublicKey
                 })
             },
-            undefined,
             unreleased === undefined ? {} : { unreleased }
           ),
         roster: (companyKeys) => openedWith(sealed, () => companyKeys()),

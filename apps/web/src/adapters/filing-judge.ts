@@ -1,54 +1,49 @@
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
 import type { WalletIndexer } from 'midnight-identity/profile/unlock';
-import type { Hex } from '../../../../src/core/crypto.js';
-import type { Account, SealedAccount } from '../../../../src/core/types.js';
-import {
-  companyKeyReleasedFor,
-  companyKeysForVaults,
-  seatHeldHere,
-  viewingKeyFor,
-  watchCompanyKeyReleased,
-  type OpenedAccount
-} from 'vaults-web-shared/keyring.js';
-import type { CompanyKeyHere } from 'vaults-web-shared/company-key-here.js';
-import type { CompanyKeys } from '../../../../src/core/company-key.js';
-import { signersCheckNoted, type RosterReads } from 'vaults-web-shared/roster-here.js';
-import type { DirectoryRead } from 'vaults-web-shared/vault-page-doors.js';
-import { readsJoinedIn, type FreshJudge, type ReadsThroughTheView } from 'vaults-web-shared/http-sealed-pool-store.js';
-import { treeKeptHere } from 'vaults-web-shared/tree-kept-here.js';
 import { companyJudges, openAccountWith, seatsAdmittedWith } from 'vaults-web-shared/company-judges.js';
+import { type CompanyKeyHere, payKeyCircuitsOf } from 'vaults-web-shared/company-key-here.js';
+import { watchReadsStale } from 'vaults-web-shared/company-reads-stale.js';
 import type { JudgeView } from 'vaults-web-shared/company-view-judges.js';
 import {
   accountOnPage,
   indexerOnPage,
+  type OnTheChain,
   onTheChain,
   openOnPage,
+  type PageDoors,
   vaultOnPage,
   vaultRoundOnPage,
-  whereOnTheChainIn,
-  type OnTheChain,
-  type PageDoors
+  whereOnTheChainIn
 } from 'vaults-web-shared/company-view-on-page.js';
+import { type FreshJudge, readsJoinedIn, type ReadsThroughTheView } from 'vaults-web-shared/http-sealed-pool-store.js';
+import {
+  companyKeyReleasedFor,
+  companyKeysForVaults,
+  companyNamedFor,
+  type OpenedAccount,
+  ownPayKeyReleasedFor,
+  seatHeldHere,
+  viewingKeyFor,
+  watchCompanyKeyReleased
+} from 'vaults-web-shared/keyring.js';
+import { payKeyReleasedHere } from 'vaults-web-shared/own-copy-opened.js';
+import { type RosterReads, signersCheckNoted } from 'vaults-web-shared/roster-here.js';
+import { treeKeptHere } from 'vaults-web-shared/tree-kept-in-the-browser.js';
+import type { DirectoryRead } from 'vaults-web-shared/vault-page-doors.js';
 import type { VaultOnChainOnTheWire } from 'vaults-web-shared/vault-worker-client.js';
-import { watchReadsStale } from 'vaults-web-shared/company-reads-stale.js';
-import { Fault, FAULT } from '../faults.js';
+
+import type { CompanyKeys } from '../../../../src/core/company-key.js';
+import { servedAccountOf } from '../../../../src/core/company-records-served.js';
+import type { Hex } from '../../../../src/core/crypto.js';
+import type { Account, SealedAccount } from '../../../../src/core/types.js';
+import { FAULT, Fault } from '../faults.js';
 import { ACCOUNT_ORIGIN } from './session.js';
 import { theVaultBuilder } from './vault-builder.js';
 
 /* Why a company did not open here, as a code: handed on with the company read, so a list loads it with this file. */
 export { ACT_REFUSAL, refusalOf } from './refusals.js';
 
-/*
- * WHO THIS PAGE BELIEVES FILED A COMPANY'S RECORDS, the one way every screen
- * asks it: the judges every device reads a company with (`companyJudges`),
- * built for one view of the company (company-view-on-page.ts) from this page's
- * doors - the view itself, which reads the company's service and asks the
- * person's own wallet who holds the account once for every judge of the
- * opening (with no press: nothing is signed), this page's vault worker and
- * what the wallet read from the saved keys for this tab (each seat's public
- * halves, each company's viewing key it opened). What is built on the
- * company's directory is built once for the view and goes with it.
- */
+/* The judges every device reads a company with, built for one view of it from this page's doors: the view, the vault worker and what the wallet read from the saved keys. */
 
 /** One company as one opening of a screen on this page reads it. */
 export type PageView = JudgeView;
@@ -63,14 +58,19 @@ export const ENDED = {
 type Judges = ReturnType<typeof companyJudges>;
 const judgesFor = new WeakMap<PageView, Judges>();
 
-/**
- * How a record store reaches the company's records on this page: through the opening's view alone, for reads only. The
- * page files nothing through a store, so the reach carries no way to file, and a store that could file cannot be made
- * over it. A body newer than the view's held answer is judged once more over a fresh one (the view's `heldAgain`).
- */
+/** How a record store reaches the company's records here: through the opening's view alone, for reads only, so it carries no way to file. */
 export const storeReachIn = (view: PageView): ReadsThroughTheView => {
   const { vaultRecord, companyRecord, company, heldAgain } = readsJoinedIn({ current: () => view });
   return { vaultRecord, companyRecord, company, heldAgain };
+};
+
+const isSealedAccount = (v: unknown): v is SealedAccount => typeof v === 'object' && v !== null;
+
+/** The company's account as the service keeps it, read once for the view; it does not wait for the wallet. */
+export const sealedIn = async (view: PageView): Promise<SealedAccount> => {
+  const account = await accountOnPage(view);
+  if (!isSealedAccount(account)) throw new Fault(FAULT.serviceAnsweredNoAccount);
+  return account;
 };
 
 /* Each door reaches its module at the moment it is used, never when this file loads. */
@@ -102,11 +102,20 @@ function judgesOf(view: PageView): Judges {
     view: onlyItsOwn(view),
     indexer: () => indexerOnPage(view),
     builder: () => theVaultBuilder(),
+    payKeyCircuits: payKeyCircuitsOf(() => theVaultBuilder()),
     keysFor: (companyId) => seatHeldHere(companyId),
     /* This seat's served copy of the company's key, as the wallet opened it, only ever checked against the directory before it is used. */
     servedKeyFor: viewingKeyFor,
     released: (companyId) => companyKeyReleasedFor(companyId),
     askReleased: async (companyId) => (await companyKeysForVaults(companyId, ACCOUNT_ORIGIN)).companyKey as Hex,
+    payKeyOpened: async (companyId, copy, ask) => {
+      const { account } = await companyNamedFor(companyId);
+      if (account === null) return null;
+      return payKeyReleasedHere(copy, {
+        held: () => ownPayKeyReleasedFor(companyId),
+        ask: ask ? (copies) => companyKeysForVaults(companyId, ACCOUNT_ORIGIN, undefined, undefined, [], copies) : null
+      });
+    },
     treeKept: () => treeKeptHere(),
     openAccount: (...a) => openAccountWith(roster, ...a),
     seatsAdmittedFor: (...a) => seatsAdmittedWith(roster, ...a),
@@ -118,19 +127,10 @@ function judgesOf(view: PageView): Judges {
   return judges;
 }
 
-/**
- * A new view of `companyId`, for one opening of a screen: the screen holds it, hands it to every tile, hook and action
- * of the opening, and ends it. `where`, when the opener already has it, is where the company is on the chain, so the
- * view finds it there without reading the company's account (`openOnPage`).
- */
+/** A new view of `companyId` for one opening of a screen; `where`, when known, saves the view reading the account to find the company. */
 export const openViewOf = (companyId: string, where?: OnTheChain): PageView => openOnPage(companyId, pageDoors, where);
 
-/**
- * `read` through a view of `companyId` opened for it alone and ended when it is done: a read no screen's opening
- * makes (each company in the list of the person's companies, a deposit that runs on whatever the screen does), and a
- * read made again after an action in the wallet ended the screen's view. `listedAs`, a row of the person's companies
- * the opener already has, names where the company is on the chain, so the view reads no account to find it.
- */
+/** `read` through a view of `companyId` opened for it alone and ended when done; `listedAs`, a row of the person's companies, names where it is. */
 export const readThroughAViewOf = async <T>(
   companyId: string,
   read: (view: PageView) => Promise<T>,
@@ -144,11 +144,7 @@ export const readThroughAViewOf = async <T>(
   }
 };
 
-/**
- * Tells `ends` each time the screen's view of `companyId` must end under it, with why, and whether the screen opens
- * another: the wallet released the company's key, an action in the wallet ran on the company or somebody signed in
- * (it opens another); the sign-in ended (it does not: nobody is signed in to read as). Returns the way to stop.
- */
+/** Tells `ends` each time the screen's view of `companyId` must end, with why and whether the screen opens another; returns the way to stop. */
 export const watchViewEndsFor = (companyId: string, ends: (why: string, again: boolean) => void): (() => void) => {
   const stops = [
     watchCompanyKeyReleased((accountId) => {
@@ -163,14 +159,7 @@ export const watchViewEndsFor = (companyId: string, ends: (why: string, again: b
   };
 };
 
-/** The company's account as the service keeps it, read once for the view; it does not wait for the wallet. */
-export const sealedIn = async (view: PageView): Promise<SealedAccount> => (await accountOnPage(view)) as SealedAccount;
-
-/**
- * The company as the wallet is asked to name it: its record, its label and its account on the chain, as the page's
- * view of it reads them from the service's record of it; the wallet checks them on the chain itself before it acts.
- * Null for a company with no account on the chain yet.
- */
+/** The company as the wallet is asked to name it: its record, label and account on the chain; null while it has no account there. */
 export const namedIn = async (view: PageView): Promise<{ record: string; company: string; account: string } | null> => {
   const where = await onTheChain(view);
   return where === null ? null : { record: view.company, company: where.company, account: where.account };
@@ -208,6 +197,10 @@ export const openedHere = (view: PageView, sealed: SealedAccount): Promise<Opene
 /** The company opened as a page load reads it: the wallet is never asked (`openedQuietlyHere`). */
 export const openedQuietly = (view: PageView, sealed: SealedAccount): Promise<OpenedAccount | null> =>
   signersCheckNoted(() => judgesOf(view).openedQuietlyHere(sealed), sealed.id);
+
+/** A listed company's row, read as the service serves an account, then opened as `openedQuietly` opens it. @throws when the row is not an account. */
+export const openedFromRow = async (view: PageView, row: unknown): Promise<OpenedAccount | null> =>
+  openedQuietly(view, servedAccountOf(row));
 
 /** Whether a filing's signer is one the company's directory believes, as this page reads it. */
 export const filingJudgeFor = (

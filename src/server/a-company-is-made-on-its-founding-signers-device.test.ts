@@ -14,6 +14,7 @@ import { PostgresSessionStore } from '../db/postgres-sessions.js';
 import { PostgresStore } from '../db/postgres-store.js';
 import { contractsKept } from '../db/system-views.js';
 import { PostgresCompanyRecords } from '../db/vault-records.js';
+import { accountStartOf, assetBlindingOf } from '../midnight/commitments.js';
 import { signCompanyFiling } from '../midnight/sealed-record-wire.js';
 import { companyLabelFrom } from '../testing/branded-ids.js';
 import { freshDatabase } from '../testing/fresh-store.js';
@@ -33,6 +34,7 @@ const OTHER_LABEL = companyLabelFrom(`co_${'4d'.repeat(32)}`);
 const PERSON = 'usr_founder';
 const KEY = { tag: 'schnorr' as const, value: '7a'.repeat(32) };
 const LEAF = '4e'.repeat(32);
+const FIRST_PAY_KEY: Hex = `${'2a'.repeat(31)}00`;
 
 /** The founding seat's signing secret each company made here was signed with, for a test that signs another of its records. */
 const SEAT_SECRET = new WeakMap<CompanyFounded, Hex>();
@@ -44,7 +46,10 @@ const madeHere = (over: { label?: CompanyLabel; userId?: string } = {}): Company
     userId: over.userId ?? PERSON,
     label: over.label ?? LABEL,
     seat: { signingPublicKey: signing.publicKey, wrappingPublicKey: newWrappingKeypair().publicKey, leaf: LEAF },
-    signingSecret: signing.secret
+    signingSecret: signing.secret,
+    firstPayKey: FIRST_PAY_KEY,
+    assetBlindingOf,
+    startOf: accountStartOf
   });
   SEAT_SECRET.set(f, signing.secret);
   return f;
@@ -119,12 +124,13 @@ describe("A COMPANY ITS FOUNDING SIGNER'S DEVICE MADE", () => {
     expect(answer).toEqual({ status: 201, body: { account: { id: f.account.id }, state: 'made' } });
     /* RED WHEN: the record kept is not the one the device sealed, or does not say which ledger it is on. */
     expect(await s.read(f.account.id, (r) => r.getAccount())).toEqual({ ...f.account, wiring: 'chain' });
-    /* RED WHEN: the account would be read against another seat, key or label than the device made and the wallet gave. */
+    /* RED WHEN: the account would be read against another seat, key, label or starting commitments than the device made. */
     expect(await s.read(f.account.id, (r) => r.getAccountOpening())).toEqual({
       accountId: f.account.id,
       foundingKey: KEY,
       foundingLeaf: LEAF,
-      companyLabel: LABEL
+      companyLabel: LABEL,
+      ...f.start
     });
     /* RED WHEN: the first state or roster kept is not the record the device sealed and its founding seat signed. */
     expect(await s.filed()).toEqual([f.state, f.roster]);
@@ -219,7 +225,11 @@ describe("A COMPANY ITS FOUNDING SIGNER'S DEVICE MADE", () => {
     const seat = newSeatKeys({ tag: 'schnorr', value: '4c'.repeat(32) });
     const secretOfTheSeat = Object.keys(seat).filter((k) => !k.endsWith('PublicKey'));
     /* RED WHEN: the device makes a secret under a name the service's refusal does not know, so it would be carried as an unknown field and not refused as a secret. */
-    for (const name of [...secretOfTheSeat, ...Object.keys(newStateBlinding()), 'viewingKey']) {
+    for (const name of [
+      ...secretOfTheSeat,
+      ...Object.keys(newStateBlinding(assetBlindingOf, `${'2a'.repeat(31)}00`)),
+      'viewingKey'
+    ]) {
       expect(secretCarried({ founding: { [name]: 'aa' } }), name).toBe(name);
     }
     expect(secretOfTheSeat.length).toBeGreaterThan(0);
@@ -454,7 +464,10 @@ describe('THE ONE SEALING CODE', () => {
       userId: PERSON,
       label: LABEL,
       seat: { signingPublicKey: signing.publicKey, wrappingPublicKey: wk.publicKey, leaf: LEAF },
-      signingSecret: signing.secret
+      signingSecret: signing.secret,
+      firstPayKey: FIRST_PAY_KEY,
+      assetBlindingOf,
+      startOf: accountStartOf
     });
     const viewingKey = unwrapKey(f.account.wrappedKeys[0]!, wk.secret) as Hex;
     /* RED WHEN: the record is sealed some other way than the one opener reads. */
@@ -468,11 +481,10 @@ describe('THE ONE SEALING CODE', () => {
       unseal(sealState(opened.state, opened.blinding, viewingKey, 0).sealed, viewingKey)
     );
     expect(opened).toEqual(ours);
-    expect(Object.keys(newStateBlinding()).sort()).toEqual(Object.keys(opened.blinding).sort());
-    expect(opened.blinding.payoutSeeds).toEqual([{ epoch: 0, seed: expect.stringMatching(/^[0-9a-f]{64}$/u) }]);
-    expect(
-      new Set([opened.blinding.assetBlinding, opened.blinding.payRecordKey, opened.blinding.payoutSeeds[0]!.seed]).size
-    ).toBe(3);
+    expect(Object.keys(newStateBlinding(assetBlindingOf, `${'2a'.repeat(31)}00`)).sort()).toEqual(
+      Object.keys(opened.blinding).sort()
+    );
+    expect(new Set([opened.blinding.assetBlinding, opened.blinding.payRecordKey]).size).toBe(2);
   });
 });
 
@@ -520,7 +532,8 @@ describe('THE ONE WAY A COMPANY IS CREATED ON A CHAIN', () => {
         accountId: f.account.id,
         foundingKey: KEY,
         foundingLeaf: '5f'.repeat(32),
-        companyLabel: LABEL
+        companyLabel: LABEL,
+        ...f.start
       })
     );
     /* RED WHEN: a creation goes on to keep its state and its company under an id another creation has already opened. */

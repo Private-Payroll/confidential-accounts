@@ -2,16 +2,13 @@
  * The company's roster (who holds a seat, their keys, leaf and vault keys) read and filed from this seat's own device.
  * Any seat files the roster whole, so each entry is believed only on its own signer's witnesses, never on who filed it.
  */
-
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
 
 import { openAccount } from '../../../src/core/account.js';
-import { answerOpenedWith } from '../../../src/core/answer-opened.js';
 import type { KeysHeld } from '../../../src/core/company-key.js';
 import { SERVED, servedOr, servedProposalsOf } from '../../../src/core/company-records-served.js';
 import { type Hex, signingPublicKeyOf } from '../../../src/core/crypto.js';
 import { FOUNDING_KEY_EPOCH, foundingStateRefusal, stateRecordId } from '../../../src/core/founding-state.js';
-import { invitationsByAddressIn, seatInvitationIn } from '../../../src/core/proposal-filing.js';
 import {
   believedSigners,
   foundingRosterRefusal,
@@ -23,34 +20,47 @@ import {
   seatsNotBelieved,
   seatsStaying as stayingIn
 } from '../../../src/core/roster-record.js';
-import { refuseASeatKeyNotFromTheInvitee } from '../../../src/core/seat-invite-proof.js';
-import type { Account, PendingSignerPayload, SealedAccount, SealedProposal, Signer } from '../../../src/core/types.js';
+import type { Account, SealedAccount, Signer } from '../../../src/core/types.js';
 import { messageOf } from '../../../src/core/what-was-thrown.js';
-import { companyRecordEntry, type ManifestEntryBody } from '../../../src/midnight/record-manifest.js';
-import { heldStandingOf, type RecordsHeld } from '../../../src/midnight/records-held.js';
+import { companyRecordEntry, type ManifestEntryBody, recordKeyOf } from '../../../src/midnight/record-manifest.js';
+import { heldStandingOf } from '../../../src/midnight/records-held.js';
 import {
   fromCompanyWire,
   type SealedCompanyRecord,
   verifiedCompanyFiler
 } from '../../../src/midnight/sealed-record-wire.js';
-import { companyRecordKey, type DirectorySeat, filingRefusalOf } from '../../../src/midnight/seat-directory.js';
+import { companyRecordKey, filingRefusalOf } from '../../../src/midnight/seat-directory.js';
 import { carriedEntriesEntered } from './carried-entries-entered.js';
-import { signedByASeatHeld } from './invitation-signed-by-a-seat.js';
 import { keysByPurpose } from './keys-by-purpose.js';
-import { notePreparing } from './read-bound.js';
 import type { RecordsEntered } from './record-entered-here.js';
+import { leftHere, pastItsBoundaryHere } from './record-refused-here.js';
 import { boundFrom, carriedOn } from './roster-entries-carried.js';
 import { provedSeatsOf, rosterFilerJudged } from './roster-filer-here.js';
-import { seatingRefusedHolding } from './roster-seating-refused.js';
+import {
+  ACCOUNT_NOT_READ,
+  AccountNotServed,
+  classOf,
+  NO_ROSTER_RECORD,
+  type OwnUnentered,
+  ROSTER_CHECK,
+  RosterNotBelieved,
+  type RosterReadHeld,
+  signersCheckNoted
+} from './roster-not-believed.js';
+import { type ProposalOpened, refuseASeatLeftOut, seatsWaitedFor, unnamedIn } from './roster-seat-left-out.js';
 import { rosterServiceOf, type RosterViewHeld } from './roster-through-the-view.js';
-import { aReadNotMade, PROPOSALS_NOT_READ, SEAT_READ_STOP, seatsTakenAsked } from './seat-not-read-on-the-chain.js';
-import { invitationRefusalHere, type SeatingReads } from './seat-request-here.js';
-import { directoryHere, type DirectoryHereDeps, filingRefusalCodeOf, passedOverSaid } from './vault-page-doors.js';
+import { directoryHere, type DirectoryHereDeps, filingRefusalCodeOf } from './vault-page-doors.js';
 
-export { provedSeatsOf };
-
-/** A proposal as the service serves it, enough to open the invitation an add-signer proposal carries. */
-type ProposalOpened = Pick<SealedProposal, 'accountId' | 'sealed'> & Partial<Pick<SealedProposal, 'keyEpoch'>>;
+export {
+  ACCOUNT_NOT_READ,
+  AccountNotServed,
+  NO_ROSTER_RECORD,
+  provedSeatsOf,
+  ROSTER_CHECK,
+  RosterNotBelieved,
+  signersCheckNoted
+};
+export type { RosterReadHeld };
 
 /** What reading and filing the roster from this device needs. */
 export interface RosterDoors {
@@ -75,167 +85,14 @@ export interface RosterDoors {
  * What a roster is believed against: directory filings, the chain as the person's wallet reads it, the anchored records
  * and the leaf this device makes of each opening. Nothing believed before is kept: the anchor refuses older bytes.
  */
-export type RosterReads = Pick<DirectoryHereDeps, 'filings' | 'holders' | 'anchored' | 'leaves'> &
+export type RosterReads = Pick<DirectoryHereDeps, 'filings' | 'holders' | 'anchored' | 'leaves' | 'retiredOnChain'> &
   Partial<Pick<DirectoryHereDeps, 'invitedSeats' | 'proposalIdentity'>>;
 
-/** The company as this device believes it; no committee, reader list or approver count is built while `notBelieved` is not empty. */
+/** The company as this device believes it; no committee or reader list is built while `notBelieved` is not empty. */
 export type BelievedAccount = Account & {
   readonly notBelieved: readonly string[];
   readonly attesting?: readonly Signer[];
 };
-
-/** The fixed sentence for an account the service served that is not one: no signer is read from it. */
-export const ACCOUNT_NOT_READ =
-  "The service's answer for this company's account is not an account, so this device read none of its signers. " +
-  "Reload the page; if it happens again, the service is not serving the company's records.";
-
-/** The fixed sentence for a company that has never filed its signers as a roster record: its signers are not read. */
-export const NO_ROSTER_RECORD =
-  "This company's signers have never been filed as a record a seat signed, so this device does " +
-  'not read them. A signer of the company opens it on their own device to file them.';
-
-/** One read of a roster version with everything it was held to: what the next version filed from here is built from. */
-export interface RosterReadHeld {
-  readonly here: Awaited<ReturnType<typeof directoryHere>>;
-  readonly roster: SealedCompanyRecord;
-  /** Whether the version is refused for who filed it: then nothing its entries do not bind is taken from it (`carriedHere`). */
-  readonly refusedForItsFiler: boolean;
-  readonly opened: Account;
-  readonly witnesses: RosterWitnesses;
-  readonly waited: ReadonlySet<string>;
-}
-
-/**
- * Which check of the company's signers refused, as a code a log can carry: the message may name what the service
- * served, so only this code, the classes of what stopped it and the code of a filer's reason are ever logged.
- */
-export const ROSTER_CHECK = {
-  noAccount: 'no-account',
-  noRoster: 'no-roster',
-  notOpened: 'roster-not-opened',
-  filerNotChecked: 'filer-not-checked',
-  filerNotBelieved: 'filer-not-believed',
-  seatUnnamed: 'seat-unnamed',
-  chainUnread: 'chain-unread',
-  seatingRefused: 'seating-refused'
-} as const;
-type RosterCheck = (typeof ROSTER_CHECK)[keyof typeof ROSTER_CHECK];
-
-/** Why the company's roster was not read on this device. Nothing was shown from it. */
-export class RosterNotBelieved extends Error {
-  /**
-   * The read a version filed from here follows: set only where the version is refused for who filed it, or for a seat the
-   * chain holds that it leaves out and nobody invited waits for; null for every other refusal.
-   */
-  readonly followable: RosterReadHeld | null;
-  /**
-   * Set only where the version is this device's own seat's filing, signed by it, newer than any the company's records
-   * name, and never entered in them: a refusal this seat lifts by entering it again (`rosterHere`).
-   */
-  readonly ownUnentered: OwnUnentered | null;
-  /** The check that refused, or null where the refusal was made outside the checks named in `ROSTER_CHECK`. */
-  readonly check: RosterCheck | null;
-  /**
-   * The class of each thing that stopped the check: the error opening the roster or reading the directory threw, or,
-   * for a seat left out, what kept each waiting request from being read as waited for. Names only, never a message.
-   */
-  readonly stoppedBy: readonly string[];
-  /**
-   * For a roster refused for its filer, the code of the reason (`filingRefusalCodeOf`): a fixed word such as `no-entry` or
-   * `newer-withheld`, never the reason's sentence. Null for every other refusal.
-   */
-  readonly because: string | null;
-  /**
-   * For a roster refused for its filer, the company's records as the refusing read held them: what another seat's
-   * device enters the version's carried entry against (`carriedEntriesEntered`). Null for every other refusal.
-   */
-  readonly records: RecordsHeld | null;
-  constructor(
-    why: string,
-    followable: RosterReadHeld | null = null,
-    ownUnentered: OwnUnentered | null = null,
-    said: {
-      readonly check?: RosterCheck;
-      readonly stoppedBy?: readonly string[];
-      readonly because?: string;
-      readonly records?: RecordsHeld;
-    } = {}
-  ) {
-    super(why);
-    this.name = 'RosterNotBelieved';
-    this.followable = followable;
-    this.ownUnentered = ownUnentered;
-    this.check = said.check ?? null;
-    this.stoppedBy = said.stoppedBy ?? [];
-    this.because = said.because ?? null;
-    this.records = said.records ?? null;
-  }
-}
-
-/** The class of a thing thrown, for a log: its name, never its message. */
-const classOf = (e: unknown): string => (e instanceof Error ? e.name : typeof e);
-
-/** The service served something for the company's account that is not one: no signer is read, and the step stops. */
-export class AccountNotServed extends Error {
-  constructor(options: { cause: unknown }) {
-    super(ACCOUNT_NOT_READ, options);
-    this.name = 'AccountNotServed';
-  }
-}
-
-/** The companies this page has already said have no account on the network yet, so each is said once. */
-const saidNoAccount = new Set<string>();
-
-/**
- * Reads a company's signers, writing a refusal's check, class, stop classes and reason code to the console report first.
- * Never the message, which can carry what the service served; a company with no account yet is said once per `about`.
- */
-export const signersCheckNoted = async <T>(read: () => Promise<T>, about?: string): Promise<T> => {
-  try {
-    return await read();
-  } catch (e) {
-    const said = e instanceof RosterNotBelieved ? e : null;
-    if (said?.check === ROSTER_CHECK.noAccount) {
-      if (about === undefined || !saidNoAccount.has(about)) {
-        if (about !== undefined) saidNoAccount.add(about);
-        notePreparing(
-          "checking the company's signers: not checked, because the company has no account on the network yet"
-        );
-      }
-      throw e;
-    }
-    const at = said === null ? 'stopped' : `refused at ${said.check ?? 'a check it does not name'}`;
-    const stopped = said === null || said.stoppedBy.length === 0 ? '' : `; stopped by ${said.stoppedBy.join(', ')}`;
-    const because = said === null || said.because === null ? '' : `; because ${said.because}`;
-    notePreparing(`checking the company's signers: ${at} (${classOf(e)})${stopped}${because}`);
-    throw e;
-  }
-};
-
-/** Why a waiting request was not read as waited for, when it was refused rather than stopped by a throw. */
-const INVITATION_REFUSED = 'invitation-refused';
-
-/** A roster with a seat it leaves out, read while the chain or the company's proposals could not be read: nothing is built from it until a read is made. */
-const CHAIN_UNREAD =
-  "This page could not check the network for a signer who took a seat the company's list leaves out. Nothing was changed. " +
-  'Reload the page to check again.';
-
-/** The same, where the person's wallet names no indexer to read the network through: reading again cannot resolve it. */
-const NO_INDEXER_TO_READ =
-  'Your wallet did not name the indexer it reads the network through, so whether someone invited to the company waits ' +
-  'for a seat its roster leaves out was not read, and nothing is built from the roster. Open your wallet, check its network, and reload the page.';
-
-/** A roster with a seat it leaves out, while the network shows a seating this device must not tell as any seat: reading again shows the same. */
-const SEATING_REFUSED =
-  'The network shows a seat taken on an invitation that this device cannot tie to that one invitation, so whether someone ' +
-  "invited waits for a seat the company's roster leaves out was not decided, and nothing is built from the roster. Reading again will not " +
-  'change it: the company removes the seat it did not mean, then reads again.';
-
-/** A roster version this seat filed that the company's records never named: the version, and whether nothing is anchored yet. */
-interface OwnUnentered {
-  readonly roster: SealedCompanyRecord;
-  readonly nothingAnchored: boolean;
-}
 
 /** The roster as this device read it: the believed company, every entry as filed, its version, and the entries not believed. */
 interface RosterRead {
@@ -251,75 +108,6 @@ interface RosterRead {
   /** What this read was held to, for the next version filed from here. */
   readonly held: RosterReadHeld;
 }
-
-/**
- * The seats the chain holds that someone invited is waiting for, each held to what an approving device holds it to.
- * Warning: a read that failed adds a stop word to `stopped` and no seat; a read not made is never nobody waiting.
- */
-const seatsWaitedFor = async (
-  sealed: SealedAccount,
-  viewingKey: KeysHeld,
-  seating: SeatingReads,
-  entered: readonly DirectorySeat[],
-  proposals: (() => Promise<readonly ProposalOpened[]>) | undefined,
-  stopped: string[]
-): Promise<Set<string>> => {
-  const seats = new Set<string>();
-  const admitted = (leaf: string): boolean => entered.some((x) => x.seat.toLowerCase() === leaf);
-  for (const box of sealed.pendingSigners ?? []) {
-    try {
-      const { value: payload, key } = answerOpenedWith<PendingSignerPayload>(viewingKey, box.sealed, sealed.id);
-      refuseASeatKeyNotFromTheInvitee(key, sealed.id, payload);
-      const leaf = payload.leafCommitment.toLowerCase();
-      if (admitted(leaf)) continue;
-      if ((await invitationRefusalHere(sealed, box, payload, seating)) === null) seats.add(leaf);
-      else stopped.push(INVITATION_REFUSED);
-    } catch (e) {
-      /* Such a request waits for no seat on this read. */
-      stopped.push(classOf(e));
-    }
-  }
-  const unanswered = seating.onTheChain
-    .map((x) => x.toLowerCase())
-    .filter((leaf) => !seats.has(leaf) && !admitted(leaf));
-  /* The proposals are asked for only when a seat the chain holds is neither admitted nor answered for. */
-  let served: readonly ProposalOpened[] = [];
-  if (unanswered.length > 0 && proposals !== undefined) {
-    try {
-      served = await proposals();
-    } catch {
-      stopped.push(PROPOSALS_NOT_READ);
-    }
-  }
-  for (const leaf of Array.isArray(served) ? unanswered : []) {
-    const invited = seatInvitationIn(served, sealed.id, viewingKey, leaf);
-    if (invited !== null && invited.terms.company === sealed.id && signedByASeatHeld(invited, seating.seats, true))
-      seats.add(leaf);
-  }
-  /* A seat taken by address is waited for when the account's history shows it is the one an invitation's own proposal took. */
-  const byAddress =
-    Array.isArray(served) && unanswered.some((leaf) => !seats.has(leaf))
-      ? invitationsByAddressIn(served, sealed.id, viewingKey).filter(
-          (x) => x.terms.company === sealed.id && signedByASeatHeld(x, seating.seats, true)
-        )
-      : [];
-  if (byAddress.length > 0) {
-    let took: Readonly<Record<string, string | null>> = {};
-    try {
-      took = await seatsTakenAsked(
-        seating.invitedSeats,
-        byAddress.map((x) => x.terms.proposal!.toLowerCase())
-      );
-    } catch (e) {
-      stopped.push(classOf(e));
-    }
-    for (const x of byAddress) {
-      const leaf = took[x.terms.proposal!.toLowerCase()]?.toLowerCase();
-      if (leaf !== undefined && unanswered.includes(leaf)) seats.add(leaf);
-    }
-  }
-  return seats;
-};
 
 /**
  * Every seat an active entry of the believed roster names, whether or not it has filed its own directory entry: a change
@@ -341,58 +129,13 @@ export async function seatsAdmittedHere(
   return seatsAdmittedIn(await rosterBelievedHere(sealed, viewingKey, d));
 }
 
-/** The seats the chain holds that no seated entry of `signers` names and nobody invited to them waits for. */
-const unnamedIn = (
-  signers: readonly Signer[],
-  seatsOnTheChain: readonly string[],
-  waited: ReadonlySet<string>
-): string[] =>
-  [...new Set(seatsOnTheChain.map((x) => x.toLowerCase()))].filter(
-    (seat) =>
-      !waited.has(seat) &&
-      !signers.some((x) => x.status === 'active' && (x.leafCommitment ?? '').toLowerCase() === seat)
-  );
-
-/** Refuses a roster that leaves out a seat the chain holds that nobody invited waits for, or whose waiting was not read. */
-const refuseASeatLeftOut = (
-  opened: Account,
-  witnesses: RosterWitnesses,
-  waited: ReadonlySet<string>,
-  stopped: readonly string[],
-  held: RosterReadHeld,
-  read: Awaited<ReturnType<typeof directoryHere>>
-): void => {
-  const missing = unnamedIn(opened.signers, stayingIn(witnesses), waited);
-  if (missing.length > 0 && stopped.includes(SEAT_READ_STOP.refused))
-    throw seatingRefusedHolding(
-      new RosterNotBelieved(SEATING_REFUSED, null, null, { check: ROSTER_CHECK.seatingRefused, stoppedBy: stopped }),
-      held,
-      missing
-    );
-  if (missing.length > 0 && aReadNotMade(stopped)) {
-    throw new RosterNotBelieved(
-      stopped.includes(SEAT_READ_STOP.noIndexer) ? NO_INDEXER_TO_READ : CHAIN_UNREAD,
-      null,
-      null,
-      { check: ROSTER_CHECK.chainUnread, stoppedBy: stopped }
-    );
-  }
-  if (missing.length > 0) {
-    const over = passedOverSaid(read);
-    throw new RosterNotBelieved(
-      `This device does not believe the company's roster it was given (it has no entry for ` +
-        `${missing.length} seat(s) the company's account holds on the chain, so it leaves a signer out). Nothing is ` +
-        `built from it. ${over === null ? 'Ask a signer of the company to open it on their own device.' : `The way past it: ${over}.`}`,
-      held,
-      null,
-      { check: ROSTER_CHECK.seatUnnamed, stoppedBy: stopped }
-    );
-  }
-};
+/** The roster's key as a seat's boundary counts it, and as the company's anchored records list its versions. */
+const ROSTER_BOUNDARY_KEY = companyRecordKey('roster', ROSTER_ID);
+const ROSTER_RECORD_KEY = recordKeyOf({ store: 'company', kind: 'roster', id: ROSTER_ID });
 
 /**
  * Whether the seat whose filing key is `filer` may not file version `version` of the roster, as this read believes the
- * directory; the one rule a roster's filer is judged by here.
+ * directory; the one rule a roster's filer is judged by here, as every other record's is (`refusalHere`).
  */
 export const filerRefusedHere = (
   here: Awaited<ReturnType<typeof directoryHere>>,
@@ -401,10 +144,13 @@ export const filerRefusedHere = (
 ): boolean => {
   const key = filer.toLowerCase() as Hex;
   const seat = here.dir.seats.find((x) => x.signingKey.toLowerCase() === key);
-  return (
-    (seat !== undefined && here.another.has(seat.seat)) ||
-    filingRefusalOf(here.dir, here.holders, key, 'roster', companyRecordKey('roster', ROSTER_ID), version) !== null
-  );
+  if (seat !== undefined && here.another.has(seat.seat)) return true;
+  if (pastItsBoundaryHere(here, key, ROSTER_BOUNDARY_KEY, version) !== null) return true;
+  /* A seat that left has its anchored version judged by its boundary alone; anything it has not anchored is refused. */
+  const anchoredLeft =
+    leftHere(here, key) &&
+    (here.records.history.get(ROSTER_RECORD_KEY) ?? []).some((x) => x.version === version && x.filedBy === key);
+  return !anchoredLeft && filingRefusalOf(here.dir, here.holders, key, 'roster', ROSTER_BOUNDARY_KEY) !== null;
 };
 
 /**

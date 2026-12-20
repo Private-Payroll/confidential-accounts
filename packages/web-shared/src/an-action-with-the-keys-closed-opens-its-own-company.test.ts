@@ -1,33 +1,31 @@
-import { afterEach, describe, expect, it } from 'vitest';
 import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import { x25519 } from '@noble/curves/ed25519.js';
 import { identityFromWords } from 'midnight-identity';
 import { ACT_ENDED_SCHEMA, READY_PING } from 'midnight-identity/profile/channel';
-import { drawCompanyLabel, type AccountAddress } from 'midnight-identity/profile/company-label';
-import { parseAsk, type ActRequest, type KeyringRequest } from 'midnight-identity/profile/request';
+import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
+import { type ActRequest, type Ask, parseAsk } from 'midnight-identity/profile/request';
 import { keyringHolderFor } from 'midnight-identity/profile/unlock';
-import { fromHex, randomBytes, toHex, wrapKey } from '../../../src/core/crypto.js';
-import { inboxPublicKey } from '../../../src/core/sealed-records.js';
-import { invitationIdOf, invitationLink } from '../../../src/core/invitation.js';
-import { keyringAsTheWalletAnswers, savedKeysSealKey } from '../../../src/testing/a-wallet-founds-a-company.js';
-import * as keyring from './keyring.js';
-import * as creation from './company-creation.js';
-import { inviteInTheWallet, type InviteAsk } from './invite-in-the-wallet.js';
-import { admitSignerInTheWallet, approveSignerInTheWallet } from './signer-in-the-wallet.js';
-import { joinByCodeInTheWallet } from './join-in-the-wallet.js';
-import { admitPersonInTheWallet, changePersonInTheWallet } from './person-in-the-wallet.js';
-import { withCompanyKeys } from './governed-call-on-device.js';
-import { metadataOf, openKeyring, sealKeyring, seatsOf, servedKeysOpenedFrom } from './keyring-blob.js';
-import type { Openable } from './wallet-sign-in.js';
-import { STALE, watchReadsStale, type ReadsStale } from './company-reads-stale.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-/*
- * **A CREATE VAULT OR A FINISH PRESSED WITH THE KEYS CLOSED LEAVES THE PAGE ITS OWN COMPANY OPEN.** The tab hands the
- * wallet the action's own company's served keys with the ask; the wallet's end answer gives that company's viewing key
- * (opened and believed as a keyring answer's is) with its seat's public halves; the tab takes them as a read of that
- * company alone. So opening the company and reading its new vault ask the wallet for nothing more, and every other
- * company still waits for the wallet to read the saved keys.
- */
+import type { CompanyKeys } from '../../../src/core/company-key.js';
+import { fromHex, HEX64, randomBytes, toHex, wrapKey } from '../../../src/core/crypto.js';
+import { invitationIdOf, invitationLink } from '../../../src/core/invitation.js';
+import { inboxPublicKey } from '../../../src/core/sealed-records.js';
+import { keyringAsTheWalletAnswers, savedKeysSealKey } from '../../../src/testing/a-wallet-founds-a-company.js';
+import { accountAddressFrom } from '../../../src/testing/branded-ids.js';
+import * as creation from './company-creation.js';
+import { type ReadsStale, STALE, watchReadsStale } from './company-reads-stale.js';
+import { withCompanyKeys } from './governed-call-on-device.js';
+import { type InviteAsk, inviteInTheWallet } from './invite-in-the-wallet.js';
+import { joinByCodeInTheWallet } from './join-in-the-wallet.js';
+import * as keyring from './keyring.js';
+import { metadataOf, openKeyring, sealKeyring, seatsOf, servedKeysOpenedFrom } from './keyring-blob.js';
+import { admitPersonInTheWallet, changePersonInTheWallet } from './person-in-the-wallet.js';
+import { admitSignerInTheWallet, approveSignerInTheWallet } from './signer-in-the-wallet.js';
+import type { Openable, WalletWindow } from './wallet-sign-in.js';
+
+/* A create vault or a finish pressed with the keys closed leaves the page its own company open, and no other. */
+
 const US = 'https://payroll.example';
 const WALLET = 'https://wallet.example';
 const ADDRESS = 'mn_addr_test1qqqqqqqqqqqqqqqqqqqq';
@@ -36,7 +34,7 @@ const identity = identityFromWords(TEST_MNEMONIC);
 const OWN = 'acc_OwnCompany01';
 const OTHER = 'acc_OtherCompany';
 const LABEL = drawCompanyLabel();
-const ACCOUNT = 'c0'.repeat(32);
+const ACCOUNT = accountAddressFrom('c0'.repeat(32));
 const seat = (n: string) => ({
   signerId: `sig_${n}`,
   signingSecret: toHex(randomBytes(32)),
@@ -46,8 +44,8 @@ const seat = (n: string) => ({
 });
 const SEATS: Record<string, ReturnType<typeof seat>> = { [OWN]: seat('own'), [OTHER]: seat('other') };
 const VIEWING: Record<string, string> = { [OWN]: toHex(randomBytes(32)), [OTHER]: toHex(randomBytes(32)) };
-const KEY = savedKeysSealKey(identity, { requester: { origin: US, name: 'x', rdns: 'x' }, person: A.id } as never);
-const BUNDLE = sealKeyring({ accounts: SEATS }, KEY as never).sealed;
+const KEY = savedKeysSealKey(identity, { requester: { origin: US, name: 'x', rdns: 'x' }, person: A.id });
+const BUNDLE = sealKeyring({ accounts: SEATS }, KEY).sealed;
 const listed = (inboxOf: (id: string) => string) =>
   [OWN, OTHER].map((id) => ({
     id,
@@ -62,18 +60,20 @@ const listed = (inboxOf: (id: string) => string) =>
 
 /** A wallet that answers an action as this wallet's code does: what the saved keys hold that is not secret, and the served keys it believes. */
 class Wallet implements Openable {
-  readonly asks: Array<{ kind: string; body: unknown }> = [];
+  readonly asks: Ask[] = [];
   /** When set, the end answer gives this company's key in place of the one the action is about, and this value for it. */
   givesTheKeyOf: string | null = null;
   givesTheValue: string | null = null;
   private handler: ((event: MessageEvent) => void) | null = null;
+  /* Its messages arrive from a port of their own, as a wallet in a frame's do: the page compares each one's source with it. */
   private readonly tab = {
     postMessage: (m: unknown) => {
       void this.onAsk(m);
-    }
+    },
+    messageSource: new MessageChannel().port1
   };
-  open(): Window | null {
-    return this.tab as unknown as Window;
+  open(): WalletWindow | null {
+    return this.tab;
   }
   addEventListener(_t: 'message', h: (e: MessageEvent) => void): void {
     this.handler = h;
@@ -89,18 +89,20 @@ class Wallet implements Openable {
     /* nothing to clear */
   }
   private deliver(data: unknown): void {
-    this.handler?.({ origin: WALLET, source: this.tab, data } as unknown as MessageEvent);
+    this.handler?.(new MessageEvent('message', { origin: WALLET, source: this.tab.messageSource, data }));
   }
   private async onAsk(message: unknown): Promise<void> {
     let answer: unknown = { schema: 'nothing-given' };
     try {
       const ask = parseAsk(message, US, Date.now());
-      this.asks.push({ kind: ask.kind, body: ask });
+      this.asks.push(ask);
       if (ask.kind === 'keyring') {
-        answer = keyringAsTheWalletAnswers(identity, ask as KeyringRequest, (a) => a === ADDRESS);
+        answer = keyringAsTheWalletAnswers(identity, ask, (a) => a === ADDRESS);
       } else if (ask.kind === 'act') {
-        const a = ask as ActRequest;
-        const k = openKeyring(a.keyring!.sealed as never, KEY as never);
+        const a = ask;
+        const { person } = a;
+        if (person === undefined || a.keyring?.sealed == null) throw new Error('this act ask handed no saved keys in');
+        const k = openKeyring(a.keyring.sealed, KEY).keyring;
         answer = {
           schema: ACT_ENDED_SCHEMA,
           nonce: a.nonce,
@@ -117,8 +119,10 @@ class Wallet implements Openable {
                 ? servedKeysOpenedFrom(k, a.served ?? [])
                 : { [this.givesTheKeyOf]: this.givesTheValue ?? VIEWING[this.givesTheKeyOf] },
             metadata: metadataOf(k),
-            holder: keyringHolderFor(identity, a as never),
-            resealed: null
+            holder: keyringHolderFor(identity, { requester: a.requester, person }),
+            resealed: null,
+            unread: [],
+            readOnly: false
           }
         };
       }
@@ -129,20 +133,19 @@ class Wallet implements Openable {
   }
 }
 
-const realFetch = globalThis.fetch;
 afterEach(() => {
-  globalThis.fetch = realFetch;
+  vi.unstubAllGlobals();
   keyring.forgetLocally();
 });
 const aService = (inboxOf: (id: string) => string = (id) => inboxPublicKey(VIEWING[id]!, id)) => {
-  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
     const route = `${String(init?.method ?? 'GET')} ${url}`;
-    const json = (status: number, b: unknown) => ({ ok: status < 400, status, json: async () => b }) as Response;
+    const json = (status: number, b: unknown) => Response.json(b, { status });
     if (route === 'GET /api/me/keys') return json(200, { keyBundle: BUNDLE, version: 1 });
     if (route === 'GET /api/accounts') return json(200, listed(inboxOf));
     if (route === `POST /api/accounts/${OWN}/unlock`) return json(200, { company: LABEL, account: ACCOUNT });
     return json(404, { error: `no route for ${route}` });
-  }) as typeof fetch;
+  });
 };
 const signIn = () => keyring.signedInByAnotherScreen({ user: A, address: ADDRESS, created: true, session: {} });
 const createVault = (wallet: Wallet) =>
@@ -153,6 +156,13 @@ const createVault = (wallet: Wallet) =>
     wallet
   );
 const finish = (wallet: Wallet) => creation.finishCompanyInTheWallet(OWN, WALLET, {}, wallet, US);
+
+/** The act ask the page sent the wallet first. */
+const actAskOf = (wallet: Wallet): ActRequest => {
+  const ask = wallet.asks[0];
+  if (ask?.kind !== 'act') throw new Error('the first ask the wallet was handed is not an act ask');
+  return ask;
+};
 
 /** What opening the company and reading its vault turn on in this tab: its seat, its viewing key, and that it may open it. */
 const ownCompanyOpens = (): void => {
@@ -173,7 +183,7 @@ describe('AN ACTION WITH THE KEYS CLOSED OPENS ITS OWN COMPANY, AND ONLY THAT', 
       expect(keyring.canOpenCompanies(OWN)).toBe(false);
       await run(wallet);
       /* RED WHEN: the ask hands the wallet no served keys, or more than the action's own company's. */
-      const ask = wallet.asks[0]!.body as ActRequest;
+      const ask = actAskOf(wallet);
       expect(ask.served?.map((s) => s.accountId)).toEqual([OWN]);
       /* RED WHEN: the end answer's key is left out, or not taken, so the company asks the wallet again. */
       ownCompanyOpens();
@@ -233,7 +243,7 @@ describe('A PRIVATE DEPOSIT IS ASKED OF THE WALLET AS ONE ACTION', () => {
       {
         record: OWN,
         company: LABEL,
-        account: ACCOUNT as AccountAddress,
+        account: ACCOUNT,
         vault,
         token,
         units: 12_345_678_901_234_567_890n
@@ -242,7 +252,7 @@ describe('A PRIVATE DEPOSIT IS ASKED OF THE WALLET AS ONE ACTION', () => {
       {},
       wallet
     );
-    const ask = wallet.asks[0]!.body as ActRequest;
+    const ask = actAskOf(wallet);
     expect(ask.intent).toEqual({
       name: 'private-deposit',
       fields: { record: OWN, company: LABEL, account: ACCOUNT, vault, token, amount: '12345678901234567890' }
@@ -251,14 +261,14 @@ describe('A PRIVATE DEPOSIT IS ASKED OF THE WALLET AS ONE ACTION', () => {
 });
 
 describe("AN INVITATION IS ASKED OF THE WALLET AS ONE ACTION, WITH THE PAGE'S OWN TOKEN FOR AN EMPLOYEE OR A VENDOR, AND NONE FOR A SIGNER", () => {
-  const at = { record: OWN, company: LABEL, account: ACCOUNT as AccountAddress };
+  const at = { record: OWN, company: LABEL, account: ACCOUNT };
   const token = '02'.repeat(32);
   const askOf = async (ask: InviteAsk) => {
     aService();
     signIn();
     const wallet = new Wallet();
     const made = await inviteInTheWallet(ask, WALLET, { origin: US }, wallet);
-    return { made, intent: (wallet.asks[0]!.body as ActRequest).intent };
+    return { made, intent: actAskOf(wallet).intent };
   };
 
   it("an employee's details reach the wallet as the action's own fields, and the link is made here from the token handed in", async () => {
@@ -289,9 +299,9 @@ describe("AN INVITATION IS ASKED OF THE WALLET AS ONE ACTION, WITH THE PAGE'S OW
       }
     });
     /* RED WHEN: the link given to the person is not the one the token the wallet was handed makes. */
-    expect(intent.fields['token']).toMatch(/^[0-9a-f]{64}$/u);
-    expect(made.link).toBe(invitationLink(US, intent.fields['token'] as never));
-    expect(made.id).toBe(invitationIdOf(intent.fields['token'] as never));
+    expect(intent.fields['token']).toMatch(HEX64);
+    expect(made.link).toBe(invitationLink(US, intent.fields['token'] ?? ''));
+    expect(made.id).toBe(invitationIdOf(intent.fields['token'] ?? ''));
   });
 
   it('a vendor paid monthly and a signer by address are asked with their own fields', async () => {
@@ -315,13 +325,13 @@ describe("AN INVITATION IS ASKED OF THE WALLET AS ONE ACTION, WITH THE PAGE'S OW
 });
 
 describe('A SIGNER IS APPROVED AND ADMITTED BY ASKING THE WALLET ONE ACTION EACH', () => {
-  const at = { record: OWN, company: LABEL, account: ACCOUNT as AccountAddress };
+  const at = { record: OWN, company: LABEL, account: ACCOUNT };
   const intentOf = async (ask: (wallet: Openable) => Promise<unknown>) => {
     aService();
     signIn();
     const wallet = new Wallet();
-    await ask(wallet as never);
-    return (wallet.asks[0]!.body as ActRequest).intent;
+    await ask(wallet);
+    return actAskOf(wallet).intent;
   };
 
   it('an approval names the proposal and exactly what the page showed it inviting', async () => {
@@ -367,13 +377,13 @@ describe('A SIGNER IS APPROVED AND ADMITTED BY ASKING THE WALLET ONE ACTION EACH
 });
 
 describe('A PERSON OR A VENDOR IS ADMITTED AND CHANGED BY ASKING THE WALLET ONE ACTION EACH', () => {
-  const at = { record: OWN, company: LABEL, account: ACCOUNT as AccountAddress };
+  const at = { record: OWN, company: LABEL, account: ACCOUNT };
   const intentOf = async (ask: (wallet: Openable) => Promise<unknown>) => {
     aService();
     signIn();
     const wallet = new Wallet();
-    await ask(wallet as never);
-    return (wallet.asks[0]!.body as ActRequest).intent;
+    await ask(wallet);
+    return actAskOf(wallet).intent;
   };
 
   it('an admission names the person, their kind, the name the page showed and the fingerprint read out, or none for a claim', async () => {
@@ -472,7 +482,13 @@ describe('A PERSON OR A VENDOR IS ADMITTED AND CHANGED BY ASKING THE WALLET ONE 
 
 describe("THE WALLET HANDS THE COMPANY'S KEYS TO THE SHARED CODE UNDER THE NAME IT READS THEM BY", () => {
   it("a door keeps its own fields and carries the company's keys as the shared code reads them", () => {
-    const keys = { epoch: 0 } as never;
+    const keys: CompanyKeys = {
+      epoch: 0,
+      key: KEY,
+      newest: 0,
+      keyAt: () => KEY,
+      sealing: () => ({ key: KEY, epoch: 0 })
+    };
     /* RED WHEN: a door built in the wallet hands the shared code no company keys, or other ones, or drops its own fields. */
     expect(withCompanyKeys({ id: 'acc_1', keyEpoch: 0 }, keys)).toEqual({ id: 'acc_1', keyEpoch: 0, viewingKey: keys });
   });
@@ -483,9 +499,9 @@ describe('A PAYEE JOINS BY ASKING THE WALLET ONE ACTION, WITH THEIR SAVED KEYS',
     aService();
     signIn();
     const wallet = new Wallet();
-    const at = { record: OWN, company: LABEL, account: ACCOUNT as AccountAddress };
-    await joinByCodeInTheWallet({ ...at, token: 'AB'.repeat(32) }, WALLET, {}, wallet as never);
-    const request = wallet.asks[0]!.body as ActRequest;
+    const at = { record: OWN, company: LABEL, account: ACCOUNT };
+    await joinByCodeInTheWallet({ ...at, token: 'AB'.repeat(32) }, WALLET, {}, wallet);
+    const request = actAskOf(wallet);
     /* RED WHEN: the join is asked with a field the wallet does not read, or with the token in another case than the link's. */
     expect(request.intent).toEqual({ name: 'join-by-code', fields: { ...at, token: 'ab'.repeat(32) } });
     /* RED WHEN: the join is asked without the saved keys the wallet lists the company in before it hands anything over. */
@@ -513,14 +529,10 @@ describe('A COMPANY KEY RELEASED TO THIS TAB IS TOLD TO WHAT WAITS FOR IT', () =
   });
 });
 
-/*
- * **WHAT A PAGE READ OF A COMPANY IS STALE ONCE THE SIGN-IN OR THE COMPANY CHANGES UNDER IT.** A screen holds one
- * view of its company and lets it go when it is told here: the tab forgot its sign-in, somebody signed in, or an
- * action in the wallet ran on the company, whether it ended well or not.
- */
+/* A screen lets go of its view of a company when the sign-in changes or an action in the wallet ran on that company. */
 describe('WHOEVER HOLDS A READ OF A COMPANY IS TOLD WHEN IT IS STALE', () => {
   const told: ReadsStale[] = [];
-  let stop = (): void => {};
+  let stop = (): void => undefined;
   afterEach(() => {
     stop();
     told.length = 0;
@@ -567,10 +579,9 @@ describe('WHOEVER HOLDS A READ OF A COMPANY IS TOLD WHEN IT IS STALE', () => {
       signIn();
       /* The saved keys cannot be fetched, so the action throws after its window has opened. */
       const served = globalThis.fetch;
-      globalThis.fetch = (async (url: string, init?: RequestInit) =>
-        url === '/api/me/keys'
-          ? ({ ok: false, status: 500, json: async () => ({ error: 'not now' }) } as Response)
-          : served(url, init)) as typeof fetch;
+      vi.stubGlobal('fetch', async (url: string, init?: RequestInit) =>
+        url === '/api/me/keys' ? Response.json({ error: 'not now' }, { status: 500 }) : served(url, init)
+      );
       watch();
       await expect(run(new Wallet())).rejects.toThrow();
       /* RED WHEN: only an action that ended well ends the view, so one that stopped part way leaves the page reading what it may have changed. */

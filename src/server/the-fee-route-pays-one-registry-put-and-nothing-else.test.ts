@@ -13,6 +13,14 @@ import { freshDatabase } from '../testing/fresh-store.js';
 import { portOf } from '../testing/port-of.js';
 import { aCompanyMade } from '../testing/scopes-through-their-checks.js';
 import { signedInByTheTestHeader } from '../testing/signed-in-here.js';
+import {
+  aPersonsCoinSpent,
+  aPublicCoinSpent,
+  type Call,
+  callsIn,
+  noIntent,
+  type Unproven
+} from '../wiring/a-transaction-the-ledger-built.test-support.js';
 import { REGISTRY_PUT } from '../wiring/registry-call-checks.js';
 import { type CompanyVaultDeps, companyVaultRoutes } from './company-vaults.js';
 import { companyCheck } from './readers-route.js';
@@ -28,7 +36,7 @@ const CALL = Buffer.from([0xee]).toString('base64');
 
 let server: Server;
 let base: string;
-let shape: unknown;
+let shape: Unproven;
 let paid: string[];
 let registries: readonly string[] | undefined;
 let seats: number;
@@ -38,22 +46,7 @@ let store: PostgresStore;
 let scope: CompanyWriteScopeOf;
 const VAULT = hex(0xab);
 
-/* One transaction as the reader hands it to the route: `actions` in one intent, with whatever else is given. */
-const tx = (actions: unknown[], more: Record<string, unknown> = {}) => ({
-  intents: new Map([
-    [
-      1,
-      {
-        actions,
-        guaranteedUnshieldedOffer: undefined,
-        fallibleUnshieldedOffer: undefined,
-        dustActions: undefined,
-        ...more
-      }
-    ]
-  ])
-});
-const put = (address = REGISTRY, circuit = REGISTRY_PUT) => ({ address, entryPoint: circuit });
+const put = (address = REGISTRY, circuit = REGISTRY_PUT): Call => [address, circuit];
 
 beforeEach(async () => {
   const { sql } = await freshDatabase();
@@ -62,7 +55,7 @@ beforeEach(async () => {
   clock = new Date('2026-11-25T10:00:00Z');
   feeAnswer = null;
   scope = await aCompanyMade(store, aSealedAccount('acc_1', ['ada']));
-  shape = {};
+  shape = noIntent();
   paid = [];
   registries = [REGISTRY];
   const app = express();
@@ -131,7 +124,7 @@ describe('THE FEE ROUTE AND A REGISTRY WRITE', () => {
 
   it('one put to a registry the network lists gets only its fee, handed back unsent', async () => {
     /* RED WHEN: the route refuses the registry's write, or pays for it as anything but a call moving nothing. */
-    shape = tx([put()]);
+    shape = callsIn([put()]);
     expect(await fee({})).toMatchObject({
       status: 200,
       body: { tx: Buffer.from([7]).toString('base64'), transactionHash: 'h' }
@@ -141,21 +134,21 @@ describe('THE FEE ROUTE AND A REGISTRY WRITE', () => {
 
   it('a put to an address the network does not list as a registry is refused before any fee', async () => {
     /* RED WHEN: any contract named as a registry is paid for. */
-    shape = tx([put(hex(0x77))]);
+    shape = callsIn([put(hex(0x77))]);
     expect(await fee({ contract: hex(0x77) })).toMatchObject({ status: 409, body: { nothingWasSent: true } });
     /* RED WHEN: the company's own account passes as a registry. */
-    shape = tx([put(ACCOUNT)]);
+    shape = callsIn([put(ACCOUNT)]);
     expect(await fee({ contract: ACCOUNT })).toMatchObject({ status: 409, body: { nothingWasSent: true } });
     /* RED WHEN: a network with no registries pays for one. */
     registries = undefined;
-    shape = tx([put()]);
+    shape = callsIn([put()]);
     expect(await fee({})).toMatchObject({ status: 409, body: { nothingWasSent: true } });
     expect(paid).toEqual([]);
   });
 
   it('another circuit, named or carried, is refused before any fee', async () => {
     /* RED WHEN: the kind names another circuit and is paid for. */
-    shape = tx([put(REGISTRY, 'other')]);
+    shape = callsIn([put(REGISTRY, 'other')]);
     expect(await fee({ circuit: 'other' })).toMatchObject({ status: 409, body: { nothingWasSent: true } });
     /* RED WHEN: the transaction calls another circuit than the put it is named as. */
     expect(await fee({})).toMatchObject({ status: 422, body: { nothingWasSent: true } });
@@ -164,23 +157,23 @@ describe('THE FEE ROUTE AND A REGISTRY WRITE', () => {
 
   it('a second call in the transaction, to the registry or to another contract, is refused before any fee', async () => {
     /* RED WHEN: a put carrying a second put is paid for. */
-    shape = tx([put(), put()]);
+    shape = callsIn([put(), put()]);
     expect(await fee({})).toMatchObject({ status: 422, body: { nothingWasSent: true } });
     /* RED WHEN: a put carrying a call to the company's account is paid for. */
-    shape = tx([put(), put(ACCOUNT, 'approve')]);
+    shape = callsIn([put(), put(ACCOUNT, 'approve')]);
     expect(await fee({})).toMatchObject({ status: 422, body: { nothingWasSent: true } });
     expect(paid).toEqual([]);
   });
 
   it('a put that moves any coin or DUST is refused before any fee', async () => {
     /* RED WHEN: a put that also pays out public money is paid for. */
-    shape = tx([put()], { guaranteedUnshieldedOffer: { inputs: [{}], outputs: [] } });
+    shape = callsIn([put()], { guaranteedUnshieldedOffer: aPublicCoinSpent() });
     expect(await fee({})).toMatchObject({ status: 422, body: { nothingWasSent: true } });
     /* RED WHEN: a put that spends a shielded coin is paid for. */
-    shape = { ...tx([put()]), guaranteedOffer: { inputs: [{}], outputs: [], transients: [] } };
+    shape = callsIn([put()], { guaranteedOffer: aPersonsCoinSpent(1n) });
     expect(await fee({})).toMatchObject({ status: 422, body: { nothingWasSent: true } });
-    /* RED WHEN: a put that already spends DUST is paid for. */
-    shape = tx([put()], { dustActions: { spends: [{}], registrations: [] } });
+    /* RED WHEN: a put that already registers DUST, so pays a fee of its own, is paid for. */
+    shape = callsIn([put()], { dustRegistered: true });
     expect(await fee({})).toMatchObject({ status: 422, body: { nothingWasSent: true } });
     expect(paid).toEqual([]);
   });
@@ -215,7 +208,7 @@ describe('A REFUSAL SAYS WHETHER THE CALL OR ONLY THE PAYMENT WAS REFUSED', () =
       await fee({ kind: 'vault-secret', contract: VAULT, circuit: 'setNonceSecret' }),
       /* RED WHEN: a transaction the call's check refuses is refused as only a payment. */
       await (async () => {
-        shape = tx([put(), put()]);
+        shape = callsIn([put(), put()]);
         return fee({});
       })()
     ];
@@ -225,7 +218,7 @@ describe('A REFUSAL SAYS WHETHER THE CALL OR ONLY THE PAYMENT WAS REFUSED', () =
   });
 
   it("a refusal to pay is not marked as the call's, so the person may still pay it from their own DUST", async () => {
-    shape = tx([put()]);
+    shape = callsIn([put()]);
     feeAnswer = () => {
       throw Object.assign(new NothingWasSent('the fee payer has too little DUST to pay this fee'), {
         code: 'fee-not-paid'
@@ -240,7 +233,7 @@ describe('A REFUSAL SAYS WHETHER THE CALL OR ONLY THE PAYMENT WAS REFUSED', () =
 
 describe('OUR SPONSORSHIP PAYS FOR A BOUNDED NUMBER OF REGISTRY WRITES', () => {
   it('twice the seats the chain holds, each day, and a payment refusal past it', async () => {
-    shape = tx([put()]);
+    shape = callsIn([put()]);
     seats = 2;
     for (let i = 0; i < 4; i += 1) {
       const ok = await fee({});

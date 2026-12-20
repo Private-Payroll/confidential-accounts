@@ -6,6 +6,7 @@ import type { Server } from 'node:http';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { HEX64 } from '../core/crypto.js';
 import { bodyField } from '../testing/answer-body.js';
 import { aDatabaseForTheWholeFile } from '../testing/fresh-store.js';
 import { importTheServer, useOnlyTheseSettings } from '../testing/server-under-test.js';
@@ -124,7 +125,7 @@ describe('§3 — AND WHAT NOW DOES THE JOB THE PASSWORD DID', () => {
   it('A WALLET SIGNS IN AND ITS SIGN-IN WORKS — what replaced the password', async () => {
     /* What still needs a password's one job: somebody signs in with a wallet and the sign-in works. */
     const who = await signInWithAWallet(call, { slot: ++slot, origin: ORIGIN, network: NETWORK });
-    expect(who.token).toMatch(/^[0-9a-f]{64}$/);
+    expect(who.token).toMatch(HEX64);
 
     const me = await call('GET', '/api/me', { token: who.token });
     expect(me.status).toBe(200);

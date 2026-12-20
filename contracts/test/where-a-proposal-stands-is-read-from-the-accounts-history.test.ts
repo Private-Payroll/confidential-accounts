@@ -1,7 +1,6 @@
 /* Where each of a company's proposals stands, read in the page's worker from its account's own history, never from the
  * company's service; a run charged to its period, which no circuit here reaches, by the reader over a view of the test's. */
 import * as runtime from '@midnight-ntwrk/compact-runtime';
-import * as L from '@midnightntwrk/ledger-v9';
 import { roundsOnChainIn } from 'vaults-web-shared/account-rounds-read.js';
 import type { GovernedCallDeps } from 'vaults-web-shared/governed-call-builder.js';
 import { vouchedRunIdentityOf, vouchingRunsIn } from 'vaults-web-shared/governed-call-builder.js';
@@ -14,12 +13,11 @@ import { payoutLeafOf, sumTreeOfLeaves } from '../../src/midnight/payout-tree.js
 import { vouchedFreshOf } from '../../src/midnight/record-tree.js';
 import { NO_LEG } from '../../src/midnight/spending-policy-record.js';
 import { adoptionRoundOf } from '../../src/midnight/vault-start.js';
+import { aProposalRecord } from '../../src/testing/a-proposal-record.js';
 import { answeredTo, workerDepsWith } from '../../src/testing/a-worker-built-with-only-what-a-test-hands-it.js';
-import {
-  anAccountLedger,
-  type LedgerAnswers
-} from '../../src/testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
-import { pureCircuits } from '../managed/contract/index.js';
+import { anAccountLedger } from '../../src/testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
+import { ProposalKind, pureCircuits } from '../managed/contract/index.js';
+import { ledgerReading, readUnproven } from './a-ledger-reading-unproven-transactions.js';
 import {
   AccountSimulator,
   change,
@@ -34,6 +32,13 @@ import {
 const A = privateStateFor(1);
 const B = privateStateFor(2);
 const hex = (b: Uint8Array) => Buffer.from(b).toString('hex');
+const NO_RUN_STATE = {
+  placedBy: new Uint8Array(32),
+  releaseNeeded: 0n,
+  releaseApprovals: 0n,
+  releaseRemovals: 0n,
+  charged: false
+};
 const INDEXER = {
   indexerUri: 'https://indexer.example/api/v4/graphql',
   indexerWsUri: 'wss://indexer.example/api/v4/graphql/ws'
@@ -70,21 +75,10 @@ const roundsAsked = (
     }
   ).then((answer) => answeredTo(answer, 'rounds-on-chain').rounds);
 
-/* The installed ledger with its transactions read by `read`, handed the form asked for: the test's carry no proof, so a
- * stand-in reads them in the `pre-proof` form whatever form the worker asks for. */
-const ledgerReading = (read: (form: string[], raw: Uint8Array) => unknown): typeof L => ({
-  ...L,
-  Transaction: new Proxy(L.Transaction, {
-    get: (transactions, name) =>
-      name === 'deserialize'
-        ? (s: string, p: string, b: string, raw: Uint8Array) => read([s, p, b], raw)
-        : Reflect.get(transactions, name)
-  })
-});
 const formsAsked: string[][] = [];
 const unprovenLedger = ledgerReading((form, raw) => {
   formsAsked.push(form);
-  return L.Transaction.deserialize('signature', 'pre-proof', 'binding', raw);
+  return readUnproven(raw);
 });
 
 /** A governance proposal `by` raises, with the salt `seed` picks: its payload, the device carrying its salt, and its identity. */
@@ -154,7 +148,8 @@ describe("WHERE A PROPOSAL STANDS, READ FROM THE ACCOUNT'S HISTORY IN THE WORKER
       approvals: 2,
       raisedAt: 1_800_000_000_011,
       txRef: '11'.repeat(32),
-      needed: 2
+      needed: 2,
+      atRaise: { head: '00'.repeat(32), seatBar: 2 }
     });
     /* RED WHEN: a proposal the account held and no longer holds reads as open, or as closed by anything but the calls of the block that closed it. */
     /* RED WHEN: a closed proposal loses the count and the bar it stood at when it closed: its raiser's approval, of the two it needed. */
@@ -164,12 +159,59 @@ describe("WHERE A PROPOSAL STANDS, READ FROM THE ACCOUNT'S HISTORY IN THE WORKER
       needed: 2,
       raisedAt: 1_800_000_000_012,
       txRef: '13'.repeat(32),
-      closedBy: ['cancel', 'propose']
+      closedBy: ['cancel', 'propose'],
+      atRaise: { head: '00'.repeat(32), seatBar: 2 }
     });
     /* RED WHEN: a proposal the account never held is given a time or a call it was raised by. */
     expect(r[hex(never.id)]).toEqual({ held: 'never', approvals: 0 });
     /* RED WHEN: one of two propose calls in a block is named as the call that raised it - a state is the whole block's. */
-    expect(r[hex(twice.id)]).toEqual({ held: 'open', approvals: 1, raisedAt: 1_800_000_000_013, needed: 2 });
+    expect(r[hex(twice.id)]).toEqual({
+      held: 'open',
+      approvals: 1,
+      raisedAt: 1_800_000_000_013,
+      needed: 2,
+      atRaise: { head: '00'.repeat(32), seatBar: 2 }
+    });
+  });
+
+  it('A CHANGE IS READ AT THE ANCHORED HEAD AT THE END OF THE BLOCK THAT RAISED IT, WHATEVER OLDER HEAD ITS RAISE PASSED', async () => {
+    const sim = await AccountSimulator.liveAccount([A, B], 2n);
+    sim.at(1_800_000_000);
+    const steps: ContractHistoryEntry[] = [];
+    const block = (height: number, calls: readonly string[]) => {
+      const state = stateOf(sim);
+      calls.forEach((entryPoint, i) =>
+        steps.push({
+          kind: 'call',
+          transaction: `${height}${i}`.repeat(16),
+          entryPoint,
+          state,
+          block: { height, at: 1_800_000_000_000 + height },
+          succeeded: true
+        })
+      );
+    };
+    steps.push({
+      kind: 'deploy',
+      transaction: '00'.repeat(32),
+      state: stateOf(sim),
+      block: { height: 10, at: 10 },
+      succeeded: true
+    });
+    await sim.as(A).anchor(sim.raiseHead(), new Uint8Array(32).fill(1));
+    block(11, ['anchor']);
+    /* Raised over the first head, landing in the block after B's anchor: the head it passed is no longer the newest. */
+    const raised = aChange(sim, A, 3, 721);
+    await sim.as(raised.by).propose(raised.payload);
+    await sim.as(B).anchor(sim.raiseHead(), new Uint8Array(32).fill(2));
+    const second = hex(sim.raiseHead());
+    block(12, ['propose', 'anchor']);
+    await sim.as(A).anchor(sim.raiseHead(), new Uint8Array(32).fill(3));
+    block(13, ['anchor']);
+    const history: ContractHistory = { latest: async () => steps.at(-1)!.transaction, of: async () => [...steps] };
+    const r = (await roundsAsked(history, [hex(raised.id)]))[hex(raised.id)]!;
+    /* RED WHEN: the head at the raise is the one the raise passed, or one anchored after the raise's block. */
+    expect(r.atRaise).toEqual({ head: second, seatBar: 2 });
   });
 
   it("WITH A SEAT, EACH SAYS WHETHER THAT SEAT'S APPROVAL IS ON THE CHAIN, MADE WITH THE ACCOUNT'S OWN DERIVATION OVER THIS ACCOUNT", async () => {
@@ -272,7 +314,7 @@ describe("WHERE A PROPOSAL STANDS, READ FROM THE ACCOUNT'S HISTORY IN THE WORKER
     /* RED WHEN: the spelling asked with is the account's own, so no other spelling is tried. */
     expect(mixed).not.toBe(account);
     /* RED WHEN: the witness hashes the account's address as anything but its 32 bytes, so a raise's withdraw key changes. */
-    expect(hex(sim.ledger.proposalHolds.lookup(byA.id).withdrawKey)).toBe(
+    expect(hex(sim.ledger.proposals.lookup(byA.id).withdrawKey)).toBe(
       hex(pureCircuits.withdrawKeyOf(pureCircuits.withdrawSecretOf(A.secretKey, sim.selfBytes(), byA.id)))
     );
     const mixedA = await roundsAsked(history, ids, { account: mixed, signingSecret: hex(A.secretKey) });
@@ -416,7 +458,13 @@ describe("WHERE A PROPOSAL STANDS, READ FROM THE ACCOUNT'S HISTORY IN THE WORKER
     expect(r[hex(carried.id)]).toMatchObject({ held: 'closed', approvals: 2, needed: 2 });
     /* RED WHEN: an identity held again after it closed is read from its first time held - closed, with that time's block and call. */
     /* Raised again under the same salt, it counts its raiser once more although the raiser's approval was burned the first time. */
-    expect(r[hex(again.id)]).toEqual({ held: 'open', approvals: 1, raisedAt: 1_800_000_000_014, needed: 2 });
+    expect(r[hex(again.id)]).toEqual({
+      held: 'open',
+      approvals: 1,
+      raisedAt: 1_800_000_000_014,
+      needed: 2,
+      atRaise: { head: '00'.repeat(32), seatBar: 2 }
+    });
     /* What the chain cannot show: a proposal opened and closed within one block reads as never held. */
     expect(r[hex(quick.id)]).toEqual({ held: 'never', approvals: 0 });
   });
@@ -428,13 +476,13 @@ describe("WHERE A PROPOSAL STANDS, READ FROM THE ACCOUNT'S HISTORY IN THE WORKER
     let pending: {
       readonly tx: string;
       readonly entryPoint: string;
-      readonly calls: { call: unknown; entryPoint: string; address?: string }[];
+      readonly calls: { call: runtime.CallProofData; entryPoint: string; address?: string }[];
     }[] = [];
     /* The call the simulator just ran, in a transaction of its own, with any call to another contract the test adds beside it. */
     const ran = (
       tx: string,
       entryPoint: string,
-      beside: { call: unknown; entryPoint: string; address?: string }[] = []
+      beside: { call: runtime.CallProofData; entryPoint: string; address?: string }[] = []
     ) => {
       pending.push({ tx, entryPoint, calls: [{ call: sim.lastCall, entryPoint }, ...beside] });
     };
@@ -599,7 +647,8 @@ describe("WHERE A PROPOSAL STANDS, READ FROM THE ACCOUNT'S HISTORY IN THE WORKER
       needed: 2,
       raisedAt: 1_800_000_000_011,
       txRef: '31'.repeat(32),
-      closedBy: ['approve', 'seatInvited']
+      closedBy: ['approve', 'seatInvited'],
+      atRaise: { head: '00'.repeat(32), seatBar: 2 }
     });
   });
 
@@ -701,15 +750,15 @@ describe("WHERE A PROPOSAL STANDS, READ FROM THE ACCOUNT'S HISTORY IN THE WORKER
 
   it('A RUN CHARGED TO ITS PERIOD IS CLEARED, AND AN IDENTITY THAT IS NOT THIRTY-TWO BYTES IS NOT ASKED ABOUT', () => {
     const ID = 'ab'.repeat(32);
-    /* A ledger view of the test's: the run held under the mark `clearRun` writes. */
-    const deps = (entry: Uint8Array | null): ReadsOfRounds => ({
+    /* A ledger view of the test's: one run, charged to its period or not. */
+    const deps = (charged: boolean | null): ReadsOfRounds => ({
       accountPure: pureCircuits,
       accountLedger: () =>
         anAccountLedger({
-          openProposals: { member: () => entry !== null, lookup: () => entry! },
-          approvalCounts: { member: () => entry !== null, lookup: () => 2n },
-          proposalHolds: { member: () => false },
-          runWindow: { member: () => false }
+          removals: 0n,
+          proposals: { member: () => charged !== null, lookup: () => aProposalRecord() },
+          proposalState: { member: () => charged !== null, lookup: () => ({ ...NO_RUN_STATE, charged: charged! }) },
+          approvalCounts: { member: () => charged !== null, lookup: () => ({ read: () => 2n }) }
         }),
       runtimeState: { deserialize: () => new runtime.ContractState() }
     });
@@ -724,46 +773,17 @@ describe("WHERE A PROPOSAL STANDS, READ FROM THE ACCOUNT'S HISTORY IN THE WORKER
       }
     ];
     /* RED WHEN: a run charged to its period reads as merely open. */
-    expect(roundsOnChainIn(deps(pureCircuits.clearedMark()), steps, [ID]).get(ID)).toEqual({
+    expect(roundsOnChainIn(deps(true), steps, [ID]).get(ID)).toEqual({
       held: 'cleared',
       approvals: 2,
+      needed: 0,
+      opensAt: 0,
       raisedAt: 21,
       txRef: '21'.repeat(32)
     });
-    expect(roundsOnChainIn(deps(new Uint8Array(32).fill(7)), steps, [ID]).get(ID)?.held).toBe('open');
+    expect(roundsOnChainIn(deps(false), steps, [ID]).get(ID)?.held).toBe('open');
     /* RED WHEN: an identity of any other length is asked of the account. */
     expect(() => roundsOnChainIn(deps(null), steps, ['ab'])).toThrow(/not thirty-two bytes/);
-  });
-  it('A PROPOSAL HELD WHOSE HOLD CARRIES NO WITHDRAW KEY SAYS NOTHING OF WHO RAISED IT, NEVER THAT ANOTHER SEAT DID', () => {
-    const ID = 'ab'.repeat(32);
-    const deps = (holds?: LedgerAnswers['proposalHolds']): ReadsOfRounds => ({
-      accountPure: pureCircuits,
-      accountLedger: () =>
-        anAccountLedger({
-          approvals: { member: () => false },
-          openProposals: { member: () => true, lookup: () => new Uint8Array(32).fill(7) },
-          approvalCounts: { member: () => true, lookup: () => 1n },
-          runWindow: { member: () => false },
-          proposalHolds: holds ?? { member: () => false }
-        }),
-      runtimeState: { deserialize: () => new runtime.ContractState() }
-    });
-    const steps = [
-      {
-        kind: 'call',
-        transaction: '21'.repeat(32),
-        entryPoint: 'propose',
-        state: new Uint8Array(1),
-        block: { height: 21, at: 21 },
-        succeeded: true
-      }
-    ];
-    const seat = { account: 'ad'.repeat(32), signingSecret: hex(A.secretKey) };
-    /* RED WHEN: a raiser whose hold could not be read is told another signer raised the proposal, rather than that who raised it was not read. */
-    expect(roundsOnChainIn(deps(), steps, [ID], seat).get(ID)).not.toHaveProperty('raisedHere');
-    const noKey = { member: () => true, lookup: () => ({ removals: 0n, needed: 1n }) };
-    // @ts-expect-error a hold carrying no withdraw key, which the account's own type always carries
-    expect(roundsOnChainIn(deps(noKey), steps, [ID], seat).get(ID)).not.toHaveProperty('raisedHere');
   });
 });
 
@@ -771,50 +791,42 @@ describe("A PAYROLL RUN VOUCHES FOR THE HEAD IT WAS RAISED OVER ONLY ONCE PAID O
   const RUN = 'a1'.repeat(32);
   const OTHER = 'a2'.repeat(32);
   type Held = {
-    change: Uint8Array;
     approvals: bigint;
     raisedAtRemovals: bigint;
+    charged?: boolean;
     paid?: boolean;
     needed?: bigint;
-    noHold?: boolean;
+    governance?: boolean;
   };
   /** One block's state, as a ledger view of the test's: the account's threshold, its removals so far, and each proposal it holds. */
   type State = { threshold: bigint; removals: bigint; held: Record<string, Held> };
-  const COMMITMENT = new Uint8Array(32).fill(7);
   const viewOf = (st: State) => {
-    const ids = Object.keys(st.held);
-    const hold = (h: Held | undefined, removals: bigint) => ({
-      needed: h?.needed ?? 0n,
-      withdrawKey: new Uint8Array(32),
-      removals,
-      runHold: {
-        placedBy: h?.paid === true ? pureCircuits.paidFromMark() : new Uint8Array(32),
-        releaseNeeded: 0n,
-        releaseApprovals: 0n,
-        releaseRemovals: 0n
-      }
-    });
+    const at = (id: Uint8Array) => st.held[hex(id)];
+    const isRun = (id: Uint8Array) => at(id) !== undefined && at(id)!.governance !== true;
+    const recordOf = (h: Held) =>
+      aProposalRecord({
+        kind: h.governance === true ? ProposalKind.governance : ProposalKind.run,
+        needed: h.needed ?? 0n,
+        removals: h.raisedAtRemovals
+      });
     return anAccountLedger({
       threshold: st.threshold,
-      runWindow: { member: () => false },
-      openProposals: {
-        member: (id: Uint8Array) => hex(id) in st.held,
-        lookup: (id: Uint8Array) => st.held[hex(id)]!.change,
-        [Symbol.iterator]: function* (): Generator<[Uint8Array, Uint8Array]> {
-          for (const id of ids) yield [Buffer.from(id, 'hex'), st.held[id]!.change];
+      removals: st.removals,
+      proposals: {
+        member: (id: Uint8Array) => at(id) !== undefined,
+        lookup: (id: Uint8Array) => recordOf(at(id)!),
+        [Symbol.iterator]: function* (): Generator<[Uint8Array, ReturnType<typeof recordOf>]> {
+          for (const [id, h] of Object.entries(st.held)) yield [Buffer.from(id, 'hex'), recordOf(h)];
         }
       },
-      approvalCounts: {
-        member: (id: Uint8Array) => hex(id) in st.held,
-        lookup: (id: Uint8Array) => st.held[hex(id)]!.approvals
+      proposalState: {
+        member: isRun,
+        lookup: (id: Uint8Array) => ({ ...NO_RUN_STATE, charged: at(id)!.charged === true })
       },
-      proposalHolds: {
-        member: (id: Uint8Array) =>
-          (hex(id) in st.held && st.held[hex(id)]!.noHold !== true) || hex(id) === hex(pureCircuits.removalCountKey()),
-        lookup: (id: Uint8Array) =>
-          hex(id) === hex(pureCircuits.removalCountKey())
-            ? hold(undefined, st.removals)
-            : hold(st.held[hex(id)], st.held[hex(id)]!.raisedAtRemovals)
+      uses: { member: isRun, lookup: (id: Uint8Array) => ({ read: () => (at(id)!.paid === true ? 1n : 0n) }) },
+      approvalCounts: {
+        member: (id: Uint8Array) => at(id) !== undefined,
+        lookup: (id: Uint8Array) => ({ read: () => at(id)!.approvals })
       }
     });
   };
@@ -838,20 +850,12 @@ describe("A PAYROLL RUN VOUCHES FOR THE HEAD IT WAS RAISED OVER ONLY ONCE PAID O
   const vouching = (states: readonly State[], accountPure: GovernedCallDeps['accountPure'] = pureCircuits) =>
     vouchingRunsIn(
       readerOver(states, accountPure),
-      states.map((_, i) => ({ state: Uint8Array.of(i), block: { height: 30 + i, at: 3000 + i } }))
+      states.map((_, i) => ({ state: Uint8Array.of(i), block: { height: 30 + i, at: 3000 + i } })),
+      'ac'.repeat(32)
     );
-  const cleared = (approvals: bigint, raisedAtRemovals = 0n): Held => ({
-    change: pureCircuits.clearedMark(),
-    approvals,
-    raisedAtRemovals
-  });
-  const paid = (approvals: bigint, raisedAtRemovals = 0n): Held => ({
-    change: COMMITMENT,
-    approvals,
-    raisedAtRemovals,
-    paid: true
-  });
-  const open = (approvals: bigint): Held => ({ change: COMMITMENT, approvals, raisedAtRemovals: 0n });
+  const cleared = (approvals: bigint, raisedAtRemovals = 0n): Held => ({ approvals, raisedAtRemovals, charged: true });
+  const paid = (approvals: bigint, raisedAtRemovals = 0n): Held => ({ approvals, raisedAtRemovals, paid: true });
+  const open = (approvals: bigint): Held => ({ approvals, raisedAtRemovals: 0n });
 
   it('AN OPEN PROPOSAL RAISED BEFORE A SIGNER WAS REMOVED IS READ AS ONE THE ACCOUNT WILL NEVER CARRY OUT', () => {
     const standing = (states: readonly State[]) =>
@@ -890,7 +894,7 @@ describe("A PAYROLL RUN VOUCHES FOR THE HEAD IT WAS RAISED OVER ONLY ONCE PAID O
     ).toBeUndefined();
   });
 
-  it('AN OPEN PROPOSAL CARRIES THE APPROVALS THE ACCOUNT RECORDED IT AS NEEDING WHEN IT WAS RAISED, AND NONE WHERE IT HOLDS NO HOLD FOR IT', () => {
+  it('AN OPEN PROPOSAL CARRIES THE APPROVALS THE ACCOUNT RECORDED IT AS NEEDING WHEN IT WAS RAISED', () => {
     const standing = (states: readonly State[]) =>
       roundsOnChainIn(
         readerOver(states),
@@ -906,10 +910,6 @@ describe("A PAYROLL RUN VOUCHES FOR THE HEAD IT WAS RAISED OVER ONLY ONCE PAID O
       ).get(RUN);
     /* RED WHEN: the approvals the account's hold says a proposal needed when it was raised are not read off the chain, so a removal is counted against the seat bar now alone. */
     expect(standing([{ threshold: 2n, removals: 0n, held: { [RUN]: { ...open(2n), needed: 3n } } }])?.needed).toBe(3);
-    /* RED WHEN: a proposal the account holds no hold for is given a number it needed. */
-    expect(
-      standing([{ threshold: 2n, removals: 0n, held: { [RUN]: { ...open(2n), noHold: true } } }])?.needed
-    ).toBeUndefined();
   });
 
   it("A RUN CHARGED, OR PAID, WITH AT LEAST THE ACCOUNT'S THRESHOLD VOUCHES, AS OF THE LAST BLOCK THAT SHOWS IT SO", () => {
@@ -956,10 +956,10 @@ describe("A PAYROLL RUN VOUCHES FOR THE HEAD IT WAS RAISED OVER ONLY ONCE PAID O
     expect(vouching([{ threshold: 1n, removals: 0n, held: { [RUN]: open(5n), [OTHER]: cleared(1n) } }])).toEqual([
       { chainId: OTHER, height: 30, at: 3000 }
     ]);
-    /* RED WHEN: a run the account charged but holds no hold for vouches, or stops the read: its bar when raised cannot be known. */
+    /* RED WHEN: a governance proposal is read as a run that vouches, or stops the read. */
     expect(
       vouching([
-        { threshold: 1n, removals: 0n, held: { [RUN]: { ...cleared(5n), noHold: true }, [OTHER]: cleared(1n) } }
+        { threshold: 1n, removals: 0n, held: { [RUN]: { ...cleared(5n), governance: true }, [OTHER]: cleared(1n) } }
       ])
     ).toEqual([{ chainId: OTHER, height: 30, at: 3000 }]);
   });

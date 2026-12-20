@@ -78,14 +78,13 @@ describe('a private deposit is one act, by intent', () => {
       routeOf(shape, 'GET', `/api/accounts/acc_1/vaults/${VAULT}/records/deposit-journal/versions`)
     ).not.toBeNull();
     expect(routeOf(shape, 'POST', '/api/accounts/acc_1/manifest/entries')).not.toBeNull();
-    /* RED WHEN: the deposit can read the chain, the call state, the readers' keys or the saved keys through the page, or send anything else. */
+    /* RED WHEN: the deposit can read the chain, the call state or the saved keys through the page, or send anything else
+       than its upkeep, which may raise, approve and carry the change of the pay key, as every seat action's does. */
     for (const [method, path] of [
       ['GET', `/api/accounts/acc_1/vaults/${VAULT}/chain`],
       ['GET', '/api/accounts/acc_1/call-state'],
-      ['GET', '/api/accounts/acc_1/vault-keys'],
       ['GET', '/api/me/keys'],
       ['POST', `/api/accounts/acc_1/vaults/${VAULT}/payout`],
-      ['POST', '/api/accounts/acc_1/proposals'],
       ['POST', `/api/accounts/acc_1/vaults/${VAULT}/public-deposit`],
       ['PUT', '/api/accounts/acc_1/records/state/acc_1/2']
     ] as const) {

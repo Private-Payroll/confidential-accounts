@@ -1,56 +1,48 @@
+import type { ActIntent } from 'midnight-identity/profile/request';
+import { intentShapeOf, routeOf } from 'midnight-identity/profile/request';
 import { describe, expect, it, vi } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
-import { intentShapeOf, routeOf, type ActIntent } from 'midnight-identity/profile/request';
-import { newSigningKeypair, unwrapKey, type Hex } from '../../../../src/core/crypto.js';
-import { recordsKeypairFrom } from '../../../../src/midnight/company-nonce-secret.js';
+
+import { CompanyKeyNotHeld } from '../../../../packages/web-shared/src/company-key-here.js';
+import type * as VaultPageDoors from '../../../../packages/web-shared/src/vault-page-doors.js';
+import type { Hex } from '../../../../src/core/crypto.js';
 import {
   COMPANY_WRAP_ID,
-  OUR_SERVICE,
+  type CompanyService,
   openCompanyService,
   openedWithTheCompanyKey,
-  sealCompanyService,
-  type CompanyService
+  OUR_SERVICE,
+  sealCompanyService
 } from '../../../../src/midnight/company-service-record.js';
-import { CompanyKeyBeingChanged } from '../../../../packages/web-shared/src/company-key-here.js';
 import { companyRecordEntry } from '../../../../src/midnight/record-manifest.js';
+import { signCompanyFiling, verifiedCompanyFiler } from '../../../../src/midnight/sealed-record-wire.js';
+import { HELD, WORDS } from './a-company-reach.test-support.js';
 import {
-  fromCompanyWire,
-  signCompanyFiling,
-  toCompanyWire,
-  verifiedCompanyFiler,
-  type SealedCompanyRecord
-} from '../../../../src/midnight/sealed-record-wire.js';
-import { StepRefused, type StepContext } from './definition.js';
-import { viewOverItsApi, stepOverItsCall } from './step-views.test-support.js';
-import { pinnedIn } from './seats-the-words-make.test-support.js';
+  actDoors,
+  aService,
+  type Company,
+  COMPANY_KEY,
+  ctxOf as ctxOfAct,
+  intentOf,
+  keyAtZero,
+  reachOf as reachOfRecord,
+  type Seat,
+  seatOf as seatOfCompany,
+  type Service
+} from './a-record-filed-from-the-wallet.test-support.js';
+import { StepRefused } from './definition.js';
+import type * as LeavingRead from './leaving-read-in-the-wallet.js';
 
-/*
- * **THE COMPANY'S CHOICE OF SERVICE IS FILED FROM THE WALLET, ONE WINDOW, ONE PASSKEY, AND READ BACK AS EVERY ACT READS
- * IT.** The filing step and the read are the real ones (`chooseCompanyServiceAction`, `companyServiceHere`), over a
- * service that keeps what is filed and entered, and a directory stood in for here; the filings it holds are believed when
- * a seat it names signed them and an entry names their bytes, since judging a filing against the company's anchored
- * records is pinned where the judge is. The upkeep's own steps are pinned with the upkeep, and are not run here.
- */
-
-/*
- * The stand-in judge believes a version signed by a seat of the directory whose entry in the company's records names
- * its bytes. Its refusals are given by their code, as the real judge's words are read by `filingRefusalCodeOf`.
- */
-/* Who is leaving the company is not this file's subject, and this company's stand-in reads no proposals: no seat here is leaving. */
+/* The choice is filed from the wallet in one window, and read back as every act reads it, over a service that keeps it. */
+/* The stand-in judge believes a version signed by a seat of the directory whose entry names its bytes. */
 vi.mock('./leaving-read-in-the-wallet.js', async (real) => ({
-  ...(await real<typeof import('./leaving-read-in-the-wallet.js')>()),
+  ...(await real<typeof LeavingRead>()),
   stopsFor: () => async () => null
 }));
 vi.mock('../../../../packages/web-shared/src/vault-page-doors.js', async (real) => {
-  const actual = await real<typeof import('../../../../packages/web-shared/src/vault-page-doors.js')>();
-  type Here = {
-    dir: { seats: { signingKey: string }[] };
-    records: { notYetAnchored: { version: number; digest?: string }[] };
-  };
+  const actual = await real<typeof VaultPageDoors>();
   return {
     ...actual,
-    judgeIn: (here: Here) =>
+    judgeIn: (here: Pick<VaultPageDoors.DirectoryHere, 'dir' | 'records'>) =>
       Object.assign(
         (filer: string | null, _kind: string, _key: string, read: { version: number; digest: string }) => {
           if (filer === null || !here.dir.seats.some((x) => x.signingKey === filer.toLowerCase()))
@@ -69,222 +61,29 @@ const { chooseCompanyServiceAction, CHOOSE_SERVICE_STATE } = await import('./cho
 const { companyServiceHere } = await import('./company-service-read.js');
 
 const COMPANY = 'acc_choice';
-const LABEL = drawCompanyLabel();
-const ACCOUNT = 'c0'.repeat(32);
-/* The saved keys hold only the company's pin: the steps here are handed their reach of the company. */
-const PINNED_ONLY = {
-  open: () => ({ read: () => pinnedIn({ accounts: {} }, LABEL, ACCOUNT) }),
-  keep: async () => {}
-} as never;
-const WORDS = JSON.parse(readFileSync(new URL('../locales/en.json', import.meta.url), 'utf8')) as Record<
-  string,
-  string
->;
+const RECORD = { company: COMPANY, kind: 'policy', id: 'company-service' } as const;
 const OWN: CompanyService = { service: 'own', at: 'https://relay.example.com' };
 const NONE: CompanyService = { service: 'none' };
-/** The company's key at epoch 0, which every seat holds; `heldAt` stands in for a device holding no key at the epoch named. */
-const COMPANY_KEY = '0c'.repeat(32) as Hex;
-const keyAt = (epoch: number): Hex => {
-  if (epoch !== 0)
-    throw new Error(
-      `this device holds no key of the company at epoch ${epoch}, so nothing sealed under it opens here.`
-    );
-  return COMPANY_KEY;
-};
+const keyAt = keyAtZero;
 const noKey = (epoch: number): Hex => {
-  throw new Error(`this device holds no key of the company at epoch ${epoch}, so nothing sealed under it opens here.`);
+  throw new CompanyKeyNotHeld(epoch);
 };
+const seatOf = (n: number, role: 'admin' | 'approver' | null = null, heldAt: (epoch: number) => Hex = keyAt) =>
+  seatOfCompany(COMPANY, n, role, heldAt);
+const reachOf = (me: Seat, s: Service, co: Company) => reachOfRecord(RECORD, me, s, co);
 
-/** One seat: its leaf, signing keys, and the company key its own wallet derives, whose records key it is wrapped to. */
-const seatOf = (n: number, role: string | null = null, heldAt: (epoch: number) => Hex = keyAt) => {
-  const signing = newSigningKeypair();
-  const companyKey = String(n).padStart(2, '0').repeat(32);
-  const records = recordsKeypairFrom(new Uint8Array(Buffer.from(companyKey, 'hex')));
-  return {
-    leaf: `a${n}`.repeat(32),
-    signing,
-    companyKey,
-    role,
-    entry: {
-      seat: `a${n}`.repeat(32),
-      person: `usr_${n}`,
-      signingKey: signing.publicKey.toLowerCase(),
-      wrappingKey: records.publicKey as string,
-      role,
-      retired: null as null | Record<string, number>
-    },
-    opener: {
-      signerId: `a${n}`.repeat(32),
-      keyOf: (w: Parameters<typeof unwrapKey>[0]) => unwrapKey(w, records.secret) as Hex,
-      companyCopy: openedWithTheCompanyKey(COMPANY, heldAt)
-    }
-  };
-};
-type Seat = ReturnType<typeof seatOf>;
-
-/** The company's service: every version filed, as the wire carries it, and the versions entered in its records. */
-const aService = () => ({
-  filed: [] as SealedCompanyRecord[],
-  entered: [] as number[],
-  digests: new Map<number, string>(),
-  puts: 0,
-  /* How many entries the service fails to keep, from the next; and the versions it serves as other bytes. */
-  failEntries: 0,
-  altered: new Map<number, SealedCompanyRecord>(),
-  /* What happens at the service just before it takes the next filing: another seat filing first, in a race. */
-  beforePut: null as (() => Promise<void>) | null,
-  /* How the service answers the next filing instead of taking it, when set. */
-  putAnswer: null as { status: number; body: { error: string } } | null
-});
-type Service = ReturnType<typeof aService>;
-
-/** The company as this device reads it: the seats in its directory, those the chain holds, and the bar a policy change needs. */
-interface Company {
-  readonly directory: Seat['entry'][];
-  readonly onChain: string[];
-  readonly bar: number;
-  /** Why this device seals nothing new now, as the company's keys say while a removal waits for the key to change. */
-  readonly notSealing?: string;
-}
-
-const reachOf = (me: Seat, s: Service, co: Company) => {
-  const here = {
-    dir: { seats: co.directory },
-    holders: { seats: co.onChain, approvals: co.bar, policyBar: null },
-    another: new Set<string>(),
-    records: { history: new Map(), notYetAnchored: [] as unknown[] }
-  };
-  const entries = () =>
-    s.entered.map((version) => ({
-      store: 'company',
-      kind: 'policy',
-      id: 'company-service',
-      version,
-      digest: s.digests.get(version)
-    }));
-  return viewOverItsApi({
-    accountId: COMPANY,
-    label: LABEL,
-    account: ACCOUNT,
-    leaf: me.leaf,
-    companyKey: me.companyKey,
-    opener: me.opener,
-    seat: {
-      signerId: me.leaf,
-      signingSecret: me.signing.secret,
-      wrappingSecret: '02'.repeat(32),
-      blinding: '03'.repeat(32),
-      scope: 'cc'.repeat(32)
-    },
-    companyKeys: {
-      epoch: 0,
-      keyAt,
-      sealing: () => {
-        if (co.notSealing !== undefined) throw new CompanyKeyBeingChanged(co.notSealing);
-        return { key: COMPANY_KEY, epoch: 0 };
-      }
-    },
-    roster: async () => ({}),
-    /* The choice's versions as the step's view reads them: every version the service holds. */
-    records: async (asked: readonly { kind: string; id: string }[]) =>
-      asked.map((r) =>
-        r.kind === 'policy' && r.id === 'company-service'
-          ? { versions: s.filed.map((v) => toCompanyWire(s.altered.get(v.version) ?? v)) }
-          : null
-      ),
-    api: async (path: string, init?: RequestInit) => {
-      if (path === `/api/accounts/${COMPANY}/manifest/entries` && init?.method === 'POST') {
-        if (s.failEntries > 0) {
-          s.failEntries -= 1;
-          throw Object.assign(new Error('the service answered 503'), { status: 503 });
-        }
-        for (const e of (JSON.parse(String(init.body)) as { entries: { version: number; digest: string }[] }).entries) {
-          s.entered.push(e.version);
-          s.digests.set(e.version, e.digest);
-        }
-        return {};
-      }
-      if (
-        /^\/api\/accounts\/acc_choice\/records\/policy\/company-service\/\d+$/u.test(path) &&
-        init?.method === 'PUT'
-      ) {
-        const before = s.beforePut;
-        s.beforePut = null;
-        await before?.();
-        if (s.putAnswer !== null) throw Object.assign(new Error(s.putAnswer.body.error), s.putAnswer);
-        s.puts += 1;
-        const wire = JSON.parse(String(init.body));
-        const rec = fromCompanyWire(wire, { company: COMPANY, kind: 'policy', id: 'company-service' }).sealed;
-        if (rec.version !== s.filed.length + 1) {
-          throw Object.assign(new Error('version already filed'), {
-            status: 409,
-            body: { refused: 'version-already-filed' }
-          });
-        }
-        s.filed.push(rec);
-        return { filed: true, version: rec.version, digest: wire.digest };
-      }
-      /* Every version of the choice, as the store reads a version told taken back through the step's view. */
-      if (path === `/api/accounts/${COMPANY}/records/read` && init?.method === 'POST') {
-        const asked = (JSON.parse(String(init.body)) as { records: { kind: string; id: string }[] }).records;
-        return {
-          records: asked.map((r) =>
-            r.kind === 'policy' && r.id === 'company-service'
-              ? { kind: r.kind, id: r.id, versions: s.filed.map((v) => toCompanyWire(s.altered.get(v.version) ?? v)) }
-              : { kind: r.kind, id: r.id, filed: null }
-          )
-        };
-      }
-      throw Object.assign(new Error(`not served here: ${path}`), { status: 500 });
-    },
-    judges: {
-      directoryHereFor: () => async () => ({ ...here, records: { ...here.records, notYetAnchored: entries() } }),
-      filingJudgeFor: () => async () => () => null
-    }
-  });
-};
-
-const intent = (fields: Record<string, string>): ActIntent =>
-  ({
-    name: 'choose-company-service',
-    fields: { record: COMPANY, company: LABEL, account: ACCOUNT, ...fields }
-  }) as ActIntent;
+const intent = (fields: Record<string, string>): ActIntent => intentOf('choose-company-service', COMPANY, fields);
 const fieldsOf = (c: CompanyService): Record<string, string> =>
   c.service === 'own' ? { service: 'own', at: c.at } : { service: c.service };
-
-const ctxOf = (i: ActIntent) => {
-  const told: Array<Record<string, unknown>> = [];
-  const ctx = stepOverItsCall({
-    intent: i,
-    asker: { origin: 'https://app.example', name: 'Payroll', rdns: 'example.payroll' },
-    person: 'usr_a',
-    held: { identity: {}, account: 0 },
-    at: { step: 1, steps: 4 },
-    signal: new AbortController().signal,
-    relay: async () => {
-      throw new Error('a choice of service relays nothing');
-    },
-    call: async () => ({ status: 404, body: {} }),
-    tell: (x: Record<string, unknown>) => {
-      told.push(x);
-    },
-    keyring: PINNED_ONLY
-  }) as unknown as StepContext;
-  return { ctx, told };
-};
+const ctxOf = (i: ActIntent) => ctxOfAct(i, 'a choice of service');
 const actionFor = (me: Seat, s: Service, co: Company) =>
-  chooseCompanyServiceAction({
-    chain: () => ({}) as never,
-    builder: () => ({}) as never,
-    pause: async () => {},
-    reachFor: async () => reachOf(me, s, co) as never
-  });
+  chooseCompanyServiceAction(actDoors(async () => reachOf(me, s, co)));
 
 /** The act run as `me`, all but the upkeep's steps: what it told the page. */
 const filedBy = async (me: Seat, s: Service, co: Company, c: CompanyService) => {
   const i = intent(fieldsOf(c));
   const def = actionFor(me, s, co);
-  expect(await def.check(i, {} as never)).toBeNull();
+  expect(await def.check(i, HELD)).toBeNull();
   const { ctx, told } = ctxOf(i);
   for (const step of def.steps(i)) if (!step.title.key.startsWith('act.upkeep.')) await step.run(ctx);
   return told[told.length - 1];
@@ -303,12 +102,13 @@ const refusedWhenFiledBy = async (me: Seat, s: Service, co: Company, c: CompanyS
 };
 /** The choice as `me` reads it, through the read every act makes. */
 const readBy = (me: Seat, s: Service, co: Company) =>
-  companyServiceHere(reachOf(me, s, co) as never, { intent: intent({ service: 'ours' }) });
+  companyServiceHere(reachOf(me, s, co), { intent: intent({ service: 'ours' }) });
 
 const twoSeats = () => {
   const ada = seatOf(1);
   const bea = seatOf(2);
-  return { ada, bea, co: { directory: [ada.entry, bea.entry], onChain: [ada.leaf, bea.leaf], bar: 2 } as Company };
+  const co: Company = { directory: [ada.entry, bea.entry], onChain: [ada.leaf, bea.leaf], bar: 2 };
+  return { ada, bea, co };
 };
 
 describe('EACH CHOICE IS FILED IN THE WALLET AND READ BACK IN FORCE AT THE BAR', () => {
@@ -390,14 +190,14 @@ describe('A BAD ADDRESS IS REFUSED BEFORE ANYTHING IS FILED', () => {
     for (const [at, says] of bad) {
       const s = aService();
       /* RED WHEN: an address every reader refuses gets past the check, or its refusal does not say how to name the service. */
-      const got = await actionFor(ada, s, co).check(intent({ service: 'own', at }), {} as never);
+      const got = await actionFor(ada, s, co).check(intent({ service: 'own', at }), HELD);
       expect(got, at).toMatchObject({
         key: 'act.choose-company-service.why.not-an-address',
         values: { says: expect.stringMatching(says) }
       });
       expect(WORDS[got!.key]).toMatch(/Name the company's own service by its secure site address alone/u);
       /* RED WHEN: the filing step files an address the check would refuse, should it be reached another way. */
-      expect(await refusedWhenFiledBy(ada, s, co, { service: 'own', at } as CompanyService)).toMatchObject({
+      expect(await refusedWhenFiledBy(ada, s, co, { service: 'own', at })).toMatchObject({
         key: 'act.choose-company-service.why.not-an-address'
       });
       expect(s.puts).toBe(0);
@@ -408,10 +208,10 @@ describe('A BAD ADDRESS IS REFUSED BEFORE ANYTHING IS FILED', () => {
     const { ada, co } = twoSeats();
     const def = actionFor(ada, aService(), co);
     /* RED WHEN: a choice outside the three, or an address given to ours or none, is filed or shown as the choice. */
-    expect(await def.check(intent({ service: 'elsewhere' }), {} as never)).toEqual({
+    expect(await def.check(intent({ service: 'elsewhere' }), HELD)).toEqual({
       key: 'act.choose-company-service.why.not-a-choice'
     });
-    expect(await def.check(intent({ service: 'ours', at: 'https://relay.example.com' }), {} as never)).toEqual({
+    expect(await def.check(intent({ service: 'ours', at: 'https://relay.example.com' }), HELD)).toEqual({
       key: 'act.choose-company-service.why.address-without-own'
     });
     expect(await def.shown(intent({ service: 'elsewhere' }))).toContainEqual({
@@ -448,7 +248,7 @@ describe('THE CHOICE IS SEALED TO THE SIGNERS SEATED NOW, AND ONLY THEY CAN READ
     const gone = seatOf(3);
     const off = seatOf(4);
     const co: Company = {
-      directory: [ada.entry, bea.entry, { ...gone.entry, retired: { 'company:policy:company-service': 0 } }, off.entry],
+      directory: [ada.entry, bea.entry, { ...gone.entry, retired: true }, off.entry],
       onChain: [ada.leaf, bea.leaf, gone.leaf],
       bar: 2
     };
@@ -525,7 +325,7 @@ describe('THE CHOICE IS SEALED TO THE SIGNERS SEATED NOW, AND ONLY THEY CAN READ
     try {
       for (const step of def.steps(i)) if (!step.title.key.startsWith('act.upkeep.')) await step.run(ctx);
     } catch (e) {
-      words = (e as StepRefused).words;
+      if (e instanceof StepRefused) words = e.words;
     }
     /* RED WHEN: two seats filing at once is not said as such, or this seat's version overwrites the other's. */
     expect(words).toEqual({ key: 'act.choose-company-service.why.filed-meanwhile' });
@@ -557,7 +357,9 @@ describe("A SIGNER SEATED AFTER THE CHOICE WAS FILED READS IT WITH THE COMPANY'S
     const now: Company = { directory: [...co.directory, cyd.entry], onChain: [...co.onChain, cyd.leaf], bar: 2 };
     /* RED WHEN: a version this seat cannot open is read as a company that never chose, or as ours. */
     expect(await readBy(cyd, s, now)).toEqual({
-      unread: expect.stringMatching(/not sealed to this seat, and the company's key at epoch 0 does not open it here/u)
+      unread: expect.stringMatching(
+        /not sealed to this seat, and this device does not hold the company's key it was sealed under/u
+      )
     });
   });
 });
@@ -586,7 +388,7 @@ describe("EACH FILING IS WRAPPED ONCE TO THE COMPANY'S KEY AT THE EPOCH IT IS SE
         ...outsider,
         companyCopy: openedWithTheCompanyKey(COMPANY, () => '0d'.repeat(32) as Hex)
       })
-    ).toThrow(/does not open it here/u);
+    ).toThrow(/the company's key/u);
   });
 
   it("while the company's key is being changed nothing is filed, and the words say why and what resolves it", async () => {

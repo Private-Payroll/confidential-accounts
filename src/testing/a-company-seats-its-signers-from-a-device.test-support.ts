@@ -69,7 +69,15 @@ Object.assign(ledger, {
       }
       if (handed === 'cancel') return await closing(ledger.cancel(accountId, bodyString(o, 'proposal'), by));
       if (handed === 'removeSignerAndSetThreshold') {
-        return await closing(ledger.removeSigner(accountId, bodyString(o, 'leaf'), bodyString(o, 'proposal'), by));
+        return await closing(
+          ledger.removeSigner(
+            accountId,
+            bodyString(o, 'leaf'),
+            bodyString(o, 'retirement'),
+            bodyString(o, 'proposal'),
+            by
+          )
+        );
       }
       if (handed === 'setThreshold')
         return await closing(

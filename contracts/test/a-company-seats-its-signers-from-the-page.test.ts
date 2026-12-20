@@ -1,109 +1,46 @@
 /**
- * **A COMPANY INVITES ITS SIGNERS FROM THEIR OWN DEVICES, EACH INVITEE TAKES
- * THEIR OWN SEAT, AND A SIGNER BEYOND ITS THRESHOLD IS SEATED THE SAME WAY.**
- *
- * What is real here:
- *   · the chain is the ledger's own state machine, applying each transaction as
- *     its own block;
- *   · the company account is the compiled account, deployed with the state its
- *     own constructor writes: one founding signer, a threshold of one;
- *   · every raise, approval and threshold change is built by the device's
- *     own builder, reached through the page's own worker client and the
- *     worker's own handler, from key material shaped exactly as the keyring
- *     holds it;
- *   · each invitee takes their seat with `seatInvited`, built here from the
- *     invitee's own key material and the address they were invited at, the
- *     way their wallet builds it;
- *   · what the device sends is read by the service's own reader and passed by
- *     the service's own check before the chain applies it.
- *
- * **THE SHAPE IT PROVES.** A company is founded one of one. Every seat after the
- * first is an approved invitation the invitee takes - so the second signer is
- * already a signer beyond the threshold, and after the threshold is raised to
- * two, the third needs two approvals from two devices before they can take it.
- *
- * **WHAT THIS DOES NOT SHOW, SAID HERE SO NOTHING RELIES ON IT:**
- *   · **no proof is made.** The call reaches the chain unproven and the ledger
- *     is told not to check proofs;
- *   · no fee is balanced and nothing reaches a network, an indexer, a browser
- *     or a wallet;
- *   · the service's routes and its records are not driven here.
+ * A company founded one of one seats its signers from their own devices, each invitee taking their own seat, and a
+ * signer beyond its threshold is seated the same way. No proof is made and no fee is balanced.
  */
-import { describe, it, expect, beforeEach } from 'vitest';
-import { readFileSync } from 'node:fs';
-import * as L from '@midnightntwrk/ledger-v9';
+
 import * as runtime from '@midnight-ntwrk/compact-runtime';
 import { CompiledContract } from '@midnightntwrk/compact-js';
-import { callsTheProductBuilds } from './the-calls-the-product-builds.js';
+import * as L from '@midnightntwrk/ledger-v9';
 import { NodeZkConfigProvider } from '@midnightntwrk/midnight-js-node-zk-config-provider';
-import * as accountModule from '../managed/contract/index.js';
-import { witnesses, type AccountPrivateState } from '../src/witnesses.js';
-import {
-  privateStateFor,
-  leafOfDevice,
-  change,
-  COMPANY_LABEL,
-  invitedAddressFor,
-  invitedAddressCommitmentOf
-} from './simulator.js';
-import type { InvitedAddress } from '../src/witnesses.js';
-import { inviteeSeatCall } from './an-invitee-takes-the-seat.js';
-import { DEPLOYED_CIRCUITS } from '../../src/midnight/deferral.js';
-import { answerVaultAsk } from 'vaults-web-shared/vault-worker-entry.js';
-import {
-  vaultBuilderOver,
-  type AccountCallChainOnTheWire,
-  type VaultAnswer
-} from 'vaults-web-shared/vault-worker-client.js';
 import type { GovernedCallOrder, OpenedRound, SignerMaterial } from 'vaults-web-shared/governed-call-builder.js';
+import type { GovernanceOnTheWire } from 'vaults-web-shared/governed-call-wire.js';
+import type { Provable } from 'vaults-web-shared/vault-proof-workers.js';
+import type { AccountCallChainOnTheWire } from 'vaults-web-shared/vault-worker-client.js';
+import { beforeEach, describe, expect, it } from 'vitest';
+
+import { workerDepsWith } from '../../src/testing/a-worker-built-with-only-what-a-test-hands-it.js';
 import { refusalForProven } from '../../src/wiring/proven-submission.js';
-import { keysOnDisk } from './keys-on-disk.js';
+import * as accountModule from '../managed/contract/index.js';
+import { type AccountPrivateState, type InvitedAddress, witnesses } from '../src/witnesses.js';
+import { Chain } from './a-chain-of-one-transaction-a-block.js';
+import { aWorkerInThisProcess } from './a-vault-worker-in-this-process.js';
+import { inviteeSeatCall } from './an-invitee-takes-the-seat.js';
+import { keysOnDisk, provingKeysHere } from './keys-on-disk.js';
+import {
+  accountDeployOf,
+  change,
+  invitedAddressCommitmentOf,
+  invitedAddressFor,
+  leafOfDevice,
+  privateStateFor
+} from './simulator.js';
+import { callsTheProductBuilds } from './the-calls-the-product-builds.js';
 
 const NET = 'undeployed';
 const hex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
 const b64 = (b: Uint8Array): string => Buffer.from(b).toString('base64');
-const asRuntime = (state: { serialize(): Uint8Array }) => (runtime as any).ContractState.deserialize(state.serialize());
-const accountLedgerOf = (state: { serialize(): Uint8Array }) => (accountModule as any).ledger(asRuntime(state).data);
-const circuits = (accountModule as any).pureCircuits;
+const asRuntime = (state: { serialize(): Uint8Array }) => runtime.ContractState.deserialize(state.serialize());
+const accountLedgerOf = (state: { serialize(): Uint8Array }) => accountModule.ledger(asRuntime(state).data);
+const circuits = accountModule.pureCircuits;
 
-/** The ledger's own state machine, one transaction per block. */
-class Chain {
-  state: any = L.LedgerState.blank(NET);
-  apply(tx: any): { ok: boolean; error: string } {
-    const s = new L.WellFormedStrictness();
-    s.enforceBalancing = false;
-    s.verifyNativeProofs = false;
-    s.verifyContractProofs = false;
-    s.enforceLimits = false;
-    s.verifySignatures = true;
-    const now = new Date();
-    const t = BigInt(Math.floor(now.getTime() / 1000));
-    const [next, result] = this.state.apply(
-      tx.wellFormed(this.state, s, now),
-      new L.TransactionContext(this.state, {
-        secondsSinceEpoch: t,
-        secondsSinceEpochErr: 30,
-        parentBlockHash: '00'.repeat(32),
-        lastBlockTime: t - 6n
-      })
-    );
-    const ok = result.type === 'success';
-    if (ok) this.state = next.postBlockUpdate(now);
-    return { ok, error: String(result.error ?? '') };
-  }
-  contract(address: string): any {
-    return this.state.index(address);
-  }
-}
-
-/*
- * **THE ACCOUNT'S VERIFIER KEYS, WHICH ONLY A FULL COMPILE PRODUCES.** Skipped
- * by name where they are absent, and the job that builds the keys runs this
- * file by name.
- */
 /* Every circuit of the account and of the vault has its verifier key on disk, and each is the key this build compiled. */
 const KEYS = keysOnDisk();
-const KEYS_ON_DISK = KEYS.ok;
+const KEYS_ON_DISK = provingKeysHere();
 if (!KEYS_ON_DISK) {
   console.log(`  NOT CHECKED HERE: no signer was seated from a device, because ${KEYS.why}`);
 }
@@ -116,40 +53,22 @@ describe.skipIf(!KEYS_ON_DISK)(
     let founder: AccountPrivateState;
 
     const accountZk = new NodeZkConfigProvider(new URL('../managed', import.meta.url).pathname);
-    const accountCompiled = CompiledContract.make('ConfidentialAccount', (accountModule as any).Contract).pipe(
-      CompiledContract.withWitnesses(witnesses as never)
+    const accountCompiled = CompiledContract.make('ConfidentialAccount', accountModule.Contract).pipe(
+      CompiledContract.withWitnesses(witnesses)
     );
 
-    const builder = () => {
-      const deps = async () => ({
-        ledger: L,
-        runtimeState: (runtime as any).ContractState,
-        contracts: callsTheProductBuilds(),
-        accountCompiled,
-        accountZkConfig: accountZk,
-        accountPure: circuits,
-        /* No proof is made here: what the chain is handed is the unproven call. */
-        prove: async (unproven: any) => unproven
-      });
-      const listeners: Array<(e: { data: unknown }) => void> = [];
-      return vaultBuilderOver(
-        {
-          addEventListener: (_t, l) => {
-            listeners.push(l);
-          },
-          postMessage: (message) => {
-            void answerVaultAsk(deps as never, message as never).then(
-              (a: VaultAnswer) => listeners.forEach((l) => l({ data: a })),
-              (e: Error) =>
-                listeners.forEach((l) =>
-                  l({ data: { id: (message as { id: number }).id, ok: false, error: e.message } })
-                )
-            );
-          }
-        },
+    const builder = () =>
+      aWorkerInThisProcess(
+        async () =>
+          workerDepsWith({
+            contracts: callsTheProductBuilds(),
+            accountCompiled,
+            accountZkConfig: accountZk,
+            /* No proof is made here: what the chain is handed is the unproven call. */
+            prove: async (unproven: Provable) => unproven
+          }),
         NET
       );
-    };
 
     const callState = (): AccountCallChainOnTheWire => ({
       blockHash: '00'.repeat(32),
@@ -164,7 +83,12 @@ describe.skipIf(!KEYS_ON_DISK)(
     });
 
     const send = (tx: string) => {
-      const read = L.Transaction.deserialize('signature', 'pre-proof', 'pre-binding', Buffer.from(tx, 'base64'));
+      const read = L.Transaction.deserialize<L.SignatureEnabled, L.PreProof, L.PreBinding>(
+        'signature',
+        'pre-proof',
+        'pre-binding',
+        Buffer.from(tx, 'base64')
+      );
       const refusal = refusalForProven(read, company);
       if (refusal !== null) throw new Error(`the service refused it: ${refusal}`);
       return chain.apply(read);
@@ -174,15 +98,10 @@ describe.skipIf(!KEYS_ON_DISK)(
     const seated = (leaf: Uint8Array): boolean => ledgerNow().signerLeaves.member(leaf);
     const approvalsOf = (id: string): bigint | null => {
       const key = Buffer.from(id, 'hex');
-      return ledgerNow().approvalCounts.member(key) ? ledgerNow().approvalCounts.lookup(key) : null;
+      return ledgerNow().approvalCounts.member(key) ? ledgerNow().approvalCounts.lookup(key).read() : null;
     };
 
-    /**
-     * What a signer's device opens from the company's own records for each round
-     * written down, by identity: the record's payload, vault and sealed salt, the
-     * change it names and the change it commits to. The page's opening itself runs over
-     * real records in `packages/web-shared/src/the-device-proves-what-it-opened.test.ts`.
-     */
+    /** What a signer's device opens from the company's records for each round written down, handed to every call as the page does. */
     const opened = new Map<string, OpenedRound>();
     const openedFor = (order: GovernedCallOrder): OpenedRound => {
       const { half, ...record } = opened.get(order.proposal)!;
@@ -193,10 +112,7 @@ describe.skipIf(!KEYS_ON_DISK)(
     };
 
     /** A governance round as the service would write it down: its change, a fresh salt, and the identity they make. */
-    const aRound = (
-      governance: GovernedCallOrder & { circuit: 'propose' } extends never ? never : any,
-      seed: number
-    ) => {
+    const aRound = (governance: Extract<GovernanceOnTheWire, { kind: 'add-signer' | 'threshold' }>, seed: number) => {
       const c = change(0n, seed);
       const payload =
         governance.kind === 'add-signer'
@@ -280,20 +196,9 @@ describe.skipIf(!KEYS_ON_DISK)(
     };
 
     beforeEach(async () => {
-      chain = new Chain();
+      chain = new Chain(NET);
       founder = privateStateFor(1);
-      const init = await new (accountModule as any).Contract(witnesses).initialState(
-        runtime.createConstructorContext(founder, '0'.repeat(64)),
-        leafOfDevice(founder),
-        COMPANY_LABEL
-      );
-      const accountState = L.ContractState.deserialize(init.currentContractState.serialize());
-      for (const c of DEPLOYED_CIRCUITS) {
-        const op = new L.ContractOperation();
-        op.verifierKey = new Uint8Array(readFileSync(new URL(`../managed/keys/${c}.verifier`, import.meta.url)));
-        accountState.setOperation(c, op);
-      }
-      const deploy = new L.ContractDeploy(accountState);
+      const deploy = await accountDeployOf(founder);
       const seeded = chain.apply(
         L.Transaction.fromParts(
           NET,
@@ -376,6 +281,7 @@ describe.skipIf(!KEYS_ON_DISK)(
           circuit: 'removeSignerAndSetThreshold',
           leaf: hex(leafOfDevice(blake)),
           threshold: '0',
+          retirement: '00'.repeat(32),
           proposal: invited.id,
           proposalSalt: invited.salt,
           removing: true

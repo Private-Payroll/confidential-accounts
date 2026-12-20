@@ -207,7 +207,12 @@ function recordsForPolicies(here: SeatAndRecordsHere, companyId: string): Compan
         id,
         STATE_RECORD.version
       ),
-    payments: { paidOnceOf: notRead, paidMovementOf: notRead, read: notRead },
+    payments: {
+      paidOnceOf: notRead,
+      paidMovementOf: notRead,
+      read: notRead,
+      payKeyCircuits: { earlierSecretOf: notRead, payKeyCommitmentOf: notRead, assetBlindingOf: notRead }
+    },
     roundIdentity: { runPayload: notRead, proposalIdOf: notRead },
     policy: notRead,
     oneOffs: {

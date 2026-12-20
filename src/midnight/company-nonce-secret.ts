@@ -1,85 +1,36 @@
 /**
- * **A VAULT'S NONCE SECRET: THE COMPANY'S, OPENED BY ANY SIGNER WITH THEIR OWN
- * RECOVERY WORDS, ROTATED WHEN A SIGNER LEAVES, AND NEVER FORGETTING AN EPOCH.**
- *
- * A private deposit's nonce is derived from a secret (`deposit-nonce.ts`), and
- * whoever holds the secret and the company's own amounts can name every coin
- * the vault ever made (`rebuild-from-records.ts`). So the secret decides who can
- * rebuild a vault, and it has to meet one test:
- *
- *   **any one signer, holding only their own recovery words, can name every
- *   coin the vault holds.**
- *
- * ------------------------------------------------------------------------
- * **ONE SECRET PER EPOCH, WRAPPED TO EVERY SIGNER.**
- *
- * The secret is thirty-one random bytes and a zero, made once, when the vault's
- * record of it is started, and it belongs to nobody in particular. It is
- * wrapped to each signer separately, the way a vault's note pool is, so any one
- * of them opens it and nobody's departure takes it away.
- *
- * **WRAPPED TO A KEY EACH SIGNER DERIVES, NOT TO THE KEY THE POOL USES.** A
- * signer's pool key is random and kept in their saved keys, which live on this
- * product's server; a copy wrapped to it opens only while that server does. So
- * each copy here is wrapped to a key the signer works out from the key their
- * wallet releases for this company (`recordsKeypairFrom`), which is a pure
- * function of their recovery words and the company's label, which the
- * company's account carries on the chain: no device, no saved keys and no
- * server is needed to work it out again. Copies are found by
- * that public key, never by an identifier this product mints.
- *
- * **A NEW EPOCH FOR A SIGNER LEAVING, AND EVERY EARLIER EPOCH KEPT.** A signer who
- * leaves remembers every secret they could open, and could go on confirming a
- * guessed amount against deposits made under them; that is accepted. What they
- * must not have is the secret deposits are made under from then on. So
- * `rotateNonceSecret` starts a new epoch with a new secret, wrapped to the
- * signers who remain, and
- * the record carries every earlier secret sealed under the new one: old
- * deposits keep their names, and anybody who can open the newest epoch can
- * name every coin the vault ever made. A new signer is given the current
- * epoch, and with it every earlier one (`admitToNonceSecret`). The new secret
- * is made on a staying signer's device (`newNonceSecret`), set on the chain by
- * the vault's secret run, and filed here only once the chain holds it
- * (`rotateNonceSecret` takes it in).
- *
- * **THE REMOVALS A RECORD COUNTS.** Every version carries `removals`: the
- * account's count of removals and re-seats that no reader of its newest secret
- * was the leaver of. A record filed before the field existed opens as 0. While
- * the chain counts more (`secretBehindTheChain`), this product's devices make no
- * private deposit under it.
- *
- * **WHAT THE RECORD SAYS ABOUT ITSELF IS SEALED INSIDE IT.** The vault, the
- * version and the epoch are part of the sealed body and are checked when it is
- * opened, so a record moved to another vault or presented as another version
- * does not open as one. Each copy is checked against the body it opens, and the
- * newest secret must be the one the copy carried.
- *
- * ------------------------------------------------------------------------
- * **WHERE THE WRAPPED COPIES LIVE DECIDES WHETHER THE TEST IS MET.** A signer
- * who has only their words and the public chain can learn the secret only if
- * something public and lasting holds a copy of it sealed to a key their words
- * derive: the secret is random and shared, so it is not a function of any one
- * person's words. This record is written in the shape a sealed record already
- * travels in, and it is kept wherever it is filed. Filed only with this
- * product, it opens only while this product keeps it.
+ * A vault's nonce secret: random, one per epoch, sealed to every seat's own sealing key, so any one signer names every
+ * coin the vault holds from their own recovery words. A leaver keeps the epochs they had and gets none made after.
  */
+import { x25519 } from '@noble/curves/ed25519.js';
 import { hkdf } from '@noble/hashes/hkdf.js';
 import { sha256 } from '@noble/hashes/sha2.js';
-import { x25519 } from '@noble/curves/ed25519.js';
+import { fieldShaped } from 'midnight-identity/profile/field-key';
+
 import {
-  seal, unseal, wrapKey, unwrapKey, canonical, fromHex, toHex, utf8, randomBytes,
-  type Hex, type WrappingKeypair,
+  canonical,
+  fromHex,
+  type Hex,
+  HEX64 as HEX32,
+  randomBytes,
+  seal,
+  toHex,
+  unseal,
+  utf8,
+  type WrappingKeypair
 } from '../core/crypto.js';
-import { paddedToABucket, type FiledPoolVersion, type PassedOverVersion, type SealedPool } from './vault-pool.js';
-import { depositNonceKeyFor, type DepositNonceKey } from './deposit-nonce.js';
+import { cellsOfCarried, copyCarried, type OwnCopyOpener, sealSecretCopy, type SecretReader } from './on-chain-seal.js';
+import {
+  type CarriedSeatCopy,
+  type FiledPoolVersion,
+  paddedToABucket,
+  type PassedOverVersion,
+  type SealedPool
+} from './vault-pool.js';
 
 const KEY_BYTES = 32;
-const HEX32 = /^[0-9a-f]{64}$/u;
 
-/*
- * The domains. The day either changes, every copy wrapped or sealed under the
- * old one stops opening, so a change is a migration and never a patch.
- */
+/* The domains: changing either stops every copy wrapped or sealed under the old one opening, so it is a migration. */
 const RECORDS_WRAPPING_SALT = utf8('confidential-accounts/company-records-wrapping/v1');
 const SEAL_SALT = utf8('confidential-accounts/nonce-secret-seal/v1');
 
@@ -87,34 +38,33 @@ const SEAL_SALT = utf8('confidential-accounts/nonce-secret-seal/v1');
 export const NONCE_SECRET_RECORD = 'nonce-secret' as const;
 
 /**
- * **A SIGNER'S KEY FOR THE COMPANY'S RECORDS, FROM THE KEY THEIR WALLET RELEASES
- * FOR THIS COMPANY AND FROM NOTHING ELSE.**
- *
- * The released key is thirty-two bytes, a pure function of the person's
- * recovery words and the company's label. This expands it under a domain of
- * its own, so it is neither the released key nor the payslip key derived from
- * the same bytes: holding one is not holding another.
+ * A signer's key for the company's records, expanded under its own domain from the key their wallet releases for the
+ * company, so it is neither that key nor the payslip key made from the same bytes.
  */
 export function recordsKeypairFrom(releasedCompanyKey: Uint8Array): WrappingKeypair {
   if (!(releasedCompanyKey instanceof Uint8Array) || releasedCompanyKey.length !== KEY_BYTES) {
     throw new Error(
-      `a signer's records key is derived from the ${KEY_BYTES}-byte key their wallet releases for the `
-      + 'company, and this is not one. Nothing is derived. Unlock the company with the wallet again.');
+      `a signer's records key is derived from the ${KEY_BYTES}-byte key their wallet releases for the ` +
+        'company, and this is not one. Nothing is derived. Unlock the company with the wallet again.'
+    );
   }
   if (releasedCompanyKey.every((b) => b === 0)) {
-    throw new Error('the key a records key would be derived from is all zeros, which is no secret. Nothing is derived.');
+    throw new Error(
+      'the key a records key would be derived from is all zeros, which is no secret. Nothing is derived.'
+    );
   }
   const secret = hkdf(sha256, releasedCompanyKey, RECORDS_WRAPPING_SALT, new Uint8Array(0), KEY_BYTES);
   return { secret: toHex(secret), publicKey: toHex(x25519.getPublicKey(secret)) };
 }
 
-/** A signer as this record needs them: the public half of their records key. */
-export interface NonceSecretReader {
-  readonly publicKey: Hex;
-}
+/** A seat as this record needs it: its leaf and the sealing key it published on the account. */
+export type NonceSecretReader = SecretReader;
 
-/** What a signer opens a record with: their records keypair. */
-export type NonceSecretOpener = WrappingKeypair;
+/** What a seat opens a record with: its leaf, and the opener of its own sealed copies, which only its wallet holds. */
+export interface NonceSecretOpener {
+  readonly seat: Hex;
+  readonly open: OwnCopyOpener;
+}
 
 /** What a record opens to. */
 export interface OpenedNonceSecrets {
@@ -124,7 +74,7 @@ export interface OpenedNonceSecrets {
   readonly epoch: number;
   /** One secret per epoch, oldest first; the last is the epoch deposits are made under now. */
   readonly secrets: readonly Hex[];
-  /** Who the opened version is wrapped to, by records public key. */
+  /** The seats the opened version is sealed to, by leaf. */
   readonly readers: readonly Hex[];
   /** The account's removal count this version's newest secret is good for; 0 for a version filed without one. */
   readonly removals: number;
@@ -143,9 +93,10 @@ interface Body {
 export class NonceSecretUnreadable extends Error {
   constructor(why: string) {
     super(
-      `this vault's nonce secret could not be opened: ${why}. No deposit is made and nothing is `
-      + 'named from it. This is not a vault with no secret: a record that does not open is refused, '
-      + 'never replaced.');
+      `this vault's nonce secret could not be opened: ${why}. No deposit is made and nothing is ` +
+        'named from it. This is not a vault with no secret: a record that does not open is refused, ' +
+        'never replaced.'
+    );
     this.name = 'NonceSecretUnreadable';
   }
 }
@@ -157,144 +108,182 @@ const vaultOf = (vault: string): string => {
   return vault;
 };
 
-const publicKeyOf = (r: NonceSecretReader): Hex => {
-  if (typeof r?.publicKey !== 'string' || !HEX32.test(r.publicKey)) {
-    throw new Error('a signer is given a copy of the nonce secret by the public half of their records key, and this is not one.');
-  }
-  return r.publicKey;
-};
+const seatOf = (seat: string): Hex => String(seat).toLowerCase() as Hex;
+
+const wrapsFor = (vault: string, secret: Hex, readers: readonly NonceSecretReader[]): CarriedSeatCopy[] =>
+  readers.map((r) => {
+    const reader = seatOf(r?.seat);
+    if (!HEX32.test(reader) || !(r.sealingKey instanceof Uint8Array)) {
+      throw new Error(
+        'a seat is given a copy of the nonce secret by its leaf and its sealing key, and this is not one.'
+      );
+    }
+    const parts = sealSecretCopy({ vault: vault as Hex, secret, reader, sealingKey: r.sealingKey });
+    return { signerId: reader, wrapped: copyCarried(parts) };
+  });
+
+const oncePerSeat = (wraps: Readonly<SealedPool['wrapped']>): SealedPool['wrapped'] => [
+  ...new Map(wraps.map((w) => [w.signerId, w] as const)).values()
+];
 
 const sealKeyOf = (secret: Hex): Hex => toHex(hkdf(sha256, fromHex(secret), SEAL_SALT, new Uint8Array(0), KEY_BYTES));
 
-/*
- * Thirty-one random bytes and a zero: the vault takes a secret only in this shape, one field
- * element exactly, so a later secret can carry it, sealed, on the chain.
- */
-export const newNonceSecret = (): Hex => {
-  for (;;) {
-    const s = randomBytes(KEY_BYTES);
-    s[KEY_BYTES - 1] = 0;
-    if (!s.every((b) => b === 0)) return toHex(s);
-  }
-};
+/** A new secret, random and one field element: the only shape the vault takes, so a later secret can carry it sealed. */
+export const newNonceSecret = (): Hex => toHex(fieldShaped(randomBytes(KEY_BYTES)));
 
 const countOf = (removals: number): number => {
   if (!Number.isSafeInteger(removals) || removals < 0) {
-    throw new Error('the count of removals a nonce secret is good for is a whole number, never below zero, and this is not one. Nothing is written.');
+    throw new Error(
+      'the count of removals a nonce secret is good for is a whole number, never below zero, and this is not one. Nothing is written.'
+    );
   }
   return removals;
 };
 
-const build = (body: Body, readers: readonly Hex[]): SealedPool => {
+const build = (body: Body, wraps: Readonly<SealedPool['wrapped']>): SealedPool => {
   countOf(body.removals ?? 0);
-  if (readers.length === 0) {
+  if (wraps.length === 0) {
     throw new Error(
-      'a nonce secret wrapped to nobody is a secret no device anywhere can open, and every deposit '
-      + 'made under it would be nameable by no one. Nothing is written.');
+      'a nonce secret wrapped to nobody is a secret no device anywhere can open, and every deposit ' +
+        'made under it would be nameable by no one. Nothing is written.'
+    );
   }
   const current = body.secrets[body.secrets.length - 1]!;
-  const distinct = [...new Set(readers)];
   return {
     vault: body.vault,
     version: body.version,
     /* Padded, so its length does not say how many epochs there have been. */
     sealed: seal(paddedToABucket(canonical(body)), sealKeyOf(current)),
-    wrapped: distinct.map((pk) => ({ signerId: pk, wrapped: wrapKey(current, pk) })),
+    wrapped: oncePerSeat(wraps)
   };
 };
 
-/**
- * **THE FIRST RECORD OF A VAULT'S NONCE SECRET**: epoch 1, version 1, wrapped
- * to every signer given, good for the account's removal count `removals`.
- */
-export const startNonceSecret = (vault: string, readers: readonly NonceSecretReader[], removals = 0): SealedPool =>
-  build({ record: NONCE_SECRET_RECORD, vault: vaultOf(vault), version: 1, epoch: 1, secrets: [newNonceSecret()], removals },
-    readers.map(publicKeyOf));
+/** The first record of a vault's nonce secret: epoch 1, version 1, wrapped to every signer given, good for `removals`. */
+export const startNonceSecret = (vault: string, readers: readonly NonceSecretReader[], removals = 0): SealedPool => {
+  const secret = newNonceSecret();
+  return build(
+    { record: NONCE_SECRET_RECORD, vault: vaultOf(vault), version: 1, epoch: 1, secrets: [secret], removals },
+    wrapsFor(vault, secret, readers)
+  );
+};
 
 /**
- * **A FRESH FIRST SECRET, FILED AS THE NEXT VERSION OF A RECORD NOBODY CAN
- * VOUCH FOR**: epoch 1 again, a new secret, wrapped to every signer given. For
- * a vault whose first secret the chain has never taken and that no open secret
- * run commits to, so the secret filed before it has made no coin and binds the
- * vault to nothing. Nothing of the record before is opened or carried: a
- * secret this device did not make and cannot check against the chain is not
- * one to keep.
+ * A fresh first secret filed as the next version, for a vault the chain never took a secret for and no open run commits
+ * to; nothing of the record before is opened or carried, as nothing on the chain vouches for it.
  */
 export const startNonceSecretAgain = (
-  filed: SealedPool, vault: string, readers: readonly NonceSecretReader[], removals = 0,
+  filed: SealedPool,
+  vault: string,
+  readers: readonly NonceSecretReader[],
+  removals = 0
 ): SealedPool => {
   const expected = vaultOf(vault);
   if (filed?.vault !== expected || !Number.isSafeInteger(filed.version) || filed.version < 1) {
     throw new Error('the record a fresh secret would follow is not this vault\x27s, so nothing is written.');
   }
-  return build({ record: NONCE_SECRET_RECORD, vault: expected, version: filed.version + 1, epoch: 1, secrets: [newNonceSecret()], removals },
-    readers.map(publicKeyOf));
+  const secret = newNonceSecret();
+  return build(
+    { record: NONCE_SECRET_RECORD, vault: expected, version: filed.version + 1, epoch: 1, secrets: [secret], removals },
+    wrapsFor(expected, secret, readers)
+  );
+};
+
+const isSecret = (s: unknown): s is Hex => typeof s === 'string' && HEX32.test(s);
+
+const removalsOf = (removals: unknown): Pick<Body, 'removals'> => {
+  if (removals === undefined) return {};
+  if (typeof removals !== 'number' || !Number.isSafeInteger(removals) || removals < 0) {
+    throw new NonceSecretUnreadable('the count of removals sealed inside is not a whole number');
+  }
+  return { removals };
+};
+
+/* What a record's sealed body holds, refused field by field as the record it is filed as. */
+const bodyOf = (
+  sealed: unknown,
+  filed: { readonly vault: string; readonly version: number; readonly current: string }
+): Body => {
+  if (typeof sealed !== 'object' || sealed === null)
+    throw new NonceSecretUnreadable('what is sealed inside is not a nonce secret');
+  const at = (field: keyof Body): unknown => Reflect.get(sealed, field);
+  const [record, vault, version, epoch, secrets, removals] = [
+    at('record'),
+    at('vault'),
+    at('version'),
+    at('epoch'),
+    at('secrets'),
+    at('removals')
+  ];
+  if (record !== NONCE_SECRET_RECORD) throw new NonceSecretUnreadable('what is sealed inside is not a nonce secret');
+  if (vault !== filed.vault) throw new NonceSecretUnreadable('what is sealed inside names a different vault');
+  if (version !== filed.version) {
+    throw new NonceSecretUnreadable(
+      `it is filed as version ${filed.version} and what is sealed inside says ${JSON.stringify(version)}`
+    );
+  }
+  if (
+    typeof epoch !== 'number' ||
+    !Number.isInteger(epoch) ||
+    epoch < 1 ||
+    !Array.isArray(secrets) ||
+    secrets.length !== epoch ||
+    !secrets.every(isSecret)
+  ) {
+    throw new NonceSecretUnreadable('what is sealed inside is not one secret per epoch');
+  }
+  if (secrets[secrets.length - 1] !== filed.current) {
+    throw new NonceSecretUnreadable('the copy carried a secret that is not the one this record is sealed under');
+  }
+  return { record, vault: filed.vault, version: filed.version, epoch, secrets, ...removalsOf(removals) };
 };
 
 /**
- * **OPENS A RECORD WITH ONE SIGNER'S RECORDS KEY**, and checks that it is what
- * it says it is: the vault asked for, the version it is filed as, one secret per
- * epoch, and the newest secret the one the copy carried.
+ * Opens a record with one seat's own copy, checked to be what it is filed as: the vault asked for, its version, one
+ * secret per epoch, the newest the one the copy carried. @throws NonceSecretUnreadable for anything else.
  */
 export const openNonceSecrets = (rec: SealedPool, vault: string, me: NonceSecretOpener): OpenedNonceSecrets => {
   const expected = vaultOf(vault);
-  if (rec?.vault !== expected) throw new NonceSecretUnreadable('it is filed for a different vault than the one asked for');
-  if (typeof me?.secret !== 'string' || !HEX32.test(me.secret)) {
-    throw new NonceSecretUnreadable('the key it was opened with is not a records key');
-  }
-  const mine = toHex(x25519.getPublicKey(fromHex(me.secret)));
-  if (me.publicKey !== mine) throw new NonceSecretUnreadable('the records key given does not match its own public half');
+  if (rec?.vault !== expected)
+    throw new NonceSecretUnreadable('it is filed for a different vault than the one asked for');
+  const mine = seatOf(me?.seat);
   const copy = rec.wrapped.find((w) => w.signerId === mine);
   if (!copy) {
     throw new NonceSecretUnreadable(
-      'no copy is wrapped to this signer\x27s records key. They were added after this version was '
-      + 'written, or they left before it; any signer who can open it can give them a copy');
+      'no copy is sealed to this signer\x27s seat. They were added after this version was ' +
+        'written, or they left before it; any signer who can open it can give them a copy'
+    );
   }
-  let current: string;
-  let body: Body;
-  try {
-    current = unwrapKey(copy.wrapped, me.secret);
-  } catch {
-    throw new NonceSecretUnreadable('this signer\x27s copy would not unwrap with their records key');
+  const current = me.open(expected as Hex, 'format' in copy.wrapped ? cellsOfCarried(copy.wrapped) : []);
+  if (current === null || !HEX32.test(current)) {
+    throw new NonceSecretUnreadable('this signer\x27s copy would not open with their seat\x27s own key');
   }
-  if (!HEX32.test(current)) throw new NonceSecretUnreadable('the copy did not hold a secret');
+  let sealed: unknown;
   try {
-    body = JSON.parse(unseal(rec.sealed, sealKeyOf(current))) as Body;
+    sealed = JSON.parse(unseal(rec.sealed, sealKeyOf(current)));
   } catch {
     throw new NonceSecretUnreadable('the copy opened but the record it belongs to did not');
   }
-  if (body?.record !== NONCE_SECRET_RECORD) throw new NonceSecretUnreadable('what is sealed inside is not a nonce secret');
-  if (body.vault !== expected) throw new NonceSecretUnreadable('what is sealed inside names a different vault');
-  if (body.version !== rec.version) {
-    throw new NonceSecretUnreadable(`it is filed as version ${rec.version} and what is sealed inside says ${JSON.stringify(body.version)}`);
-  }
-  if (!Array.isArray(body.secrets) || !Number.isInteger(body.epoch) || body.epoch < 1
-    || body.secrets.length !== body.epoch || !body.secrets.every((s) => typeof s === 'string' && HEX32.test(s))) {
-    throw new NonceSecretUnreadable('what is sealed inside is not one secret per epoch');
-  }
-  if (body.secrets[body.secrets.length - 1] !== current) {
-    throw new NonceSecretUnreadable('the copy carried a secret that is not the one this record is sealed under');
-  }
-  if (body.removals !== undefined && (!Number.isSafeInteger(body.removals) || body.removals < 0)) {
-    throw new NonceSecretUnreadable('the count of removals sealed inside is not a whole number');
-  }
+  const body = bodyOf(sealed, { vault: expected, version: rec.version, current });
   return {
-    vault: body.vault, version: body.version, epoch: body.epoch,
-    secrets: [...body.secrets], readers: rec.wrapped.map((w) => w.signerId), removals: body.removals ?? 0,
+    vault: body.vault,
+    version: body.version,
+    epoch: body.epoch,
+    secrets: [...body.secrets],
+    readers: rec.wrapped.map((w) => w.signerId),
+    removals: body.removals ?? 0
   };
 };
 
 /**
- * **THE SAME SECRETS, FILED AGAIN AS A LATER VERSION**: what `rec` holds - its
- * epoch, every secret and every signer it is wrapped to - sealed again under
- * the version it will be filed as. For a version whose secret the vault's own
- * commitment names, filed again by a signer who opened it so that the
- * records' newest version is the chain's. Nothing in it changes but the
- * version, and the count of removals when `removals` is given: the re-file
- * that carries the chain's count once no reader of the newest secret has left.
+ * What `rec` holds sealed again as the later `version`, so the records' newest version is the one the chain names; only
+ * the version changes, and the count of removals when `removals` is given.
  */
 export const refileNonceSecret = (
-  rec: SealedPool, vault: string, by: NonceSecretOpener, version: number, removals?: number,
+  rec: SealedPool,
+  vault: string,
+  by: NonceSecretOpener,
+  version: number,
+  removals?: number
 ): SealedPool => {
   const opened = openNonceSecrets(rec, vault, by);
   if (!Number.isSafeInteger(version) || version <= opened.version) {
@@ -302,120 +291,114 @@ export const refileNonceSecret = (
   }
   return build(
     {
-      record: NONCE_SECRET_RECORD, vault: opened.vault, version, epoch: opened.epoch, secrets: opened.secrets,
-      removals: removals === undefined ? opened.removals : countOf(removals),
+      record: NONCE_SECRET_RECORD,
+      vault: opened.vault,
+      version,
+      epoch: opened.epoch,
+      secrets: opened.secrets,
+      removals: removals === undefined ? opened.removals : countOf(removals)
     },
-    opened.readers);
+    rec.wrapped
+  );
 };
 
-/**
- * **GIVES SIGNERS A COPY OF THE CURRENT EPOCH**, as the next version. Nothing
- * about the secret changes, and nobody who could open it loses their copy.
- */
+/** Gives signers a copy of the current epoch as the next version; the secret and every earlier copy stay as they were. */
 export const admitToNonceSecret = (
-  rec: SealedPool, vault: string, by: NonceSecretOpener, added: readonly NonceSecretReader[],
+  rec: SealedPool,
+  vault: string,
+  by: NonceSecretOpener,
+  added: readonly NonceSecretReader[]
 ): SealedPool => {
   const opened = openNonceSecrets(rec, vault, by);
   return build(
     {
-      record: NONCE_SECRET_RECORD, vault: opened.vault, version: opened.version + 1, epoch: opened.epoch, secrets: opened.secrets,
-      removals: opened.removals,
+      record: NONCE_SECRET_RECORD,
+      vault: opened.vault,
+      version: opened.version + 1,
+      epoch: opened.epoch,
+      secrets: opened.secrets,
+      removals: opened.removals
     },
-    [...opened.readers, ...added.map(publicKeyOf)]);
+    [...rec.wrapped, ...wrapsFor(opened.vault, opened.secrets[opened.secrets.length - 1]!, added)]
+  );
 };
 
 /**
- * **STARTS A NEW EPOCH WITH THE SECRET THE CHAIN NOW HOLDS**, as the next
- * version, wrapped to the signers who remain and carrying every earlier secret.
- * `secret` is made on a staying signer's device (`newNonceSecret`) and filed
- * here once the vault's secret run has set it; `removals` is the account's
- * count it is good for.
- *
- * Every signer the current version is wrapped to must be named, either as
- * remaining or as leaving, so a new epoch never drops somebody it was not told
- * about. Somebody who is leaving keeps what they already had and gets nothing
- * made from here on. Nobody need be leaving: the chain may hold a new secret
- * raised for another reason.
+ * Starts a new epoch with the secret the chain now holds, wrapped to those remaining; every signer of the current version
+ * must be named remaining or leaving, so nobody is dropped unasked. @throws for a signer named neither, or a bad secret.
  */
 export const rotateNonceSecret = (
-  rec: SealedPool, vault: string, by: NonceSecretOpener,
-  who: { readonly remaining: readonly NonceSecretReader[]; readonly leaving: readonly NonceSecretReader[] },
-  secret: Hex, removals: number,
+  rec: SealedPool,
+  vault: string,
+  by: NonceSecretOpener,
+  who: {
+    readonly remaining: readonly NonceSecretReader[];
+    readonly leaving: readonly Pick<NonceSecretReader, 'seat'>[];
+  },
+  secret: Hex,
+  removals: number
 ): SealedPool => {
   const opened = openNonceSecrets(rec, vault, by);
-  const remaining = new Set(who.remaining.map(publicKeyOf));
-  const leaving = new Set(who.leaving.map(publicKeyOf));
+  const remaining = new Set(who.remaining.map((r) => seatOf(r.seat)));
+  const leaving = new Set(who.leaving.map((r) => seatOf(r.seat)));
   for (const pk of leaving) {
     if (remaining.has(pk)) throw new Error('a signer cannot be both leaving and remaining. Nothing is written.');
   }
   const unnamed = opened.readers.filter((pk) => !remaining.has(pk) && !leaving.has(pk));
   if (unnamed.length > 0) {
     throw new Error(
-      `${unnamed.length} signer(s) can open the current epoch and are named neither as remaining nor as `
-      + 'leaving. A new epoch wrapped without them would take their access away without anybody '
-      + 'deciding it. Nothing is written. Name every signer.');
+      `${unnamed.length} signer(s) can open the current epoch and are named neither as remaining nor as ` +
+        'leaving. A new epoch wrapped without them would take their access away without anybody ' +
+        'deciding it. Nothing is written. Name every signer.'
+    );
   }
-  const next = typeof secret === 'string' ? secret.toLowerCase() as Hex : secret;
+  const next = typeof secret === 'string' ? (secret.toLowerCase() as Hex) : secret;
   if (typeof next !== 'string' || !HEX32.test(next) || !next.endsWith('00') || /^0+$/u.test(next)) {
     throw new Error('a vault\x27s secret is thirty-one bytes and a zero, and this is not one. Nothing is written.');
   }
   if (opened.secrets.some((s) => s.toLowerCase() === next)) {
-    throw new Error('that secret is already one of this vault\x27s epochs, so it starts no new one. Nothing is written.');
+    throw new Error(
+      'that secret is already one of this vault\x27s epochs, so it starts no new one. Nothing is written.'
+    );
   }
   return build(
     {
-      record: NONCE_SECRET_RECORD, vault: opened.vault, version: opened.version + 1,
-      epoch: opened.epoch + 1, secrets: [...opened.secrets, next], removals: countOf(removals),
+      record: NONCE_SECRET_RECORD,
+      vault: opened.vault,
+      version: opened.version + 1,
+      epoch: opened.epoch + 1,
+      secrets: [...opened.secrets, next],
+      removals: countOf(removals)
     },
-    [...remaining]);
+    wrapsFor(opened.vault, next, who.remaining)
+  );
 };
 
-/**
- * **THE ONE COUNT PREDICATE.** True while the account has counted a removal or
- * re-seat that the record's newest secret is not good for: this product's
- * devices then make no private deposit under it, and a vault's secret change is
- * owed until a record good for the chain's count is filed.
- */
+/** Whether the account counted a removal the newest secret is not good for: no private deposit is made under it then. */
 export const secretBehindTheChain = (opened: Pick<OpenedNonceSecrets, 'removals'>, chainRemovals: number): boolean =>
   opened.removals < chainRemovals;
 
 /**
- * **WHETHER FILING `candidate` OVER `newest` KEEPS EVERY EPOCH.** It must hold
- * at least as many secrets, and every secret of `newest` but its newest, in
- * the same places. Only the newest may differ: a fresh first secret the chain
- * never held is replaced by the one it holds, and nothing a rotation filed is
- * undone.
+ * Whether filing `candidate` over `newest` keeps every epoch: as many secrets at least, each of `newest` but its newest
+ * in its place, as only a fresh first secret the chain never held may be replaced.
  */
 export const keepsEveryEpochOf = (
-  candidate: Pick<OpenedNonceSecrets, 'secrets'>, newest: Pick<OpenedNonceSecrets, 'secrets'>,
-): boolean => candidate.secrets.length >= newest.secrets.length
-  && newest.secrets.slice(0, -1).every((s, i) => s.toLowerCase() === candidate.secrets[i]?.toLowerCase());
+  candidate: Pick<OpenedNonceSecrets, 'secrets'>,
+  newest: Pick<OpenedNonceSecrets, 'secrets'>
+): boolean =>
+  candidate.secrets.length >= newest.secrets.length &&
+  newest.secrets.slice(0, -1).every((s, i) => s.toLowerCase() === candidate.secrets[i]?.toLowerCase());
 
 /**
- * **THE KEYS A VAULT'S DEPOSITS ARE NAMED WITH**: one per epoch, oldest first.
- * The last is the one a deposit is made under now.
- */
-export const depositNonceKeysOf = (opened: OpenedNonceSecrets): readonly DepositNonceKey[] =>
-  opened.secrets.map((s) => depositNonceKeyFor(fromHex(s), opened.vault));
-
-/** The key a deposit is made under now. */
-export const currentDepositNonceKey = (opened: OpenedNonceSecrets): DepositNonceKey =>
-  depositNonceKeyFor(fromHex(opened.secrets[opened.secrets.length - 1]!), opened.vault);
-
-/**
- * **THE NEWEST VERSION THIS SIGNER CAN OPEN, FROM EVERY VERSION FILED.**
- *
- * A signer who left can open only the versions before they left, and that is
- * the whole of what they keep. Everybody else opens the newest. A version this
- * signer has no copy in is skipped, as is one the company's records passed over;
- * a version they do have a copy in that does not open is refused, because it is
- * not theirs to guess past.
+ * The newest version this signer has a copy in, opened; one passed over is skipped, and one with their copy that does not
+ * open is refused, never guessed past. @throws NonceSecretUnreadable when no version has a copy for them.
  */
 export const openNewestNonceSecrets = (
   versions: readonly (FiledPoolVersion | PassedOverVersion)[],
-  vault: string, me: NonceSecretOpener,
+  vault: string,
+  me: NonceSecretOpener
 ): OpenedNonceSecrets => {
-  const mine = toHex(x25519.getPublicKey(fromHex(me.secret)));
+  const mine = seatOf(me.seat);
   for (let i = versions.length - 1; i >= 0; i -= 1) {
     const v = versions[i]!;
     /* A version the company's records passed over carries no bytes and holds nothing they hold. */

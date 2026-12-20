@@ -3,7 +3,7 @@
 import type { ChargedState } from '@midnight-ntwrk/compact-runtime';
 
 import type { Ledger } from '../../../contracts/managed/contract/index.js';
-import type { Hex } from '../../../src/core/crypto.js';
+import { type Hex, HEX64 as HEX32 } from '../../../src/core/crypto.js';
 import { fromHex } from '../../../src/core/crypto.js';
 
 /** What this reads the contract's state through. `public-data.ts` builds one. */
@@ -13,8 +13,6 @@ export interface ContractStateSource {
 
 /** The contract's own decoder for its public state. */
 export type ReadLedger = (data: ChargedState) => Pick<Ledger, 'movements'>;
-
-const HEX32 = /^[0-9a-f]{64}$/u;
 
 /** For each value asked about, whether the account's set of completed payments holds it, in order; null whenever
  * that could not be read, never an answer of "not recorded". */

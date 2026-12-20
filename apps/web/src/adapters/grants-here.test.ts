@@ -1,28 +1,31 @@
 // @vitest-environment jsdom
+import type * as keyringModule from 'vaults-web-shared/keyring.js';
+import type * as purposeWrapsModule from 'vaults-web-shared/purpose-wraps.js';
+import type * as serviceTransportModule from 'vaults-web-shared/service-transport.js';
 import { describe, expect, it, vi } from 'vitest';
-import { aViewOf } from './page-view.test-support.js';
-import { newSymmetricKey, sign, signingPublicKeyOf, type Hex } from '../../../../src/core/crypto.js';
+
+import { type Hex, newSymmetricKey, sign, signingPublicKeyOf } from '../../../../src/core/crypto.js';
 import {
   entriesInOrder,
+  type GrantEntry,
   grantEntryOf,
-  grantsMessage,
-  type GrantEntry
+  grantsMessage
 } from '../../../../src/midnight/grants-record.js';
+import type * as filingJudgeModule from './filing-judge.js';
+import { aViewOf } from './page-view.test-support.js';
 import { ACT_REFUSAL } from './refusals.js';
+import type * as vaultPrivateMoneyModule from './vault-private-money.js';
 
-/*
- * THE READ ACCESS PAGE'S READ OF THE GRANTS AND ITS ASKS OF THE WALLET: who reads now, what waits for more signers and how many have
- * signed it (counted from the signatures themselves), what a give, a take-away and a signature on a waiting change send, and what the
- * page says the wallet's stops come to. The keyring, the wallet and the shared grants reader are stood in for; the counting and the
- * page's own choices are the product's.
- */
+const LABEL = `co_${'c1'.repeat(32)}`;
+// The read access page's read of the grants and its asks of the wallet; the keyring, the wallet and the shared grants
+// reader are stood in for, and the counting and the page's own choices are the product's.
 const COMPANY = 'c-1';
 const ACCOUNT = 'c0'.repeat(32);
 const kr = vi.hoisted(() => ({
   user: { id: 'u1' } as { id: string } | null,
   acts: [] as Record<string, string>[],
   ended: { of: 'done', steps: 1, relayed: 0 } as unknown,
-  named: { companyLabel: 'label-1', contractAddress: 'c0'.repeat(32) } as unknown,
+  named: { companyLabel: `co_${'c1'.repeat(32)}`, contractAddress: 'c0'.repeat(32) } as unknown,
   seat: null as unknown,
   grants: null as unknown,
   after: null as unknown,
@@ -30,9 +33,9 @@ const kr = vi.hoisted(() => ({
   fail: null as Error | null
 }));
 vi.mock('vaults-web-shared/keyring.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/keyring.js')>()),
+  ...(await real<typeof keyringModule>()),
   currentUser: () => kr.user,
-  forgetLocally: () => {},
+  forgetLocally: () => undefined,
   resumeSession: async () => null,
   actOnACompanyInTheWallet: async (intent: Record<string, string>) => {
     kr.acts.push(intent);
@@ -41,19 +44,19 @@ vi.mock('vaults-web-shared/keyring.js', async (real) => ({
 }));
 vi.mock('vaults-web-shared/service-transport.js', async (real) =>
   (await import('./service-in-memory.test-support.js')).withTheView({
-    ...(await real<typeof import('vaults-web-shared/service-transport.js')>()),
+    ...(await real<typeof serviceTransportModule>()),
     api: async () => kr.named
   })
 );
 vi.mock('./filing-judge.js', async (real) => ({
-  ...(await real<typeof import('./filing-judge.js')>())
+  ...(await real<typeof filingJudgeModule>())
 }));
 vi.mock('./vault-private-money.js', async (real) => ({
-  ...(await real<typeof import('./vault-private-money.js')>()),
+  ...(await real<typeof vaultPrivateMoneyModule>()),
   seatAndRecordsHere: async () => kr.seat
 }));
 vi.mock('vaults-web-shared/purpose-wraps.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/purpose-wraps.js')>()),
+  ...(await real<typeof purposeWrapsModule>()),
   grantsHere: async () => {
     kr.reads += 1;
     if (kr.fail !== null) throw kr.fail;
@@ -193,7 +196,7 @@ describe('what the page reads of the read grants', () => {
 });
 
 describe('what the page asks of the wallet', () => {
-  const NAMED = { name: 'grant-read', record: COMPANY, company: 'label-1', account: ACCOUNT };
+  const NAMED = { name: 'grant-read', record: COMPANY, company: LABEL, account: ACCOUNT };
 
   /* RED WHEN: a give carries a key the page chose, or loses the reader's code or role. */
   it("sends a give as the reader's code and role, never a key", async () => {
@@ -271,7 +274,7 @@ describe('what the page asks of the wallet', () => {
     expect(await giveReadAccess('u1', aViewOf(COMPANY), { code: 'abc', role: 'limited' })).toMatchObject({
       of: GRANT_ACTED.refused
     });
-    kr.named = { companyLabel: 'label-1', contractAddress: ACCOUNT };
+    kr.named = { companyLabel: LABEL, contractAddress: ACCOUNT };
     expect(kr.acts).toEqual([]);
   });
 });
@@ -297,7 +300,7 @@ describe('signing a waiting change from a second seat', () => {
     const { approveWaitingChange } = await load();
     const ended = await approveWaitingChange('u1', aViewOf(COMPANY), { code: 'abc', role: 'limited' }, waiting);
     expect(kr.acts).toEqual([
-      { name: 'grant-read', record: COMPANY, company: 'label-1', account: ACCOUNT, code: 'abc', role: 'limited' }
+      { name: 'grant-read', record: COMPANY, company: LABEL, account: ACCOUNT, code: 'abc', role: 'limited' }
     ]);
     expect(ended).toMatchObject({ acted: { of: 'done', state: 'waiting-for-signers' }, carries: 'signed' });
   });
@@ -366,7 +369,7 @@ describe('signing a waiting change from a second seat', () => {
     expect(kr.acts.at(-1)).toEqual({
       name: 'grant-read',
       record: COMPANY,
-      company: 'label-1',
+      company: LABEL,
       account: ACCOUNT,
       recipient: key(6),
       away: 'yes'

@@ -1,7 +1,5 @@
-/**
- * A deposit's record made on a signer's device and filed through the server's records route, then the vault rebuilt
- * from the company's records by a signer who deposited nothing and joined last, with a rebuilt note spent.
- */
+// A deposit filed on a signer's device through the server's records route, then the vault's notes rebuilt from the
+// chain by a signer who deposited nothing and joined last, and every rebuilt note spent.
 import {
   type ChargedState,
   type CircuitResults,
@@ -18,8 +16,8 @@ import { unlockKeyFor } from 'midnight-identity/profile/unlock';
 import {
   depositCoinOnThisDevice,
   type DeviceSigner,
-  recordsReaderOf,
-  startVaultNonceSecretOnThisDevice
+  startVaultNonceSecretOnThisDevice,
+  VaultSecretBeingChanged
 } from 'vaults-web-shared/deposit-on-device.js';
 import { HttpSealedPoolStore } from 'vaults-web-shared/http-sealed-pool-store.js';
 import type { InvitationSend as WireSend } from 'vaults-web-shared/invitation-on-device.js';
@@ -32,13 +30,11 @@ import type { CompanyWritesAt } from '../../src/db/company-at.js';
 import { partVersionsOf } from '../../src/db/postgres-store.js';
 import {
   admitToNonceSecret,
-  depositNonceKeysOf,
   newNonceSecret,
   openNewestNonceSecrets,
-  recordsKeypairFrom,
   rotateNonceSecret
 } from '../../src/midnight/company-nonce-secret.js';
-import { vaultOutputHistoryFrom } from '../../src/midnight/deposit-nonce.js';
+import { depositCoinFor, depositReferenceOf, depositsOpened } from '../../src/midnight/deposits-on-the-chain.js';
 import { type NoteEvents, type ServedEvent, type VaultTransactions } from '../../src/midnight/note-index.js';
 import { type PayoutLeafInput } from '../../src/midnight/payout-tree.js';
 import {
@@ -46,23 +42,20 @@ import {
   compiledOutputCommitment,
   walkCompanyRecords
 } from '../../src/midnight/rebuild-from-records.js';
-import { copiesTreeOf } from '../../src/midnight/sealed-copies-tree.js';
 import type { WireRecord } from '../../src/midnight/sealed-record-wire.js';
-import { changeCoinOf } from '../../src/midnight/vault-coins.js';
+import { changeCoinOf, type VaultCoin } from '../../src/midnight/vault-coins.js';
 import { PaymentJournalInStore } from '../../src/midnight/vault-journal.js';
+import { changeNoteOf } from '../../src/midnight/vault-made-coins.js';
 import { type Note, smallestNoteCovering } from '../../src/midnight/vault-notes.js';
+import { vaultOutputHistoryFrom } from '../../src/midnight/vault-output-history.js';
 import {
   type FiledPoolVersion,
   MemorySealedPoolStore,
   type PoolSigner,
   SealedNotePool
 } from '../../src/midnight/vault-pool.js';
-import {
-  changeNoteOf,
-  commitmentForNote,
-  describeRecovery,
-  reconcileVaultPool
-} from '../../src/midnight/vault-recovery.js';
+import { reconcileVaultPool } from '../../src/midnight/vault-pool-reconciled.js';
+import { commitmentForNote, describeRecovery } from '../../src/midnight/vault-recovery.js';
 import { noFurtherNote } from '../../src/midnight/vault-step-notes.js';
 import { companyCheck } from '../../src/server/readers-route.js';
 import {
@@ -72,6 +65,7 @@ import {
 } from '../../src/server/vault-records-authority.js';
 import { keptInMemory } from '../../src/server/vault-records-kept-in-memory.test-support.js';
 import { aSealedAccount } from '../../src/testing/a-sealed-account-of-members.js';
+import { type ASeat, aSeat, readerOf } from '../../src/testing/a-seat-that-opens-its-own-copy.js';
 import { answeredTo, workerDepsWith } from '../../src/testing/a-worker-built-with-only-what-a-test-hands-it.js';
 import { aServedDatabase, type ServedDatabase } from '../../src/testing/fresh-store.js';
 import { portOf } from '../../src/testing/port-of.js';
@@ -87,12 +81,21 @@ import {
   pureCircuits as vaultCircuits,
   type Witnesses as VaultWitnesses
 } from '../managed-vault/contract/index.js';
-import { ACCOUNT_KEYS, keysOnDisk } from './keys-on-disk.js';
-import { AccountSimulator, type Change, change, payoutTreeOf, privateStateFor, vaultRunOf } from './simulator.js';
+import { copyFor, secretLeaf, treeOf } from './a-vault-with-its-account.js';
+import { provingKeysHere } from './keys-on-disk.js';
+import {
+  A_RETIREMENT,
+  AccountSimulator,
+  type Change,
+  change,
+  payoutTreeOf,
+  privateStateFor,
+  vaultRunOf
+} from './simulator.js';
 import { carryTheAccount, type StartCircuits, startTheVault, TEST_VAULT_SECRET } from './start-a-vault.js';
 
 /* A vault's call into its account binds to the account's verifier keys, read from this build's own keys folder. */
-const ACCOUNT_KEYS_ON_DISK = keysOnDisk([ACCOUNT_KEYS]).ok;
+const ACCOUNT_KEYS_ON_DISK = provingKeysHere(['account']);
 
 const VAULT_NOW = 1_800_000_000;
 const WIN_FROM = BigInt(VAULT_NOW - 3_600);
@@ -169,6 +172,8 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
     let companyAt: CompanyWritesAt;
     /** Every request body any device sent, exactly as sent. */
     let sent: string[];
+    /** The seats that approve beside the raiser: the second, until the company removes it. */
+    let coApprovers: (typeof B)[];
     let bodyReadBeforeSignIn: boolean;
     /** The vault's nonce secret the device hands the vault, once the company's own record holds it. */
     let vaultSecret: Uint8Array | undefined;
@@ -247,7 +252,7 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
         vault: vaultBytes
       });
       const id = sim.proposalId(payload, c.salt, vaultBytes);
-      await sim.as(sim.applying(B, c)).approve(id);
+      for (const s of coApprovers) await sim.as(sim.applying(s, c)).approve(id);
       return { tree, id };
     };
     const pay = async (amount: bigint, seed: number) => {
@@ -281,18 +286,27 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
       readonly name: string;
       readonly words: string;
       readonly device: DeviceSigner;
+      /* Their seat, which the vault's secret is sealed to and only their wallet opens. */
+      readonly seat: ASeat;
       readonly signing: ReturnType<typeof newSigningKeypair>;
       readonly wrapping: ReturnType<typeof newWrappingKeypair>;
     }
-    const personNamed = (name: string): Person => {
+    const personNamed = (name: string, n: number): Person => {
       const words = newWords().join(' ');
       const wrapping = newWrappingKeypair();
+      const seat = aSeat(n);
       return {
         name,
         words,
         wrapping,
+        seat,
         signing: newSigningKeypair(),
-        device: { signerId: name, wrappingSecret: wrapping.secret, companyKey: releasedCompanyKey(words, company) }
+        device: {
+          signerId: seat.seat,
+          wrappingSecret: wrapping.secret,
+          companyKey: releasedCompanyKey(words, company),
+          ownCopy: seat.open
+        }
       };
     };
     let ada: Person;
@@ -303,7 +317,7 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
     const poolSigners = (): PoolSigner[] =>
       [ada, bo, carol]
         .filter((p) => poolReaders.includes(p.name))
-        .map((p) => ({ id: p.name, wrappingPublicKey: p.wrapping.publicKey }));
+        .map((p) => ({ id: p.device.signerId, wrappingPublicKey: p.wrapping.publicKey }));
 
     const sendAs =
       (p: Person): WireSend =>
@@ -360,11 +374,12 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
       });
       chainLog = [];
       sent = [];
+      coApprovers = [B];
       bodyReadBeforeSignIn = false;
       vaultSecret = undefined;
-      ada = personNamed('ada');
-      bo = personNamed('bo');
-      carol = personNamed('carol');
+      ada = personNamed('ada', 1);
+      bo = personNamed('bo', 2);
+      carol = personNamed('carol', 3);
       members = ['ada', 'bo'];
       poolReaders = ['ada', 'bo'];
 
@@ -408,13 +423,13 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
       const records = recordsOf(p);
       const pool = new SealedNotePool(
         records('pool'),
-        { signerId: p.name, wrappingSecret: p.wrapping.secret },
+        { signerId: p.device.signerId, wrappingSecret: p.wrapping.secret },
         async () => poolSigners()
       );
       const payments = new PaymentJournalInStore(
         records('payment-journal'),
         vaultAddr,
-        { id: p.name, wrappingSecret: p.wrapping.secret },
+        { id: p.device.signerId, wrappingSecret: p.wrapping.secret },
         async () => poolSigners()
       );
       const record = async (next: (notes: Note[]) => Note[]) => {
@@ -422,39 +437,35 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
         await pool.save(vaultAddr, { notes: next(now.notes) }, now.readAt);
         priv = { notes: (await pool.load(vaultAddr)).notes };
       };
-      const deposit = async (value: bigint, opts: { abandon?: boolean } = {}) => {
-        const everCreated = await vaultOutputHistoryFrom(theChain()).everCreated(vaultAddr);
-        const { coin, epoch } = await depositCoinOnThisDevice({
+      const deposit = async (
+        value: bigint,
+        opts: { abandon?: boolean; poolless?: boolean } = {}
+      ): Promise<{ coin: VaultCoin }> => {
+        const onChain = vaultLedger(charged());
+        const { coin, sender } = depositCoinFor(onChain, vaultCircuits, { token: toHex(TOKEN_BYTES), value });
+        await depositCoinOnThisDevice({
           vault: vaultAddr,
-          money: { token: toHex(TOKEN_BYTES), value },
           me: p.device,
           signers: async () => poolSigners(),
           records,
           chain: {
-            everCreated,
-            outputCommitmentOf: outputCommitment,
-            heldNow: (c) => chainNotes().includes(held(c)),
-            /* No removal is carried out on this account's chain: Bo leaves only the company's records here. */
-            removals: 0,
-            /* With no removal counted, when the secret was set is never asked. */
-            secretSet: async () => 0,
-            /* The vault's own commitment to the secret, against the one its state holds now. */
-            secretIsTheVaults: (s) =>
-              toHex(vaultCircuits.secretCommitmentOf(fromHex(vaultAddr), fromHex(s))) ===
-              toHex(vaultLedger(charged()).nonceCommitment)
+            coin,
+            sender,
+            secretMadeAt: Number(onChain.secretRemovals.lookup(onChain.nonceCommitment)),
+            removals: Number(sim.removals())
           }
         });
-        if (opts.abandon) return { coin, epoch };
-        /* The device builds the call with the coin it chose. */
-        const r = await vault.impureCircuits.deposit(ctx('deposit'), {
-          nonce: fromHex(coin.nonce),
-          color: fromHex(coin.token),
-          value: coin.value
-        });
+        if (opts.abandon) return { coin };
+        const r = await vault.impureCircuits.deposit(
+          ctx('deposit'),
+          { nonce: fromHex(coin.nonce), color: fromHex(coin.token), value: coin.value },
+          sender,
+          depositReferenceOf()
+        );
         vaultState = r.context.callContext.currentQueryContext.state;
         logCall(r);
-        await record((notes) => [...notes, { ...coin, index: NO_INDEX_YET }]);
-        return { coin, epoch };
+        if (!opts.poolless) await record((notes) => [...notes, { ...coin, index: NO_INDEX_YET }]);
+        return { coin };
       };
       const payOut = async (amount: bigint, seed: number) => {
         const spent = smallestNoteCovering(priv.notes, toHex(TOKEN_BYTES), amount)!;
@@ -480,15 +491,9 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
       const vaultBytes = fromHex(vaultAddr);
       const previous = vaultLedger(charged()).nonceCommitment;
       const commitment = vaultCircuits.secretCommitmentOf(vaultBytes, next);
-      const copy = { reader: bytes(0x32), parts: [5, 6, 7, 8].map((n) => bytes(n)) };
-      const copies = copiesTreeOf(vaultCircuits, commitment, [copy]);
-      const leaves: PayoutLeafInput[] = [
-        {
-          details: toHex(vaultCircuits.secretRunDetails(vaultBytes, previous, commitment, copies.root, copies.count)),
-          nonce: toHex(bytes(seed))
-        }
-      ];
-      const tree = payoutTreeOf(leaves, [0n], TOKEN_BYTES);
+      const copy = copyFor(2);
+      const copies = treeOf(commitment, [copy]);
+      const tree = payoutTreeOf(secretLeaf(vaultBytes, previous, commitment, copies, seed), [0n], TOKEN_BYTES);
       const c = change(0n, seed);
       await sim.as(sim.applying(A, c)).proposeRun({
         root: fromHex(tree.root),
@@ -502,7 +507,7 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
         c.salt,
         vaultBytes
       );
-      await sim.as(sim.applying(B, c)).approve(id);
+      for (const s of coApprovers) await sim.as(sim.applying(s, c)).approve(id);
       const run = vaultRunOf({
         proposal: id,
         vault: vaultBytes,
@@ -521,27 +526,34 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
           commitment,
           copies.root,
           copies.count,
-          [...copies.edge],
+          copies.edge,
           next,
           vaultSecret ?? TEST_VAULT_SECRET
         )
       );
       carried(
-        await vault.impureCircuits.writeSecretCopy(ctx('writeSecretCopy'), commitment, copy.reader, copy.parts, [
-          ...copies.paths[0]!
-        ])
+        await vault.impureCircuits.writeSecretCopy(
+          ctx('writeSecretCopy'),
+          commitment,
+          copy.reader,
+          copy.parts,
+          copies.paths[0]!
+        )
       );
       vaultSecret = next;
     };
 
     const rebuildAs = async (p: Person, filedSecrets: readonly FiledPoolVersion[], records: CompanyRecords) => {
       const started = performance.now();
-      const words = releasedCompanyKey(p.words, company);
-      const opened = openNewestNonceSecrets(filedSecrets, vaultAddr, recordsKeypairFrom(words));
+      const opened = openNewestNonceSecrets(filedSecrets, vaultAddr, p.seat);
       const everCreated = await vaultOutputHistoryFrom(theChain()).everCreated(vaultAddr);
+      const onChain = depositsOpened(vaultLedger(charged()), vaultCircuits, {
+        vault: vaultAddr,
+        secrets: opened.secrets
+      });
       const walk = await walkCompanyRecords({
         vault: vaultAddr,
-        keys: depositNonceKeysOf(opened),
+        deposits: onChain.opened.map((d) => d.coin),
         records,
         everCreated,
         commitmentOf: await compiledOutputCommitment(),
@@ -561,19 +573,31 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
       return { opened, walk, rebuilt, ms: performance.now() - started };
     };
 
-    it("A DEPOSIT'S RECORD MADE ON THE DEVICE, FILED THROUGH THE MOUNTED ROUTE, AND THE VAULT REBUILT BY A SIGNER WHO DEPOSITED NOTHING, WITH A NOTE THAT COMES BACK SPENT", async () => {
+    /* Pays `amount` from the smallest rebuilt note covering it, and drops that note from the device's notes. */
+    const spendRebuilt = async (amount: bigint, seed: number) => {
+      const spent = smallestNoteCovering(priv.notes, toHex(TOKEN_BYTES), amount)!;
+      const paymentsBefore = vaultLedger(charged()).payments;
+      const r = await pay(amount, seed);
+      expect(vaultLedger(charged()).payments, 'RED WHEN: a rebuilt note does not spend').toBe(paymentsBefore + 1n);
+      expect(chainNotes(), 'RED WHEN: a rebuilt note is still in the vault after it was spent').not.toContain(
+        held(spent)
+      );
+      priv = { notes: priv.notes.filter((n) => n.nonce !== spent.nonce) };
+      return { spent, left: changeCoinOf(r.context.callContext.currentZswapLocalState, vaultAddr) };
+    };
+
+    it('A DEPOSIT FILED ON THE DEVICE THROUGH THE MOUNTED ROUTE, AND EVERY DEPOSIT THE VAULT STILL HOLDS REBUILT FROM THE CHAIN BY A SIGNER WHO DEPOSITED NOTHING, AND SPENT', async () => {
       const adas = deviceOf(ada);
       await startVaultNonceSecretOnThisDevice(
         vaultAddr,
-        ada.device,
-        [recordsReaderOf(bo.device.companyKey)],
+        [readerOf(ada.seat), readerOf(bo.seat)],
         adas.records,
         new Set(chainNotes())
       );
       const companysSecret = openNewestNonceSecrets(
         await serverStores.get('nonce-secret')!.versions(vaultAddr),
         vaultAddr,
-        recordsKeypairFrom(ada.device.companyKey)
+        ada.seat
       ).secrets[0]!;
       await setTheVaultSecretTo(fromHex(companysSecret), 0x93);
       await adas.pool.create(vaultAddr, { notes: [] });
@@ -584,22 +608,20 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
       const bos = deviceOf(bo);
       const byBo = await bos.deposit(1_000n);
       expect(byBo.coin.nonce, 'RED WHEN: two deposits of one amount share a coin').not.toBe(first.coin.nonce);
-      expect([first.epoch, byBo.epoch], 'both deposited under the one secret the company holds').toEqual([1, 1]);
 
       const toOne = await adas.payOut(250n, 0xb1); // 400 -> change 150
       expect(toOne.spent.nonce).toBe(second.coin.nonce);
-      await adas.payOut(700n, 0xa1); // a 1,000 -> change 300
-      const toThree = await adas.payOut(100n, 0xc1); // 150 -> change 50, a change of a change
-      expect(toThree.spent.nonce, 'the setup meant to spend the 150 here').toBe(toOne.kept!.nonce);
+      const toTwo = await adas.payOut(100n, 0xc1); // 150 -> change 50, a change of a change
+      expect(toTwo.spent.nonce, 'the setup meant to spend the 150 here').toBe(toOne.kept!.nonce);
 
       /* Bo leaves: a new epoch, wrapped to Ada, made on Ada's device. Carol joins and is given it. */
       const secrets = adas.records('nonce-secret');
-      const adasKey = recordsKeypairFrom(ada.device.companyKey);
+      const adasKey = ada.seat;
       const rotated = rotateNonceSecret(
         (await secrets.get(vaultAddr))!,
         vaultAddr,
         adasKey,
-        { remaining: [recordsReaderOf(ada.device.companyKey)], leaving: [recordsReaderOf(bo.device.companyKey)] },
+        { remaining: [readerOf(ada.seat)], leaving: [readerOf(bo.seat)] },
         newNonceSecret(),
         0
       );
@@ -609,38 +631,45 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
         ops.writeMembers(members, partVersionsOf((await ops.getAccount())!).members)
       );
       poolReaders = ['ada', 'bo', 'carol'];
-      await secrets.put(
-        vaultAddr,
-        admitToNonceSecret(rotated, vaultAddr, adasKey, [recordsReaderOf(carol.device.companyKey)])
-      );
-      /* The same device's deposit into this company was taken above, so the refusal here is for the leaver alone. */
-      await expect(bos.deposit(10n), 'RED WHEN: a signer who has left can still file for the vault').rejects.toThrow(
-        /^account not found$/u
-      );
-
-      /* A deposit is made only under the secret the vault holds: until the vault takes the new epoch, none is made under it. */
+      await secrets.put(vaultAddr, admitToNonceSecret(rotated, vaultAddr, adasKey, [readerOf(carol.seat)]));
+      /* The company removes Bo's seat on the chain. */
+      const leaving = change(0n, 0x95);
+      const removal = pureCircuits.removeAndSetThresholdPayload(sim.leafOf(B), 1n, A_RETIREMENT);
+      await sim.as(sim.applying(A, leaving)).propose(removal);
+      const removalId = sim.proposalId(removal, leaving.salt);
+      await sim.as(B).approve(removalId);
+      await sim.as(sim.applying(A, leaving)).removeSignerAndSetThreshold(sim.leafOf(B), 1n, removalId);
+      coApprovers = [];
+      const notesAtRemoval = chainNotes();
+      /* RED WHEN a device deposits under the secret made before a removal: the leaver could recognise the deposit. */
       await expect(
-        adas.deposit(600n),
-        'RED WHEN: a deposit is made under a secret the vault does not hold'
-      ).rejects.toThrow(/not the one the vault holds on the chain/);
+        bos.deposit(10n),
+        'RED WHEN: a deposit is made under a secret made before a removal'
+      ).rejects.toThrow(VaultSecretBeingChanged);
+      expect(chainNotes()).toEqual(notesAtRemoval);
+
       const rotatedSecret = openNewestNonceSecrets(await secrets.versions(vaultAddr), vaultAddr, adasKey).secrets[1]!;
       await setTheVaultSecretTo(fromHex(rotatedSecret), 0x94);
       const afterRotation = await adas.deposit(600n);
-      expect(afterRotation.epoch, 'RED WHEN: a deposit after a signer left is made under a secret they know').toBe(2);
+      /* A vault takes payment from anyone, so Bo, removed, deposits like any outside payer under the secret in force. */
+      const byLeaver = await bos.deposit(10n, { poolless: true });
+      /* RED WHEN a removed signer's deposit under the secret made after the removal does not land. */
+      expect(chainNotes()).toContain(held(byLeaver.coin));
+      const bosOwn = openNewestNonceSecrets(await secrets.versions(vaultAddr), vaultAddr, bo.seat);
+      expect(bosOwn.epoch, 'RED WHEN: a signer who left is handed the epoch made after').toBe(1);
+      expect(
+        depositsOpened(vaultLedger(charged()), vaultCircuits, { vault: vaultAddr, secrets: bosOwn.secrets }).unopened,
+        "RED WHEN: a signer who has left opens a deposit made after the vault's secret was replaced"
+      ).toContain(held(afterRotation.coin));
       const before = priv.notes.map((n) => n.value).sort((a, b) => Number(a - b));
-      expect(before).toEqual([50n, 300n, 600n, 1_000n]);
+      expect(before).toEqual([50n, 600n, 1_000n, 1_000n]);
 
       /* ------------- NOTHING THE SERVER HOLDS IS A NONCE, A SECRET OR A KEY ------------- */
       const allSecrets = openNewestNonceSecrets(await secrets.versions(vaultAddr), vaultAddr, adasKey).secrets;
       const never = [
-        ...[first, second, byBo, afterRotation].map((d) => d.coin.nonce),
+        ...[first, second, byBo, afterRotation, byLeaver].map((d) => d.coin.nonce),
         ...allSecrets,
-        ...[ada, bo, carol].flatMap((p) => [
-          toHex(p.device.companyKey),
-          recordsKeypairFrom(p.device.companyKey).secret,
-          p.signing.secret,
-          p.wrapping.secret
-        ])
+        ...[ada, bo, carol].flatMap((p) => [toHex(p.device.companyKey), p.signing.secret, p.wrapping.secret])
       ];
       const everythingTheServerSaw = sent.join('\n');
       for (const secret of never) {
@@ -651,10 +680,7 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
       }
 
       /* ------------- THE COMPANY'S BOOKS, AND THE FILED NONCE SECRET ------------- */
-      const books: CompanyRecords = {
-        deposited: [1_000n, 400n, 1_000n, 600n].map((value) => ({ token: toHex(TOKEN_BYTES), value })),
-        paid: [250n, 700n, 100n].map((amount) => ({ token: toHex(TOKEN_BYTES), amount }))
-      };
+      const books: CompanyRecords = { paid: [250n, 100n].map((amount) => ({ token: toHex(TOKEN_BYTES), amount })) };
       const filedSecrets = await serverStores.get('nonce-secret')!.versions(vaultAddr);
       expect(filedSecrets.map((v) => v.version)).toEqual([1, 2, 3]);
 
@@ -666,26 +692,21 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
         /no pool for it at all/
       );
 
-      /* ------------- CAROL REBUILDS FROM HER OWN WORDS ------------- */
+      /* ------------- CAROL REBUILDS FROM HER OWN WORDS AND THE CHAIN ------------- */
       const byCarol = await rebuildAs(carol, filedSecrets, books);
       expect(byCarol.opened.epoch, 'RED WHEN: a signer who joined later is not given every epoch').toBe(2);
       expect(
         byCarol.walk.found,
-        'RED WHEN: a deposit by anybody, or a change a spent note became, is not named'
-      ).toEqual({ deposits: 4, changes: 3, pieces: 0 });
+        'RED WHEN: a deposit the vault holds, by anybody and under either secret, is not named, or a change is guessed'
+      ).toEqual({ deposits: 4, changes: 0, pieces: 0 });
+      expect(
+        byCarol.rebuilt.held.map((n) => n.nonce).sort(),
+        `RED WHEN: a deposit the vault holds is not rebuilt under its own nonce: ${describeRecovery(byCarol.rebuilt)}`
+      ).toEqual([first, byBo, afterRotation, byLeaver].map((d) => d.coin.nonce).sort());
       expect(
         byCarol.rebuilt.unexplained,
-        `RED WHEN: a note the vault holds is not named: ${describeRecovery(byCarol.rebuilt)}`
-      ).toEqual([]);
-      expect(
-        byCarol.rebuilt.held.map((n) => n.value).sort((a, b) => Number(a - b)),
-        'RED WHEN: the rebuild holds anything but what the vault holds'
-      ).toEqual(before);
-      const rebuiltChange = byCarol.rebuilt.held.find((n) => n.value === 50n)!;
-      expect(
-        rebuiltChange.nonce,
-        'RED WHEN: the change of a change is rebuilt under any nonce but the one the chain made'
-      ).toBe(toThree.kept!.nonce);
+        'RED WHEN: the change a payment left from a spent deposit is dropped or counted as found, not listed as unopened'
+      ).toEqual([held(toTwo.kept!)]);
       expect(byCarol.ms, 'the whole rebuild, words to held notes, took well under a minute here').toBeLessThan(60_000);
 
       /* ------------- THE SAME REBUILD AS CAROL'S DEVICE RUNS IT: THE VAULT WORKER'S OWN TASK ------------- */
@@ -695,6 +716,7 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
         network: 'undeployed',
         ask: 'vault-rebuilt',
         vault: vaultAddr,
+        state: Buffer.from(stateNow().serialize()).toString('base64'),
         chain: {
           notes: chainNotes(),
           everCreated: [...(await vaultOutputHistoryFrom(theChain()).everCreated(vaultAddr))],
@@ -706,20 +728,17 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
         },
         secrets: byCarol.opened.secrets,
         versions: [],
-        attempted: { deposits: [], payments: [] },
-        walk: {
-          deposited: books.deposited.map((x) => ({ token: x.token, value: x.value.toString() })),
-          paid: books.paid.map((x) => ({ token: x.token, amount: x.amount.toString() }))
-        }
+        attempted: { payments: [] },
+        walk: { paid: books.paid.map((x) => ({ token: x.token, amount: x.amount.toString() })) }
       });
-      /* RED WHEN: the device's rebuild in the vault worker names anything but what the walk and the rebuild above named. */
+      /* RED WHEN: the device's rebuild in the vault worker names anything but what the rebuild above named. */
       const onHerDevice = answeredTo(answer, 'vault-rebuilt');
-      expect(onHerDevice.unexplained).toEqual([]);
+      expect(onHerDevice.unexplained).toEqual(byCarol.rebuilt.unexplained);
       expect(onHerDevice.held.map((n) => `${n.nonce}:${n.value}`).sort()).toEqual(
         byCarol.rebuilt.held.map((n) => `${n.nonce}:${n.value}`).sort()
       );
 
-      /* ------------- AND A REBUILT NOTE COMES BACK SPENT ------------- */
+      /* ------------- AND EVERY REBUILT NOTE COMES BACK SPENT ------------- */
       priv = {
         notes: byCarol.rebuilt.held.map((n) => ({
           nonce: n.nonce,
@@ -728,28 +747,26 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
           index: NO_INDEX_YET
         }))
       };
-      const paymentsBefore = vaultLedger(charged()).payments;
-      const r = await pay(40n, 0xd1); // the smallest note covering 40 is the rebuilt 50
-      expect(vaultLedger(charged()).payments, 'RED WHEN: the rebuilt note does not spend').toBe(paymentsBefore + 1n);
-      const left = changeCoinOf(r.context.callContext.currentZswapLocalState, vaultAddr)!;
-      expect(left.value, 'RED WHEN: a note other than the rebuilt change was spent').toBe(10n);
-      /* RED WHEN the change a payment made is worked out with anything but the vault's secret and the spent note */
-      expect(left.nonce).toBe(
-        changeNoteOf(rebuiltChange, 40n, { circuits: vaultCircuits, vault: vaultAddr, secret: toHex(vaultSecret!) })!
-          .nonce
+      const fromTheNewest = await spendRebuilt(40n, 0xd1);
+      expect(fromTheNewest.spent.nonce, 'the smallest note covering 40 is the rebuilt 600').toBe(
+        afterRotation.coin.nonce
       );
-      expect(chainNotes(), 'RED WHEN: the rebuilt note is still in the vault after it was spent').not.toContain(
-        held(rebuiltChange)
+      /* RED WHEN the change a payment made is worked out with anything but the vault's secret and the spent note */
+      expect(fromTheNewest.left?.nonce).toBe(
+        changeNoteOf(fromTheNewest.spent, 40n, {
+          circuits: vaultCircuits,
+          vault: vaultAddr,
+          secret: toHex(vaultSecret!)
+        })?.nonce
+      );
+      expect((await spendRebuilt(1_000n, 0xd2)).left, 'the setup meant an exact spend here').toBeUndefined();
+      expect((await spendRebuilt(1_000n, 0xd3)).left, 'the setup meant an exact spend here').toBeUndefined();
+      expect((await spendRebuilt(10n, 0xd4)).left, 'the setup meant an exact spend here').toBeUndefined();
+      expect(chainNotes().sort(), 'RED WHEN: a rebuilt deposit is left unspent in the vault').toEqual(
+        [held(toTwo.kept!), held(fromTheNewest.left!)].sort()
       );
 
-      /* ------------- BO, WHO LEFT, HOLDS ONLY THE EPOCH BEFORE, AND NAMES NOTHING ONCE THE VAULT HOLDS THE NEXT ------------- */
-      const bosOwn = openNewestNonceSecrets(
-        filedSecrets,
-        vaultAddr,
-        recordsKeypairFrom(releasedCompanyKey(bo.words, company))
-      );
-      expect(bosOwn.epoch, 'RED WHEN: a signer who left is handed the epoch made after').toBe(1);
-      /* The vault holds the epoch made after Bo left, so nothing Bo holds is its secret: his rebuild names nothing. */
+      /* ------------- BO, WHO LEFT, NAMES NOTHING ONCE THE VAULT HOLDS THE NEXT EPOCH ------------- */
       await expect(
         rebuildAs(bo, filedSecrets, books),
         'RED WHEN: a signer who left can name what the vault holds now'
@@ -758,11 +775,11 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
 
     it("A STRANGER'S WORDS OPEN NOTHING, AND NOBODY BUT A SIGNER OF THE VAULT'S COMPANY FILES ANYTHING", async () => {
       const adas = deviceOf(ada);
-      await startVaultNonceSecretOnThisDevice(vaultAddr, ada.device, [], adas.records, new Set());
+      await startVaultNonceSecretOnThisDevice(vaultAddr, [readerOf(ada.seat)], adas.records, new Set());
       const filed = await serverStores.get('nonce-secret')!.versions(vaultAddr);
-      const stranger = personNamed('mallory');
+      const stranger = personNamed('mallory', 4);
       expect(
-        () => openNewestNonceSecrets(filed, vaultAddr, recordsKeypairFrom(stranger.device.companyKey)),
+        () => openNewestNonceSecrets(filed, vaultAddr, stranger.seat),
         'RED WHEN: somebody the secret was never wrapped to opens it'
       ).toThrow(/no version filed for this vault has a copy/);
       await expect(
@@ -774,7 +791,7 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
         "RED WHEN: a person who is not a signer of the vault's company reads its records"
       ).rejects.toThrow(/^account not found$/u);
       await expect(
-        startVaultNonceSecretOnThisDevice(vaultAddr, ada.device, [], adas.records, new Set()),
+        startVaultNonceSecretOnThisDevice(vaultAddr, [readerOf(ada.seat)], adas.records, new Set()),
         'RED WHEN: a second secret can be started for a vault that has one'
       ).rejects.toThrow(/already has a nonce secret/);
       /* A large body is read only after the sign-in, and one from a signer is read whole, past the API's general limit. */

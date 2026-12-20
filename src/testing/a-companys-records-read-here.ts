@@ -51,6 +51,7 @@ export const aOneSeatDirectory = async (
   another: new Set<string>(),
   at: () => null,
   leafOf: () => null,
+  retiredOnChain: () => null,
   records: await heldEntering(company)
 });
 
@@ -78,6 +79,7 @@ export const aCompanysRecordsReadHere = async (c: {
       policy: unread,
       roundIdentity: pureCircuits,
       payments: {
+        payKeyCircuits: pureCircuits,
         paidOnceOf: () => {
           throw new Error('not read here');
         },

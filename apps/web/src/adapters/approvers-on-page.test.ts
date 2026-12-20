@@ -1,10 +1,15 @@
 // @vitest-environment jsdom
-import { aViewOf } from './page-view.test-support.js';
+import type * as ServiceTransport from 'vaults-web-shared/service-transport.js';
+import type * as WalletAsks from 'vaults-web-shared/wallet-asks.js';
 import { describe, expect, it, vi } from 'vitest';
-import { EVERY_RIGHT } from '../../../../src/core/vault-approvers.js';
-import { invitedSeatRightsOf, scopeOfRole } from '../../../../src/core/seat-rights.js';
-import type { SeatRights } from '../../../../src/core/vault-approvers.js';
 
+import { invitedSeatRightsOf, scopeOfRole } from '../../../../src/core/seat-rights.js';
+import type * as VaultApprovers from '../../../../src/core/vault-approvers.js';
+import { EVERY_RIGHT, type SeatRights } from '../../../../src/core/vault-approvers.js';
+import type * as FilingJudge from './filing-judge.js';
+import { aViewOf } from './page-view.test-support.js';
+
+const LABEL = `co_${'c1'.repeat(32)}`;
 /*
  * THE PAGE REFUSES THE INVITATION THE WALLET REFUSES: the same check over the same count, from what the page reads with its
  * own read key and its own wallet. Each read is stood in for here; the check and the count are the real ones.
@@ -18,13 +23,13 @@ const read = vi.hoisted(() => ({
   notBelieved: [] as string[],
   seats: ['e1', 'e2'],
   approvals: 1,
-  rights: [] as Array<{ seat: string; retired: null; rights?: unknown }>,
+  rights: [] as { seat: string; retired: null; rights?: unknown }[],
   adopted: [] as string[],
   holdersFail: false,
   checkFault: false
 }));
 vi.mock('../../../../src/core/vault-approvers.js', async (real) => {
-  const actual = await real<typeof import('../../../../src/core/vault-approvers.js')>();
+  const actual = await real<typeof VaultApprovers>();
   return {
     ...actual,
     seatThresholdRefusal: (...args: Parameters<typeof actual.seatThresholdRefusal>) => {
@@ -35,13 +40,13 @@ vi.mock('../../../../src/core/vault-approvers.js', async (real) => {
 });
 vi.mock('vaults-web-shared/service-transport.js', async (real) =>
   (await import('./service-in-memory.test-support.js')).withTheView({
-    ...(await real<typeof import('vaults-web-shared/service-transport.js')>()),
+    ...(await real<typeof ServiceTransport>()),
     api: async (path: string) =>
-      path.endsWith('/directory') ? { filings: [] } : { companyLabel: 'label-1', contractAddress: 'c0'.repeat(32) }
+      path.endsWith('/directory') ? { filings: [] } : { companyLabel: LABEL, contractAddress: 'c0'.repeat(32) }
   })
 );
 vi.mock('vaults-web-shared/wallet-asks.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/wallet-asks.js')>()),
+  ...(await real<typeof WalletAsks>()),
   holdersFromTheWallet: async () => {
     if (read.holdersFail) throw new Error('the wallet did not answer');
     return {
@@ -61,7 +66,7 @@ vi.mock('vaults-web-shared/wallet-asks.js', async (real) => ({
 vi.mock('./keyring-person.js', () => ({ keysOnTheWayIn: async () => read.keys }));
 vi.mock('./vault-builder.js', () => ({ theVaultBuilder: async () => ({ companyWide: async () => WIDE }) }));
 vi.mock('./filing-judge.js', async (real) => ({
-  ...(await real<typeof import('./filing-judge.js')>()),
+  ...(await real<typeof FilingJudge>()),
   openedQuietly: async () => ({
     id: 'acc_1',
     name: 'Acme',
@@ -77,11 +82,13 @@ async function load() {
   vi.stubEnv('VITE_WALLET_ORIGIN', 'http://wallet.localhost:5180');
   return import('./approvers-on-page.js');
 }
-const believe = (...rights: Array<SeatRights | undefined>): void => {
+const believe = (...rights: (SeatRights | undefined)[]): void => {
   read.rights = rights.flatMap((r, i) =>
     r === undefined ? [] : [{ seat: SEATS[i]!, retired: null as null, rights: r }]
   );
 };
+type WalletCheck = (r: unknown, rights: SeatRights, threshold: number) => Promise<void>;
+const isWalletCheck = (f: unknown): f is WalletCheck => typeof f === 'function';
 const reset = (): void => {
   Object.assign(read, {
     keys: { signingPublicKey: 'ab'.repeat(32) },
@@ -120,7 +127,7 @@ describe("an invitation's threshold is checked on the page as the wallet checks 
     reset();
     believe(
       EVERY_RIGHT,
-      invitedSeatRightsOf({ role: 'approver', vaults: [PAYROLL as never] }, scopeOfRole('approver', [PAYROLL as never]))
+      invitedSeatRightsOf({ role: 'approver', vaults: [PAYROLL] }, scopeOfRole('approver', [PAYROLL]))
     );
     const m = await load();
     const said = (await m.seatThresholdRefusedOnThePage(aViewOf('acc_1'), { role: 'initiator', threshold: 3 }))!;
@@ -138,14 +145,23 @@ describe("an invitation's threshold is checked on the page as the wallet checks 
     );
   });
 
+  /* RED WHEN: a seat the chain holds that the roster does not name stops the page's check, or is counted as approving. */
+  it('counts a seat the roster does not name on no vault, and still checks the invitation', async () => {
+    reset();
+    read.notBelieved = ['e3'];
+    read.seats = ['e1', 'e2', 'e3'];
+    const m = await load();
+    expect(await m.seatThresholdRefusedOnThePage(aViewOf('acc_1'), { role: 'initiator', threshold: 3 })).toMatch(
+      /\(its runs need 3 approvals and 2 signers could give them\)/u
+    );
+    expect(await m.seatThresholdRefusedOnThePage(aViewOf('acc_1'), { role: 'approver', threshold: 3 })).toBeNull();
+  });
+
   /* RED WHEN: a page that cannot read what the count needs refuses the invitation on a guess, or stops with an error instead of leaving it to the wallet. */
-  it("refuses nothing when it cannot read the keys, the roster, the chain or a seat's name, and leaves it to the wallet", async () => {
+  it('refuses nothing when it cannot read the keys, the roster or the chain, and leaves it to the wallet', async () => {
     const m = await load();
     reset();
     read.keys = null;
-    expect(await m.seatThresholdRefusedOnThePage(aViewOf('acc_1'), { role: 'initiator', threshold: 3 })).toBeNull();
-    reset();
-    read.notBelieved = ['x'];
     expect(await m.seatThresholdRefusedOnThePage(aViewOf('acc_1'), { role: 'initiator', threshold: 3 })).toBeNull();
     reset();
     read.holdersFail = true;
@@ -167,18 +183,18 @@ describe("an invitation's threshold is checked on the page as the wallet checks 
     reset();
     believe(
       EVERY_RIGHT,
-      invitedSeatRightsOf({ role: 'approver', vaults: [PAYROLL as never] }, scopeOfRole('approver', [PAYROLL as never]))
+      invitedSeatRightsOf({ role: 'approver', vaults: [PAYROLL] }, scopeOfRole('approver', [PAYROLL]))
     );
     const m = await load();
     const page = await m.seatThresholdRefusedOnThePage(aViewOf('acc_1'), { role: 'initiator', threshold: 3 });
     /* The wallet's own check, from the wallet's source: named by a path the page's typecheck does not follow, since it builds the page alone. */
     const walletCheck = '../../../wallet/src/actions/invite.js';
-    const { refuseASeatThresholdInTheWallet } = (await import(/* @vite-ignore */ walletCheck)) as {
-      refuseASeatThresholdInTheWallet: (r: unknown, rights: SeatRights, threshold: number) => Promise<void>;
-    };
+    const loaded: Record<string, unknown> = await import(/* @vite-ignore */ walletCheck);
+    const refuseASeatThresholdInTheWallet = loaded['refuseASeatThresholdInTheWallet'];
+    if (!isWalletCheck(refuseASeatThresholdInTheWallet)) throw new Error('the wallet exports no threshold check');
     const reach = {
       accountId: 'acc_1',
-      label: 'label-1',
+      label: LABEL,
       account: 'c0'.repeat(32),
       companyKeys: {},
       chain: { indexer: null },

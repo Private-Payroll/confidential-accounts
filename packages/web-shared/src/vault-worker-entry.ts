@@ -7,7 +7,7 @@ import { networkName } from 'midnight-identity/network';
 
 import type { Hex } from '../../../src/core/crypto.js';
 import { accountCallsAnswered } from './account-calls-answered.js';
-import { accountHistoryAnswered, historyHere } from './account-history-here.js';
+import { accountHistoryAnswered, historyHere, seatBarReaderHere } from './account-history-here.js';
 import { accountReadsAnswered } from './account-reads-answered.js';
 import { roundsOnChainIn } from './account-rounds-read.js';
 import { fromBase64 } from './base64-bytes.js';
@@ -15,6 +15,7 @@ import { chainReadsAnswered } from './chain-reads-answered.js';
 import { creationAnswered } from './creation-answered.js';
 import { depositsAndNotesAnswered } from './deposits-and-notes-answered.js';
 import type { RoundOnChain } from './governed-call-builder.js';
+import { saysNothingWasSent } from './hand-over.js';
 import { payoutsAnswered } from './payouts-answered.js';
 import { provingToldOf, toldThePage } from './proving-told-to-the-page.js';
 import { SERVICE_READ_BOUND_MS } from './read-bound.js';
@@ -24,8 +25,9 @@ import { readTransaction, type VaultBuilderDeps } from './vault-builder.js';
 import { vaultCallOnChainAnswered } from './vault-call-on-chain-answered.js';
 import { vaultNotesAnswered } from './vault-notes-rebuilt-here.js';
 import { retireAnswered } from './vault-retire-built.js';
+import { ASK_STARTED, CHAIN_READS } from './vault-worker-ask.js';
 import type { VaultAnswer, VaultAsk } from './vault-worker-client.js';
-import { ASK_STARTED, CHAIN_READS, WALLET_VAULT_BUILDER } from './vault-worker-client.js';
+import { WALLET_VAULT_BUILDER } from './vault-worker-client.js';
 import { loadDeps, type LoaderScope, type WorkerDeps } from './vault-worker-deps.js';
 import { setNonceSecretAnswered, startStandingAnswered, writeSecretCopyAnswered } from './vault-worker-start.js';
 import { whyItFailed } from './why-it-failed.js';
@@ -67,14 +69,16 @@ async function roundsOnChainHere(
     readonly seat?: string;
   }
 ): Promise<Record<string, RoundOnChain>> {
-  const { steps } = await historyHere(d, ask, "where the company's proposals stand on the chain was");
+  const what = "where the company's proposals stand on the chain was";
+  const { steps } = await historyHere(d, ask, what);
   return Object.fromEntries(
     roundsOnChainIn(
       d,
       steps,
       ask.chainIds,
       ask.seat === undefined ? undefined : { account: ask.account, signingSecret: ask.seat },
-      ask.account
+      ask.account,
+      await seatBarReaderHere(d, what)
     )
   );
 }
@@ -83,7 +87,10 @@ async function roundsOnChainHere(
  * A failure as it crosses to the page: its whole chain of reasons, its own name if it has one, and how proving
  * material was refused when anything in the chain was such a refusal.
  */
-const failureFor = (id: number, e: unknown): { id: number; ok: false; error: string; name?: string; kind?: string } => {
+const failureFor = (
+  id: number,
+  e: unknown
+): { id: number; ok: false; error: string; name?: string; kind?: string; nothingWasSent?: true } => {
   const name = typeof e === 'object' && e !== null && 'name' in e ? e.name : undefined;
   let kind: string | undefined;
   const seen = new Set<unknown>();
@@ -101,7 +108,8 @@ const failureFor = (id: number, e: unknown): { id: number; ok: false; error: str
     ok: false,
     error: whyItFailed(e),
     ...(typeof name === 'string' && name !== 'Error' ? { name } : {}),
-    ...(kind === undefined ? {} : { kind })
+    ...(kind === undefined ? {} : { kind }),
+    ...(saysNothingWasSent(e) ? { nothingWasSent: true as const } : {})
   };
 };
 
@@ -164,13 +172,8 @@ const ownSeatAnswered = async (ask: Extract<VaultAsk, { ask: 'own-seat' }>): Pro
 export const answerVaultAsk = async (deps: () => Promise<WorkerDeps>, ask: VaultAsk): Promise<VaultAnswer> => {
   giveTheRuntimeABuffer();
   const d = await deps();
-  /* A time to live is judged by the node's clock: an ask carrying the service's measured clock difference is built by the
-     service's clock, so a slow device does not build steps short of life. */
-  const offset = 'clockOffsetMs' in ask ? ask.clockOffsetMs : undefined;
-  const byTheirClock =
-    typeof offset === 'number' && Number.isFinite(offset) && offset !== 0 ? { now: () => Date.now() + offset } : {};
   /* The network travels with each ask into what it builds; nothing in this worker holds a network of its own. */
-  const withNetwork: VaultBuilderDeps = { ...d, network: networkName(ask.network), ...byTheirClock };
+  const withNetwork: VaultBuilderDeps = { ...d, network: networkName(ask.network) };
   switch (ask.ask) {
     case 'address-claim-refusal': {
       const { signedClaimRefusal } = await import('./signed-claim-refusal.js');
@@ -190,7 +193,7 @@ export const answerVaultAsk = async (deps: () => Promise<WorkerDeps>, ask: Vault
     case 'set-nonce-secret':
       return setNonceSecretAnswered(withNetwork, ask);
     case 'write-secret-copy':
-      return writeSecretCopyAnswered(withNetwork, ask);
+      return writeSecretCopyAnswered(withNetwork, d.vault.pureCircuits, ask);
     case 'retire':
       return retireAnswered(withNetwork, ask);
     case 'warm-proving': {

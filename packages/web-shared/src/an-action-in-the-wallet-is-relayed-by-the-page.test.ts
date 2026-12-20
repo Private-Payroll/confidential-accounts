@@ -1,24 +1,23 @@
-import { describe, expect, it } from 'vitest';
 import {
   ACT_ENDED_SCHEMA,
-  ACT_RELAYED_SCHEMA,
   ACT_RELAY_SCHEMA,
+  ACT_RELAYED_SCHEMA,
   PROGRESS_SCHEMA,
   READY_PING
 } from 'midnight-identity/profile/channel';
-import { ANSWER_TIMEOUT_MS, askWallet } from './wallet-sign-in.js';
+import { describe, expect, it } from 'vitest';
+
 import { actInTheWallet } from './wallet-act.js';
 import type { Openable, WalletWindow } from './wallet-sign-in.js';
+import { ANSWER_TIMEOUT_MS, askWallet } from './wallet-sign-in.js';
 
-/*
- * **THE PAGE'S HALF OF AN ACTION THE WALLET RUNS WHOLE.** The page sends one ask naming the action, relays each
- * transaction the wallet hands it, tells the wallet what it did with each, and ends with the action done or stopped
- * at a step. The wallet's side is spoken here by the test, message by message, on a clock the test moves.
- */
+/* The page's half of an action the wallet runs whole; the wallet's side is spoken by the test, message by message, on a clock it moves. */
 
 const WALLET = 'https://wallet.example';
 const START = 1_755_000_000_000;
 const NONCE = 'act-1';
+
+const isRecord = (m: unknown): m is Record<string, unknown> => typeof m === 'object' && m !== null;
 
 class APage implements Openable {
   clock = START;
@@ -30,8 +29,8 @@ class APage implements Openable {
     postMessage: (m: unknown) => {
       this.posted.push(m);
     },
-    close: () => {},
-    focus: () => {},
+    close: () => undefined,
+    focus: () => undefined,
     closed: false
   };
 
@@ -67,11 +66,13 @@ class APage implements Openable {
       }
   }
   say(data: unknown): void {
-    this.handler?.({ origin: WALLET, source: this.wallet, data } as unknown as MessageEvent);
+    const event = new MessageEvent('message', { origin: WALLET, data });
+    Object.defineProperty(event, 'source', { value: this.wallet });
+    this.handler?.(event);
   }
   /** What this page posted to the wallet with this schema. */
   sent(schema: string): Record<string, unknown>[] {
-    return this.posted.filter((m) => (m as { schema?: unknown }).schema === schema) as Record<string, unknown>[];
+    return this.posted.filter(isRecord).filter((m) => m['schema'] === schema);
   }
 }
 
@@ -111,7 +112,7 @@ const endOf = (over: Record<string, unknown>) => ({
 
 const start = (
   page: APage,
-  relay: (tx: string, at: { what?: string; also?: string }) => Promise<boolean>,
+  relay: (tx: string, at: { what?: string; also?: readonly string[] }) => Promise<boolean>,
   minutes = 25
 ) =>
   outcome(
@@ -133,15 +134,15 @@ describe('the page relays each transaction an action hands it, and is told how t
       return true;
     });
     page.say({ schema: READY_PING });
-    const ask = page.posted[0] as Record<string, unknown>;
+    const ask = page.posted[0];
     /* RED WHEN: the ask is not an action, says nothing of progress, or carries anything but the action and its fields. */
     expect(ask).toMatchObject({
       kind: 'act',
       nonce: NONCE,
       progress: PROGRESS_SCHEMA,
-      intent: { name: 'move-between-vaults' }
+      intent: { name: 'move-between-vaults' },
+      expiresAt: START + 25 * 60_000
     });
-    expect(ask['expiresAt']).toBe(START + 25 * 60_000);
     for (let n = 1; n <= 3; n += 1) {
       page.say({ schema: PROGRESS_SCHEMA, stage: 'proving', step: n, steps: 3 });
       page.say(relayOf(n, n));
@@ -159,9 +160,9 @@ describe('the page relays each transaction an action hands it, and is told how t
     expect(run.value).toEqual({ of: 'done', steps: 3, relayed: 3 });
   });
 
-  it("what the wallet says a transaction is for, and the second transaction sent with it, reach the page's relay as given", async () => {
+  it("what the wallet says a transaction is for, and the later transactions sent with it, reach the page's relay as given", async () => {
     const page = new APage();
-    const handed: Array<{ tx: string; what?: string; also?: string }> = [];
+    const handed: { tx: string; what?: string; also?: readonly string[] }[] = [];
     start(page, async (tx, at) => {
       handed.push({
         tx,
@@ -171,15 +172,17 @@ describe('the page relays each transaction an action hands it, and is told how t
       return true;
     });
     page.say({ schema: READY_PING });
-    page.say({ ...relayOf(1, 1), what: 'creation', also: 'aW5zZXJ0' });
+    page.say({ ...relayOf(1, 1), what: 'creation', also: ['aW5zZXJ0', 'dGhpcmQ='] });
     page.say({ ...relayOf(2, 2), what: 'pay-key-seal' });
-    /* A label that is not a name, and a second transaction with no label, are not relays at all: never handed on. */
+    /* A label that is not a name, later transactions with no label or not a list, are not relays at all: never handed on. */
     page.say({ ...relayOf(3, 3), what: 'Creation!' });
-    page.say({ ...relayOf(3, 3), also: 'aW5zZXJ0' });
+    page.say({ ...relayOf(3, 3), also: ['aW5zZXJ0'] });
+    page.say({ ...relayOf(3, 3), what: 'creation', also: 'aW5zZXJ0' });
+    page.say({ ...relayOf(3, 3), what: 'creation', also: [] });
     await settle();
     /* RED WHEN: the page is not told where a transaction goes, loses the transaction sent with it, or is handed a malformed label. */
     expect(handed).toEqual([
-      { tx: 'dHg1', what: 'creation', also: 'aW5zZXJ0' },
+      { tx: 'dHg1', what: 'creation', also: ['aW5zZXJ0', 'dGhpcmQ='] },
       { tx: 'dHg2', what: 'pay-key-seal' }
     ]);
   });

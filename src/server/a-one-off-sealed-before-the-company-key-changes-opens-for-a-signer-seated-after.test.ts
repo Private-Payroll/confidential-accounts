@@ -1,7 +1,8 @@
 import { identityFromSecret } from 'midnight-identity';
 import { committeeKeyFor, committeeSigningKeyFor } from 'midnight-identity/profile/committee-key';
 import { type NewSeatKeys, newSeatKeys } from 'vaults-web-shared/accept-seat.js';
-import { companyKeyHere, rotateTheCompanyKeyHere } from 'vaults-web-shared/company-key-here.js';
+import { companyKeyHere } from 'vaults-web-shared/company-key-here.js';
+import { rotateTheCompanyKeyHere } from 'vaults-web-shared/company-key-sealed.js';
 import { HttpCompanyRecordStore } from 'vaults-web-shared/http-sealed-pool-store.js';
 import { inviteHere } from 'vaults-web-shared/invitation-on-device.js';
 import { acceptAsSignerHere, openInvitationHere } from 'vaults-web-shared/invitation-taken-on-device.js';
@@ -18,6 +19,7 @@ import type { KeysHeld } from '../core/company-key.js';
 import { type Hex, unwrapKey } from '../core/crypto.js';
 import { MidnightCommitments } from '../midnight/commitments.js';
 import { newOneOffId, newOneOffSeed, ONE_OFF_KIND, type OneOffGiven, openOneOff } from '../midnight/one-off-record.js';
+import { payKeyCircuitsHere } from '../midnight/pay-key-commitment.js';
 import type { RecordsAsked } from '../midnight/records-held.js';
 import { aJoinersWallet } from '../testing/a-joiners-wallet.js';
 import { throughAView } from '../testing/anchor-doors-through-a-view.js';
@@ -215,8 +217,8 @@ describe("A ONE-OFF SEALED BEFORE THE COMPANY'S KEY CHANGES OPENS FOR A SIGNER S
       records: { directory: companyDirectory },
       filings: () => readCompany((r) => r.directoryFilingsOf()),
       served: async () => handed,
-      released: () => null,
-      askTheWallet: async () => null,
+      payKeyOpened: async () => null,
+      payKeyCircuits: payKeyCircuitsHere,
       revoked: async () => null
     });
     expect([dee.epoch, dee.key]).toEqual([1, handed]);

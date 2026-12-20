@@ -31,7 +31,7 @@ const THE_SEAM = /handInWiring/;
 const SEAM_DEFINER = 'wiring/handed-in.ts';
 
 /** The files allowed to name a simulated implementation: the ones that define them. */
-const ALLOWED = new Set(['core/ledger.ts', 'core/proof-system.ts']);
+const ALLOWED = new Set(['core/commitment-scheme.ts', 'core/ledger.ts', 'core/proof-system.ts']);
 
 /**
  * Blanks block comments, line comments, then quoted strings, keeping every newline so a reported file:line stays true.

@@ -1,19 +1,12 @@
 /**
- * **THE VAULTS A STEP OR AN OPENING OF A PAGE STANDS ON, READ ONCE FOR IT.** Every vault whose standing is asked in one
- * turn, with every vault named before it read (`declare`), goes in one `vaultsOnChain` ask (one for each 256), read
- * with the company's account when one is named. Each answer is kept in the view of the company and serves every later
- * read of the same vault until the view writes anything or is opened again (`company-view.ts`, `chain-read:`). When
- * the one ask fails, or leaves a vault out, each vault is read on its own (`eachVaultRead`) and settles from its own
- * ask, so a vault that cannot be read, or does not answer, fails only its own readers. A failure is kept like any other
- * answer, for the life of the view; after the view writes, a vault that failed is asked alone, never in the join.
- *
- * Only a vault's standing is read through this (`vaultStandingHere`): a read that must see the chain as it is now,
- * such as a second read that confirms a note is gone or a wait for a send to land, reads it again (`readHere`).
+ * The vaults a step or a page's opening stands on, read in one `vaultsOnChain` ask and kept in the company's view as
+ * `chainReadLayer` says; a read that must see the chain as it is now reads it with `readHere`.
  */
 import type { AccountAddress } from 'midnight-identity/profile/company-label';
-import { JoinedAsks } from './company-view-batch.js';
-import type { CompanyView } from './company-view.js';
+
 import type { Hex } from '../../../src/core/crypto.js';
+import type { CompanyView } from './company-view.js';
+import { JoinedAsks } from './company-view-batch.js';
 import type { VaultBuilderClient, VaultOnChainOnTheWire } from './vault-worker-client.js';
 
 /** The indexer the person's own wallet names, which every vault of the step is read at. */
@@ -41,10 +34,8 @@ const oneVaultRead = async (builder: Pick<VaultBuilderClient, 'vaultsOnChain'>, 
 };
 
 /**
- * **EVERY VAULT ASKED, READ IN ONE ASK, AND ONE THAT CANNOT BE READ FAILS ONLY ITSELF.** The vaults go in one
- * `vaultsOnChain` ask; when it fails, or answers otherwise than with one read for each vault, each vault is asked on its
- * own and settles when its own ask lands, so a vault that does not answer holds up no other vault's read. A lone
- * vault's failed ask is its own failure, asked once.
+ * Every vault asked, in one `vaultsOnChain` ask; when it fails, or answers other than one read for each vault, each vault
+ * is asked on its own and settles from its own ask, so a vault that does not answer holds up no other vault's read.
  */
 async function eachVaultRead(builder: Pick<VaultBuilderClient, 'vaultsOnChain'>, ask: VaultsAsk): Promise<Settles[]> {
   const at = (r: VaultRead): Settles => ({ settled: Promise.resolve(r) });
@@ -81,9 +72,8 @@ interface KeptReads {
 }
 
 /**
- * The vaults read through `view`, the view as it is when each read is asked. A vault whose read failed is kept failed
- * for the view; once the view writes, that vault is asked alone for as long as this reader lasts (one step, or one
- * round of a page's opening), so a vault that does not answer never joins the healthy vaults' ask again.
+ * The vaults read through `view` as it is at each read. A vault whose read failed is asked again at its next read, alone
+ * for as long as this reader lasts, never in the healthy vaults' ask again.
  */
 export function vaultsReadInTheView(
   view: () => Pick<CompanyView<unknown>, 'layer'>,
@@ -104,26 +94,32 @@ export function vaultsReadInTheView(
       alone: new Map<string, Promise<VaultRead>>()
     }));
   };
+  /* A failed read is never kept as an answer: the vault is let go from the view's reads and asked again, alone. */
   const noted =
-    (v: string) =>
+    (kept: KeptReads, v: string) =>
     (r: VaultRead): VaultRead => {
-      if ('failed' in r) failed.add(v);
-      else failed.delete(v);
+      if (!('failed' in r)) {
+        failed.delete(v);
+        return r;
+      }
+      failed.add(v);
+      kept.inTheJoin.delete(v);
+      kept.joined.drop((k) => k === v);
+      kept.alone.delete(v);
       return r;
     };
   const answerOf = (kept: KeptReads, v: string): Promise<VaultRead> => {
+    const readAlone = kept.alone.get(v);
+    if (readAlone !== undefined) return readAlone;
     if (kept.inTheJoin.has(v) || !failed.has(v)) {
       kept.inTheJoin.add(v);
       return kept.joined
         .get(v)
         .then((s) => s.settled)
-        .then(noted(v));
+        .then(noted(kept, v));
     }
-    let own = kept.alone.get(v);
-    if (own === undefined) {
-      own = oneVaultRead(builder, kept.ask([v])).then(noted(v));
-      kept.alone.set(v, own);
-    }
+    const own = oneVaultRead(builder, kept.ask([v])).then(noted(kept, v));
+    kept.alone.set(v, own);
     return own;
   };
   return {

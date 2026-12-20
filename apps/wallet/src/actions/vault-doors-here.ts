@@ -1,39 +1,33 @@
 /**
- * **THE DOORS A VAULT'S SECRET IS STARTED OR CHANGED ON, IN THE WALLET.** Every read the wallet's own or judged, every
- * write signed here with the seat's key: the vault's records, the secret kept in this wallet before its filing leaves,
- * the company's proposals and the readers of a vault's secret. Kept apart from the actions that use them, so the
- * upkeep can change a vault's secret on the same doors without loading any action.
+ * The doors a vault's secret is started or changed on in the wallet, kept apart from the actions that use them so the
+ * upkeep can change a secret on the same doors without loading any action.
  */
+import { readVaultAddress } from 'midnight-identity/profile/company-label';
+
+import type { DeviceRecords } from '../../../../packages/web-shared/src/deposit-on-device.js';
+import { governedCallServiceThrough } from '../../../../packages/web-shared/src/governed-call-through-the-view.js';
+import { readsJoinedIn } from '../../../../packages/web-shared/src/http-sealed-pool-store.js';
+import { signerMaterialOf } from '../../../../packages/web-shared/src/private-state.js';
+import type { RecordWrite, VaultStartStep } from '../../../../packages/web-shared/src/records-source.js';
+import type { CreateVaultDoors, SecretKeptHere } from '../../../../packages/web-shared/src/vault-doors.js';
+import { vaultInfoRecordsFor } from '../../../../packages/web-shared/src/vault-info-here.js';
+import { unnamedKeptIn } from '../../../../packages/web-shared/src/vault-notes-here.js';
+import { deviceRecordsFor, deviceSignerFrom, readersIn } from '../../../../packages/web-shared/src/vault-page-doors.js';
+import type { VaultService } from '../../../../packages/web-shared/src/vault-service.js';
+import { vaultServiceThrough } from '../../../../packages/web-shared/src/vault-service-through-the-view.js';
 import { fromHex, type Hex } from '../../../../src/core/crypto.js';
 import { rosterVaultKeys } from '../../../../src/core/vault-keys.js';
 import { recordsKeypairFrom } from '../../../../src/midnight/company-nonce-secret.js';
 import { rosterRefusalOf } from '../../../../src/midnight/secret-readers.js';
 import type { SealedPool } from '../../../../src/midnight/vault-pool.js';
-import { governedCallServiceThrough } from '../../../../packages/web-shared/src/governed-call-through-the-view.js';
-import type { CreateVaultDoors, SecretKeptHere } from '../../../../packages/web-shared/src/vault-doors.js';
-import type { VaultService } from '../../../../packages/web-shared/src/vault-service.js';
-import type { RecordWrite, VaultStartStep } from '../../../../packages/web-shared/src/records-source.js';
-import { vaultInfoRecordsFor } from '../../../../packages/web-shared/src/vault-info-here.js';
-import {
-  deviceRecordsFor,
-  deviceSignerFrom,
-  readersIn,
-  seatNotBelievedHere
-} from '../../../../packages/web-shared/src/vault-page-doors.js';
-import { unnamedKeptIn } from '../../../../packages/web-shared/src/vault-notes-here.js';
-import { readsJoinedIn } from '../../../../packages/web-shared/src/http-sealed-pool-store.js';
-import { stopsFor } from './leaving-read-in-the-wallet.js';
-import { vaultServiceThrough } from '../../../../packages/web-shared/src/vault-service-through-the-view.js';
-import type { DeviceRecords } from '../../../../packages/web-shared/src/deposit-on-device.js';
-import type { VaultAddress } from 'midnight-identity/profile/company-label';
-import { vaultOnChain, fromIndexerAt } from '../chain/view-doors.js';
-import { chainTimeOf } from './chain-time.js';
+import { fromIndexerAt, vaultOnChain } from '../chain/view-doors.js';
 import { approversHere, runsOutrunHere } from './approvers-here.js';
-import { enteredFor, writesOfTheStep, proposalsInTheView, type CompanyReach } from './company-reach.js';
-import { StepRefused, type StepContext, type Words } from './definition.js';
+import { chainTimeOf } from './chain-time.js';
+import { type CompanyReach, enteredFor, proposalsInTheView, writesOfTheStep } from './company-reach.js';
+import { type StepContext, StepRefused, type Words } from './definition.js';
 import { adopted, CARRIED_BY } from './holders-moved-here.js';
+import { stopsFor } from './leaving-read-in-the-wallet.js';
 import type { MovingSend } from './step-views.js';
-import { signerMaterialOf } from '../../../../packages/web-shared/src/private-state.js';
 
 /** Where a vault's secret is kept in this wallet, how the doors pause between reads, and the indexer they read vaults at. */
 export interface VaultDoorsReach {
@@ -47,13 +41,9 @@ const why = (key: string, values?: Readonly<Record<string, string | number>>): W
   ...(values === undefined ? {} : { values })
 });
 
-/**
- * Readers of the vault's secret: the records key each seat's directory entry names, for every seat this wallet believes
- * and the chain holds now (`readersIn`, the one rule every reader list is read by), refused unless the roster names a
- * signer for each seat the chain holds, signed for it by that signer's own wallet, and unless every seat the chain holds
- * is one of those readers, so no seated signer is left out.
- */
-export const readersFrom = async (r: CompanyReach): Promise<Hex[]> => {
+/** Refused unless each signer's given keys are signed by their own wallet for a seat held now; one who has given none
+ * yet is passed over and is given the secret later. */
+export const rosterChecksOut = async (r: CompanyReach): Promise<void> => {
   const roster = await r.roster();
   const here = await r.judges.directoryHereFor(r.accountId, r.label, r.account, r.companyKeys, async () => roster)();
   const holders = await r.holders();
@@ -66,23 +56,6 @@ export const readersFrom = async (r: CompanyReach): Promise<Hex[]> => {
     directory: { seats: here.dir.seats, leafOf: here.leafOf }
   });
   if (refused !== null) throw new StepRefused(why('readers-refused', { says: refused.says }));
-  const readers = await readersIn(async () => here).signers();
-  for (const held of holders.seats.map((x) => x.toLowerCase())) {
-    if (readers.some((x) => x.id === held)) continue;
-    const entry = here.dir.seats.find((x) => x.seat === held);
-    const reason =
-      entry === undefined
-        ? "it has no entry in the company's directory that this wallet believes"
-        : seatNotBelievedHere(here, entry);
-    throw new StepRefused(
-      why('readers-refused', {
-        says:
-          `the seat ${held} that the company's account holds is not one this wallet believes (${reason}), so the secret would not be ` +
-          'sealed to it. Nothing was sealed; its signer opens the company in their own wallet, then try again.'
-      })
-    );
-  }
-  return readers.map((x) => x.wrappingPublicKey.toLowerCase() as Hex);
 };
 
 /** The records this seat files for the vault, the secret kept here before its filing leaves. */
@@ -114,8 +87,12 @@ export const adoptionSends = (account: string, vault: string): readonly MovingSe
 ];
 
 /* What the service answered for one write through the step's view, refused as the service refused it. */
-const writtenThrough = async <T>(r: CompanyReach, w: RecordWrite): Promise<T> =>
-  (await writesOfTheStep(r)(r.accountId, w)) as T;
+const writtenThrough = (r: CompanyReach, w: RecordWrite): Promise<unknown> => writesOfTheStep(r)(r.accountId, w);
+
+type Started = Awaited<ReturnType<NonNullable<VaultService['startSecret']>>>;
+
+const isStarted = (v: unknown): v is Started =>
+  typeof v === 'object' && v !== null && 'txRef' in v && typeof v.txRef === 'string';
 
 /** The doors `createCompanyVault` runs on in the wallet: every read the wallet's own or judged, every write signed here. */
 export function vaultDoorsFor(ctx: StepContext, r: CompanyReach, reach: VaultDoorsReach): CreateVaultDoors {
@@ -128,13 +105,15 @@ export function vaultDoorsFor(ctx: StepContext, r: CompanyReach, reach: VaultDoo
   const directory = r.judges.directoryHereFor(r.accountId, r.label, r.account, r.companyKeys, r.roster);
   const judge = r.judges.filingJudgeFor(r.accountId, r.label, r.account, r.companyKeys, r.roster);
   const entered = enteredFor(r);
-  type Started = Awaited<ReturnType<NonNullable<VaultService['startSecret']>>>;
-  const started = (vault: string, step: VaultStartStep, body: unknown) =>
-    writtenThrough<Started>(r, { to: 'vault-start', vault, step, body });
+  const started = async (vault: string, step: VaultStartStep, body: unknown): Promise<Started> => {
+    const answer = await writtenThrough(r, { to: 'vault-start', vault, step, body });
+    if (!isStarted(answer))
+      throw new TypeError('the service answered a vault start step with no transaction reference');
+    return answer;
+  };
   const base = vaultServiceThrough(r.stepView);
   const service: VaultService = {
     ...base,
-    keys: async () => ({ committee: null, why: null, readers: await readersFrom(r) }),
     startAccountCall: (vault, body) => {
       if (body.call === 'adopt') ctx.movesWhoHolds(adoptionSends(r.account, vault), adopted(vault));
       return started(vault, 'account', body);
@@ -158,7 +137,7 @@ export function vaultDoorsFor(ctx: StepContext, r: CompanyReach, reach: VaultDoo
     builder,
     ...(r.handOver === undefined ? {} : { handOver: r.handOver }),
     material: signerMaterialOf(r.seat),
-    me: deviceSignerFrom(r.leaf, r.companyKey),
+    me: deviceSignerFrom(r.leaf, r.companyKey, r.ownCopy),
     myRecordsKey: recordsKeypairFrom(fromHex(r.companyKey)).publicKey as Hex,
     signers: readersIn(directory).signers,
     records: recordsKeepingTheSecret(
@@ -192,15 +171,11 @@ export function vaultDoorsFor(ctx: StepContext, r: CompanyReach, reach: VaultDoo
       company: r.label,
       read: async (vault) => {
         const holders = await r.holders();
-        const v = await vaultOnChain(vault as unknown as VaultAddress, fromIndexerAt(reach.indexerHttp));
-        return { seats: holders.seats, vault: v.of === 'read' ? v.holders : null } as never;
+        const address = readVaultAddress(vault);
+        const v = address === null ? null : await vaultOnChain(address, fromIndexerAt(reach.indexerHttp));
+        return { seats: holders.seats, vault: v?.of === 'read' ? v.holders : null };
       },
-      roster: async () => rosterVaultKeys(await r.roster()),
-      directory: async () => {
-        const here = await directory();
-        const readers = (await readersIn(async () => here).signers()).map((x) => x.wrappingPublicKey.toLowerCase());
-        return { seats: here.dir.seats, leafOf: here.leafOf, readers };
-      }
+      roster: async () => rosterVaultKeys(await r.roster())
     },
     approvers: () => approversHere(r, () => runsOutrunHere(r)),
     vaultName: (vault) => vault

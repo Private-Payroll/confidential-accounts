@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { RoundOnChain } from '../../../../packages/web-shared/src/account-calls-read.js';
 import type * as RoundOpenedHereModule from '../../../../packages/web-shared/src/round-opened-here.js';
+import { VaultAskFailed } from '../../../../packages/web-shared/src/vault-ask-failed.js';
 import { type Hex, signingPublicKeyOf } from '../../../../src/core/crypto.js';
 import { aOneSeatDirectory } from '../../../../src/testing/a-companys-records-read-here.js';
 import { aWorkerAnswering } from '../../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
@@ -95,7 +96,7 @@ const reachOf = () =>
       judges: judgesServing({
         directoryHereFor: () => async () => {
           const one = await aOneSeatDirectory('acc_1', 's1', '0a'.repeat(32));
-          const seats = retired === null ? [] : [{ ...one.dir.seats[0]!, seat: retired, retired: { at: 1 } }];
+          const seats = retired === null ? [] : [{ ...one.dir.seats[0]!, seat: retired, retired: true as const }];
           return { ...one, dir: { ...one.dir, seats } };
         },
         filingJudgeFor: () => async () => () => null,
@@ -294,7 +295,9 @@ describe('A PROPOSAL IS WITHDRAWN FROM THE WALLET, AS THE CHAIN WOULD TAKE IT', 
   it("a run the chain would still take a withdrawal of, refused by the build on this wallet's clock, is told as that clock being ahead", async () => {
     t.opened = opened('payroll');
     t.chain[CHAIN_ID] = held({ raisedHere: true, opensAt: NOW_MS / 1000 + 600 });
-    t.buildFails = new Error(
+    t.buildFails = new VaultAskFailed(
+      'governed-call',
+      'answered',
       'this withdrawal could not be built on this device: that run has already started; it can no longer be cancelled. Nothing was proved or sent.'
     );
     /* RED WHEN: a run the chain would still take a withdrawal of is told as started by the build's own clock. */

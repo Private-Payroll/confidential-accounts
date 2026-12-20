@@ -16,7 +16,8 @@ import { PostgresStore } from '../db/postgres-store.js';
 import type { CompanyWriteScopeOf } from '../db/scopes.js';
 import { MidnightCommitments } from '../midnight/commitments.js';
 import type { PayoutTree } from '../midnight/payout-tree.js';
-import { paidMovementOfLeaf, payoutLeafOf } from '../midnight/payout-tree.js';
+import { buildRetryRun, buildRun, paidMovementOfLeaf, payoutLeafOf } from '../midnight/payout-tree.js';
+import { payeeSecretsAt, receiptSecretsAt } from '../midnight/run-keys.js';
 import { deployedAt } from '../testing/an-account-harness.js';
 import { registryWithTestPrivateForms } from '../testing/assets.js';
 import { freshDatabase } from '../testing/fresh-store.js';
@@ -31,11 +32,30 @@ import {
 import { vaultDetails } from '../testing/vault-details.js';
 import { AccountService } from './account.js';
 import { companyUnderLabel } from './company-address.js';
-import { type Hex, randomBytes, toHex, unseal, unwrapKey } from './crypto.js';
+import {
+  canonical,
+  type Hex,
+  newSymmetricKey,
+  randomBytes,
+  seal,
+  toHex,
+  unseal,
+  unwrapKey,
+  utf8,
+  wrapKey
+} from './crypto.js';
 import { SimulatedLedger } from './ledger.js';
 import { PayrollService } from './payroll.js';
 import { payslipKeypairForWallet } from './payslip-key.js';
-import { NotYourPayslip, openPayslip, type SealedPayslip } from './payslip-open.js';
+import {
+  blindingWithPayslip,
+  NotYourPayslip,
+  openPayslip,
+  payslipDigestOf,
+  type SealedPayslip
+} from './payslip-open.js';
+import { SLIP_BYTES } from './run-drawing.js';
+import { legEmployees, openSealedRun, payRecordsOf } from './run-legs.js';
 import type { RosterEmployee, SealedRun } from './types.js';
 
 /** The compiled contracts' own circuits, as the device's reader calls them. */
@@ -675,5 +695,116 @@ describe('the device builds the value it looks for from what the payee holds, an
         expect((await receiptText(h, eli, c.label)).toLowerCase()).not.toContain(v.toLowerCase());
       }
     }
+  });
+});
+
+describe("each payment carries its payslip's fingerprint, which only the payslip's holder can check", () => {
+  /** A slip as the drawing device seals it: the canonical text padded to one length, under a fresh key wrapped to `to`. */
+  const slipSealedTo = (contents: object, to: Hex): Pick<SealedPayslip, 'slip' | 'wrapped'> => {
+    const text = canonical(contents);
+    const key = newSymmetricKey();
+    return { slip: seal(text + ' '.repeat(SLIP_BYTES - utf8(text).length), key), wrapped: wrapKey(key, to) };
+  };
+
+  it('A RUN REBUILT FROM ITS SEALED RECORD GIVES THE SAME ROOT, EACH LEAF HOLDING ITS PAYSLIP DIGEST', async () => {
+    const h = await harness();
+    const c = await company(h);
+    const dana = hireHere(h, c, 'Dana');
+    hireHere(h, c, 'Eli');
+    const { runId, material } = await raiseHere(h, c, '2026-08');
+    const run = openSealedRun((await h.store.at(c.scope).read((r) => r.getRun(runId)))!, c.here.viewingKey);
+    const [leg, payout] = Object.entries(run.payout!)[0]!;
+    const identity = { accountId: c.accountId, runId: payout.runId, payKeyEpoch: payout.payKeyEpoch };
+    const rootOf = (records: typeof payout.records) =>
+      buildRun(identity, payout.facts, vaultDetails, { key: c.here.payKey, records: [...records!] }, TEST_TOKEN).tree
+        .root;
+    // RED WHEN the digests are not kept in the run's record: an approver's rebuild gives another root.
+    expect(rootOf(payout.records)).toBe(material.root);
+    expect(rootOf(payRecordsOf(run, legEmployees(run, leg)))).toBe(material.root);
+    // RED WHEN a digest is not the one of the text sealed in its payee's slip.
+    const [sealed] = await slipsOf(h, c.label, dana.keys.secret);
+    const text = unseal(sealed!.slip, unwrapKey(sealed!.wrapped, dana.keys.secret));
+    expect(payout.records![0]!.payslipDigest).toBe(payslipDigestOf(text));
+    // RED WHEN the leaves do not depend on the payslips' digests.
+    expect(rootOf(payout.records!.map(({ payslipDigest: _d, ...rest }) => rest))).not.toBe(material.root);
+  });
+
+  it('A SLIP THE STORE SWAPS FOR ANOTHER, SEALED TO THE SAME PAYEE BESIDE THE SAME RECEIPT, READS "NOT YET"', async () => {
+    const h = await harness();
+    const c = await company(h);
+    const dana = hireHere(h, c, 'Dana');
+    const { material } = await raiseHere(h, c, '2026-08');
+    const { fetcher } = wire(h, listOf([paidMovementOfLeaf(material.leaves[0]!)]));
+    const read = async (s: SealedPayslip) => {
+      const opened = openPayslip(s, dana.keys.secret);
+      return (await paymentsOnTheChain([opened], fetcher.reader, INDEXER, CONFIRMED, NOW, REGISTRY, [c.address])).get(
+        opened
+      );
+    };
+    const [sealed] = await slipsOf(h, c.label, dana.keys.secret);
+    expect(await read(sealed!)).toBe('paid');
+    // RED WHEN the blinding is not folded with the slip: one with the same pay and one word changed reads paid.
+    const { payslip } = openPayslip(sealed!, dana.keys.secret);
+    expect(await read({ ...sealed!, ...slipSealedTo({ ...payslip, name: 'Mallory' }, dana.keys.publicKey) })).toBe(
+      'not-yet'
+    );
+  });
+
+  it("A PAYEE WITH NO PAYSLIP IS PAID AT THE RECEIPT'S BLINDING; ONE WITH A SLIP AT IT FOLDED WITH THE SLIP'S DIGEST", () => {
+    const identity = { accountId: 'acc_a', runId: 'run_a:leg', payKeyEpoch: 0 };
+    const digest = toHex(randomBytes(32));
+    const records = [
+      { person: 'emp_a', month: '2026-08', kind: 'salary', occurrence: 0 },
+      { person: 'emp_b', month: '2026-08', kind: 'salary', occurrence: 0, payslipDigest: digest }
+    ];
+    const pay = { key: toHex(randomBytes(32)), records };
+    const [bare, slipped] = payeeSecretsAt(identity, pay, [0, 1]);
+    const [bareReceipt, slippedReceipt] = receiptSecretsAt(identity, pay, [0, 1]);
+    // RED WHEN a payee with no slip is folded with anything, or the receipt carries the folded blinding.
+    expect(bare).toEqual(bareReceipt);
+    expect(slipped!.nonce).toBe(slippedReceipt!.nonce);
+    // RED WHEN the digest is left out of the leaf's blinding.
+    expect(slipped!.blinding).toBe(blindingWithPayslip(slippedReceipt!.blinding, digest));
+    expect(slipped!.blinding).not.toBe(slippedReceipt!.blinding);
+    // RED WHEN a digest that is not 32 bytes of lower-case hex is folded in.
+    expect(() => payeeSecretsAt(identity, { ...pay, records: [{ ...records[1]!, payslipDigest: 'AB' }] }, [0])).toThrow(
+      /payslip digest/
+    );
+  });
+
+  it("A RETRY RAISED UNDER A NEWER PAY KEY FOLDS EACH PAYEE'S PAYSLIP DIGEST INTO THE PAYOUT BLINDING AS THE LEG DID", () => {
+    const identity = { accountId: 'acc_a', runId: 'run_a:leg', payKeyEpoch: 0 };
+    const facts = [1, 2, 3].map((i) => ({
+      payee: payeeFor(toHex(new Uint8Array(32).fill(i)), 'undeployed'),
+      token: TEST_TOKEN,
+      amount: BigInt(i * 1_000)
+    }));
+    const digests = facts.map(() => toHex(randomBytes(32)));
+    const records = digests.map((payslipDigest, i) => ({
+      person: `emp_${i}`,
+      month: '2026-08',
+      kind: 'salary',
+      occurrence: 0,
+      payslipDigest
+    }));
+    const newer = { payKeyEpoch: 1, key: toHex(randomBytes(32)), detailsOf: vaultDetails };
+    const original = buildRun(identity, facts, vaultDetails, { key: toHex(randomBytes(32)), records }, TEST_TOKEN);
+    const retry = buildRetryRun(original, [2, 0], newer);
+    const underNewer = { ...identity, payKeyEpoch: newer.payKeyEpoch };
+    const unfolded = receiptSecretsAt(underNewer, { key: newer.key, records }, [2, 0]);
+    /* RED WHEN: a retry under a newer key leaves out the payslip digest the leg folded, so its payee's own check cannot match it. */
+    expect(retry.payeeArgs(0).blinding).toBe(blindingWithPayslip(unfolded[0]!.blinding, digests[2]!));
+    expect(retry.payeeArgs(1).blinding).toBe(blindingWithPayslip(unfolded[1]!.blinding, digests[0]!));
+    expect(retry.payeeArgs(0).blinding).not.toBe(unfolded[0]!.blinding);
+    /* RED WHEN: the retry's leaves do not depend on the digests, so a payee's slip is not bound to their payment. */
+    const bare = records.map(({ payslipDigest: _d, ...rest }) => rest);
+    const bareOriginal = buildRun(
+      identity,
+      facts,
+      vaultDetails,
+      { key: toHex(randomBytes(32)), records: bare },
+      TEST_TOKEN
+    );
+    expect(buildRetryRun(bareOriginal, [2, 0], newer).tree.root).not.toBe(retry.tree.root);
   });
 });

@@ -83,9 +83,8 @@ describe('what a signer’s public identity is', () => {
     const sim = await AccountSimulator.create(INVITEE, fromHex(oldWay));
 
     sim.as(sim.applying(INVITEE, change(0n, 12)));
-    /* The message is read, not the fact of a throw: the refusal is the witness's own, in `contracts/src/witnesses.ts`, and a
-     * broad pattern or a bare `rejects.toThrow()` would pass for any error. */
-    await expect(sim.propose(payload(8))).rejects.toThrow(/not a signer on this account/i);
+    /* The refusal is the device's own witness: its leaf is in no seat, so it holds no path to offer. */
+    await expect(sim.propose(payload(8))).rejects.toThrow(/you are not a signer on this account/);
   });
 
   it('SEATS WHAT `AccountService.create` WROTE, THROUGH THE WRITER AND NOT THE HELPER', async () => {
@@ -217,7 +216,13 @@ describe('the deployer has no seat', () => {
     const sim = await AccountSimulator.create(DEPLOYING, leafOfDevice(FOUNDING));
 
     sim.as(sim.applying(DEPLOYING, change(0n, 22)));
-    await expect(sim.propose(payload(22))).rejects.toThrow(/not a signer on this account/i);
+    await expect(sim.propose(payload(22))).rejects.toThrow(/you are not a signer on this account/);
+    /* RED WHEN the circuit takes a path offered for the deploying device's own leaf beside the founding seat's siblings. */
+    const offering = sim.dishonest(sim.applying(DEPLOYING, change(0n, 22)), {
+      ...sim.pathFor(FOUNDING),
+      leaf: sim.leafOf(DEPLOYING)
+    });
+    await expect(sim.as(offering).propose(payload(22))).rejects.toThrow(/(?<!you are )not a signer on this account/);
 
     await expect(sim.seatInvited(ZERO_32, sim.invited(DEPLOYING, change(0n, 22)))).rejects.toThrow(
       /does not invite this wallet/i
@@ -253,7 +258,13 @@ describe('the deployer has no seat', () => {
 
     /* And the deploying device still has nothing, on this path too. */
     sim.as(sim.applying(DEPLOYING, change(0n, 24)));
-    await expect(sim.propose(payload(24))).rejects.toThrow(/not a signer on this account/i);
+    await expect(sim.propose(payload(24))).rejects.toThrow(/you are not a signer on this account/);
+    /* RED WHEN the circuit takes the deploying device's leaf on the writer's path. */
+    const offering = sim.dishonest(sim.applying(DEPLOYING, change(0n, 24)), {
+      ...sim.pathFor(FOUNDING),
+      leaf: sim.leafOf(DEPLOYING)
+    });
+    await expect(sim.as(offering).propose(payload(24))).rejects.toThrow(/(?<!you are )not a signer on this account/);
   });
 
   it('still seats one signer, at a threshold of one, when founder and deployer are the same device', async () => {

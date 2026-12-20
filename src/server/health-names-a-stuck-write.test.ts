@@ -8,10 +8,13 @@ import { NETWORK } from 'midnight-identity/network';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { aLedgerUnderneath } from '../testing/a-ledger-underneath-answering-only-what-a-test-hands-it.js';
+import { theCompiledAccount } from '../testing/account-providers-a-test-hands.js';
 import { bodyField } from '../testing/answer-body.js';
 import { aDatabaseForTheWholeFile } from '../testing/fresh-store.js';
 import { importTheServer, useOnlyTheseSettings } from '../testing/server-under-test.js';
 import type { WriteCapability } from '../wiring/write-capability.js';
+
+const COMPILED = await theCompiledAccount();
 
 /* Set BEFORE the import, as every server test does: the module wires itself up at import time. */
 useOnlyTheseSettings({
@@ -39,7 +42,7 @@ const inner = aLedgerUnderneath({
 });
 const capability: WriteCapability = {
   maintenanceAuthority: { kind: 'unmaintainable' },
-  compiled: { it: 'is here' },
+  compiled: COMPILED,
   customer: {
     coinPublicKey: () => 'x',
     encryptionPublicKey: () => 'x',

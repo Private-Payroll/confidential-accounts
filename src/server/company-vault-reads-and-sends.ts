@@ -4,25 +4,21 @@ import { whyNotInstallable } from 'midnight-identity/profile/request';
 import { z } from 'zod';
 
 import { VAULT } from '../../packages/web-shared/src/vault-standing.js';
-import type { Hex } from '../core/crypto.js';
+import { type Hex, HEX64 } from '../core/crypto.js';
 import { saysNothingWasSent } from '../core/jobs.js';
 import type { VaultTxArrival } from '../core/ledger.js';
 import type { CompanyVault, SealedAccount } from '../core/types.js';
 import { messageOf } from '../core/what-was-thrown.js';
 import type { CompanyWritesAt } from '../db/company-at.js';
+import type { SubmittedTransaction } from '../midnight/account-deploy.js';
 import { type AuthorityRead, readContractAuthority } from '../midnight/ledger.js';
 import { feeAnswerCodeOf } from '../midnight/sponsor.js';
+import { accountCircuitsIn, circuitsRefusal } from '../midnight/vault-circuits.js';
 import type { Committee } from '../midnight/vault-committee.js';
-import {
-  circuitsRefusal,
-  type ContractAnswer,
-  type FundingFacts,
-  refusalToPutMoneyIn
-} from '../wiring/vault-submission.js';
+import { type ContractAnswer, type FundingFacts, refusalToPutMoneyIn } from '../wiring/vault-funding-gate.js';
 import type { CompanyVaultDeps } from './company-vaults.js';
 import { companyScopeOf } from './request-scope.js';
 
-export const HEX64 = /^[0-9a-f]{64}$/u;
 export const fold = (h: string): string => h.trim().toLowerCase().replace(/^0x/u, '');
 
 /** A proven transaction on this wire: base64, and never more than the product's proven limit. */
@@ -157,14 +153,15 @@ export function companyVaultReads(deps: CompanyVaultDeps) {
         bornHeld: await accountBornHeld(at, companyAddress)
       };
     }
-    const keys = await deps.account.verifierKeys();
+    const circuits = accountCircuitsIn(state, deps.account.circuits);
+    const keys = await deps.account.verifierKeys(circuits);
     return {
       read: { state: 'answered' },
       circuits: circuitsRefusal(
         state,
         keys,
         "no money goes in, because this company's account is not the one this service's build compiled",
-        deps.account.circuits,
+        circuits,
         "the account's"
       ),
       bornHeld: await accountBornHeld(at, companyAddress)
@@ -266,7 +263,7 @@ export function companyVaultReads(deps: CompanyVaultDeps) {
     what: string,
     arrival: VaultTxArrival,
     bytes: Uint8Array,
-    check: (tx: unknown) => string | null | Promise<string | null>,
+    check: (tx: SubmittedTransaction) => string | null | Promise<string | null>,
     outcome: {
       readonly mayHaveLanded?: () => Promise<void>;
       readonly nothingSent?: () => Promise<void>;
@@ -341,3 +338,5 @@ export function companyVaultReads(deps: CompanyVaultDeps) {
 }
 
 export type CompanyVaultReads = ReturnType<typeof companyVaultReads>;
+
+export { HEX64 };

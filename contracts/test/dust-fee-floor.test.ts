@@ -1,11 +1,10 @@
-import { describe, it, expect } from 'vitest';
+import { describe, expect, it } from 'vitest';
+
 import { DUST_FEE_FLOOR, dustCachePath } from '../../scripts/dust-wallet.js';
 
 /**
- * The node refuses a transaction whose DustActions carry no spends:
- *   ledger/src/dust.rs — `if self.spends.is_empty() && self.registrations.is_empty()`
- * and the balancer selects no spends when it is handed an imbalance of 0.
- * A fee of exactly 0 is therefore not a cheap transaction, it is an invalid one.
+ * The node refuses a transaction whose DustActions carry no spends (`ledger/src/dust.rs`), and the balancer selects none for an
+ * imbalance of 0, so a fee of exactly 0 is an invalid transaction, not a cheap one.
  */
 describe('the dust fee floor', () => {
   it('is not zero, which is the whole point', () => {

@@ -1,54 +1,36 @@
-import { describe, expect, it } from 'vitest';
-import { approverRosterFrom, EVERY_RIGHT } from '../../../src/core/vault-approvers.js';
 import { identityFromSecret } from 'midnight-identity';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
 import { seatBarOf, signRecordsKey } from 'midnight-identity/profile/records-key';
-import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
-import { createCompanyVault } from './vault-created-and-started.js';
-import { VaultStartOwed } from './vault-start-stops.js';
-import { type VaultChainView } from './vault-doors.js';
-import { type ServedVaultChain, type VaultService } from './vault-service.js';
-import type { VaultBuilderClient } from './vault-worker-client.js';
-import { MemorySealedPoolStore } from '../../../src/midnight/vault-pool.js';
-import type { WireRecord } from '../../../src/midnight/sealed-record-wire.js';
-import { newWrappingKeypair, toHex } from '../../../src/core/crypto.js';
-import { openNonceSecrets, recordsKeypairFrom } from '../../../src/midnight/company-nonce-secret.js';
-import { sealSecretCopy } from '../../../src/midnight/sealed-secret-copy.js';
+import { describe, expect, it } from 'vitest';
+
+import { type Hex, newWrappingKeypair, toHex } from '../../../src/core/crypto.js';
 import type { RosterVaultKeys } from '../../../src/core/vault-keys.js';
-import { leafOfTheContract, seatOpenedFor } from '../../../src/testing/directory-seats.js';
+import { messageOf } from '../../../src/core/what-was-thrown.js';
+import { openNonceSecrets } from '../../../src/midnight/company-nonce-secret.js';
+import { sealSecretCopy } from '../../../src/midnight/on-chain-seal.js';
+import type { WireRecord } from '../../../src/midnight/sealed-record-wire.js';
+import { READER_REFUSAL } from '../../../src/midnight/secret-readers.js';
+import { MemorySealedPoolStore } from '../../../src/midnight/vault-pool.js';
+import { type ASeat, aSeat } from '../../../src/testing/a-seat-that-opens-its-own-copy.js';
+import { accountAddressFrom, companyLabelFrom } from '../../../src/testing/branded-ids.js';
+import { seatOpenedFor } from '../../../src/testing/directory-seats.js';
 import { proposalsKeptInATest } from './a-vaults-start-proposals.test-support.js';
-/** A test stand-in for what a chain read says: the device's view, the service's answer and the one knob the worker stand-in turns into `started`. */
+import { createCompanyVault } from './vault-created-and-started.js';
+import { type VaultChainView } from './vault-doors.js';
+import { builder as unansweredWorker, pacing, sealingKeysOf } from './vault-operation.test-support.js';
+import { secretRunStandIn } from './vault-secret-run.test-support.js';
+import { type ServedVaultChain, type VaultService } from './vault-service.js';
+import { VaultStartOwed } from './vault-start-stops.js';
+import type { VaultBuilderClient } from './vault-worker-client.js';
+
+/** What a chain read says in this test: the device's view, the service's answer and the knob the worker stand-in turns into `started`. */
 type TestView = VaultChainView & ServedVaultChain & { readonly started?: boolean };
 
-/*
- * **THE PRESS THAT STARTS A VAULT CHECKS EVERY READER OF ITS FIRST SECRET
- * BEFORE IT RAISES OR APPROVES THE RUN**, and this signer's own copy opens. The
- * service and the worker are stood in: the worker hands back the run whose
- * copies each test chooses, and the first thing a raise or an approval would do
- * is ask the worker for a governed call, so a check that let a run through is
- * seen as that ask.
- */
+/* The press that starts a vault checks every reader of its first secret before it raises or approves the run, and this signer's own copy opens.
+   The worker hands back the run each test chooses, so a check that let a run through is seen as the worker being asked for a governed call. */
 const VAULT = 'ab'.repeat(32);
-const ACCOUNT = 'c0'.repeat(32) as AccountAddress;
-const CO = `co_${'c1'.repeat(32)}` as CompanyLabel;
-/*
- * The company as a device counts it for the vault check, beside the pacing every operation takes: three seats with every
- * right and one approval needed, so no vault here is left short. The check is driven in
- * `src/core/a-vault-keeps-as-many-approvers-as-its-bar.test.ts` and `apps/web/src/adapters/create-vault.test.ts`.
- */
-const nobodyShort = {
-  approvers: async () =>
-    approverRosterFrom({
-      threshold: 1,
-      vaultThresholds: [],
-      seated: ['e1', 'e2', 'e3'].map((leaf) => ({ leaf, rights: EVERY_RIGHT })),
-      adoptedVaults: [],
-      companyWide: 'cc'.repeat(32)
-    }),
-  vaultName: (v: string) => v
-};
-const pacing = { sleep: async () => {}, waitMs: 3, everyMs: 1, ...nobodyShort };
-
+const ACCOUNT = accountAddressFrom('c0'.repeat(32));
+const CO = companyLabelFrom(`co_${'c1'.repeat(32)}`);
 const signer = (n: number, name: string) => {
   const identity = identityFromSecret(new Uint8Array(32).fill(n));
   const companyKey = new Uint8Array(32).fill(n + 100);
@@ -60,23 +42,26 @@ const signer = (n: number, name: string) => {
     signerId: name.toLowerCase(),
     userId: name.toLowerCase(),
     name,
-    filingKey: '00'.repeat(32) as never,
+    filingKey: '00'.repeat(32),
     keys: {
       committeeKey,
-      recordsKey: statement.recordsKey as never,
-      recordsKeyStatement: statement.signature as never,
-      recordsKeySeat: statement.seat as never
+      recordsKey: statement.recordsKey,
+      recordsKeyStatement: statement.signature,
+      recordsKeySeat: statement.seat
     }
   };
   return { companyKey, committeeKey, recordsKey: statement.recordsKey, entry, seat, opening };
 };
 const ada = signer(1, 'Ada');
 const bo = signer(2, 'Bo');
-const theServices = recordsKeypairFrom(new Uint8Array(32).fill(0x5e)).publicKey;
+/* Each seat with the sealing key it published on the account; Dee took Bo's place, and the service's seat holds none. */
+const A = aSeat(1, ada.seat);
+const B = aSeat(2, bo.seat);
+const D = aSeat(3, 'de'.repeat(32));
+const theServices = aSeat(0x5e);
 
-/** One press, with the readers the service reports, the copies the run would write, and the roster and chain as given. */
+/** One press, with the copies the run would write, and the roster and chain as given. The service names no reader. */
 const press = async (o: {
-  readers: string[];
   copies: (secret: string) => { reader: string; parts: string[] }[];
   roster?: RosterVaultKeys[];
   /** The seats the account holds now, as the wallet read them, when not Ada's and Bo's. */
@@ -87,6 +72,8 @@ const press = async (o: {
   approved?: boolean;
   /** The seats the wallet reads on its nth read, counted from one, when they change during the press. */
   seatsOnRead?: (n: number) => string[];
+  /** Seats that published a sealing key on the account besides Ada's, Bo's and Dee's. */
+  alsoPublished?: ASeat[];
 }) => {
   let reads = 0;
   const asked: string[] = [];
@@ -97,7 +84,7 @@ const press = async (o: {
     heldByCommittee: true,
     notes: [],
     everCreated: [],
-    committee: { committee, threshold: 2 } as never,
+    committee: { committee, threshold: 2 },
     authority: { committee, threshold: 2, counter: '1', shape: 'committee' },
     /* What the service would say of the vault; nothing in a start asks it - the vault is read on the device (`vaultOnChain` below). */
     deployed: 'D'
@@ -105,9 +92,8 @@ const press = async (o: {
   const stores = new Map<WireRecord, MemorySealedPoolStore>();
   const records = (r: WireRecord) => stores.get(r) ?? stores.set(r, new MemorySealedPoolStore()).get(r)!;
   const wrapping = newWrappingKeypair();
-  const me = { signerId: 'ada', wrappingSecret: wrapping.secret, companyKey: ada.companyKey };
+  const me = { signerId: A.seat, wrappingSecret: wrapping.secret, companyKey: ada.companyKey, ownCopy: A.open };
   const service: VaultService = {
-    keys: async () => ({ committee: { committee, threshold: 2 } as never, why: null, readers: o.readers as never }),
     deploy: async () => {
       throw new Error('not deployed here');
     },
@@ -144,14 +130,11 @@ const press = async (o: {
     }
   };
   const filedSecret = async (): Promise<string> => {
-    const opened = openNonceSecrets(
-      (await records('nonce-secret').get(VAULT))!,
-      VAULT,
-      recordsKeypairFrom(ada.companyKey)
-    );
+    const opened = openNonceSecrets((await records('nonce-secret').get(VAULT))!, VAULT, A);
     return opened.secrets[opened.secrets.length - 1]!;
   };
-  const builder = {
+  const builder: VaultBuilderClient = {
+    ...unansweredWorker([]),
     startStanding: async (i: { secret?: string }) => ({
       standing: {
         adopted: true,
@@ -172,6 +155,8 @@ const press = async (o: {
               secret: {
                 set: false,
                 another: false,
+                held: '00'.repeat(32),
+                landed: [],
                 rootIsThisRuns: true,
                 written: [],
                 started: false,
@@ -184,8 +169,11 @@ const press = async (o: {
                         salt: 'b4'.repeat(32),
                         open: true,
                         inWindow: true,
+                        beforeARemoval: false,
                         approvals: 2,
                         needed: 2,
+                        stale: false,
+                        approvedHere: false,
                         opensAt: '0',
                         closesAt: '9'
                       }
@@ -203,7 +191,14 @@ const press = async (o: {
       },
       ...(i.secret === undefined
         ? {}
-        : { run: { root: 'r', payees: '0', asset: '00'.repeat(32), copies: o.copies(await filedSecret()) } as never })
+        : {
+            run: secretRunStandIn({
+              root: 'r',
+              payees: '0',
+              asset: '00'.repeat(32),
+              copies: o.copies(await filedSecret()).map((c) => ({ ...c, path: [] }))
+            })
+          })
     }),
     vaultAsDeployed: async () => ({ refusal: null }),
     /*
@@ -223,6 +218,8 @@ const press = async (o: {
       circuits: null,
       accountCircuits: null
     }),
+    /* The sealing key each seat published on the account, as the worker reads the account's state. */
+    sealingKeys: sealingKeysOf(A, B, D, theServices, ...(o.alsoPublished ?? [])),
     /* One block's view of the vault and the account, read here at the wallet's indexer. */
     chainAtOneBlock: async () => ({
       blockHash: 'B',
@@ -239,7 +236,7 @@ const press = async (o: {
       asked.push('built the set');
       throw new Error('stop here');
     }
-  } as unknown as VaultBuilderClient;
+  };
   const result = await createCompanyVault(
     {
       ...pacing,
@@ -266,12 +263,12 @@ const press = async (o: {
         }
       }),
       me,
-      myRecordsKey: ada.recordsKey as never,
+      myRecordsKey: ada.recordsKey,
       records,
       signers: async () => [{ id: 'ada', wrappingPublicKey: wrapping.publicKey }],
       material: { signingSecret: '11'.repeat(32), blinding: '22'.repeat(32), scope: '33'.repeat(32) },
       /* Where the run would be written down: Ada's seat may raise it. */
-      proposals: proposalsKeptInATest({ signingSecret: '11'.repeat(32) as never }).doors,
+      proposals: proposalsKeptInATest({ signingSecret: '11'.repeat(32) }).doors,
       secretReaders: {
         company: CO,
         /* Who holds the account and the vault, as Ada's own wallet read them for this check: the vault read off the vault itself. */
@@ -281,160 +278,141 @@ const press = async (o: {
           seats: o.seatsOnRead?.(++reads) ?? o.seats ?? [ada.seat, bo.seat],
           vault: { vault: VAULT, account: ACCOUNT, committee: o.vaultHeldBy ?? committee, threshold: 2 }
         }),
-        roster: async () => o.roster ?? [ada.entry, bo.entry],
-        /* The company's directory as Ada's device believes it: each seat's entry with its opening, and the compiled `signerLeaf`. */
-        directory: async () => ({
-          seats: [ada, bo].map((s) => ({ seat: s.seat, opening: s.opening, retired: null })),
-          leafOf: leafOfTheContract,
-          readers: [ada, bo].map((s) => s.recordsKey)
-        })
+        roster: async () => o.roster ?? [ada.entry, bo.entry]
       }
     },
-    VAULT as never
+    VAULT
   ).catch((e: unknown) => e);
-  return { result, asked };
+  return { result, asked, records };
 };
 
-const copyFor = (reader: string) => (secret: string) => ({
-  reader,
-  parts: sealSecretCopy({ vault: VAULT, secret, reader }).map((p) => toHex(p))
-});
+/** Why a press stopped, when it stopped for a reason of its own. */
+const stoppedAtOf = (result: unknown): unknown => (result instanceof VaultStartOwed ? result.stoppedAt : undefined);
+
+const copyFor =
+  (reader: ASeat, vault = VAULT) =>
+  (secret: string) => ({
+    reader: reader.seat,
+    parts: sealSecretCopy({
+      vault: vault as Hex,
+      secret: secret as Hex,
+      reader: reader.seat as Hex,
+      sealingKey: reader.sealingKey
+    }).map((p) => toHex(p))
+  });
 const run =
-  (...readers: string[]) =>
+  (...readers: ASeat[]) =>
   (secret: string) =>
     readers.map((r) => copyFor(r)(secret));
 
 describe('A SECRET RUN IS CHECKED, READER BY READER, BEFORE THIS DEVICE RAISES OR APPROVES IT', () => {
-  it("a run sealed to exactly the company's signers goes on to be raised", async () => {
-    const { result, asked } = await press({
-      readers: [ada.recordsKey, bo.recordsKey],
-      copies: run(ada.recordsKey, bo.recordsKey)
-    });
+  it("a run sealed to exactly the company's seats goes on to be raised", async () => {
+    const { result, asked } = await press({ copies: run(A, B) });
     /* The positive control: everything checked out, so the press asked the worker to raise the run. */
     expect(asked).toEqual(['asked to raise or approve']);
     expect(result).toBeInstanceOf(VaultStartOwed);
   });
 
-  it('A KEY THE SERVICE SUBSTITUTES IS REFUSED BEFORE ANYTHING IS RAISED OR APPROVED', async () => {
-    const { result, asked } = await press({
-      readers: [ada.recordsKey, theServices],
-      copies: run(ada.recordsKey, theServices)
-    });
-    /* RED WHEN: the press checks only this signer's own key, as it did before. */
+  it('A SEAT THE ACCOUNT DOES NOT HOLD IS REFUSED AS A READER BEFORE ANYTHING IS RAISED OR APPROVED', async () => {
+    const { result, asked } = await press({ copies: run(A, theServices) });
+    /* RED WHEN: the readers checked are not the copies the run itself would write. */
     expect(asked).toEqual([]);
     expect(result).toBeInstanceOf(VaultStartOwed);
-    expect((result as Error).message).toMatch(/no signer of this company signed for/);
-    /* RED WHEN: the readers checked are a list beside the run rather than the copies the run itself would write. */
-    const honestList = await press({
-      readers: [ada.recordsKey, bo.recordsKey],
-      copies: run(ada.recordsKey, theServices)
-    });
-    expect(honestList.asked).toEqual([]);
-    expect((honestList.result as Error).message).toMatch(/no signer of this company signed for/);
+    expect(messageOf(result)).toMatch(/no signer of this company signed for/);
+    expect(stoppedAtOf(result)).toBe(READER_REFUSAL.readerNotASigner);
   });
 
-  it('A COPY TO A KEY THE WALLET DID NOT SIGN IS REFUSED, even when the service rewrote the roster to name it', async () => {
-    const rewritten = { ...bo.entry, keys: { ...bo.entry.keys!, recordsKey: theServices as never } };
-    const { result, asked } = await press({
-      readers: [ada.recordsKey, theServices],
-      copies: run(ada.recordsKey, theServices),
-      roster: [ada.entry, rewritten]
-    });
-    /* RED WHEN: the roster's word for a records key is taken without the wallet's signature over it. */
-    expect(asked).toEqual([]);
-    expect((result as Error).message).toMatch(/was not signed by Bo's own wallet/);
+  it('A VAULT IS CREATED WHILE ONE SEAT IS NOT BELIEVED AND HAS NO SEALING KEY: ITS FIRST SECRET IS SEALED TO EVERY SEAT WITH ONE', async () => {
+    /* Cy holds a seat on the account, is named by no roster entry and has published no sealing key. */
+    const cy = aSeat(9, '99'.repeat(32));
+    const seats = [ada.seat, bo.seat, cy.seat];
+    const { asked, records } = await press({ copies: run(A, B), seats });
+    // RED WHEN: creation waits on a seat with no sealing key, so a company with a signer not yet set up has no vault
+    expect(asked).toEqual(['asked to raise or approve']);
+    const filed = openNonceSecrets((await records('nonce-secret').get(VAULT))!, VAULT, B);
+    // RED WHEN: the first secret is filed to fewer seats than published a key, or to one that published none
+    expect([...filed.readers].sort()).toEqual([A.seat, B.seat].sort());
+    const sealedToCy = await press({ copies: run(A, B, cy), seats });
+    // RED WHEN: a run sealing a copy to a seat that published no key passes, so a key no signer published reads the secret
+    expect(sealedToCy.asked).toEqual([]);
+    expect(stoppedAtOf(sealedToCy.result)).toBe(READER_REFUSAL.readerNotASigner);
+  });
+
+  it('A SEAT THAT PUBLISHED A KEY THE SEAL CANNOT USE IS PASSED OVER: THE VAULT IS CREATED AND ITS FIRST SECRET SEALED TO THE OTHERS', async () => {
+    const cy = { ...aSeat(9, '99'.repeat(32)), sealingKey: new Uint8Array(A.sealingKey.length).fill(0xff) };
+    const seats = [ada.seat, bo.seat, cy.seat];
+    const { asked, records } = await press({ copies: run(A, B), seats, alsoPublished: [cy] });
+    // RED WHEN: a malformed key on the chain makes its seat a reader, so no copy can be sealed and no vault is created
+    expect(asked).toEqual(['asked to raise or approve']);
+    const filed = openNonceSecrets((await records('nonce-secret').get(VAULT))!, VAULT, B);
+    expect([...filed.readers].sort()).toEqual([A.seat, B.seat].sort());
+  });
+
+  it("A ROSTER THE SERVICE REWROTE CHANGES NO READER: EACH SEAT'S KEY IS READ FROM THE ACCOUNT", async () => {
+    const rewritten = { ...bo.entry, keys: { ...bo.entry.keys!, recordsKey: toHex(theServices.sealingKey) } };
+    const { asked, records } = await press({ copies: run(A, B), roster: [ada.entry, rewritten] });
+    expect(asked).toEqual(['asked to raise or approve']);
+    /* RED WHEN: a key the roster names is taken as a reader's, so Bo's copy of the filed secret does not open with his. */
+    expect(openNonceSecrets((await records('nonce-secret').get(VAULT))!, VAULT, B).secrets).toHaveLength(1);
   });
 
   it('a run that leaves a signer out is refused, naming them', async () => {
-    const { result, asked } = await press({ readers: [ada.recordsKey], copies: run(ada.recordsKey) });
+    const { result, asked } = await press({ copies: run(A) });
     expect(asked).toEqual([]);
-    expect((result as Error).message).toMatch(/would not be sealed to Bo/);
+    expect(messageOf(result)).toMatch(/would not be sealed to Bo/);
   });
 
   it('A SIGNER WHOSE OWN COPY DOES NOT OPEN IS TOLD SO, and nothing is raised', async () => {
     /* Every reader checks out; this signer's own copy in the run is sealed for another vault. */
-    const wrongVault = (secret: string) => [
-      {
-        reader: ada.recordsKey,
-        parts: sealSecretCopy({ vault: 'cd'.repeat(32), secret, reader: ada.recordsKey }).map((p) => toHex(p))
-      },
-      copyFor(bo.recordsKey)(secret)
-    ];
-    const { result, asked } = await press({ readers: [ada.recordsKey, bo.recordsKey], copies: wrongVault });
+    const wrongVault = (secret: string) => [copyFor(A, 'cd'.repeat(32))(secret), copyFor(B)(secret)];
+    const { result, asked } = await press({ copies: wrongVault });
     /* RED WHEN: this device approves a run whose copy for it does not open with its own key. */
     expect(asked).toEqual([]);
-    expect((result as Error).message).toMatch(/does not open with the key your own recovery words give/);
+    expect(messageOf(result)).toMatch(/does not open with the key your own recovery words give/);
   });
 
   it("WHICH COMMITTEE THE SIGNER'S OWN WALLET READS HOLDING THE VAULT IS NOT THE READERS' CHECK: IT IS THE SUPER ADMINS' OWN SYSTEM", async () => {
     const temporary = { tag: 'schnorr', value: '77'.repeat(32) };
-    const held = await press({
-      readers: [ada.recordsKey, bo.recordsKey],
-      copies: run(ada.recordsKey, bo.recordsKey),
-      vaultHeldBy: [ada.committeeKey, temporary]
-    });
-    const asTheAccount = await press({
-      readers: [ada.recordsKey, bo.recordsKey],
-      copies: run(ada.recordsKey, bo.recordsKey)
-    });
+    const held = await press({ copies: run(A, B), vaultHeldBy: [ada.committeeKey, temporary] });
+    const asTheAccount = await press({ copies: run(A, B) });
     /* RED WHEN: the reader check reads the vault's committee and stops a run its readers check out for. */
-    expect((held.result as { stoppedAt?: string } | undefined)?.stoppedAt).toBeUndefined();
+    expect(stoppedAtOf(held.result)).toBeUndefined();
     expect(asTheAccount.asked.length).toBeGreaterThan(0);
     expect(held.asked).toEqual(asTheAccount.asked);
   });
 
-  it('A SIGNER REPLACED AT THE SAME COUNT, WHOSE OLD STATEMENT THE SERVICE SERVES, IS REFUSED, AND NOTHING IS RAISED', async () => {
-    /* Bo was replaced by Dee; the committee still lists Ada and Bo, and the service serves Bo's old entry. */
-    const dee = 'de'.repeat(32);
-    const { result, asked } = await press({
-      readers: [ada.recordsKey, bo.recordsKey],
-      copies: run(ada.recordsKey, bo.recordsKey),
-      seats: [ada.seat, dee]
-    });
-    /* RED WHEN: the device counts seats and does not hold Bo's signed seat to the seats the account holds now. */
+  it('A SIGNER REPLACED AT THE SAME COUNT IS REFUSED AS A READER, AND NOTHING IS RAISED', async () => {
+    /* Bo was replaced by Dee; the committee still lists Ada and Bo, and the run still seals a copy to Bo. */
+    const { result, asked } = await press({ copies: run(A, B), seats: [ada.seat, D.seat] });
+    /* RED WHEN: the device counts seats and does not hold each reader to the seats the account holds now. */
     expect(asked).toEqual([]);
-    expect((result as Error).message).toMatch(
-      /the seat Bo's wallet signed their records key for is not one the company's account holds now/
-    );
-    expect((result as { stoppedAt?: string }).stoppedAt).toBe('seat-not-held');
+    expect(stoppedAtOf(result)).toBe(READER_REFUSAL.readerNotASigner);
   });
 
   it('a signer who has left is refused as a reader, whatever the committee still lists', async () => {
-    const { result, asked } = await press({
-      readers: [ada.recordsKey, bo.recordsKey],
-      copies: run(ada.recordsKey, bo.recordsKey),
-      seats: [ada.seat]
-    });
+    const { result, asked } = await press({ copies: run(A, B), seats: [ada.seat] });
     /* RED WHEN: a reader is held to the committee rather than to the seats the account holds now. */
     expect(asked).toEqual([]);
-    expect((result as Error).message).toMatch(
-      /the seat Bo's wallet signed their records key for is not one the company's account holds now/
-    );
+    expect(stoppedAtOf(result)).toBe(READER_REFUSAL.readerNotASigner);
   });
 });
 
 describe('THE READERS ARE READ AGAIN RIGHT BEFORE THE SECRET IS SET, NOT ONLY BEFORE THE RUN WAS RAISED', () => {
   it('an approved run whose readers still check out goes on to set the secret', async () => {
-    const { asked } = await press({
-      readers: [ada.recordsKey, bo.recordsKey],
-      copies: run(ada.recordsKey, bo.recordsKey),
-      approved: true
-    });
+    const { asked } = await press({ copies: run(A, B), approved: true });
     /* The positive control: every read checked out, so the press built the set. */
     expect(asked).toEqual(['built the set']);
   });
 
   it('A SIGNER WHO LEFT AFTER THE RUN WAS CHECKED IS CAUGHT BY THE READ RIGHT BEFORE THE SET, AND NOTHING IS SET', async () => {
-    const dee = 'de'.repeat(32);
     const { result, asked } = await press({
-      readers: [ada.recordsKey, bo.recordsKey],
-      copies: run(ada.recordsKey, bo.recordsKey),
+      copies: run(A, B),
       approved: true,
-      /* Bo is seated for the check before the secret is filed and the check of the run's copies; he has left by the next read. */
-      seatsOnRead: (n) => (n <= 2 ? [ada.seat, bo.seat] : [ada.seat, dee])
+      /* Bo is seated for every read until the run's copies are checked; he has left by the read before the set. */
+      seatsOnRead: (n) => (n <= 4 ? [ada.seat, bo.seat] : [ada.seat, D.seat])
     });
     /* RED WHEN: the check before the set is skipped, so a secret is set for a reader who has left. */
     expect(asked).toEqual([]);
-    expect((result as { stoppedAt?: string }).stoppedAt).toBe('seat-not-held');
+    expect(stoppedAtOf(result)).toBe(READER_REFUSAL.readerNotASigner);
   });
 });

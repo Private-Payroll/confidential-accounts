@@ -2,7 +2,7 @@
 import { CompactError, isContractAddress } from '@midnight-ntwrk/compact-runtime';
 
 export const COMPANY_ADDRESS_NOT_VALID =
-  "this company's account address is not valid, so nothing was built or sent. Reload the page; if it happens again, contact support.";
+  "this company's account address is not valid, so nothing was built or sent. Reload the page and open the company again from your wallet.";
 
 /** The runtime's refusal of a company's account address, in the words a signer reads; the runtime's error is its cause. */
 export class CompanyAddressNotValid extends Error {

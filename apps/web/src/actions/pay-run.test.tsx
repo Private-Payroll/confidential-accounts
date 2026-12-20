@@ -1,17 +1,21 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KitProvider, languagesFrom, privateAmount, publicAmount } from 'vaults-ui';
-import { DEFAULT_PREFERENCES } from '../preferences.js';
-import { VIEWS } from '../pages.js';
-import { ENGLISH } from '../english.test-support.js';
-import type { RunLeg, RunRow } from '../adapters/company-rows.js';
+import type * as keyringModule from 'vaults-web-shared/keyring.js';
+import type * as serviceTransportModule from 'vaults-web-shared/service-transport.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-/*
- * THE PAY CONTROL, DRAWN over the real adapter and the real wallet wrapper, with only the call to the wallet and the company's records
- * stood in for: what is shown before Pay, what is asked of the wallet and how often, the words that follow each way the wallet answers,
- * and that the result stays on screen when the company's records are read again and stand empty.
- */
+import type * as companyRecordsModule from '../adapters/company-records.js';
+import type { RunLeg, RunRow } from '../adapters/company-rows.js';
+import type * as filingJudgeModule from '../adapters/filing-judge.js';
+import type * as sessionModule from '../adapters/session.js';
+import { ENGLISH } from '../english.test-support.js';
+import { VIEWS } from '../pages.js';
+import { DEFAULT_PREFERENCES } from '../preferences.js';
+
+const LABEL = `co_${'c1'.repeat(32)}`;
+// The pay control over the real adapter and wallet wrapper, the wallet and the records stood in: what is shown, what
+// is asked and how often, the words after each answer, and the result kept when the records read empty.
 vi.hoisted(() => {
   vi.stubEnv('VITE_WALLET_ORIGIN', 'http://wallet.localhost:5180');
 });
@@ -26,12 +30,12 @@ const kr = vi.hoisted(() => ({
 }));
 /* The page's own judges and view, kept as one module across each load of the code under test, so a view a test opens is the one it reads. */
 vi.mock('../adapters/filing-judge.js', async (real) => ({
-  ...(await real<typeof import('../adapters/filing-judge.js')>())
+  ...(await real<typeof filingJudgeModule>())
 }));
 vi.mock('vaults-web-shared/keyring.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/keyring.js')>()),
+  ...(await real<typeof keyringModule>()),
   currentUser: () => kr.user,
-  forgetLocally: () => {},
+  forgetLocally: () => undefined,
   resumeSession: async () => null,
   actOnACompanyInTheWallet: async (
     intent: Record<string, string>,
@@ -46,19 +50,19 @@ vi.mock('vaults-web-shared/keyring.js', async (real) => ({
 }));
 vi.mock('vaults-web-shared/service-transport.js', async (real) =>
   (await import('../adapters/service-in-memory.test-support.js')).withTheView({
-    ...(await real<typeof import('vaults-web-shared/service-transport.js')>()),
-    api: async () => ({ companyLabel: 'label-1', contractAddress: 'c0'.repeat(32) })
+    ...(await real<typeof serviceTransportModule>()),
+    api: async () => ({ companyLabel: LABEL, contractAddress: 'c0'.repeat(32) })
   })
 );
 vi.mock('../adapters/company-records.js', async (real) => ({
-  ...(await real<typeof import('../adapters/company-records.js')>()),
+  ...(await real<typeof companyRecordsModule>()),
   readCompany: async () => {
     kr.reads += 1;
     return kr.company;
   }
 }));
 vi.mock('../adapters/session.js', async (real) => ({
-  ...(await real<typeof import('../adapters/session.js')>()),
+  ...(await real<typeof sessionModule>()),
   companyNamesFor: async () => new Map()
 }));
 
@@ -69,11 +73,19 @@ const { CompanyRecordsProvider } = await import('../records/company-records.js')
 const { WithRecords } = await import('../records/parts.js');
 
 (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
+  observe() {
+    return undefined;
+  }
+  unobserve() {
+    return undefined;
+  }
+  disconnect() {
+    return undefined;
+  }
 };
-Element.prototype.scrollIntoView ??= function scrollIntoView() {};
+Element.prototype.scrollIntoView ??= function scrollIntoView() {
+  return undefined;
+};
 Element.prototype.hasPointerCapture ??= function hasPointerCapture() {
   return false;
 };
@@ -114,11 +126,11 @@ const PUBLIC_LEG: RunLeg = {
     { name: 'Bo', address: 'mn_addr_bo', amount: publicAmount(2_000_000n, 6, 'NIGHT') }
   ]
 };
-const RUN = { id: 'run_1', period: '2026-10' } as RunRow;
+const RUN: RunRow = { id: 'run_1', period: '2026-10', payees: [], currencies: [], legs: [], unrecognised: 0 };
 const WIRE = {
   name: 'pay-run',
   record: 'c-1',
-  company: 'label-1',
+  company: LABEL,
   account: 'c0'.repeat(32),
   proposal: 'prop_0001',
   run: 'run_1',
@@ -150,7 +162,7 @@ const session = () => ({
   choose: vi.fn(),
   signOut: vi.fn(),
   mac: true,
-  companiesChanged: vi.fn(async () => {})
+  companiesChanged: vi.fn(async () => undefined)
 });
 const inPage = (node: React.ReactNode) =>
   render(
@@ -174,6 +186,7 @@ const settle = async () => {
   });
 };
 const q = (s: string): HTMLElement | null => document.body.querySelector(s);
+const button = (s: string): HTMLButtonElement | null => document.body.querySelector<HTMLButtonElement>(s);
 const press = async (selector: string) => {
   fireEvent.click(q(selector)!);
   await settle();
@@ -219,7 +232,7 @@ describe('what is shown before Pay', () => {
     expect(q('[data-fact=count]')!.textContent).toBe(words('publicFacts.count', { count: 2 }));
     expect(q('[data-fact=inference]')).not.toBeNull();
     expect(q('[data-pay-run-note]')!.textContent).toBe(EN['payRun.walletNote']);
-    expect((q('[data-action=pay-run]') as HTMLButtonElement).disabled).toBe(false);
+    expect(button('[data-action=pay-run]')!.disabled).toBe(false);
     expect(kr.acts).toEqual([]);
     cleanup();
     await draw(PUBLIC_LEG);
@@ -230,10 +243,10 @@ describe('what is shown before Pay', () => {
   /* RED WHEN: a leg that cannot be asked of the wallet (keyed before a run paid one form, or with no proposal) can still be pressed. */
   it('cannot be pressed for a leg the wallet cannot be asked to pay', async () => {
     await draw({ ...LEG, form: null });
-    expect((q('[data-action=pay-run]') as HTMLButtonElement).disabled).toBe(true);
+    expect(button('[data-action=pay-run]')!.disabled).toBe(true);
     cleanup();
     await draw({ ...LEG, proposal: null });
-    expect((q('[data-action=pay-run]') as HTMLButtonElement).disabled).toBe(true);
+    expect(button('[data-action=pay-run]')!.disabled).toBe(true);
     await press('[data-action=pay-run]');
     expect(kr.acts).toEqual([]);
   });
@@ -243,7 +256,7 @@ describe('what is asked of the wallet', () => {
   /* RED WHEN: the wallet is asked more than once for one press, with anything but the leg shown (the form as private or public), or the press stays on while it works; or the person is not told the wallet is working. */
   it('asks the wallet once with exactly the leg shown, says it is working, and keeps Pay off while it works', async () => {
     kr.steps = [{ step: 2, steps: 5 }];
-    let release = (): void => {};
+    let release = (): void => undefined;
     kr.hold = new Promise<void>((r) => {
       release = r;
     });
@@ -256,7 +269,7 @@ describe('what is asked of the wallet', () => {
     expect(kr.acts).toEqual([WIRE]);
     expect(q('[data-working]')!.textContent).toBe(words('signers.working.step', { step: 2, steps: 5 }));
     expect(q('[data-working]')!.closest('[data-act-outcome]')).toBe(region);
-    expect((q('[data-action=pay-run]') as HTMLButtonElement).disabled).toBe(true);
+    expect(button('[data-action=pay-run]')!.disabled).toBe(true);
     release();
     await settle();
     expect(q('[data-action=pay-run-panel] [data-act-outcome]')).toBe(region);
@@ -277,7 +290,7 @@ describe('what comes back', () => {
     await draw();
     await press('[data-action=pay-run]');
     expect(q('[data-pay-state=paid]')!.textContent).toBe(words('payRun.done.paid', { count: 2 }));
-    expect((q('[data-action=pay-run]') as HTMLButtonElement).disabled).toBe(true);
+    expect(button('[data-action=pay-run]')!.disabled).toBe(true);
     expect(kr.reads).toBe(2);
   });
 
@@ -292,7 +305,7 @@ describe('what comes back', () => {
     await draw();
     await press('[data-action=pay-run]');
     expect(q('[data-pay-state=partly-paid]')!.textContent).toBe(words('payRun.done.partly', { paid: 1, owed: 1 }));
-    expect((q('[data-action=pay-run]') as HTMLButtonElement).disabled).toBe(false);
+    expect(button('[data-action=pay-run]')!.disabled).toBe(false);
     kr.ended = { of: 'done', steps: 5, relayed: 1, outcome: { state: 'partly-paid', paid: 1, owed: 0, unseen: 1 } };
     await press('[data-action=pay-run]');
     expect(q('[data-pay-state=partly-paid]')!.textContent).toBe(
@@ -312,12 +325,12 @@ describe('what comes back', () => {
     await draw();
     await press('[data-action=pay-run]');
     expect(q('[data-pay-state=already-paid]')!.textContent).toBe(EN['payRun.done.already']);
-    expect((q('[data-action=pay-run]') as HTMLButtonElement).disabled).toBe(true);
+    expect(button('[data-action=pay-run]')!.disabled).toBe(true);
     cleanup();
     kr.ended = { of: 'done', steps: 3, relayed: 0, outcome: { state: 'awaiting-approvals', approvals: 1, needed: 2 } };
     await draw();
     await press('[data-action=pay-run]');
-    expect((q('[data-action=pay-run]') as HTMLButtonElement).disabled).toBe(false);
+    expect(button('[data-action=pay-run]')!.disabled).toBe(false);
     expect(q('[data-pay-state=awaiting-approvals]')!.textContent).toBe(EN['payRun.done.awaiting']);
     expect(q('[data-pay-state=paid]')).toBeNull();
   });
@@ -357,7 +370,7 @@ describe('what comes back', () => {
     await draw();
     await press('[data-action=pay-run]');
     expect(q('[data-pay-stopped]')!.textContent).toContain(words('payRun.counts', { paid: 1, owed: 1 }));
-    expect((q('[data-action=pay-run]') as HTMLButtonElement).disabled).toBe(false);
+    expect(button('[data-action=pay-run]')!.disabled).toBe(false);
   });
 
   /* RED WHEN: a refusal before the wallet window opens (no one signed in here) is not told with what resolves it. */

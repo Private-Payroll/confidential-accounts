@@ -27,6 +27,7 @@ import {
 import type { RoundOnChain } from './governed-call-builder.js';
 import { nothingWasSentBy, type RoundOnThePage, SentAndNotYetSeen, theRoundAsked } from './governed-call-on-device.js';
 import { governedCallServiceThrough } from './governed-call-through-the-view.js';
+import { refusedBeforeSending } from './hand-over.js';
 import { seams } from './made-here-stood-in.test-support.js';
 import type * as MaterialMadeHere from './material-made-here.js';
 import {
@@ -247,13 +248,20 @@ describe('APPROVING FROM THIS DEVICE', () => {
     );
   });
 
+  it('A REFUSAL IS READ AS NOTHING SENT BY ITS MARK ALONE, NEVER BY ITS WORDS', () => {
+    /* RED WHEN: a refusal is read by its words, so one reworded loses its reading and one quoting another's words gains it. */
+    expect(nothingWasSentBy(new Error('this seat may not approve. Nothing was sent.'))).toBe(false);
+    expect(nothingWasSentBy(refusedBeforeSending(new Error('this seat may not approve.')))).toBe(true);
+  });
+
   it('A SERVICE REFUSAL KEEPS ITS OWN MARK OF WHETHER ANYTHING WAS SENT', async () => {
     const calls: string[] = [];
     const api = async (path: string, init?: RequestInit) => {
       calls.push(`${init?.method ?? 'GET'} ${path} ${init?.body ?? ''}`);
-      if (path.endsWith('/approve')) throw new Error('this seat may not approve. Nothing was sent.');
+      if (path.endsWith('/approve')) throw refusedBeforeSending(new Error('this seat may not approve.'));
       if (path.endsWith('/send')) throw new Error('the node dropped the connection');
-      return {};
+      if (path.endsWith('/call-state')) return { account: 'a', blockHash: 'b', accountState: 'c', parameters: 'd' };
+      return { id: 'p 1', chainId: 'c', status: 'open' };
     };
     const service = governedCallServiceThrough(
       viewOver(readRoutesOver(api, { directory: 'empty', newest: 'none-entered' }), 'acc 1')

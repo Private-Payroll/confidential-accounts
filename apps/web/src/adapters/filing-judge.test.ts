@@ -119,7 +119,8 @@ const NOBODYS: DirectoryBelieved = {
   holders: { ...holdersAdopting([]), account: ACCOUNT },
   another: new Set(),
   at: () => null,
-  leafOf: () => null
+  leafOf: () => null,
+  retiredOnChain: () => null
 };
 /* What a read of the company's records is handed on this page: read through a view of the company opened afresh. */
 const heldDoors = async (): Promise<HeldDoors> => {

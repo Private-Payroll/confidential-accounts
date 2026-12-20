@@ -1,37 +1,38 @@
-import { useCompanyView } from '../records/company-records.js';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Alert, AlertDescription, Button, ConfirmInYourAccount, Input, Label, Textarea, useText } from 'vaults-ui';
+
+import { ActRefused } from '../act-refused.js';
 import {
   adoptAgain,
-  CREATING,
   createVault,
+  CREATING,
+  type Creating,
   finishStarting,
   giveYourVaultKeys,
   openYourKeys,
   pressingAgainCanClear,
-  READY,
-  readVaultReadiness,
-  SAID,
-  STARTING,
-  STOPPED,
-  type Creating,
   type Readiness,
+  readVaultReadiness,
+  READY,
+  SAID,
   type SaidCode,
+  STARTING,
   type StartStopped,
+  STOPPED,
   type VaultCreated
 } from '../adapters/create-vault.js';
-import { HANDOVER, readHandover, type Handover } from '../adapters/handover-state.js';
+import { HANDOVER, type Handover, readHandover } from '../adapters/handover-state.js';
 import { proofsRunning } from '../adapters/proofs-running.js';
-import { stageTimeNoter, VAULT_USUAL_SECONDS } from '../adapters/usual-times.js';
 import { ACTED, type ActRefusal } from '../adapters/refusals.js';
-import { ActRefused } from '../act-refused.js';
+import { stageTimeNoter, VAULT_USUAL_SECONDS } from '../adapters/usual-times.js';
 import { PAGE } from '../pages.js';
+import { useCompanyView } from '../records/company-records.js';
 import { PageLink } from '../router.js';
 import { useSession } from '../session.js';
-import { secondsSince, StageProgress, useStageSince, useTicker } from '../stage-progress.js';
-import { usePanel } from '../shell/right-panel.js';
 import { useCreationFact } from '../setup/standing.js';
 import { STEP, type StepProps } from '../setup/step-ids.js';
+import { usePanel } from '../shell/right-panel.js';
+import { secondsSince, StageProgress, useStageSince, useTicker } from '../stage-progress.js';
 
 /** What resolves a set-up that stopped before its secret was approved, in the person's own words. */
 function useStoppedSays(): (stopped: StartStopped) => string {
@@ -42,7 +43,6 @@ function useStoppedSays(): (stopped: StartStopped) => string {
     [STOPPED.directory]: t('createVault.stopped.directory'),
     [STOPPED.signers]: t('createVault.stopped.signers'),
     [STOPPED.mismatch]: t('createVault.stopped.mismatch'),
-    [STOPPED.adoptionStale]: t('createVault.stopped.adoptionStale'),
     [STOPPED.tooFewApprovers]: t('createVault.stopped.tooFewApprovers'),
     [STOPPED.readersCannotOpen]: t('createVault.stopped.readersCannotOpen'),
     [STOPPED.anotherSecret]: t('createVault.stopped.anotherSecret'),
@@ -84,10 +84,8 @@ const HELD_NOTICE: Record<
 };
 
 /**
- * WHAT THE READ OF WHO HOLDS THE COMPANY SAYS, once a vault is created and
- * the read did not come to "held". A change of super admins still owed leads
- * to the signers page, where the change is made; the panel this is drawn in,
- * if any, is closed on the way.
+ * What the read of who holds the company says once a vault is created and it did not come to "held".
+ * A change owed leads to the signers page and closes the panel this is drawn in.
  */
 function HeldNotice({ of }: { of: NonNullable<(typeof HELD_NOTICE)[Handover['of']]> }) {
   const t = useText();
@@ -115,10 +113,8 @@ function HeldNotice({ of }: { of: NonNullable<(typeof HELD_NOTICE)[Handover['of'
 }
 
 /**
- * THE ONE ACTION THAT RESOLVES WHERE A SET-UP STOPPED. Waiting for approvals,
- * or stopped for the wallet or the signers, it is to finish setting it up.
- * Signers' keys that do not match offer nothing: pressing again would stop the
- * same way.
+ * The one action that resolves a stopped set-up: finish setting it up.
+ * Offered nothing where pressing again would stop the same way (signers' keys that do not match).
  */
 function StopResolvedBy({
   result,
@@ -147,40 +143,36 @@ function StopResolvedBy({
 }
 
 /**
- * CREATE A VAULT: built, proved and signed in the person's wallet and sent
- * by this page, held from its first transaction by the company's super admins. One component, shown by
- * the setup wizard's vault step and in the right-hand panel the Vaults page
- * and a vault's page open.
- *
- * Create a vault is always shown; while it cannot be used it is disabled and
- * the reason is said in plain words beside it: no company, a company not
- * finished being created (with the way to the step that finishes it), keys not
- * given or not open, or no name typed yet. The vault's name (1 to 64
- * characters) and description (up to 1,000) are asked before the confirm step
- * and handed to the press. A person who has not given their vault keys gives
- * them here; the step that makes creating possible is led to only for a
- * company not created or not finished. With `starting` the
- * component opens once, after the company is read, asking to carry that
- * vault's set up on; a vault carried on whose name this device cannot read
- * has its name and description asked first, and they are filed as it is.
- * With `retired` as well, the vault is one the company retired that still holds money, adopted again under the
- * company's record of the retire that retired it.
- *
- * Once the super admins hold it, the vault is set up: it is added to the company's
- * account, its private records are made and its secret set, and each signer
- * is given a sealed copy. While the wallet runs, the stage its step is at is
- * said, with how long it has run and usually takes. A start that waits
- * for other signers' approvals is named with how many it has and needs, and
- * says each of them approves it from their own device; a set up that stopped
- * is said as that, with what resolves it when it stopped at the check of who
- * the vault's secret is sealed to, and offers the one action that resolves
- * where it stopped (`StopResolvedBy`). Carrying a vault on can be done by any
- * signer from their own device; until the set up is done, this app puts no
- * money into the vault. What the press could not leave in the company's
- * records is said in the person's words under what it came to, and a
- * company account not read as held by its super admins is said once the vault
- * is created, with the way to the signers page where a change is owed.
+ * Creates a vault in the person's wallet, or with `starting` carries on setting up that vault (with `retired`, adopting it again).
+ * Shown by the setup wizard's vault step and in the panel the Vaults page and a vault's page open.
  */
+/** Whether a vault can be created in the company `view` shows, read again when the view changes and on `read`. */
+function useVaultReadiness(
+  personId: string,
+  view: ReturnType<typeof useCompanyView>
+): readonly [Readiness | null, () => Promise<void>] {
+  const [ready, setReady] = useState<Readiness | null>(null);
+  /* No view, no readiness: dropped while drawing, so the page never shows a read of a company it no longer has. */
+  if (view === null && ready !== null) setReady(null);
+  const readNow = useCallback(() => (view === null ? null : readVaultReadiness(personId, view)), [personId, view]);
+  useEffect(() => {
+    const pending = readNow();
+    if (pending === null) return undefined;
+    let alive = true;
+    void pending.then((r) => {
+      if (alive) setReady(r);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [readNow]);
+  const read = async (): Promise<void> => {
+    const r = await readNow();
+    if (r !== null) setReady(r);
+  };
+  return [ready, read];
+}
+
 export function CreateVault({
   leadTo,
   onChanged,
@@ -196,7 +188,7 @@ export function CreateVault({
   const descriptionId = useId();
   const whyId = useId();
   const { creation, reread } = useCreationFact(company);
-  const [ready, setReady] = useState<Readiness | null>(null);
+  const [ready, read] = useVaultReadiness(person.id, view);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [opening, setOpening] = useState<ActRefusal | null>(null);
@@ -214,12 +206,6 @@ export function CreateVault({
   /* The vault being carried on whose name could not be read here. */
   const [nameUnreadFor, setNameUnreadFor] = useState<string | null>(null);
 
-  const read = useCallback(async () => {
-    setReady(view === null ? null : await readVaultReadiness(person.id, view));
-  }, [person.id, view]);
-  useEffect(() => {
-    void read();
-  }, [read]);
   /* Asked to carry on setting up one vault, from this signer's own device: asked once, once the company has been read. */
   const askedToStart = useRef<string | null>(null);
   useEffect(() => {
@@ -323,8 +309,8 @@ export function CreateVault({
           ? t('createVault.why.notFinished')
           : ready.of === READY.yoursMissing && !named
             ? t('createVault.why.yoursMissing')
-            : ready.of === READY.othersMissing
-              ? t('createVault.why.othersMissing')
+            : ready.of === READY.rosterRefused
+              ? t('createVault.why.rosterRefused')
               : ready.of === READY.notOnChain
                 ? t('createVault.why.notOnChain')
                 : ready.of === READY.locked && !named
@@ -342,7 +328,7 @@ export function CreateVault({
       proofStartedAt ?? stageSince,
       timedStage === null ? null : VAULT_USUAL_SECONDS[timedStage]
     );
-  }, [timedStage]);
+  }, [timedStage, proofStartedAt, stageSince]);
   useEffect(
     () => () => {
       noteStageTime.current(null, 0, null);
@@ -438,7 +424,7 @@ export function CreateVault({
               {t('records.locked.open')}
             </Button>
           ) : null}
-          {ready?.of === READY.othersMissing || ready?.of === READY.notOnChain || ready?.of === ACTED.refused ? (
+          {ready?.of === READY.rosterRefused || ready?.of === READY.notOnChain || ready?.of === ACTED.refused ? (
             <Button
               variant="outline"
               disabled={busy}

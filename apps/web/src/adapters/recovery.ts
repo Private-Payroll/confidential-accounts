@@ -1,62 +1,62 @@
-import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
+import {
+  type AccountAddress,
+  type CompanyLabel,
+  readAccountAddress,
+  readCompanyLabel
+} from 'midnight-identity/profile/company-label';
 import { PROPOSAL_ACTED } from 'vaults-web-shared/proposal-in-the-wallet.js';
+import { isRecoveryParts, type RecoveryParts } from 'vaults-web-shared/recovery-file.js';
 import {
   approveRecoveryInTheWallet,
   carryOutRecoveryInTheWallet,
   FILE_OPENED,
   FILE_REFUSED,
+  type FileRefusal,
   HELD_ON_CHAIN,
-  isRecoveryParts,
+  type HeldOnChain,
   raiseRecoveryInTheWallet,
-  recoveryFileName,
-  recoveryFileTextOf,
-  recoveryLatestAt,
-  recoveryOutcomeOf,
-  recoveryPartsInFile,
   RECOVERY_ACT,
   RECOVERY_FILE_ACCEPT,
   RECOVERY_STATE,
   RECOVERY_WHY,
   RECOVERY_WITHIN,
+  type RecoveryAct,
+  recoveryFileName,
+  recoveryFileTextOf,
+  recoveryLatestAt,
+  recoveryOutcomeOf,
+  recoveryPartsInFile,
   recoveryPartsToldBy,
+  type RecoveryState,
   recoveryTimePassed,
   recoveryUntil,
-  recoveryWhyOf,
-  saveFileText,
-  STANDING_READ,
-  type FileRefusal,
-  type HeldOnChain,
-  type RecoveryAct,
-  type RecoveryParts,
-  type RecoveryState,
   type RecoveryWhy,
-  type RecoveryWithin
+  recoveryWhyOf,
+  type RecoveryWithin,
+  saveFileText,
+  STANDING_READ
 } from 'vaults-web-shared/recovery-in-the-wallet.js';
-import type { ActOutcome } from 'vaults-web-shared/wallet-act.js';
-import type { RecordsHeldHere } from 'vaults-web-shared/vault-page-doors.js';
 import type { StartedFrom } from 'vaults-web-shared/tree-kept-here.js';
+import type { RecordsHeldHere } from 'vaults-web-shared/vault-page-doors.js';
+import type { ActOutcome } from 'vaults-web-shared/wallet-act.js';
+
 import type { TransitionStop } from '../../../../src/midnight/record-tree.js';
-import { companyKeysFor, directoryWithItsRecordsFor, openedHere, sealedIn, walletIndexerIn } from './filing-judge.js';
-import { keyringFor, keysOnTheWayIn } from './keyring-person.js';
-import { READ, type Read } from './reads.js';
-import { namedBefore } from './named-before.js';
-import { namedIn } from './filing-judge.js';
 import type { PageView } from './filing-judge.js';
-import { ACT_REFUSAL, refusalOf, type ActRefusal } from './refusals.js';
+import { companyKeysFor, directoryWithItsRecordsFor, openedHere, sealedIn, walletIndexerIn } from './filing-judge.js';
+import { namedIn } from './filing-judge.js';
+import { keyringFor, keysOnTheWayIn } from './keyring-person.js';
+import { namedBefore } from './named-before.js';
+import { READ, type Read } from './reads.js';
+import { ACT_REFUSAL, type ActRefusal, refusalOf } from './refusals.js';
 import { ACCOUNT_ORIGIN } from './session.js';
 import { theVaultBuilder } from './vault-builder.js';
 
-/*
- * THE RECOVERY PAGE'S ACTS AND READS. A recovery of the company's records is run in the person's own wallet, on the chain alone: raising
- * it, approving it and carrying it out are each one window and one passkey, and each call goes from the wallet's own account, which pays
- * the fee and nothing else. This page names the company, the last time the recovery may be carried out and the parts of its file, and is
- * told back where the chain holds the recovery. The file is made here from what the wallet tells (its parts are public), saved by the
- * person and opened again from their disk; what a file says is read from the chain every time, never from the file. The wallet's names
- * and the codes a stop is told by are the shared code's (`recovery-in-the-wallet.ts`); a screen is handed codes, never words.
- */
+/* The recovery page's acts and reads: each act runs in the person's wallet, on the chain alone, and what a recovery file
+   says is read from the chain every time, never from the file. */
 export {
   FILE_OPENED,
   FILE_REFUSED,
+  type FileRefusal,
   HELD_ON_CHAIN,
   PROPOSAL_ACTED as RECOVERED,
   RECOVERY_ACT,
@@ -64,15 +64,14 @@ export {
   RECOVERY_STATE,
   RECOVERY_WHY,
   RECOVERY_WITHIN,
-  STANDING_READ,
-  type FileRefusal,
   type RecoveryAct,
   type RecoveryState,
   type RecoveryWhy,
-  type RecoveryWithin
+  type RecoveryWithin,
+  STANDING_READ
 };
 /** The range a recovery window may be set in, and the waits a recovery may be asked for within the window in force. */
-export { RECOVERY_WINDOW_RANGE } from '../../../../src/midnight/recovery-window-record.js';
+export { daysUpTo, RECOVERY_WINDOW_RANGE } from '../../../../src/midnight/recovery-window-record.js';
 export { recoveryWithinUpTo } from 'vaults-web-shared/recovery-in-the-wallet.js';
 
 /** A recovery this page holds: its parts, the last moment it may be carried out, and the name its file is saved under. */
@@ -141,11 +140,8 @@ const onStepOf = (onStep?: (step: number, steps: number) => void) =>
 const isThisCompanys = (held: RecoveryHere, named: Named): boolean =>
   held.parts.company === named.record && held.parts.account.toLowerCase() === named.account.toLowerCase();
 
-/**
- * Ask the person's wallet to raise a recovery of the company's records, to be carried out before `within` from now. The wallet raises it
- * from the last batch of the records it checked, and carries it out in the same window if the chain already counts the approvals the
- * account needs. The file comes back on a stop as well as on a finish, wherever the wallet had raised the recovery before it stopped.
- */
+/** Asks the person's wallet to raise a recovery of the company's records, to be carried out before `within` from now;
+ * the file comes back on a stop as on a finish, wherever the wallet raised it. */
 export async function raiseRecovery(
   personId: string,
   view: PageView,
@@ -242,11 +238,8 @@ export type RecoveryStanding =
 
 const unread: RecoveryStanding = { of: STANDING_READ.unread };
 
-/**
- * Where the chain holds this recovery now: open, with the approvals it counts and the number its hold asked for when it was raised, or
- * no longer open, or never raised; and whether the last moment to carry it out has passed. Never throws; what cannot be read is `unread`.
- * The number the account asks for now can be higher than its hold's (the wallet works that out when it carries the recovery out).
- */
+/** Where the chain holds this recovery now, and whether its last moment has passed; never throws, `unread` where it
+ * cannot be read. The account may ask more approvals now than its hold did, which the wallet works out. */
 export async function recoveryStanding(
   view: PageView,
   held: RecoveryHere,
@@ -279,12 +272,8 @@ export async function recoveryStanding(
 export const saveRecoveryFile = (held: RecoveryHere, summary: string): void =>
   saveFileText(held.fileName, recoveryFileTextOf(held.parts, summary));
 
-/**
- * Where the company's records stand on this device, as the recovery page tells it: the batch this device checked up to, a stop in the
- * records (a batch not given, or not honest, with the seat that moved the anchor past it where the stop names one), where the check
- * began when not from the first batch, what a recovery of the company's signers gave up, the versions of the directory the records
- * passed over, the changes filed again and not applied, and how many records are filed and not yet anchored.
- */
+/** Where the company's records stand on this device, as the recovery page tells it: how far they are checked, any stop,
+ * a recovery's gap, the directory versions passed over and how many records wait for an anchor. */
 export interface RecordsStates {
   readonly reached: number;
   readonly stopped: TransitionStop | null;
@@ -292,32 +281,22 @@ export interface RecordsStates {
   readonly recovered: { readonly resumedFrom: number; readonly gaveUpTo: number } | null;
   readonly notYetAnchored: number;
   readonly passedOver: readonly number[];
-  readonly notApplied: readonly number[];
 }
 
-/**
- * Read the company's records afresh with the reader that tells a stop as a state. A read that cannot be made at all (the wallet's
- * indexer behind what this device already checked, the service not giving a record the records name, the keys not open here) is
- * `unreadable`, and says nothing of why. Never throws.
- */
+/** Reads the company's records afresh with the reader that tells a stop as a state; a read that cannot be made at all is
+ * `unreadable`, saying nothing of why. Never throws. */
 export async function readRecordsStates(personId: string, view: PageView): Promise<Read<RecordsStates>> {
   try {
     if (!(await keyringFor(personId))) return { of: READ.unreadable };
     const sealed = await sealedIn(view);
-    const label = sealed.companyLabel ?? null;
-    const address = sealed.contractAddress ?? null;
+    const label = readCompanyLabel(sealed.companyLabel);
+    const address = readAccountAddress(sealed.contractAddress);
     const keys = await keysOnTheWayIn(view.company);
     if (label === null || address === null || keys === null) return { of: READ.unreadable };
     const account = await openedHere(view, sealed);
     if (account === null) return { of: READ.unreadable };
     const viewingKey = await companyKeysFor(view, sealed, { signingPublicKey: keys.signingPublicKey });
-    const here = await directoryWithItsRecordsFor(
-      view,
-      label as CompanyLabel,
-      address as AccountAddress,
-      viewingKey,
-      async () => account
-    )({});
+    const here = await directoryWithItsRecordsFor(view, label, address, viewingKey, async () => account)({});
     const records = here.records as RecordsHeldHere;
     return {
       of: READ.read,
@@ -330,8 +309,7 @@ export async function readRecordsStates(personId: string, view: PageView): Promi
             ? null
             : { resumedFrom: records.recovered.resumedFrom.seq, gaveUpTo: records.recovered.gaveUpTo },
         notYetAnchored: records.notYetAnchored.length,
-        passedOver: (here.passedOver ?? []).map((f) => f.version),
-        notApplied: (here.refiledRefused ?? []).map((r) => r.version)
+        passedOver: (here.passedOver ?? []).map((f) => f.version)
       }
     };
   } catch {

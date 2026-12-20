@@ -1,22 +1,27 @@
 // @vitest-environment jsdom
-import { aViewOf } from './page-view.test-support.js';
+import type * as keyringModule from 'vaults-web-shared/keyring.js';
+import type * as serviceTransportModule from 'vaults-web-shared/service-transport.js';
+import type * as spendingPolicyReadHereModule from 'vaults-web-shared/spending-policy-read-here.js';
+import type * as walletAsksModule from 'vaults-web-shared/wallet-asks.js';
 import { describe, expect, it, vi } from 'vitest';
-import type { Asset, AssetRegistry } from '../../../../src/core/assets.js';
-import { ACT_REFUSAL } from './refusals.js';
-import policyWords from '../locales/pages/policies/en.json';
 
-/*
- * THE POLICIES PAGE'S ASKS OF THE WALLET AND ITS READ OF THE COMPANY'S SPENDING POLICIES: what is read and with what, what is
- * sent for a new policy, an edited policy and a bar, what the page refuses before it asks, and what the wallet's stops come to.
- * The keyring, the wallet and the shared policy reader are stood in for; the page's own choices are the product's.
- */
+import type { Asset, AssetRegistry } from '../../../../src/core/assets.js';
+import policyWords from '../locales/pages/policies/en.json';
+import type * as filingJudgeModule from './filing-judge.js';
+import { aViewOf } from './page-view.test-support.js';
+import { ACT_REFUSAL } from './refusals.js';
+import type * as vaultPrivateMoneyModule from './vault-private-money.js';
+
+const LABEL = `co_${'c1'.repeat(32)}`;
+// The policies page's asks of the wallet and its read of the spending policies; the keyring, the wallet and the
+// shared policy reader are stood in for, and the page's own choices are the product's.
 const VAULT = 'ab'.repeat(32);
 const ACCOUNT = 'c0'.repeat(32);
 const kr = vi.hoisted(() => ({
   user: { id: 'u1' } as { id: string } | null,
   acts: [] as Record<string, string>[],
   ended: { of: 'done', steps: 1, relayed: 0 } as unknown,
-  named: { companyLabel: 'label-1', contractAddress: 'c0'.repeat(32) } as unknown,
+  named: { companyLabel: `co_${'c1'.repeat(32)}`, contractAddress: 'c0'.repeat(32) } as unknown,
   calls: 0,
   seat: null as unknown,
   seatAsked: [] as unknown[][],
@@ -35,12 +40,12 @@ const kr = vi.hoisted(() => ({
 }));
 /* The page's own judges and view, kept as one module across each load of the code under test, so a view a test opens is the one it reads. */
 vi.mock('./filing-judge.js', async (real) => ({
-  ...(await real<typeof import('./filing-judge.js')>())
+  ...(await real<typeof filingJudgeModule>())
 }));
 vi.mock('vaults-web-shared/keyring.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/keyring.js')>()),
+  ...(await real<typeof keyringModule>()),
   currentUser: () => kr.user,
-  forgetLocally: () => {},
+  forgetLocally: () => undefined,
   resumeSession: async () => null,
   actOnACompanyInTheWallet: async (intent: Record<string, string>) => {
     kr.calls += 1;
@@ -50,7 +55,7 @@ vi.mock('vaults-web-shared/keyring.js', async (real) => ({
 }));
 vi.mock('vaults-web-shared/service-transport.js', async (real) =>
   (await import('./service-in-memory.test-support.js')).withTheView({
-    ...(await real<typeof import('vaults-web-shared/service-transport.js')>()),
+    ...(await real<typeof serviceTransportModule>()),
     api: async (path: string) => {
       if (path.endsWith('/directory')) return { filings: [] };
       const state = /\/records\/state\/([^/]+)\/versions$/u.exec(path);
@@ -59,7 +64,7 @@ vi.mock('vaults-web-shared/service-transport.js', async (real) =>
   })
 );
 vi.mock('vaults-web-shared/wallet-asks.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/wallet-asks.js')>()),
+  ...(await real<typeof walletAsksModule>()),
   holdersFromTheWallet: async (_origin: string, ask: Record<string, unknown>) => {
     kr.holdersAsked.push(ask);
     if (kr.holdersFail !== null) throw kr.holdersFail;
@@ -67,10 +72,10 @@ vi.mock('vaults-web-shared/wallet-asks.js', async (real) => ({
   }
 }));
 vi.mock('./vault-private-money.js', async (real) => ({
-  ...(await real<typeof import('./vault-private-money.js')>()),
+  ...(await real<typeof vaultPrivateMoneyModule>()),
   seatAndRecordsHere: async (person: string, view: { company: string }) => {
     kr.seatAsked.push([person, view.company]);
-    return typeof kr.seat === 'string' ? kr.seat : { ...(kr.seat as object), view };
+    return typeof kr.seat === 'string' ? kr.seat : Object.assign({}, kr.seat, { view });
   }
 }));
 vi.mock('vaults-web-shared/spending-policies-reach.js', () => ({
@@ -80,7 +85,7 @@ vi.mock('vaults-web-shared/spending-policies-reach.js', () => ({
   }
 }));
 vi.mock('vaults-web-shared/spending-policy-read-here.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/spending-policy-read-here.js')>()),
+  ...(await real<typeof spendingPolicyReadHereModule>()),
   spendingPoliciesHere: async (
     doors: unknown,
     pairs: readonly { vault: string; asset: string }[],
@@ -98,6 +103,18 @@ vi.mock('vaults-web-shared/spending-policy-read-here.js', async (real) => ({
     });
   }
 }));
+
+/** One field of a value of unknown shape, or undefined where it is not an object. */
+const fieldIn = (value: unknown, field: string): unknown =>
+  typeof value === 'object' && value !== null ? Reflect.get(value, field) : undefined;
+
+/** The records' state read the doors carry, called on its own records; throws when they carry none. */
+const stateReadOf = (doors: unknown) => {
+  const records = fieldIn(doors, 'records');
+  const state = fieldIn(records, 'state');
+  if (typeof state !== 'function') throw new Error('the doors carry no state read of the records');
+  return async (id: string): Promise<unknown> => Reflect.apply(state, records, [id]);
+};
 
 async function load() {
   vi.resetModules();
@@ -128,7 +145,7 @@ const REGISTRY: AssetRegistry = {
   }
 };
 const HERE = {
-  company: 'label-1',
+  company: LABEL,
   account: ACCOUNT,
   companyKey: 'dd'.repeat(32),
   leaf: 'ee'.repeat(32),
@@ -201,7 +218,7 @@ describe("the company's signed state a policy's keys are made from", () => {
             keyEpoch: 0,
             sealed: { iv: '11'.repeat(12), tag: '22'.repeat(16), body: '33' },
             wrapped: []
-          } as never,
+          },
           newSigningKeypair().secret
         )
       )
@@ -215,22 +232,15 @@ describe("the company's signed state a policy's keys are made from", () => {
     kr.holders = HOLDERS;
     kr.holdersFail = null;
     kr.held = new Map();
-    kr.named = { companyLabel: 'label-1', contractAddress: ACCOUNT };
+    kr.named = { companyLabel: LABEL, contractAddress: ACCOUNT };
     kr.seat = { ...HERE, judge: judgeSaying('its filer was not seated') };
     await m.readPolicies('u1', aViewOf(company), [VAULT], REGISTRY);
-    const state = (kr.doors as { records: { state: (id: string) => Promise<{ version: number } | null> } }).records
-      .state;
+    const state = stateReadOf(kr.doors);
     await expect(state('st1')).rejects.toThrow(/not believed, because its filer was not seated/u);
     expect(asked).toEqual([{ records: [{ store: 'company', kind: 'state', id: 'st1' }] }]);
     kr.seat = { ...HERE, judge: judgeSaying(null) };
     await m.readPolicies('u1', aViewOf(company), [VAULT], REGISTRY);
-    expect(
-      (
-        await (kr.doors as { records: { state: (id: string) => Promise<{ version: number } | null> } }).records.state(
-          'st1'
-        )
-      )?.version
-    ).toBe(1);
+    expect(fieldIn(await stateReadOf(kr.doors)('st1'), 'version')).toBe(1);
   });
 });
 
@@ -254,7 +264,7 @@ describe("reading the company's spending policies", () => {
     kr.holdersAsked = [];
     kr.holders = HOLDERS;
     kr.holdersFail = null;
-    kr.named = { companyLabel: 'label-1', contractAddress: ACCOUNT };
+    kr.named = { companyLabel: LABEL, contractAddress: ACCOUNT };
     kr.held = new Map<string, unknown>([
       [A1.code, { state: 'set', policy: { terms: TERMS, blinding: new Uint8Array(32) }, version: 3 }],
       [A2.code, { state: 'not-for-this-currency' }],
@@ -292,12 +302,11 @@ describe("reading the company's spending policies", () => {
     expect(Object.keys(reach)).not.toContain('file');
     /* RED WHEN: the entries of the chain a policy read asks about are asked of anything but the person's own wallet, for this company. */
     /* RED WHEN: the roles are read past the opening's view, or asked of the wallet again for a set the view already read. */
-    const roles = reach['roles'] as (r: string[]) => Promise<unknown>;
+    const roles = reach['roles'];
+    if (typeof roles !== 'function') throw new Error('the reach carries no roles read');
     expect(await roles(['aa'])).toEqual({ roles: [{ key: 'aa', value: null }] });
     expect(await roles(['aa'])).toEqual({ roles: [{ key: 'aa', value: null }] });
-    expect(kr.holdersAsked.filter((a) => 'roles' in a)).toEqual([
-      { company: 'label-1', account: ACCOUNT, roles: ['aa'] }
-    ]);
+    expect(kr.holdersAsked.filter((a) => 'roles' in a)).toEqual([{ company: LABEL, account: ACCOUNT, roles: ['aa'] }]);
     expect(view.counts()['roles']).toBe(1);
   });
 
@@ -309,7 +318,7 @@ describe("reading the company's spending policies", () => {
     kr.holdersFail = null;
     kr.readFail = null;
     kr.pairs = [];
-    kr.named = { companyLabel: 'label-1', contractAddress: ACCOUNT };
+    kr.named = { companyLabel: LABEL, contractAddress: ACCOUNT };
     kr.held = new Map<string, unknown>([[A2.code, new Error('not opened here')]]);
     const OTHER = 'CD'.repeat(32);
     const read = await m.readPolicies('u1', aViewOf('acc_Company00001'), [VAULT, OTHER], REGISTRY);
@@ -382,7 +391,7 @@ describe("what the wallet's refusals come to on the page", () => {
   /* RED WHEN: a refusal of the set acts or their carry is told as another reason, or a stop that may have gone part of the way is told as one that sent nothing. */
   it("maps each code the wallet's acts can stop with to its own reason, and says which may have gone part of the way", async () => {
     const m = await load();
-    kr.named = { companyLabel: 'label-1', contractAddress: ACCOUNT };
+    kr.named = { companyLabel: LABEL, contractAddress: ACCOUNT };
     for (const [code, why, partial] of CODES) {
       kr.ended = stopped(code);
       expect(await m.raisePolicyBar('u1', aViewOf('acc_Company00001'), 3, { policyBar: 2, seated: 4 }), code).toEqual({
@@ -471,7 +480,7 @@ describe('a change of the approvals a policy change needs', () => {
       needed: 3
     });
     expect(kr.acts).toEqual([
-      { name: 'set-policy-bar', record: 'acc_Company00001', company: 'label-1', account: ACCOUNT, bar: '4' }
+      { name: 'set-policy-bar', record: 'acc_Company00001', company: LABEL, account: ACCOUNT, bar: '4' }
     ]);
   });
 });
@@ -519,7 +528,7 @@ describe('raising a spending policy', () => {
       {
         name: 'set-spending-policy',
         record: 'acc_Company00001',
-        company: 'label-1',
+        company: LABEL,
         account: ACCOUNT,
         vault: VAULT,
         token: A1.code,
@@ -571,7 +580,7 @@ describe('raising a spending policy', () => {
       )
     ).toEqual({ of: 'refused', why: ACT_REFUSAL.notSignedIn });
     kr.user = { id: 'u1' };
-    kr.named = { companyLabel: 'label-1' };
+    kr.named = { companyLabel: LABEL };
     expect(
       await m.raisePolicy(
         'u1',

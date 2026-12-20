@@ -1,53 +1,45 @@
 /**
- * **GIVE OR TAKE AWAY A READ GRANT, SIGNED IN THIS SEAT'S WALLET.** To give, the page hands over the reader's join
- * code and a reader role (limited or accountant): the code is the reader's own wallet's signature over the key it
- * derives for this company and the person id the service knows the reader by, and the reader's fingerprint is shown
- * here to compare with the one the reader reads out; a code naming a reader already in force replaces them, which this
- * window says, and the person confirms, before anything is signed. To take away, the page names the recipient's key.
- * This wallet signs the change with its seat's filing key and files it as the next version
- * of the company's grants (`grantsChangeFiledHere`): it comes into force once signers at the seat bar have each signed
- * it in their own wallets. Once in force it hands the service the plain list of readers with the signatures, and when
- * it takes anything away it repairs the company's key at once (`rotateTheCompanyKeyHere`) and wraps the grants that
- * stay to the new key (`grantsWrappedAgainHere`); a step that cannot is carried out by the next act of any signer who
- * stays, whose upkeep does both.
+ * Gives or takes away a read grant, signed in this seat's wallet from a reader's join code or the key to take away.
+ * It takes force once signers at the seat bar have signed it; taking one away also repairs the company's key at once.
  */
-import type { ActIntent } from 'midnight-identity/profile/request';
-import type { Hex } from '../../../../src/core/crypto.js';
-import { readJoinCode, type JoinCode, type ReaderParts } from 'midnight-identity/profile/join-code';
 import { readCompanyLabel } from 'midnight-identity/profile/company-label';
 import { readerCodeFingerprint } from 'midnight-identity/profile/fingerprint';
-import { isReaderRole } from '../../../../src/core/roles.js';
-import { grantEntryOf, type GrantEntry } from '../../../../src/midnight/grants-record.js';
-import { canonical } from '../../../../src/core/crypto.js';
-import { companyRecordEntry } from '../../../../src/midnight/record-manifest.js';
-import { VaultPoolVersionAlreadyFiled } from '../../../../src/midnight/vault-pool.js';
-import { rotateTheCompanyKeyHere } from '../../../../packages/web-shared/src/company-key-here.js';
-import { HttpCompanyRecordStore, readsJoinedIn } from '../../../../packages/web-shared/src/http-sealed-pool-store.js';
-import { grantsHere, grantsReadWith } from '../../../../packages/web-shared/src/purpose-wraps.js';
+import { type JoinCode, type ReaderParts, readJoinCode } from 'midnight-identity/profile/join-code';
+import type { ActIntent } from 'midnight-identity/profile/request';
+
+import { rotateTheCompanyKeyHere } from '../../../../packages/web-shared/src/company-key-sealed.js';
 import {
-  grantsChangeFiledHere,
-  grantsWrappedAgainHere,
-  GrantsNotFiled,
   type GrantsAsked,
   type GrantsChangeFiled,
-  type GrantsFilingDoors
+  grantsChangeFiledHere,
+  type GrantsFilingDoors,
+  GrantsNotFiled,
+  grantsWrappedAgainHere
 } from '../../../../packages/web-shared/src/grants-filed-here.js';
+import { HttpCompanyRecordStore, readsJoinedIn } from '../../../../packages/web-shared/src/http-sealed-pool-store.js';
+import { grantsHere, grantsReadWith } from '../../../../packages/web-shared/src/purpose-wraps.js';
 import { deviceSignerFrom, readersIn } from '../../../../packages/web-shared/src/vault-page-doors.js';
 import type { VaultBuilderClient } from '../../../../packages/web-shared/src/vault-worker-client.js';
-import { companyReachFor, enteredFor, keptReach, type CompanyChain, type CompanyReach } from './company-reach.js';
+import { canonical, type Hex, HEX64 } from '../../../../src/core/crypto.js';
+import { isReaderRole } from '../../../../src/core/roles.js';
+import { messageOf } from '../../../../src/core/what-was-thrown.js';
+import { type GrantEntry, grantEntryOf } from '../../../../src/midnight/grants-record.js';
+import { companyRecordEntry } from '../../../../src/midnight/record-manifest.js';
+import { VaultPoolVersionAlreadyFiled } from '../../../../src/midnight/vault-pool.js';
+import { type CompanyChain, type CompanyReach, companyReachFor, enteredFor, keptReach } from './company-reach.js';
 import {
-  codeOfError,
-  StepRefused,
   type ActionDefinition,
   type ActionStep,
+  codeOfError,
   type ShownLine,
   type StepContext,
+  StepRefused,
   type Words
 } from './definition.js';
 import { ActionStopped } from './run.js';
-import { rotationDoorsIn, UPKEEP_CHECK, upkeepShown, upkeepSteps } from './upkeep.js';
+import { UPKEEP_CHECK, upkeepShown, upkeepSteps } from './upkeep.js';
+import { rotationDoorsIn } from './upkeep-rotation-doors.js';
 
-/** What the act reaches: the chain and the worker every seat act reads with. */
 export interface GrantReadReach {
   readonly chain: () => CompanyChain;
   readonly builder: () => VaultBuilderClient;
@@ -64,8 +56,6 @@ const why = (key: string, values?: Readonly<Record<string, string | number>>): W
   key: `act.grant-read.why.${key}`,
   ...(values === undefined ? {} : { values })
 });
-const said = (e: unknown): string => String((e as Error)?.message ?? e);
-const HEX64 = /^[0-9a-f]{64}$/u;
 const CODE_REFUSED = {
   'not-a-code': 'not-a-code',
   'not-signed': 'code-not-signed',
@@ -76,9 +66,8 @@ const isReaderCode = (code: JoinCode): code is JoinCode & { readonly parts: Read
   code.parts.kind === 'reader';
 
 /**
- * The reader's code the page hands over, read for the company the ask names: signed over exactly what it carries by
- * the wallet it names, made for this company, and a reader's. Anything else is refused with why, so no key reaches a
- * grant unless a reader's own wallet signed it for this company.
+ * The reader's code the page hands over, read for the company the ask names; anything not signed by the reader's own
+ * wallet for this company is refused with why.
  */
 export const readerCodeOf = (intent: ActIntent): (JoinCode & { readonly parts: ReaderParts }) | Words => {
   const label = readCompanyLabel(intent.fields['company']);
@@ -140,8 +129,8 @@ async function filedHere(r: CompanyReach, asked: GrantsAsked): Promise<GrantsCha
   } catch (e) {
     if (e instanceof ActionStopped) throw e;
     if (e instanceof VaultPoolVersionAlreadyFiled) throw new StepRefused(why('filed-meanwhile'), codeOfError(e));
-    if (e instanceof GrantsNotFiled) throw new StepRefused(why('not-filed', { says: said(e) }), codeOfError(e));
-    throw new StepRefused(why('not-filed', { says: said(e) }), codeOfError(e));
+    if (e instanceof GrantsNotFiled) throw new StepRefused(why('not-filed', { says: messageOf(e) }), codeOfError(e));
+    throw new StepRefused(why('not-filed', { says: messageOf(e) }), codeOfError(e));
   }
 }
 
@@ -174,9 +163,8 @@ async function readersHandedIn(r: CompanyReach, filed: GrantsChangeFiled): Promi
 }
 
 /**
- * The readers in force a give takes away: an entry under the same key or naming the same person that is not this very
- * grant. The change drops each of them (`grantsChangeFiledHere`), so a give that names a reader already in force
- * replaces them, and once it is in force the company's key is changed.
+ * The readers in force that a give replaces: an entry under the same key or naming the same person that is not this
+ * very grant. Once the give is in force the company's key is changed.
  */
 export const readersReplacedBy = (inForce: readonly GrantEntry[], give: GrantEntry): readonly GrantEntry[] =>
   inForce.filter(
@@ -209,7 +197,7 @@ async function inForceHere(r: CompanyReach): Promise<readonly GrantEntry[]> {
     return (await grantsHere(grantsFilingDoorsIn(r))).inForce?.grants.entries ?? [];
   } catch (e) {
     if (e instanceof ActionStopped) throw e;
-    throw new StepRefused(why('not-filed', { says: said(e) }), codeOfError(e));
+    throw new StepRefused(why('not-filed', { says: messageOf(e) }), codeOfError(e));
   }
 }
 

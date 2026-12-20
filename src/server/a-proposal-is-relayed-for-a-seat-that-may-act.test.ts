@@ -12,14 +12,15 @@ import { acceptanceHashOf } from '../core/invitation.js';
 import {
   batchDigestOf,
   type ProposalFiling,
+  raiseByOf,
   sealTransferProposal,
   signProposalFiling
 } from '../core/proposal-filing.js';
 import type { Invite, SealedProposal } from '../core/types.js';
 import { MidnightCommitments } from '../midnight/commitments.js';
-import { recordsKeypairFrom } from '../midnight/company-nonce-secret.js';
 import { secretRunWindowFrom } from '../midnight/secret-run-window.js';
 import { adoptionRoundOf, firstSecretRunCarriedOf, secretRunOf } from '../midnight/vault-start.js';
+import { aSeat } from '../testing/a-seat-that-opens-its-own-copy.js';
 import { bodyField } from '../testing/answer-body.js';
 import { ADA, BO, chains, CO, keptNow, OTHER, seatOf, sendAs, store } from './a-company-of-two-seats.test-support.js';
 import {
@@ -37,6 +38,10 @@ import {
   started,
   tx
 } from './a-proposal-relayed-on-a-stand-in-chain.test-support.js';
+
+/* The last moment a raise of the record every case starts with may land: its governance deadline, by the chain's time. */
+const RAISE_BY_MS = Number(raiseByOf(proposal().createdAt, 'governance')) * 1000;
+const RAISE_BY = new Date(RAISE_BY_MS).toISOString();
 
 describe('A PROPOSAL IS RELAYED WITH NO KEY, FOR A SEAT THAT MAY ACT', () => {
   it("AN APPROVAL A SEAT'S DEVICE PROVED IS RELAYED AS AN APPROVAL, AND THE CHAIN'S COUNT IS WRITTEN DOWN", async () => {
@@ -117,9 +122,7 @@ describe('A PROPOSAL IS RELAYED WITH NO KEY, FOR A SEAT THAT MAY ACT', () => {
       [`/api/accounts/${CO}/proposals/${P}/carry`, { tx: tx('setThreshold', CHAIN), circuit: 'setThreshold' }],
       [`/api/accounts/${CO}/proposals/${P}/charge`, { tx: tx('clearRun', CHAIN) }]
     ] as const;
-    const gatedOnly = ['retirement', 'carried', 'closed'].map(
-      (r) => [`/api/accounts/${CO}/proposals/${P}/${r}`, {}] as const
-    );
+    const gatedOnly = ['carried', 'closed'].map((r) => [`/api/accounts/${CO}/proposals/${P}/${r}`, {}] as const);
     for (const [path, body] of [...calls, ...gatedOnly]) {
       /* RED WHEN the company check is taken off the route: another company's seat would be relayed for. */
       expect((await post('eve', path, body)).status, path).toBe(404);
@@ -157,8 +160,8 @@ describe('A PROPOSAL IS RELAYED WITH NO KEY, FOR A SEAT THAT MAY ACT', () => {
   });
 
   it("A PROPOSAL SENT AND NEVER SEEN IS WITHDRAWN WITH NO CALL ONLY ONCE THE CHAIN'S OWN TIME IS PAST ITS DEADLINE AND THE CHAIN NEVER HELD IT", async () => {
-    /* The proposal is written down a day before this deadline: a raise of it lands only in a block before it. */
-    const DEADLINE = Date.parse('2026-10-08T00:00:00.000Z');
+    /* A raise of the proposal lands only in a block before the deadline its governance life gives it. */
+    const DEADLINE = RAISE_BY_MS;
     await keptNow.proposal(proposal({ txRef: 'ref-x' }));
     const cancel = (body: object = {}) => post('ada', `/api/accounts/${CO}/proposals/${P}/cancel`, body);
 
@@ -166,9 +169,7 @@ describe('A PROPOSAL IS RELAYED WITH NO KEY, FOR A SEAT THAT MAY ACT', () => {
     chain.chainTime = DEADLINE - 1_000;
     let r = await cancel();
     expect(r.status).toBe(422);
-    expect(bodyField(r.body, 'error')).toMatch(
-      /may still arrive until 2026-10-08T00:00:00\.000Z, by the chain's time/u
-    );
+    expect(bodyField(r.body, 'error')).toContain(`may still arrive until ${RAISE_BY}, by the chain's time`);
     expect((await keptNow.at(CO).read((reads) => reads.getProposal(P)))!.status).toBe('open');
     /* RED WHEN a time the caller names is taken in place of the chain's. */
     expect((await cancel({ chainTime: DEADLINE + 1_000 })).status).toBe(400);
@@ -199,8 +200,8 @@ describe('A PROPOSAL IS RELAYED WITH NO KEY, FOR A SEAT THAT MAY ACT', () => {
   });
 
   it('A RECORD THE CHAIN DOES NOT HOLD AND NO RAISE WAS RELAYED FOR IS WITHDRAWN ONLY BY ITS WRITER, ONLY ONCE NO RAISE OF IT CAN LAND, AND ONE STOPPED BY POLICY IS READ ON THE CHAIN', async () => {
-    /* A signer's wallet may send its raise straight to the chain, leaving nothing here; it lands only in a block before a day after it was written down. */
-    const DEADLINE = Date.parse('2026-10-08T00:00:00.000Z');
+    /* A signer's wallet may send its raise straight to the chain, leaving nothing here; it lands only before its deadline. */
+    const DEADLINE = RAISE_BY_MS;
     /* A filing is kept once, so a record Ada filed is a proposal of its own, beside the one every case starts with. */
     const W = 'prp_writtenByAda';
     const byAda = {
@@ -215,8 +216,8 @@ describe('A PROPOSAL IS RELAYED WITH NO KEY, FOR A SEAT THAT MAY ACT', () => {
     chain.chainTime = DEADLINE - 1_000;
     let r = await cancel('ada');
     expect(r.status).toBe(422);
-    expect(bodyField(r.body, 'error')).toMatch(
-      /sent straight from a signer's wallet may still arrive until 2026-10-08T00:00:00\.000Z, by the chain's time/u
+    expect(bodyField(r.body, 'error')).toContain(
+      `sent straight from a signer's wallet may still arrive until ${RAISE_BY}, by the chain's time`
     );
     expect((await keptNow.at(CO).read((reads) => reads.getProposal(W)))!.status).toBe('open');
 
@@ -258,7 +259,7 @@ describe('A PROPOSAL IS RELAYED WITH NO KEY, FOR A SEAT THAT MAY ACT', () => {
       filedBy: { publicKey: FILER['ada'] as Hex, signature: '00'.repeat(64) as Hex }
     };
     await keptNow.proposal(proposal(byAda));
-    chain.chainTime = Date.parse('2026-10-08T00:00:00.000Z');
+    chain.chainTime = RAISE_BY_MS;
     let reached!: () => void;
     let letThrough!: () => void;
     const atTheDoor = new Promise<void>((r) => (reached = r));
@@ -469,7 +470,7 @@ describe('A PROPOSAL IS RELAYED WITH NO KEY, FOR A SEAT THAT MAY ACT', () => {
       {
         vault: V,
         secret: `${'5e'.repeat(31)}00`,
-        readers: [recordsKeypairFrom(new Uint8Array(32).fill(1)).publicKey]
+        readers: [aSeat(1)]
       }
     );
     const window = secretRunWindowFrom(1_800_000_000n);
@@ -533,7 +534,7 @@ describe('A PROPOSAL IS RELAYED WITH NO KEY, FOR A SEAT THAT MAY ACT', () => {
         {
           vault: V,
           secret: `${'6e'.repeat(31)}00`,
-          readers: [recordsKeypairFrom(new Uint8Array(32).fill(1)).publicKey],
+          readers: [aSeat(1)],
           previous: held
         }
       );
@@ -594,84 +595,8 @@ describe('A PROPOSAL IS RELAYED WITH NO KEY, FOR A SEAT THAT MAY ACT', () => {
     });
   });
 
-  it('A RETIREMENT SIGNATURE IS KEPT BESIDE ITS PROPOSAL AS THE SEAT HANDED IT IN, WITH ITS APPROVAL OR SIGNED AGAIN, AND SERVED UNJUDGED', async () => {
-    open.set(CHAIN, 0);
-    const adas = { signedFor: 4, publicKey: FILER.ada, signature: 'a1'.repeat(64) };
-    expect(
-      (await post('ada', `/api/accounts/${CO}/proposals/${P}/approve`, { tx: tx('approve', CHAIN), retirement: adas }))
-        .status
-    ).toBe(200);
-    /* RED WHEN: a retirement signature an approval carries is not kept beside its proposal. */
-    expect((await keptNow.at(CO).read((reads) => reads.getProposal(P)))!.retirementSignatures).toEqual([adas]);
-    const bos = { signedFor: 5, publicKey: FILER.bo, signature: 'b1'.repeat(64) };
-    expect((await post('bo', `/api/accounts/${CO}/proposals/${P}/retirement`, { signature: bos })).status).toBe(200);
-    /* RED WHEN: one seat's signature for a version replaces another's, or a second for the same version is kept beside the first. */
-    const adasAgain = { ...adas, signature: 'a2'.repeat(64) };
-    expect((await post('ada', `/api/accounts/${CO}/proposals/${P}/retirement`, { signature: adasAgain })).status).toBe(
-      200
-    );
-    const adasFor6 = { ...adas, signedFor: 6, signature: 'a3'.repeat(64) };
-    expect((await post('ada', `/api/accounts/${CO}/proposals/${P}/retirement`, { signature: adasFor6 })).status).toBe(
-      200
-    );
-    expect((await keptNow.at(CO).read((reads) => reads.getProposal(P)))!.retirementSignatures).toEqual([
-      bos,
-      adasAgain,
-      adasFor6
-    ]);
-    expect(sent.map((x) => x.circuit)).toEqual(['approve']);
-    /* RED WHEN: a seat hands in a signature under another seat's key, with an approval or alone. */
-    expect(
-      (
-        await post('ada', `/api/accounts/${CO}/proposals/${P}/retirement`, {
-          signature: { ...bos, signature: 'c1'.repeat(64) }
-        })
-      ).status
-    ).toBe(422);
-    expect(
-      (await post('ada', `/api/accounts/${CO}/proposals/${P}/approve`, { tx: tx('approve', CHAIN), retirement: bos }))
-        .status
-    ).toBe(422);
-    expect(sent).toHaveLength(1);
-    expect(
-      (await post('ada', `/api/accounts/${CO}/proposals/${P}/retirement`, { signature: { ...adas, signature: 'zz' } }))
-        .status
-    ).toBe(400);
-    /* RED WHEN: one seat handing in signature after signature crowds another seat's out, or is kept without end. */
-    for (let v = 10; v < 20; v += 1) {
-      expect(
-        (
-          await post('bo', `/api/accounts/${CO}/proposals/${P}/retirement`, {
-            signature: { ...bos, signedFor: v, signature: 'b2'.repeat(64) }
-          })
-        ).status
-      ).toBe(200);
-    }
-    const kept = (await keptNow.at(CO).read((reads) => reads.getProposal(P)))!.retirementSignatures!;
-    expect(kept.filter((x) => x.publicKey === FILER.bo).map((x) => x.signedFor)).toEqual([16, 17, 18, 19]);
-    expect(kept.filter((x) => x.publicKey === FILER.ada)).toEqual([adasAgain, adasFor6]);
-    /* RED WHEN: an approval's signature is kept only after the approval was relayed, so a refused keep follows a counted approval. */
-    chain.refuseAtTheDoor = 'the chain refused it. Nothing was sent.';
-    const adasFor7 = { ...adas, signedFor: 7, signature: 'a4'.repeat(64) };
-    expect(
-      (
-        await post('ada', `/api/accounts/${CO}/proposals/${P}/approve`, {
-          tx: tx('approve', CHAIN),
-          retirement: adasFor7
-        })
-      ).status
-    ).toBe(422);
-    expect(
-      (await keptNow.at(CO).read((reads) => reads.getProposal(P)))!.retirementSignatures!.some((x) => x.signedFor === 7)
-    ).toBe(true);
-    chain.refuseAtTheDoor = null;
-    /* RED WHEN: a withdrawn proposal still takes retirement signatures. */
-    await keptNow.proposal(proposal({ status: 'cancelled' }));
-    expect((await post('ada', `/api/accounts/${CO}/proposals/${P}/retirement`, { signature: adas })).status).toBe(422);
-  });
-
-  it("A VAULT'S SPENDING POLICY AND THE APPROVALS A POLICY CHANGE NEEDS ARE CARRIED OUT BY THE SAME ROUTE, AS THEIR OWN CIRCUITS", async () => {
-    for (const circuit of ['setPolicy', 'setPolicyBar']) {
+  it("A VAULT'S SPENDING POLICY, THE APPROVALS A POLICY CHANGE NEEDS AND A CHANGE OF THE PAY KEY ARE CARRIED OUT BY THE SAME ROUTE, AS THEIR OWN CIRCUITS", async () => {
+    for (const circuit of ['setPolicy', 'setPolicyBar', 'rotateCompanyKeys']) {
       sent.length = 0;
       await keptNow.proposal(proposal());
       /* Not on the chain: nothing to carry out, and nothing is sent. */
@@ -682,7 +607,7 @@ describe('A PROPOSAL IS RELAYED WITH NO KEY, FOR A SEAT THAT MAY ACT', () => {
       expect(sent, circuit).toEqual([]);
       open.set(CHAIN, 2);
       const r = await post('bo', `/api/accounts/${CO}/proposals/${P}/carry`, { tx: tx(circuit, CHAIN), circuit });
-      /* RED WHEN the route refuses a policy or its bar, or relays it as another circuit - a policy approved on devices is never set. */
+      /* RED WHEN the route refuses a policy, its bar or a change of the pay key, or relays it as another circuit. */
       expect(r.status, circuit).toBe(200);
       expect(sent, circuit).toEqual([{ accountId: CO, circuit, proposal: CHAIN }]);
       /* RED WHEN a policy carried out is not written down as carried out once the chain closed it. */

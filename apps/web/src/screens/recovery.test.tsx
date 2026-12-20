@@ -1,16 +1,22 @@
 // @vitest-environment jsdom
+/** The recovery screen over the real adapter and wallet wrapper, with only the wallet, the chain's read and the records stood in for. */
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KitProvider, languagesFrom } from 'vaults-ui';
-import { DEFAULT_PREFERENCES } from '../preferences.js';
-import { VIEWS } from '../pages.js';
-import { ENGLISH } from '../english.test-support.js';
+import type * as KeyringModule from 'vaults-web-shared/keyring.js';
+import type * as ServiceTransportModule from 'vaults-web-shared/service-transport.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-/*
- * THE RECOVERY SCREEN, DRAWN over the real adapter and the real wallet wrapper, with only the call to the wallet, the chain's read
- * and the company's records stood in for: what a press asks of the wallet, the words after each way the wallet answers, the file
- * saved and opened, and where the chain holds the recovery shown from the chain and never from the file.
- */
+import type * as CompanyRecordsModule from '../adapters/company-records.js';
+import type * as FilingJudgeModule from '../adapters/filing-judge.js';
+import type * as RecoveryModule from '../adapters/recovery.js';
+import type * as RecoveryWindowModule from '../adapters/recovery-window.js';
+import type * as SessionModule from '../adapters/session.js';
+import type * as VaultBuilderModule from '../adapters/vault-builder.js';
+import { ENGLISH } from '../english.test-support.js';
+import { VIEWS } from '../pages.js';
+import { DEFAULT_PREFERENCES } from '../preferences.js';
+
+const LABEL = `co_${'c1'.repeat(32)}`;
 vi.hoisted(() => {
   vi.stubEnv('VITE_WALLET_ORIGIN', 'http://wallet.localhost:5180');
 });
@@ -22,14 +28,16 @@ const kr = vi.hoisted(() => ({
   hold: null as Promise<void> | null,
   reads: 0,
   standings: 0,
+  standingHold: null as Promise<void> | null,
+  standingRelease: null as (() => void) | null,
   records: { of: 'unreadable' } as unknown,
   recordReads: 0,
   round: { held: 'open', approvals: 1, needed: 2 } as unknown
 }));
 vi.mock('vaults-web-shared/keyring.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/keyring.js')>()),
+  ...(await real<typeof KeyringModule>()),
   currentUser: () => ({ id: 'u1' }),
-  forgetLocally: () => {},
+  forgetLocally: () => undefined,
   resumeSession: async () => null,
   actOnACompanyInTheWallet: async (
     intent: Record<string, string>,
@@ -44,43 +52,44 @@ vi.mock('vaults-web-shared/keyring.js', async (real) => ({
 }));
 vi.mock('vaults-web-shared/service-transport.js', async (real) =>
   (await import('../adapters/service-in-memory.test-support.js')).withTheView({
-    ...(await real<typeof import('vaults-web-shared/service-transport.js')>()),
-    api: async () => ({ companyLabel: 'label-1', contractAddress: 'c0'.repeat(32) })
+    ...(await real<typeof ServiceTransportModule>()),
+    api: async () => ({ companyLabel: LABEL, contractAddress: 'c0'.repeat(32) })
   })
 );
 vi.mock('../adapters/filing-judge.js', async (real) => ({
-  ...(await real<typeof import('../adapters/filing-judge.js')>()),
+  ...(await real<typeof FilingJudgeModule>()),
   walletIndexerIn: async () => ({ indexerUri: 'http://i', indexerWsUri: 'ws://i' })
 }));
 vi.mock('../adapters/vault-builder.js', async (real) => ({
-  ...(await real<typeof import('../adapters/vault-builder.js')>()),
+  ...(await real<typeof VaultBuilderModule>()),
   theVaultBuilder: async () => ({
     roundsOnChain: async () => {
       kr.standings += 1;
+      if (kr.standingHold !== null) await kr.standingHold;
       return { ['aa'.repeat(32)]: kr.round };
     }
   })
 }));
 vi.mock('../adapters/recovery.js', async (real) => ({
-  ...(await real<typeof import('../adapters/recovery.js')>()),
+  ...(await real<typeof RecoveryModule>()),
   readRecordsStates: async () => {
     kr.recordReads += 1;
     return kr.records;
   }
 }));
 vi.mock('../adapters/recovery-window.js', async (real) => ({
-  ...(await real<typeof import('../adapters/recovery-window.js')>()),
+  ...(await real<typeof RecoveryWindowModule>()),
   readRecoveryWindow: async () => kr.window
 }));
 vi.mock('../adapters/company-records.js', async (real) => ({
-  ...(await real<typeof import('../adapters/company-records.js')>()),
+  ...(await real<typeof CompanyRecordsModule>()),
   readCompany: async () => {
     kr.reads += 1;
     return { of: 'open', id: 'c-1', name: 'Northwind', signers: [], proposals: { of: 'read', value: [] } };
   }
 }));
 vi.mock('../adapters/session.js', async (real) => ({
-  ...(await real<typeof import('../adapters/session.js')>()),
+  ...(await real<typeof SessionModule>()),
   companyNamesFor: async () => new Map()
 }));
 
@@ -89,11 +98,11 @@ const { SessionProvider } = await import('../session.js');
 const { CompanyRecordsProvider } = await import('../records/company-records.js');
 
 (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
+  observe = () => undefined;
+  unobserve = () => undefined;
+  disconnect = () => undefined;
 };
-Element.prototype.scrollIntoView ??= function scrollIntoView() {};
+Element.prototype.scrollIntoView ??= () => undefined;
 Element.prototype.hasPointerCapture ??= function hasPointerCapture() {
   return false;
 };
@@ -117,8 +126,16 @@ const session = () => ({
   choose: vi.fn(),
   signOut: vi.fn(),
   mac: true,
-  companiesChanged: vi.fn(async () => {})
+  companiesChanged: vi.fn(async () => undefined)
 });
+const settle = async () => {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
+  });
+};
 const draw = async () => {
   render(
     <KitProvider languages={LANGUAGES} pick="en">
@@ -131,16 +148,18 @@ const draw = async () => {
   );
   await settle();
 };
-const settle = async () => {
-  await act(async () => {
-    await Promise.resolve();
-    await Promise.resolve();
-    await new Promise((r) => setTimeout(r, 0));
-    await new Promise((r) => setTimeout(r, 0));
-  });
-};
 const q = (s: string): HTMLElement | null => document.body.querySelector(s);
 const text = (s: string): string => q(s)?.textContent ?? '';
+const button = (s: string): HTMLButtonElement => {
+  const found = q(s);
+  if (!(found instanceof HTMLButtonElement)) throw new Error(`no button at ${s}`);
+  return found;
+};
+const fileInput = (): HTMLInputElement => {
+  const found = q('[data-recovery-file]');
+  if (!(found instanceof HTMLInputElement)) throw new Error('no file input');
+  return found;
+};
 /** A press, and the wait until the wallet's work for it is over (the first one loads the file's code, which takes a moment). */
 const press = async (selector: string) => {
   fireEvent.click(q(selector)!);
@@ -158,6 +177,8 @@ const told = (over: Record<string, string | number> = {}) => ({
   salt: 'bb'.repeat(32),
   latest: String(SOON),
   lastRecovery: 'cc'.repeat(32),
+  batch: 'ab'.repeat(32),
+  raisedAt: '1793700000000',
   resumesFrom: 'dd'.repeat(32),
   root: 'ee'.repeat(32),
   seq: 4,
@@ -187,6 +208,8 @@ beforeEach(() => {
   kr.hold = null;
   kr.reads = 0;
   kr.standings = 0;
+  kr.standingHold = null;
+  kr.standingRelease = null;
   kr.records = { of: 'unreadable' };
   kr.recordReads = 0;
   kr.round = { held: 'open', approvals: 1, needed: 2 };
@@ -197,7 +220,7 @@ beforeEach(() => {
     saved.blobs.push(b);
     return 'blob:recovery';
   }) as typeof URL.createObjectURL;
-  URL.revokeObjectURL = (() => {}) as typeof URL.revokeObjectURL;
+  URL.revokeObjectURL = () => undefined;
   vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
     saved.names.push(this.download);
   });
@@ -238,7 +261,7 @@ describe('raising', () => {
     const before = Math.floor(Date.now() / 1000);
     await press('[data-action=raise-recovery]');
     expect(kr.acts).toHaveLength(1);
-    expect(kr.acts[0]).toMatchObject({ name: 'recovery', record: 'c-1', company: 'label-1', step: 'raise' });
+    expect(kr.acts[0]).toMatchObject({ name: 'recovery', record: 'c-1', company: LABEL, step: 'raise' });
     const latest = Number(kr.acts[0]!['latest']);
     expect(latest - before).toBeGreaterThanOrEqual(3 * 86400);
     expect(latest - before).toBeLessThan(3 * 86400 + 60);
@@ -248,7 +271,7 @@ describe('raising', () => {
   it('with no window in force offers only times within the window a device then holds, and says so', async () => {
     await draw();
     const offered = [...document.body.querySelectorAll('[data-within]')].map((b) => b.getAttribute('data-within'));
-    expect(offered).toEqual(['hour', 'day', 'three-days', 'six-days']);
+    expect(offered).toEqual(['hour', 'day', 'three-days', 'six-days', 'longest']);
     expect(text('[data-window-in-force]')).toBe(words('recovery.window.unchosen', { length: '7 days' }));
   });
 
@@ -281,6 +304,23 @@ describe('raising', () => {
     expect(kr.standings).toBeGreaterThan(0);
   });
 
+  /* RED WHEN: the page goes on showing the standing read before a press while the chain is read again after it. */
+  it('says it is reading again, not the standing it held, while the chain is read after a press', async () => {
+    await draw();
+    await press('[data-action=raise-recovery]');
+    expect(text('[data-recovery-standing]')).toBe(words('recovery.standing.open', { approvals: 1, needed: 2 }));
+    kr.standingHold = new Promise<void>((r) => {
+      kr.standingRelease = r;
+    });
+    kr.round = { held: 'open', approvals: 2, needed: 2 };
+    await press('[data-action=approve-recovery]');
+    expect(q('[data-recovery-standing=reading]')).not.toBeNull();
+    kr.standingRelease?.();
+    await waitFor(() =>
+      expect(text('[data-recovery-standing]')).toBe(words('recovery.standing.open', { approvals: 2, needed: 2 }))
+    );
+  });
+
   /* RED WHEN: a raise the wallet stopped after raising loses the file, or the stop is worded as if nothing had been raised. */
   it('keeps the file of a recovery the wallet raised and then stopped on', async () => {
     kr.ended = stopped('act.recovery.why.no-dust', { outcome: told() });
@@ -293,7 +333,7 @@ describe('raising', () => {
 
   /* RED WHEN: a press while the wallet is open can start another, or the steps the wallet reports are not shown. */
   it("shows the wallet's steps and lets no second press start while one runs", async () => {
-    let release: () => void = () => {};
+    let release: () => void = () => undefined;
     kr.hold = new Promise<void>((r) => {
       release = r;
     });
@@ -302,7 +342,7 @@ describe('raising', () => {
     fireEvent.click(q('[data-action=raise-recovery]')!);
     await settle();
     expect(text('[data-working]')).toBe(words('signers.working.step', { step: 1, steps: 3 }));
-    expect((q('[data-action=raise-recovery]') as HTMLButtonElement).disabled).toBe(true);
+    expect(button('[data-action=raise-recovery]').disabled).toBe(true);
     fireEvent.click(q('[data-action=raise-recovery]')!);
     await settle();
     expect(kr.acts).toHaveLength(1);
@@ -406,7 +446,8 @@ describe('the file', () => {
     await raised();
     await press('[data-action=save-recovery-file]');
     expect(saved.names).toEqual(['recovery-aaaaaaaa.json']);
-    const file = JSON.parse(await saved.blobs[0]!.text()) as Record<string, unknown>;
+    const parsed: unknown = JSON.parse(await saved.blobs[0]!.text());
+    const file = typeof parsed === 'object' && parsed !== null ? Object.fromEntries(Object.entries(parsed)) : {};
     expect(file).toMatchObject({
       company: 'c-1',
       chainId: 'aa'.repeat(32),
@@ -419,6 +460,7 @@ describe('the file', () => {
       'change',
       'company',
       'format',
+      'raisedAt',
       'resumesFrom',
       'salt',
       'summary'
@@ -437,7 +479,7 @@ describe('the file', () => {
     kr.round = { held: 'open', approvals: 2, needed: 3 };
     await draw();
     expect(q('[data-recovery-held] [data-slot=empty-state]')).not.toBeNull();
-    const input = q('[data-recovery-file]') as HTMLInputElement;
+    const input = fileInput();
     await act(async () => {
       fireEvent.change(input, {
         target: { files: [new File([text0], 'recovery.json', { type: 'application/json' })] }
@@ -453,7 +495,7 @@ describe('the file', () => {
   /* RED WHEN: a file that is not a recovery of this company opens, or its refusal is worded as another reason. */
   it('refuses a file that is not a recovery of this company, in words', async () => {
     await draw();
-    const input = q('[data-recovery-file]') as HTMLInputElement;
+    const input = fileInput();
     await act(async () => {
       fireEvent.change(input, { target: { files: [new File(['not json'], 'x.json')] } });
     });
@@ -464,8 +506,7 @@ describe('the file', () => {
 
   /* RED WHEN: the screen says a recovery stands, or lets Approve and Carry out be pressed, when the chain shows it no longer open or its time passed; or says the chain is unread as if it were not. */
   it('shows what the chain holds, and turns off Approve and Carry out where the chain says there is nothing to do', async () => {
-    const buttons = () =>
-      ['approve-recovery', 'carry-out-recovery'].map((a) => (q(`[data-action=${a}]`) as HTMLButtonElement).disabled);
+    const buttons = () => ['approve-recovery', 'carry-out-recovery'].map((a) => button(`[data-action=${a}]`).disabled);
     const shownFor = async (round: unknown) => {
       cleanup();
       kr.round = round;
@@ -493,8 +534,7 @@ const quiet = {
   checkedFrom: null,
   recovered: null,
   notYetAnchored: 0,
-  passedOver: [],
-  notApplied: []
+  passedOver: []
 };
 const SEAT = 'ab'.repeat(32);
 const states = async (value: Record<string, unknown>) => {
@@ -508,7 +548,7 @@ describe("the company's records, each state in its own words", () => {
     await draw();
     expect(text('[data-records-state=unread]')).toBe(words('recovery.records.unread'));
     expect(q('[data-records-state=stopped]')).toBeNull();
-    expect(text('[data-recovery-horizon]')).toBe(words('recovery.horizon', { days: 30 }));
+    expect(text('[data-recovery-horizon]')).toBe(words('recovery.horizon', { days: 7 }));
   });
 
   /* RED WHEN: a quiet read hides where the check began or says there is a stop, or batch -1 is said as a batch. */
@@ -571,18 +611,16 @@ describe("the company's records, each state in its own words", () => {
     );
   });
 
-  /* RED WHEN: what a recovery gave up is said as the service's act, or not said; or a version passed over, a change not applied or a record not yet anchored is said as missing, or not counted. */
-  it("says what a recovery gave up as the signers' act, and the versions passed over, the changes not applied and the records not yet anchored", async () => {
+  /* RED WHEN: what a recovery gave up is said as the service's act, or not said; or a version passed over or a record not yet anchored is said as missing, or not counted. */
+  it("says what a recovery gave up as the signers' act, and the versions passed over and the records not yet anchored", async () => {
     await states({
       recovered: { resumedFrom: 4, gaveUpTo: 6 },
       notYetAnchored: 3,
-      passedOver: [3, 5],
-      notApplied: [6]
+      passedOver: [3, 5]
     });
     expect(text('[data-records-state=recovered]')).toBe(words('recovery.records.recovered', { from: 4, to: 6 }));
     expect(text('[data-records-state=not-yet-anchored]')).toBe(words('recovery.records.notYetAnchored', { count: 3 }));
     expect(text('[data-records-state=passed-over]')).toBe(`${words('recovery.records.passedOver', { count: 2 })} 3 5`);
-    expect(text('[data-records-state=not-applied]')).toBe(`${words('recovery.records.notApplied', { count: 1 })} 6`);
     cleanup();
     await states({ notYetAnchored: 1, passedOver: [2] });
     expect(text('[data-records-state=not-yet-anchored]')).toBe(words('recovery.records.notYetAnchored', { count: 1 }));

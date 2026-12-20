@@ -1,35 +1,24 @@
-/**
- * **A PAYMENT OUT OF A VAULT WHILE IT IS ON ITS WAY**: what this device keeps of
- * it, the doors a payment out is built with, the failures that name it, a note
- * as the vault worker is handed one, and until when it can still land.
- */
+/** A payment out of a vault while it is on its way: what this device keeps of it, its doors, its failures and when it can
+ * still land. */
 import type { Hex } from '../../../src/core/crypto.js';
 import type { Note } from '../../../src/midnight/vault-notes.js';
-import type { NoteOnTheWire } from './vault-builder.js';
-import type { VaultBuilderClient } from './vault-worker-client.js';
 import type { KeptOnThisDevice } from './in-flight-on-this-device.js';
+import type { NoteOnTheWire } from './vault-builder.js';
 import { type ChainHereDoors, type PoolDoors } from './vault-doors.js';
-import { timeShown } from './vault-step-reads.js';
-import { DEPOSIT_CLOCKS_MAY_DIFFER_MS, DEPOSIT_TIME_TO_LIVE_MS } from './vault-private-deposit.js';
 import type { RebuildDoors } from './vault-notes-here.js';
+import { DEPOSIT_CLOCKS_MAY_DIFFER_MS, DEPOSIT_TIME_TO_LIVE_MS } from './vault-private-deposit.js';
+import { timeShown } from './vault-step-reads.js';
+import type { VaultBuilderClient } from './vault-worker-client.js';
 
 /* ------------------------------------------------------------ a payment out */
 
-/**
- * **A PRIVATE PAYMENT THIS DEVICE HAS HANDED OVER TO BE SENT AND HAS NOT YET
- * RECORDED.** Kept on this device, sealed under the signer's own key, from
- * just before the send until the vault's record shows it. It keeps what
- * nothing else can give back: the coin the payment returns to the vault, read
- * when the payment was built, or, for a payment that returns none, its own
- * transaction's identifiers, by which alone the chain says it landed. Without
- * them, a payment that landed while this page was not watching leaves nothing
- * anyone can name it by.
- */
+/** A private payment handed over to be sent and not yet in the vault's record, sealed on this device until it is. It keeps
+ * what nothing else gives back: the change coin, or its transaction's identifiers, the only names a landed payment has. */
 export interface PaymentInFlight {
   /** The note the payment spends first. */
   readonly spent: { readonly nonce: Hex; readonly token: Hex; readonly value: string };
   /** Every further note it spends, in place order; absent or empty when it spends one. */
-  readonly further?: ReadonlyArray<{ readonly nonce: Hex; readonly token: Hex; readonly value: string }>;
+  readonly further?: readonly { readonly nonce: Hex; readonly token: Hex; readonly value: string }[];
   readonly amount: string;
   /** What the payment gives back to the vault, or `null` when it spends the note exactly; a merge's one coin. */
   readonly change: NoteOnTheWire | null;
@@ -39,12 +28,8 @@ export interface PaymentInFlight {
   readonly recordedAt: number;
   readonly txRef: string;
   readonly transactionHash: string | null;
-  /**
-   * For a payment that keeps no change, read before the send from the transaction handed over to be sent: every
-   * identifier the chain can be asked about it by (binding it and merging a fee into it leave each one as it was).
-   * Absent on a step that keeps a coin. A payment that keeps no coin and whose record lacks them cannot name its own
-   * transaction, so it is never recorded as landed.
-   */
+  /** Every identifier the chain knows the sent transaction by, read before the send, on a payment that keeps no change.
+   * Without them such a payment cannot name its transaction, so it is never recorded as landed. */
   readonly identifiers?: readonly string[];
   /** The same transaction's earliest time to live, in milliseconds since the epoch: after it, it can no longer land. */
   readonly timeToLive?: number;
@@ -65,14 +50,8 @@ export interface PayoutDoors extends PoolDoors {
   readonly seatHere: RebuildDoors['seatHere'];
 }
 
-/**
- * **AN EARLIER PAYMENT OUT OF THIS VAULT FROM THIS BROWSER IS NOT IN THE
- * VAULT'S RECORD YET, AND CAN STILL BE.** No note is chosen for another: the
- * vault's record does not yet say which notes are left. `unread` when it is
- * held because something on the chain could not be read: then it stays held
- * until the chain can be read, whatever the time, and the words never name a
- * time after which it is let go.
- */
+/** An earlier payment out of this vault from this browser is not in its record yet and can still be, so no other note is
+ * chosen. `unread`: held because the chain could not be read, so held until it can, whatever the time. */
 export class PaymentStillInFlight extends Error {
   readonly unread: boolean;
   constructor(
@@ -98,10 +77,7 @@ export class PaymentStillInFlight extends Error {
   }
 }
 
-/**
- * **ANOTHER TAB OF THIS BROWSER STARTED A PAYMENT OUT OF THIS VAULT A MOMENT
- * AGO.** This one stops before it is sent.
- */
+/** Another tab of this browser started a payment out of this vault a moment ago, so this one stops before it is sent. */
 export class PaymentStartedElsewhere extends Error {
   constructor(readonly vault: Hex) {
     super(
@@ -113,12 +89,8 @@ export class PaymentStartedElsewhere extends Error {
   }
 }
 
-/**
- * **THE PAYMENT MAY HAVE BEEN SENT, AND THIS DEVICE HAS NOT SEEN IT LAND.** The
- * money may have moved. Raised for every failure after the service began
- * sending, whatever it was, so no screen reads it as a payment that did not
- * happen.
- */
+/** The payment may have been sent and this device has not seen it land. Raised for every failure once sending began, so no
+ * screen reads it as a payment that did not happen. */
 export class PaymentNotYetSeen extends Error {
   constructor(
     readonly vault: Hex,
@@ -136,11 +108,8 @@ export class PaymentNotYetSeen extends Error {
   }
 }
 
-/**
- * **THE PAYMENT LANDED, AND THE VAULT'S RECORD WAS NOT WRITTEN.** The person is
- * paid. The sealed note of the payment is kept, and the next look from this
- * browser writes the record.
- */
+/** The payment landed and the vault's record was not written: the person is paid, and the sealed note of the payment is
+ * kept for the next look from this browser to write the record. */
 export class PaymentLandedUnrecorded extends Error {
   constructor(
     readonly vault: Hex,
@@ -157,11 +126,8 @@ export class PaymentLandedUnrecorded extends Error {
   }
 }
 
-/**
- * **A TRANSACTION UNDER THIS PAYMENT'S NAME IS ON THE CHAIN, AND IT IS NOT THE
- * PAYMENT THIS DEVICE BUILT.** Nothing is recorded from it, and waiting will not
- * change what it says.
- */
+/** A transaction under this payment's name is on the chain and is not the payment this device built: nothing is recorded
+ * from it, and waiting will not change what it says. */
 export class PaymentNotAsBuilt extends Error {
   constructor(
     readonly vault: Hex,
@@ -178,11 +144,8 @@ export class PaymentNotAsBuilt extends Error {
   }
 }
 
-/**
- * **A PAYMENT THE CHAIN REFUSED.** Its own transaction is on the chain, and the
- * part of it that carries this vault's payout did not take effect, so no money
- * left the vault by it. It is let go at once.
- */
+/** A payment the chain refused: its transaction is on the chain, its payout from this vault did not take effect, so no
+ * money left by it and it is let go at once. */
 export class PaymentRefusedOnChain extends Error {
   constructor(
     readonly vault: Hex,
@@ -204,16 +167,12 @@ export const wireOf = (n: Note): NoteOnTheWire => ({
   value: n.value.toString(),
   ...(n.createdIn === undefined ? {} : { createdIn: n.createdIn })
 });
-export type NoteAsHex = { readonly nonce: Hex; readonly token: Hex; readonly value: string; readonly createdIn?: Hex };
-export const noteOf = (wire: NoteOnTheWire): Note => {
-  const n = wire as unknown as NoteAsHex;
-  return {
-    nonce: n.nonce,
-    token: n.token,
-    value: BigInt(n.value),
-    ...(n.createdIn === undefined ? {} : { createdIn: n.createdIn })
-  };
-};
+export const noteOf = (n: NoteOnTheWire): Note => ({
+  nonce: n.nonce,
+  token: n.token,
+  value: BigInt(n.value),
+  ...(n.createdIn === undefined ? {} : { createdIn: n.createdIn })
+});
 
 /** What a payment kept on this device left, once it is settled. */
 export type PaymentSettled =
@@ -223,12 +182,8 @@ export type PaymentSettled =
 /** The one circuit of the vault a payment out of it calls. */
 export const A_PAYOUT: readonly string[] = ['payout'];
 
-/**
- * **UNTIL WHEN A PAYMENT ON ITS WAY CAN STILL LAND.** Never before
- * `DEPOSIT_TIME_TO_LIVE_MS` after it was kept; for a record that kept its own
- * transaction's time to live, never before that time plus the one margin for
- * clocks that differ (`DEPOSIT_CLOCKS_MAY_DIFFER_MS`).
- */
+/** Until when a payment on its way can still land: never before the deposit time to live after it was kept, nor before its
+ * own transaction's time to live, when kept, plus the margin for clocks that differ. */
 export const paymentLandsBy = (p: PaymentInFlight): number => {
   const kept = p.recordedAt + DEPOSIT_TIME_TO_LIVE_MS;
   return typeof p.timeToLive === 'number' && Number.isFinite(p.timeToLive)

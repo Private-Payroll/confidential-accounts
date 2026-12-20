@@ -1,27 +1,26 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
-import type { ActEnded, ActingChannel } from 'midnight-identity/profile/channel';
+import type { ActingChannel } from 'midnight-identity/profile/channel';
 import type { ActRequest, KeyringRequest } from 'midnight-identity/profile/request';
-import { fromHex, toHex } from '../../../../src/core/crypto.js';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { sealKeyring } from '../../../../packages/web-shared/src/keyring-blob.js';
+import { aKeptSeatInvitation } from '../../../../packages/web-shared/src/saved-entries.test-support.js';
+import { fromHex, toHex } from '../../../../src/core/crypto.js';
+import { bodyField } from '../../../../src/testing/answer-body.js';
 import type { KeyringMark, KeyringMarks } from '../keyring/held-keyring.js';
 import { checkedChannel, forgetWatched, SecretWouldCross } from '../keyring/nothing-secret-crosses.js';
+import type * as readForThePageModule from '../keyring/read-for-the-page.js';
 import { keysReadForThePage } from '../keyring/read-for-the-page.js';
 import { keyringParentFor, keyringSealKeyFor } from '../keyring/seal-key.js';
 import type { ActionDefinition, ActionStep, Held } from './definition.js';
 import { runAction } from './run.js';
 
-/*
- * **NO SECRET OF THE SAVED KEYS REACHES THE PAGE, HOWEVER THE CODE THAT BUILT THE MESSAGE GOT HOLD OF IT.** Every
- * message the wallet sends the page is checked for the bytes of a secret it opened - a seat's signing secret, wrapping
- * secret or blinding, the seal key or its parent - and one that holds any is not sent: an action stops at that step, an
- * end answer goes out with nothing in it but that it stopped, and a keyring answer is not given. Each secret below is
- * put in by value, as no check of names could see it.
- */
+// No secret of the saved keys reaches the page, however the message got hold of it: one holding a secret's bytes is
+// not sent. Each secret below is put in by value, as no check of names could see it.
 
 const leak = vi.hoisted(() => ({ atTheEnd: false }));
 vi.mock('../keyring/read-for-the-page.js', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../keyring/read-for-the-page.js')>();
+  const real = await importOriginal<typeof readForThePageModule>();
   return {
     ...real,
     /* A read for the end answer that carries a whole seat, by value, when a test plants it. */
@@ -53,7 +52,7 @@ const sealed = () => ({
     {
       accounts: { acc_A: SEAT },
       seatInvitationsKept: {
-        ['ab'.repeat(32)]: { company: 'acc_A', id: 'ab'.repeat(32), token: INVITE_TOKEN, link: 'l', offer: {} as never }
+        ['ab'.repeat(32)]: aKeptSeatInvitation('ab'.repeat(32), INVITE_TOKEN)
       },
       roleChangesKept: {
         'acc_A|x': { accountId: 'acc_A', leaf: 'x', coinPublicKey: 'c', role: 'approver', token: ROLE_TOKEN }
@@ -73,7 +72,7 @@ const request = (name: 'give-vault-keys' | 'add-signer-by-code' = 'give-vault-ke
   nonce: 'n1',
   expiresAt: START + 20 * 60_000,
   hearsProgress: true,
-  intent: { name: name as never, fields: {} },
+  intent: { name, fields: {} },
   person: 'usr_a',
   keyring: sealed()
 });
@@ -90,7 +89,7 @@ const marks = (): KeyringMarks => {
 /** A page that records everything it is handed. */
 const aPage = () => {
   const handed: string[] = [];
-  const ended: ActEnded[] = [];
+  const ended: Parameters<ActingChannel['answer']>[0][] = [];
   const channel: ActingChannel = {
     step: () => true,
     relay: async (_at, tx) => {
@@ -103,16 +102,16 @@ const aPage = () => {
     },
     call: async (_at, method, path, body) => {
       handed.push(`${method} ${path} ${body ?? ''}`);
-      return { of: 'called', status: 200, body: null } as never;
+      return { of: 'answered', status: 200, body: null };
     },
     answer: (a) => {
-      ended.push(a as ActEnded);
+      ended.push(a);
       return true;
     },
     refuse: () => true,
     progress: () => true,
     over: () => false,
-    stop: () => {}
+    stop: () => undefined
   };
   return { channel, handed, ended };
 };
@@ -205,7 +204,7 @@ describe('NO SECRET OF THE SAVED KEYS REACHES THE PAGE', () => {
     /* RED WHEN: the end answer is sent as built, seat and all. */
     expect(page.ended).toHaveLength(1);
     expect(page.ended[0]).toMatchObject({ ended: 'stopped', why: 'step-failed' });
-    expect(page.ended[0]!.keys).toBeUndefined();
+    expect(bodyField(page.ended[0], 'keys')).toBeUndefined();
     noSecretIn(JSON.stringify(page.ended));
     expect(end.ended).toEqual(page.ended[0]);
   });
@@ -213,7 +212,7 @@ describe('NO SECRET OF THE SAVED KEYS REACHES THE PAGE', () => {
   it("a keyring answer holding a seat, or the seal key's parent, is not given", () => {
     const page = aPage();
     const channel = checkedChannel(page.channel);
-    const ask = {
+    const ask: KeyringRequest = {
       schema: 'midnight-identity/disclosure-request/v1',
       kind: 'keyring',
       requester: REQUESTER,
@@ -226,21 +225,22 @@ describe('NO SECRET OF THE SAVED KEYS REACHES THE PAGE', () => {
       account: null,
       drawLabel: false,
       keyring: sealed()
-    } as unknown as KeyringRequest;
+    };
     const here = keysReadForThePage({ identity, request: ask, marks: marks() })!;
     const answer = { schema: 'midnight-identity/keyring-release/v1', read: here.read };
+    // Answers of shapes the type refuses, handed in as a page-side caller outside the type system could; the check reads
+    // only what an answer carries.
+    const handIn = (value: unknown): unknown => Reflect.apply(channel.answer, channel, [value]);
     /* RED WHEN: the outgoing check is taken away, so an answer built with a seat in it is handed over. */
-    expect(() => channel.answer({ ...answer, read: { ...here.read, seats: { acc_A: SEAT } } } as never)).toThrow(
+    expect(() => handIn({ ...answer, read: { ...here.read, seats: { acc_A: SEAT } } })).toThrow(SecretWouldCross);
+    expect(() => handIn({ ...answer, holder: toHex(keyringParentFor(identity)).toUpperCase() })).toThrow(
       SecretWouldCross
     );
-    expect(() =>
-      channel.answer({ ...answer, holder: toHex(keyringParentFor(identity)).toUpperCase() } as never)
-    ).toThrow(SecretWouldCross);
     expect(page.ended).toEqual([]);
     /* The answer as the wallet builds it goes, and the ask is over: what was watched is forgotten. */
-    expect(channel.answer(answer as never)).toBe(true);
+    expect(handIn(answer)).toBe(true);
     expect(page.ended).toHaveLength(1);
-    expect(() => channel.answer({ seats: { acc_A: SEAT } } as never)).not.toThrow();
+    expect(() => handIn({ seats: { acc_A: SEAT } })).not.toThrow();
   });
 
   it('an invitation token kept in the saved keys is not sent to the page, however it is carried', async () => {

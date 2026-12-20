@@ -1,23 +1,24 @@
-import { describe, expect, it } from 'vitest';
+/* A company is founded in the wallet: its seat and first pay key made from the wallet's words for the label it drew,
+ * the founding signed with the seat, and both kept in the saved keys it seals again before anything is sent. */
 import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
-import { seatKeysFor } from 'midnight-identity/profile/seat-keys';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import type { KeyringRequest } from 'midnight-identity/profile/request';
-import { toHex, unwrapKey } from '../../../../src/core/crypto.js';
-import { foundingStateRefusal, openStateRecord } from '../../../../src/core/founding-state.js';
-import { verifiedCompanyFiler } from '../../../../src/midnight/sealed-record-wire.js';
+import { firstPayKeyFor, seatKeysFor } from 'midnight-identity/profile/seat-keys';
+import { describe, expect, it } from 'vitest';
+
+import { pureCircuits as vault } from '../../../../contracts/managed-vault/contract/index.js';
 import { openKeyring, sealKeyring } from '../../../../packages/web-shared/src/keyring-blob.js';
+import { fromHex, HEX64, toHex, unwrapKey } from '../../../../src/core/crypto.js';
+import { foundingStateRefusal, openStateRecord } from '../../../../src/core/founding-state.js';
+import { assetBlindingOf } from '../../../../src/midnight/commitments.js';
+import { payKeyCommitmentOf } from '../../../../src/midnight/pay-key-commitment.js';
+import { verifiedCompanyFiler } from '../../../../src/midnight/sealed-record-wire.js';
 import { foundTheCompanyInTheWallet, NotFoundedHere } from './found-company.js';
 import { foundingSeatOf } from './founding-seat.js';
 import type { KeyringMark, KeyringMarks } from './held-keyring.js';
 import { keyringSealKeyFor } from './seal-key.js';
 
-/*
- * A NEW COMPANY IS FOUNDED IN THE WALLET: the founding seat made from the wallet's words for the label it drew, the
- * founding roster and state signed with it, and the seat and the founding written into the person's saved keys,
- * sealed again under the wallet's key for them. What the page gets back is the founding and the sealed saved keys.
- */
 const PAGE = 'https://app.payroll.example';
 const secret = newSecret();
 const identity = identityFromSecret(secret);
@@ -65,11 +66,9 @@ describe('A COMPANY IS FOUNDED IN THE WALLET', () => {
     });
     expect(verifiedCompanyFiler(done.founded.roster)).toBe(seat.signingPublicKey);
     expect(foundingStateRefusal(done.founded.state, done.accountId, seat.signingPublicKey)).toBeNull();
-    const companyKey = unwrapKey(done.founded.account.wrappedKeys[0] as never, seat.wrappingSecret);
-    expect(String(openStateRecord(done.founded.state, companyKey as never).blinding.payRecordKey)).toMatch(
-      /^[0-9a-f]{64}$/u
-    );
-    const kept = openKeyring(done.sealed as never, KEY as never);
+    const companyKey = unwrapKey(done.founded.account.wrappedKeys[0]!, seat.wrappingSecret);
+    expect(String(openStateRecord(done.founded.state, companyKey).blinding.payRecordKey)).toMatch(HEX64);
+    const kept = openKeyring(done.sealed, KEY).keyring;
     expect(kept.accounts[done.accountId]).toMatchObject({
       signerId: done.founded.seat.signerId,
       signingSecret: seat.signingSecret,
@@ -87,6 +86,26 @@ describe('A COMPANY IS FOUNDED IN THE WALLET', () => {
     expect(done.ifVersion).toBe(0);
   });
 
+  /* RED WHEN: the first pay key is not the one the words and the label make again, is not one field element, or is not
+   * in the saved keys the founding seals, beside the asset blinding and the commitment derived from it. */
+  it('keeps the first pay key, made again from the words and the label, in the saved keys before anything is sent', async () => {
+    const label = drawCompanyLabel();
+    const done = await foundTheCompanyInTheWallet({ identity, request: ask(), label, marks: marks() });
+    const key = toHex(firstPayKeyFor(identity, label));
+    expect(vault.isNonceSecretShape(fromHex(key))).toBe(true);
+    const creation = openKeyring(done.sealed, KEY).keyring.creations?.[done.accountId];
+    expect(creation).toMatchObject({ made: false, deploy: null, signed: null });
+    const founding = creation!.request.founding;
+    const seat = await foundingSeatOf(identity, label);
+    const { blinding } = openStateRecord(
+      founding.state,
+      unwrapKey(founding.account.wrappedKeys[0]!, seat.wrappingSecret)
+    );
+    expect(blinding.payRecordKey).toBe(key);
+    expect(blinding.assetBlinding).toBe(assetBlindingOf(key));
+    expect(founding.start.payKeyCommitment).toBe(payKeyCommitmentOf(key));
+  });
+
   /* RED WHEN: a founding seals over the saved keys handed in instead of beside what they hold, or ignores the version they were handed at. */
   it('writes the new seat beside every seat already kept, one write on, over the version handed in', async () => {
     const held = sealKeyring(
@@ -101,16 +120,16 @@ describe('A COMPANY IS FOUNDED IN THE WALLET', () => {
           }
         },
         counter: 4
-      } as never,
-      KEY as never
+      },
+      KEY
     );
     const done = await foundTheCompanyInTheWallet({
       identity,
-      request: ask({ keyring: { sealed: held.sealed as never, version: 7 } }),
+      request: ask({ keyring: { sealed: held.sealed, version: 7 } }),
       label: drawCompanyLabel(),
       marks: marks()
     });
-    const kept = openKeyring(done.sealed as never, KEY as never);
+    const kept = openKeyring(done.sealed, KEY).keyring;
     expect(Object.keys(kept.accounts).sort()).toEqual(['acc_old', done.accountId].sort());
     /* Sealed once at 5 to be handed in, so the founding is the write after it. */
     expect((kept as { counter?: number }).counter).toBe(6);
@@ -131,15 +150,15 @@ describe('A COMPANY IS FOUNDED IN THE WALLET', () => {
   /* RED WHEN: saved keys older than ones this device has opened are founded over, which would drop a seat they no longer hold. */
   it('refuses saved keys older than ones this device has opened', async () => {
     const m = marks();
-    m.raise('usr_a', { counter: 9, digest: 'ab'.repeat(32) as never });
-    const held = sealKeyring({ accounts: {}, counter: 2 } as never, KEY as never);
+    m.raise('usr_a', { counter: 9, digest: 'ab'.repeat(32) });
+    const held = sealKeyring({ accounts: {}, counter: 2 }, KEY);
     await expect(
       foundTheCompanyInTheWallet({
         identity,
-        request: ask({ keyring: { sealed: held.sealed as never, version: 1 } }),
+        request: ask({ keyring: { sealed: held.sealed, version: 1 } }),
         label: drawCompanyLabel(),
         marks: m
       })
-    ).rejects.toThrow(/older copy/u);
+    ).rejects.toThrow(/not the copy this wallet last opened/u);
   });
 });

@@ -10,19 +10,19 @@ import {
 } from '../../../src/core/run-raising.js';
 import type { PayrollRun, RunPayout, SealedProposal } from '../../../src/core/types.js';
 import type { RoundOnThePage } from './governed-call-on-device.js';
+import { LegNotRaisedHere, type LegRaiseDoors } from './leg-raise-doors.js';
+import { writtenProvedAndFiled } from './raise-written-here.js';
 import {
   approvalsItsBandNeeds,
-  LegNotRaisedHere,
-  type LegRaiseDoors,
   madeAndCheckedHere,
+  payKeysByEpoch,
   paymentsTheVaultPays,
   raiseAsked,
   raised,
   refuseWhereNoVaultCanPay,
-  vouchedHere,
-  writtenProvedAndFiled
+  vouchedHere
 } from './run-raised-here.js';
-import { keptRunHere, proposalsListedHere, signedStateHere } from './run-rebuilt-here.js';
+import { keptRunHere, payKeyAt, type PayKeysHere, payKeysHere, proposalsListedHere } from './run-rebuilt-here.js';
 
 /**
  * A retry of exactly these people written down that the chain has never held is sent as itself, not raised again,
@@ -72,6 +72,13 @@ const refuseLeavesNotBuiltAgain = (named: string, leaves: readonly string[], rec
   }
 };
 
+/** The chain's pay keys held here, with the leg's key and the newest: a retry's people are made again under the newest. */
+const payKeysOfARetry = (state: PayKeysHere, legEpoch: number) => {
+  const onTheChain = state.payKeys;
+  const newest = onTheChain.length - 1;
+  return { onTheChain, newest, leg: payKeyAt(onTheChain, legEpoch), newer: payKeyAt(onTheChain, newest) };
+};
+
 /**
  * A retry of some of a leg's people, over a tree of only them at the leaves the leg gave them (`indices`, their places in
  * the leg); refused, with nothing written down, as a leg's raise is and when the leg cannot be retried for them.
@@ -108,22 +115,28 @@ export async function raiseRetryHere(
   const named = `the ${legName(leg, registry)} leg of run ${run.id}`;
   refuseALegOfOtherPeople(named, onTheLeg.length, recorded.leaves);
   /* The leg built again from its own record; whether this device would pay the people it names is a raise check, below. */
-  const state = await signedStateHere(records, accountId, key);
+  const state = await payKeysHere(records, accountId, key);
   const asset = assetOfLeg(leg) as AssetId;
-  const identity = { accountId, runId: recorded.runId, epoch: recorded.epoch };
+  const identity = { accountId, runId: recorded.runId, payKeyEpoch: recorded.payKeyEpoch };
+  const { onTheChain, newest, leg: legKey, newer } = payKeysOfARetry(state, identity.payKeyEpoch);
   const payRecords = recorded.records ?? payRecordsOf(run, onTheLeg);
   const whole = raised(() =>
     doors.runs.buildRun(
-      [...state.seeds],
       identity,
       [...recorded.facts],
       doors.runs.detailsOf,
-      { key: state.payKey as Hex, records: [...payRecords] },
+      { key: legKey, records: [...payRecords] },
       asset
     )
   );
   refuseLeavesNotBuiltAgain(named, whole.tree.leaves, recorded.leaves);
-  const retry = raised(() => doors.runs.buildRetryRun(whole, indices));
+  const retry = raised(() =>
+    doors.runs.buildRetryRun(whole, indices, {
+      payKeyEpoch: newest,
+      key: newer,
+      detailsOf: doors.runs.detailsOf
+    })
+  );
   const root = retry.tree.root;
   const payees = retry.tree.payees;
   refuseWhereNoVaultCanPay(doors, { root, vault, window }, now);
@@ -132,7 +145,7 @@ export async function raiseRetryHere(
       run,
       leg,
       indices,
-      { run: { root, payees }, leaves: retry.tree.leaves, identity },
+      { run: { root, payees }, leaves: retry.tree.leaves, identity: retry.identity },
       doors.runs.rootOfPayments
     )
   );
@@ -148,7 +161,7 @@ export async function raiseRetryHere(
   const made = await madeAndCheckedHere(
     doors,
     key,
-    { run, leg, vault, state },
+    { run, leg, vault, payKeys: onTheChain },
     {
       identity,
       facts: recorded.facts,
@@ -157,7 +170,8 @@ export async function raiseRetryHere(
       opensAt: input.opensAt,
       closesAt: input.closesAt,
       required,
-      retry: indices
+      retry: indices,
+      retryPayKeyEpoch: newest
     },
     { proposals, spendingPolicy: policy }
   );
@@ -196,6 +210,8 @@ export async function raiseRetryHere(
                 closesAt: window.closesAt,
                 vault,
                 required: BigInt(made.required),
+                payKeyEpoch: retry.identity.payKeyEpoch,
+                leaves: retry.tree.leaves,
                 proposalId,
                 proposedBy: doors.filing.seat,
                 at
@@ -206,7 +222,7 @@ export async function raiseRetryHere(
       };
       return {
         ...withRetry,
-        payslips: receiptsOf(withRetry, [...state.seeds], state.payKey as Hex, undefined, {
+        payslips: receiptsOf(withRetry, payKeysByEpoch(onTheChain), undefined, {
           company: doors.company.account,
           label: doors.company.label
         })

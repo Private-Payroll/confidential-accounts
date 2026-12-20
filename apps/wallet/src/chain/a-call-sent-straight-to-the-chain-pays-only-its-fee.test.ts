@@ -1,7 +1,8 @@
 /**
  * A call sent without our service submitting it has only its fee paid, by our fee sponsorship or by the person's own
- * DUST. The wallet and the sponsorship are stand-ins that read a call by its words; `handOverFor` reads which way goes.
+ * DUST. The calls are the ledger's own, named by words the test writes as their bytes; `handOverFor` reads which way goes.
  */
+import * as L from '@midnightntwrk/ledger-v9';
 import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import { DefaultForkSchedule } from '@midnightntwrk/wallet-sdk';
 import { identityFromWords } from 'midnight-identity';
@@ -10,42 +11,32 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { type ChainCall, handedOver, NotHandedOver } from '../../../../packages/web-shared/src/hand-over.js';
 import { messageOf } from '../../../../src/core/what-was-thrown.js';
+import {
+  dustSpentOn,
+  theFeeFor,
+  withItsFeeAdded
+} from '../../../../src/wiring/a-call-with-only-its-fee-added.test-support.js';
+import {
+  aCoinPaid,
+  aCoinSpent,
+  aPublicCoinToAPerson,
+  callsIn,
+  sending,
+  type Unproven
+} from '../../../../src/wiring/a-transaction-the-ledger-built.test-support.js';
 import type { StepContext } from '../actions/definition.js';
 import { handOverFor, handOverMarked } from '../actions/hand-over-in-the-wallet.js';
+import { facadeOf } from '../actions/own-wallet-double.test-support.js';
 import { viewsOfTheStep } from '../actions/step-views.test-support.js';
 import { fieldOf } from './fields-read-off-unknown-values.js';
-import {
-  type FeeAndSubmit,
-  type OwnWalletDoors,
-  type OwnWalletFacade,
-  straightFromTheOwnWallet
-} from './sent-straight-to-the-chain.js';
-
+import { type FeeAndSubmit, type OwnWalletDoors, straightFromTheOwnWallet } from './sent-straight-to-the-chain.js';
+type SubmittedTransaction = L.Transaction<L.SignatureEnabled, L.Proofish, L.Bindingish>;
 const ours = identityFromWords(TEST_MNEMONIC);
 const ACCOUNT = 'ac'.repeat(32);
 const VAULT = 'fa'.repeat(32);
 const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64');
 /* The person says yes when their own DUST is offered for a fee. */
 const YES: FeeAndSubmit = { offer: async () => true };
-
-const FACADE_CALLS = [
-  'state',
-  'adoptTransaction',
-  'estimateTransactionFee',
-  'balanceUnboundTransaction',
-  'signRecipe',
-  'finalizeRecipe',
-  'submitTransaction',
-  'revert'
-];
-
-/** A fake facade, held to having every call a fee payment makes and a DUST part. */
-const facadeOf = (fake: Record<string, unknown>): OwnWalletFacade => {
-  const hasEveryCall = (x: Record<string, unknown>): x is Record<string, unknown> & OwnWalletFacade =>
-    FACADE_CALLS.every((k) => typeof x[k] === 'function') && typeof x.dust === 'object';
-  if (!hasEveryCall(fake)) throw new Error('the fake facade lacks a call a fee payment makes');
-  return fake;
-};
 
 /** A call a table row names, some rows deliberately short of what the type asks, to see the wallet refuse them. */
 const chainCallOf = (row: unknown): ChainCall => {
@@ -78,56 +69,66 @@ const wireOf = (raw: Uint8Array): Wire => {
   if (!isWire(parsed)) throw new Error('the call is not words the fake ledger wrote');
   return parsed;
 };
-const intentOf = (actions: readonly unknown[], over: Record<string, unknown> = {}) => ({
-  actions,
-  guaranteedUnshieldedOffer: undefined,
-  fallibleUnshieldedOffer: undefined,
-  dustActions: undefined,
-  ...over
-});
+/** The same call with its intents' deadline moved to `ttl`: the ledger keeps its identifiers. */
+const withDeadline = (call: Unproven, ttl: Date): Unproven => {
+  const moved = L.Transaction.deserialize<L.SignatureEnabled, L.PreProof, L.PreBinding>(
+    'signature',
+    'pre-proof',
+    'pre-binding',
+    call.serialize()
+  );
+  const intents = moved.intents ?? new Map();
+  for (const [segment, intent] of intents) {
+    intent.ttl = ttl;
+    intents.set(segment, intent);
+  }
+  moved.intents = intents;
+  return moved;
+};
 
-/** The person's own wallet: the proven call read as the one call to `to` its words name; each send and undo logged. */
-const aWallet = (log: string[], made?: ReadonlyMap<string, unknown>): OwnWalletDoors => {
+/**
+ * The ledger's own transactions for the words a test wrote: each call built once for the calls, proof and
+ * binding its words name, and a sponsorship's answer that call with its fee added by the SDK's dust wallet and bound.
+ */
+const readByTheLedger = (made?: ReadonlyMap<string, SubmittedTransaction>) => {
+  const built = new Map<string, Unproven>();
+  const callOf = (t: Wire): Unproven => {
+    const calls = t.calls ?? [{ circuit: t.circuit ?? '', to: t.to ?? '' }];
+    const key = JSON.stringify([calls, t.proof ?? null, t.bound ?? null]);
+    const known = built.get(key) ?? callsIn(calls.map((c) => [c.to, c.circuit] as const));
+    built.set(key, known);
+    return known;
+  };
+  const finishedOf = (t: Wire): SubmittedTransaction => {
+    const call = t.ttl === undefined ? callOf(t) : withDeadline(callOf(t), new Date(t.ttl));
+    if (t.fee === undefined || t.fee.spends === 0)
+      return L.Transaction.deserialize('signature', 'pre-proof', 'binding', call.bind().serialize());
+    const slipped = t.fee.calls !== undefined || (t.fee.registrations ?? 0) > 0;
+    return withItsFeeAdded(
+      call,
+      slipped
+        ? {
+            calls: (t.fee.calls ?? []).map((c) => [c.to, c.circuit] as const),
+            dustRegistered: (t.fee.registrations ?? 0) > 0
+          }
+        : undefined
+    );
+  };
+  return (raw: Uint8Array, finished: boolean): SubmittedTransaction =>
+    made?.get(Buffer.from(raw).toString()) ?? (finished ? finishedOf(wireOf(raw)) : callOf(wireOf(raw)));
+};
+
+/** The person's own wallet: the proven call read as the ledger reads the call its words name; each send and undo logged. */
+const aWallet = (
+  log: string[],
+  made?: ReadonlyMap<string, SubmittedTransaction>,
+  estimated: bigint[] = []
+): OwnWalletDoors => {
+  const read = readByTheLedger(made);
   const ledger = {
     Transaction: {
-      deserialize: (_s: 'signature', _p: 'proof', _b: 'pre-binding' | 'binding', raw: Uint8Array) => {
-        if (made?.has(Buffer.from(raw).toString())) return made.get(Buffer.from(raw).toString());
-        const t = wireOf(raw);
-        const calls = t.calls ?? [{ circuit: t.circuit!, to: t.to! }];
-        /* Each call written out whole, its proof included, as the ledger writes a contract call. */
-        const call = (c: { circuit: string; to: string }) => ({
-          address: c.to,
-          entryPoint: c.circuit,
-          toString: () => `${c.to}:${c.circuit}:${t.proof ?? 'proof'}`
-        });
-        const intents = new Map<number, unknown>([[1, intentOf(calls.map(call), { ttl: new Date(t.ttl ?? 1) })]]);
-        if (t.fee !== undefined) {
-          intents.set(
-            2,
-            intentOf(
-              (t.fee.calls ?? []).map((c) => ({ address: c.to, entryPoint: c.circuit })),
-              {
-                dustActions: {
-                  spends: Array.from({ length: t.fee.spends }, () => 1),
-                  registrations: Array.from({ length: t.fee.registrations ?? 0 }, () => 1)
-                }
-              }
-            )
-          );
-        }
-        /* The identifiers the ledger would give it: the call's own, as it was bound, and the fee's when one was added. */
-        const identifiers = () => [
-          `id:${calls.map((c) => `${c.to}:${c.circuit}`).join(',')}:${t.proof ?? 'proof'}:${t.bound ?? 'as proven'}`,
-          ...(t.fee === undefined ? [] : ['id:fee'])
-        ];
-        return {
-          guaranteedOffer: undefined,
-          fallibleOffer: undefined,
-          intents,
-          imbalances: () => new Map(),
-          identifiers
-        };
-      }
+      deserialize: (_s: 'signature', _p: 'proof', b: 'pre-binding' | 'binding', raw: Uint8Array) =>
+        read(raw, b === 'binding')
     }
   };
   return {
@@ -145,25 +146,24 @@ const aWallet = (log: string[], made?: ReadonlyMap<string, unknown>): OwnWalletD
         },
         state: () => of({ activeProtocolVersion: DefaultForkSchedule.v9 }),
         /* A handle the facade adopts carries the transaction its bytes are, read as the ledger reads them. */
-        adoptTransaction: (bytes: Uint8Array) =>
-          ledger.Transaction.deserialize('signature', 'proof', 'pre-binding', bytes),
-        estimateTransactionFee: async () => 1n,
-        balanceUnboundTransaction: async (call: never, options: { tokenKindsToBalance?: 'all' | string[] }) => {
+        adoptTransaction: (bytes: Uint8Array, kind: 'Unbound' | 'Finalized') => read(bytes, kind === 'Finalized'),
+        estimateTransactionFee: async (call: Unproven) => {
+          const fee = dustSpentOn(call);
+          estimated.push(fee);
+          return fee;
+        },
+        balanceUnboundTransaction: async (call: Unproven, options: { tokenKindsToBalance?: 'all' | string[] }) => {
           const kinds = options.tokenKindsToBalance;
           log.push(`fee in ${kinds === undefined || kinds === 'all' ? 'dust,shielded,unshielded' : kinds.join(',')}`);
-          return {
-            baseTransaction: call,
-            balancingTransaction: {
-              guaranteedOffer: undefined,
-              fallibleOffer: undefined,
-              intents: new Map([[1, intentOf([], { dustActions: { spends: [{ vFee: 1n }], registrations: [] } })]])
-            }
-          };
+          return { baseTransaction: call, balancingTransaction: theFeeFor(call) };
         },
         signRecipe: async (r: never) => r,
         finalizeRecipe: async (r: never) => r,
-        submitTransaction: async (tx: { intents?: Map<number, unknown> }) => {
-          log.push(tx.intents?.has(2) === true && log.includes('sponsored') ? 'sent as sponsored' : 'sent');
+        submitTransaction: async (tx: unknown) => {
+          const intents = fieldOf(tx, 'intents');
+          log.push(
+            intents instanceof Map && intents.size > 1 && log.includes('sponsored') ? 'sent as sponsored' : 'sent'
+          );
         },
         revert: async () => {
           log.push('fee undone');
@@ -289,47 +289,14 @@ describe("A VAULT'S RETIRE SENT STRAIGHT TO THE CHAIN", () => {
       (
         await sent([
           { circuit: 'retire', to: VAULT },
-          { circuit: 'retireVault', to: ACCOUNT }
+          { circuit: 'vaultGovernance', to: ACCOUNT }
         ])
       ).log
     ).toEqual(['fee in dust', 'sent', 'stopped']);
     /* RED WHEN: the person's wallet pays for the account's retire without the vault's own, which is what refuses a vault holding money. */
-    const alone = await sent([{ circuit: 'retireVault', to: ACCOUNT }]);
+    const alone = await sent([{ circuit: 'vaultGovernance', to: ACCOUNT }]);
     expect(thrown(alone.e).nothingWasSent).toBe(true);
     expect(alone.log).toEqual(['stopped']);
-  });
-});
-
-describe("A PUBLIC TOKEN TAKEN OFF A VAULT'S LIST, SENT STRAIGHT TO THE CHAIN", () => {
-  const FORGET = { kind: 'vault-forget', contract: VAULT, circuit: 'forgetUnshielded' } as const;
-  it('is paid for in DUST alone only as one forgetUnshielded call to this vault, and refused before anything is paid otherwise', async () => {
-    const sent = async (calls: { circuit: string; to: string }[]) => {
-      const log: string[] = [];
-      const e = await straightFromTheOwnWallet(
-        () => aWallet(log),
-        Date.now,
-        () => true,
-        { over: false },
-        YES
-      )(b64({ calls }), FORGET).then(
-        () => null,
-        (x: unknown) => x
-      );
-      return { log, e };
-    };
-    expect((await sent([{ circuit: 'forgetUnshielded', to: VAULT }])).log).toEqual(['fee in dust', 'sent', 'stopped']);
-    /* RED WHEN: the person's wallet pays for another call of the vault, or one riding beside the forget, as a token taken off its list. */
-    for (const calls of [
-      [{ circuit: 'payoutUnshielded', to: VAULT }],
-      [
-        { circuit: 'forgetUnshielded', to: VAULT },
-        { circuit: 'retire', to: VAULT }
-      ]
-    ]) {
-      const other = await sent(calls);
-      expect(thrown(other.e).nothingWasSent).toBe(true);
-      expect(other.log).toEqual(['stopped']);
-    }
   });
 });
 
@@ -351,15 +318,16 @@ describe("THE FEE IS OUR SPONSORSHIP'S, AND THE PERSON'S OWN DUST ONLY WHEN SPON
   const send = async (way: (log: string[]) => FeeAndSubmit, tx: unknown = CALL) => {
     const log: string[] = [];
     const told: string[] = [];
+    const estimated: bigint[] = [];
     const w = way(log);
     const e = await straightFromTheOwnWallet(
-      () => aWallet(log),
+      () => aWallet(log, undefined, estimated),
       Date.now,
       () => true,
       { over: false },
       { ...YES, ...w, ownDustPaid: () => told.push('own DUST') }
     )(b64(tx), APPROVE).then(() => null, thrown);
-    return { log, told, e };
+    return { log, told, e, estimated };
   };
 
   it('the sponsorship pays the fee: the wallet adds nothing, sends the call it handed back, and nothing is said', async () => {
@@ -477,7 +445,8 @@ describe("THE FEE IS OUR SPONSORSHIP'S, AND THE PERSON'S OWN DUST ONLY WHEN SPON
     expect(chosen.e).toBeNull();
     expect(chosen.log).toEqual(['fee in dust', 'sent', 'stopped']);
     /* RED WHEN: the fee is not worked out and shown before it is paid. */
-    expect(asked).toEqual([1n]);
+    expect(asked).toEqual(chosen.estimated);
+    expect(asked).toHaveLength(1);
     /* RED WHEN: a fee the person chose to pay is said to have been paid because sponsorship could not. */
     expect(chosen.told).toEqual([]);
   });
@@ -503,15 +472,18 @@ describe("THE FEE IS OUR SPONSORSHIP'S, AND THE PERSON'S OWN DUST ONLY WHEN SPON
   });
 
   it('another call of the same shape, or the same call with another deadline, handed back in its place is refused', async () => {
-    for (const added of [
-      { proof: 'another proof', fee: { spends: 1 } },
-      { ttl: 2, fee: { spends: 1 } }
-    ]) {
-      const { log, e } = await send((into) => ({ sponsor: sponsorship(into, added) }));
-      /* RED WHEN: the wallet submits a different call to the same contract and circuit, or one made to expire, as this one. */
-      expect(e?.message, JSON.stringify(added)).toMatch(/not the call with only its fee/u);
-      expect(log).toEqual(['sponsored', 'done', 'stopped']);
-    }
+    const other = await send((into) => ({
+      sponsor: sponsorship(into, { proof: 'another proof', fee: { spends: 1 } })
+    }));
+    /* RED WHEN: the wallet submits a different call to the same contract and circuit as this one. */
+    expect(other.e?.message).toMatch(/not the call with only its fee/u);
+    expect(other.log).toEqual(['sponsored', 'done', 'stopped']);
+    const later = await send((into) => ({ sponsor: sponsorship(into, { ttl: 2, fee: { spends: 1 } }) }));
+    /* RED WHEN: the wallet submits this very call, identifiers and all, with a deadline the sponsorship moved. */
+    expect(later.e?.message).toMatch(
+      /not the call with only its fee: it changes the deadline the call was built with/u
+    );
+    expect(later.log).toEqual(['sponsored', 'done', 'stopped']);
   });
 
   it('the same call bound again, so the chain would not know it by what this wallet holds, handed back is refused', async () => {
@@ -815,76 +787,34 @@ describe("A VAULT'S START SENT STRAIGHT TO THE CHAIN IS HELD TO WHAT THE SERVICE
   });
 });
 
-/*
- * A payment, a merge and a public payment out of the vault, shaped as the ledger reads them, with the ledger's own
- * field names: the shapes the service's own checks are held to in `vault-submission.test.ts`.
- */
+/* A payment, a merge and a public payment out of the vault the ledger built, as `vault-submission.test.ts` builds them. */
 describe('A PAYMENT OUT OF THE VAULT SENT STRAIGHT TO THE CHAIN IS HELD TO WHAT THE SERVICE WOULD RELAY, AND THE WALLET PAYS ONLY ITS FEE', () => {
   const OTHER = 'ee'.repeat(32);
-  const fee = () =>
-    new Map<unknown, bigint>([
-      [{ tag: 'dust' }, -5n],
-      [{ tag: 'shielded', raw: 'ab' }, 0n]
-    ]);
-  const payout = (o: { actions?: unknown[]; inputs?: unknown[] } = {}) => ({
-    intents: new Map([
+  const coins = (...offers: L.ZswapOffer<L.PreProof>[]) => offers.reduce((all, one) => all.merge(one));
+  const payout = (o: { readonly record?: string; readonly spent?: string } = {}) =>
+    callsIn(
       [
-        1,
-        {
-          actions: o.actions ?? [
-            { address: ACCOUNT, entryPoint: 'recordPaymentFromVault' },
-            { address: VAULT, entryPoint: 'payout' }
-          ]
-        }
-      ]
-    ]),
-    guaranteedOffer: {
-      inputs: o.inputs ?? [{ contractAddress: VAULT }],
-      outputs: [{ contractAddress: undefined }, { contractAddress: VAULT }],
-      transients: []
-    },
-    fallibleOffer: undefined,
-    imbalances: fee
-  });
-  const merge = (o: { inputs?: unknown[] } = {}) => ({
-    intents: new Map([[1, { actions: [{ address: VAULT, entryPoint: 'mergeNotes' }] }]]),
-    guaranteedOffer: {
-      inputs: o.inputs ?? [{ contractAddress: VAULT }, { contractAddress: VAULT }],
-      outputs: [{ contractAddress: VAULT }],
-      transients: []
-    },
-    fallibleOffer: undefined,
-    imbalances: fee
-  });
-  const publicPayout = (o: { actions?: unknown[] } = {}) => ({
-    intents: new Map([
+        [o.record ?? ACCOUNT, 'recordPaymentFromVault'],
+        [VAULT, 'payout']
+      ],
+      { guaranteedOffer: coins(aCoinSpent(10n, o.spent ?? VAULT), aCoinPaid(7n), aCoinPaid(3n, VAULT)) }
+    );
+  const merge = (...owners: string[]) =>
+    callsIn([[VAULT, 'mergeNotes']], {
+      guaranteedOffer: coins(...owners.map((o) => aCoinSpent(1n, o)), aCoinPaid(BigInt(owners.length), VAULT))
+    });
+  const publicPayout = (to = VAULT) =>
+    callsIn(
       [
-        1,
-        {
-          actions: o.actions ?? [
-            { address: ACCOUNT, entryPoint: 'recordPaymentFromVault' },
-            { address: VAULT, entryPoint: 'payoutUnshielded' }
-          ],
-          guaranteedUnshieldedOffer: {
-            inputs: [],
-            outputs: [{ owner: 'c3'.repeat(32), type: 'a8'.repeat(32), value: 250n }],
-            signatures: []
-          }
-        }
-      ]
-    ]),
-    guaranteedOffer: undefined,
-    fallibleOffer: undefined,
-    imbalances: () =>
-      new Map<unknown, bigint>([
-        [{ tag: 'dust' }, -5n],
-        [{ tag: 'unshielded' }, 0n]
-      ])
-  });
+        [ACCOUNT, 'recordPaymentFromVault'],
+        [to, 'payoutUnshielded', sending(1n)]
+      ],
+      { guaranteedUnshieldedOffer: aPublicCoinToAPerson() }
+    );
   const PAYOUT = { kind: 'payout', contract: VAULT, circuit: 'payout', account: ACCOUNT } as const;
   const MERGE = { kind: 'merge', contract: VAULT, circuit: 'merge', account: ACCOUNT } as const;
   const PUBLIC = { kind: 'public-payout', contract: VAULT, circuit: 'payoutUnshielded', account: ACCOUNT } as const;
-  const send = async (tx: unknown, call: Parameters<ReturnType<typeof straightFromTheOwnWallet>>[1]) => {
+  const send = async (tx: SubmittedTransaction, call: Parameters<ReturnType<typeof straightFromTheOwnWallet>>[1]) => {
     const log: string[] = [];
     const e = await straightFromTheOwnWallet(
       () => aWallet(log, new Map([[JSON.stringify('T'), tx]])),
@@ -902,7 +832,7 @@ describe('A PAYMENT OUT OF THE VAULT SENT STRAIGHT TO THE CHAIN IS HELD TO WHAT 
   it("a payment, a merge and a public payment of the vault's own coins, asking the company's account where the service asks it, are paid for in DUST alone and sent", async () => {
     for (const [tx, call] of [
       [payout(), PAYOUT],
-      [merge(), MERGE],
+      [merge(VAULT, VAULT), MERGE],
       [publicPayout(), PUBLIC]
     ] as const) {
       /* RED WHEN: a payment out of the vault the service would relay cannot be sent straight to the chain, or the wallet pays it in anything but DUST. */
@@ -914,28 +844,12 @@ describe('A PAYMENT OUT OF THE VAULT SENT STRAIGHT TO THE CHAIN IS HELD TO WHAT 
 
   it("one spending another's coin, not asking the company's account, of the wrong kind, or naming no account is refused before anything is paid", async () => {
     for (const [tx, call] of [
-      [payout({ inputs: [{ contractAddress: OTHER }] }), PAYOUT],
-      [
-        payout({
-          actions: [
-            { address: OTHER, entryPoint: 'recordPaymentFromVault' },
-            { address: VAULT, entryPoint: 'payout' }
-          ]
-        }),
-        PAYOUT
-      ],
+      [payout({ spent: OTHER }), PAYOUT],
+      [payout({ record: OTHER }), PAYOUT],
       [payout(), { ...PAYOUT, account: undefined }],
-      [merge({ inputs: [{ contractAddress: VAULT }] }), MERGE],
-      [merge({ inputs: [{ contractAddress: VAULT }, { contractAddress: OTHER }] }), MERGE],
-      [
-        publicPayout({
-          actions: [
-            { address: ACCOUNT, entryPoint: 'recordPaymentFromVault' },
-            { address: OTHER, entryPoint: 'payoutUnshielded' }
-          ]
-        }),
-        PUBLIC
-      ],
+      [merge(VAULT), MERGE],
+      [merge(VAULT, OTHER), MERGE],
+      [publicPayout(OTHER), PUBLIC],
       [publicPayout(), PAYOUT],
       [payout(), PUBLIC]
     ] as const) {

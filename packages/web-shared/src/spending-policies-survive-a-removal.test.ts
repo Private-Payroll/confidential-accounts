@@ -1,62 +1,78 @@
 /**
- * A vault's spending policy as signers leave and join: the signers who stay
- * keep reading the policy in force, a signer who left reads none set after,
- * no filing can shut a staying signer out, the same terms are never set again
- * under a new blinding, and a signer seated later is sealed into the policy in
- * force without changing it. Two stand-ins, named: the contract's keys and
- * commitment are a function of their inputs written here, and what the chain
- * holds is a map this file keeps. The directory is one this file writes,
- * judged by the device's own rules.
+ * A vault's spending policy as signers leave and join, read and set on each signer's own device. The contract's keys and
+ * commitment are stand-ins written here, and what the chain holds is a map this file keeps.
  */
-import { describe, it, expect, vi } from 'vitest';
 import { createHash } from 'node:crypto';
+
+import { seatBarOf } from 'midnight-identity/profile/records-key';
+import { describe, expect, it, vi } from 'vitest';
+
+import { pureCircuits } from '../../../contracts/managed/contract/index.js';
+import { assetIdHex } from '../../../src/core/assets.js';
 import { canonical, newSigningKeypair, newWrappingKeypair, seal } from '../../../src/core/crypto.js';
 import { signedFoundingState } from '../../../src/core/founding-state.js';
-import { TEST_TOKEN } from '../../../src/testing/assets.js';
-import { assetIdHex } from '../../../src/core/assets.js';
-import { signCompanyFiling, type SealedCompanyRecord } from '../../../src/midnight/sealed-record-wire.js';
-import { openSpendingPolicy, sealSpendingPolicy } from '../../../src/midnight/spending-policy-record.js';
+import type { Role } from '../../../src/core/roles.js';
+import type { SealedProposal } from '../../../src/core/types.js';
+import { type ApproverRoster, approverRosterFrom, EVERY_RIGHT } from '../../../src/core/vault-approvers.js';
 import { companyRecordEntry, recordKeyOf } from '../../../src/midnight/record-manifest.js';
-import { companyRecordKey } from '../../../src/midnight/seat-directory.js';
+import { type SealedCompanyRecord, signCompanyFiling } from '../../../src/midnight/sealed-record-wire.js';
+import {
+  companyRecordKey,
+  type Directory,
+  type DirectorySeat,
+  FILING_REFUSAL
+} from '../../../src/midnight/seat-directory.js';
+import { openSpendingPolicy, sealSpendingPolicy } from '../../../src/midnight/spending-policy-record.js';
+import { serviceServing } from '../../../src/testing/a-device-reads-only-what-a-test-serves.js';
+import { TEST_TOKEN } from '../../../src/testing/assets.js';
+import { accountAddressFrom } from '../../../src/testing/branded-ids.js';
+import { noOneOffsHere } from '../../../src/testing/no-one-offs.js';
+import { heldFiledBy } from '../../../src/testing/record-tree-double.js';
+import { boundaryAt } from './boundary-at-the-raise.js';
+import * as companyChange from './company-change-on-device.js';
+import type { OpenedRound } from './governed-call-builder.js';
+import type { GovernedCallService } from './governed-call-on-device.js';
+import { POLICY_NOT_OPENED_HERE } from './policies-resealed-here.js';
+import { pastItsBoundaryHere } from './record-refused-here.js';
 import type { CompanyRecordsHere } from './run-rebuilt-here.js';
-import { kindAsked } from './vault-page-doors.js';
+import * as seatsLeaving from './seats-leaving-here.js';
 import {
   approveSpendingPolicyOnDevice,
-  bandsInForceHere,
-  refusePolicyChangeHere,
-  removalBoundaryRefusal,
-  sealPoliciesToNewSignersHere,
-  setSpendingPolicyOnDevice,
   type PoliciesResealed,
   type PolicyGovernanceDoors,
-  type PolicySteps
+  type PolicySteps,
+  refusePolicyChangeHere,
+  sealPoliciesToNewSignersHere,
+  setSpendingPolicyOnDevice
 } from './spending-policy-here.js';
-import { spendingPolicyHere } from './spending-policy-read-here.js';
-import { approverRosterFrom, EVERY_RIGHT, type ApproverRoster } from '../../../src/core/vault-approvers.js';
-import { heldFiledBy } from '../../../src/testing/record-tree-double.js';
-import type { OpenedRound } from './governed-call-builder.js';
-import * as seatsLeaving from './seats-leaving-here.js';
-import * as companyChange from './company-change-on-device.js';
+import { bandsInForceHere, spendingPolicyHere } from './spending-policy-read-here.js';
+import { type DirectoryBelieved, kindAsked } from './vault-page-doors.js';
 const onDevice = { ...seatsLeaving, ...companyChange };
-import { noOneOffsHere } from '../../../src/testing/no-one-offs.js';
-import { POLICY_NOT_OPENED_HERE } from './policies-resealed-here.js';
 
 /* What each proposal opens as on this device: what this file says it raised. Opening real proposals is not this file's subject. */
-const seams = vi.hoisted(() => ({ opens: undefined as unknown as (proposalId: string) => Promise<OpenedRound> }));
+const seams = vi.hoisted(() => ({
+  opens: async (proposalId: string): Promise<OpenedRound> => {
+    throw new Error(`proposal ${proposalId} is not opened in this test`);
+  }
+}));
 vi.mock('./round-opened-here.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./round-opened-here.js')>()),
+  ...(await importOriginal<Record<string, unknown>>()),
   openTheRoundHere: (_s: unknown, _a: string, proposalId: string) => seams.opens(proposalId)
 }));
 /* Every proposal the service lists is one the company's records name: a withheld proposal is `listedHere`'s own subject. */
 vi.mock('./vault-page-doors.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./vault-page-doors.js')>()),
+  ...(await importOriginal<Record<string, unknown>>()),
   listedHere: (_h: unknown, _s: unknown, served: unknown) => served
 }));
 
 const COMPANY = 'acme';
 const VAULT = 'fa'.repeat(32);
+/* The digest a removal of Cy names; these tests judge its approvers, never its retirement. */
+const RETIREMENT = '5e'.repeat(32);
 const VIEWING = 'cd'.repeat(32);
 const COMMITTEE = { tag: 'ed25519', value: 'aa'.repeat(16) };
+/* Who held the account as a directory version was anchored: not what these tests judge. */
+const HELD = { approvals: 1, signerRoot: '00'.repeat(32), signers: [] };
 
 /** Three signers: each a filing key, a wrapping key and a seat. */
 const signerOf = (n: string) => ({ seat: n.repeat(32), filing: newSigningKeypair(), wrap: newWrappingKeypair() });
@@ -100,9 +116,9 @@ const chainHolding = (terms: { periodLimit: string }, blinding: string) =>
     [POLICY_KEY, commitmentOf(terms, blinding)]
   ]);
 
-/** A seat as the directory holds it: its role, and once retired, its boundary. */
-type SeatAs = { readonly who: Signer; readonly role?: string; readonly retired?: Record<string, number> };
-const seatRow = (s: SeatAs) => ({
+/** A seat as the directory holds it: its role, and whether it is retired. */
+type SeatAs = { readonly who: Signer; readonly role?: Role; readonly retired?: true };
+const seatRow = (s: SeatAs): DirectorySeat => ({
   seat: s.who.seat,
   person: s.who.seat.slice(0, 4),
   signingKey: s.who.filing.publicKey,
@@ -120,21 +136,17 @@ interface World {
   readonly filed: SealedCompanyRecord[];
   /** The device reading: whose wrapping secret opens a version, and whose filing key signs one. */
   readonly as?: Signer;
-  /**
-   * Versions the anchor holds, each with the batch that anchored it (by default its place in this list, from 1) and the
-   * newest directory version anchored through that batch; the batch that anchored each directory version; the
-   * directory at each version.
-   */
-  readonly anchored?: ReadonlyArray<{
+  /** Versions the anchor holds, each with its batch (its place in this list by default) and newest directory version. */
+  readonly anchored?: readonly {
     readonly rec: SealedCompanyRecord;
     readonly dirVersion: number;
     readonly batch?: number;
-  }>;
+  }[];
   readonly dirBatches?: Readonly<Record<number, number>>;
   readonly dirAt?: Readonly<Record<number, readonly SeatAs[]>>;
   /** Seats whose entry names a records key their own wallet has not attested in the roster this device opened. */
   readonly another?: readonly Signer[];
-  /** The approvals a change of who is seated needs, as the person's own wallet reads it off the account. */
+  /** The approvals a change of who is seated needs, as the person's own wallet reads it off the account; by default the one approval the account needs. */
   readonly seatBar?: number;
 }
 
@@ -148,7 +160,7 @@ const recordsOf = (w: World): CompanyRecordsHere => {
         canonical({ state: {}, blinding: { assetBlinding: 'ab'.repeat(32), payRecordKey: 'ef'.repeat(32) } }),
         VIEWING
       )
-    } as never,
+    },
     ADA.filing.secret
   );
   const notHere = async () => {
@@ -157,22 +169,29 @@ const recordsOf = (w: World): CompanyRecordsHere => {
   return {
     oneOffs: noOneOffsHere(),
     directory: async () => {
-      const dirOf = (seats: readonly SeatAs[], version: number) => ({
+      const dirOf = (seats: readonly SeatAs[], version: number): Directory => ({
         company: COMPANY,
         version,
         seats: seats.map(seatRow)
       });
-      const believed = {
+      const believed: DirectoryBelieved = {
         dir: dirOf(w.seats, 9),
         holders: {
           committee: [COMMITTEE],
+          threshold: 1,
           seats: w.onChain.map((x) => x.seat),
           approvals: 1,
+          vaultThresholds: [],
+          policyBar: null,
           adoptedVaults: [VAULT],
-          account: 'ac'.repeat(32),
-          ...(w.seatBar === undefined ? {} : { seatBar: w.seatBar })
+          founding: '',
+          foundingCommittee: [],
+          account: accountAddressFrom('ac'.repeat(32)),
+          seatBar: w.seatBar ?? seatBarOf(1, null)
         },
         another: new Set<string>((w.another ?? []).map((x) => x.seat)),
+        leafOf: () => null,
+        retiredOnChain: () => null,
         at: (v: number) => (w.dirAt?.[v] === undefined ? null : { dir: dirOf(w.dirAt[v]!, v), digests: [] })
       };
       const records = await heldFiledBy(
@@ -180,7 +199,7 @@ const recordsOf = (w: World): CompanyRecordsHere => {
         w.filed,
         EVERYONE.map((x) => x.filing.secret),
         { seat: ADA.seat, signingSecret: ADA.filing.secret, records: [state], committee: [COMMITTEE] },
-        believed as never
+        believed
       );
       const key = recordKeyOf({ store: 'company', kind: 'spending-policy', id: POLICY_KEY });
       const history = new Map(records.history);
@@ -193,7 +212,7 @@ const recordsOf = (w: World): CompanyRecordsHere => {
             filedBy: rec.filedBy!.publicKey.toLowerCase(),
             batch: batch ?? i + 1,
             dirVersion
-          })) as never
+          }))
         );
       }
       const directory =
@@ -201,24 +220,32 @@ const recordsOf = (w: World): CompanyRecordsHere => {
           ? records.directory
           : new Map(
               Object.entries(w.dirBatches).map(
-                ([v, batch]) => [Number(v), { digest: '00'.repeat(32), batch, held: undefined }] as const
+                ([v, batch]) => [Number(v), { digest: '00'.repeat(32), batch, held: HELD }] as const
               )
             );
-      return { ...believed, records: { ...records, history, directory } } as never;
+      return { ...believed, records: { ...records, history, directory } };
     },
-    people: notHere as never,
-    runs: notHere as never,
-    policy: notHere as never,
+    people: notHere,
+    runs: notHere,
+    policy: notHere,
     state: async (id) => (id === '0' ? state : null),
-    roundIdentity: undefined as never,
+    roundIdentity: {
+      runPayload: () => {
+        throw new Error('not read here');
+      },
+      proposalIdOf: () => {
+        throw new Error('not read here');
+      }
+    },
     payments: {
+      payKeyCircuits: pureCircuits,
       paidOnceOf: () => {
         throw new Error('not read here');
       },
       paidMovementOf: () => {
         throw new Error('not read here');
       },
-      read: notHere as never
+      read: notHere
     },
     spendingPolicies: {
       versions: async (id) => w.filed.filter((r) => r.id === id),
@@ -233,6 +260,63 @@ const recordsOf = (w: World): CompanyRecordsHere => {
   };
 };
 const doorsOf = (w: World) => ({ records: recordsOf(w), accountId: COMPANY, viewingKey: VIEWING });
+
+/** A proposal the service lists as open and raised, with `approvalCount` approvals; what it seals is never opened here. */
+const servedOpen = (id: string, chainId: string, approvalCount: number): SealedProposal => ({
+  id,
+  accountId: COMPANY,
+  status: 'open',
+  chainId,
+  approvalCount,
+  raisedAt: 'now',
+  createdAt: '2026-10-16',
+  digest: 'dd'.repeat(32),
+  keyEpoch: 0,
+  sealed: seal(canonical({ id }), VIEWING)
+});
+
+/** `ask` written down in `sent` and refused: nothing leaves a device here. */
+const writtenDown =
+  (sent: string[], ask: string, why = 'nothing is sent here') =>
+  async (): Promise<never> => {
+    sent.push(ask);
+    throw new Error(why);
+  };
+
+/** `as`'s device changing a policy over `records`: every raise, approval, carrying out and build is written down in `sent`. */
+const policyDoorsOver = (
+  records: CompanyRecordsHere,
+  as: Signer,
+  sent: string[],
+  served: Partial<GovernedCallService> = {}
+): PolicyGovernanceDoors => ({
+  records,
+  accountId: COMPANY,
+  service: serviceServing({
+    file: writtenDown(sent, 'raise'),
+    send: writtenDown(sent, 'raise'),
+    approve: writtenDown(sent, 'approve'),
+    carry: writtenDown(sent, 'carry'),
+    ...served
+  }),
+  material: { signingSecret: as.filing.secret, blinding: '00'.repeat(32), scope: '00'.repeat(32) },
+  filing: {
+    seat: as.seat,
+    keyEpoch: 0,
+    salt: () => '11'.repeat(32),
+    newId: () => 'p1',
+    entered: { enter: async () => undefined }
+  },
+  approvers: async () => {
+    throw new Error('not read here');
+  },
+  vaultName: () => 'the vault',
+  builder: {
+    policyBarKey: async () => made('bar'),
+    proposalIdentity: async () => ({ digest: 'dd'.repeat(32), chainId: '0c'.repeat(32), noVault: '00'.repeat(32) }),
+    governedCall: writtenDown(sent, 'build', 'nothing is built here')
+  }
+});
 
 /** A version of the policy's record, sealed to `to` and signed by `by`. */
 const versionOf = (
@@ -249,9 +333,9 @@ const versionOf = (
       version,
       keyEpoch: 0,
       secrets: { vault: VAULT, asset: TEST_TOKEN, opening: { terms, blinding } },
-      signers: to.map((x) => ({ id: x.seat, wrappingPublicKey: x.wrap.publicKey })) as never
+      signers: to.map((x) => ({ id: x.seat, wrappingPublicKey: x.wrap.publicKey }))
     }),
-    by.filing.secret as never
+    by.filing.secret
   );
 const readersOf = (rec: SealedCompanyRecord) => rec.wrapped.map((x) => x.signerId).sort();
 const read = (w: World) => spendingPolicyHere(doorsOf(w), { vault: VAULT, asset: TEST_TOKEN });
@@ -264,7 +348,7 @@ const versionHeld = (x: Awaited<ReturnType<typeof read>>): number => {
 const B1 = 'b1'.repeat(32);
 const B2 = 'b2'.repeat(32);
 /** Bo, retired with no policy version of his own. */
-const BO_RETIRED: SeatAs = { who: BO, retired: {} };
+const BO_RETIRED: SeatAs = { who: BO, retired: true };
 
 describe("A VAULT'S SPENDING POLICY AS SIGNERS LEAVE AND JOIN", () => {
   it('A SIGNER WHO LEAVES TAKES NO POLICY WITH THEM: THE SIGNERS WHO STAY STILL READ THE ONE IN FORCE', async () => {
@@ -428,25 +512,7 @@ describe("A VAULT'S SPENDING POLICY AS SIGNERS LEAVE AND JOIN", () => {
     const filed = [v1, stale];
     const w: World = { seats: [{ who: ADA }], onChain: [ADA], chain: chainHolding(TERMS, B1), filed };
     const sent: string[] = [];
-    const doors = {
-      ...doorsOf(w),
-      service: new Proxy(
-        {},
-        {
-          get: (_t, name) => async () => {
-            sent.push(String(name));
-            throw new Error('nothing is sent here');
-          }
-        }
-      ),
-      material: { signingSecret: ADA.filing.secret, blinding: '00'.repeat(32), scope: '00'.repeat(32) },
-      filing: { seat: ADA.seat, keyEpoch: 0, salt: () => '11'.repeat(32), newId: () => 'p1' },
-      approvers: async () => {
-        throw new Error('not read here');
-      },
-      vaultName: () => 'the vault',
-      builder: { policyBarKey: async () => made('bar') }
-    } as unknown as PolicyGovernanceDoors;
+    const doors = policyDoorsOver(recordsOf(w), ADA, sent);
     /* RED WHEN: the same terms are raised again under a new blinding, so the vault's period total starts from zero. */
     await expect(
       setSpendingPolicyOnDevice(doors, { viewingKey: VIEWING, vault: VAULT, asset: TEST_TOKEN, terms: TERMS })
@@ -455,12 +521,12 @@ describe("A VAULT'S SPENDING POLICY AS SIGNERS LEAVE AND JOIN", () => {
     /* RED WHEN: an approving device approves a proposal for exactly the terms in force under another commitment. */
     const keys = keysOf({ vault: VAULT, asset: TEST_TOKEN, assetBlinding: '' });
     await expect(
-      refusePolicyChangeHere(doorsOf(w), VAULT, TEST_TOKEN, keys as never, { commitment: commitmentOf(TERMS, B2) })
+      refusePolicyChangeHere(doorsOf(w), VAULT, TEST_TOKEN, keys, { commitment: commitmentOf(TERMS, B2) })
     ).rejects.toThrow(/exactly the spending policy this vault already has/u);
     /* A real change of terms is approved. */
     const change = versionOf(3, 'b3'.repeat(32), [ADA], ADA, OTHER_TERMS);
     await expect(
-      refusePolicyChangeHere(doorsOf({ ...w, filed: [...filed, change] }), VAULT, TEST_TOKEN, keys as never, {
+      refusePolicyChangeHere(doorsOf({ ...w, filed: [...filed, change] }), VAULT, TEST_TOKEN, keys, {
         commitment: commitmentOf(OTHER_TERMS, 'b3'.repeat(32))
       })
     ).resolves.toBeUndefined();
@@ -476,24 +542,7 @@ describe("A VAULT'S SPENDING POLICY AS SIGNERS LEAVE AND JOIN", () => {
       filed,
       as: BO
     };
-    const doors = {
-      ...doorsOf(w),
-      service: new Proxy(
-        {},
-        {
-          get: () => async () => {
-            throw new Error('nothing is sent here');
-          }
-        }
-      ),
-      material: { signingSecret: BO.filing.secret, blinding: '00'.repeat(32), scope: '00'.repeat(32) },
-      filing: { seat: BO.seat, keyEpoch: 0, salt: () => '11'.repeat(32), newId: () => 'p1' },
-      approvers: async () => {
-        throw new Error('not read here');
-      },
-      vaultName: () => 'the vault',
-      builder: { policyBarKey: async () => made('bar') }
-    } as unknown as PolicyGovernanceDoors;
+    const doors = policyDoorsOver(recordsOf(w), BO, []);
     /* RED WHEN: a device that cannot open the policy in force files or raises a change - the same terms under a new blinding pass. */
     await expect(
       setSpendingPolicyOnDevice(doors, { viewingKey: VIEWING, vault: VAULT, asset: TEST_TOKEN, terms: TERMS })
@@ -503,7 +552,7 @@ describe("A VAULT'S SPENDING POLICY AS SIGNERS LEAVE AND JOIN", () => {
     const change = versionOf(2, B2, [ADA, BO], ADA);
     const keys = keysOf({ vault: VAULT, asset: TEST_TOKEN, assetBlinding: '' });
     await expect(
-      refusePolicyChangeHere(doorsOf({ ...w, filed: [...filed, change] }), VAULT, TEST_TOKEN, keys as never, {
+      refusePolicyChangeHere(doorsOf({ ...w, filed: [...filed, change] }), VAULT, TEST_TOKEN, keys, {
         commitment: commitmentOf(TERMS, B2)
       })
     ).rejects.toThrow(/cannot open the spending policy this vault holds now/u);
@@ -520,7 +569,7 @@ describe("A VAULT'S SPENDING POLICY AS SIGNERS LEAVE AND JOIN", () => {
     };
     const keys = keysOf({ vault: VAULT, asset: TEST_TOKEN, assetBlinding: '' });
     const approve = (leaving: readonly Signer[]) =>
-      refusePolicyChangeHere(doorsOf(w), VAULT, TEST_TOKEN, keys as never, {
+      refusePolicyChangeHere(doorsOf(w), VAULT, TEST_TOKEN, keys, {
         commitment: commitmentOf(OTHER_TERMS, B2),
         leaving: async () => new Set(leaving.map((x) => x.filing.publicKey))
       });
@@ -532,7 +581,7 @@ describe("A VAULT'S SPENDING POLICY AS SIGNERS LEAVE AND JOIN", () => {
       'proposal prp_9 did not open on this device (sealed in a shape this device does not read). Only the signer who raised it can withdraw it'
     );
     await expect(
-      refusePolicyChangeHere(doorsOf(w), VAULT, TEST_TOKEN, keys as never, {
+      refusePolicyChangeHere(doorsOf(w), VAULT, TEST_TOKEN, keys, {
         commitment: commitmentOf(OTHER_TERMS, B2),
         leaving: async () => {
           throw blocked;
@@ -541,25 +590,34 @@ describe("A VAULT'S SPENDING POLICY AS SIGNERS LEAVE AND JOIN", () => {
     ).rejects.toThrow(/proposal prp_9 did not open on this device .*Only the signer who raised it can withdraw it/u);
   });
 
-  it('A REMOVAL WHOSE BOUNDARY LEAVES OUT A POLICY VERSION THE LEAVER FILED IS REFUSED', async () => {
-    const filed = [versionOf(1, B1, [ADA, BO], ADA), versionOf(2, B2, [ADA, BO], BO, OTHER_TERMS)];
+  it("A LEAVER'S POLICY VERSION ANCHORED AFTER THEIR REMOVAL'S RAISE IS PAST THE BOUNDARY WORKED OUT THERE; ONE ANCHORED BY IT IS KEPT", async () => {
+    const v1 = versionOf(1, B1, [ADA, BO], ADA);
+    const v2 = versionOf(2, B2, [ADA, BO], BO, OTHER_TERMS);
     const here = await recordsOf({
       seats: [{ who: ADA }, { who: BO }],
       onChain: [ADA, BO],
       chain: new Map(),
-      filed
+      filed: [v1, v2],
+      anchored: [
+        { rec: v1, dirVersion: 1, batch: 1 },
+        { rec: v2, dirVersion: 1, batch: 2 }
+      ]
     }).directory(kindAsked('company', 'spending-policy'));
     const key = companyRecordKey('spending-policy', POLICY_KEY);
-    /* RED WHEN: a removal is approved with a boundary below a version the leaver filed - that version is believed by no device after. */
-    expect(removalBoundaryRefusal(here, BO.filing.publicKey, { [key]: 1 })).toMatch(
-      /version 2 of a vault's spending policy/u
-    );
-    expect(removalBoundaryRefusal(here, BO.filing.publicKey, {})).toMatch(
-      /past the last version this removal keeps \(0\)/u
-    );
-    expect(removalBoundaryRefusal(here, BO.filing.publicKey, { [key]: 2 })).toBeNull();
+    const raisedAfter = (seq: number) => ({
+      ...here,
+      records: {
+        ...here.records,
+        leaving: new Map([
+          [BO.filing.publicKey.toLowerCase(), boundaryAt(here.records.history, BO.filing.publicKey, seq)]
+        ])
+      }
+    });
+    /* RED WHEN: a version the leaver anchored after the raise's head is believed once they leave, or one anchored by it is not. */
+    expect(pastItsBoundaryHere(raisedAfter(1), BO.filing.publicKey, key, 2)).toBe(FILING_REFUSAL['past-its-boundary']);
+    expect(pastItsBoundaryHere(raisedAfter(2), BO.filing.publicKey, key, 2)).toBeNull();
     /* Another signer's versions are not the leaver's to keep. */
-    expect(removalBoundaryRefusal(here, CY.filing.publicKey, {})).toBeNull();
+    expect(pastItsBoundaryHere(raisedAfter(1), ADA.filing.publicKey, key, 1)).toBeNull();
   });
 
   it('A SIGNER SEATED LATER IS SEALED INTO THE POLICY IN FORCE, WHICH DOES NOT CHANGE', async () => {
@@ -580,7 +638,7 @@ describe("A VAULT'S SPENDING POLICY AS SIGNERS LEAVE AND JOIN", () => {
     expect(readersOf(filed[1]!)).toEqual([ADA.seat, BO.seat, CY.seat].sort());
     /* RED WHEN: the re-seal mints a new blinding - the chain's commitment and the vault's period total would change. */
     expect(
-      openSpendingPolicy(filed[1]!, { signerId: CY.seat, wrappingSecret: CY.wrap.secret as never }).secrets.opening
+      openSpendingPolicy(filed[1]!, { signerId: CY.seat, wrappingSecret: CY.wrap.secret }).secrets.opening
     ).toEqual({ terms: TERMS, blinding: B1 });
     await expect(read({ ...w, as: CY })).resolves.toMatchObject({
       state: 'set',
@@ -661,13 +719,8 @@ describe("A SPENDING POLICY WHILE A SIGNER'S REMOVAL IS RAISED OR APPROVED", () 
   const B3 = 'b3'.repeat(32);
   const ASSET_KEY = made('asset', assetIdHex(TEST_TOKEN));
 
-  /**
-   * Ada, Bo and Cy seated at a seat bar of two, the policy in force readable by all three, Cy's removal raised with
-   * `removal` approvals (two, the seat bar, by default) and `policy` (a proposal for a change of policy, at its
-   * approvals so far) raised beside it where given. Ada's device; everything it would send is written down, and the
-   * chain is never reached. All three may approve the vault's runs, at a threshold of one, unless `approvers` says
-   * otherwise; `another` are seats this device does not believe now.
-   */
+  /** Ada's device, with Ada, Bo and Cy seated at a seat bar of two and Cy's removal raised at `removal` approvals,
+   * `policy` raised beside it where given; everything it would send is written down, and the chain is never reached. */
   const everyoneOnTheVault = () =>
     approverRosterFrom({
       threshold: 1,
@@ -694,29 +747,9 @@ describe("A SPENDING POLICY WHILE A SIGNER'S REMOVAL IS RAISED OR APPROVED", () 
       seatBar: 2,
       ...(o.another === undefined ? {} : { another: o.another })
     };
-    const served = [
-      {
-        id: 'prp_removal',
-        accountId: COMPANY,
-        status: 'open',
-        chainId: '0a'.repeat(32),
-        approvalCount: removal,
-        raisedAt: 'now',
-        createdAt: '2026-10-16'
-      },
-      ...(policy === undefined
-        ? []
-        : [
-            {
-              id: 'prp_policy',
-              accountId: COMPANY,
-              status: 'open',
-              chainId: '0b'.repeat(32),
-              approvalCount: policy.approvals,
-              raisedAt: 'now',
-              createdAt: '2026-10-16'
-            }
-          ])
+    const served: SealedProposal[] = [
+      servedOpen('prp_removal', '0a'.repeat(32), removal),
+      ...(policy === undefined ? [] : [servedOpen('prp_policy', '0b'.repeat(32), policy.approvals)])
     ];
     const opened = (chainId: string, governance: OpenedRound['governance']): OpenedRound =>
       ({
@@ -730,7 +763,7 @@ describe("A SPENDING POLICY WHILE A SIGNER'S REMOVAL IS RAISED OR APPROVED", () 
       }) as OpenedRound;
     seams.opens = async (id) =>
       id === 'prp_removal'
-        ? opened('0a'.repeat(32), { kind: 'remove-signer', leaf: CY.seat })
+        ? opened('0a'.repeat(32), { kind: 'remove-signer', leaf: CY.seat, retirement: RETIREMENT })
         : opened('0b'.repeat(32), {
             kind: 'spending-policy',
             vault: VAULT,
@@ -752,54 +785,21 @@ describe("A SPENDING POLICY WHILE A SIGNER'S REMOVAL IS RAISED OR APPROVED", () 
           })
         )
     };
-    const doors = {
-      records,
-      accountId: COMPANY,
-      viewingKey: VIEWING,
-      service: {
-        sealedProposals: async () => served,
-        standing: async (id: string) => served.find((x) => x.id === id),
-        callState: async () => ({ account: 'ac'.repeat(32), blockHash: 'b', accountState: 'AS', parameters: 'PP' }),
-        file: async () => {
-          sent.push('raise');
-          throw new Error('nothing is sent here');
-        },
-        approve: async () => {
-          sent.push('approve');
-          throw new Error('nothing is sent here');
-        },
-        carry: async () => {
-          sent.push('carry');
-          throw new Error('nothing is sent here');
-        }
-      },
-      material: { signingSecret: ADA.filing.secret, blinding: '00'.repeat(32), scope: '00'.repeat(32) },
-      filing: {
-        seat: ADA.seat,
-        keyEpoch: 0,
-        salt: () => '11'.repeat(32),
-        newId: () => 'p1',
-        entered: { enter: async () => {} }
-      },
-      approvers: async () => (o.approvers ?? everyoneOnTheVault)(),
-      vaultName: () => 'the vault',
-      builder: {
-        policyBarKey: async () => made('bar'),
-        proposalIdentity: async () => ({ digest: 'dd'.repeat(32), chainId: '0c'.repeat(32), noVault: '00'.repeat(32) }),
-        governedCall: async () => {
-          sent.push('build');
-          throw new Error('nothing is built here');
-        }
-      }
-    } as unknown as PolicyGovernanceDoors;
+    const doors = policyDoorsOver(records, ADA, sent, {
+      sealedProposals: async () => served,
+      standing: async (id: string) => served.find((x) => x.id === id)!,
+      callState: async () => ({ account: 'ac'.repeat(32), blockHash: 'b', accountState: 'AS', parameters: 'PP' })
+    });
+    const approvers = o.approvers ?? everyoneOnTheVault;
+    const ofTheVault: PolicyGovernanceDoors = { ...doors, approvers: async () => approvers() };
     return {
-      doors,
+      doors: ofTheVault,
       records,
       sent,
       set: (terms: typeof TERMS) =>
-        setSpendingPolicyOnDevice(doors, { viewingKey: VIEWING, vault: VAULT, asset: TEST_TOKEN, terms }),
+        setSpendingPolicyOnDevice(ofTheVault, { viewingKey: VIEWING, vault: VAULT, asset: TEST_TOKEN, terms }),
       approve: (terms: typeof TERMS, steps: Omit<PolicySteps, 'approveOnly'> = {}) =>
-        approveSpendingPolicyOnDevice(doors, {
+        approveSpendingPolicyOnDevice(ofTheVault, {
           viewingKey: VIEWING,
           proposal: 'prp_policy',
           vault: VAULT,
@@ -850,16 +850,16 @@ describe("A SPENDING POLICY WHILE A SIGNER'S REMOVAL IS RAISED OR APPROVED", () 
     const keys = keysOf({ vault: VAULT, asset: TEST_TOKEN, assetBlinding: '' });
     const doors = { records: c.records, accountId: COMPANY, viewingKey: VIEWING };
     /* RED WHEN: a removal still waiting for its approvals counts its seat as leaving. */
-    expect([...(await onDevice.seatsLeavingHere(c.doors as never, VIEWING as never))]).toEqual([]);
+    expect([...(await onDevice.seatsLeavingHere(c.doors, VIEWING))]).toEqual([]);
     /* RED WHEN: the signers who stay cannot open the version the leaver filed while the removal waits for its approvals. */
     await expect(
-      refusePolicyChangeHere(doors, VAULT, TEST_TOKEN, keys as never, { commitment: commitmentOf(ABOVE, B3) })
+      refusePolicyChangeHere(doors, VAULT, TEST_TOKEN, keys, { commitment: commitmentOf(ABOVE, B3) })
     ).resolves.toBeUndefined();
     /* RED WHEN: a change to a version filed by a seat whose removal is raised is approved because the removal is not yet approved. */
     await expect(
-      refusePolicyChangeHere(doors, VAULT, TEST_TOKEN, keys as never, {
+      refusePolicyChangeHere(doors, VAULT, TEST_TOKEN, keys, {
         commitment: commitmentOf(ABOVE, B3),
-        leaving: () => onDevice.seatsUnderARaisedRemovalHere(c.doors as never, VIEWING as never)
+        leaving: () => onDevice.seatsUnderARaisedRemovalHere(c.doors, VIEWING)
       })
     ).rejects.toThrow(/filed by a signer whose removal is raised/u);
   });
@@ -954,13 +954,14 @@ describe("A SPENDING POLICY WHILE A SIGNER'S REMOVAL IS RAISED OR APPROVED", () 
         throw new Error('nothing is built here');
       };
       await expect(c.approve(AT, { carryOnly: true })).rejects.toThrow(/nothing is built here/u);
-      /* RED WHEN: the policy carried out is not the one the proposal commits to, opened from the version this device believes. */
+      /* RED WHEN: the policy carried out is not the one the proposal commits to, opened from the version this device believes, or the pay key is not the founding state's. */
       expect(built).toMatchObject([
         {
           circuit: 'setPolicy',
           vault: VAULT,
           commitment: commitmentOf(AT, B3),
           proposal: '0b'.repeat(32),
+          payKey: 'ef'.repeat(32),
           policy: { terms: AT, blinding: B3 }
         }
       ]);
@@ -972,10 +973,10 @@ describe("A SPENDING POLICY WHILE A SIGNER'S REMOVAL IS RAISED OR APPROVED", () 
     const above = versionOf(2, B3, [ADA, BO, CY], ADA, ABOVE);
     const removeCy = (c: ReturnType<typeof aCompany>) =>
       onDevice.governOnDevice(c.doors, {
-        viewingKey: VIEWING as never,
-        change: { kind: 'remove-signer', leaf: CY.seat },
+        viewingKey: VIEWING,
+        change: { kind: 'remove-signer', leaf: CY.seat, retirement: RETIREMENT },
         summary: 'Remove Cy',
-        body: {} as never
+        body: { leaf: CY.seat }
       });
 
     it("a removal that leaves the vault fewer approvers than its policy's top band needs is neither approved nor sent", async () => {
@@ -1043,8 +1044,7 @@ describe("A RE-SEAL AND A PERSON'S OWN POLICY RAISE PICK THE SAME NEXT VERSION",
     });
     expect(w.filed.map((r) => r.version)).toEqual([1, 2]);
     expect(
-      openSpendingPolicy(w.filed[1]!, { signerId: ADA.seat, wrappingSecret: ADA.wrap.secret as never }).secrets.opening
-        .blinding
+      openSpendingPolicy(w.filed[1]!, { signerId: ADA.seat, wrappingSecret: ADA.wrap.secret }).secrets.opening.blinding
     ).toBe(B2);
     /* The next upkeep reads again: the policy in force is sealed to Cy at the version after the raise. */
     expect(await sealPoliciesToNewSignersHere({ ...doors, records: oneFilingPerVersion(w) })).toMatchObject({
@@ -1067,13 +1067,13 @@ describe("A RE-SEAL AND A PERSON'S OWN POLICY RAISE PICK THE SAME NEXT VERSION",
       signCompanyFiling(
         sealSpendingPolicy({
           company: COMPANY,
-          id: n.repeat(32) as never,
+          id: n.repeat(32),
           version: 1,
           keyEpoch: 0,
           secrets: { vault: VAULT, asset: TEST_TOKEN, opening: { terms: TERMS, blinding: B1 } },
-          signers: [ADA].map((x) => ({ id: x.seat, wrappingPublicKey: x.wrap.publicKey })) as never
+          signers: [ADA].map((x) => ({ id: x.seat, wrappingPublicKey: x.wrap.publicKey }))
         }),
-        ADA.filing.secret as never
+        ADA.filing.secret
       );
     const w: World = {
       seats: [{ who: ADA }, { who: BO }],
@@ -1083,15 +1083,16 @@ describe("A RE-SEAL AND A PERSON'S OWN POLICY RAISE PICK THE SAME NEXT VERSION",
     };
     const doors = doorsOf(w);
     const asked: (readonly string[])[] = [];
+    const policies = doors.records.spendingPolicies!;
     const counted = {
       ...doors,
       records: {
         ...doors.records,
         spendingPolicies: {
-          ...doors.records.spendingPolicies,
+          ...policies,
           onChain: async (keys: readonly string[]) => {
             asked.push(keys);
-            return doors.records.spendingPolicies!.onChain(keys);
+            return policies.onChain(keys);
           }
         }
       }
@@ -1100,7 +1101,7 @@ describe("A RE-SEAL AND A PERSON'S OWN POLICY RAISE PICK THE SAME NEXT VERSION",
       ...counted,
       keyEpoch: 0,
       filingKey: ADA.filing.publicKey
-    } as never);
+    });
     expect(resealed.sealed).toEqual([POLICY_KEY]);
     /* RED WHEN: each policy is asked of the chain on its own, so every seat action reads the chain once more for each policy filed. */
     expect(asked.map((k) => k.length)).toEqual([3]);
@@ -1128,7 +1129,7 @@ describe("A VERSION WHOSE KEYS THE WORKER CANNOT MAKE STOPS ITS POLICY WITH THE 
               i.policy?.blinding === B2
                 ? { status: 'rejected' as const, reason: new Error(why) }
                 : { status: 'fulfilled' as const, value: keysOf(i) }
-            ) as never
+            )
         }
       }
     };
@@ -1188,7 +1189,7 @@ describe('THE VERSION IN FORCE OF EVERY POLICY IS FOUND TOGETHER: A DECLARATION 
             each.map((i) => ({
               status: 'fulfilled' as const,
               value: { ...keysOf(i), ...(i.policy?.blinding === B2 ? { commitment: null } : {}) }
-            })) as never
+            }))
         }
       }
     };

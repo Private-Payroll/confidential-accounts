@@ -1,23 +1,10 @@
 /**
- * **A PROPOSAL WITHDRAWN FROM THE PERSON'S OWN WALLET, BEHIND ONE PASSKEY.** The page names the proposal and the kind it
- * shows; this wallet opens the proposal from the company's records, refuses a kind other than the one shown, reads from
- * the chain, with the seat it holds, where the proposal stands and who raised it, and sends the withdrawal only where the
- * chain would take it: a run before its time to be paid begins, by any signer; any other proposal by the seat that raised
- * it. Whether a run's time has begun is judged by the time of the newest block at the indexer this wallet names; the
- * withdrawal is still checked against this device's clock as it is built, so a clock ahead of the chain's is refused with
- * words saying so. A run whose time has begun is refused with words that say whether it can still be paid and whether a
- * hold can still stop it. The outcome is read from the chain, never from the service.
- *
- * What it refuses, with words that say why: adding a vault, a vault's first secret, the pay-record key, and a one-off
- * payment the chain holds. Raised again after a withdrawal, the first three would carry the same identity, and an
- * approval the chain already holds for it cannot be given again, so they could never be carried out; a one-off is open
- * for payment as soon as it is raised, so the chain takes no withdrawal of it. A one-off the chain does not hold is marked
- * withdrawn in the company's records, and told as that: a raise of it the service held could still land. A removal whose
- * leaving seat is already written down as retired is refused: carried out is the only way on. A recovery of the company's records is not withdrawn here: it has no record in the
- * company's list of proposals.
+ * A proposal withdrawn from the person's own wallet behind one passkey, sent only where the chain would take it.
+ * It refuses a vault's set-up, the pay-record key until outrun, and a held one-off; a recovery is not withdrawn here.
  */
 import type { ActIntent } from 'midnight-identity/profile/request';
-import type { RoundOnChain, OpenedRound } from '../../../../packages/web-shared/src/governed-call-builder.js';
+
+import type { OpenedRound, RoundOnChain } from '../../../../packages/web-shared/src/governed-call-builder.js';
 import {
   nothingWasSentBy,
   SentAndNotYetSeen,
@@ -25,31 +12,33 @@ import {
 } from '../../../../packages/web-shared/src/governed-call-on-device.js';
 import { governedCallServiceThrough } from '../../../../packages/web-shared/src/governed-call-through-the-view.js';
 import {
+  type KindInTheWallet,
+  kindInTheWallet,
+  KINDS_IN_THE_WALLET,
+  neverWithdrawn
+} from '../../../../packages/web-shared/src/proposal-kinds-in-the-wallet.js';
+import {
+  type WithdrawalOutcome,
   WithdrawalRefused,
-  withdrawOnDevice,
-  type WithdrawalOutcome
+  withdrawOnDevice
 } from '../../../../packages/web-shared/src/proposal-withdrawn-on-device.js';
 import { NotOpenedOnThisDevice } from '../../../../packages/web-shared/src/round-opened-here.js';
-import {
-  KINDS_IN_THE_WALLET,
-  kindInTheWallet,
-  neverWithdrawn,
-  type KindInTheWallet
-} from '../../../../packages/web-shared/src/proposal-kinds-in-the-wallet.js';
+import { messageOf } from '../../../../src/core/what-was-thrown.js';
 import { chainTimeOf } from './chain-time.js';
 import { companyReachFor, keptReach } from './company-reach.js';
 import { companyRecordsFor, pureCircuits } from './company-records-in-the-wallet.js';
-import { type Handed } from './hand-over-in-the-wallet.js';
 import {
-  codeOfError,
-  StepRefused,
   type ActionDefinition,
   type ActionStep,
+  codeOfError,
   type ShownLine,
   type StepContext,
+  StepRefused,
   type Words
 } from './definition.js';
-import { governedDoorsFor, type OneOffPaymentReach } from './one-off-payment.js';
+import { type Handed } from './hand-over-in-the-wallet.js';
+import type { OneOffPaymentReach } from './one-off-payment.js';
+import { governedDoorsFor } from './one-off-payment-doors.js';
 import { ActionStopped } from './run.js';
 
 export type WithdrawProposalReach = OneOffPaymentReach;
@@ -58,7 +47,7 @@ const why = (key: string, values?: Readonly<Record<string, string | number>>): W
   key: `act.withdraw-proposal.why.${key}`,
   ...(values === undefined ? {} : { values })
 });
-const said = (e: unknown): string => String((e as Error)?.message ?? e).replace(/\.\s*$/u, '');
+const said = (e: unknown): string => messageOf(e).replace(/\.\s*$/u, '');
 
 /** The sealed kinds refused whatever the chain holds: a vault's set-up, never withdrawn once raised. */
 const SEALED_NEVER: Readonly<Record<string, string>> = Object.fromEntries(
@@ -70,12 +59,8 @@ const SEALED_NEVER: Readonly<Record<string, string>> = Object.fromEntries(
 const NAMED = ['record', 'proposal', 'kind'] as const;
 const kindAsked = (intent: ActIntent): KindInTheWallet | null => kindInTheWallet(intent.fields['kind'] ?? '');
 
-/**
- * The refusal of the kind opened, run inside the withdrawal before anything is built or sent: a kind of a vault's set-up
- * is never withdrawn, the kind the record names must be the one shown, a one-off the chain holds is not withdrawn, and
- * the company's pay-record key is withdrawn only once the chain shows a removal has outrun it: until then it can still be
- * carried out, and raised again it would carry the same identity, whose approvals given before cannot be given again.
- */
+/* The refusal of the kind opened, run before anything is built or sent: a vault's set-up, a held one-off,
+ * and the pay-record key until a removal has outrun it, are never withdrawn. */
 const kindRefusal =
   (shown: KindInTheWallet) =>
   (opened: OpenedRound, onChain: RoundOnChain): void => {

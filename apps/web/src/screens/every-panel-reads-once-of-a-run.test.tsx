@@ -16,7 +16,7 @@ import { type PinnedOpening, tableHeld, tableSource } from './screen-pins-writer
 const company = aCompanyOf({ people: 0, vendors: 2, vaults: 2, proposals: 1 });
 const FOUNDER = company.seats()[0]!.person;
 const ABOUT =
-  "The run panel opened inside the payroll screen, and pressed, on a company of no person only invited, at the company's first size; once the runs listed carry payment leaves, the payroll page reads from the chain whether each was paid.";
+  "The run panel opened inside the payroll screen, and pressed, on a company of no person only invited, at the company's first size; once the runs listed carry payment leaves, the payroll page reads from the chain whether each was paid; a press counts every step of the wallet's act it starts, so a door each step reads once, such as the holders or the account's payments, counts once for each step.";
 const LABELS = ['at the first size', 'grown'] as const;
 
 /* A month of its own for each press, so no press raises a run for a month that already has one. */

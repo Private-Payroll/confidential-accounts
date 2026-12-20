@@ -4,6 +4,8 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
+import { ranDirectly } from '../../scripts/run-directly.mjs';
+
 export const PROMISE_RULES = new Set([
   '@typescript-eslint/no-floating-promises',
   '@typescript-eslint/no-misused-promises',
@@ -67,7 +69,7 @@ export const rises = (base, fullHead, turnedOn = new Set()) => {
 
 const read = (path) => (existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : null);
 
-if (process.argv[1] && process.argv[1].endsWith('suppressions-fall.mjs')) {
+if (ranDirectly(import.meta)) {
   const [basePath, headPath, flag, configBefore] = process.argv.slice(2);
   const head = read(headPath) ?? {};
   const base = read(basePath);

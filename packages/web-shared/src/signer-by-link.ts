@@ -23,6 +23,7 @@ import {
   proposalIdentityOn
 } from './company-change-on-device.js';
 import { NotOpenedOnThisDevice } from './governed-call-on-device.js';
+import { refusedBeforeSending } from './hand-over.js';
 import { linkInvitationRefusal } from './invitation-signed-by-a-seat.js';
 import { admitSignerHere } from './roster-filed-here.js';
 import { type RosterDoors, rosterHere } from './roster-here.js';
@@ -199,16 +200,18 @@ const filedByLeaf = async (
   proposal: string
 ): Promise<AddSignerByLeaf> => {
   if (!doors.service.sealedProposals) {
-    throw new NotOpenedOnThisDevice(
-      "This page cannot read the company's proposals, so it cannot approve this one. Reload the page " +
-        'to get the current version. Nothing was sent.'
+    throw refusedBeforeSending(
+      new NotOpenedOnThisDevice(
+        "This page cannot read the company's proposals, so it cannot approve this one. Reload the page " +
+          'to get the current version. Nothing was sent.'
+      )
     );
   }
   const rec = ((await doors.service.sealedProposals(doors.accountId)) as readonly SealedProposal[]).find(
     (p) => p.id === proposal
   );
   const body = rec === undefined ? null : addSignerByLeafIn(rec, doors.accountId, viewingKey);
-  if (body === null) throw new InvitationNotBound(NO_SEAT_BY_LEAF);
+  if (body === null) throw refusedBeforeSending(new InvitationNotBound(NO_SEAT_BY_LEAF));
   return body;
 };
 
@@ -235,7 +238,7 @@ const refuseALeafNotTheWaitingPersons = (
   const why = linkInvitationRefusal(accountId, body.invited, payload, inviteAddressOf);
   if (why !== null) throw new InvitationNotBound(why);
   if (payload.invited === undefined || acceptedTermsOf(payload.invited.terms) !== acceptedTermsOf(body.invited.terms)) {
-    throw new InvitationNotBound(NOT_THE_WAITING_PERSONS);
+    throw refusedBeforeSending(new InvitationNotBound(NOT_THE_WAITING_PERSONS));
   }
   const signed = seatAddressSignedFor(
     payload.seatAddress,
@@ -245,7 +248,7 @@ const refuseALeafNotTheWaitingPersons = (
     inviteAddressOf
   );
   /* `linkInvitationRefusal` has just held the same address; this only hands it on. */
-  if (typeof signed === 'string') throw new InvitationNotBound(NOT_THE_WAITING_PERSONS);
+  if (typeof signed === 'string') throw refusedBeforeSending(new InvitationNotBound(NOT_THE_WAITING_PERSONS));
   return signed;
 };
 

@@ -89,14 +89,14 @@ export const STOPPED = {
   directory: 'directory',
   signers: 'signers',
   mismatch: 'mismatch',
-  adoptionStale: 'adoption-stale',
   tooFewApprovers: 'too-few-approvers',
   readersCannotOpen: 'readers-cannot-open',
   anotherSecret: 'another-secret',
   readBackOnly: 'read-back-only'
 } as const;
 export type StartStopped = (typeof STOPPED)[keyof typeof STOPPED];
-const STOPPED_BY: Record<StartStopCode, StartStopped> = {
+/* An adoption a removal outran is closed and raised again by the setter, so a stop never ends there. */
+const STOPPED_BY: Record<Exclude<StartStopCode, typeof START_STOP.adoptionStale>, StartStopped> = {
   [READER_REFUSAL.walletReadNothing]: STOPPED.wallet,
   [READER_REFUSAL.directoryUnread]: STOPPED.directory,
   [READER_REFUSAL.keysNotGiven]: STOPPED.signers,
@@ -107,7 +107,6 @@ const STOPPED_BY: Record<StartStopCode, StartStopped> = {
   [READER_REFUSAL.signerLeftOut]: STOPPED.mismatch,
   [READER_REFUSAL.vaultNotTheCompanys]: STOPPED.mismatch,
   [START_STOP.walletNotAnswered]: STOPPED.walletAsk,
-  [START_STOP.adoptionStale]: STOPPED.adoptionStale,
   [START_STOP.tooFewApprovers]: STOPPED.tooFewApprovers,
   [START_STOP.readersCannotOpen]: STOPPED.readersCannotOpen,
   [START_STOP.anotherSecret]: STOPPED.anotherSecret,
@@ -116,19 +115,16 @@ const STOPPED_BY: Record<StartStopCode, StartStopped> = {
 
 /** Whether finishing the set-up again can clear this stop: not where the vault cannot be set up as it stands. */
 export const pressingAgainCanClear = (stopped: StartStopped | undefined): boolean =>
-  stopped !== STOPPED.mismatch &&
-  stopped !== STOPPED.adoptionStale &&
-  stopped !== STOPPED.anotherSecret &&
-  stopped !== STOPPED.readBackOnly;
+  stopped !== STOPPED.mismatch && stopped !== STOPPED.anotherSecret && stopped !== STOPPED.readBackOnly;
 
 /** Whether a vault can be created now, and if not, why, each said on the screen in its own words. */
 export const READY = {
-  /** Every active signer this device believes has vault keys it can open, on a seat the directory holds. */
+  /** This person's vault keys are given, and no signer's keys are refused. */
   ready: 'ready',
   /** This person has not given their vault keys yet. */
   yoursMissing: 'yours-missing',
-  /** This person has; not every other signer has yet. */
-  othersMissing: 'others-missing',
+  /** A signer's keys are refused against the account. */
+  rosterRefused: 'roster-refused',
   /** The company has no contract on the chain, or no label this device can read it by, yet. */
   notOnChain: 'not-on-chain',
   /** The keys saved for this person are not open in this tab: their wallet opens them when they approve. */
@@ -189,10 +185,8 @@ export async function openedForAVault(
   };
 }
 
-/**
- * Whether a vault can be created now, from what the signers gave and this device believes, never the service's
- * committee: every active signer has keys it can open on a seat the directory holds, and `rosterRefusalOf` passes.
- */
+/** Whether a vault can be created now, from what this device believes, never the service's committee: this person's
+ * keys are given and `rosterRefusalOf` passes; signers not set up are given later. */
 export async function readVaultReadiness(personId: string, view: PageView): Promise<Readiness> {
   try {
     const o = await openedForAVault(personId, view, false);
@@ -264,10 +258,9 @@ export async function readVaultReadiness(personId: string, view: PageView): Prom
       seats: { seats: here.holders.seats },
       directory: { seats: here.dir.seats, leafOf: here.leafOf }
     });
-    const short = named.signers.filter((s) => s.status === 'active' && !given(s));
     const mine = named.signers.find((s) => s.status === 'active' && s.id === o.keys.signerId);
-    if (mine === undefined || short.includes(mine)) return { of: READY.yoursMissing };
-    return { of: short.length === 0 && refused === null ? READY.ready : READY.othersMissing };
+    if (mine === undefined || !given(mine)) return { of: READY.yoursMissing };
+    return { of: refused === null ? READY.ready : READY.rosterRefused };
   } catch (e) {
     return { of: ACTED.refused, why: refusalOf(e) };
   }

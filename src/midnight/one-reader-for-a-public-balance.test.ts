@@ -77,6 +77,8 @@ const BALANCE_QUERY = /\bqueryUnshieldedBalances\b/u;
  * Broad on purpose; what else it finds is listed below by file, each with its reason.
  */
 const BALANCE_READ = /\??\.\s*balance\b(?!\s*\()|\[\s*['"]balance['"]\s*\]|\{[^{}]*\bbalance\b[^{}]*\}\s*=(?!=)/gu;
+/** A test's stand-in provider, which must name every member of the type and refuses each one it is not handed. */
+const REFUSES_THE_QUERY = 'src/testing/account-providers-a-test-hands.ts';
 /** The one reader, by name: a call, a reference, or an import under another name. */
 const READER_NAMED = /\bpublicHoldingsOf\b/u;
 /** A vault's public balances, as the page holds them. */
@@ -144,7 +146,7 @@ describe('the census can see what it looks for', () => {
     expect(FILES.map((f) => f.file)).toEqual(
       expect.arrayContaining([
         'src/midnight/public-balance.ts',
-        'src/midnight/vault-ledger.ts',
+        'src/midnight/vault-chain-reads.ts',
         'src/server/vault-creation-and-deposit-routes.ts',
         'apps/wallet/src/chain/dust.ts'
       ])
@@ -155,7 +157,11 @@ describe('the census can see what it looks for', () => {
 describe("a vault's public balance has one way in", () => {
   it("nothing asks the indexer's balance query", () => {
     /* RED WHEN any product file, service route or operator door asks the indexer's balance query again. */
-    expect(where(BALANCE_QUERY)).toEqual([]);
+    expect(where(BALANCE_QUERY)).toEqual([REFUSES_THE_QUERY]);
+    /* RED WHEN the test's stand-in provider names the query for anything but its refusal. */
+    const standIn = FILES.find((f) => f.file === REFUSES_THE_QUERY)?.code ?? '';
+    expect(standIn.split(BALANCE_QUERY)).toHaveLength(2);
+    expect(standIn).toMatch(/\bqueryUnshieldedBalances: async \(\) => refused\(/u);
   });
 
   it("nothing but the reader reads a contract state's balance", () => {
@@ -169,7 +175,7 @@ describe("a vault's public balance has one way in", () => {
     /* RED WHEN a caller reads the balance off a state itself instead of asking the one reader. */
     expect(where(READER_NAMED).filter((f) => f !== 'src/midnight/public-balance.ts')).toEqual([
       'packages/web-shared/src/vault-on-chain-here.ts',
-      'src/midnight/vault-ledger.ts',
+      'src/midnight/vault-chain-reads.ts',
       'src/server/vault-creation-and-deposit-routes.ts'
     ]);
   });

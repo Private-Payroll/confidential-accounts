@@ -1,8 +1,6 @@
 /**
- * What the wallet works out to write and find a person's entries in the private registry, for one fixed person. The
- * registry contract works nothing out: the keys, the tags and the sealed entry's layout all live in the wallet, so a
- * wallet that worked any of them out another way would find none of the entries a person already wrote. A sealed
- * entry carries a random nonce, so its bytes are not frozen; what it is bound to, its layout and its body are.
+ * What the wallet works out to write and find a person's private-registry entries, for one fixed person: the contract works out nothing, so a
+ * wallet that derived the keys, tags or sealed layout another way would miss entries already written. A sealed entry's nonce is random.
  */
 import { gcm } from '@noble/ciphers/aes.js';
 
@@ -11,12 +9,12 @@ import { companyLabelOf } from '../../packages/identity/src/profile/company-labe
 import {
   entrySealingKey,
   openEntry,
+  type RegistryEntry,
   registryKey,
   sealEntry,
-  tagAt,
-  type RegistryEntry
+  tagAt
 } from '../../packages/identity/src/profile/private-registry.js';
-import { NETWORKS, type NetworkName } from '../../packages/identity/src/wallet/network.js';
+import { type NetworkName, NETWORKS } from '../../packages/identity/src/wallet/network.js';
 import type { RegistryWalletFacts } from './frozen-facts.js';
 
 const SECRET = new Uint8Array(32).fill(7);
@@ -58,9 +56,8 @@ const bindingOf = (network: NetworkName, tag: string): string =>
   hexOf(Buffer.concat([Buffer.from(`midnight-identity/private-registry/v1/${network}/`), Buffer.from(tag, 'hex')]));
 
 /**
- * The wallet's registry facts for the fixed person. Given the recorded ones, a fresh seal by the wallet is opened by
- * the recorded layout and binding, and the wallet must open it back to its words; otherwise the layout and
- * binding the wallet seals with are written down, refused if they do not open its own seal.
+ * The wallet's registry facts for the fixed person: given recorded ones, a fresh seal must open under the recorded layout and binding back to
+ * its words; otherwise the wallet's own layout and binding are written down, refused if they do not open its own seal.
  */
 export function registryFactsInTheWallet(
   recorded?: RegistryWalletFacts

@@ -1,59 +1,58 @@
 /**
- * **A PUBLIC TOKEN PUT INTO A VAULT FROM THE PAGE, AS IT IS.** The page's second
- * source ends in the vault's public deposit, and the page's public step builds,
- * asks the wallet and sends exactly one public deposit of the token and amount
- * asked, recording nothing on this device, and says it is done only once the
- * chain at the wallet's indexer shows the part carrying it applied. When it can
- * no longer land is read from the transaction the wallet signed. The service and the vault worker are
- * stood in; the step and the sources are the page's own, run through
- * `depositFromSource`. The same deposit over the real ledger,
- * the real wallet balancing and the service's own routes is watched in
- * `contracts/test/a-private-payment-from-the-page.test.ts`.
+ * **A PUBLIC TOKEN PUT INTO A VAULT FROM THE PAGE, AS IT IS.** The page's public step sends exactly one public deposit and
+ * is done only once the chain at the wallet's indexer shows it applied; the service and the vault worker are stood in.
  */
-import { describe, it, expect } from 'vitest';
 import { seatBarOf } from 'midnight-identity/profile/records-key';
-import type { AccountAddress, CompanyLabel, VaultAddress } from 'midnight-identity/profile/company-label';
-import { StaticAssetRegistry, type Asset } from '../../../src/core/assets.js';
+import { describe, expect, it } from 'vitest';
+
+import { type Asset, StaticAssetRegistry } from '../../../src/core/assets.js';
+import { type Hex, newWrappingKeypair } from '../../../src/core/crypto.js';
+import { messageOf } from '../../../src/core/what-was-thrown.js';
+import type { VaultCallOnChain } from '../../../src/midnight/note-index.js';
 import type { WireRecord } from '../../../src/midnight/sealed-record-wire.js';
 import { MemorySealedPoolStore } from '../../../src/midnight/vault-pool.js';
-import { newWrappingKeypair, type Hex } from '../../../src/core/crypto.js';
+import { accountAddressFrom, companyLabelFrom, vaultAddressFrom } from '../../../src/testing/branded-ids.js';
+import { readRoutesOver } from '../../../src/testing/service-routes-in-memory.js';
+import { holdersAdopting, vaultServiceOver } from '../../../src/testing/writes-over-a-send.js';
+import {
+  type DepositAsk,
+  depositFromSource,
+  type PaidIn,
+  privateTokenFromTheWallet,
+  publicTokenFromTheWallet
+} from './deposit-source.js';
+import { inFlightInMemory, type SealedInFlight, sealedOnThisDevice } from './in-flight-on-this-device.js';
+import { ReadRanOutOfTime } from './read-bound.js';
+import type { TransactionRead } from './transaction-read-here.js';
+import { whyNotOnlyThisPublicDeposit } from './vault-builder.js';
+import { type VaultChainView } from './vault-doors.js';
+import { asTheLedgerReads, standIn } from './vault-operation.test-support.js';
 import {
   DEPOSIT_CLOCKS_MAY_DIFFER_MS,
-  depositIntoCompanyVault,
   type DepositInFlight,
-  type DepositsInFlight
+  depositIntoCompanyVault,
+  type DepositsInFlight,
+  NotAVaultAddress
 } from './vault-private-deposit.js';
 import {
-  PublicDepositNotAsBuilt,
+  depositPubliclyIntoCompanyVault,
+  publicDepositCannotLandAfter,
+  type PublicDepositDoors,
   PublicDepositNeverLanded,
+  PublicDepositNotAsBuilt,
   PublicDepositNotYetSeen,
   PublicDepositRefused,
-  PublicDepositSignedNotSent,
-  publicDepositCannotLandAfter,
-  depositPubliclyIntoCompanyVault
+  PublicDepositSignedNotSent
 } from './vault-public-deposit.js';
-import { type VaultChainView } from './vault-doors.js';
 import { type ServedVaultChain, type VaultService } from './vault-service.js';
 import { VaultAskFailed, type VaultBuilderClient } from './vault-worker-client.js';
-import { ReadRanOutOfTime } from './read-bound.js';
-import { inFlightInMemory, sealedOnThisDevice, type SealedInFlight } from './in-flight-on-this-device.js';
-import { whyNotOnlyThisPublicDeposit } from './vault-builder.js';
-import { holdersAdopting, vaultServiceOver } from '../../../src/testing/writes-over-a-send.js';
-import { readRoutesOver } from '../../../src/testing/service-routes-in-memory.js';
-import {
-  depositFromSource,
-  privateTokenFromTheWallet,
-  publicTokenFromTheWallet,
-  type DepositAsk,
-  type PaidIn
-} from './deposit-source.js';
 /** A test stand-in for what a chain read says: the device's view, the service's answer and the one knob the worker stand-in turns into `started`. */
 type TestView = VaultChainView & ServedVaultChain & { readonly started?: boolean };
 
-const VAULT = 'ab'.repeat(32) as VaultAddress;
+const VAULT = vaultAddressFrom('ab'.repeat(32));
 /* The company's account, and the label it carries. */
-const ACCOUNT = 'c0'.repeat(32) as AccountAddress;
-const LABEL = `co_${'c1'.repeat(32)}` as CompanyLabel;
+const ACCOUNT = accountAddressFrom('c0'.repeat(32));
+const LABEL = companyLabelFrom(`co_${'c1'.repeat(32)}`);
 const PRIVATE_TOKEN = '5e'.repeat(32);
 const PUBLIC_TOKEN = 'cd'.repeat(32);
 /* A token with both forms is one token: the ledger names its notes and its public balance alike. */
@@ -61,11 +60,12 @@ const BOTH_TOKEN = '6e'.repeat(32);
 const BOTH_PRIVATE = BOTH_TOKEN;
 const BOTH_PUBLIC = BOTH_TOKEN;
 /* The keys that hold the company's account: three signers, any two of whom act. Distinct, in the one order the product keeps them. */
-const COMMITTEE_KEYS = [
-  { tag: 'schnorr', value: '21'.repeat(32) },
-  { tag: 'schnorr', value: '22'.repeat(32) },
-  { tag: 'schnorr', value: '23'.repeat(32) }
-];
+const COMMITTEE_KEYS: [{ tag: string; value: string }, { tag: string; value: string }, { tag: string; value: string }] =
+  [
+    { tag: 'schnorr', value: '21'.repeat(32) },
+    { tag: 'schnorr', value: '22'.repeat(32) },
+    { tag: 'schnorr', value: '23'.repeat(32) }
+  ];
 const COMMITTEE_THRESHOLD = 2;
 const PARAMS = btoa('midnight:ledger-parameters[v8]:stand-in');
 /* The hash the chain at the wallet's indexer gives the deposit, and the one the service answers with: never the same. */
@@ -108,24 +108,11 @@ const setUp = (
     send?: VaultService['depositPublicly'];
     noBuilder?: boolean;
     /* What the worker finds at the wallet's indexer on each look for the deposit, in turn (a hash is landed, null not seen); the last answer repeats. Absent: no way to look. */
-    landed?:
-      | ReadonlyArray<
-          { transactionHash: string } | { of: string; transactionHash?: string; why?: string } | null | Error
-        >
-      | 'cannot look';
+    landed?: readonly ({ transactionHash: string } | VaultCallOnChain | null | Error)[] | 'cannot look';
     /* What the worker reads off the transaction the wallet signed, over what it reads off the deposit as built. Absent: the deposit as built, signed. */
-    read?:
-      | {
-          identifiers?: string[];
-          timeToLive?: number | null;
-          calls?: unknown[];
-          coinsForContracts?: unknown;
-          publicTakes?: unknown;
-        }
-      | null
-      | 'cannot read';
+    read?: Partial<TransactionRead> | null | 'cannot read';
     /* What the worker reads off the deposit as built, over its own read of it; null: it cannot read it. */
-    built?: Record<string, unknown> | null;
+    built?: Partial<TransactionRead> | null;
     /* The keys and threshold the vault's own state names, in place of the account's committee. */
     authority?: { committee: { tag: string; value: string }[]; threshold: number } | null;
   } = {}
@@ -138,7 +125,7 @@ const setUp = (
   const asBuilt = () => ({
     identifiers: ['00aa'],
     timeToLive: TTL,
-    calls: [{ address: VAULT, entryPoint: 'depositUnshielded', segments: [0] }],
+    ...asTheLedgerReads([{ address: VAULT, entryPoint: 'depositUnshielded', segments: [0] }]),
     coinsForContracts: [],
     publicTakes: [
       { address: VAULT, entryPoint: 'depositUnshielded', colour: lastBuilt.token, amount: lastBuilt.amount }
@@ -161,7 +148,6 @@ const setUp = (
     throw new Error('a public deposit never asks this');
   };
   const service: VaultService = {
-    keys: refuse,
     deploy: refuse,
     handover: refuse,
     payout: refuse,
@@ -188,14 +174,9 @@ const setUp = (
         return { txRef: 'r1', transactionHash: 'h1' };
       })
   };
-  const builder = {
-    /*
-     * The vault as this device's worker reads it at the wallet's indexer: held by the very keys, at the very threshold,
-     * that hold the account as the wallet reads it when the view says the committee holds it, by another committee when
-     * it says not, started when money may go in. The product compares the two; this stand-in only supplies them. The read
-     * of a real state is `vault-on-chain-here.test.ts`'s.
-     */
-    vaultOnChain: async (i: { vault: string; indexer: unknown }) => {
+  const builder = standIn<VaultBuilderClient>({
+    /* The vault as this device's worker reads it: held by the account's committee when the view says so, started when money may go in. */
+    vaultOnChain: async () => {
       log.push('read here');
       const v = view();
       return {
@@ -290,7 +271,7 @@ const setUp = (
                 : { ...asBuilt(), ...over.read };
           }
         })
-  } as unknown as VaultBuilderClient;
+  });
   const kept = new Map<WireRecord, MemorySealedPoolStore>();
   const records = (r: WireRecord) => {
     log.push(`records ${r}`);
@@ -299,7 +280,7 @@ const setUp = (
   const wrapping = newWrappingKeypair();
   const inFlight = new Map<string, SealedInFlight>();
   const doors = {
-    sleep: async () => {},
+    sleep: async () => undefined,
     waitMs: 3,
     everyMs: 1,
     service,
@@ -337,6 +318,21 @@ const setUp = (
     ) as DepositsInFlight
   };
   return { log, doors, inFlight, looks, reads };
+};
+
+/** The mark a refusal carries of whether anything was sent, or `undefined`. */
+const markOf = (e: unknown): unknown =>
+  typeof e === 'object' && e !== null ? Reflect.get(e, 'nothingWasSent') : undefined;
+
+/** The time before which a deposit that may be on its way can still land, from the stop the page threw. */
+const untilOf = (e: unknown): number => {
+  if (
+    e instanceof PublicDepositNotYetSeen ||
+    e instanceof PublicDepositSignedNotSent ||
+    e instanceof PublicDepositNeverLanded
+  )
+    return e.until;
+  throw new Error('the deposit did not stop as one that may be on its way', { cause: e });
 };
 
 describe('A PUBLIC DEPOSIT FROM THE PAGE', () => {
@@ -414,12 +410,12 @@ describe('A PUBLIC DEPOSIT FROM THE PAGE', () => {
       }, REGISTRY);
       const e = await depositFromSource(doors, VAULT, source, brought).catch((x: Error) => x);
       /* RED WHEN: the source's own check is gone, and the registry's refusal, worded for a payment, reaches the screen. */
-      expect((e as Error).message, why).toMatch(
+      expect(messageOf(e), why).toMatch(
         brought.value === 0n
           ? /^an amount of nothing is not a deposit/
           : /^PRV cannot be put into a vault publicly\. Nothing was sent\. Put it in privately instead\.$/
       );
-      expect((e as Error).message, why).not.toMatch(/pa(id|y)(ment| out)/i);
+      expect(messageOf(e), why).not.toMatch(/pa(id|y)(ment| out)/i);
       expect(log, why).toEqual([]);
     }
   });
@@ -441,7 +437,7 @@ describe('A PUBLIC DEPOSIT FROM THE PAGE', () => {
         /^this page cannot watch the chain for a public deposit, so nothing was built or sent\. No money moved\./
       ]
     ] as const) {
-      const { log, doors } = setUp(over as never);
+      const { log, doors } = setUp(over);
       const source = publicTokenFromTheWallet(async (ask) => {
         log.push('wallet');
         return paid('40')(ask);
@@ -467,11 +463,7 @@ describe('A PUBLIC DEPOSIT FROM THE PAGE', () => {
   });
 
   it("A PUBLIC DEPOSIT GOES INTO A VAULT PINNED TO THE ACCOUNT WHATEVER COMMITTEE HOLDS IT: ANOTHER KEY, ORDER OR THRESHOLD THAN THE ACCOUNT'S, OR NONE", async () => {
-    const [a, b, c] = COMMITTEE_KEYS as [
-      (typeof COMMITTEE_KEYS)[0],
-      (typeof COMMITTEE_KEYS)[0],
-      (typeof COMMITTEE_KEYS)[0]
-    ];
+    const [a, b, c] = COMMITTEE_KEYS;
     const other = { tag: 'schnorr', value: '24'.repeat(32) };
     const mine = (threshold = COMMITTEE_THRESHOLD, committee = [a, b, c]) => ({
       committee: committee.map((k) => ({ ...k })),
@@ -558,9 +550,9 @@ describe('A PUBLIC DEPOSIT FROM THE PAGE', () => {
     }).catch((x: unknown) => x);
     /* RED WHEN: a deposit the wallet signed and the service refused carries no time before which it must not be put in again. */
     expect(r).toBeInstanceOf(PublicDepositSignedNotSent);
-    expect((r as PublicDepositSignedNotSent).until).toBe(TTL);
+    expect(untilOf(r)).toBe(TTL);
     /* RED WHEN: the time the person is told not to put the money in again before is earlier than the page itself would call the deposit never landed. */
-    expect((r as Error).message).toContain(
+    expect(messageOf(r)).toContain(
       `before ${new Date(publicDepositCannotLandAfter(TTL)).toLocaleTimeString()}, or the vault`
     );
     const lost = setUp({
@@ -575,17 +567,17 @@ describe('A PUBLIC DEPOSIT FROM THE PAGE', () => {
       { code: PUBLIC_TOKEN, value: 40n }
     ).catch((x: Error) => x);
     /* RED WHEN: the time before which nobody should put the money in again is the page's own guess and not when the deposit the wallet signed stops being valid. */
-    expect((e as PublicDepositNotYetSeen).until).toBe(TTL);
+    expect(untilOf(e)).toBe(TTL);
     /* RED WHEN: a send whose outcome is unknown is reported as a deposit that did not happen. */
     expect(e).toBeInstanceOf(PublicDepositNotYetSeen);
-    expect((e as Error).message).toContain(
+    expect(messageOf(e)).toContain(
       `before ${new Date(publicDepositCannotLandAfter(TTL)).toLocaleTimeString()}. If it has not arrived`
     );
-    expect((e as Error).message).toMatch(
+    expect(messageOf(e)).toMatch(
       /Do not put the same money in again before .+\. If it has not arrived by then, it never will\./
     );
-    expect((e as Error).message).not.toMatch(/no money (has )?moved/);
-    expect((e as Error).message).toMatch(/"Check my last deposit" finds only private deposits/);
+    expect(messageOf(e)).not.toMatch(/no money (has )?moved/);
+    expect(messageOf(e)).toMatch(/"Check my last deposit" finds only private deposits/);
   });
 
   it('THE PRIVATE SOURCE STILL ENDS IN THE PRIVATE STEP, AND NEVER IN THE PUBLIC ONE', async () => {
@@ -642,7 +634,7 @@ describe('THE WORKER BUILDS ONLY THE PUBLIC DEPOSIT ASKED FOR', () => {
   });
 
   it('REFUSES ANYTHING ELSE, EACH FOR ITS OWN REASON', () => {
-    const cases: Array<[string, unknown, RegExp]> = [
+    const cases: [string, unknown, RegExp][] = [
       ['another vault', tx({ address: 'ee'.repeat(32) }), /does not call this vault's public deposit/],
       ['the private deposit', tx({ entryPoint: 'deposit' }), /does not call this vault's public deposit/],
       [
@@ -734,38 +726,35 @@ describe('THE WORKER BUILDS ONLY THE PUBLIC DEPOSIT ASKED FOR', () => {
 
 describe('THE PAGE ASKS THE SERVICE FOR A PUBLIC DEPOSIT ON ITS OWN ROUTE', () => {
   it('POSTS THE FINISHED DEPOSIT AND NOTHING ELSE, AND A REFUSAL IS MARKED AS SENDING NOTHING', async () => {
-    const calls: Array<{ path: string; body: unknown }> = [];
+    const calls: { path: string; body: unknown }[] = [];
     let answer: () => Promise<unknown> = async () => ({ txRef: 'r1', transactionHash: null });
-    const api = async (path: string, init?: { method?: string; body?: string }) => {
-      calls.push({ path, body: init?.body === undefined ? undefined : JSON.parse(init.body) });
+    const api = async (path: string, init?: RequestInit) => {
+      calls.push({ path, body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined });
       return answer();
     };
     const service = vaultServiceOver(
-      readRoutesOver(api as never, { directory: 'empty', newest: 'none-entered' }),
+      readRoutesOver(api, { directory: 'empty', newest: 'none-entered' }),
       'acc_1',
-      async () => {
-        throw new Error('no roster is read');
-      },
       holdersAdopting(VAULT)
     );
     await service.depositPublicly!(VAULT, 'FINISHED');
     /* RED WHEN: a public deposit is posted to the private deposit's route, or the service is told its token and amount beside the transaction. */
     expect(calls).toEqual([{ path: `/api/accounts/acc_1/vaults/${VAULT}/public-deposit`, body: { tx: 'FINISHED' } }]);
     answer = async () => {
-      throw new Error('this is not exactly this. Nothing was sent.');
+      throw Object.assign(new Error('this is not exactly this. Nothing was sent.'), { nothingWasSent: true });
     };
     const e = await service.depositPublicly!(VAULT, 'FINISHED').catch((x: unknown) => x);
     /* RED WHEN: the service's refusal reaches the page unmarked, so the page would say the money may have moved. */
-    expect((e as { nothingWasSent?: unknown }).nothingWasSent).toBe(true);
+    expect(markOf(e)).toBe(true);
   });
 });
 
 describe("A PUBLIC DEPOSIT IS DONE ONLY WHEN THE CHAIN AT THE WALLET'S INDEXER SHOWS IT", () => {
-  const put = (doors: ReturnType<typeof setUp>['doors'], stages?: string[]) =>
+  const put = (doors: Omit<PublicDepositDoors, 'pay' | 'progress'>, stages?: string[]) =>
     depositPubliclyIntoCompanyVault(
       {
         ...doors,
-        pay: async (ask: unknown) => paid('40')(ask as DepositAsk),
+        pay: paid('40'),
         ...(stages === undefined
           ? {}
           : {
@@ -773,10 +762,31 @@ describe("A PUBLIC DEPOSIT IS DONE ONLY WHEN THE CHAIN AT THE WALLET'S INDEXER S
                 stages.push(s);
               }
             })
-      } as never,
+      },
       VAULT,
-      { token: PUBLIC_TOKEN as Hex, value: 40n }
+      { token: PUBLIC_TOKEN, value: 40n }
     );
+
+  it('A VAULT ADDRESS THAT IS NOT ONE, OR NOT IN LOWER CASE, IS REFUSED BEFORE ANYTHING IS READ, BUILT OR ASKED', async () => {
+    for (const named of ['not-a-vault', VAULT.toUpperCase()]) {
+      const { doors, looks } = setUp({ landed: [{ transactionHash: CHAIN_HASH }] });
+      let asked = 0;
+      const sent = depositPubliclyIntoCompanyVault(
+        {
+          ...doors,
+          pay: async (ask) => {
+            asked += 1;
+            return paid('40')(ask);
+          }
+        },
+        named,
+        { token: PUBLIC_TOKEN, value: 40n }
+      );
+      // RED WHEN: a vault address the wallet's reader would not take as it is named is built for, paid into or looked for.
+      await expect(sent).rejects.toBeInstanceOf(NotAVaultAddress);
+      expect([asked, looks.length]).toEqual([0, 0]);
+    }
+  });
 
   it("WAITS FOR THE TRANSACTION THE WALLET SIGNED, LOOKED FOR AT THE WALLET'S INDEXER, AND REPORTS THE CHAIN'S HASH OF IT, NOT THE SERVICE'S", async () => {
     const { doors, looks } = setUp({ landed: [null, null, { transactionHash: CHAIN_HASH }] });
@@ -825,16 +835,16 @@ describe("A PUBLIC DEPOSIT IS DONE ONLY WHEN THE CHAIN AT THE WALLET'S INDEXER S
     ] as const) {
       const { doors, looks } = setUp({ landed });
       const stages: string[] = [];
-      const e = await put({ ...doors, clock: () => 5_000 } as never, stages).catch((x: unknown) => x);
+      const e = await put({ ...doors, clock: () => 5_000 }, stages).catch((x: unknown) => x);
       /* RED WHEN: a public deposit the chain never showed is reported done, or ends in a failure that reads as nothing sent. */
       expect(e, why).toBeInstanceOf(PublicDepositNotYetSeen);
-      expect((e as PublicDepositNotYetSeen).until, why).toBe(TTL);
+      expect(untilOf(e), why).toBe(TTL);
       expect(stages, why).not.toContain('done');
       /* RED WHEN: a read that may come right if asked again ends the wait early instead of being asked until the wait is over. */
       expect(looks.length, why).toBe(3);
       /* RED WHEN: the last reason the page could not see the deposit is dropped, so support cannot tell a slow indexer from a page that could not look. */
-      if (says === null) expect((e as Error).message, why).not.toMatch(/Details for support/);
-      else expect((e as Error).message, why).toMatch(new RegExp(`Details for support: .*${says.source}`, 'u'));
+      if (says === null) expect(messageOf(e), why).not.toMatch(/Details for support/);
+      else expect(messageOf(e), why).toMatch(new RegExp(`Details for support: .*${says.source}`, 'u'));
     }
   });
 
@@ -873,22 +883,22 @@ describe("A PUBLIC DEPOSIT IS DONE ONLY WHEN THE CHAIN AT THE WALLET'S INDEXER S
         ? async () => (log.some((l) => l.startsWith('sent')) ? null : doors.indexer())
         : doors.indexer;
       const stages: string[] = [];
-      const e = await put({ ...doors, indexer, clock: () => 5_000 } as never, stages).catch((x: unknown) => x);
+      const e = await put({ ...doors, indexer, clock: () => 5_000 }, stages).catch((x: unknown) => x);
       /* RED WHEN: a deposit the page could not look for is reported done, or as one that was never sent. */
       expect(e, why).toBeInstanceOf(PublicDepositNotYetSeen);
       expect(stages, why).not.toContain('done');
       /* RED WHEN: a look that answers the same way every time is asked again until the wait runs out. */
       expect(looks.length, why).toBe(looked);
       /* RED WHEN: the person and support are not told why the page could not look. */
-      expect((e as Error).message, why).toMatch(new RegExp(`Details for support: .*${says.source}`, 'u'));
+      expect(messageOf(e), why).toMatch(new RegExp(`Details for support: .*${says.source}`, 'u'));
     }
   });
 
   it('WHEN IT CAN NO LONGER LAND IS READ FROM THE TRANSACTION THE WALLET SIGNED, AND ONE THAT CANNOT BE READ OR HAS ALREADY RUN OUT IS NOT SENT', async () => {
     const { doors, reads } = setUp({ landed: [null] });
-    const e = await put({ ...doors, clock: () => 5_000 } as never).catch((x: unknown) => x);
+    const e = await put({ ...doors, clock: () => 5_000 }).catch((x: unknown) => x);
     /* RED WHEN: the page's own clock, and not the transaction the wallet signed, says until when the deposit can arrive. */
-    expect((e as PublicDepositNotYetSeen).until).toBe(TTL);
+    expect(untilOf(e)).toBe(TTL);
     expect(reads).toEqual([{ transaction: 'PROVEN+public-coins' }, { transaction: 'PROVEN' }]);
     for (const [why, read, at, says] of [
       [
@@ -916,10 +926,10 @@ describe("A PUBLIC DEPOSIT IS DONE ONLY WHEN THE CHAIN AT THE WALLET'S INDEXER S
         /^the public deposit your wallet signed stopped being valid at .+, so this page did not send it and no money moved\. You can put money in again now\.$/
       ]
     ] as const) {
-      const stopped = setUp({ read: read as never });
+      const stopped = setUp({ read });
       const stages: string[] = [];
       /* RED WHEN: a deposit this page could never follow to the chain, or that can no longer land, is sent all the same. */
-      await expect(put({ ...stopped.doors, clock: () => at } as never, stages), why).rejects.toThrow(says);
+      await expect(put({ ...stopped.doors, clock: () => at }, stages), why).rejects.toThrow(says);
       expect(
         stopped.log.some((l) => l.startsWith('sent')),
         why
@@ -998,12 +1008,11 @@ describe("A PUBLIC DEPOSIT IS DONE ONLY WHEN THE CHAIN AT THE WALLET'S INDEXER S
       undefined
     ],
     ['whose public takes cannot be read', { publicTakes: null }, undefined],
-    ['whose coins for contracts cannot be read', { coinsForContracts: null }, undefined],
     ['for a deposit this device cannot read as built', undefined, null]
   ] as const) {
     it(`A SIGNED PUBLIC DEPOSIT ${why.toUpperCase()} IS NOT SENT, WHATEVER THE WALLET SAYS IT PAID, AND IS SAID TO BE STILL SENDABLE UNTIL IT CAN NO LONGER LAND`, async () => {
       const t = setUp({
-        ...(read === undefined ? {} : { read: read as never }),
+        ...(read === undefined ? {} : { read }),
         ...(built === undefined ? {} : { built })
       });
       const stages: string[] = [];
@@ -1012,16 +1021,16 @@ describe("A PUBLIC DEPOSIT IS DONE ONLY WHEN THE CHAIN AT THE WALLET'S INDEXER S
       expect(e, why).toBeInstanceOf(PublicDepositNotAsBuilt);
       /* RED WHEN: the screen reads a signed deposit the wallet still holds as one that cannot arrive. */
       expect(e, why).toBeInstanceOf(PublicDepositSignedNotSent);
-      expect((e as PublicDepositSignedNotSent).until, why).toBe(TTL);
+      expect(untilOf(e), why).toBe(TTL);
       const at = new Date(publicDepositCannotLandAfter(TTL)).toLocaleTimeString();
       /* RED WHEN: the person is told no money moved and to put it in again, while the wallet can still send what it signed. */
-      expect((e as Error).message, why).toMatch(
+      expect(messageOf(e), why).toMatch(
         /^this page did not send the public deposit, because your wallet handed back a deposit other than the one this device built: /
       );
-      expect((e as Error).message, why).toContain(
+      expect(messageOf(e), why).toContain(
         `until ${at} anyone holding it, your wallet included, can still send it. Do not put money in again before ${at}.`
       );
-      expect((e as Error).message, why).not.toMatch(/no money moved \(|put money in again now/);
+      expect(messageOf(e), why).not.toMatch(/no money moved \(|put money in again now/);
       expect(
         t.log.some((l) => l.startsWith('sent')),
         why
@@ -1030,7 +1039,7 @@ describe("A PUBLIC DEPOSIT IS DONE ONLY WHEN THE CHAIN AT THE WALLET'S INDEXER S
       expect(t.looks, why).toHaveLength(0);
       /* RED WHEN: a split call is let through, or refused without saying why. */
       if (why.includes('split'))
-        expect((e as Error).message, why).toMatch(/its call is split across two parts of the transaction/);
+        expect(messageOf(e), why).toMatch(/its call is split across two parts of the transaction/);
     });
   }
 
@@ -1046,7 +1055,7 @@ describe("A PUBLIC DEPOSIT IS DONE ONLY WHEN THE CHAIN AT THE WALLET'S INDEXER S
     /* RED WHEN: a deposit the chain took and refused is waited for to the end, and reported as one that may still arrive. */
     expect(e).toBeInstanceOf(PublicDepositRefused);
     expect(refused.looks).toHaveLength(1);
-    expect((e as Error).message).toMatch(
+    expect(messageOf(e)).toMatch(
       /^the chain refused this public deposit \(c4c4.+\), so nothing went into the vault and it will not be tried again\. You can put money in again now\.$/
     );
     const unclear = setUp({
@@ -1056,7 +1065,7 @@ describe("A PUBLIC DEPOSIT IS DONE ONLY WHEN THE CHAIN AT THE WALLET'S INDEXER S
     /* RED WHEN: a deposit whose effect the indexer cannot tell is reported as refused, so the person puts the money in again. */
     expect(u).toBeInstanceOf(PublicDepositNotYetSeen);
     expect(unclear.looks).toHaveLength(1);
-    expect((u as Error).message).toMatch(/Details for support: the call runs in two parts/);
+    expect(messageOf(u)).toMatch(/Details for support: the call runs in two parts/);
   });
 
   it('A DEPOSIT THE INDEXER STILL DOES NOT HOLD ONCE ITS TIME AND THE MARGIN FOR CLOCKS HAVE PASSED NEVER LANDED; AN INDEXER THAT CANNOT BE READ THEN SAYS NOTHING OF IT', async () => {
@@ -1068,11 +1077,11 @@ describe("A PUBLIC DEPOSIT IS DONE ONLY WHEN THE CHAIN AT THE WALLET'S INDEXER S
       if (late.looks.length > 0) now = TTL + DEPOSIT_CLOCKS_MAY_DIFFER_MS + 1;
       return at;
     };
-    const e = await put({ ...late.doors, clock } as never).catch((x: unknown) => x);
+    const e = await put({ ...late.doors, clock }).catch((x: unknown) => x);
     /* RED WHEN: a deposit that can no longer land is reported as one that may still arrive, so the person waits for nothing. */
     expect(e).toBeInstanceOf(PublicDepositNeverLanded);
-    expect((e as PublicDepositNeverLanded).until).toBe(TTL);
-    expect((e as Error).message).toMatch(
+    expect(untilOf(e)).toBe(TTL);
+    expect(messageOf(e)).toMatch(
       /^the public deposit did not reach the chain before .+, when it stopped being valid, so it never will and nothing went into the vault\. You can put money in again now\.$/
     );
     for (const [why, at, landed] of [
@@ -1095,7 +1104,7 @@ describe("A PUBLIC DEPOSIT IS DONE ONLY WHEN THE CHAIN AT THE WALLET'S INDEXER S
         return v;
       };
       /* RED WHEN: a deposit is called never landed while a clock that runs ahead could still be wrong, or on an indexer that did not answer. */
-      expect(await put({ ...s2.doors, clock: c2 } as never).catch((x: unknown) => x), why).toBeInstanceOf(
+      expect(await put({ ...s2.doors, clock: c2 }).catch((x: unknown) => x), why).toBeInstanceOf(
         PublicDepositNotYetSeen
       );
     }
@@ -1108,11 +1117,10 @@ describe("A PUBLIC DEPOSIT IS DONE ONLY WHEN THE CHAIN AT THE WALLET'S INDEXER S
       stages.push(s);
       pub.log.push(`stage ${s}`);
     };
-    await depositPubliclyIntoCompanyVault(
-      { ...pub.doors, pay: async (ask: unknown) => paid('40')(ask as DepositAsk), progress: say } as never,
-      VAULT,
-      { token: PUBLIC_TOKEN as Hex, value: 40n }
-    );
+    await depositPubliclyIntoCompanyVault({ ...pub.doors, pay: paid('40'), progress: say }, VAULT, {
+      token: PUBLIC_TOKEN,
+      value: 40n
+    });
     /* RED WHEN: a public deposit's steps are said out of order, or one the page lists is never said. */
     expect(stages).toEqual([
       'checking the vault',
@@ -1131,12 +1139,13 @@ describe("A PUBLIC DEPOSIT IS DONE ONLY WHEN THE CHAIN AT THE WALLET'S INDEXER S
     await depositIntoCompanyVault(
       {
         ...priv.doors,
+        pay: paid('40'),
         progress: (s: string) => {
           priv.log.push(`stage ${s}`);
         }
-      } as never,
-      VAULT as never,
-      { token: PRIVATE_TOKEN, value: 40n } as never
+      },
+      VAULT,
+      { token: PRIVATE_TOKEN, value: 40n }
     ).catch(() => null);
     /* RED WHEN: a private deposit reads the vault before saying it is checking it. */
     expect(priv.log.slice(0, 2)).toEqual(['stage checking the vault', 'read here']);

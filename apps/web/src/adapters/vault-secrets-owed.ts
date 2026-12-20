@@ -1,30 +1,35 @@
-/**
- * WHICH OF THE COMPANY'S VAULTS OWE A NEW SECRET, READ BY THE SIGNERS PAGE ON LOAD, so a change left owed shows after a
- * reload and not only in the counts of the press that tried it. The facts come from the chain alone: the vaults the
- * person's own wallet says the company's account holds, each vault's secret as this device's vault worker reads it at
- * the indexer that wallet names, and the account's count of removals now and when the secret was set. A vault owes a
- * change when a signer was removed after its secret was set, the one compare the wallet's rotation makes too
- * (`removedSinceSet`). Asks the wallet nothing that opens a window, and takes no key: what needs the company's records
- * (copies not yet written, a record behind the chain) is left to the press. A read that fails names the vault as unread
- * and never counts it as owing nothing.
- */
-import type { PageView } from './filing-judge.js';
+/** Which of the company's vaults owe a new secret, read by the signers page on load from the chain alone, by the
+ * reasons the wallet's own rule takes from the chain; a vault whose read fails is named unread, never owing nothing. */
 import type { AccountAddress } from 'midnight-identity/profile/company-label';
-import type { Hex } from '../../../../src/core/crypto.js';
 import { removalsOnTheChainHere } from 'vaults-web-shared/removals-on-the-chain.js';
-import { removedSinceSet, whenTheSecretWasSetHere } from 'vaults-web-shared/who-holds-the-vaults-secret.js';
+import { publishedKeysOnce } from 'vaults-web-shared/sealing-keys-here.js';
 import type { VaultBuilderClient, VaultOnChainOnTheWire } from 'vaults-web-shared/vault-worker-client.js';
-import { onTheChainIn, vaultOnChainIn, walletIndexerIn } from './filing-judge.js';
+import {
+  type OwedOnTheChain,
+  seatsWithNoCopyOnTheChain,
+  secretOwedOnTheChain,
+  whenTheSecretWasSetHere
+} from 'vaults-web-shared/who-holds-the-vaults-secret.js';
+
+import { type Hex, HEX64 } from '../../../../src/core/crypto.js';
+import { onTheChainIn, type PageView, vaultOnChainIn, walletIndexerIn } from './filing-judge.js';
 import { keyringFor } from './keyring-person.js';
 import { theVaultBuilder } from './vault-builder.js';
 
-/** What the read found: the vaults owing a new secret and those the chain could not be read for, or that nothing could be read. */
+/** What the read found: each vault owing a new secret with why, and those the chain could not be read for, or that nothing could be read. */
 export type VaultSecretsOwed =
-  | { readonly of: typeof OWED_READ.read; readonly owed: readonly string[]; readonly unread: readonly string[] }
+  | {
+      readonly of: typeof OWED_READ.read;
+      readonly owed: readonly { readonly vault: string; readonly why: OwedOnTheChain }[];
+      readonly unread: readonly string[];
+    }
   | { readonly of: typeof OWED_READ.unread };
 
 /** Whether the read of the vaults owing a new secret read anything, compared by the code. */
 export const OWED_READ = { read: 'read', unread: 'unread' } as const;
+
+/** Why a vault owes a new secret, as the read names it beside each vault. */
+export { OWED_ON_THE_CHAIN } from 'vaults-web-shared/who-holds-the-vaults-secret.js';
 
 type Indexer = { readonly indexerUri: string; readonly indexerWsUri: string } | null;
 interface OwedDoors {
@@ -33,35 +38,53 @@ interface OwedDoors {
   readonly indexer: () => Promise<Indexer>;
 }
 
-const HEX64 = /^[0-9a-f]{64}$/u;
+/** Each seat's published sealing key the seal can use, or null, for the seats asked; read once for every vault. */
+type KeysOf = ReturnType<typeof publishedKeysOnce>;
 
-/**
- * Whether the chain shows a signer removed after `vault`'s secret was set, `read` being the vault as the chain holds
- * it. A vault whose secret is not set yet owes nothing, since it takes no money until it is. Null when the chain shows
- * no vault at the address yet; throws when the account cannot be read at the indexer.
- */
-async function owedOnTheChain(doors: OwedDoors, vault: Hex, read: VaultOnChainOnTheWire): Promise<boolean | null> {
+/** Why the chain says `vault`'s secret must change, false when it owes nothing (a secret not set yet takes no money),
+ * null when the chain shows no vault there yet or its copies cannot be read here; throws when a read fails. */
+async function owedOnTheChain(
+  doors: OwedDoors,
+  seats: readonly Hex[],
+  keysOf: KeysOf,
+  vault: Hex,
+  read: VaultOnChainOnTheWire
+): Promise<OwedOnTheChain | false | null> {
   if (!read.onChain) return null;
   const commitment = (typeof read.nonceCommitment === 'string' ? read.nonceCommitment.toLowerCase() : '') as Hex;
   if (!HEX64.test(commitment) || /^0+$/u.test(commitment)) return false;
-  const removals = await removalsOnTheChainHere(doors, vault);
-  return removedSinceSet(removals, () => whenTheSecretWasSetHere(doors, vault, commitment));
+  const copyOf = doors.builder.ownChainCopy;
+  if (copyOf === undefined) return null;
+  const owed = await secretOwedOnTheChain({
+    chainRemovals: await removalsOnTheChainHere(doors, vault),
+    set: () => whenTheSecretWasSetHere(doors, vault, commitment),
+    uncopied: async () => {
+      const keys = await keysOf(vault, seats);
+      return seatsWithNoCopyOnTheChain(
+        copyOf,
+        vault,
+        read.state,
+        seats.filter((_, i) => keys[i] !== null)
+      );
+    }
+  });
+  return owed?.why ?? false;
 }
 
-/**
- * The company's vaults owing a new secret, and those that could not be read, in the order the wallet named them; `unread`
- * when the service could not be asked who is signed in or the wallet did not say which vaults the company holds; null
- * for a person not signed in or a company with no account on the chain yet, where no vault can owe anything.
- */
+/** The company's vaults owing a new secret, and those not read, in the wallet's order; `unread` when who is signed in or
+ * the company's vaults could not be read; null with no one signed in or no account on the chain, where nothing is owed. */
 export async function vaultSecretsOwed(personId: string, view: PageView): Promise<VaultSecretsOwed | null> {
   let doors: OwedDoors;
   let vaults: readonly Hex[];
+  let seats: readonly Hex[];
   let indexer: Indexer;
   try {
     if (!(await keyringFor(personId))) return null;
     const where = await onTheChainIn(view);
     if (where === null) return null;
-    vaults = (await view.holders()).adoptedVaults.map((v) => v.toLowerCase() as Hex);
+    const holders = await view.holders();
+    vaults = holders.adoptedVaults.map((v) => v.toLowerCase() as Hex);
+    seats = holders.seats.map((s) => s.toLowerCase() as Hex);
     indexer = await walletIndexerIn(view);
     const named = indexer;
     doors = { account: where.account, builder: await theVaultBuilder(), indexer: async () => named };
@@ -69,6 +92,7 @@ export async function vaultSecretsOwed(personId: string, view: PageView): Promis
     /* Nothing was read, so nothing is said to be owed or not: the page says the read failed. */
     return { of: OWED_READ.unread };
   }
+  const keysOf = publishedKeysOnce(doors, seats);
   /* Every vault read through the view in one ask at the indexer the wallet names; when it fails, each on its own. */
   const at = indexer;
   const reads =
@@ -89,7 +113,7 @@ export async function vaultSecretsOwed(personId: string, view: PageView): Promis
       if (got === undefined || !got.ok) return { vault, owed: null };
       const { read } = got;
       try {
-        return { vault, owed: await owedOnTheChain(doors, vault, read) };
+        return { vault, owed: await owedOnTheChain(doors, seats, keysOf, vault, read) };
       } catch {
         /* This vault's read failed: it is named unread, never counted as owing nothing. */
         return { vault, owed: null };
@@ -98,7 +122,7 @@ export async function vaultSecretsOwed(personId: string, view: PageView): Promis
   );
   return {
     of: OWED_READ.read,
-    owed: found.flatMap((f) => (f.owed === true ? [f.vault] : [])),
+    owed: found.flatMap((f) => (typeof f.owed === 'string' ? [{ vault: f.vault, why: f.owed }] : [])),
     unread: found.flatMap((f) => (f.owed === null ? [f.vault] : []))
   };
 }

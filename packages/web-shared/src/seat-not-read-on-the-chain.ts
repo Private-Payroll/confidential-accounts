@@ -1,11 +1,5 @@
-/**
- * What a device makes of its read of which seat each invitation's proposal took, the one meaning every reader of it
- * shares (`seatsTakenAsked`). A read not made says nothing about the seat itself: the chain's read failed or ran out of
- * time, or the company's proposals could not be read from the service, and reading again reads them again; or the
- * person's wallet names no indexer, and only naming one resolves it. A seating the read refuses for good is neither: the
- * chain shows two seats under one proposal, or a seating this device cannot read as one invitation and one seat, and
- * reading again does not change it.
- */
+/** What a device makes of its read of which seat each invitation's proposal took: a read not made, which reading again
+ * may resolve, or a seating refused for good, which it does not. */
 import { JoinedAsks } from './company-view-batch.js';
 
 /** The seat each proposal asked about took on the chain, by its identity, null where none: the door every reader asks through. */
@@ -13,11 +7,8 @@ export type InvitedSeatsRead = (proposals: readonly string[]) => Promise<Readonl
 
 const LEFT_OUT = "the chain's read of the seats invitations took left a proposal out, so none of its answers is kept";
 
-/**
- * `read` with the proposals asked through it joined: every proposal asked in one turn goes in one ask of at most 256,
- * and each answer is kept for as long as the read this returns is, so a proposal is asked once. A read that fails, or
- * that leaves a proposal out, keeps nothing, and its failure reaches every reader that asked, as it was thrown.
- */
+/** `read` with the proposals asked in one turn joined into asks of at most 256, each answer kept so a proposal is asked
+ * once; a read that fails or leaves one out keeps nothing and fails every reader that asked. */
 export const seatsAskedTogether = (read: InvitedSeatsRead): InvitedSeatsRead => {
   const joined = new JoinedAsks<string, string | null>(
     (p) => p,
@@ -45,12 +36,11 @@ export const SEAT_READ_STOP = {
 /** What stopped a waiting seat from being read when the company's proposals could not be read from the service. */
 export const PROPOSALS_NOT_READ = SEAT_READ_STOP.proposalsNotRead;
 
-/**
- * Thrown when a read of the chain, or of the company's proposals, could not be made. It says nothing about the seat
- * itself, so nobody is refused for good: pressing again reads again. Without words of its own it speaks of the seat an
- * invitation's proposal took.
- */
+/** A read of the chain or of the company's proposals that could not be made: it says nothing about the seat itself,
+ * so pressing again reads again. */
 export class SeatNotReadOnTheChain extends Error {
+  /** Set when its words are its own, which say nothing was sent; words given in their place make no such claim. */
+  readonly nothingWasSent: boolean;
   constructor(said?: string) {
     super(
       said ??
@@ -58,6 +48,7 @@ export class SeatNotReadOnTheChain extends Error {
           'Nothing was sent. Press again to read the network again.'
     );
     this.name = SEAT_READ_STOP.notRead;
+    this.nothingWasSent = said === undefined;
   }
 }
 
@@ -72,10 +63,8 @@ export class NoIndexerToReadTheChain extends Error {
   }
 }
 
-/**
- * Thrown when the chain was read and shows a seating this device must not tell as any seat: reading again shows the same,
- * so its words name what the company does about it.
- */
+/** A seating the chain shows that this device must not tell as any seat; reading again shows the same, so its words
+ * name what the company does about it. */
 export class SeatingRefusedOnTheChain extends Error {
   constructor(said: string) {
     super(said);
@@ -101,12 +90,8 @@ export const UNREAD_SEATING =
 export const aReadNotMade = (stopped: readonly string[]): boolean =>
   stopped.some((x) => x === SEAT_READ_STOP.notRead || x === SEAT_READ_STOP.noIndexer || x === PROPOSALS_NOT_READ);
 
-/**
- * **THE SEAT EACH PROPOSAL TOOK, ASKED THROUGH `door`, OR WHY NOT**: the answer only when it holds every proposal asked
- * about. A missing door, a failed read and an answer without a proposal asked about are a read not made
- * (`SeatNotReadOnTheChain`, with `said` as its words when given); a wallet that names no indexer and a seating refused for
- * good are passed on as they were thrown, told by their name, which the vault worker keeps.
- */
+/** The seat each proposal took, asked through `door`, only when the answer holds every proposal asked about.
+ * @throws SeatNotReadOnTheChain for a read not made; a missing indexer or a seating refused for good as thrown */
 export const seatsTakenAsked = async (
   door: InvitedSeatsRead | undefined,
   proposals: readonly string[],
@@ -117,7 +102,7 @@ export const seatsTakenAsked = async (
   try {
     answered = await door(proposals);
   } catch (e) {
-    const name = (e as { name?: unknown } | null)?.name;
+    const name = typeof e === 'object' && e !== null && 'name' in e ? e.name : undefined;
     if (name === SEAT_READ_STOP.noIndexer || name === SEAT_READ_STOP.refused) throw e;
     throw new SeatNotReadOnTheChain(said);
   }

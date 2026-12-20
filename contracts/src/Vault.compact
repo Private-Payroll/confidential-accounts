@@ -1,139 +1,118 @@
 pragma language_version 0.29.0;
+
 import CompactStandardLibrary;
+
 import "modules/RunInterface";
+
 import "modules/Notes";
+
+import "modules/Seats";
+
 import "modules/SecretCopies";
 
-export {
-  paymentReceiptTag, changeReceiptTag, retireReceiptTag
-};
-export {
-  payoutDetails, unshieldedPayoutDetails, heldCommitmentOf, noteBlindingOf, noteNullifierOf,
-  coinCommitmentOf, freshNonceOf, payeeNonceTag, changeNonceTag, splitNonceTag, restNonceTag,
-  splitDetails, splitMaskOf, maskedAmountOf, unmaskedAmountOf, batchPayeeNonceTag, mergeNonceTag
-};
-export {
-  secretCommitmentOf, secretRunDetails, copyLeafOf, copyNodeOf, copiesRootOf, copyIndexOf,
-  mostCopies, copyKeyOf, copiesWrittenKey, copiesRootKeyOf, copiesLeftKeyOf, copiesCountKeyOf,
-  emptyFrom, isNonceSecretShape, earlierSecretKeyOf, earlierMaskOf, sealedEarlierOf,
-  earlierSecretOf, paymentReceiptKey, changeReceiptKey
-};
+import "modules/SecretLinks";
 
-/*
- * THE VAULT. It holds a company's money and decides nothing.
- *
- * It holds two kinds side by side: private notes, recorded here only as
- * commitments in `notes`, and public money, whose balance the chain itself
- * keeps. Every payment out asks the company's account, naming this vault, and
- * mints one unit of this vault's own receipt token to the account in the same
- * call, so the account records a payment only when this vault really made one.
- * Every other change to the vault's money or its secret - splitting a note,
- * setting the nonce secret - is approved the same way and recorded by the
- * account as no payment.
- *
- * Every coin it makes takes a nonce worked out here from the spent note's
- * nullifier, never one the caller chose, so no caller can make a coin the
- * company cannot name. Money is accepted only once the account has adopted the
- * vault and approved its first nonce secret.
- *
- * A payment, or a batch of up to four payees approved together, may draw on
- * several held notes of its token, and returns one coin of change; a merge
- * combines held notes into one, needs no approval and sends nothing out.
- *
- * It refuses a note it does not hold, a note of the wrong token, notes that
- * together hold too little, a payment of nothing, a merge of fewer than two
- * notes, a public payment it cannot cover, a deposit of nothing, any deposit
- * before its first secret or after it was retired, a secret that is zero, repeated or does
- * not follow the one it replaces, a secret set by a caller who does not hold it
- * or, once the vault has taken money, the last secret it took money under, a
- * secret whose last byte is not zero, a tree of copies holding a copy past its
- * count, and a sealed copy the secret run did not approve.
- *
- * Retiring it never needs it empty: whatever it still holds stays payable
- * through the account, and from its retirement on it takes no deposit, even
- * if the account adopts it again.
- *
- * Each new secret carries the last secret the vault took money under, sealed
- * under itself, so a signer given only the newest secret can open every earlier
- * secret that took money and name every note the vault still holds, while a
- * signer who left, holding only earlier secrets, opens nothing newer.
- *
- * Why each piece is shaped this way: docs/design/the-vault-contract.md
- */
+export { payoutDetails,
+         unshieldedPayoutDetails,
+         heldCommitmentOf,
+         noteBlindingOf,
+         noteNullifierOf,
+         coinCommitmentOf,
+         freshNonceOf,
+         payeeNonceTag,
+         changeNonceTag,
+         splitNonceTag,
+         restNonceTag,
+         splitDetails,
+         splitMaskOf,
+         maskedAmountOf,
+         unmaskedAmountOf,
+         batchPayeeNonceTag,
+         mergeNonceTag,
+         depositScalarOf,
+         depositNonceOf,
+         depositRecordOf,
+         depositOpenedOf,
+         DepositRecord,
+         DepositOpened };
 
-// The account this vault answers to, and the only calls a vault may make to it.
+export { secretCommitmentOf,
+         secretRunDetails,
+         copyLeafOf,
+         mostCopies,
+         copyKeyOf,
+         emptyFrom,
+         isNonceSecretShape,
+         earlierMaskOf,
+         sealedEarlierOf,
+         earlierSecretOf };
+
+// A company's vault: it holds the company's money and pays only what its account approves.
+// Why each piece is shaped this way: docs/design/the-vault-contract.md
+
+// The account this vault answers to, and the only calls a vault may make to it. The account
+// refuses each but `removalCount` unless this vault is the caller.
 contract Acct {
-  // Approves and records one payee's payment against this vault's receipt, or fails the transaction.
+  // Approves and records one payee's payment by this vault, or fails the transaction.
   circuit recordPaymentFromVault(
-    proposal: Bytes<32>,
-    runVault: Bytes<32>,
-    payingVault: Bytes<32>,
-    root: Bytes<32>,
-    payees: Uint<64>,
-    opensAt: Uint<64>,
-    closesAt: Uint<64>,
-    required: Uint<64>,
-    salt: Bytes<32>,
-    details: Bytes<32>,
-    nonce: Bytes<32>,
-    amount: Uint<128>,
-    asset: Bytes<32>,
-    path: Vector<16, SumStep>,
-  ): ContractAddress;
+            run: RunTerms,
+            payingVault: Bytes<32>,
+            details: Bytes<32>,
+            nonce: Bytes<32>,
+            amount: Uint<128>,
+            asset: Bytes<32>,
+            path: Vector<16, SumStep>,
+            ): [];
 
-  // Approves one change to this vault that moves no money, against its own receipt, and records no payment.
+  // Approves one change to this vault that moves no money, once, and records no payment.
+  // Returns the removal count the run was raised at.
   circuit approveVaultChange(
-    proposal: Bytes<32>,
-    runVault: Bytes<32>,
-    payingVault: Bytes<32>,
-    root: Bytes<32>,
-    payees: Uint<64>,
-    opensAt: Uint<64>,
-    closesAt: Uint<64>,
-    required: Uint<64>,
-    salt: Bytes<32>,
-    details: Bytes<32>,
-    nonce: Bytes<32>,
-    asset: Bytes<32>,
-    path: Vector<16, SumStep>,
-  ): ContractAddress;
+            run: RunTerms,
+            payingVault: Bytes<32>,
+            details: Bytes<32>,
+            nonce: Bytes<32>,
+            asset: Bytes<32>,
+            path: Vector<16, SumStep>,
+            ): Uint<64>;
 
-  // Approves and records a batch of up to four payees of an approved run against one receipt, or
-  // fails the transaction.
+  // Approves and records a batch of up to four payees of an approved run, or fails the
+  // transaction.
   circuit recordBatchFromVault(
-    proposal: Bytes<32>,
-    runVault: Bytes<32>,
-    payingVault: Bytes<32>,
-    root: Bytes<32>,
-    payees: Uint<64>,
-    opensAt: Uint<64>,
-    closesAt: Uint<64>,
-    required: Uint<64>,
-    salt: Bytes<32>,
-    slots: Vector<4, BatchSlot>,
-    asset: Bytes<32>,
-    path: Vector<16, SumStep>,
-  ): ContractAddress;
+            run: RunTerms,
+            payingVault: Bytes<32>,
+            slots: Vector<4, BatchSlot>,
+            asset: Bytes<32>,
+            path: Vector<16, SumStep>,
+            ): [];
 
-  // Takes this vault off the account's register, under an approved retire proposal, against this
-  // vault's receipt for its retirement. Returns the account's address.
-  circuit retireVault(
-    proposal: Bytes<32>,
-    vault: Bytes<32>,
-    salt: Bytes<32>,
-  ): ContractAddress;
-}
+  // Makes one change to this vault the signers approved: its retirement or its converter.
+  circuit vaultGovernance(
+            proposal: Bytes<32>,
+            vault: Bytes<32>,
+            kind: VaultChange,
+            subject: Bytes<32>,
+            salt: Bytes<32>,
+            ): [];
+
+  // How many signers the account has removed or replaced so far.
+  circuit removalCount(): Uint<64>;}
+
+// The converter a vault may later wrap and redeem through; only the signers' governance names it.
+contract Converter {
+  circuit wrap(backing: Bytes<32>,
+               amount: Uint<64>,
+               to: Either<ZswapCoinPublicKey, ContractAddress>,
+               nonce: Bytes<32>,
+               ): ShieldedCoinInfo;
+
+  circuit redeem(backing: Bytes<32>,
+                 coin: ShieldedCoinInfo,
+                 to: Either<ContractAddress, UserAddress>
+                 ): [];}
 
 // One run's arguments, as the account checks them, apart from the payee's own.
 struct Run {
-  proposal: Bytes<32>;
-  runVault: Bytes<32>;
-  root: Bytes<32>;
-  payees: Uint<64>;
-  opensAt: Uint<64>;
-  closesAt: Uint<64>;
-  required: Uint<64>;
-  salt: Bytes<32>;
+  terms: RunTerms;
   nonce: Bytes<32>;
   asset: Bytes<32>;
   path: Vector<16, SumStep>;
@@ -144,9 +123,6 @@ export ledger account: Acct;
 
 // The private notes this vault holds, as commitments. The notes stay on the owner's device.
 export ledger notes: Set<Bytes<32>>;
-
-// Public tokens this vault may still hold: added on deposit, dropped by `forgetUnshielded`.
-export ledger unshieldedTokens: Set<Bytes<32>>;
 
 // How many payments this vault has made, a batch counting once. Public. A split, a merge and a
 // secret run add nothing.
@@ -162,21 +138,50 @@ export ledger nonceCommitment: Bytes<32>;
 // One masked amount per split, keyed by the spent note's nullifier.
 export ledger splitJournal: Map<Bytes<32>, Bytes<32>>;
 
-// Each signer's sealed copy of each secret, the approved root of each secret's copies and how
-// many are still to be written, and this vault's two receipt tokens, worked out once by the
-// first secret run.
-export ledger secretCopies: Map<Bytes<32>, Bytes<32>>;
+// Each secret's approved tree of sealed copies, by its commitment.
+export ledger copiesRoot: Map<Bytes<32>, MerkleTreeDigest>;
+
+// How many sealed copies each secret's tree holds, and how many are still to be written.
+export ledger copiesCount: Map<Bytes<32>, Uint<64>>;
+
+export ledger copiesLeft: Map<Bytes<32>, Uint<64>>;
+
+// The last secret whose every copy was written while it was current: the vault takes money under it.
+export ledger copiesWritten: Bytes<32>;
+
+// Each secret's predecessor, masked by it, so a holder of the newer one reaches every older one.
+export ledger earlierSecrets: Map<Bytes<32>, Bytes<32>>;
+
+// Each reader's sealed copy of each secret, under `copyKeyOf`.
+export ledger copies: Map<Bytes<32>, Vector<37, Bytes<32>>>;
 
 // Reserved for later features. No circuit reads or writes them.
 export ledger reserved1: Map<Bytes<32>, Bytes<32>>;
+
 export ledger reserved2: Map<Bytes<32>, Bytes<32>>;
+
 export ledger reserved3: Map<Bytes<32>, Bytes<32>>;
+
 export ledger reserved4: Map<Bytes<32>, Bytes<32>>;
+
 export ledger reserved5: Map<Bytes<32>, Bytes<32>>;
+
 export ledger reserved6: Map<Bytes<32>, Bytes<32>>;
 
 // Set by `retire`, and never cleared: a vault once retired takes no deposit.
 export ledger retired: Boolean;
+
+// The converter the signers' governance set, or none until it does; replaced, never cleared.
+export ledger converter: Converter;
+
+// Each private deposit's record for the signers, by its note, until the note is spent.
+export ledger deposits: Map<Bytes<32>, DepositRecord>;
+
+// Each secret's deposit key, which a deposit's nonce is made against.
+export ledger depositKeys: Map<Bytes<32>, JubjubPoint>;
+
+// The account's removal count when each secret's run was raised.
+export ledger secretRemovals: Map<Bytes<32>, Uint<64>>;
 
 // The note to spend, chosen on the owner's device. Untrusted: every reader checks it.
 witness noteToSpend(token: Bytes<32>, amount: Uint<128>): QualifiedShieldedCoinInfo;
@@ -189,23 +194,15 @@ constructor(a: Acct) {
   account = disclose(a);
 }
 
-// Mints one unit of a receipt token kept by the first secret run to the account.
-circuit mintReceipt(tag: Bytes<32>, key: Bytes<32>, acct: ContractAddress): [] {
-  kernel.mintUnshielded(tag, 1);
-  // The colour was worked out in a proof of this vault's own circuit; one that did not match
-  // the mint would leave the token unbalanced and the whole transaction refused.
-  kernel.claimUnshieldedCoinSpend(left<Bytes<32>, Bytes<32>>(secretCopies.lookup(key)),
-    left<ContractAddress, UserAddress>(acct), 1);
-}
-
-// Refuses money and every change until the account has approved this vault's first secret,
-// and until every signer's sealed copy of the current secret is on the chain: a coin made
-// under a secret nobody else can open would be lost with the device that holds it.
+// Refuses money and every change until the first secret is approved and every signer's sealed copy
+// of the current one is on the chain: a coin under a secret nobody else can open dies with its device.
 circuit requireStarted(): [] {
   assert(!(nonceCommitment == default<Bytes<32>>),
-    "this vault takes no money yet: the company's account has not adopted it and approved its first nonce secret");
-  assert(secretCopies.lookup(copiesWrittenKey()) == nonceCommitment,
-    "this vault takes no money yet: not every signer's sealed copy of its secret is on the chain");
+         "this vault takes no money yet: the company's account has not adopted it and approved its first nonce secret"
+         );
+  assert(copiesWritten == nonceCommitment,
+         "this vault takes no money yet: not every signer's sealed copy of its secret is on the chain"
+         );
 }
 
 // The vault's current secret, checked against its commitment.
@@ -213,7 +210,8 @@ circuit currentSecret(): Bytes<32> {
   requireStarted();
   const s = nonceSecret();
   assert(nonceCommitment == secretCommitmentOf(kernel.self().bytes, s),
-    "that is not this vault's current nonce secret");
+         "that is not this vault's current nonce secret"
+         );
   return s;
 }
 
@@ -232,6 +230,7 @@ circuit spendHeldAs(coin: QualifiedShieldedCoinInfo, spent: Bytes<32>): Bytes<32
   assert(notes.member(held), "that note is not in this vault's pool");
   // Removed before anything is made from it, so one note cannot fund two things.
   notes.remove(held);
+  deposits.remove(held);
   createZswapInput(coin);
   kernel.claimZswapNullifier(spent);
   return spent;
@@ -254,43 +253,30 @@ circuit keepCoin(coin: ShieldedCoinInfo): [] {
   notes.insert(disclose(heldCommitmentOf(coin, noteBlindingOf(self.bytes, coin))));
 }
 
-// Asks the account to approve a change that moves no money. Returns the account's address.
-circuit askForChange(run: Run, details: Bytes<32>): ContractAddress {
+// Asks the account to approve a change that moves no money. Returns the removal count the run
+// was raised at.
+circuit askForChange(run: Run, details: Bytes<32>): Uint<64> {
   return account.approveVaultChange(
-    disclose(run.proposal),
-    disclose(run.runVault),
-    disclose(kernel.self().bytes),
-    disclose(run.root),
-    disclose(run.payees),
-    disclose(run.opensAt),
-    disclose(run.closesAt),
-    disclose(run.required),
-    disclose(run.salt),
-    disclose(details),
-    disclose(run.nonce),
-    disclose(run.asset),
-    disclose(run.path));
+           disclose(run.terms),
+           disclose(kernel.self().bytes),
+           disclose(details),
+           disclose(run.nonce),
+           disclose(run.asset),
+           disclose(run.path)
+           );
 }
 
-// Asks the account to record one payee of a run as paid by this vault, at `amount` in `token`,
-// and mints it the payment receipt that call needs.
+// Asks the account to record one payee of a run as paid by this vault, at `amount` in `token`.
 circuit recordWithAccount(run: Run, details: Bytes<32>, amount: Uint<128>, token: Bytes<32>): [] {
-  const acct = account.recordPaymentFromVault(
-    disclose(run.proposal),
-    disclose(run.runVault),
+  account.recordPaymentFromVault(
+    disclose(run.terms),
     disclose(kernel.self().bytes),
-    disclose(run.root),
-    disclose(run.payees),
-    disclose(run.opensAt),
-    disclose(run.closesAt),
-    disclose(run.required),
-    disclose(run.salt),
     disclose(details),
     disclose(run.nonce),
     disclose(amount),
     disclose(token),
-    disclose(run.path));
-  mintReceipt(paymentReceiptTag(), paymentReceiptKey(), acct);
+    disclose(run.path)
+    );
 }
 
 // Refuses money into a vault that has been retired, whatever the account says of it now.
@@ -298,14 +284,30 @@ circuit requireNotRetired(): [] {
   assert(!retired, "this vault has been retired, so it takes no more money");
 }
 
-// Accepts a private note of any token from anyone, once the vault has its first secret and
-// until it is retired.
-export circuit deposit(coin: ShieldedCoinInfo): [] {
+// Accepts a private note of any token from anyone, once the vault has its first secret and until it is
+// retired, only with a nonce the signers can make again and a record of it they alone can open.
+export circuit deposit(coin: ShieldedCoinInfo, sender: JubjubScalar, reference: Bytes<32>): [] {
   requireNotRetired();
   requireStarted();
   assert(!(disclose(coin.value) == 0), "a deposit of nothing is not a deposit");
+  const current = nonceCommitment;
+  assert(depositKeys.member(current),
+         "this vault's secret has no deposit key, so it takes no private deposit until the signers set a new secret"
+         );
+  assert(!(secretRemovals.lookup(current) < account.removalCount()),
+         "a signer has left since this vault's secret was made, so it takes no private deposit until the signers set a new one"
+         );
+  const shared = ecMul(depositKeys.lookup(current), sender);
+  assert(disclose(coin.nonce == depositNonceOf(shared)),
+         "that coin's nonce is not one this vault's signers can make again, so it would be lost; make the deposit from the vault's current deposit key"
+         );
   receiveShielded(disclose(coin));
-  notes.insert(disclose(heldCommitmentOf(coin, noteBlindingOf(kernel.self().bytes, coin))));
+  const held = disclose(heldCommitmentOf(coin, noteBlindingOf(kernel.self().bytes, coin)));
+  notes.insert(held);
+  deposits.insert(
+    held,
+    disclose(depositRecordOf(coin, ecMulGenerator(sender), shared, held, reference))
+    );
 }
 
 // Accepts public money from anyone, once the vault has its first secret and until it is retired.
@@ -314,20 +316,12 @@ export circuit depositUnshielded(token: Bytes<32>, amount: Uint<128>): [] {
   requireStarted();
   assert(!(amount == 0), "a deposit of nothing is not a deposit");
   receiveUnshielded(disclose(token), disclose(amount));
-  unshieldedTokens.insert(disclose(token));
 }
 
 // A run's arguments for a batch, as the account checks them. A batch's own places carry what a
 // single payment's run carries for its one payee.
 struct BatchRun {
-  proposal: Bytes<32>;
-  runVault: Bytes<32>;
-  root: Bytes<32>;
-  payees: Uint<64>;
-  opensAt: Uint<64>;
-  closesAt: Uint<64>;
-  required: Uint<64>;
-  salt: Bytes<32>;
+  terms: RunTerms;
   path: Vector<16, SumStep>;
 }
 
@@ -353,17 +347,15 @@ circuit spendFurther(token: Bytes<32>, held: Uint<128>, coin: QualifiedShieldedC
   return (held + (live ? coin.value : 0)) as Uint<128>;
 }
 
-// Pays one payee of an approved run in private money. Payee, token and amount stay private. It
-// draws on the note `noteToSpend` offers and, when that is not enough, on one more held note of
-// the same token; one coin of the change goes back into the pool.
-export circuit payout(
-  run: Run,
-  recipient: Bytes<32>,
-  token: Bytes<32>,
-  amount: Uint<128>,
-  blinding: Bytes<32>,
-  more: Vector<1, QualifiedShieldedCoinInfo>,
-): [] {
+// Pays one payee of an approved run in private money, from the offered note and at most one more of
+// its token; payee, token and amount stay private, and one coin of change goes back into the pool.
+export circuit payout(run: Run,
+                      recipient: Bytes<32>,
+                      token: Bytes<32>,
+                      amount: Uint<128>,
+                      blinding: Bytes<32>,
+                      more: Vector<1, QualifiedShieldedCoinInfo>,
+                      ): [] {
   const s = currentSecret();
   assert(!(disclose(amount) == 0), "a payment of nothing records a person as paid with nobody paid");
 
@@ -378,20 +370,27 @@ export circuit payout(
   // Every coin this payment makes is keyed by the first note's nullifier, which the ledger
   // accepts once, so no two coins the vault makes ever share a nonce.
   const spent = spendHeld(coin);
-  const held = fold((h: Uint<128>, c: QualifiedShieldedCoinInfo): Uint<128> => spendFurther(token, h, c),
-    coin.value, more);
+  const held = fold((h: Uint<128>, c: QualifiedShieldedCoinInfo): Uint<128> =>
+                    spendFurther(token, h, c),
+                    coin.value,
+                    more);
   assert(!(held < amount), "the notes offered do not hold enough to make this payment");
-  sendCoin(ShieldedCoinInfo {
-    nonce: disclose(freshNonceOf(payeeNonceTag(), s, spent)), color: disclose(token), value: disclose(amount)
-  }, disclose(recipient));
+  sendCoin(
+    ShieldedCoinInfo { nonce: disclose(freshNonceOf(payeeNonceTag(), s, spent)),
+                       color: disclose(token),
+                       value: disclose(amount) },
+    disclose(recipient)
+    );
 
   // Any change goes back into the pool as one new note, worked out here so none is left out.
   // Whether there is change is public: a payment that spends its notes exactly writes no note.
   const change = disclose(held) - disclose(amount);
   if (!(change == 0)) {
-    keepCoin(ShieldedCoinInfo {
-      nonce: disclose(freshNonceOf(changeNonceTag(), s, spent)), color: disclose(token), value: change as Uint<128>
-    });
+    keepCoin(
+      ShieldedCoinInfo { nonce: disclose(freshNonceOf(changeNonceTag(), s, spent)),
+                         color: disclose(token),
+                         value: change as Uint<128> }
+      );
   }
   payments.increment(1);
 }
@@ -399,34 +398,35 @@ export circuit payout(
 // One place as the account checks it: a live place at nothing is refused, and an unused place
 // carries no amount.
 circuit batchSlotOf(token: Bytes<32>, p: Pay): BatchSlot {
-  assert(!(p.live && p.amount == 0), "a payment of nothing records a person as paid with nobody paid");
-  return BatchSlot {
-    live: p.live,
-    details: payoutDetails(p.recipient, token, p.amount, p.blinding),
-    nonce: p.nonce,
-    amount: p.live ? p.amount : 0,
-  };
+  assert(!(p.live && p.amount == 0),
+         "a payment of nothing records a person as paid with nobody paid"
+         );
+  return BatchSlot { live: p.live,
+                     details: payoutDetails(p.recipient, token, p.amount, p.blinding),
+                     nonce: p.nonce,
+                     amount: p.live ? p.amount : 0, };
 }
 
 // Makes one place's payee coin, if the place pays anyone.
 circuit payPlace(s: Bytes<32>, spent: Bytes<32>, token: Bytes<32>, p: Pay, place: Uint<8>): [] {
   if (disclose(p.live)) {
-    sendCoin(ShieldedCoinInfo {
-      nonce: disclose(freshNonceOf(batchPayeeNonceTag(place), s, spent)), color: disclose(token), value: disclose(p.amount)
-    }, disclose(p.recipient));
+    sendCoin(
+      ShieldedCoinInfo { nonce: disclose(freshNonceOf(batchPayeeNonceTag(place), s, spent)),
+                         color: disclose(token),
+                         value: disclose(p.amount) },
+      disclose(p.recipient)
+      );
   }
 }
 
-// Pays a batch of up to four payees of an approved run in private money, as one payment with
-// one receipt. The run approved the batch as a whole: which places pay, whom, how much, in which
-// token. It draws on up to three held notes of that token; one coin of the change goes back into
-// the pool. How many places pay is public; who and how much stay private.
+// Pays up to four payees the run approved together as one leaf, from up to three held notes of its
+// token, with one coin of change kept. How many places pay is public; who and how much stay private.
 export circuit batchPayout(
-  run: BatchRun,
-  token: Bytes<32>,
-  pays: Vector<4, Pay>,
-  notes: Vector<3, QualifiedShieldedCoinInfo>,
-): [] {
+                 run: BatchRun,
+                 token: Bytes<32>,
+                 pays: Vector<4, Pay>,
+                 notes: Vector<3, QualifiedShieldedCoinInfo>,
+                 ): [] {
   const s = currentSecret();
   const slots = map((p: Pay): BatchSlot => batchSlotOf(token, p), pays);
   const total = (slots[0].amount + slots[1].amount + slots[2].amount + slots[3].amount) as Uint<128>;
@@ -434,26 +434,21 @@ export circuit batchPayout(
 
   // The account refuses unless the run is approved for this vault, the batch is a leaf of it at
   // this total and token, and nobody it pays has been paid.
-  const acct = account.recordBatchFromVault(
-    disclose(run.proposal),
-    disclose(run.runVault),
+  account.recordBatchFromVault(
+    disclose(run.terms),
     disclose(kernel.self().bytes),
-    disclose(run.root),
-    disclose(run.payees),
-    disclose(run.opensAt),
-    disclose(run.closesAt),
-    disclose(run.required),
-    disclose(run.salt),
     disclose(slots),
     disclose(token),
-    disclose(run.path));
-  mintReceipt(paymentReceiptTag(), paymentReceiptKey(), acct);
+    disclose(run.path)
+    );
 
   const first = notes[0];
   assert(first.color == token, "that is not a note of the token being paid");
   const spent = spendHeld(first);
-  const held = fold((h: Uint<128>, c: QualifiedShieldedCoinInfo): Uint<128> => spendFurther(token, h, c),
-    first.value, slice<2>(notes, 1));
+  const held = fold((h: Uint<128>, c: QualifiedShieldedCoinInfo): Uint<128> =>
+                    spendFurther(token, h, c),
+                    first.value,
+                    slice<2>(notes, 1));
   assert(!(held < total), "the notes offered do not hold enough to make this payment");
   payPlace(s, spent, token, pays[0], 0);
   payPlace(s, spent, token, pays[1], 1);
@@ -462,37 +457,42 @@ export circuit batchPayout(
 
   const change = disclose(held) - disclose(total);
   if (!(change == 0)) {
-    keepCoin(ShieldedCoinInfo {
-      nonce: disclose(freshNonceOf(changeNonceTag(), s, spent)), color: disclose(token), value: change as Uint<128>
-    });
+    keepCoin(
+      ShieldedCoinInfo { nonce: disclose(freshNonceOf(changeNonceTag(), s, spent)),
+                         color: disclose(token),
+                         value: change as Uint<128> }
+      );
   }
   payments.increment(1);
 }
 
-// Merges two to four held notes of one token into one note the vault keeps. No approval: it sends
-// nothing out of the vault, every note it spends is one the pool holds, and the one coin it makes
-// is the vault's own, worth exactly what they held, under a nonce only the vault's secret names.
+// Merges two to four held notes of one token into one the vault keeps. No approval: nothing leaves,
+// and the one coin it makes is worth what they held, under a nonce only the vault's secret names.
 export circuit mergeNotes(token: Bytes<32>, notes: Vector<4, QualifiedShieldedCoinInfo>): [] {
   const s = currentSecret();
   const first = notes[0];
   assert(first.color == token, "every note a step spends is of the token it pays");
   assert(disclose(!(notes[1].value == 0)), "a merge takes at least two notes");
   const spent = spendHeld(first);
-  const held = fold((h: Uint<128>, c: QualifiedShieldedCoinInfo): Uint<128> => spendFurther(token, h, c),
-    first.value, slice<3>(notes, 1));
-  keepCoin(ShieldedCoinInfo {
-    nonce: disclose(freshNonceOf(mergeNonceTag(), s, spent)), color: disclose(token), value: disclose(held)
-  });
+  const held = fold((h: Uint<128>, c: QualifiedShieldedCoinInfo): Uint<128> =>
+                    spendFurther(token, h, c),
+                    first.value,
+                    slice<3>(notes, 1));
+  keepCoin(
+    ShieldedCoinInfo { nonce: disclose(freshNonceOf(mergeNonceTag(), s, spent)),
+                       color: disclose(token),
+                       value: disclose(held) }
+    );
 }
 
 // Pays one payee of an approved run in public money. The amount and recipient are public.
 export circuit payoutUnshielded(
-  run: Run,
-  recipient: Bytes<32>,
-  token: Bytes<32>,
-  amount: Uint<128>,
-  blinding: Bytes<32>,
-): [] {
+                 run: Run,
+                 recipient: Bytes<32>,
+                 token: Bytes<32>,
+                 amount: Uint<128>,
+                 blinding: Bytes<32>,
+                 ): [] {
   requireStarted();
   assert(!(amount == 0), "a payment of nothing records a person as paid with nobody paid");
   // Its own details, so a leaf approved for private money cannot be settled here.
@@ -500,11 +500,15 @@ export circuit payoutUnshielded(
 
   // A refusal in words. The ledger refuses an overspend whether or not this is here.
   assert(unshieldedBalanceGte(disclose(token), disclose(amount)),
-    "this vault does not hold enough of that token to make this payment");
+         "this vault does not hold enough of that token to make this payment"
+         );
 
   // To a user address nobody can validate, which is why it is inside the approved leaf.
-  sendUnshielded(disclose(token), disclose(amount),
-    right<ContractAddress, UserAddress>(UserAddress { bytes: disclose(recipient) }));
+  sendUnshielded(
+    disclose(token),
+    disclose(amount),
+    right<ContractAddress, UserAddress>(UserAddress { bytes: disclose(recipient) })
+    );
 
   payments.increment(1);
 }
@@ -518,139 +522,149 @@ export circuit splitNote(run: Run, token: Bytes<32>, amount: Uint<128>): [] {
   assert(!(amount == 0), "a split has to cut a piece of something");
   // Strictly smaller than the note, so a split always leaves a remainder.
   assert(amount < coin.value,
-    "a split has to leave something behind; that note is not bigger than the piece asked for");
+         "a split has to leave something behind; that note is not bigger than the piece asked for"
+         );
 
   const self = kernel.self().bytes;
   const unqualified = ShieldedCoinInfo { nonce: coin.nonce, color: coin.color, value: coin.value };
   const spent = disclose(noteNullifierOf(self, unqualified));
-  mintReceipt(changeReceiptTag(), changeReceiptKey(), askForChange(run, splitDetails(self, spent, token, amount)));
+  askForChange(run, splitDetails(self, spent, token, amount));
   spendHeldAs(coin, spent);
-  // Keyed by the nullifier. The ledger accepts a nullifier once and never makes the same coin
-  // twice, so the note is gone from the pool before any second split of it, and no split
-  // overwrites another.
+  // Keyed by the nullifier, which the ledger accepts once, so no split overwrites another.
   splitJournal.insert(spent, disclose(maskedAmountOf(amount, splitMaskOf(s, spent))));
 
-  keepCoin(ShieldedCoinInfo {
-    nonce: disclose(freshNonceOf(splitNonceTag(), s, spent)), color: disclose(coin.color), value: disclose(amount)
-  });
-  keepCoin(ShieldedCoinInfo {
-    nonce: disclose(freshNonceOf(restNonceTag(), s, spent)), color: disclose(coin.color),
-    value: (disclose(coin.value) - disclose(amount)) as Uint<128>
-  });
+  keepCoin(
+    ShieldedCoinInfo { nonce: disclose(freshNonceOf(splitNonceTag(), s, spent)),
+                       color: disclose(coin.color),
+                       value: disclose(amount) }
+    );
+  keepCoin(
+    ShieldedCoinInfo { nonce: disclose(freshNonceOf(restNonceTag(), s, spent)),
+                       color: disclose(coin.color),
+                       value: (disclose(coin.value) - disclose(amount)) as Uint<128> }
+    );
 }
 
-// Sets the vault's nonce secret under an approved run, replacing exactly the one named. The
-// run approves the root of a tree holding every signer's sealed copy, and how many copies it
-// holds; `edge` shows no copy sits past that count, and `writeSecretCopy` then writes each copy
-// on its own. The caller holds the new secret and the last secret that took money, which is
-// kept sealed under the new one, so a signer given only the newest secret opens every earlier
-// one that matters. A secret whose copies never all reached the chain took no money, so it is
-// replaced without being held, and the one it carried is carried on.
+// Sets the nonce secret under an approved run, replacing exactly the one named, with the root and
+// count of its sealed copies and the last secret that took money kept sealed under it.
 export circuit setNonceSecret(
-  run: Run,
-  previous: Bytes<32>,
-  commitment: Bytes<32>,
-  copies: Bytes<32>,
-  count: Uint<64>,
-  edge: Vector<10, CopyStep>,
-  secret: Bytes<32>,
-  earlier: Bytes<32>,
-): [] {
+                 run: Run,
+                 previous: Bytes<32>,
+                 commitment: Bytes<32>,
+                 copies: MerkleTreeDigest,
+                 count: Uint<64>,
+                 edge: Vector<10, MerkleTreePathEntry>,
+                 secret: Bytes<32>,
+                 earlier: Bytes<32>,
+                 ): [] {
   const next = disclose(commitment);
   const before = disclose(previous);
-  assert(!(next == default<Bytes<32>>), "a secret's commitment of zero would leave the vault with no secret");
+  assert(!(next == default<Bytes<32>>),
+         "a secret's commitment of zero would leave the vault with no secret"
+         );
   assert(!(next == before), "that is the secret this vault already has");
   assert(nonceCommitment == before, "that run replaces a secret this vault no longer holds");
   assert(!(disclose(count) == 0), "a secret with no sealed copy can be opened by nobody");
-  assert(!(mostCopies() < disclose(count)), "the tree of copies holds at most 1024, one for each signer the account can seat");
+  assert(!(mostCopies() < disclose(count)),
+         "the tree of copies holds at most 1024, one for each signer the account can seat"
+         );
   assert(disclose(emptyFrom(copies, count, edge)),
-    "that tree of copies holds a copy past its count, or does not show where its copies end. Make the secret run again from the copies, so its tree, count and edge agree");
+         "that tree of copies holds a copy past its count, or does not show where its copies end. Make the secret run again from the copies, so its tree, count and edge agree"
+         );
   const self = kernel.self();
   assert(disclose(secretCommitmentOf(self.bytes, secret) == next),
-    "this device does not hold the secret that run sets, so it cannot set it. Send it from a device that has opened the company's record holding that secret");
+         "this device does not hold the secret that run sets, so it cannot set it. Send it from a device that has opened the company's record holding that secret"
+         );
   assert(disclose(isNonceSecretShape(secret)),
-    "a vault's secret ends in a zero byte, so a later secret can carry it, and this one does not. Make a new secret and have the signers approve a new secret run for it");
-  const rootKey = disclose(copiesRootKeyOf(next));
-  assert(!secretCopies.member(rootKey), "that secret was this vault's before, and a secret is never set twice");
-  const acct = askForChange(run, secretRunDetails(self.bytes, before, next, disclose(copies), disclose(count)));
-  // Worked out here, in the run every vault starts with, and kept for every later receipt.
-  secretCopies.insert(paymentReceiptKey(), tokenType(paymentReceiptTag(), self));
-  secretCopies.insert(changeReceiptKey(), mintUnshieldedToken(changeReceiptTag(), 1, left<ContractAddress, UserAddress>(acct)));
-  // A commitment never repeats, so this root is written once. No money moves until every copy is.
-  secretCopies.insert(rootKey, disclose(copies));
-  secretCopies.insert(disclose(copiesCountKeyOf(next)), upgradeFromTransient(disclose(count) as Field));
-  secretCopies.insert(disclose(copiesLeftKeyOf(next)), upgradeFromTransient(disclose(count) as Field));
-  // The mark stays on the last secret that opened, and this one is not it, so no money moves
-  // until every copy of this one is written.
-  if (!secretCopies.member(copiesWrittenKey())) {
-    secretCopies.insert(copiesWrittenKey(), default<Bytes<32>>);
-  }
-  // The secret this one carries: the last one the vault took money under. That is the one it
-  // replaces if that one opened, or else the one before it that did; no coin is made under a
-  // secret that never opened, so passing over it loses nothing.
-  const carried = secretCopies.lookup(copiesWrittenKey());
-  // Kept sealed under this one, so whoever opens this one opens it too. Proved here against its
-  // commitment, so no caller can leave a later signer a key that opens nothing.
-  if (!(carried == default<Bytes<32>>)) {
-    assert(disclose(secretCommitmentOf(self.bytes, earlier) == carried),
-      "this run does not carry the last secret this vault took money under, so it cannot replace it. Build it on a device that holds that secret and passes it as the earlier one");
-    secretCopies.insert(disclose(earlierSecretKeyOf(next)), disclose(sealedEarlierOf(earlier, secret)));
+         "a vault's secret ends in a zero byte, so a later secret can carry it, and this one does not. Make a new secret and have the signers approve a new secret run for it"
+         );
+  assert(!copiesRoot.member(next),
+         "that secret was this vault's before, and a secret is never set twice"
+         );
+  const raisedAt =
+          askForChange(
+            run,
+            secretRunDetails(self.bytes, before, next, disclose(copies), disclose(count))
+            );
+  copiesRoot.insert(next, disclose(copies));
+  copiesCount.insert(next, disclose(count));
+  copiesLeft.insert(next, disclose(count));
+  secretRemovals.insert(next, raisedAt);
+  depositKeys.insert(next, disclose(ecMulGenerator(depositScalarOf(secret))));
+  // A replacement must carry the last secret every copy was written for, so no money held under
+  // it is stranded.
+  if (!(copiesWritten == default<Bytes<32>>)) {
+    assert(disclose(secretCommitmentOf(self.bytes, earlier) == copiesWritten),
+           "this run does not carry the last secret this vault took money under, so it cannot replace it. Build it on a device that holds that secret and passes it as the earlier one"
+           );
+    earlierSecrets.insert(next, disclose(sealedEarlierOf(earlier, secret)));
   }
   nonceCommitment = next;
 }
 
-// Writes one sealed copy of a secret, checked against the root its secret run approved. Anyone
-// may: only a copy under that root can be written, each place in the tree only once, and a copy
-// that cannot be written holds up no other.
+// Writes one sealed copy of a secret under the root its secret run approved. Anyone may: each place
+// is written once, and a copy that cannot be written holds up no other.
 export circuit writeSecretCopy(
-  commitment: Bytes<32>,
-  reader: Bytes<32>,
-  parts: Vector<4, Bytes<32>>,
-  path: Vector<10, CopyStep>,
-): [] {
-  const rootKey = disclose(copiesRootKeyOf(commitment));
-  assert(secretCopies.member(rootKey), "there is no approved list of sealed copies for that secret");
-  assert(secretCopies.lookup(rootKey) == copiesRootOf(copyLeafOf(commitment, reader, parts), path),
-    "that sealed copy is not one the signers approved for that secret");
+                 commitment: Bytes<32>,
+                 reader: Bytes<32>,
+                 parts: Vector<37, Bytes<32>>,
+                 path: MerkleTreePath<10, Bytes<32>>,
+                 ): [] {
+  const forSecret = disclose(commitment);
+  assert(copiesRoot.member(forSecret), "there is no approved list of sealed copies for that secret");
+  assert(disclose(path.leaf == copyLeafOf(commitment, reader, parts)),
+         "that sealed copy is not one the signers approved for that secret"
+         );
+  assert(copiesRoot.lookup(forSecret) == merkleTreePathRoot<10, Bytes<32>>(disclose(path)),
+         "that sealed copy is not one the signers approved for that secret"
+         );
   // Every place past the count is empty and no copy's leaf is, so each copy written sits below
   // the count and once each: the count left never runs below zero.
-  const leftKey = disclose(copiesLeftKeyOf(commitment));
-  const remaining = degradeToTransient(secretCopies.lookup(leftKey));
-  const place = disclose(copyIndexOf(path));
-  const base = copyBaseOf(commitment, reader, place);
-  const first = disclose(copyKeyFrom(base, 0));
-  assert(!secretCopies.member(first), "that sealed copy is already written");
-  secretCopies.insert(first, disclose(parts[0]));
-  secretCopies.insert(disclose(copyKeyFrom(base, 1)), disclose(parts[1]));
-  secretCopies.insert(disclose(copyKeyFrom(base, 2)), disclose(parts[2]));
-  secretCopies.insert(disclose(copyKeyFrom(base, 3)), disclose(parts[3]));
-  secretCopies.insert(leftKey, upgradeFromTransient(remaining - 1));
+  const remaining = copiesLeft.lookup(forSecret);
+  const key = disclose(copyKeyOf(commitment, reader, slotOf(path)));
+  assert(!copies.member(key), "that sealed copy is already written");
+  copies.insert(key, disclose(parts));
+  copiesLeft.insert(forSecret, (remaining - 1) as Uint<64>);
   // The last copy of the current secret opens the vault to money again.
-  if (remaining == (1 as Field) && disclose(commitment) == nonceCommitment) {
-    secretCopies.insert(copiesWrittenKey(), disclose(commitment));
+  if (remaining == 1 && forSecret == nonceCommitment) {
+    copiesWritten = forSecret;
   }
 }
 
-// Drops a public token from the set once the chain says this vault holds none of it.
-export circuit forgetUnshielded(token: Bytes<32>): [] {
-  assert(unshieldedBalanceLte(disclose(token), 0),
-    "this vault still holds some of that token");
-  unshieldedTokens.remove(disclose(token));
-}
-
-// Retires this vault under an approved retire proposal, whatever it still holds: marks it retired
-// first, so it takes no deposit from here on, then asks the account to retire it and mints it the
-// receipt that call needs. The receipt's colour is worked out here, since a vault that never had a
-// secret has none kept. What it holds stays payable through the account.
+// Retires this vault under an approved retire proposal, whatever it holds: no deposit from here on,
+// and what it holds stays payable through the account.
 export circuit retire(proposal: Bytes<32>, salt: Bytes<32>): [] {
   retired = true;
-  const self = kernel.self();
-  const acct = account.retireVault(
+  account.vaultGovernance(
     disclose(proposal),
-    disclose(self.bytes),
-    disclose(salt));
-  // Minted here rather than by `mintReceipt`, whose colour is the one the first secret run kept.
-  kernel.mintUnshielded(retireReceiptTag(), 1);
-  kernel.claimUnshieldedCoinSpend(left<Bytes<32>, Bytes<32>>(tokenType(retireReceiptTag(), self)),
-    left<ContractAddress, UserAddress>(acct), 1);
+    disclose(kernel.self().bytes),
+    VaultChange.retire,
+    default<Bytes<32>>,
+    disclose(salt)
+    );
+}
+
+// Sets or replaces the converter under a converter change the signers approved, while the vault is
+// not retired; it never clears it, and never names the vault itself or its account.
+export circuit setConverter(proposal: Bytes<32>, next: Converter, salt: Bytes<32>): [] {
+  requireNotRetired();
+  const named = disclose(next);
+  const self = kernel.self();
+  // The change's subject is the converter's hash; the account binds this vault into the change itself.
+  const subject = persistentHash<Converter>(named);
+  assert(subject != persistentHash<Converter>(default<Converter>),
+         "a converter change must name a converter"
+         );
+  assert(subject != persistentHash<ContractAddress>(self), "a vault cannot be its own converter");
+  assert(subject != persistentHash<Acct>(account),
+         "the company's account cannot be a vault's converter"
+         );
+  account.vaultGovernance(
+    disclose(proposal),
+    self.bytes,
+    VaultChange.converter,
+    subject,
+    disclose(salt)
+    );
+  converter = named;
 }

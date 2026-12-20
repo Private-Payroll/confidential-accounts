@@ -15,7 +15,10 @@ const PART = 250;
 const TYPED_BY_WALLET_CONFIG = new Set([
   'packages/identity/src/profile/registry-open.test.tsx',
   'packages/identity/src/profile/unlock.test.ts',
-  'contracts/test/a-run-is-raised-approved-and-paid-on-the-signers-devices.test.ts'
+  'contracts/test/a-run-is-raised-approved-and-paid-on-the-signers-devices.test.ts',
+  'contracts/test/a-run-on-the-signers-devices.test-support.ts',
+  'contracts/test/the-ledger-the-signers-devices-run-on.test-support.ts',
+  'contracts/test/the-wallets-own-actions-land-on-the-signers-devices.test.ts'
 ]);
 
 // The program that types each file, first match wins; it matches the project each block of eslint.config.mjs names.

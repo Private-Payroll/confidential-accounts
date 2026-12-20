@@ -69,7 +69,7 @@ vi.mock('./seats-leaving-here.js', () => ({ refuseARunALeaverRaisedHere: async (
 vi.mock('./run-rebuilt-here.js', () => ({
   believedRunsHere: async () => runs,
   believedProposalIdsOnChainHere: async () => onChain,
-  signedStateHere: async () => ({ seeds: [], payKey: '', assetBlinding: 'b1'.repeat(32) })
+  payKeysHere: async () => ({ payKeys: ['d1'.repeat(32), 'd2'.repeat(32)], assetBlinding: 'b1'.repeat(32) })
 }));
 /* The company's one-off payments this device believes, read beside its runs and never among them. */
 let oneOffs: unknown[] = [];
@@ -90,7 +90,7 @@ vi.mock('./vault-read-here.js', async (real) => ({
     blockHash: ''
   })
 }));
-const { chargeTheRunHere, periodTotalHere, runsInThePeriod, RunNotChargedHere, ChargeNotYetSeen } =
+const { chargeTheRunHere, runsInThePeriod, RunNotChargedHere, ChargeNotYetSeen } =
   await import('./run-charged-here.js');
 const { sealedOnThisDevice, inFlightInMemory } = await import('./in-flight-on-this-device.js');
 const { DEPOSIT_TIME_TO_LIVE_MS } = await import('./vault-private-deposit.js');
@@ -130,7 +130,7 @@ const aRun = (
       leaves: o.amounts.map((_, i) => leaf(i + 1)),
       facts: o.amounts.map((a) => ({ payee: PAID, token: o.asset ?? TEST_TOKEN, amount: BigInt(a) })),
       runId: id,
-      epoch: 0,
+      payKeyEpoch: 0,
       retries: (o.retries ?? []).map((r) => ({
         originalIndices: r.indices,
         root: r.root,
@@ -138,6 +138,8 @@ const aRun = (
         opensAt: at(r.opens),
         closesAt: at(r.closes),
         vault: r.vault ?? VAULT,
+        payKeyEpoch: 0,
+        leaves: r.indices.map((i) => leaf(i + 1)),
         proposedBy: 's',
         at: '',
         ...(r.proposal === undefined ? {} : { proposalId: r.proposal })
@@ -180,19 +182,12 @@ const anOrder = (opens: bigint, closes: bigint, required?: string): PrivatePayme
   payments: [aPayment(0, leaf(7), '30'), aPayment(1, leaf(8), '40')]
 });
 
-/** What the worker was asked to work out: a charge or a period's total. */
-type Asked = Parameters<VaultBuilderClient['clearRun']>[0] | Parameters<VaultBuilderClient['periodTotal']>[0];
-let asked: Asked[] = [];
+/** What the worker was asked to work out: each charge. */
+let asked: Parameters<VaultBuilderClient['clearRun']>[0][] = [];
 /** The charge the worker was asked to clear first, or a throw naming that it was asked none. */
 const clearAsked = (): Parameters<VaultBuilderClient['clearRun']>[0] => {
   const a = asked[0];
   if (a === undefined || !('run' in a)) throw new Error('the worker was not asked to clear a run');
-  return a;
-};
-/** The period's total the worker was asked to work out first, or a throw naming that it was asked none. */
-const totalAsked = (): Parameters<VaultBuilderClient['periodTotal']>[0] => {
-  const a = asked[0];
-  if (a === undefined || !('total' in a)) throw new Error("the worker was not asked for a period's total");
   return a;
 };
 let answer: { tx: string | null; spent: string | null } | Error = { tx: 'TX', spent: '700' };
@@ -223,10 +218,6 @@ const doors = (withCharge = true, withKept = true): Parameters<typeof chargeTheR
       asked.push(i);
       if (answer instanceof Error) throw answer;
       return answer;
-    },
-    periodTotal: async (i) => {
-      asked.push(i);
-      return '1234';
     },
     runCharged: async (i) => {
       readsOfTheCharge.push(i.proposal);
@@ -332,6 +323,15 @@ describe("THE RUNS A PERIOD'S TOTAL IS WORKED OUT FROM", () => {
       )
     ).toEqual(['edge-root']);
   });
+
+  it('A RUN WHOSE PAYOUT IS KEPT UNDER SOMETHING THAT IS NOT A LEG IS REFUSED, NEVER SUMMED', () => {
+    const run = aRun('odd', { amounts: [1], opens: 101n, closes: 102n });
+    const odd = { ...run, payout: { [`${TEST_TOKEN}:sideways`]: Object.values(run.payout!)[0]! } };
+    /* RED WHEN: a payout's key is read as a leg without being checked as one. */
+    expect(() => runsInThePeriod([odd], { vault: VAULT, asset: T, from: at(100n), until: at(110n) })).toThrow(
+      RunNotChargedHere
+    );
+  });
 });
 
 describe('CHARGING AN APPROVED RUN BEFORE IT IS PAID', () => {
@@ -359,6 +359,8 @@ describe('CHARGING AN APPROVED RUN BEFORE IT IS PAID', () => {
           closesAt: String(at(104n)),
           asset: T,
           assetBlinding: 'b1'.repeat(32),
+          /* RED WHEN: the charge is handed only the first pay key, not every epoch's the chain holds. */
+          payKeys: ['d1'.repeat(32), 'd2'.repeat(32)],
           policy: OPENING,
           root: '9a'.repeat(32),
           leaves: [leaf(7), leaf(8)],
@@ -532,6 +534,21 @@ describe("A RUN IS CHARGED AS WHAT ITS PROPOSAL WAS RAISED AS, READ FROM THE COM
     ).rejects.toThrow(/in another currency than the retry/u);
     expect(asked).toEqual([]);
   });
+
+  it('A RETRY WHOSE LEG IS KEPT UNDER SOMETHING THAT IS NOT A LEG IS NOT CHARGED', async () => {
+    const run = aRun('l3', {
+      amounts: [10],
+      opens: 101n,
+      closes: 102n,
+      retries: [{ indices: [0], opens: 103n, closes: 104n, root: 'side', proposal: 'prp_sideAAAAAAAA' }]
+    });
+    runs = [{ ...run, payout: { [`${TEST_TOKEN}:sideways`]: Object.values(run.payout!)[0]! } }];
+    /* RED WHEN: the key a retry's leg is kept under is read as a leg without being checked as one. */
+    await expect(
+      chargeTheRunHere(doors(), { order: anOrder(103n, 104n), proposalId: 'prp_sideAAAAAAAA', vouched: V2 })
+    ).rejects.toThrow(/the leg this retry pays again is kept under .* which is not a leg/u);
+    expect(asked).toEqual([]);
+  });
 });
 
 describe('A CHARGE IS SEEN TO LAND BEFORE THE RUN IS PAID, AND PAYING AGAIN ON A STALE READ NEVER CHARGES TWICE', () => {
@@ -639,34 +656,6 @@ describe('A CHARGE IS SEEN TO LAND BEFORE THE RUN IS PAID, AND PAYING AGAIN ON A
   });
 });
 
-describe("WHAT A PERIOD HAS BEEN CHARGED, ON ANY SIGNER'S DEVICE", () => {
-  it("IS WORKED OUT BY THE WORKER FROM ONE BLOCK'S STATE AND THE RUNS OF THAT PERIOD, AND REFUSED FOR A VAULT WITH NO POLICY", async () => {
-    runs = [
-      aRun('r1', { amounts: [100], opens: 101n, closes: 102n }),
-      aRun('r9', { amounts: [100], opens: 111n, closes: 112n })
-    ];
-    /* RED WHEN: the total is taken from anything but the worker's working out, or over another period's runs. */
-    expect(await periodTotalHere(doors(), { vault: VAULT, asset: T, period: 1n })).toBe(1234n);
-    expect(asked).toEqual([
-      {
-        accountState: 'STATE',
-        total: {
-          vault: VAULT,
-          asset: T,
-          assetBlinding: 'b1'.repeat(32),
-          policy: OPENING,
-          period: '1',
-          runs: [{ root: 'r9-root', leaves: [leaf(1)], amounts: ['100'] }]
-        }
-      }
-    ]);
-    standing = { state: 'none' };
-    await expect(periodTotalHere(doors(), { vault: VAULT, asset: T, period: 1n })).rejects.toThrow(
-      /no spending policy/u
-    );
-  });
-});
-
 /** The address a one-off pays, and another one. */
 const PAID_TO = payeeFor('c1'.repeat(32), 'undeployed');
 const ELSEWHERE = payeeFor('c2'.repeat(32), 'undeployed');
@@ -736,25 +725,14 @@ const aTransferProposal = (n: number, id: string, chainId: string): SealedPropos
 });
 
 describe("A ONE-OFF PAYMENT IS CHARGED TO ITS VAULT'S PERIOD, AND COUNTED IN THE PERIOD BESIDE THE RUNS", () => {
-  it("A PERIOD'S TOTAL COUNTS EVERY ONE-OFF FROM THE VAULT IN THE CURRENCY WHOSE WINDOW LIES IN IT, BESIDE THE RUNS", async () => {
-    runs = [aRun('r9', { amounts: [100], opens: 111n, closes: 112n })];
+  it('A RUN CHARGED AFTER A ONE-OFF IN ITS PERIOD IS CHARGED AGAINST IT, AND AGAINST NO ONE-OFF OF ANOTHER PERIOD OR VAULT', async () => {
     oneOffs = [
-      aOneOff(1, { opens: 113n, closes: 114n }),
-      aOneOff(2, { opens: 103n, closes: 104n }),
-      aOneOff(3, { opens: 113n, closes: 114n, vault: OTHER_VAULT })
+      aOneOff(1, { opens: 101n, closes: 102n }),
+      aOneOff(2, { opens: 113n, closes: 114n }),
+      aOneOff(3, { opens: 101n, closes: 102n, vault: OTHER_VAULT })
     ];
-    await periodTotalHere(doors(), { vault: VAULT, asset: T, period: 1n });
-    /* RED WHEN: a one-off charged to the period is left out of its total, so the next charge from the vault is refused by the chain. */
-    expect(totalAsked().total.runs).toEqual([
-      { root: 'r9-root', leaves: [leaf(1)], amounts: ['100'] },
-      { root: 'one-1-root', leaves: [leaf(41)], amounts: ['50'] }
-    ]);
-  });
-
-  it('A RUN CHARGED AFTER A ONE-OFF IN ITS PERIOD IS CHARGED AGAINST BOTH', async () => {
-    oneOffs = [aOneOff(1, { opens: 101n, closes: 102n })];
     await chargeTheRunHere(doors(), { order: anOrder(103n, 104n), proposalId: 'prp_theRunAAAAAA', vouched: V1 });
-    /* RED WHEN: payroll's charge sums its period over its runs alone, though a one-off from the vault was charged in it. */
+    /* RED WHEN: payroll's charge sums its period over its runs alone, or counts a one-off of another period or vault. */
     expect(clearAsked().runs).toEqual([
       { root: 'r0-root', leaves: [leaf(1), leaf(2)], amounts: ['30', '40'] },
       { root: 'one-1-root', leaves: [leaf(41)], amounts: ['50'] }

@@ -53,7 +53,7 @@ describe("the company view's reads in every action", () => {
     /* RED WHEN: a read the wallet's view makes of the chain itself is listed as one it asks the service for. */
     expect(
       VIEW_READS.map((r) => r.path).filter((p) =>
-        /\/(call-state|chain|payout-state|authority|committee-change|vault-keys)$/u.test(p)
+        /\/(call-state|chain|payout-state|authority|committee-change)$/u.test(p)
       )
     ).toEqual([]);
     expect(VIEW_READS.filter((r) => r.method === 'POST').every((r) => r.reads === true)).toBe(true);

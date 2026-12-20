@@ -1,40 +1,32 @@
-/**
- * **A VAULT RETIRED FROM THE COMPANY'S ACCOUNT: RAISED, APPROVED AND CARRIED OUT FROM THIS DEVICE.** A retire is a
- * change to the company, approved at the company's threshold, and carried out by the vault itself, which marks itself
- * retired, so it takes no deposit from then on, and asks the account to retire it, whatever it still holds. What it
- * holds stays payable. This device refuses before raising or carrying only while it keeps a deposit into the vault or a
- * payment out of it on its way; it shows each approver what the vault holds and the runs open on it, as that approver's
- * own device reads them. Its facts come from the chain as the
- * person's own wallet reads it, and from the company's sealed records this device opens and believes; the service only
- * carries records and calls.
- */
+/** A vault retired from the company's account, raised, approved and carried out from this device: the vault marks
+ * itself retired and takes no deposit after, and what it holds stays payable. */
+import { NO_ASSET } from '../../../src/core/assets.js';
+import { type Hex, signingPublicKeyOf } from '../../../src/core/crypto.js';
 import {
   RETIRE_VAULT,
   retireProposalIn,
   runVaultIn,
   sealGovernanceProposal
 } from '../../../src/core/proposal-filing.js';
-import { NO_ASSET } from '../../../src/core/assets.js';
-import { adoptionSaltOf } from '../../../src/midnight/vault-start.js';
-import { ADOPTED_AGAIN_SINCE, adoptionAlreadyClosed } from './vault-adopt-again.js';
-import { signingPublicKeyOf, type Hex } from '../../../src/core/crypto.js';
 import type { SealedProposal } from '../../../src/core/types.js';
-import type { CreateVaultDoors } from './vault-doors.js';
+import { adoptionSaltOf } from '../../../src/midnight/vault-start.js';
+import { ViewEnded } from './company-view-probe.js';
 import type { RoundOnChain } from './governed-call-builder.js';
-import { handedOver, type HandOver } from './hand-over.js';
+import { handedOver, type HandOver, ownSendOf } from './hand-over.js';
 import type { MoneyOnChain } from './money-on-chain.js';
+import { ADOPTED_AGAIN_SINCE, adoptionAlreadyClosed } from './vault-adopt-again.js';
+import type { CreateVaultDoors } from './vault-doors.js';
 import { lowerHex, saidWithoutStop } from './vault-info-here.js';
 import { kindAsked, listedHere } from './vault-page-doors.js';
 import { chainAtOneBlockHere, moneyHeldHere, theWalletsIndexer } from './vault-read-here.js';
-import { ViewEnded } from './company-view.js';
 import {
-  RAN_OUT,
-  ZERO_HEX,
   nothingMoves,
   proposedAndWrittenDown,
+  RAN_OUT,
   randomHex,
+  type StartRound,
   untilReadHere,
-  type StartRound
+  ZERO_HEX
 } from './vault-start-steps.js';
 
 /** What the company's records and the chain call a vault's retire. */
@@ -97,6 +89,7 @@ async function retireRoundOf(
   return {
     what: 'raising its retire',
     called: 'retire',
+    raised: 'governance',
     chainId: lowerHex(id.chainId),
     digest: lowerHex(id.digest),
     salt,
@@ -119,7 +112,7 @@ async function retireRoundOf(
 async function retireRecordsHere(
   doors: CreateVaultDoors,
   vault: Hex
-): Promise<Array<{ readonly rec: SealedProposal; readonly salt: Hex }>> {
+): Promise<{ readonly rec: SealedProposal; readonly salt: Hex }[]> {
   const p = doors.proposals;
   let listed: SealedProposal[];
   try {
@@ -163,11 +156,8 @@ async function roundHere(doors: CreateVaultDoors, vault: Hex, chainId: Hex): Pro
   );
 }
 
-/**
- * Refuses while this device keeps a deposit into the vault or a payment out of it on its way, which pressing Deposit or
- * Pay on this vault again settles first (`settleDepositInFlight`, `settlePaymentInFlight`). What the vault holds is never
- * a reason: a retire gives up whatever its signers approved it giving up, and it all stays payable.
- */
+/** Refuses while this device keeps a deposit into or a payment out of the vault on its way; what the vault holds is
+ * never a reason, since it all stays payable. */
 async function nothingOnItsWay(doors: RetireDoors, vault: Hex): Promise<void> {
   if (await keptOnItsWay(doors.inFlight?.deposits, vault)) {
     throw new RetireRefused(
@@ -183,11 +173,8 @@ async function nothingOnItsWay(doors: RetireDoors, vault: Hex): Promise<void> {
   }
 }
 
-/**
- * How many runs open on the chain now are runs of this vault, by the company's records this device opens and believes;
- * null when the chain or the records could not be read, or when a run open on the chain has no record here this device
- * can open, since it may be a run of this vault.
- */
+/** How many runs open on the chain are this vault's, by the records this device believes; null when either cannot be
+ * read, or an open run has no record here, since it may be this vault's. */
 async function openRunsHere(doors: CreateVaultDoors, vault: Hex): Promise<number | null> {
   const p = doors.proposals;
   try {
@@ -230,7 +217,7 @@ export async function retireGivesUpHere(doors: CreateVaultDoors, vault: Hex): Pr
 /** The person's own wallet's way straight to the chain, which a vault's retire and the calls before it go by; refused when there is none. */
 function walletToChain(over: HandOver | undefined): NonNullable<HandOver['toChain']> {
   if (over?.refused !== undefined) throw new RetireRefused(`${over.refused}`);
-  const toChain = over?.path === 'service' ? over.fallback?.toChain : over?.toChain;
+  const toChain = ownSendOf(over);
   if (toChain === undefined) {
     throw new RetireRefused(
       "a vault's retire goes from your own wallet to the network, and this page reaches no wallet that sends one. " +
@@ -249,11 +236,8 @@ interface RetireFound {
   readonly onChain: RoundOnChain;
 }
 
-/**
- * The company's record of this vault's retire under `named.proposal`, opened here, made again from its vault and salt,
- * and read off the chain. Refuses a record this device cannot open and believe, one withdrawn, and one whose identity
- * is not the retire this device makes from it.
- */
+/** The company's record of this vault's retire under `named.proposal`, made again here and read off the chain.
+ * @throws RetireRefused for a record not believed here, one withdrawn, or one that is not the retire made from it */
 export async function retireFoundHere(doors: CreateVaultDoors, named: RetireNamed): Promise<RetireFound> {
   const vault = lowerHex(named.vault);
   const mine = (await retireRecordsHere(doors, vault)).find((r) => r.rec.id === named.proposal);
@@ -319,14 +303,9 @@ async function untilTheRetireShows(
   return got;
 }
 
-/**
- * **THE RETIRE RAISED FROM THIS DEVICE**, or the one the company's records already hold for this vault carried on.
- * The raiser's approval counts at the raise. It refuses first where this device holds no key to prove the vault's
- * retire, so no approval is spent on a retire it could never carry out. It then refuses while this device keeps money
- * on its way into or out of the vault (`nothingOnItsWay`), and refuses as the raise of any proposal refuses
- * (`proposedAndWrittenDown`). What the vault holds never stops it.
- * Returns the record's name, where the chain holds it, and a sentence when the record could not be written down.
- */
+/** The vault's retire raised from this device, or the one already recorded carried on; the raiser's approval counts.
+ * Refused first when this device cannot prove the retire, so no approval is spent on one it could never carry out.
+ * @returns the record found, and a sentence when the record could not be written down */
 export async function retireRaisedHere(
   doors: RetireDoors,
   asked: Hex
@@ -428,13 +407,8 @@ export async function approveRetireHere(
   return 'approved';
 }
 
-/**
- * **THE RETIRE CARRIED OUT BY THE VAULT ITSELF**, once the chain holds it at its bar: built here against one block of
- * both contracts, and sent from the person's own wallet to the chain with its fee paid, since the service relays no
- * retire. Waits, sending nothing, while it is short of approvals. Refuses where this device holds no key to prove the
- * vault's retire, and while this device keeps money on its way into or out of the vault; never for what the vault
- * holds. Writes the record down as carried out once the chain closed it.
- */
+/** The retire carried out by the vault once approved at its bar, sent from the person's wallet since the service
+ * relays no retire; waits, sending nothing, while short of approvals. */
 export async function carryRetireHere(
   doors: RetireDoors,
   named: RetireNamed

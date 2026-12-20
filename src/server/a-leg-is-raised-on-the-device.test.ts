@@ -6,6 +6,7 @@ import './a-leg-is-raised-on-the-device.test-support.js';
 
 import { spendingPolicyKeysOf } from 'vaults-web-shared/governed-call-builder.js';
 import { openTheRoundHere, SentAndNotYetSeen } from 'vaults-web-shared/governed-call-on-device.js';
+import { LegNotRaisedHere, type LegRaiseDoors } from 'vaults-web-shared/leg-raise-doors.js';
 import { legToPayHere, privatePaymentsHere } from 'vaults-web-shared/payments-made-here.js';
 import {
   raiseRetryOnDevice,
@@ -15,7 +16,6 @@ import {
 } from 'vaults-web-shared/payroll-run-on-device.js';
 import { readPeopleHere, setStatusHere } from 'vaults-web-shared/people-on-device.js';
 import { drawRunHere } from 'vaults-web-shared/run-drawn-here.js';
-import { LegNotRaisedHere, type LegRaiseDoors } from 'vaults-web-shared/run-raised-here.js';
 import { type CompanyRecordsHere, keptRunHere, runRebuiltHere } from 'vaults-web-shared/run-rebuilt-here.js';
 import { refuseWhatThisDeviceDidNotMake } from 'vaults-web-shared/what-this-device-made.js';
 import { describe, expect, vi } from 'vitest';
@@ -23,7 +23,7 @@ import { describe, expect, vi } from 'vitest';
 import { pureCircuits } from '../../contracts/managed/contract/index.js';
 import { NIGHT } from '../core/assets.js';
 import { assetIdHex } from '../core/assets.js';
-import { canonical, commit, fromHex, type Hex, toHex } from '../core/crypto.js';
+import { canonical, commit, fromHex, type Hex, HEX64, toHex } from '../core/crypto.js';
 import { paymentChecked, paymentsCheckedDigest, WRITTEN_DOWN_IS_NOT_WHAT_IS_CHECKED } from '../core/device-raise.js';
 import { paysCommitmentOf, signProposalFiling } from '../core/proposal-filing.js';
 import { signRunFiling } from '../core/run-filing.js';
@@ -985,7 +985,7 @@ describe('A RUN FROM A VAULT UNDER A SPENDING POLICY IS RAISED AT ITS BAND, AND 
       head: vouched!.head,
       r: vouched!.r
     });
-    expect(vouched!.r).toMatch(/^[0-9a-f]{64}$/u);
+    expect(vouched!.r).toMatch(HEX64);
   });
 
   it('A RAISE FROM THE VAULT THAT DID NOT REACH THE CHAIN IS SENT AGAIN AT THE APPROVALS IT WAS WRITTEN DOWN NEEDING', async () => {

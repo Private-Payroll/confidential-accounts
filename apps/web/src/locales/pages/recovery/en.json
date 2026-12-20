@@ -6,7 +6,6 @@
   "recovery.within.day": "1 day from now",
   "recovery.within.three-days": "3 days from now",
   "recovery.within.six-days": "6 days from now",
-  "recovery.within.two-weeks": "2 weeks from now",
   "recovery.within.longest": "{days} days from now",
   "recovery.raise.press": "Raise a recovery",
   "recovery.held.heading": "The recovery",
@@ -99,7 +98,5 @@
   "recovery.records.notYetAnchored_one": "{count} record is filed and not anchored yet. It is read at the version filed until the next anchor.",
   "recovery.records.notYetAnchored_other": "{count} records are filed and not anchored yet. They are read at the versions filed until the next anchor.",
   "recovery.records.passedOver_one": "The company's records passed over {count} version of its directory, never entered while a later one was anchored, so its change is not applied. Version:",
-  "recovery.records.passedOver_other": "The company's records passed over {count} versions of its directory, never entered while a later one was anchored, so their changes are not applied. Versions:",
-  "recovery.records.notApplied_one": "{count} change filed again was not applied. Version:",
-  "recovery.records.notApplied_other": "{count} changes filed again were not applied. Versions:"
+  "recovery.records.passedOver_other": "The company's records passed over {count} versions of its directory, never entered while a later one was anchored, so their changes are not applied. Versions:"
 }

@@ -1,29 +1,34 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type * as CompanyRecordsModule from '../adapters/company-records.js';
+import type * as CreationStandingModule from '../adapters/creation-standing.js';
+import type * as SessionModule from '../adapters/session.js';
+import { ENGLISH } from '../english.test-support.js';
 import { untilPageShown, untilShown } from '../page-shown.test-support.js';
 import { PAGES } from '../pages.js';
 import { Root } from '../root.js';
-import { ENGLISH } from '../english.test-support.js';
 
 /*
  * THE LANDING PAGE'S COMPANIES WHEN A PAGE LOAD COULD NOT OPEN ONE: the company whose key the wallet has not released on this
  * visit says so in its row and is offered the one press that asks the wallet, beside the row and never inside it.
  */
 (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
+  observe = vi.fn();
+  unobserve = vi.fn();
+  disconnect = vi.fn();
 };
 const state = vi.hoisted(() => ({
   whyNot: new Map<string, string>(),
   names: new Map<string, string>(),
-  asked: [] as Array<[string, string | null | undefined]>,
+  asked: [] as [string, string | null | undefined][],
   listed: 0,
-  refusal: null as string | null
+  refusal: null as string | null,
+  kept: undefined as { unread: { part: string; name: string | null; seat: boolean }[]; readOnly: boolean } | undefined
 }));
 vi.mock('../adapters/session.js', async (real) => ({
-  ...(await real<typeof import('../adapters/session.js')>()),
+  ...(await real<typeof SessionModule>()),
   whoIsSignedIn: async () => ({
     of: 'signed-in',
     person: { id: 'u1', name: 'Priya' },
@@ -35,11 +40,15 @@ vi.mock('../adapters/session.js', async (real) => ({
   approvalsNeededFor: async () => new Map(),
   companyNamesFor: async () => {
     state.listed += 1;
-    return Object.assign(new Map(state.names), { whyNot: new Map(state.whyNot) });
+    return Object.assign(
+      new Map(state.names),
+      { whyNot: new Map(state.whyNot) },
+      state.kept === undefined ? {} : { kept: state.kept }
+    );
   }
 }));
 vi.mock('../adapters/company-records.js', async (real) => ({
-  ...(await real<typeof import('../adapters/company-records.js')>()),
+  ...(await real<typeof CompanyRecordsModule>()),
   openWithYourAccount: async (person: string, company?: string | null) => {
     state.asked.push([person, company]);
     if (state.refusal !== null) return { of: 'refused', why: state.refusal };
@@ -49,7 +58,7 @@ vi.mock('../adapters/company-records.js', async (real) => ({
   }
 }));
 vi.mock('../adapters/creation-standing.js', async (real) => ({
-  ...(await real<typeof import('../adapters/creation-standing.js')>()),
+  ...(await real<typeof CreationStandingModule>()),
   creationOf: async (id: string | null) => ({
     company: id,
     standing: null,
@@ -67,7 +76,8 @@ beforeEach(() => {
   state.asked = [];
   state.listed = 0;
   state.refusal = null;
-  vi.spyOn(console, 'error').mockImplementation(() => {});
+  state.kept = undefined;
+  vi.spyOn(console, 'error').mockReturnValue(undefined);
   vi.stubGlobal(
     'fetch',
     vi.fn(async () => {
@@ -150,5 +160,35 @@ describe('a company a page load could not open, on the landing page', () => {
   it('offers no press when every company opened', async () => {
     const c = await landing();
     expect(q(c, '[data-action=open-with-your-wallet]')).toBeNull();
+  });
+});
+
+describe('saved keys the wallet could not read whole, on the landing page', () => {
+  /* RED WHEN: a company whose seat did not read is not said so in its row, a part kept unread goes unnamed, or a copy read only is not told. */
+  it('says the company whose seat did not read in its row, and names every other part and a read-only copy above the list', async () => {
+    state.names.set('c-1', 'Northwind');
+    state.whyNot.set('c-2', 'seat-kept-unread');
+    state.kept = {
+      unread: [
+        { part: 'pins', name: 'c-1', seat: false },
+        { part: 'somethingNew', name: null, seat: false },
+        { part: 'accounts', name: 'c-9', seat: true }
+      ],
+      readOnly: true
+    };
+    const c = await landing();
+    expect(q(c, '[data-company=c-2] [data-unnamed-why]')?.textContent).toBe(EN['act.refused.seatKeptUnread']);
+    expect(q(c, '[data-saved-keys-kept] [data-read-only]')?.textContent).toBe(EN['landing.kept.readOnly']);
+    expect([...c.querySelectorAll('[data-saved-keys-kept] [data-unread-part]')].map((li) => li.textContent)).toEqual([
+      'which account a company uses (Northwind)',
+      EN['landing.kept.part.other'],
+      EN['landing.kept.part.seat']
+    ]);
+  });
+
+  /* RED WHEN: a list whose saved keys read whole shows a notice. */
+  it('shows nothing of the saved keys when they read whole', async () => {
+    const c = await landing();
+    expect(q(c, '[data-saved-keys-kept]')).toBeNull();
   });
 });

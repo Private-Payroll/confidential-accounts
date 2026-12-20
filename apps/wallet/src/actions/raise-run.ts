@@ -8,6 +8,7 @@ import {
   withCompanyKeys
 } from '../../../../packages/web-shared/src/governed-call-on-device.js';
 import { governedCallServiceThrough } from '../../../../packages/web-shared/src/governed-call-through-the-view.js';
+import type { LegRaiseDoors } from '../../../../packages/web-shared/src/leg-raise-doors.js';
 import { payrollRoundsHere } from '../../../../packages/web-shared/src/payroll-rounds-here.js';
 import {
   raiseRetryOnDevice,
@@ -24,7 +25,6 @@ import {
   runDrawnHere,
   samePeopleAsDrawn
 } from '../../../../packages/web-shared/src/run-drawn-here.js';
-import type { LegRaiseDoors } from '../../../../packages/web-shared/src/run-raised-here.js';
 import { keptRunHere, proposalsListedHere } from '../../../../packages/web-shared/src/run-rebuilt-here.js';
 import { type AssetRegistry, assets as theAssets, formatAmount } from '../../../../src/core/assets.js';
 import { fromHex, type Hex, randomBytes, signingPublicKeyOf, toHex } from '../../../../src/core/crypto.js';
@@ -48,7 +48,8 @@ import {
   type Words
 } from './definition.js';
 import { type Handed } from './hand-over-in-the-wallet.js';
-import { governedDoorsFor, oneOffNeeded, type OneOffPaymentReach, raiseDoorsFor } from './one-off-payment.js';
+import { oneOffNeeded, type OneOffPaymentReach } from './one-off-payment.js';
+import { governedDoorsFor, raiseDoorsFor } from './one-off-payment-doors.js';
 import { type ApprovalStop, onTheChain, type ProposalKind } from './proposal-kinds.js';
 import { ActionStopped } from './run.js';
 import {

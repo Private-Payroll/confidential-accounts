@@ -1,14 +1,19 @@
 // @vitest-environment jsdom
-import { aViewOf } from './page-view.test-support.js';
+import type * as Keyring from 'vaults-web-shared/keyring.js';
+import { thresholdProblem } from 'vaults-web-shared/proposal-in-the-wallet.js';
+import type * as ServiceTransport from 'vaults-web-shared/service-transport.js';
 import { describe, expect, it, vi } from 'vitest';
+
 import { privateAddressHere, publicAddressElsewhere, publicAddressHere } from '../addresses-here.test-support.js';
 import type { ProposalRow } from './company-rows.js';
+import type * as FilingJudge from './filing-judge.js';
+import { aViewOf } from './page-view.test-support.js';
+import type { ProposalActed } from './proposal-acts.js';
+import { ACT_REFUSAL } from './refusals.js';
 
 type Row = ProposalRow;
-import { thresholdProblem } from 'vaults-web-shared/proposal-in-the-wallet.js';
-import { ACT_REFUSAL } from './refusals.js';
-import type { ProposalActed } from './proposal-acts.js';
 
+const LABEL = `co_${'c1'.repeat(32)}`;
 /*
  * THE PROPOSALS ADAPTER'S WALLET ACTS: what is asked of the wallet for an approval, for a withdrawal, for a change of the
  * approvals the company needs, to raise a one-off payment, which rows are offered each, and what the wallet's stops come to.
@@ -16,19 +21,19 @@ import type { ProposalActed } from './proposal-acts.js';
 const kr = vi.hoisted(() => ({
   user: { id: 'u1' } as { id: string } | null,
   acts: [] as Record<string, string>[],
-  ended: { of: 'done', steps: 1, relayed: 0 } as unknown,
-  named: { companyLabel: 'label-1', contractAddress: 'c0'.repeat(32) } as unknown,
+  ended: { of: 'done', steps: 1, relayed: 0 } as Record<string, unknown>,
+  named: { companyLabel: `co_${'c1'.repeat(32)}`, contractAddress: 'c0'.repeat(32) } as unknown,
   calls: 0,
   throws: null as Error | null
 }));
 /* The page's own judges and view, kept as one module across each load of the code under test, so a view a test opens is the one it reads. */
 vi.mock('./filing-judge.js', async (real) => ({
-  ...(await real<typeof import('./filing-judge.js')>())
+  ...(await real<typeof FilingJudge>())
 }));
 vi.mock('vaults-web-shared/keyring.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/keyring.js')>()),
+  ...(await real<typeof Keyring>()),
   currentUser: () => kr.user,
-  forgetLocally: () => {},
+  forgetLocally: vi.fn(),
   resumeSession: async () => null,
   actOnACompanyInTheWallet: async (intent: Record<string, string>) => {
     kr.calls += 1;
@@ -39,7 +44,7 @@ vi.mock('vaults-web-shared/keyring.js', async (real) => ({
 }));
 vi.mock('vaults-web-shared/service-transport.js', async (real) =>
   (await import('./service-in-memory.test-support.js')).withTheView({
-    ...(await real<typeof import('vaults-web-shared/service-transport.js')>()),
+    ...(await real<typeof ServiceTransport>()),
     api: async () => kr.named
   })
 );
@@ -71,11 +76,8 @@ const stopped = (refused?: string) => ({
 });
 
 describe('withdrawing a run and paying a leg', () => {
-  /*
-   * RED WHEN: a run is withdrawable only by the seat that raised it, though the account lets any seated signer withdraw a run before its
-   * payment window opens; or a run no longer waiting is offered Withdraw; or a change to the company, or a one-off payment, is offered to
-   * a signer who did not raise it.
-   */
+  /* RED WHEN: a run is withdrawable only by its raiser, a run no longer waiting is offered Withdraw, or a change to the company or a one-off
+   * is offered to a signer who did not raise it. */
   it('offers Withdraw on a waiting run to any seated signer, and on a change to the company only to its raiser', async () => {
     const m = await load();
     for (const status of ['open', 'approved'] as const) {
@@ -96,11 +98,8 @@ describe('withdrawing a run and paying a leg', () => {
     ...over
   });
   const read = (...rows: Row[]) => ({ of: 'read' as const, value: rows });
-  /*
-   * RED WHEN: Pay is offered before the chain shows the run approved, while the proposals are not read, on a leg the chain shows paid in
-   * full or has not been read for, on a leg with no proposal or no form; or is not offered once approved, on a leg partly paid, or on a
-   * retry approved like a run.
-   */
+  /* RED WHEN: Pay is offered before the chain shows the run approved, while the proposals are unread, on a leg shown paid in full or unread, or on one with no proposal or form;
+   * or is withheld once approved, on a leg partly paid, or on a retry approved like a run. */
   it('offers Pay only for a leg whose proposal the chain shows approved and that the chain does not show paid', async () => {
     const m = await load();
     const open = row({ id: 'p1', kind: 'payroll', status: 'open' });
@@ -140,7 +139,7 @@ describe('approving a proposal from the list', () => {
       {
         name: m.PROPOSAL_ACT.approve,
         record: 'acc_Company00001',
-        company: 'label-1',
+        company: LABEL,
         account: 'c0'.repeat(32),
         proposal: 'prop_0001',
         kind: 'pay-key'
@@ -165,7 +164,7 @@ describe('approving a proposal from the list', () => {
       {
         name: m.PROPOSAL_ACT.approve,
         record: 'acc_Company00001',
-        company: 'label-1',
+        company: LABEL,
         account: 'c0'.repeat(32),
         proposal: 'prop_0001',
         kind: 'payroll',
@@ -200,7 +199,7 @@ describe('approving a proposal from the list', () => {
         {
           name: m.PROPOSAL_ACT.approve,
           record: 'acc_Company00001',
-          company: 'label-1',
+          company: LABEL,
           account: 'c0'.repeat(32),
           proposal: 'prop_0001',
           kind: wallet,
@@ -236,11 +235,8 @@ describe('approving a proposal from the list', () => {
     expect(kr.calls).toBe(0);
   });
 
-  /*
-   * RED WHEN: a stop the wallet says may have sent part of it is told as a refusal that sent nothing, or a refusal that
-   * sent nothing (a proposal not as shown, of any kind, under the kind's own name; a code this page does not know; a stop
-   * with no refusal) is told as one that may have gone part of the way; or the wallet's own reason is lost.
-   */
+  /* RED WHEN: a stop that may have sent part of it is told as a refusal that sent nothing, or a refusal that sent nothing (not as shown, of any kind, under the kind's own name;
+   * an unknown code; no refusal) is told as one that may have gone part of the way; or the wallet's own reason is lost. */
   it("gives back the wallet's reason under whichever name it refused, and says part may have gone only where the wallet says so", async () => {
     const m = await load();
     for (const [refused, why, partial] of [
@@ -254,7 +250,6 @@ describe('approving a proposal from the list', () => {
       ['act.one-off-payment.why.not-as-shown', 'not-as-shown', false],
       ['act.raise-run.why.not-as-shown', 'not-as-shown', false],
       ['act.remove-signer.why.not-as-shown', 'not-as-shown', false],
-      ['act.approve-pay-key.why.not-as-held', 'not-as-shown', false],
       ['act.change-threshold.why.not-raised', 'not-raised', false],
       ['act.approve-policy.why.outrun', 'outrun', false],
       ['act.one-off-payment.why.closed', 'closed', false],
@@ -300,7 +295,7 @@ describe('withdrawing a proposal from the list', () => {
         {
           name: m.PROPOSAL_ACT.withdraw,
           record: 'acc_Company00001',
-          company: 'label-1',
+          company: LABEL,
           account: 'c0'.repeat(32),
           proposal: 'prop_0001',
           kind: wallet
@@ -309,11 +304,8 @@ describe('withdrawing a proposal from the list', () => {
     }
   });
 
-  /*
-   * RED WHEN: Withdraw is offered on a kind the wallet never withdraws, on a proposal no longer waiting, for a change to the company or a
-   * one-off payment to anyone but the seat whose key signed its believed filing (a signer of the same name included), or to a raiser this
-   * device does not believe.
-   */
+  /* RED WHEN: Withdraw is offered on a kind the wallet never withdraws, on a proposal no longer waiting, or for a change to the company or a one-off
+   * to anyone but the seat whose key signed its believed filing (a signer of the same name included) or to a raiser this device does not believe. */
   it('offers Withdraw on a change to the company only to the seat that filed it, never by name, and never on a kind the wallet refuses', async () => {
     const m = await load();
     for (const kind of [
@@ -337,11 +329,8 @@ describe('withdrawing a proposal from the list', () => {
       expect(m.canWithdraw(row({ kind, raisedByYou: true })), kind).toBe(false);
   });
 
-  /*
-   * RED WHEN: the wallet's reasons for a withdrawal it refused are told as an approval's, a held one-off is told as a
-   * reason this page does not know, or a withdrawal the wallet refused with nothing signed or sent is told as one that
-   * may have gone part of the way.
-   */
+  /* RED WHEN: a withdrawal's refusal is told as an approval's, a held one-off is told as an unknown reason, or a refusal with nothing signed or sent
+   * is told as one that may have gone part of the way. */
   it("gives back the wallet's reason for a withdrawal, and says part may have gone only where the wallet says so", async () => {
     const m = await load();
     for (const [refused, why, partial] of [
@@ -390,7 +379,7 @@ describe('before either act reaches the wallet', () => {
       why: ACT_REFUSAL.didNotFinish
     });
     expect(kr.calls).toBe(0);
-    kr.named = { companyLabel: 'label-1', contractAddress: 'c0'.repeat(32) };
+    kr.named = { companyLabel: LABEL, contractAddress: 'c0'.repeat(32) };
     kr.throws = new TypeError('fetch failed');
     expect(await m.approveProposal('u1', aViewOf('acc_Company00001'), row())).toEqual({
       of: 'refused',
@@ -421,7 +410,7 @@ describe('before either act reaches the wallet', () => {
 
 describe('changing the approvals the company needs', () => {
   const known = { now: 2, seated: 4 };
-  const wallet = { name: 'change-threshold', record: 'acc_Company00001', company: 'label-1', account: 'c0'.repeat(32) };
+  const wallet = { name: 'change-threshold', record: 'acc_Company00001', company: LABEL, account: 'c0'.repeat(32) };
 
   /* RED WHEN: the wallet is asked for a number other than the one chosen, under another name, for a vault, or with a field the change does not take. */
   it("asks the wallet to change the company's approvals to exactly the number chosen, as a whole number in decimal", async () => {
@@ -551,7 +540,7 @@ describe('changing the approvals the company needs', () => {
       why: ACT_REFUSAL.didNotFinish
     });
     expect(kr.calls).toBe(0);
-    kr.named = { companyLabel: 'label-1', contractAddress: 'c0'.repeat(32) };
+    kr.named = { companyLabel: LABEL, contractAddress: 'c0'.repeat(32) };
     kr.throws = new TypeError('fetch failed');
     expect(await m.changeThreshold('u1', aViewOf('acc_Company00001'), 3, known)).toEqual({
       of: 'refused',
@@ -575,7 +564,7 @@ describe("paying an approved run's leg", () => {
     payees: 2,
     total: 7_000_000n
   } as const;
-  const wallet = { name: 'pay-run', record: 'acc_Company00001', company: 'label-1', account: 'c0'.repeat(32) };
+  const wallet = { name: 'pay-run', record: 'acc_Company00001', company: LABEL, account: 'c0'.repeat(32) };
   const wire = {
     proposal: 'prop_0001',
     run: 'run_1',
@@ -627,10 +616,9 @@ describe("paying an approved run's leg", () => {
       { form: null },
       { proposal: '' }
     ] as const) {
-      expect(
-        await m.payRun('u1', aViewOf('acc_Company00001'), { ...ask, ...bad } as never),
-        Object.entries(bad).join()
-      ).toEqual({ of: 'refused', why: ACT_REFUSAL.didNotFinish });
+      expect(await m.payRun('u1', aViewOf('acc_Company00001'), { ...ask, ...bad }), Object.entries(bad).join()).toEqual(
+        { of: 'refused', why: ACT_REFUSAL.didNotFinish }
+      );
     }
     expect(kr.calls).toBe(0);
   });
@@ -754,7 +742,7 @@ describe("raising a retry of a run's people", () => {
       {
         name: 'raise-run',
         record: 'acc_Company00001',
-        company: 'label-1',
+        company: LABEL,
         account: 'c0'.repeat(32),
         run: 'run_1',
         period: '2026-11',
@@ -812,7 +800,7 @@ describe("raising a retry of a run's people", () => {
       why: 'not-as-shown',
       handedOver: false
     });
-    kr.ended = { ...(kr.ended as object), relayed: 1, refused: 'act.raise-run.why.raise-may-be-sent' };
+    kr.ended = { ...kr.ended, relayed: 1, refused: 'act.raise-run.why.raise-may-be-sent' };
     expect(await m.retryRun('u1', aViewOf('acc_Company00001'), retry, undefined, NOW)).toEqual({
       of: 'stopped',
       why: 'may-be-sent',
@@ -839,7 +827,7 @@ describe('raising a run the wallet draws', () => {
   const wire = {
     name: 'raise-run',
     record: 'acc_Company00001',
-    company: 'label-1',
+    company: LABEL,
     account: 'c0'.repeat(32),
     period: '2026-11',
     list: 'employees',
@@ -1012,7 +1000,7 @@ describe('raising a one-off payment', () => {
   const wire = {
     name: 'one-off-payment',
     record: 'acc_Company00001',
-    company: 'label-1',
+    company: LABEL,
     account: 'c0'.repeat(32),
     vault: VAULT,
     token: NIGHT,

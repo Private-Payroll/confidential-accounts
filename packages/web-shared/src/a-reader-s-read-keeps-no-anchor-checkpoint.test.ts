@@ -11,6 +11,7 @@ import { companyViewFor } from './company-view.js';
 import type { JudgeView } from './company-view-judges.js';
 import { serviceSource, type ServiceCall } from './records-source.js';
 import { treeKeptInMemory } from './tree-kept-here.js';
+import { payKeyCircuitsHere } from '../../../src/midnight/pay-key-commitment.js';
 
 const LABEL = `co_${'c3'.repeat(32)}` as CompanyLabel;
 const ACCOUNT = 'ab'.repeat(32) as AccountAddress;
@@ -23,6 +24,7 @@ const judgesCounting = () => {
   };
   let view: JudgeView | null = null;
   const judges = companyJudges({
+    payKeyCircuits: payKeyCircuitsHere,
     view: () => view!,
     indexer: async () => null,
     builder: refuse,

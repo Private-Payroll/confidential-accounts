@@ -3,7 +3,8 @@
  * Eve's own wallet takes the seat, and her roster entry records the coin key of the address she was invited at.
  */
 import { addressSeatedOrInvitedRefusal } from 'vaults-web-shared/address-seated-or-invited.js';
-import { governOnDevice, InvitationNotBound, InvitationOutrun } from 'vaults-web-shared/company-change-on-device.js';
+import { InvitationOutrun } from 'vaults-web-shared/company-change-carried-here.js';
+import { governOnDevice, InvitationNotBound } from 'vaults-web-shared/company-change-on-device.js';
 import { NothingToApprove } from 'vaults-web-shared/proposal-approved-on-device.js';
 import { admitSignerHere } from 'vaults-web-shared/roster-filed-here.js';
 import { rosterHere } from 'vaults-web-shared/roster-here.js';

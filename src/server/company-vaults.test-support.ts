@@ -1,5 +1,6 @@
 /** What the company-vault tests share: wallet keys, the vault's circuits and the real fee lane over a scripted wallet. */
 
+import { ContractDeploy, ContractMaintenanceAuthority, ContractState } from '@midnightntwrk/ledger-v9';
 import { schnorr } from '@noble/curves/secp256k1.js';
 import express from 'express';
 import { companyLabelOf } from 'midnight-identity/profile/company-label';
@@ -13,16 +14,21 @@ import { PostgresStore } from '../db/postgres-store.js';
 import { refusedAtTheDoor, sponsorWalletStandIn } from '../midnight/fee-payer-stand-ins.test-support.js';
 import { type FeeSponsor, MidnightLedger } from '../midnight/ledger.js';
 import { type SponsorWallet, WalletFeeSponsor } from '../midnight/sponsor.js';
+import { VAULT_CIRCUITS } from '../midnight/vault-contract.js';
+import { theCompiledAccount } from '../testing/account-providers-a-test-hands.js';
 import { keyFileAround, operationHolding } from '../testing/an-operation-holding.js';
 import { freshDatabase } from '../testing/fresh-store.js';
 import { keptNowIn } from '../testing/kept-now.js';
 import { portOf } from '../testing/port-of.js';
 import { signedInByTheTestHeader } from '../testing/signed-in-here.js';
+import { callsIn, noIntent, type Unproven } from '../wiring/a-transaction-the-ledger-built.test-support.js';
 import { ChainLedger } from '../wiring/chain.js';
 import type { WriteCapability } from '../wiring/write-capability.js';
 import { type CompanyVaultDeps, companyVaultRoutes } from './company-vaults.js';
 import { companyCheck } from './readers-route.js';
 import { servedStateBytes } from './vault-chain.js';
+
+const COMPILED = await theCompiledAccount();
 
 /** The wallet the fee payer drives, stood in: its balance and its hand-in are the test's, every other step is a plain answer. */
 export const aWalletTheFeePayerDrives = ({
@@ -79,7 +85,7 @@ export const aLaneThrough = (payer: FeeSponsor | undefined, customer = OWN_LEGS)
       ? undefined
       : {
           maintenanceAuthority: { kind: 'unmaintainable' },
-          compiled: {},
+          compiled: COMPILED,
           customer,
           sponsor: payer,
           storagePassword: async () => 'x'
@@ -143,43 +149,25 @@ export const key = (n: number) => ({
 });
 export const hex = (n: number) => n.toString(16).padStart(2, '0').repeat(32);
 export const VAULT = hex(0xab);
-export const CIRCUITS = [
-  'batchPayout',
-  'deposit',
-  'depositUnshielded',
-  'forgetUnshielded',
-  'mergeNotes',
-  'payout',
-  'payoutUnshielded',
-  'retire',
-  'setNonceSecret',
-  'splitNote',
-  'writeSecretCopy'
-];
+export const CIRCUITS: readonly string[] = VAULT_CIRCUITS;
 /* The company account: its own circuits, its own authority, and its own verifying keys, apart from the vault's. */
 export const ACCOUNT_CIRCUITS = ['approve', 'propose', 'recordPaymentFromVault'];
 export const ACCOUNTS = new Set([hex(0xc0), hex(0xc1)]);
 export const vkOf = (c: string) => keyFileAround(`vk:${c}`);
-export const aDeploy = () => ({
-  intents: new Map([
-    [
-      1,
-      {
-        actions: [
-          {
-            address: VAULT,
-            initialState: {
-              /* Born held: the company's committee, at its threshold, from the first transaction. */
-              maintenanceAuthority: { committee: [key(1), key(2)], threshold: 2, counter: 0n },
-              operations: () => CIRCUITS,
-              operation: (c: string) => operationHolding(vkOf(c))
-            }
-          }
-        ]
-      }
-    ]
-  ])
-});
+/** A vault's deploy as a device builds it: born held by the company's committee, at its threshold, running each circuit. */
+const aDeploy = (): Unproven => {
+  const state = new ContractState();
+  state.maintenanceAuthority = new ContractMaintenanceAuthority([key(1), key(2)], 2, 0n);
+  for (const c of CIRCUITS) state.setOperation(c, operationHolding(vkOf(c)));
+  return callsIn([], { deploys: [state] });
+};
+export const A_DEPLOY = aDeploy();
+/** The vault `A_DEPLOY` makes, at the address the ledger derives from it. */
+export const DEPLOYED_VAULT = ((): string => {
+  const deploy = [...(A_DEPLOY.intents?.values() ?? [])][0]?.actions[0];
+  if (!(deploy instanceof ContractDeploy)) throw new Error('the deploy built carries no deploy');
+  return deploy.address;
+})();
 /** The company's label, which its signers' wallets derive their committee keys from. */
 export const LABEL = companyLabelOf(new Uint8Array(32).fill(0xc1));
 /** The second company's label: a label is one company's alone. */
@@ -225,7 +213,7 @@ export class VaultRoutes {
   /* Adds only the fee and hands the call back; absent for a deployment that pays no fees. */
   feeAddedTo!: CompanyVaultDeps['ledger']['feeAddedTo'];
   /* What a call to the company's own account reads as. */
-  accountCallShape!: unknown;
+  accountCallShape!: Unproven;
   deployShape!: boolean;
   /* The verifying keys the chain shows for the vault; a test changes one to stand for a vault whose proofs were swapped. */
   circuitKeys!: (c: string) => Uint8Array;
@@ -246,9 +234,9 @@ export class VaultRoutes {
   /** How many seats the chain holds on the first company's account. */
   acc1Seats!: number | null;
   acc1VaultThresholds!: { vault: string; threshold: number }[];
-  payoutShape!: unknown;
+  payoutShape!: Unproven;
   /* What a step of a vault's start reads as, and the vault's secret and start as its ledger shows them. */
-  startShape!: unknown;
+  startShape!: Unproven;
   secretNow!: string;
   startedNow!: boolean;
   payoutState!: CompanyVaultDeps['chain']['payoutState'];
@@ -261,8 +249,8 @@ export class VaultRoutes {
   assembleDep!: CompanyVaultDeps['committeeChange'];
   /* The vault's public balance as its state carries it; absent unless a test sets it. */
   vaultBalance!: unknown;
-  /* What a transaction its depositor finished reads as; nothing but an empty shape unless a test sets it. */
-  finishedShape!: unknown;
+  /* What a transaction its depositor finished reads as; one carrying no intent unless a test sets it. */
+  finishedShape!: Unproven;
   /* The roster, stood in: what each member's entry carries and the sorted, nameless index a seat's device files with it. */
   roster!: Map<string, { committeeKey: VaultKey; recordsKey: string }>;
 
@@ -357,7 +345,7 @@ const mounted = async (w: VaultRoutes): Promise<void> => {
         address: hex(0xc0),
         foundingKey: key(1),
         deploy: 'ZA==',
-        insert: 'aQ==',
+        inserts: ['aQ=='],
         recordedAt: 'then'
       })
     );
@@ -374,8 +362,8 @@ const mounted = async (w: VaultRoutes): Promise<void> => {
   w.acc1Threshold = 2;
   w.acc1Seats = 2;
   w.acc1VaultThresholds = [];
-  w.payoutShape = {};
-  w.startShape = {};
+  w.payoutShape = noIntent();
+  w.startShape = noIntent();
   w.secretNow = '00'.repeat(32);
   w.startedNow = true;
   w.asked = [];
@@ -408,12 +396,12 @@ const mounted = async (w: VaultRoutes): Promise<void> => {
   w.ledgerIsThisBuilds = async () => undefined;
   w.assembleDep = undefined;
   w.vaultBalance = undefined;
-  w.finishedShape = {};
+  w.finishedShape = noIntent();
   w.sendVault = async (_a, what) => {
     w.sent.push(what);
     return { ref: 'r', at: 'now', transactionHash: 'h' };
   };
-  w.accountCallShape = {};
+  w.accountCallShape = noIntent();
   w.deployShape = false;
   w.feeAddedTo = async (_a, what, _arrival, bytes, check, read) => {
     const refused = await check(await read(bytes));
@@ -482,13 +470,15 @@ const mounted = async (w: VaultRoutes): Promise<void> => {
             return {
               account: w.pinnedNow,
               notes: 0n,
-              unshieldedTokens: 0n,
               payments: 0n,
               nonceCommitment: w.secretNow,
+              copiesWritten: w.startedNow ? w.secretNow : '00'.repeat(32),
               splitJournal: 0n,
               secretCopies: 0n,
+              deposits: 0n,
               reserved: 0n,
               retired: false,
+              converterSet: false,
               started: w.startedNow
             };
           },
@@ -523,8 +513,8 @@ const mounted = async (w: VaultRoutes): Promise<void> => {
                 : b[0] === 0xee
                   ? w.accountCallShape
                   : w.deployShape
-                    ? aDeploy()
-                    : {},
+                    ? A_DEPLOY
+                    : noIntent(),
           finished: async () => w.finishedShape
         },
         get committeeChange() {

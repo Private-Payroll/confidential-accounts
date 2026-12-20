@@ -1,40 +1,29 @@
+/** This person's entry for one signer seat in the network's private registry, whether it is owed and its write; the mark
+ * is set from a read of the chain alone, and nothing here fails the action: what is not written stays owed. */
 import { base64 } from '@scure/base';
 import type { Identity } from 'midnight-identity/keys/derivation';
+import { type NetworkName, networkName } from 'midnight-identity/network';
 import type { CompanyLabel } from 'midnight-identity/profile/company-label';
-import { openEntry, sealEntry, tagAt, type RegistryEntry } from 'midnight-identity/profile/private-registry';
-import { networkName, type NetworkName } from 'midnight-identity/network';
-import type { ChainCall, HandOver } from '../../../../packages/web-shared/src/hand-over.js';
-import { withRegistryMark, type RegistryMark } from '../../../../packages/web-shared/src/keyring-blob.js';
-import type { Hex } from '../../../../src/core/crypto.js';
-import type { RightsRecord } from '../../../../src/core/seat-rights.js';
+import { openEntry, type RegistryEntry, sealEntry, tagAt } from 'midnight-identity/profile/private-registry';
+
+import { type ChainCall, type HandOver, ownSendOf } from '../../../../packages/web-shared/src/hand-over.js';
+import { type RegistryMark, withRegistryMark } from '../../../../packages/web-shared/src/keyring-blob.js';
+import { type FeeSource, type RecordWrite, takenOrThrown } from '../../../../packages/web-shared/src/records-source.js';
+import { bare, type Hex } from '../../../../src/core/crypto.js';
 import { networkRecord } from '../../../../src/core/networks.js';
-import { takenOrThrown, type FeeSource, type RecordWrite } from '../../../../packages/web-shared/src/records-source.js';
+import type { RightsRecord } from '../../../../src/core/seat-rights.js';
+import { messageOf } from '../../../../src/core/what-was-thrown.js';
 import { REGISTRY_PUT } from '../../../../src/wiring/registry-call-checks.js';
 import type { AccountBuilding } from '../chain/account-builder-client.js';
 import type { CompanyChain } from './company-reach.js';
 import type { ActKeyring, StepContext } from './definition.js';
 import { handOverFor, sponsorFor } from './hand-over-in-the-wallet.js';
 
-/**
- * **THIS PERSON'S ENTRY FOR ONE SIGNER SEAT IN THE NETWORK'S PRIVATE REGISTRY: WHETHER IT IS OWED, AND ITS WRITE.**
- *
- * An entry is owed while the page's account is the one pinned for the company, the seat's leaf is seated on it now,
- * and the seat carries no mark that its entry was found written. The write reads the registry once: an entry at one
- * of this person's tags that opens under their words to this company and seat sets the mark, and nothing is sent; a
- * tag holding anything else is passed by, so a tag taken first by anyone sends the write to the next. Otherwise one
- * `put` is built at the lowest free tag and handed over through the one fee path every call of the wallet takes,
- * without waiting for it to land, under a note on the seat, kept before the write leaves, that holds a second send
- * back until a later read finds the entry or the note is a day old. The mark is set from a read of the chain alone, never from a hand-over's answer.
- * Nothing here fails the action: what is not written stays owed for the next time.
- */
-
 /** How long a write handed over and not yet found holds a second write back. */
 export const SENT_HOLDS_MS = 24 * 60 * 60_000;
 /** How many tags are read at a time, and the most read before the search stops. */
 const TAGS_A_READ = 8;
 const MOST_TAGS_READ = 256;
-
-const bare = (h: string): string => h.trim().toLowerCase().replace(/^0x/u, '');
 
 /** The seat as the write needs it: which company and account, its number, scope and rights, its leaf, and its mark. */
 export interface SeatToEnter {
@@ -143,7 +132,7 @@ export async function registryEntryWritten(d: RegistryWriteDoors, seat: SeatToEn
       chain: { registryState: at.registryState, parameters: at.parameters }
     });
     const call: ChainCall = { kind: 'registry-put', contract: registry, circuit: REGISTRY_PUT };
-    const send = d.handOver.path === 'service' ? d.handOver.fallback?.toChain : d.handOver.toChain;
+    const send = ownSendOf(d.handOver);
     if (d.handOver.refused !== undefined || send === undefined)
       return { of: 'owed', why: d.handOver.refused ?? 'this wallet has no way to send the write' };
     /* The note is kept before the write leaves, so a write let go after its hand-over still holds a second one back. */
@@ -157,14 +146,14 @@ export async function registryEntryWritten(d: RegistryWriteDoors, seat: SeatToEn
       await send(built.tx, call);
     } catch (e) {
       /* Only a write that says nothing of it was sent gives the note back; one that may have gone keeps it. */
-      if ((e as { nothingWasSent?: unknown } | null)?.nothingWasSent === true) {
+      if (typeof e === 'object' && e !== null && 'nothingWasSent' in e && e.nothingWasSent === true) {
         await d.keyring.keep((k) => withRegistryMark(k, seat.accountId, seat.mark ?? null));
       }
       throw e;
     }
     return { of: 'sent', index: where.free };
   } catch (e) {
-    return { of: 'owed', why: String((e as Error)?.message ?? e) };
+    return { of: 'owed', why: messageOf(e) };
   }
 }
 

@@ -8,13 +8,13 @@ import { type Harness, harness, present, THREE_SIGNERS } from '../testing/an-acc
 import { TEST_TOKEN } from '../testing/assets.js';
 import { theCompaniesAPersonIsOn } from '../testing/scopes-through-their-checks.js';
 import { AccountService, CompanyLabelTaken } from './account.js';
-import { newSymmetricKey, seal, unseal } from './crypto.js';
+import { newSymmetricKey, parseCanonical, seal, unseal } from './crypto.js';
 import { IdentityService, KeyBundleVersionRequired, StaleKeyBundle } from './identity.js';
 import { SimulatedCommitments, SimulatedLedger } from './ledger.js';
 import { PayrollService } from './payroll.js';
 import { inboxPublicKey, openFromInbox, sealToInbox } from './sealed-records.js';
 import { inviteKeyOf } from './stored-keys.js';
-import type { User } from './types.js';
+import type { StateBlinding, User } from './types.js';
 
 /** Two writers reading one row: the second's read is held until the first has written, so both build on one version. */
 const oneReadsThenTheOtherWrites = () => {
@@ -43,6 +43,14 @@ describe('account layer', () => {
   let h: Harness;
   beforeEach(async () => {
     h = await harness();
+  });
+
+  it("keeps, in the company's first state, the asset blinding its scheme derives from the state's first pay key", async () => {
+    const { account, viewingKey } = await h.accounts.create('Acme', THREE_SIGNERS, 2, undefined, drawCompanyLabel());
+    const held = present((await h.ledger.fetch(account.id, 0)) ?? undefined);
+    const { blinding } = parseCanonical<{ blinding: StateBlinding }>(unseal(held.sealedState, viewingKey));
+    /* RED WHEN: the service founds a company with an asset blinding apart from the one its first pay key makes. */
+    expect(blinding.assetBlinding).toBe(SimulatedCommitments.assetBlindingOf(present(blinding.payRecordKey)));
   });
 
   it('refuses a threshold larger than the signer set', async () => {

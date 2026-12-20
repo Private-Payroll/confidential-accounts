@@ -1,5 +1,3 @@
-import { createElement, lazy, type ComponentType, type ReactNode } from 'react';
-import type { IconSvgElement } from '@hugeicons/react';
 import {
   Activity01Icon,
   Analytics01Icon,
@@ -31,50 +29,23 @@ import {
   UserGroupIcon,
   UserIcon
 } from '@hugeicons/core-free-icons';
-import { WithMessages, type useText } from 'vaults-ui';
+import type { IconSvgElement } from '@hugeicons/react';
+import { type ComponentType, createElement, lazy, type ReactNode } from 'react';
+import { type useText, WithMessages } from 'vaults-ui';
+
 import type { CompanyRecords } from './adapters/company-records.js';
-import { proposalsWaiting } from './records/counts.js';
-import { Fault, FAULT } from './faults.js';
+import { FAULT, Fault } from './faults.js';
 import { wordsFor } from './languages.js';
-import { Appearance } from './screens/appearance.js';
+import { proposalsWaiting } from './records/counts.js';
 import { Landing } from './screens/landing.js';
-import { LanguageSettings } from './screens/language.js';
 import { Settings } from './screens/settings.js';
 
-/**
- * EVERY PAGE OF THE APPLICATION, IN ONE LIST.
- *
- * Each page is one entry: its address, its name, its icon, the menu group it
- * sits in, who may open it, and either its screen or what it will be while it
- * is not built yet. The left menu, the command bar, the keyboard shortcuts,
- * the Settings screen and the router all read this list and nothing else, for
- * the company's pages and for a person's own, so adding a page is one entry
- * here, its phrases in the language files, and its screen.
- *
- * A PAGE NOT BUILT YET IS IN THE LIST, SHOWN AS COMING SOON, with a line on
- * what it will be, and the part of it already built, when there is one, above
- * that line. The screen that builds it replaces the line with the screen, and
- * every place that lists the page follows.
- *
- * Names and explanations are asked for by their key in the language files,
- * so every language names a page the same way the menu does. Going to a page
- * is by the command bar or the menu; a page may name a shortcut of its own,
- * from the application's one table of shortcuts, and none does yet.
- */
+/** Every page of the application in one list, read by the menu, command bar, shortcuts, Settings and router alike. */
 
 /** The phrase for a key, in the language shown, as `useText` gives it. */
 export type Text = ReturnType<typeof useText>;
 
-/**
- * Who may open a page. "everyone" is anyone, signed in or not; only the
- * landing page, the joining page and the reader's sign-up page have it: the landing page signs a visitor
- * in and shows a signed-in person their companies, and an invitation link or a reader's link
- * opens its page before and after signing in. A visitor is anyone not signed in. A reader's page is for anyone signed in
- * whose wallet released read keys for a company on this visit. A company page is
- * for a person who signs for a company, in the company view; an employee page
- * is for anyone signed in, in the view of their own pay. A page for anyone
- * signed in is reached from both views.
- */
+/** Who may open a page: `everyone` signed in or not, `visitor` only when not signed in, `reader` with read keys released this visit, `company` and `employee` by view. */
 export type Audience = 'everyone' | 'visitor' | 'signed-in' | 'company' | 'employee' | 'reader';
 
 /** The groups of the left menu, in the order it shows them. The first and the last have no heading. */
@@ -97,27 +68,21 @@ export type Params = Readonly<Record<string, string>>;
 /** A screen loaded the first time its page is opened, and how to load it without drawing it. */
 export type OnDemand = Screen & { readonly load: () => Promise<Screen>; readonly screenName: string };
 
-/**
- * A SCREEN LOADED WHEN ITS PAGE IS FIRST OPENED, so the application's first
- * download carries only what the first page needs. `load` names the module
- * whole; `screenName` is the component it exports; `words` is the folder of
- * the page's own words, `locales/pages/<words>/`, which are fetched with the
- * words several screens share and are in before the screen is drawn. The
- * router shows a placeholder while it loads.
- */
+const isScreen = (value: unknown): value is Screen => typeof value === 'function';
+
+/** A screen loaded when its page is first opened; its words, `locales/pages/<words>/`, come in before it is drawn. */
 export function onDemand(load: () => Promise<Record<string, unknown>>, screenName: string, words: string): OnDemand {
   const screen = async (): Promise<Screen> => {
     const found = (await load())[screenName];
-
-    if (typeof found !== 'function') throw new Fault(FAULT.noScreenInModule);
-    return found as Screen;
+    if (!isScreen(found)) throw new Fault(FAULT.noScreenInModule);
+    return found;
   };
   const wordsOfTheScreen = wordsFor(words);
   const withWords = async (): Promise<{ default: Screen }> => {
     const [found, more] = await Promise.all([screen(), wordsOfTheScreen()]);
     return { default: (props) => createElement(WithMessages, { more }, createElement(found, props)) };
   };
-  return Object.assign(lazy(withWords) as unknown as Screen, { load: screen, screenName });
+  return Object.assign(lazy(withWords), { load: screen, screenName });
 }
 
 export interface Page {
@@ -134,25 +99,18 @@ export interface Page {
   inside?: string;
   audience: Audience;
   /** Its screen, or, while it is not built, what it will be, and the part of it already built when there is one. */
-  shows: { screen: Screen } | { comingSoon: (t: Text) => string; already?: Screen };
+  shows: { screen: Screen } | { screen?: undefined; comingSoon: (t: Text) => string; already?: Screen };
   /** A shortcut of its own, from the table in `shortcuts.ts`. */
   shortcut?: string;
   /** A count the menu shows beside its name, read from the shown company's records; null while it cannot be said. */
   count?: (records: CompanyRecords) => number | null;
-  /**
-   * Shown as one focused full page with no menu, for a task done from start
-   * to end. `exit` names the way back to the rest of the application,
-   * offered across the top.
-   */
+  /** Shown as one full page with no menu, for a task done start to end; `exit` names the way back, offered across the top. */
   focused?: { exit: (t: Text) => string };
   /** The page an invitation link opens: its address's `#` carries the token the page needs, which the router holds in memory. */
   holdsLinkToken?: true;
 }
 
-/**
- * THE LIST. The order is the menu's order within each group, and the order a
- * section lists its pages in.
- */
+/** The list, in the menu's order within each group and the order a section lists its pages in. */
 export const PAGES = {
   landing: {
     path: '/',
@@ -404,7 +362,7 @@ export const PAGES = {
     group: null,
     inside: 'settings',
     audience: 'company',
-    shows: { screen: Appearance }
+    shows: { screen: onDemand(() => import('./screens/appearance.js'), 'Appearance', 'appearance') }
   },
   settingsLanguage: {
     path: '/settings/language',
@@ -414,7 +372,7 @@ export const PAGES = {
     group: null,
     inside: 'settings',
     audience: 'company',
-    shows: { screen: LanguageSettings }
+    shows: { screen: onDemand(() => import('./screens/language.js'), 'LanguageSettings', 'language') }
   },
   settingsAccount: {
     path: '/settings/account',
@@ -500,7 +458,7 @@ export const PAGES = {
     group: null,
     inside: 'paySettings',
     audience: 'employee',
-    shows: { screen: Appearance }
+    shows: { screen: onDemand(() => import('./screens/appearance.js'), 'Appearance', 'appearance') }
   },
   payLanguage: {
     path: '/pay/settings/language',
@@ -510,7 +468,7 @@ export const PAGES = {
     group: null,
     inside: 'paySettings',
     audience: 'employee',
-    shows: { screen: LanguageSettings }
+    shows: { screen: onDemand(() => import('./screens/language.js'), 'LanguageSettings', 'language') }
   },
   payAccount: {
     path: '/pay/settings/account',
@@ -534,14 +492,18 @@ export const PAGES = {
 
 export type PageId = keyof typeof PAGES;
 
+const isPageId = (key: string): key is PageId => Object.hasOwn(PAGES, key);
+const IDS = Object.keys(PAGES).filter(isPageId);
+const isSelfNamed = (names: Readonly<Record<string, string>>): names is { readonly [Id in PageId]: Id } =>
+  IDS.every((id) => names[id] === id);
+const named = Object.fromEntries(IDS.map((id) => [id, id]));
+if (!isSelfNamed(named)) throw new Fault(FAULT.pageListNotSelfNamed);
+
 /** Every page's id, by itself, so a screen names a page it links to by the list's own id and never by writing it. */
-export const PAGE = Object.fromEntries(Object.keys(PAGES).map((id) => [id, id])) as { readonly [Id in PageId]: Id };
+export const PAGE = named;
 
 /** Every page, with its id, in the list's order. */
-export const EVERY_PAGE: readonly (Page & { id: PageId })[] = (Object.keys(PAGES) as PageId[]).map((id) => ({
-  id,
-  ...(PAGES[id] as Page)
-}));
+export const EVERY_PAGE: readonly (Page & { id: PageId })[] = IDS.map((id) => ({ id, ...PAGES[id] }));
 
 /** The two views a signed-in person can be in: their company's, or their own pay. */
 export const VIEWS = { company: 'company', employee: 'employee' } as const;
@@ -569,11 +531,7 @@ export interface Viewer {
   reads?: readonly string[];
 }
 
-/**
- * WHETHER `viewer` MAY OPEN `page`. The one answer the router, the menu, the
- * command bar and the shortcuts all ask, so no way in shows a page the others
- * would refuse.
- */
+/** Whether `viewer` may open `page`: the one answer the router, menu, command bar and shortcuts all ask. */
 export function mayOpen(page: Pick<Page, 'audience'>, viewer: Viewer): boolean {
   if (page.audience === 'everyone') return true;
   if (page.audience === 'visitor') return !viewer.signedIn;
@@ -593,13 +551,20 @@ export function viewFor(signs: boolean, chosen: View): View {
 export const pagesInside = (id: PageId): (Page & { id: PageId })[] => EVERY_PAGE.filter((p) => p.inside === id);
 
 /** The page `page` is shown inside, or none. */
-export const outerOf = (page: Page): PageId | undefined => page.inside as PageId | undefined;
+export const outerOf = (page: Page): PageId | undefined =>
+  page.inside !== undefined && isPageId(page.inside) ? page.inside : undefined;
 
-/**
- * THE PAGES A VIEWER CAN GO TO BY A SHORTCUT OF THEIR OWN: each page that
- * names one and that the viewer may open, by the shortcut's id. A page the
- * viewer may not open has no shortcut for them.
- */
+/** The names of the values a page's address stands for, in order; none for most pages. */
+export const valuesOf = (page: Pick<Page, 'path'>): string[] =>
+  page.path
+    .split(/\//)
+    .filter((part) => part.startsWith(':'))
+    .map((part) => part.slice(1));
+
+/** Whether a page can be gone to by name alone, from the command bar or a shortcut: it stands for no value. */
+export const reachedByName = (page: Pick<Page, 'path'>): boolean => valuesOf(page).length === 0;
+
+/** The pages a viewer may open that name a shortcut of their own, by the shortcut's id. */
 export function pagesByShortcut(
   pages: readonly (Page & { id: PageId })[],
   viewer: Viewer
@@ -609,19 +574,5 @@ export function pagesByShortcut(
   return out;
 }
 
-/** The names of the values a page's address stands for, in order; none for most pages. */
-export const valuesOf = (page: Pick<Page, 'path'>): string[] =>
-  page.path
-    .split(/\//)
-    .filter((part) => part.startsWith(':'))
-    .map((part) => part.slice(1));
-
-/**
- * Whether a page can be gone to by name alone, from the command bar or a
- * shortcut: it stands for no value. A run's page is opened from its row.
- */
-export const reachedByName = (page: Pick<Page, 'path'>): boolean => valuesOf(page).length === 0;
-
 /** Whether a page is built: it has a screen rather than a line on what it will be. */
-export const isBuilt = (page: Page): page is Page & { shows: { screen: Screen } } =>
-  (page.shows as { screen?: Screen }).screen !== undefined;
+export const isBuilt = (page: Page): page is Page & { shows: { screen: Screen } } => page.shows.screen !== undefined;

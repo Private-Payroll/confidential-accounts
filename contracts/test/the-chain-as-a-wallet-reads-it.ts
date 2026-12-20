@@ -2,6 +2,7 @@
  * What a signer's own wallet reads off a test chain for a vault's company (who holds its account, which vaults it
  * adopted), and the company's seat directory judged over the same chain.
  */
+import { ContractState } from '@midnight-ntwrk/compact-runtime';
 import type { Identity } from 'midnight-identity';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
 import { type AccountAddress, type CompanyLabel, readAccountAddress } from 'midnight-identity/profile/company-label';
@@ -14,8 +15,7 @@ import {
   directoryHere,
   type DirectoryHereDeps,
   directoryJudge,
-  type DirectoryRead,
-  readersIn
+  type DirectoryRead
 } from 'vaults-web-shared/vault-page-doors.js';
 
 import { foundingInDeployState, holdersInAccountState } from '../../apps/wallet/src/chain/company-label-on-chain.js';
@@ -27,7 +27,7 @@ import { type MayFileUnder, mayFileUnderTheirSeat } from '../../src/server/vault
 import { leavesOfTheContract } from '../../src/testing/directory-seats.js';
 import { anchoredOver } from '../../src/testing/record-tree-double.js';
 import { viewOver } from '../../src/testing/writes-over-a-send.js';
-import { pureCircuits } from '../managed/contract/index.js';
+import { ledger, pureCircuits } from '../managed/contract/index.js';
 
 const hexOf = (b: Uint8Array): string => Buffer.from(b).toString('hex');
 
@@ -38,7 +38,7 @@ export const madeForTheWallet = <D extends { secretKey: Uint8Array; blinding: Ui
   label: CompanyLabel,
   salt = '5a'.repeat(32)
 ): { readonly device: D; readonly opening: SeatOpening } => {
-  const walletKey = committeeKeyFor(identity, label) as { tag: string; value: string };
+  const walletKey = committeeKeyFor(identity, label);
   const blinding = seatBlinding(walletKey, salt);
   return {
     device: { ...device, blinding: Uint8Array.from(Buffer.from(blinding, 'hex')) },
@@ -71,17 +71,31 @@ export interface DeployRead {
   readonly label: () => CompanyLabel;
 }
 
+/** The account's fields in its serialized state, through the compiled reader the wallet uses. */
+const fieldsIn = (serialized: Uint8Array) => ledger(ContractState.deserialize(serialized).data);
+
 /** Who holds the account now and the seat its deploy seated, as the signer's own wallet answers. */
 const holdersAsTheWalletReads = (accountState: StateOf, deploy: DeployRead) => {
   const state = accountState();
   if (state === null) throw new Error('the wallet read no company account');
-  const founding = foundingInDeployState(deploy.state().serialize(), deploy.label());
+  const deployed = deploy.state().serialize();
+  const founding = foundingInDeployState(deployed, fieldsIn(deployed), deploy.label());
+  const bytes = state.serialize();
   return {
-    ...holdersInAccountState(state.serialize(), BAR_KEY),
+    ...holdersInAccountState(bytes, fieldsIn(bytes), BAR_KEY),
     founding: founding.seat,
     foundingCommittee: founding.committee
   };
 };
+
+/** What the account recorded for a seat's retirement, read off its state with the account's own compiled functions. */
+const retiredIn =
+  (bytes: Uint8Array) =>
+  (seat: string): string | null => {
+    const roles = ledger(ContractState.deserialize(bytes).data).signerRoles;
+    const key = pureCircuits.retiredSeatKeyOf(Buffer.from(seat, 'hex'));
+    return roles.member(key) ? hexOf(roles.lookup(key)) : null;
+  };
 
 /** The server's own read of the company's account, for a seat filing in its directory. */
 export const directoryChainOver =
@@ -89,7 +103,8 @@ export const directoryChainOver =
   async (_id, seats) => {
     const state = accountState();
     if (state === null) return null;
-    const read = holdersInAccountState(state.serialize(), BAR_KEY);
+    const bytes = state.serialize();
+    const read = holdersInAccountState(bytes, fieldsIn(bytes), BAR_KEY);
     return {
       seats: {
         committee: read.committee,
@@ -97,7 +112,8 @@ export const directoryChainOver =
         seats: seats.filter((x) => read.seats.includes(x.toLowerCase()))
       },
       approvals: read.approvals,
-      seatBar: read.seatBar
+      seatBar: read.seatBar,
+      retiredOnChain: retiredIn(bytes)
     };
   };
 
@@ -131,7 +147,12 @@ const directoryDepsOver = (deps: DeviceReads): DirectoryHereDeps => ({
   /* The company's records over the service's own manifest route; the account here has anchored nothing. */
   anchored: anchoredOver(deps.api, deps.accountId),
   /* What the device's vault worker makes of each entry's opening, with the account's own compiled `signerLeaf`. */
-  leaves: leavesOfTheContract
+  leaves: leavesOfTheContract,
+  retiredOnChain: async (seats) => {
+    const state = deps.accountState();
+    const of = state === null ? () => null : retiredIn(state.serialize());
+    return new Map(seats.map((seat) => [seat, of(seat)]));
+  }
 });
 
 /** A device's judge of who filed a version: the directory read again, and the account read again off the chain. */
@@ -142,13 +163,6 @@ export const directoryHereOver =
   (deps: DeviceReads): DirectoryRead =>
   (asked) =>
     directoryHere(directoryDepsOver(deps), asked);
-
-/** The company's directory as a device believes it, read afresh: where each reader of a vault's secret is read from, and who they are (`readersIn`). */
-export const directoryBelievedOver = (deps: DeviceReads) => async () => {
-  const here = await directoryHere(directoryDepsOver(deps));
-  const readers = (await readersIn(async () => here).signers()).map((x) => x.wrappingPublicKey.toLowerCase());
-  return { seats: here.dir.seats, leafOf: here.leafOf, readers };
-};
 
 /** A seat's own entry, signed by its wallet for its filing key and filed from its device, as the page files one; a refusal is thrown. */
 export const fileOwnEntry = async (deps: {

@@ -37,6 +37,7 @@ import { aSealedAccount } from '../testing/a-sealed-account-of-members.js';
 import { bodyField } from '../testing/answer-body.js';
 import { accountAddressFrom, companyLabelFrom } from '../testing/branded-ids.js';
 import { leavesOfTheContract, seatOpenedFor } from '../testing/directory-seats.js';
+import { noRetirementOnChain } from '../testing/directory-seats.js';
 import { aDatabaseForThisFile } from '../testing/fresh-store.js';
 import { keptNowIn } from '../testing/kept-now.js';
 import { portOf } from '../testing/port-of.js';
@@ -126,7 +127,10 @@ const recordsUnder = async (company: string) =>
 let chain: ChainHolders | null = null;
 /** The chain as the server reads it, each company's account on its own once both are set up; `chain` while they are. */
 const chains = new Map<string, ChainHolders | null>();
-const chainRead: DirectoryChainRead = async (id) => (chains.has(id) ? chains.get(id)! : chain);
+const chainRead: DirectoryChainRead = async (id) => {
+  const c = chains.has(id) ? chains.get(id)! : chain;
+  return c === null ? null : { ...c, retiredOnChain: () => null };
+};
 
 const sendAs =
   (person: string | null): WireSend =>
@@ -392,6 +396,7 @@ describe("A PERSON IS FILED FROM A SEAT'S DEVICE, AND THE SERVICE KEEPS THAT ONE
           .at(await membersScope('ada', CO))
           .read((r) => r.directoryFilingsOf()),
       leaves: leavesOfTheContract,
+      retiredOnChain: noRetirementOnChain,
       /* Every version Ada's seat filed, entered by her seat; nothing anchored yet. Each is judged by the directory this device reads. */
       anchored: async (directory) =>
         heldEntering(

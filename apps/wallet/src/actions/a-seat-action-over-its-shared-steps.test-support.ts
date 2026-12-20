@@ -6,10 +6,12 @@ import type { DirectoryHere } from 'vaults-web-shared/vault-page-doors.js';
 import { vi } from 'vitest';
 
 import type * as AnchoredOnTheWayInModule from '../../../../packages/web-shared/src/anchored-on-the-way-in.js';
-import type * as CompanyKeyHereModule from '../../../../packages/web-shared/src/company-key-here.js';
+import type * as CompanyKeySealedModule from '../../../../packages/web-shared/src/company-key-sealed.js';
 import { type ViewHeld } from '../../../../packages/web-shared/src/company-view.js';
 import { believeAll, NOTHING_LANDED } from '../../../../packages/web-shared/src/company-view.test-support.js';
 import type { Keyring, OwedDirectoryEntry } from '../../../../packages/web-shared/src/keyring-blob.js';
+import type * as PayKeyWrappedHereModule from '../../../../packages/web-shared/src/pay-key-wrapped-here.js';
+import type { PayKeyWrapDoors } from '../../../../packages/web-shared/src/pay-key-wrapped-here.js';
 import type * as PoliciesResealedHereModule from '../../../../packages/web-shared/src/policies-resealed-here.js';
 import type * as RecordsAnchoredHereModule from '../../../../packages/web-shared/src/records-anchored-here.js';
 import type { AnsweredCall } from '../../../../packages/web-shared/src/records-source.js';
@@ -47,7 +49,7 @@ import type * as LeavingReadInTheWalletModule from './leaving-read-in-the-wallet
 import { callOf, NO_VIEW_OPENED, viewsOfTheStep } from './step-views.test-support.js';
 import type * as VaultSecretsChangedHereModule from './vault-secrets-changed-here.js';
 
-type RotationDoors = Parameters<typeof CompanyKeyHereModule.rotateTheCompanyKeyHere>[0];
+type RotationDoors = Parameters<typeof CompanyKeySealedModule.rotateTheCompanyKeyHere>[0];
 export type AnchorOnTheWayInDoors = Parameters<typeof AnchoredOnTheWayInModule.anchoredOnTheWayIn>[0];
 type NotesDoors = Parameters<typeof VaultNotesHereModule.vaultNotesHere>[0];
 type RosterDoors = Parameters<typeof VaultKeysGivenModule.rosterFollowed>[0];
@@ -86,14 +88,16 @@ const t = vi.hoisted(() => ({
   resealed: null as unknown,
   resealDoors: null as null | ResealDoors,
   /** Whether the anchor's read of who is leaving could be made; unread, it binds nobody new and says why. */
-  leavingRead: true
+  leavingRead: true,
+  /** The seats owed the newest pay key, each sealed through the step's own door; `not-held` without the key, or what it throws. */
+  payKey: [] as readonly string[] | 'not-held' | Error
 }));
 export { t };
 vi.mock('./leaving-read-in-the-wallet.js', async (real) => ({
   ...(await real<typeof LeavingReadInTheWalletModule>()),
   leavingForTheAnchor: (_r: unknown, _key: unknown, unread?: (why: string) => void) => async () => {
     if (!t.leavingRead) unread?.('the seat bar of the company was not read');
-    return new Map([['ee'.repeat(32), {}]]);
+    return { boundaries: new Map([['ee'.repeat(32), {}]]), unchecked: new Set<string>() };
   }
 }));
 vi.mock('../../../../packages/web-shared/src/policies-resealed-here.js', async (real) => ({
@@ -105,6 +109,20 @@ vi.mock('../../../../packages/web-shared/src/policies-resealed-here.js', async (
     return t.resealed ?? { sealed: [], refused: [], skipped: [], owed: [], notThisSeat: true };
   }
 }));
+vi.mock('../../../../packages/web-shared/src/pay-key-wrapped-here.js', async (real) => {
+  const actual = await real<typeof PayKeyWrappedHereModule>();
+  return {
+    ...actual,
+    payKeyWrappedHere: async (doors: PayKeyWrapDoors) => {
+      t.order.push('pay key');
+      if (t.payKey instanceof Error) throw t.payKey;
+      if (t.payKey === 'not-held') return 'not-held';
+      const owed = t.payKey.map((leaf) => ({ leaf, sealed: '0xab' }));
+      const seals = await actual.sealedToEach(doors, { epoch: 0, key: '0x11' }, owed);
+      return { ...seals, unwrapped: seals.notSealed.map((x) => x.leaf) };
+    }
+  };
+});
 vi.mock('./vault-secrets-changed-here.js', async (real) => ({
   ...(await real<typeof VaultSecretsChangedHereModule>()),
   vaultSecretsChangedHere: async (...a: unknown[]) => {
@@ -113,8 +131,8 @@ vi.mock('./vault-secrets-changed-here.js', async (real) => ({
     return t.change;
   }
 }));
-vi.mock('../../../../packages/web-shared/src/company-key-here.js', async (real) => ({
-  ...(await real<typeof CompanyKeyHereModule>()),
+vi.mock('../../../../packages/web-shared/src/company-key-sealed.js', async (real) => ({
+  ...(await real<typeof CompanyKeySealedModule>()),
   rotateTheCompanyKeyHere: async (doors: RotationDoors) => {
     t.order.push('rotate');
     t.rotationDoors = doors;
@@ -197,7 +215,9 @@ vi.mock('../../../../packages/web-shared/src/vault-keys-given.js', async (real) 
   }
 }));
 
-export const { anchorDoorsIn, rebuildDoorsIn, rotationDoorsIn, upkeepSteps, UPKEEP } = await import('./upkeep.js');
+export const { rebuildDoorsIn, upkeepSteps, UPKEEP } = await import('./upkeep.js');
+export const { anchorDoorsIn } = await import('./upkeep-anchor-doors.js');
+export const { rotationDoorsIn } = await import('./upkeep-rotation-doors.js');
 export const { viewOfTheStep } = await import('./company-reach.js');
 export const { createVaultAction } = await import('./create-vault.js');
 export const { giveVaultKeysAction } = await import('./give-vault-keys.js');
@@ -259,6 +279,7 @@ export const aRotation = (): RotateChange => ({
   after: 3,
   wraps: [],
   previous: { iv: 'dd'.repeat(12), tag: 'dd'.repeat(16), body: 'dd'.repeat(32) },
+  previousPayKey: 'ee'.repeat(32),
   waiting: [],
   signatures: [{ publicKey: LEAF, signature: 'ab'.repeat(64) }]
 });
@@ -463,6 +484,7 @@ export const resetTheSteps = () => {
   t.resealed = null;
   t.resealDoors = null;
   t.leavingRead = true;
+  t.payKey = [];
   t.order = [];
   t.rotated = [];
   t.rotationDoors = null;

@@ -5,7 +5,7 @@
 import express from 'express';
 import { z } from 'zod';
 
-import type { Hex } from '../core/crypto.js';
+import { type Hex, HEX64 } from '../core/crypto.js';
 import type { SealedProposal, SealedRun } from '../core/types.js';
 import type { ManifestRefusal } from '../db/company-store/manifest.js';
 import type { PostgresStore } from '../db/postgres-store.js';
@@ -358,7 +358,7 @@ export const recordManifestRoutes = (deps: {
   );
 
   router.get(`${base}/tree/pending`, deps.signedIn, deps.member, async (req, res) => {
-    const q = z.object({ root: z.string().regex(/^[0-9a-f]{64}$/u) }).safeParse({ root: req.query.root });
+    const q = z.object({ root: z.string().regex(HEX64) }).safeParse({ root: req.query.root });
     if (!q.success) {
       res
         .status(400)
@@ -386,7 +386,7 @@ export const recordManifestRoutes = (deps: {
     const kind = z.object({ store: z.enum(MANIFEST_STORES), kind: z.string().max(64) }).strict();
     const b = z
       .object({
-        root: z.string().regex(/^[0-9a-f]{64}$/u),
+        root: z.string().regex(HEX64),
         records: z.array(recordName).max(PROVEN_AT_ONCE),
         kinds: z.array(kind).max(KINDS_AT_ONCE)
       })

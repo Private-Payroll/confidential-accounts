@@ -1,16 +1,18 @@
 /**
- * THE PRIVATE REGISTRY, OFFLINE: EACH TAG HOLDS ONE ENTRY, WRITTEN ONCE.
- *
- * The compiled contract runs here with its own asserts; what each call leaves is read
- * from the ledger the chain would hold. A person finds their companies again from
- * these entries, so an entry that could be overwritten or written at the zero tag
- * would let anyone hide or replace another person's way back.
- *
- * Every assertion names the change that turns it red.
+ * The private registry offline: the compiled contract runs with its own asserts, and an entry that could be overwritten or written at
+ * the zero tag would let anyone hide or replace another person's way back to their companies.
  */
 import { readFileSync } from 'node:fs';
+
+import {
+  type ChargedState,
+  createCircuitContext,
+  createConstructorContext,
+  sampleContractAddress
+} from '@midnight-ntwrk/compact-runtime';
 import { describe, expect, it } from 'vitest';
-import { createCircuitContext, createConstructorContext, sampleContractAddress } from '@midnight-ntwrk/compact-runtime';
+
+import { bodyField, bodyList } from '../../src/testing/answer-body.js';
 import { Contract, ledger } from '../managed-registry/contract/index.js';
 
 const BLOCK = '0'.repeat(64);
@@ -18,31 +20,31 @@ const tag = (n: number) => new Uint8Array(32).fill(n);
 const entry = (n: number) => new Uint8Array(288).fill(n);
 
 class Registry {
-  contract = new Contract({});
-  address = String(sampleContractAddress());
-  state: any;
+  contract = new Contract<Record<string, never>>({});
+  address = sampleContractAddress();
+  constructor(private state: ChargedState) {}
 
   static async deployed(): Promise<Registry> {
-    const r = new Registry();
-    r.state = (await r.contract.initialState(createConstructorContext({}, BLOCK))).currentContractState;
-    return r;
+    const contract = new Contract<Record<string, never>>({});
+    const made = await contract.initialState(createConstructorContext({}, BLOCK));
+    return new Registry(made.currentContractState.data);
   }
 
   get entries() {
-    return ledger(this.state.data ?? this.state).entries;
+    return ledger(this.state).entries;
   }
 
   async put(at: Uint8Array, sealed: Uint8Array): Promise<void> {
     const ctx = createCircuitContext({
-      circuitId: 'put' as never,
-      contractAddress: this.address as never,
+      circuitId: 'put',
+      contractAddress: this.address,
       coinPublicKeyOrZswapState: BLOCK,
       contractState: this.state,
       privateState: {},
       time: 1_800_000_000,
       parentBlockHash: BLOCK
     });
-    const out: any = await (this.contract.impureCircuits as any).put(ctx, at, sealed);
+    const out = await this.contract.impureCircuits.put(ctx, at, sealed);
     this.state = out.context.callContext.currentQueryContext.state;
   }
 }
@@ -86,19 +88,17 @@ describe('THE PRIVATE REGISTRY KEEPS EACH ENTRY ONCE, AT ITS OWN TAG', () => {
 });
 
 describe('THE COMPILED REGISTRY HAS EXACTLY THE SHAPE IT IS DEPLOYED AND PROVED AS', () => {
-  const info = JSON.parse(
+  const info: unknown = JSON.parse(
     readFileSync(new URL('../managed-registry/compiler/contract-info.json', import.meta.url), 'utf8')
-  ) as {
-    circuits: { name: string; proof: boolean }[];
-    witnesses: unknown[];
-    ledger: { name: string }[];
-  };
+  );
 
   it('has one proving circuit, put, no witnesses, and one ledger field, entries', () => {
     /* RED WHEN: the registry gains or renames a circuit, reads a witness, or keeps another ledger field: it is
      * deployed with no one able to change it, so a shape nobody meant can never be repaired. */
-    expect(info.circuits.map((c) => [c.name, c.proof])).toEqual([['put', true]]);
-    expect(info.witnesses).toEqual([]);
-    expect(info.ledger.map((f) => f.name)).toEqual(['entries']);
+    expect(bodyList(info, 'circuits').map((c) => [bodyField(c, 'name'), bodyField(c, 'proof')])).toEqual([
+      ['put', true]
+    ]);
+    expect(bodyList(info, 'witnesses')).toEqual([]);
+    expect(bodyList(info, 'ledger').map((f) => bodyField(f, 'name'))).toEqual(['entries']);
   });
 });

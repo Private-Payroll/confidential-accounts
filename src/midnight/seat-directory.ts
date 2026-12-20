@@ -1,132 +1,48 @@
-/**
- * **A COMPANY'S SEAT DIRECTORY: WHO FILES ITS RECORDS UNDER WHICH KEY, AND
- * WHAT A DEVICE BELIEVES OF IT.**
- *
- * The company's server keeps the directory as it is handed in: for each seat
- * on the company's account, the person who holds it, the key their filings
- * are signed with, the key copies are sealed to, and the role its invitation gave. **The server is
- * assumed to lie**, so nothing in the directory is believed because the server
- * says so:
- *
- *   · **an entry** names its seat, its filing key and its records key in the
- *     open, signed by that filing key. Sealed inside it under the company's
- *     roster key are the seat's wallet key, that wallet's signature over the
- *     entry, and the seat's opening of its own leaf (`SeatProof`). A member's
- *     device opens them and believes an entry only when the wallet's signature
- *     verifies and the opening proves that wallet key for that seat
- *     (`walletKeyProvedBy`): its blinding is the hash of the key under its
- *     salt, and the account's own `signerLeaf` over it is the seat's leaf - the
- *     leaf the signers approved when they seated it. So the account's committee
- *     is never asked who a seat is. Anyone may claim any seat; a device
- *     believes, per seat, the first claim whose proof proves, one claim per
- *     leaf and per filing key ever, and one per person and per records or
- *     wallet key among the seats not retired: a retired seat gives up its
- *     person, wallet and records key, so the same person can be seated again
- *     under a new leaf, while its leaf and filing key stay its own, since its
- *     versions inside its boundary are judged by them.
- *   · **a change to an entry** - a seat retired with the last version of
- *     each record it filed and the records-key statement its own wallet
- *     signed - is believed on a device when as many
- *     seats as a change of who is seated needs on the account (`seatBarOf`:
- *     the higher of its threshold and the approvals a policy change needs),
- *     read from the chain, signed it. The seat a retirement is about counts
- *     like any other, seated still or already removed, and it may not leave
- *     fewer seated signers than that bar, as the chain's removal never does.
- *     No change gives a seat another role: a seat keeps the role and rights
- *     its invitation gave, and a signer's role changes only by the seat's
- *     removal and a new invitation at the new role.
- *   · **a change of the company's key**, filed by one seat once a seat is
- *     retired, names the key's next epoch and a check of the new key
- *     (`keyCheckOf`), wraps the key to every seat not retired, and carries the
- *     key it replaces and a new payout seed sealed under it. A member's device
- *     believes it only when its filer is held, not retired and may invite, its
- *     epoch is the next, it follows the newest retirement since the key last
- *     changed, its wraps are exactly the seats not retired and its seed has
- *     the shape of one seed for its own epoch. Whether each copy opens to the
- *     key its check names, and whether the seed is new, is not judged here,
- *     since only a seat holding the key can open them. A
- *     repair names the key it replaces because a copy of it did not open,
- *     needs no new retirement, carries no seed, and is not believed while a
- *     retirement still waits for its change of key.
- *   · **the super admins are not here.** They are the keys on the account's
- *     committee as the chain holds it, and only the chain says who they are;
- *     nothing in the directory names, gives or takes that role, and no change
- *     here reads the committee. A seat whose wallet key is on the committee is,
- *     to the signers, a signer like any other.
- *   · **a filing** is believed only when it is signed by a seat the directory
- *     believes, whose role may file that kind of record (`filingRefusalOf`). A
- *     version signed by a key whose seat is not seated now is refused, unless a
- *     retirement record signed by a quorum names it within that seat's last
- *     versions.
- *
- * **THE SERVER IS A STORE, AND JUDGES NO SEAT'S IDENTITY, ROLE OR QUORUM.** It
- * holds no roster key, so it never opens an entry's proof: it keeps every
- * entry from a signed-in member for a seat the chain holds now, signed by the
- * filing key it names, as the next version and in its shape, and picks
- * between none (`EntryJudge`). It keeps a retirement in its
- * shape, every signature verifying, signed against at least the approvals a
- * change of who is seated needs on the chain now (`seatBarOf`), as the next
- * version - and counts no quorum and keeps no retirement. It keeps a change
- * of key in its shape, signed by one seat the chain holds now, as the next
- * version, and judges no epoch. So no
- * member's claim and no server can keep a true seat out: each member's device
- * believes the first claim whose proof proves and counts every quorum itself.
- *
- * **THE DIRECTORY IS NEVER A SECOND SOURCE FOR WHO MAY READ A SECRET.** Who a
- * vault's secret is sealed to is decided by the records-key statement each
- * signer's wallet signs and the reader check over it, and by nothing here.
- * The wrapping key an entry names is the same records key, signed by the same
- * wallet in the same press; a device refuses an entry whose wrapping key is
- * not the records key that seat's statement names.
- *
- * Pure, and loads no WebAssembly: the server and the page both import it.
- */
-import {
-  directoryEntrySignedBy, recordsKeySignedBy, type AccountSeats, type DirectoryEntryStatement, type RecordsKeyStatement,
-} from 'midnight-identity/profile/records-key';
-import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
-import { canonical, sign, verify, type Hex, type Sealed } from '../core/crypto.js';
-import { exactly, HEX128, HEX64, HEX_OR_EMPTY, rotateShaped } from './directory-change-shape.js';
-import { openSeatProof, sealSeatProof, walletKeyProvedBy, type LeafOf, type SeatOpening, type SeatProof } from '../core/seat-opening.js';
-import { isReaderRole, isRole, mayInvite, type Role } from '../core/roles.js';
-import { countedRightsOf, invitedSeatRightsOf, NO_VAULT_COUNTED, seatScopeRefusal, vaultsOfferedRefusal } from '../core/seat-rights.js';
-import type { SeatRights } from '../core/vault-approvers.js';
-import { approvedInvitationOf, approvedInvitationRefusal, seatInvitationMessage, seatInvitationRefusal, type SignedSeatInvitation } from '../core/invitation.js';
-import type { CompanyRecordKind, WireRecord } from './sealed-record-wire.js';
-import { sealedSeedShaped, type SeatWrap } from '../core/company-key.js';
-import { signerSeatOf } from './seat-held-now.js';
-import { barReadable, quorumOf as quorumOver, signaturesRefusal as signaturesOver } from './seat-quorum.js';
+/** A company's seat directory: the entries and changes the service keeps and a device judges, loading no WebAssembly. */
+import type { AccountAddress } from 'midnight-identity/profile/company-label';
+import type { AccountSeats, DirectoryEntryStatement, RecordsKeyStatement } from 'midnight-identity/profile/records-key';
 
-/* ------------------------------------------------------------------ kinds */
+import { canonical, type Hex, type Sealed, sign, verify } from '../core/crypto.js';
+import type { SignedSeatInvitation } from '../core/invitation.js';
+import type { Role } from '../core/roles.js';
+import { type LeafOf, openSeatProof, sealSeatProof, type SeatOpening, type SeatProof } from '../core/seat-opening.js';
+import type { SeatRights } from '../core/vault-approvers.js';
+import { exactly, HEX_OR_EMPTY, HEX64, HEX128 } from './directory-change-shape.js';
+import type { CompanyRecordKind, WireRecord } from './sealed-record-wire.js';
 
 export type { CompanyRecordKind };
 
+export { FILING_REFUSAL, type FilingRefusal, filingRefusalOf, mayFileTheRecord } from './filing-refusal.js';
+
 /* What each role may file is held once, with the roles themselves. */
-export { MAY_FILE, mayFile, mayInvite, type FiledKind } from '../core/roles.js';
+export { type FiledKind, MAY_FILE, mayFile, mayInvite } from '../core/roles.js';
 
 /* Whether the chain holds a seat now, and the service's readings of a seat, are kept apart from the replay. */
 export {
-  notOnTheChainNow, filerSeatOf, signerSeatOf, filerSeatIn, actingSeatOf, ACTING_REFUSAL, type ServerSeatRefusal, type ActingRefusal,
+  ACTING_REFUSAL,
+  type ActingRefusal,
+  actingSeatOf,
+  filerSeatIn,
+  filerSeatOf,
+  notOnTheChainNow,
+  type ServerSeatRefusal,
+  signerSeatOf
 } from './seat-held-now.js';
 
 /** The key one record's versions are counted under, in a retirement record's boundary. */
 export const vaultRecordKey = (vault: string, record: WireRecord): string => `vault:${vault}:${record}`;
 export const companyRecordKey = (kind: CompanyRecordKind, id: string): string => `${kind}:${id}`;
 
-/* ------------------------------------------------------------------ the filings */
-
 /** A committee key, as the chain lists it. */
-export interface CommitteeKey { readonly tag: string; readonly value: string }
+export interface CommitteeKey {
+  readonly tag: string;
+  readonly value: string;
+}
 
 /** What anyone may read of an entry: the account, the seat, its filing key and its records key. */
 export type EntryStatement = Omit<DirectoryEntryStatement, 'signature'>;
 
-/**
- * One seat's entry, as its own device files it: what anyone may read of it,
- * the seat's proof sealed under the company's roster key (`SeatProof`: the
- * wallet key, the wallet's signature over the statement, and the seat's
- * opening of its own leaf), and the filing key's signature over all of it.
- */
+/** One seat's entry: what anyone may read, its proof sealed under the roster key, and its filing key's signature. */
 export interface DirectoryEntry {
   /** The signed-in person who filed it. The server's attribution, checked against who is signed in; a device does not rest on it. */
   readonly person: string;
@@ -140,15 +56,13 @@ export interface DirectoryEntry {
 const ENTRY_DOMAIN = 'confidential-accounts/seat-directory-entry/v1';
 
 /** The exact text an entry's filing key signs: the company, the person, the statement and the sealed proof. */
-export const entryFilingMessage = (company: string, entry: Pick<DirectoryEntry, 'person' | 'statement' | 'proof'>): string =>
+export const entryFilingMessage = (
+  company: string,
+  entry: Pick<DirectoryEntry, 'person' | 'statement' | 'proof'>
+): string =>
   canonical({ domain: ENTRY_DOMAIN, company, person: entry.person, statement: entry.statement, proof: entry.proof });
 
-/**
- * **THIS SEAT'S OWN ENTRY, MADE ON ITS OWN DEVICE**: the statement its wallet
- * signed with that signature and the wallet key taken out of it, the proof
- * sealed under the company's roster key, and the whole signed by the seat's
- * filing key.
- */
+/** This seat's own entry, made on its device: its wallet's statement, its proof sealed, all signed by its filing key. */
 export const directoryEntryMade = (input: {
   readonly company: string;
   readonly person: string;
@@ -163,12 +77,21 @@ export const directoryEntryMade = (input: {
 }): DirectoryEntry => {
   const { signature, ...statement } = input.signed;
   const lower = {
-    account: statement.account.toLowerCase(), signingKey: statement.signingKey.toLowerCase(),
-    wrappingKey: statement.wrappingKey.toLowerCase(), seat: statement.seat.toLowerCase(),
+    account: statement.account.toLowerCase(),
+    signingKey: statement.signingKey.toLowerCase(),
+    wrappingKey: statement.wrappingKey.toLowerCase(),
+    seat: statement.seat.toLowerCase()
   };
-  const proof = sealSeatProof(input.company, {
-    committeeKey: input.committeeKey, signature, opening: input.opening, ...(input.invited === undefined ? {} : { invited: input.invited }),
-  }, input.viewingKey);
+  const proof = sealSeatProof(
+    input.company,
+    {
+      committeeKey: input.committeeKey,
+      signature,
+      opening: input.opening,
+      ...(input.invited === undefined ? {} : { invited: input.invited })
+    },
+    input.viewingKey
+  );
   const unsigned = { person: input.person, statement: lower, proof };
   return { ...unsigned, signature: sign(entryFilingMessage(input.company, unsigned), input.signingSecret) };
 };
@@ -179,110 +102,106 @@ const STATEMENT_FIELDS = ['account', 'seat', 'signingKey', 'wrappingKey'];
 const PROOF_FIELDS = ['body', 'iv', 'tag'];
 
 /**
- * **AN ENTRY IN ITS SHAPE, FOR THIS ACCOUNT, SIGNED BY THE FILING KEY IT
- * NAMES**, or why not: the one rule the server and a member's device both
- * apply to an entry before anything else. Nothing here opens the proof.
+ * Why an entry is not in its shape, for this account, signed by the filing key it names, or null: the first rule the
+ * service and a member's device both apply. Nothing here opens the proof.
  */
-export const entryFilingRefusal = (company: string, account: AccountAddress, entry: DirectoryEntry): DirectoryRefusalCode | null => {
+export const entryFilingRefusal = (
+  company: string,
+  account: AccountAddress,
+  entry: DirectoryEntry
+): DirectoryRefusalCode | null => {
   const s = entry?.statement as Partial<EntryStatement> | undefined;
   const p = entry?.proof as Partial<Sealed> | undefined;
-  if (typeof entry !== 'object' || entry === null || !exactly(entry, ENTRY_FIELDS) || typeof entry.person !== 'string' || entry.person.length === 0
-    || typeof s !== 'object' || s === null || !exactly(s, STATEMENT_FIELDS)
-    || ![s.account, s.signingKey, s.wrappingKey, s.seat].every((k) => typeof k === 'string' && HEX64.test(k)) || s.signingKey === s.wrappingKey
-    || typeof p !== 'object' || p === null || !exactly(p, PROOF_FIELDS) || ![p.iv, p.tag, p.body].every((x) => typeof x === 'string' && HEX_OR_EMPTY.test(x))
-    || typeof entry.signature !== 'string' || !HEX128.test(entry.signature)) return 'not-a-change';
+  if (
+    typeof entry !== 'object' ||
+    entry === null ||
+    !exactly(entry, ENTRY_FIELDS) ||
+    typeof entry.person !== 'string' ||
+    entry.person.length === 0 ||
+    typeof s !== 'object' ||
+    s === null ||
+    !exactly(s, STATEMENT_FIELDS) ||
+    ![s.account, s.signingKey, s.wrappingKey, s.seat].every((k) => typeof k === 'string' && HEX64.test(k)) ||
+    s.signingKey === s.wrappingKey ||
+    typeof p !== 'object' ||
+    p === null ||
+    !exactly(p, PROOF_FIELDS) ||
+    ![p.iv, p.tag, p.body].every((x) => typeof x === 'string' && HEX_OR_EMPTY.test(x)) ||
+    typeof entry.signature !== 'string' ||
+    !HEX128.test(entry.signature)
+  )
+    return 'not-a-change';
   /* Entered for this company's account and no other: an entry for another account decides nothing here. */
   if (s.account !== String(account).toLowerCase()) return 'entry-not-for-this-account';
-  if (!verify(entryFilingMessage(company, entry), entry.signature, s.signingKey as Hex)) return 'entry-not-filed-by-its-key';
+  if (!verify(entryFilingMessage(company, entry), entry.signature, entry.statement.signingKey))
+    return 'entry-not-filed-by-its-key';
   return null;
 };
 
+/** One staying seat's copy of a change's pay key: `sealPayKeyTo`'s bytes, the same the seat may keep on the chain. */
+export interface PayKeyCopy {
+  readonly seat: string;
+  readonly sealed: Hex;
+}
+
 /** One seat's signature over a change, with the filing key it is checked against. */
-export interface SeatSignature { readonly publicKey: Hex; readonly signature: Hex }
+export interface SeatSignature {
+  readonly publicKey: Hex;
+  readonly signature: Hex;
+}
 
 export type DirectoryChange =
-  /** A seat's own entry. Signed by its filing key, its proof by its wallet; no quorum. */
+  /** A seat's own entry, signed by its filing key and its proof by its wallet. */
   | { readonly kind: 'claim'; readonly entry: DirectoryEntry }
   /**
-   * A seat retired by a quorum, with the last version of each record it filed:
-   * a version it filed up to that boundary is still believed, anything after
-   * is refused. `statement` is the leaving seat's records-key statement exactly
-   * as its own wallet signed it, taken from its roster entry when the
-   * retirement is raised: once the roster drops the seat, this is where a
-   * device reads which records key its versions inside the boundary were
-   * sealed with, so they stay readable. A seat no roster entry holds a
-   * statement for is retired without one, and then no version it filed is
-   * believed, as none was while it was seated: a missing statement never
-   * keeps a signer from being removed.
+   * A seat retired as the removal the chain carried recorded it; `statement`, the leaving seat's records-key statement,
+   * keeps what it filed up to its removal's raise readable.
    */
   | {
-    readonly kind: 'retire'; readonly seat: string; readonly filedUpTo: Readonly<Record<string, number>>;
-    readonly statement?: RecordsKeyStatement;
-    readonly threshold: number; readonly signatures: readonly SeatSignature[];
-  }
+      readonly kind: 'retire';
+      readonly seat: string;
+      readonly statement?: RecordsKeyStatement;
+      readonly threshold: number;
+    }
   /**
-   * The company's key changed by one seat, once a seat is retired: `epoch` is
-   * the next, `keyCheck` names the new key (`keyCheckOf`), `after` is the
-   * version of the newest retirement it follows, and `wraps` hold the new key
-   * for each seat not retired. `previous` is the key it replaces and `seed` the
-   * company's new payout seed, both sealed under the new key, so whoever holds
-   * it opens every older key and nothing opens a later one. `waiting` is the
-   * digest of every answer to an invitation the filing seat opened with the
-   * old key, so nothing added afterwards passes for one. A repair (`repairs`,
-   * the epoch it replaces: one whose copies did not open, or the key in force
-   * when a read grant was taken away) carries no seed and needs no new
-   * retirement; at epoch 0 it follows no retirement (`after` 0). A change that names `replaces` replaces an older key than the
-   * newest: the newest key its filer holds, when every newer change was filed
-   * by a seat retired since and off the chain, so a change a seat cannot hold
-   * never stops the company. `previous` is then that older key. Signed by its one filer alone.
+   * The company's new pay key sealed to each staying seat, the company key it replaces sealed under the one derived from
+   * it, and the link to the pay key it replaces; `replaces` names a key older than the newest.
    */
   | {
-    readonly kind: 'rotate'; readonly epoch: number; readonly keyCheck: Hex; readonly after: number;
-    readonly wraps: readonly SeatWrap[];
-    readonly previous: Sealed;
-    readonly seed?: { readonly epoch: number; readonly sealed: Sealed };
-    readonly waiting: readonly Hex[];
-    readonly repairs?: number;
-    readonly replaces?: number;
-    readonly signatures: readonly [SeatSignature];
-  };
-/** A change a quorum of seats signs with their filing keys: a seat's retirement. */
-export type QuorumChange = Extract<DirectoryChange, { kind: 'retire' }>;
+      readonly kind: 'rotate';
+      readonly epoch: number;
+      readonly keyCheck: Hex;
+      readonly after: number;
+      readonly wraps: readonly PayKeyCopy[];
+      readonly previous: Sealed;
+      readonly previousPayKey: Hex;
+      readonly waiting: readonly Hex[];
+      readonly repairs?: number;
+      readonly replaces?: number;
+      readonly signatures: readonly [SeatSignature];
+    };
+/** A seat's retirement, believed only from the removal the chain carried. */
+export type RetireChange = Extract<DirectoryChange, { kind: 'retire' }>;
 /** A change of the company's key, signed by the one seat that filed it. */
 export type RotateChange = Extract<DirectoryChange, { kind: 'rotate' }>;
-/** A change signed for one version of the directory: a quorum's retirement, or one seat's change of key. */
-export type SignedChange = QuorumChange | RotateChange;
-
-/** The seat a quorum's change is about, as a list: empty for a change of key, and when the change names none in its shape. */
-export const seatsChangedBy = (change: SignedChange): readonly string[] =>
-  (change.kind !== 'rotate' && typeof change.seat === 'string' ? [change.seat] : []);
+/** A change to seats already entered: a retirement, or one seat's change of key. */
+export type SeatChange = RetireChange | RotateChange;
 
 /** One version of a company's directory, as it is filed and served. */
 export interface DirectoryFiling {
   readonly company: string;
   readonly version: number;
   readonly change: DirectoryChange;
-  /**
-   * **A QUORUM'S CHANGE FILED AGAIN**: the earlier version its signatures were
-   * made over, when the company's records passed that version over - or it
-   * rested on a seat one passed over - so its change was never applied. Its
-   * signatures still bind that version, so the change is filed again as a new
-   * version carrying them unchanged, and is believed only as
-   * `refiledRefusalOf` allows. Absent on every other filing.
-   */
-  readonly signedAt?: number;
 }
 
 const QUORUM_DOMAIN = 'confidential-accounts/seat-directory-change/v1';
 
-/** The exact text each seat that signs a change signs for it, a quorum's or a change of key's: everything but the signatures. */
-export const directoryChangeMessage = (company: string, version: number, change: DirectoryChange): string => {
-  if (change.kind === 'claim') throw new Error('an entry is signed by its own wallet, not by a quorum.');
-  const { signatures: _signed, ...unsigned } = change;
-  return canonical({ domain: QUORUM_DOMAIN, company, version, change: unsigned });
-};
-
-/* ------------------------------------------------------------------ what is believed */
+/** The exact text the seat filing a change of key signs: the change without its signature, for this version. */
+export const directoryChangeMessage = (
+  company: string,
+  version: number,
+  change: Omit<RotateChange, 'signatures'>
+): string => canonical({ domain: QUORUM_DOMAIN, company, version, change });
 
 /** A seat as the directory holds it once its filings are read. */
 export interface DirectorySeat {
@@ -290,22 +209,14 @@ export interface DirectorySeat {
   readonly person: string;
   readonly signingKey: Hex;
   readonly wrappingKey: Hex;
-  /**
-   * The seat's wallet key, as its opening proves it for the seat's leaf, and
-   * that opening, from the seat's own entry: set where a member's device opened
-   * the entry and believed it. The server never holds either.
-   */
+  /** The seat's wallet key as its opening proves it, set only where a member's device believed the entry. */
   readonly committeeKey?: CommitteeKey;
   readonly opening?: SeatOpening;
   readonly role: Role | null;
-  /**
-   * Who the seat counts as able to approve, worked out on a member's device as the entry is believed: from the rights
-   * its invitation's role gives on the vaults it names, which its leaf's scope was checked to commit to, or from the
-   * founding seat's own scope. Never filed and never sent: the server, which opens no entry, holds none.
-   */
+  /** Who the seat may approve for, worked out on a member's device as the entry is believed; never filed or sent. */
   readonly rights?: SeatRights;
-  /** Null while the seat is not retired; its last versions once a quorum has retired it. */
-  readonly retired: Readonly<Record<string, number>> | null;
+  /** Null while the seat is not retired; once it is, what it filed is read only up to its removal's raise. */
+  readonly retired: true | null;
   /** Once retired: the records-key statement its own wallet signed, as its retirement carries it. */
   readonly retiredStatement?: RecordsKeyStatement;
   /** Once retired on a member's device: the directory version that retired it, which the next change of key follows. */
@@ -321,7 +232,6 @@ export interface DirectoryRotation {
   readonly repairs?: number;
   /** The older epoch whose key it replaces, when it is not the one just before. */
   readonly replaces?: number;
-  readonly seed?: { readonly epoch: number; readonly sealed: Sealed };
   /** The seat that filed it. */
   readonly by?: string;
 }
@@ -336,53 +246,87 @@ export interface Directory {
 
 export const emptyDirectory = (company: string): Directory => ({ company, version: 0, seats: [] });
 
+/**
+ * The seats a change of the company's key is wrapped to: every seat not retired that the account holds.
+ * @param held the seats the account holds; when unknown, every seat not retired
+ */
+export const seatsGivenTheKey = (
+  seats: readonly DirectorySeat[],
+  held: readonly string[] | undefined
+): DirectorySeat[] => seats.filter((x) => x.retired === null && (held === undefined || held.includes(x.seat)));
+
 /** Why a filing or a read of the directory is refused. Each is a sentence a person can act on. */
 export const DIRECTORY_REFUSAL = {
   'not-this-company': 'that filing is for another company, so it is not filed here.',
-  'not-the-next-version': 'that is not the next version of this company\'s directory. Read the directory again and file the change on what it holds now.',
-  'not-your-entry': 'that entry names another person. A seat\'s entry is filed by the person who holds the seat, from their own device.',
+  'not-the-next-version':
+    "that is not the next version of this company's directory. Read the directory again and file the change on what it holds now.",
+  'not-your-entry':
+    "that entry names another person. A seat's entry is filed by the person who holds the seat, from their own device.",
   'not-a-member': 'that person is not a member of this company, so they hold no seat to enter.',
   'no-account': 'this company has no account on the chain, so no seat can be entered. Create a new company.',
-  'key-not-in-its-leaf': 'that entry is not believed: its seat\'s opening does not show that the seat was made for the wallet key that signed it. Take the seat again on the device that holds it.',
-  'entry-not-signed': 'that entry is not signed by the wallet of the seat it names, for this company. Ask your wallet to sign your entry again.',
-  'entry-not-for-this-account': 'that entry names another account than this company\'s, so it is not entered here.',
-  'entry-not-filed-by-its-key': 'that entry is not signed by the filing key it names, so it is not entered. Enter the seat again from the device that took it.',
-  'entry-not-opened': 'that entry\'s wallet key and opening are not sealed under this company\'s key as this device holds it, so it is not believed. Enter the seat again from the device that took it.',
-  'seat-not-seated': 'the seat that entry names is not one the company\'s account holds now, so it has no entry.',
+  'key-not-in-its-leaf':
+    "that entry is not believed: its seat's opening does not show that the seat was made for the wallet key that signed it. Take the seat again on the device that holds it.",
+  'entry-not-signed':
+    'that entry is not signed by the wallet of the seat it names, for this company. Ask your wallet to sign your entry again.',
+  'entry-not-for-this-account': "that entry names another account than this company's, so it is not entered here.",
+  'entry-not-filed-by-its-key':
+    'that entry is not signed by the filing key it names, so it is not entered. Enter the seat again from the device that took it.',
+  'entry-not-opened':
+    "that entry's wallet key and opening are not sealed under this company's key as this device holds it, so it is not believed. Enter the seat again from the device that took it.",
+  'seat-not-seated': "the seat that entry names is not one the company's account holds now, so it has no entry.",
   'seat-taken': 'this device already believes an earlier entry for that seat, and believes one entry per seat.',
-  'key-taken': 'that filing, records or committee key is already an entry\'s this device believes, and a key belongs to one entry.',
-  'person-has-a-seat': 'this device already believes an entry by that person in this company\'s directory.',
-  'not-invited': 'that entry carries no invitation a seat of this company signed for it, so it is not believed. A seated signer invites the person again, and their device files its entry again.',
-  'reader-not-seated': 'the invitation that entry carries offers a reader role, which holds no seat on the company\'s account, so it is not believed. Read access is given on the Roles tab in Settings.',
-  'rights-not-the-roles': 'the seat that entry names was seated with other rights than its invitation\'s role gives on the vaults it names, so it is not believed. A seated signer invites the person again, at the rights of their role.',
-  'role-not-known': 'the invitation that entry carries names a role no seat of a company can hold, so it is not believed. A seated signer invites the person again at one of the roles a seat can hold.',
-  'invited-someone-else': 'the invitation that entry carries is for another person than the one the entry names, so it is not believed.',
-  'inviter-not-seated': 'the invitation that entry carries was not signed by a seat this directory holds and has not retired, so it is not believed. A seated signer invites the person again.',
-  'not-the-invitation-it-replaces': 'that entry carries a re-issued invitation that is not the one a seat of this company signed when that seat was proposed, for the same person, name, role and seat, so it is not believed. A seated signer re-issues it again from the proposal that seated it.',
-  'inviter-may-not-invite': 'the invitation that entry carries was signed by a seat whose role may not file a proposal, and only such a seat invites anybody, so it is not believed. A seated signer whose role may file one invites the person again.',
-  'not-the-approved-invitation': 'the invitation that entry carries does not name a proposal raised to seat it, or does not make the proposal it names, so it is not the invitation the approvers approved and may name another role, and it is not believed. A seated signer invites the person again.',
-  'vaults-beyond-the-inviter': 'the invitation that entry carries offers vaults beyond the ones the seat that signed it holds itself, so it is not believed. A seated signer whose rights reach those vaults, or every vault, invites the person again.',
-  'invited-another-leaf': 'the invitation that entry carries names no seat, or another seat than the one the entry names, so it is not believed. A seated signer invites the person again.',
+  'key-taken':
+    "that filing, records or committee key is already an entry's this device believes, and a key belongs to one entry.",
+  'person-has-a-seat': "this device already believes an entry by that person in this company's directory.",
+  'not-invited':
+    'that entry carries no invitation a seat of this company signed for it, so it is not believed. A seated signer invites the person again, and their device files its entry again.',
+  'reader-not-seated':
+    "the invitation that entry carries offers a reader role, which holds no seat on the company's account, so it is not believed. Read access is given on the Roles tab in Settings.",
+  'rights-not-the-roles':
+    "the seat that entry names was seated with other rights than its invitation's role gives on the vaults it names, so it is not believed. A seated signer invites the person again, at the rights of their role.",
+  'role-not-known':
+    'the invitation that entry carries names a role no seat of a company can hold, so it is not believed. A seated signer invites the person again at one of the roles a seat can hold.',
+  'invited-someone-else':
+    'the invitation that entry carries is for another person than the one the entry names, so it is not believed.',
+  'inviter-not-seated':
+    'the invitation that entry carries was not signed by a seat this directory holds and has not retired, so it is not believed. A seated signer invites the person again.',
+  'not-the-invitation-it-replaces':
+    'that entry carries a re-issued invitation that is not the one a seat of this company signed when that seat was proposed, for the same person, name, role and seat, so it is not believed. A seated signer re-issues it again from the proposal that seated it.',
+  'inviter-may-not-invite':
+    'the invitation that entry carries was signed by a seat whose role may not file a proposal, and only such a seat invites anybody, so it is not believed. A seated signer whose role may file one invites the person again.',
+  'not-the-approved-invitation':
+    'the invitation that entry carries does not name a proposal raised to seat it, or does not make the proposal it names, so it is not the invitation the approvers approved and may name another role, and it is not believed. A seated signer invites the person again.',
+  'vaults-beyond-the-inviter':
+    'the invitation that entry carries offers vaults beyond the ones the seat that signed it holds itself, so it is not believed. A seated signer whose rights reach those vaults, or every vault, invites the person again.',
+  'invited-another-leaf':
+    'the invitation that entry carries names no seat, or another seat than the one the entry names, so it is not believed. A seated signer invites the person again.',
   'no-such-seat': 'that change names a seat the directory has no entry for.',
   'seat-retired': 'that seat has been retired, so it cannot be changed or sign a change.',
-  'statement-not-the-leavers': 'that retirement does not carry the records-key statement the leaving seat\'s own wallet signed for that seat, so the records it filed could not be read once it leaves. Raise the retirement again with the statement its roster entry holds.',
-  'threshold-not-the-chains': 'that change was signed against fewer approvals than a change of who is seated needs on the company\'s account: the higher of its threshold and the approvals a policy change needs. Have it signed again against the chain\'s.',
+  'statement-not-the-leavers':
+    "that retirement does not carry the records-key statement the leaving seat's own wallet signed for that seat, so the records it filed could not be read once it leaves. Raise the retirement again with the statement its roster entry holds.",
   'not-signed': 'one of the signatures on that change does not verify. Have the change signed again.',
   'twice-by-one-seat': 'one seat signed that change twice, and a seat counts once.',
-  'below-quorum': 'not enough of the company\'s seats signed that change: it needs as many as a change of who is seated needs on the company\'s account, the higher of its threshold and the approvals a policy change needs.',
-  'not-a-change': 'that is not a change to a company\'s directory.',
-  'leaves-too-few-signers': 'that change would leave fewer seated signers than a change of who is seated needs on the company\'s account - the higher of its threshold and the approvals a policy change needs - and the chain refuses the same. Seat another signer, or lower the threshold or the approvals a policy change needs, first, then sign it again.',
-  'signed-at-applied': 'that change is filed again under signatures made for a version of the directory that was applied, or was already filed again, so there is nothing to file again. Read the directory again.',
-  'signed-at-not-passed-over': 'that change is filed again under signatures made for a version of the directory the company\'s records did not pass over, and that rests on no seat a passed-over version claimed or changed, so it is not filed again. If the change is still wanted, the seats sign it again as the directory stands now.',
-  'reverses-a-later-change': 'that change, filed again, would undo a change to the same seat applied after the version it was signed for, so it is not applied. If it is still wanted, the seats sign it again as the directory stands now.',
-  'filer-not-seated': 'that change of the company\'s key is signed by a key that is no seat this directory holds on the company\'s account now, so it is not believed. A seat the account holds changes the key.',
-  'filer-may-not-rotate': 'that change of the company\'s key was filed by a seat whose role may not file a proposal, and only such a seat changes the key, so it is not believed. A seated signer whose role may file one changes the key again.',
-  'not-the-next-epoch': 'that change of the company\'s key does not move it on by exactly one from the key this directory holds now, so it is not believed. Read the directory again and change the key from the one it holds.',
-  'no-retirement-since': 'that change of the company\'s key does not follow the newest retirement filed since the key last changed, so it is not believed. The key changes after a seat is retired: read the directory again and change it after that retirement.',
-  'wraps-not-the-seats': 'that change of the company\'s key is not wrapped to exactly the seats this directory holds and has not retired, so it is not believed. Read the directory again and change the key for the seats it holds now.',
-  'seed-not-its-own': 'that change of the company\'s key does not carry one new 32-byte payout seed for its own key, so it is not believed. Change the key again with a new seed.',
-  'not-a-repair': 'that repair of the company\'s key does not name the newest key, or carries a payout seed, which a repair keeps as it was, so it is not believed. Read the directory again and repair the newest key without a new seed.',
-  'replaces-a-change-still-held': 'that change of the company\'s key replaces an older key than the newest, and a newer change it passes over was filed by a seat not retired since, or still held by the company\'s account, so it is not believed. Change the key from the newest key, or wait until the seat that filed the newer change is removed.',
+  'seat-still-held':
+    "the company's account still holds the seat that retirement names, so it is not retired: a seat is retired only once the chain has taken it off.",
+  'retirement-not-carried':
+    "no removal the company's account carried names that retirement, so it is not believed: a seat is retired only as the chain recorded its removal.",
+  'below-quorum':
+    "not enough of the company's seats signed that change: it needs as many as a change of who is seated needs on the company's account, the higher of its threshold and the approvals a policy change needs.",
+  'not-a-change': "that is not a change to a company's directory.",
+  'filer-not-seated':
+    "that change of the company's key is signed by a key that is no seat this directory holds on the company's account now, so it is not believed. A seat the account holds changes the key.",
+  'filer-may-not-rotate':
+    "that change of the company's key was filed by a seat whose role may not file a proposal, and only such a seat changes the key, so it is not believed. A seated signer whose role may file one changes the key again.",
+  'not-the-next-epoch':
+    "that change of the company's key does not move it on by exactly one from the key this directory holds now, so it is not believed. Read the directory again and change the key from the one it holds.",
+  'no-retirement-since':
+    "that change of the company's key does not follow the newest retirement filed since the key last changed, so it is not believed. The key changes after a seat is retired: read the directory again and change it after that retirement.",
+  'wraps-not-the-seats':
+    "that change of the company's key is not wrapped to exactly the seats this directory holds that are not retired and that the account held as it was anchored, so it is not believed. Read the directory again and change the key for the seats it holds now.",
+  'not-a-repair':
+    "that repair of the company's key does not name the newest key, so it is not believed. Read the directory again and repair the newest key.",
+  'replaces-a-change-still-held':
+    "that change of the company's key replaces an older key than the newest, and a newer change it passes over was filed by a seat not retired since, or still held by the company's account, so it is not believed. Change the key from the newest key, or wait until the seat that filed the newer change is removed."
 } as const;
 export type DirectoryRefusalCode = keyof typeof DIRECTORY_REFUSAL;
 
@@ -403,47 +347,48 @@ export interface ChainHolders {
   readonly seatBar: number;
 }
 
+/** Who held the account as the signers' rules count it: read now from the wallet, or as an anchor call checked it. */
+export interface AccountHeld {
+  readonly approvals: number;
+  readonly seats: readonly string[];
+  /** The approvals a change of who is seated needed then (`seatBarOf`); a retirement is held to it, as a removal is. */
+  readonly seatBar: number;
+}
+
+/** The digest the account recorded for a seat's retirement as it carried the seat's removal, or null where it holds none. */
+export type RetiredOnChain = (seat: string) => string | null;
+
 /**
- * **WHO IS JUDGING AN ENTRY, AND SO HOW.**
- *   · `AT_THE_SERVER`: the company's server, which holds no roster key. It
- *     keeps every entry on `entryFilingRefusal` and the seat checks alone,
- *     never opens its proof, so it learns no seat's wallet key, and picks
- *     between no two entries for one seat; it counts no quorum.
- *   · a member's device: opens each entry's proof with the company's viewing
- *     key (`proofOf`) and believes the entry only when the wallet's signature
- *     verifies and the opening proves that key for the seat, against `leafOf`
- *     - what this device's vault worker made of each opening with the
- *     account's own `signerLeaf`.
+ * Who judges an entry: the service, which holds no roster key, keeps every entry in its shape and opens no proof; a
+ * member's device opens each proof and believes the entry only when it proves its wallet key for the seat.
  */
 export type EntryJudge =
-  | { readonly by: 'the-server' }
+  | { readonly by: 'the-server'; readonly retiredOnChain: RetiredOnChain }
   | {
-    readonly by: 'a-member'; readonly proofOf: (entry: DirectoryEntry) => SeatProof | null; readonly leafOf: LeafOf;
-    /** The seat the account's deploy seated, as the person's own wallet read it: the one entry believed without an invitation. */
-    readonly founding: string | null;
-    /**
-     * The seat a signer invitation's proposal took, by its identity on chain, as the account's own history shows it
-     * (`seatsInvitedIn`), or null where no seating call closed it. Absent on a device that cannot read the history:
-     * no invited seat is believed there.
-     */
-    readonly invitedLeafOf?: (proposal: string) => string | null;
-    /**
-     * The proposal a signer invitation's own salt makes, by address or by a link or a code, worked out on this device
-     * with the account's own functions (`proposalsTheirSaltsMake`), or null. Absent on a device that cannot work it
-     * out: no invited seat is believed there.
-     */
-    readonly proposalMadeBy?: (invited: SignedSeatInvitation) => string | null;
-  };
+      readonly by: 'a-member';
+      readonly retiredOnChain: RetiredOnChain;
+      readonly proofOf: (entry: DirectoryEntry) => SeatProof | null;
+      readonly leafOf: LeafOf;
+      /** The seat the account's deploy seated, as the person's own wallet read it: the one entry believed without an invitation. */
+      readonly founding: string | null;
+      /** The seat an invitation's proposal took, as the account's history shows it; absent where it cannot be read. */
+      readonly invitedLeafOf?: (proposal: string) => string | null;
+      /** The proposal an invitation's own salt makes, worked out on this device; absent where it cannot be. */
+      readonly proposalMadeBy?: (invited: SignedSeatInvitation) => string | null;
+    };
 
-export const AT_THE_SERVER: EntryJudge = Object.freeze({ by: 'the-server' });
+/** The service's judge, believing a retirement from its own read of the account. */
+export const atTheServer = (retiredOnChain: RetiredOnChain): EntryJudge =>
+  Object.freeze({ by: 'the-server', retiredOnChain });
 
 /**
- * **EVERY ENTRY'S PROOF, OPENED WITH ANY ROSTER KEY THIS DEVICE HOLDS** (one
- * epoch's keys by purpose each), once, trying each in turn, since a seat seated after the key changed
- * seals its proof under a later key than one seated before: null for one that
- * opens under none of them or is not one in its shape.
+ * Every entry's proof opened once with each roster key this device holds in turn, since a seat seated after the key
+ * changed seals under a later one: null where none opens it.
  */
-export const proofsOpenedWith = (company: string, viewingKeys: readonly Parameters<typeof openSeatProof>[2][]): ((entry: DirectoryEntry) => SeatProof | null) => {
+export const proofsOpenedWith = (
+  company: string,
+  viewingKeys: readonly Parameters<typeof openSeatProof>[2][]
+): ((entry: DirectoryEntry) => SeatProof | null) => {
   const opened = new WeakMap<object, SeatProof | null>();
   return (entry) => {
     const sealed = entry?.proof;
@@ -460,660 +405,20 @@ export const proofsOpenedWith = (company: string, viewingKeys: readonly Paramete
   };
 };
 
-/**
- * A member's device's judge: each entry's proof as `proofOf` opens it, checked
- * against `leafOf`, and every entry but the founding seat's (`founding`, the
- * seat the account's deploy seated as the person's own wallet read it) held to
- * the invitation it carries.
- */
+/** A member's device's judge: each proof opened and checked against `leafOf`, every seat but `founding` held to its invitation. */
 export const asAMember = (
-  proofOf: (entry: DirectoryEntry) => SeatProof | null, leafOf: LeafOf, founding: string | null,
-  invitedLeafOf?: (proposal: string) => string | null, proposalMadeBy?: (invited: SignedSeatInvitation) => string | null,
-): EntryJudge =>
-  ({
-    by: 'a-member', proofOf, leafOf, founding: typeof founding === 'string' ? founding.toLowerCase() : null,
-    ...(invitedLeafOf === undefined ? {} : { invitedLeafOf }), ...(proposalMadeBy === undefined ? {} : { proposalMadeBy }),
-  });
-
-/**
- * **WHY A MEMBER'S DEVICE DOES NOT BELIEVE THE INVITATION AN ENTRY CARRIES**,
- * or null when it does. Both ways a signer joins, by address and by a link or
- * a code, end in one proposal the approvers approved, and the one rule judges
- * both (`approvedInvitationRefusal`): the invitation (or, for a re-issue, the
- * one it replaces, `approvedInvitationOf`) names that proposal and the address
- * it seats, and its own salt makes the proposal (`proposalMadeBy`), whose
- * identity commits to every signed term, so an entry cannot carry another
- * role, other vaults or another seat than the approvers approved. Its seat is
- * the leaf the account's history shows that proposal took (`invitedLeafOf`),
- * which is the leaf the invitation names where it names one, and none where
- * the history cannot tell. The
- * person is checked where the inviting seat named them, on a link or a code
- * (an invitation by address names only a placeholder: whoever holds the
- * address is the invitee). It is signed by the filing key of a seat `dir`
- * holds and has not retired, whose role may invite (`mayInvite`) and whose
- * rights reach the vaults it offers (`vaultsOfferedRefusal`); a re-issue is
- * believed only as exactly the invitation it replaces, signed by a seat it
- * holds. The seat's leaf must commit to the rights its invitation's role gives
- * on the vaults it names (`seatScopeRefusal`), and a reader role is never
- * seated. The founding seat needs none; any invitation an entry carries, the
- * founding seat's included, names a role a seat can hold, or the entry is
- * refused.
- */
-const invitationRefusalOf = (
-  dir: Directory, entry: DirectoryEntry, proof: SeatProof, judge: Extract<EntryJudge, { by: 'a-member' }>,
-): DirectoryRefusalCode | null => {
-  /*
-   * A seat is entered only at a role a seat can hold, the founding seat's too: a role nothing names would leave what
-   * that seat may file unknown, and every read of the directory would stop on it.
-   */
-  if (proof.invited != null && !isRole(proof.invited.terms?.role)) return 'role-not-known';
-  const founding = judge.founding;
-  if (founding !== null && entry.statement.seat.toLowerCase() === founding) return null;
-  const invited = proof.invited;
-  /* An invitation its seat signed for a reader role is refused for that, since a reader is never seated on the chain. */
-  if (invited !== undefined && isReaderRole(invited.terms?.role)
-    && verify(seatInvitationMessage(invited.terms), invited.signature, invited.signedBy)) return 'reader-not-seated';
-  if (invited === undefined || seatInvitationRefusal(invited) !== null || invited.terms.company !== dir.company) return 'not-invited';
-  const seat = entry.statement.seat.toLowerCase();
-  const approved = approvedInvitationOf(invited);
-  if (approved !== invited && seatInvitationRefusal(approved) !== null) return 'not-the-invitation-it-replaces';
-  const t = approved.terms;
-  const took = t.proposal === undefined ? null : judge.invitedLeafOf?.(t.proposal.toLowerCase()) ?? null;
-  const why = approvedInvitationRefusal(approved, { chainId: judge.proposalMadeBy?.(approved) ?? null }, { leaf: seat, took });
-  if (why !== null) return why === 'another-leaf' ? 'invited-another-leaf' : 'not-the-approved-invitation';
-  if (t.leaf !== undefined && invited.terms.person !== entry.person) return 'invited-someone-else';
-  /* The seat's leaf commits to exactly the rights its role gives on the vaults its invitation names, and no more. */
-  if (seatScopeRefusal(invited.terms.role, invited.terms.vaults, proof.opening.scope) !== null) return 'rights-not-the-roles';
-  const inviter = dir.seats.find((x) => x.signingKey.toLowerCase() === invited.signedBy.toLowerCase());
-  if (inviter === undefined || inviter.retired !== null) return 'inviter-not-seated';
-  if (!mayInvite(inviter)) return 'inviter-may-not-invite';
-  if (vaultsOfferedRefusal(inviter.rights ?? NO_VAULT_COUNTED, invited.terms.vaults) !== null) return 'vaults-beyond-the-inviter';
-  /*
-   * A re-issue gives the seat nothing the invitation it replaces did not: that one must verify over the same terms,
-   * signed by a seat this directory holds - retired or not, since its leaving is why it was re-issued - whose role may
-   * invite.
-   */
-  if (approved === invited) return null;
-  const first = dir.seats.find((x) => x.signingKey.toLowerCase() === approved.signedBy.toLowerCase());
-  return first !== undefined && mayInvite(first) ? null : 'not-the-invitation-it-replaces';
-};
-
-/**
- * Who a believed seat counts as able to approve: its invitation's role's rights on the vaults it names, already
- * checked against its leaf's scope (`invitationRefusalOf`), or, for the founding seat, which carries no invitation,
- * every right on `allVaults()` and no vault otherwise.
- */
-const rightsBelievedOf = (proof: SeatProof): SeatRights =>
-  (proof.invited === undefined ? countedRightsOf(proof.opening.scope, null) : invitedSeatRightsOf(proof.invited.terms, proof.opening.scope));
-
-const sameKey = (a: CommitteeKey, b: CommitteeKey): boolean =>
-  a.tag === b.tag && a.value.toLowerCase() === b.value.toLowerCase();
-
-/**
- * **A MEMBER'S DEVICE: THE WALLET KEY AN ENTRY'S PROOF PROVES FOR ITS SEAT**,
- * or why it does not: the proof opens under the company's key, the wallet's
- * signature over the statement verifies under the wallet key it names, and
- * the opening proves that key for the seat against `leafOf`. Never throws.
- */
-export const proofRefusalOf = (
-  label: CompanyLabel, account: AccountAddress, entry: DirectoryEntry, judge: Extract<EntryJudge, { by: 'a-member' }>,
-): { readonly proof: SeatProof } | DirectoryRefusalCode => {
-  const proof = judge.proofOf(entry);
-  if (proof === null) return 'entry-not-opened';
-  if (!directoryEntrySignedBy(label, account, proof.committeeKey, { ...entry.statement, signature: proof.signature })) return 'entry-not-signed';
-  const proved = walletKeyProvedBy(proof.opening, entry.statement.seat, judge.leafOf);
-  if (proved === null || !sameKey(proved, proof.committeeKey)) return 'key-not-in-its-leaf';
-  return { proof };
-};
-
-/** Whether every signature on a directory change verifies over the version it was signed for, and names a key once. */
-const signaturesRefusal = (company: string, change: SignedChange, version: number): DirectoryRefusalCode | null =>
-  signaturesOver(directoryChangeMessage(company, version, change), change.signatures);
-
-/** A member's device: how many distinct wallets of seats it believes, not retired, signed a directory change. */
-const quorumOf = (dir: Directory, change: QuorumChange, version: number, counts: (seat: DirectorySeat) => boolean): number | DirectoryRefusalCode =>
-  quorumOver(dir.seats, directoryChangeMessage(dir.company, version, change), change.signatures, counts);
-
-const STATEMENT_KEYS = ['recordsKey', 'seat', 'signature'];
-/** Whether a retirement's statement is a records-key statement in its shape, for the seat it retires. Signatures are not checked here. */
-const statementShapedFor = (statement: unknown, seat: string): boolean => {
-  const st = statement as Partial<RecordsKeyStatement> | null | undefined;
-  return typeof st === 'object' && st !== null && exactly(st, STATEMENT_KEYS)
-    && typeof st.recordsKey === 'string' && HEX64.test(st.recordsKey) && st.seat === seat
-    && typeof st.signature === 'string' && HEX128.test(st.signature);
-};
-
-/**
- * **A CHANGE OF THE COMPANY'S KEY, APPLIED OR REFUSED.** Anyone checks its
- * shape and its one signature over this version. The server then asks only
- * that its signer holds an entry for a seat the chain holds now
- * (`signerSeatOf`), and judges no epoch. A member's device judges what the
- * directory itself can show, without the key: its filer is a seat it believes,
- * held, not retired and allowed to invite; its epoch is the next; it follows
- * the newest retirement, filed after the key last changed; it is wrapped to
- * exactly the seats not retired; its seed is one sealed seed for its own epoch,
- * not the sealed bytes an earlier change carried; its waiting digests are each
- * named once. One that replaces an older key than the newest (`replaces`) is
- * no repair, names an epoch below the newest, and is believed only when every
- * change above that epoch was filed by a seat retired after filing it and no
- * longer held by the account. A
- * repair names the newest epoch, follows the same retirement that epoch did (none, `after` 0, at epoch 0),
- * carries no seed, and is refused while a retirement newer than the last
- * change of key waits for its own change with a new seed. Whether the copies open to the key the check names, and
- * the seed is new, is not judged here: only a seat holding the key opens them.
- */
-const rotationApplied = (
-  dir: Directory, version: number, change: RotateChange, ctx: Parameters<typeof applyFiling>[2],
-): Directory => {
-  if (!rotateShaped(change)) throw new DirectoryRefused('not-a-change');
-  const bad = signaturesRefusal(dir.company, change, version);
-  if (bad !== null) throw new DirectoryRefused(bad);
-  const filer = change.signatures[0].publicKey.toLowerCase();
-  if (ctx.judge.by === 'the-server') {
-    const seat = signerSeatOf(dir, ctx.chain?.seats ?? null, filer);
-    if (seat === 'no-account') throw new DirectoryRefused('no-account');
-    if (typeof seat === 'string') throw new DirectoryRefused('filer-not-seated');
-    return { ...dir, version };
-  }
-  const by = dir.seats.find((x) => x.signingKey === filer);
-  if (by === undefined) throw new DirectoryRefused('filer-not-seated');
-  if (by.retired !== null) throw new DirectoryRefused('seat-retired');
-  const seatedBy = ctx.chain !== null ? ctx.chain.seats.seats : ctx.anchored?.seats ?? ctx.now?.seats;
-  if (seatedBy !== undefined && !seatedBy.includes(by.seat)) throw new DirectoryRefused('filer-not-seated');
-  if (!mayInvite(by)) throw new DirectoryRefused('filer-may-not-rotate');
-  const rotations = dir.rotations ?? [];
-  const last = rotations[rotations.length - 1];
-  const epoch = last?.epoch ?? 0;
-  if (change.epoch !== epoch + 1) throw new DirectoryRefused('not-the-next-epoch');
-  const retiredAt = dir.seats.flatMap((x) => (x.retired !== null && x.retiredAt !== undefined ? [x.retiredAt] : []));
-  const newest = retiredAt.length === 0 ? undefined : Math.max(...retiredAt);
-  if (change.replaces !== undefined) {
-    if (change.repairs !== undefined || change.replaces >= epoch) throw new DirectoryRefused('not-the-next-epoch');
-    const replaces = change.replaces;
-    const cleared = rotations.filter((r) => r.epoch > replaces).every((r) => {
-      const filer = dir.seats.find((x) => x.seat === r.by);
-      return filer !== undefined && filer.retired !== null && filer.retiredAt !== undefined && filer.retiredAt > r.version
-        && (seatedBy === undefined || !seatedBy.includes(filer.seat));
-    });
-    if (!cleared) throw new DirectoryRefused('replaces-a-change-still-held');
-  }
-  if (change.repairs !== undefined) {
-    if (change.repairs !== epoch || change.seed !== undefined) throw new DirectoryRefused('not-a-repair');
-    /* A retirement newer than the last change of key waits for a change with a new seed, which a repair would never let in. At epoch 0 it follows none. */
-    if (change.after !== (last?.after ?? 0) || (newest !== undefined && newest > (last?.version ?? 0))) throw new DirectoryRefused('no-retirement-since');
-  } else {
-    if (newest === undefined || change.after !== newest || newest <= (last?.version ?? 0)) throw new DirectoryRefused('no-retirement-since');
-    const seed = change.seed;
-    if (seed === undefined || seed.epoch !== change.epoch || !sealedSeedShaped(seed.sealed)
-      || rotations.some((r) => r.seed !== undefined && r.seed.sealed.iv === seed.sealed.iv && r.seed.sealed.body === seed.sealed.body)) {
-      throw new DirectoryRefused('seed-not-its-own');
-    }
-  }
-  const staying = new Set(dir.seats.filter((x) => x.retired === null).map((x) => x.seat));
-  const wrapped = new Set(change.wraps.map((w) => w.seat));
-  if (wrapped.size !== change.wraps.length || wrapped.size !== staying.size || [...wrapped].some((x) => !staying.has(x))) {
-    throw new DirectoryRefused('wraps-not-the-seats');
-  }
-  if (new Set(change.waiting).size !== change.waiting.length) throw new DirectoryRefused('not-a-change');
-  const rotation: DirectoryRotation = Object.freeze({
-    version, epoch: change.epoch, keyCheck: change.keyCheck, after: change.after,
-    ...(change.repairs === undefined ? {} : { repairs: change.repairs }),
-    ...(change.replaces === undefined ? {} : { replaces: change.replaces }),
-    by: by.seat,
-    ...(change.seed === undefined ? {} : { seed: Object.freeze({ epoch: change.seed.epoch, sealed: Object.freeze({ ...change.seed.sealed }) }) }),
-  });
-  return { ...dir, version, rotations: Object.freeze([...rotations, rotation]) };
-};
-
-/**
- * **ONE FILING, APPLIED TO THE DIRECTORY AS IT STANDS, OR REFUSED.**
- *
- * Filed (`chain` given): the server's check before it files, against its own
- * read of the chain now. An entry must be in its shape, for this account,
- * signed by the filing key it names, and its seat seated; it is kept beside
- * every other entry for that seat. A quorum's change must be in its shape,
- * every signature verifying, signed against at least the approvals a change of
- * who is seated needs on the chain now: the server counts no quorum and keeps
- * no retirement, which each member's device judges as it replays. `who` is the signed-in person filing
- * and the company's members: an entry names its filer, who must be a member.
- *
- * Replayed (`chain` null): reading back every filing. An entry is judged as
- * `judge` says (`EntryJudge`): on a member's device, its proof is opened and
- * must prove its wallet key for its seat and, for every seat but the founding
- * one, carry the invitation a seat it holds signed for its person and its seat,
- * or for the proposal that seated it (`invitationRefusalOf`), which gives it its role, and it is believed only as the first such entry for
- * its seat and for its keys. With `now`, a change must
- * name at least the approvals a change of who is seated needs now, and its
- * quorum is counted against that bar, over seats not retired that are seated
- * now, one per wallet, and it may leave no fewer seated and not retired than
- * that bar; a retirement's records-key statement, where it carries one, must be
- * the leaving seat's, signed by the wallet its entry proved; without
- * it, against the threshold the change names. Whether a seat is held NOW is
- * asked of each filing when it is read (`filingRefusalOf`), because a seat retired
- * later was seated when it filed. A change of the company's key is judged by
- * `rotationApplied`, filed or replayed, and is never filed again.
- */
-export const applyFiling = (
-  dir: Directory, filing: DirectoryFiling,
-  ctx: {
-    readonly label: CompanyLabel;
-    /** The company's account, as the one applying the filing holds it: an entry signed for any other is refused. */
-    readonly account: AccountAddress;
-    readonly chain: ChainHolders | null;
-    readonly who?: { readonly person: string; readonly members: readonly string[] };
-    /**
-     * Replayed only: the chain as this device's own wallet read it for this read. A change is then believed only
-     * when it names at least the approvals a change of who is seated needs now, counting only seats seated now whose
-     * entry was believed, so a change the server stored under a lower threshold, signed by seats that have left, or
-     * signed by an entry the server made up, is not believed.
-     */
-    readonly now?: AccountHeld;
-    /**
-     * Replayed only, for a version the company's records anchor: who held the account as the anchor call that first
-     * anchored it ran - the approvals it required and the seats its signer tree held, both checked by that call, and
-     * the approvals a change of who is seated needed in the state the block that call landed in left. A change is then
-     * believed only when it names at least that bar, counting only seats that tree held. Nothing of the account now
-     * enters into it.
-     */
-    readonly anchored?: AccountHeld;
-    /** Who is judging each entry: the server, which never opens its proof, or a member's device, which must. */
-    readonly judge: EntryJudge;
-  },
-): Directory => {
-  if (typeof filing !== 'object' || filing === null || typeof filing.change !== 'object' || filing.change === null) {
-    throw new DirectoryRefused('not-a-change');
-  }
-  if (filing.company !== dir.company) throw new DirectoryRefused('not-this-company');
-  if (filing.version !== dir.version + 1) throw new DirectoryRefused('not-the-next-version');
-  const change = filing.change;
-  /*
-   * A change filed again names an earlier version, and only a quorum's change carries one: an entry names no version,
-   * and a change of key is never filed again, since one passed over is made again on the key the directory holds.
-   */
-  if (filing.signedAt !== undefined && (change.kind === 'claim' || change.kind === 'rotate' || !Number.isSafeInteger(filing.signedAt)
-    || filing.signedAt < 1 || filing.signedAt >= filing.version)) throw new DirectoryRefused('not-a-change');
-  if (change.kind === 'claim') {
-    const entry = change.entry;
-    const filed = entryFilingRefusal(dir.company, ctx.account, entry);
-    if (filed !== null) throw new DirectoryRefused(filed);
-    if (ctx.who !== undefined) {
-      if (entry.person !== ctx.who.person) throw new DirectoryRefused('not-your-entry');
-      if (!ctx.who.members.includes(entry.person)) throw new DirectoryRefused('not-a-member');
-    }
-    const s = entry.statement;
-    if (ctx.chain !== null && !ctx.chain.seats.seats.includes(s.seat)) throw new DirectoryRefused('seat-not-seated');
-    /*
-     * Only a member's device opens the proof and picks between entries: the first whose proof proves holds the seat.
-     * The server keeps every entry on what it can read, so no entry filed first can keep the seat's own out.
-     */
-    let proof: SeatProof | undefined;
-    if (ctx.judge.by === 'a-member') {
-      const proved = proofRefusalOf(ctx.label, ctx.account, entry, ctx.judge);
-      if (typeof proved === 'string') throw new DirectoryRefused(proved);
-      proof = proved.proof;
-      /* A seat goes to the person a seat of this company invited: every entry but the founding seat's carries that invitation. */
-      const uninvited = invitationRefusalOf(dir, entry, proof, ctx.judge);
-      if (uninvited !== null) throw new DirectoryRefused(uninvited);
-      /*
-       * A retired seat holds no person, wallet or records key any more: who left can be seated again under a new leaf.
-       * Its leaf and its filing key stay its own for good, since its versions inside its boundary are judged by them,
-       * and a leaf the chain has not removed yet must never be entered again as a seat not retired.
-       */
-      const holding = dir.seats.filter((x) => x.retired === null);
-      if (dir.seats.some((x) => x.seat === s.seat)) throw new DirectoryRefused('seat-taken');
-      const p = proof;
-      if (dir.seats.some((x) => x.signingKey === s.signingKey || x.signingKey === s.wrappingKey)
-        || holding.some((x) => x.wrappingKey === s.signingKey || x.wrappingKey === s.wrappingKey)
-        /* One wallet holds one seat: a second entry whose proof names a wallet key another entry's proves is refused. */
-        || holding.some((x) => x.committeeKey !== undefined && sameKey(x.committeeKey, p.committeeKey))) {
-        throw new DirectoryRefused('key-taken');
-      }
-      if (holding.some((x) => x.person === entry.person)) throw new DirectoryRefused('person-has-a-seat');
-    }
-    return {
-      ...dir, version: filing.version,
-      seats: [...dir.seats, {
-        /* Entered at the role its invitation gives, which no later change alters; the founding seat's is unset. */
-        seat: s.seat, person: entry.person, signingKey: s.signingKey as Hex, wrappingKey: s.wrappingKey as Hex, role: proof?.invited?.terms.role ?? null, retired: null,
-        ...(proof === undefined ? {} : {
-          rights: rightsBelievedOf(proof), committeeKey: { tag: proof.committeeKey.tag, value: proof.committeeKey.value.toLowerCase() },
-          opening: Object.freeze({ ...proof.opening, walletKey: Object.freeze({ ...proof.opening.walletKey }) }),
-        }),
-      }],
-    };
-  }
-  if (change.kind === 'rotate') return rotationApplied(dir, filing.version, change, ctx);
-  if (change.kind !== 'retire') throw new DirectoryRefused('not-a-change');
-  /*
-   * The server keeps no retirement, and counts no quorum: it checks what anyone can of the change - its
-   * shape, every signature, and the chain's seat bar now - so neither it nor a member can stop a true change.
-   */
-  const atTheServer = ctx.judge.by === 'the-server';
-  const target = dir.seats.find((x) => x.seat === change.seat);
-  if (!atTheServer && target === undefined) throw new DirectoryRefused('no-such-seat');
-  if (!atTheServer && target!.retired !== null) throw new DirectoryRefused('seat-retired');
-  if (typeof change.seat !== 'string' || !HEX64.test(change.seat)) throw new DirectoryRefused('not-a-change');
-  if (!Number.isSafeInteger(change.threshold) || change.threshold < 1) throw new DirectoryRefused('not-a-change');
-  const now = ctx.now;
-  const anchored = ctx.anchored;
-  const against = anchored ?? now;
-  /*
-   * The approvals a change of who is seated needs, from the chain's read, the account as the change was anchored, or the
-   * account now, in that order: the same bar the chain holds a removal to. A read without it is
-   * refused, never taken as no bar, since a change judged against none would pass below the chain's.
-   */
-  const heldBy = ctx.chain ?? against;
-  if (heldBy !== undefined && !barReadable(heldBy)) {
-    throw new Error('who holds the company\'s account was read without the approvals a change of who is seated needs, so no '
-      + 'change to its directory is judged. Reload the page.');
-  }
-  const bar = heldBy?.seatBar;
-  if (bar !== undefined && change.threshold < bar && (ctx.chain !== null || !atTheServer)) throw new DirectoryRefused('threshold-not-the-chains');
-  if (typeof change.filedUpTo !== 'object' || change.filedUpTo === null
-    || !Object.values(change.filedUpTo).every((v) => Number.isSafeInteger(v) && v >= 0)) throw new DirectoryRefused('not-a-change');
-  if (change.statement !== undefined && !statementShapedFor(change.statement, change.seat)) {
-    throw new DirectoryRefused('statement-not-the-leavers');
-  }
-  if (atTheServer) {
-    const bad = signaturesRefusal(dir.company, change, filing.signedAt ?? filing.version);
-    if (bad !== null) throw new DirectoryRefused(bad);
-    return { ...dir, version: filing.version };
-  }
-  /*
-   * The statement a retirement carries is believed only as the leaving seat's own wallet signed it, under the wallet
-   * key its entry's opening proved, naming the records key its entry wraps to: no quorum can put another records key
-   * in its place, and a stale statement the same wallet once signed would leave the leaver's versions unread for good.
-   * A retirement carrying none retires the seat with no statement, so nothing it filed is read as sealed by it.
-   */
-  if (change.statement !== undefined && (target!.committeeKey === undefined || change.statement.recordsKey !== target!.wrappingKey
-    || !recordsKeySignedBy(ctx.label, ctx.account, target!.committeeKey, change.statement))) {
-    throw new DirectoryRefused('statement-not-the-leavers');
-  }
-  const chain = ctx.chain;
-  /*
-   * The seat a retirement is about counts like any other, whether it is still seated or the chain has
-   * already removed it, as the chain counted its approval of its own removal; no other seat off the account counts.
-   */
-  const held = (x: DirectorySeat): boolean => x.seat === change.seat || (chain !== null ? chain.seats.seats.includes(x.seat)
-    : anchored !== undefined ? anchored.seats.includes(x.seat)
-      : now === undefined || now.seats.includes(x.seat));
-  /*
-   * The chain's removal never leaves fewer seated than the
-   * approvals a change of who is seated needs, since the account could then
-   * never approve again; a directory that retired the seat anyway would hold a
-   * company the chain does not. The bar, not the threshold the change was
-   * signed at, is what the chain checks.
-   */
-  const seated = chain !== null ? chain.seats.seats : anchored !== undefined ? anchored.seats : now !== undefined ? now.seats
-    : dir.seats.filter((x) => x.retired === null).map((x) => x.seat);
-  /*
-   * Staying means seated and not retired: a seat this directory has retired, whose removal the chain has not carried
-   * out yet, is leaving all the same, so it does not hold a second retirement up.
-   */
-  const retiredHere = (seat: string): boolean => dir.seats.some((x) => x.seat === seat && x.retired !== null);
-  const staying = seated.filter((x) => !retiredHere(x) && x !== change.seat);
-  if (staying.length < (bar ?? change.threshold)) throw new DirectoryRefused('leaves-too-few-signers');
-  const n = quorumOf(dir, change, filing.signedAt ?? filing.version, held);
-  if (typeof n === 'string') throw new DirectoryRefused(n);
-  if (n < Math.max(change.threshold, bar ?? 0)) throw new DirectoryRefused('below-quorum');
-  return {
-    ...dir, version: filing.version,
-    seats: dir.seats.map((x) => (x !== target ? x : { ...x, retired: Object.freeze({ ...change.filedUpTo }), retiredAt: filing.version,
-      ...(change.statement === undefined ? {} : { retiredStatement: Object.freeze({ ...change.statement }) }) })),
-  };
-};
-
-/**
- * Who held the company's account, as the signers' rules count it: the
- * approvals it required and its seats. Read now from the person's own wallet;
- * for a version the company's records anchor, the approvals and seats the
- * anchor call that first anchored it checked. The account's committee is the
- * super admins' and is not part of it.
- */
-export interface AccountHeld {
-  readonly approvals: number;
-  readonly seats: readonly string[];
-  /**
-   * The approvals a change of who is seated needed on the account then: the
-   * higher of its threshold and the approvals a policy change needs
-   * (`seatBarOf`). A retirement is held to it, as the chain holds a
-   * removal to it.
-   */
-  readonly seatBar: number;
-}
-
-/**
- * **THE DIRECTORY A DEVICE BELIEVES**, replayed from every filing the server
- * served. Versions must run 1, 2, 3 without a gap. **An entry whose signature
- * does not verify is left out, not fatal**: it is a seat this device does not
- * believe, and a filing signed by its key is refused when it is read. On a
- * member's device, an entry whose proof does not open, or whose opening does
- * not prove its wallet key for its seat, is left out the same way, and so is a
- * change a quorum did not sign. Whether a seat is seated now is asked of every
- * filing as it is read, against this device's own wallet's read of the chain
- * (`filingRefusalOf`).
- *
- * **A VERSION THE COMPANY'S RECORDS ANCHOR IS COUNTED AGAINST WHO HELD THE
- * ACCOUNT WHEN IT WAS ANCHORED**, never against who holds it now: `asAnchored`
- * gives, for such a version, the approvals and seats the anchor call that
- * first anchored it checked as it ran, and the seat bar of the state its block
- * left. A retirement needs that bar of those seats, whatever
- * their wallet keys. So a signer of the change who leaves later, or a
- * threshold that rises later, changes nothing about it. Null there means the
- * version may be anchored and who held the account then is not known, and the
- * filing is not believed. A version not yet anchored is counted against `now`:
- * the approvals a change of who is seated needs now, signed by that many seats
- * seated now.
- */
-export const believedDirectory = (
-  company: string, filings: readonly DirectoryFiling[], label: CompanyLabel, account: AccountAddress,
-  judge: EntryJudge,
-  now?: AccountHeld,
-  asAnchored?: (version: number) => AccountHeld | null | undefined,
-): Directory => directoryReplayed(company, filings, label, account, judge, now, asAnchored).dir;
-
-/**
- * What a replay of the directory keeps, to judge a quorum's change filed again
- * (`refiledRefusalOf`): which versions were applied, which the company's
- * records passed over, and the latest version each seat was changed at.
- */
-export interface DirectoryReplay {
-  readonly filings: readonly DirectoryFiling[];
-  /** Every version whose change was applied: by its own version, and a change filed again by the version it was signed for too. */
-  readonly applied: ReadonlySet<number>;
-  /** Every version the company's records passed over (never entered while a later one was anchored), or past a header not checked. */
-  readonly passed: ReadonlySet<number>;
-  /** Per seat, the latest version a retirement applied to it was signed for. */
-  readonly changed: ReadonlyMap<string, number>;
-}
-
-/** The directory as replayed, every version not applied with why, and what the replay kept. */
-export interface DirectoryReplayed {
-  readonly dir: Directory;
-  readonly refused: ReadonlyMap<number, DirectoryRefusalCode>;
-  readonly replay: DirectoryReplay;
-  /** The replay as it stood after the version `goOn.keepAt` names, when it was asked for and the replay reached it. */
-  readonly kept?: DirectoryReplayKept;
-}
-
-/**
- * **A REPLAY AS IT STOOD AFTER ITS FIRST `upTo` FILINGS**: the directory, every
- * version not applied and why, and what `refiledRefusalOf` reads. It depends on
- * those filings, the judge, and for each of them who held the account as it was
- * judged, and on nothing after them, so a replay of the same filings judged the
- * same way goes on from it (`directoryReplayed`'s `goOn`).
- */
-export interface DirectoryReplayKept {
-  readonly upTo: number;
-  readonly dir: Directory;
-  readonly refused: ReadonlyMap<number, DirectoryRefusalCode>;
-  readonly applied: ReadonlySet<number>;
-  readonly passed: ReadonlySet<number>;
-  readonly changed: ReadonlyMap<string, number>;
-}
-
-/** The seats a filing claims or changes. */
-const seatsOf = (f: DirectoryFiling | undefined): readonly string[] => {
-  const c = f?.change;
-  if (c === undefined || c === null || typeof c !== 'object') return [];
-  if (c.kind === 'claim') return typeof c.entry?.statement?.seat === 'string' ? [c.entry.statement.seat] : [];
-  return seatsChangedBy(c);
-};
-
-/**
- * **WHETHER A QUORUM'S CHANGE FILED AGAIN IS BELIEVED, AFTER `replay`**, or why
- * not. Its signatures bind the version it was signed for (`signedAt`), checked
- * as any change's by `applyFiling`; on top of that, it is believed only when:
- *   · that version's change was not applied, nor filed again and applied before;
- *   · that version was passed over by the company's records, or rests on one
- *     that was - it changes a seat, or is signed by a seat's key, that a
- *     passed-over version below it claimed or changed;
- *   · no retirement of the same seat was applied for a later version -
- *     so one seat's changes are filed again in the order they were first
- *     filed, and a change to another seat never holds it back;
- *   · with `now`, who holds the account on chain now - given while the change
- *     filed again is not yet anchored, never after, since an anchored version is
- *     counted against who held the account as it was anchored: it is signed
- *     against at least the approvals a change of who is seated needs now (as the
- *     service files it). A retirement is believed whether its seat is still seated or already off
- *     the chain: the chain may remove the seat before or after its retirement
- *     is filed, and the retirement is the same either way.
- */
-export const refiledRefusalOf = (
-  replay: DirectoryReplay, filing: DirectoryFiling, now?: AccountHeld,
-): DirectoryRefusalCode | null => {
-  const v = filing.signedAt;
-  const change = filing.change;
-  if (v === undefined) return null;
-  if (change?.kind !== 'retire' || !Number.isSafeInteger(v) || v < 1 || v >= filing.version) return 'not-a-change';
-  if (replay.applied.has(v)) return 'signed-at-applied';
-  const named = seatsChangedBy(change);
-  if (!replay.passed.has(v)) {
-    const signers = new Set((!Array.isArray(change.signatures) ? [] : change.signatures)
-      .map((x) => String(x?.publicKey).toLowerCase()));
-    const restsOnOne = [...replay.passed].some((p) => p < v && (seatsOf(replay.filings[p - 1]).some((x) => named.includes(x))
-      || (replay.filings[p - 1]?.change.kind === 'claim'
-        && signers.has(String((replay.filings[p - 1]!.change as { entry: DirectoryEntry }).entry.statement.signingKey).toLowerCase()))));
-    if (!restsOnOne) return 'signed-at-not-passed-over';
-  }
-  if ((replay.changed.get(change.seat) ?? 0) > v) return 'reverses-a-later-change';
-  if (now !== undefined && !barReadable(now)) {
-    throw new Error('who holds the company\'s account was read without the approvals a change of who is seated needs, so no '
-      + 'change filed again is judged. Reload the page.');
-  }
-  if (now !== undefined && change.threshold < now.seatBar) return 'threshold-not-the-chains';
-  return null;
-};
-
-/**
- * **THE DIRECTORY REPLAYED**, as `believedDirectory` describes it, with every
- * version not applied and why, and what the replay kept. A quorum's change
- * filed again (`signedAt`) is believed only as `refiledRefusalOf` allows, the
- * chain now being `now`'s seats where it is given. Each entry is judged as
- * `judge` says: on a member's device its proof is opened and checked, and the
- * server keeps it on what it can read (`EntryJudge`). The one replay a device
- * and this product's server both make.
- *
- * **`goOn.from` IS A REPLAY KEPT AFTER THE FIRST `upTo` OF THESE SAME FILINGS,
- * JUDGED THE SAME WAY**: the replay goes on from it and applies only the filings
- * after it. Whether it is that replay is the caller's to know: a device keeps
- * one only under every filing's digest and who held the account for each
- * (`directoryWithItsRecordsHere`). `goOn.keepAt` asks for the replay as it
- * stood after that version (`kept`). Without `goOn` it replays from version 1.
- */
-export const directoryReplayed = (
-  company: string, filings: readonly DirectoryFiling[], label: CompanyLabel, account: AccountAddress,
-  judge: EntryJudge,
-  now?: AccountHeld,
-  asAnchored?: (version: number) => AccountHeld | null | undefined,
-  goOn: { readonly from?: DirectoryReplayKept; readonly keepAt?: number } = {},
-): DirectoryReplayed => {
-  const from = goOn.from !== undefined && goOn.from.upTo <= filings.length ? goOn.from : undefined;
-  let dir = from?.dir ?? emptyDirectory(company);
-  const refused = new Map<number, DirectoryRefusalCode>(from?.refused ?? []);
-  const applied = new Set<number>(from?.applied ?? []);
-  const passed = new Set<number>(from?.passed ?? []);
-  const changed = new Map<string, number>(from?.changed ?? []);
-  const upTo = from?.upTo ?? 0;
-  let kept: DirectoryReplayKept | undefined;
-  const keepHere = (at: number) => {
-    if (goOn.keepAt === at) kept = { upTo: at, dir, refused: new Map(refused), applied: new Set(applied), passed: new Set(passed), changed: new Map(changed) };
-  };
-  keepHere(upTo);
-  filings.forEach((f, i) => {
-    if (f?.version !== i + 1) throw new DirectoryRefused('not-the-next-version');
-    if (i < upTo) return;
-    try {
-      const held = asAnchored?.(f.version);
-      if (held === null) {
-        passed.add(f.version);
-        throw new DirectoryRefused('below-quorum');
-      }
-      /* Who holds the account now judges a change filed again only until it is anchored. */
-      const again = refiledRefusalOf({ filings, applied, passed, changed }, f, held === undefined ? now : undefined);
-      if (again !== null) throw new DirectoryRefused(again);
-      dir = applyFiling(dir, f, {
-        label, account, chain: null, judge,
-        ...(held !== undefined ? { anchored: held } : now === undefined ? {} : { now }),
-      });
-      applied.add(f.version);
-      const at = f.signedAt ?? f.version;
-      if (f.signedAt !== undefined) applied.add(f.signedAt);
-      if (f.change.kind === 'retire') changed.set(f.change.seat, Math.max(changed.get(f.change.seat) ?? 0, at));
-    } catch (e) {
-      if (!(e instanceof DirectoryRefused)) throw e;
-      refused.set(f.version, e.code);
-      dir = { ...dir, version: f.version };
-    }
-    keepHere(f.version);
-  });
-  return { dir, refused, replay: { filings, applied, passed, changed }, ...(kept === undefined ? {} : { kept }) };
-};
-
-export { FILING_REFUSAL, filingRefusalOf, mayFileTheRecord, type FilingRefusal } from './filing-refusal.js';
-
-/**
- * **THE SEATS WHOSE WRAPPING KEY IS NOT THE RECORDS KEY THEIR OWN WALLET
- * ATTESTED.** Every seat in the directory is checked, not only those a
- * statement is held for. `attested` is every records-key statement this device
- * holds from the roster; a retired seat is judged by the statement its
- * retirement carries instead, and by no roster statement, so its versions
- * inside its boundary stay believed once the roster drops it. A statement
- * counts for a seat only when it verifies under the wallet key the seat's
- * entry proved, so a statement under any other key decides nothing, and none
- * counts for a seat whose entry this device did not open. A seat is refused,
- * and its filings are not believed, when no statement counts for it or one
- * that counts names a different key than its entry's wrapping key. This adds
- * no reader to any secret, and takes the statement as the one word on whose a
- * records key is.
- */
-export const seatsWithAnotherRecordsKey = (
-  dir: Directory, label: CompanyLabel, account: AccountAddress,
-  attested: readonly { readonly committeeKey: CommitteeKey; readonly statement: RecordsKeyStatement }[],
-): ReadonlySet<string> => {
-  const refused = new Set<string>();
-  for (const seat of dir.seats) {
-    const counted = statementsCountedFor(seat, label, account, attested);
-    if (counted.length === 0 || counted.some((a) => String(a.recordsKey).toLowerCase() !== seat.wrappingKey)) {
-      refused.add(seat.seat);
-    }
-  }
-  return refused;
-};
-
-/**
- * **THE RECORDS-KEY STATEMENTS THAT COUNT FOR ONE SEAT**: of `attested` (the
- * roster's) for a seat not retired, or only the one its retirement carries for
- * a retired seat; each for that seat, verifying under the wallet key its
- * entry proved. None for a seat whose entry this device did not open.
- */
-export const statementsCountedFor = (
-  seat: DirectorySeat, label: CompanyLabel, account: AccountAddress,
-  attested: readonly { readonly committeeKey: CommitteeKey; readonly statement: RecordsKeyStatement }[],
-): readonly RecordsKeyStatement[] => {
-  const key = seat.committeeKey;
-  if (key === undefined) return [];
-  const held = seat.retired === null ? attested.map((a) => a.statement)
-    : seat.retiredStatement === undefined ? [] : [seat.retiredStatement];
-  return held.filter((st) => String(st.seat).toLowerCase() === seat.seat && recordsKeySignedBy(label, account, key, st));
-};
+  proofOf: (entry: DirectoryEntry) => SeatProof | null,
+  leafOf: LeafOf,
+  founding: string | null,
+  retiredOnChain: RetiredOnChain,
+  invitedLeafOf?: (proposal: string) => string | null,
+  proposalMadeBy?: (invited: SignedSeatInvitation) => string | null
+): EntryJudge => ({
+  by: 'a-member',
+  retiredOnChain,
+  proofOf,
+  leafOf,
+  founding: typeof founding === 'string' ? founding.toLowerCase() : null,
+  ...(invitedLeafOf === undefined ? {} : { invitedLeafOf }),
+  ...(proposalMadeBy === undefined ? {} : { proposalMadeBy })
+});

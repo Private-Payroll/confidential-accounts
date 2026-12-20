@@ -2,7 +2,8 @@
  * A roster is filed without a signer who was removed: Bo's device files it again without Cy, so the vault-key index
  * counts the two seats that stay and a vault can be created.
  */
-import { companyKeyHere, rotateTheCompanyKeyHere } from 'vaults-web-shared/company-key-here.js';
+import { companyKeyHere } from 'vaults-web-shared/company-key-here.js';
+import { rotateTheCompanyKeyHere } from 'vaults-web-shared/company-key-sealed.js';
 import { fileTheRosterFollowedHere } from 'vaults-web-shared/roster-filed-here.js';
 import { rosterHere } from 'vaults-web-shared/roster-here.js';
 import { removeSignerOnDevice } from 'vaults-web-shared/signer-removed-on-device.js';
@@ -94,13 +95,11 @@ describe('A ROSTER IS FILED WITHOUT A SIGNER WHO WAS REMOVED', () => {
     /* RED WHEN: a secret run sealed to the seats that stay is refused after a removal. */
     expect(
       readerRefusalOf({
-        company: LABEL,
         account: ADDRESS,
         vault: VAULT,
-        readers,
-        roster,
-        seats: { ...seats, vault: { vault: VAULT, account: ADDRESS } },
-        directory: { ...directory, readers }
+        readers: seats.seats,
+        sealable: seats.seats,
+        seats: { ...seats, vault: { vault: VAULT, account: ADDRESS } }
       })
     ).toBeNull();
     expect(readers.sort()).toEqual(await routeReaders());

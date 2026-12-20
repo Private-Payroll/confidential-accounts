@@ -18,7 +18,7 @@ describe("the modules that must load without the ledger's WebAssembly", () => {
 
   it("loads the seat directory's judge, the service's directory route and the one rule for the seat bar without loading the ledger", async () => {
     /* RED WHEN: the judge, the route, or the rule a demotion or retirement is held to loads the ledger, so the service cannot judge one without its WebAssembly. */
-    const judge = await import('./seat-directory.js');
+    const judge = await import('./directory-filing-applied.js');
     const route = await import('../server/seat-directory-route.js');
     const rule = await import('midnight-identity/profile/records-key');
     expect(typeof judge.applyFiling).toBe('function');

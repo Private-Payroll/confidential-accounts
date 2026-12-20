@@ -1,35 +1,28 @@
-/**
- * THE PUBLIC PROVING FILES ARE FETCHED BEFORE A PROOF NEEDS THEM.
- *
- * The vault worker can be asked, with no proof under way, to fetch and check the
- * public parameters every circuit this app proves needs, and the keys of the
- * circuits a deposit proves. It reads the size of each circuit off the circuit
- * itself, asks for each size once, and reads everything through the same checked
- * source the prover and its threads use, so a file the service sends that is not
- * the published one is refused by name, as it would be at a proof, and a deposit
- * after the warm-up reads nothing from the network. The page's client and the
- * worker's handler carry the ask.
- */
-import { describe, expect, it } from 'vitest';
+// The public proving files are fetched before a proof needs them, through the same checked source the prover uses,
+// so a file that is not the published one is refused by name and a deposit after the warm-up reads no network.
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
-import { answerVaultAsk, provingWarmed, VAULT_ARTEFACT_BASE, type WorkerDeps } from './vault-worker-entry.js';
+import { describe, expect, it } from 'vitest';
+
+import { ACCOUNT_CIRCUITS_SERVED_TO_A_DEVICE, VAULT_CIRCUITS } from '../../../src/midnight/vault-contract.js';
+import { bodyField } from '../../../src/testing/answer-body.js';
 import { accountCircuitsBeside, networkCircuitsBeside } from './circuits-served-beside.js';
-import { vaultBuilderOver, type VaultAnswer } from './vault-worker-client.js';
 import {
+  type ArtefactSource,
   contractPins,
   httpKeyMaterialSource,
   MemoryArtefactCache,
   networkPins,
-  type ArtefactSource,
   type ProvingPins
 } from './key-material.js';
-import { provingOnWorkers, type ProofWorkerLike } from './vault-proof-workers.js';
-import { ACCOUNT_CIRCUITS_SERVED_TO_A_DEVICE, VAULT_CIRCUITS } from '../../../src/midnight/vault-contract.js';
+import { type ProofWorkerLike, provingOnWorkers } from './vault-proof-workers.js';
+import { vaultBuilderOver } from './vault-worker-client.js';
+import { answerVaultAsk, provingWarmed, VAULT_ARTEFACT_BASE } from './vault-worker-entry.js';
 
 const NETWORK = ['output', 'spend', 'sign'].map((c) => `midnight/zswap/${c}`);
 const EVERY_CIRCUIT = [...VAULT_CIRCUITS, ...ACCOUNT_CIRCUITS_SERVED_TO_A_DEVICE, ...NETWORK];
-const A_DEPOSITS_CIRCUITS = ['deposit', 'depositUnshielded', 'midnight/zswap/output'];
+/* RED WHEN: the account's removalCount, which a private deposit proves beside the vault's, is not warmed with it. */
+const A_DEPOSITS_CIRCUITS = ['deposit', 'depositUnshielded', 'removalCount', 'midnight/zswap/output'];
 
 /** A source that records what it was asked, and serves each circuit's size by its location. */
 const recordingSource = (
@@ -101,11 +94,7 @@ describe('warming the public parameters', () => {
     expect(r.paramsAsked).toEqual([12, 17, 15]);
   });
 
-  /*
-   * RED WHEN: a deposit asked for right after sign-in waits while the other
-   * circuits are read: any other circuit is asked for before a deposit's
-   * circuits, keys and parameters are all in hand.
-   */
+  // RED WHEN: any other circuit is asked for before a deposit's circuits, keys and parameters are all in hand.
   it('fetches everything a deposit proves with before it reads any other circuit', async () => {
     const sizes: Record<string, number> = {
       deposit: 15,
@@ -119,11 +108,12 @@ describe('warming the public parameters', () => {
     const theDeposits = A_DEPOSITS_CIRCUITS.flatMap((c) => [`ir ${c}`, `prover ${c}`, `verifier ${c}`]).concat([
       'params 11',
       'params 13',
+      'params 14',
       'params 15'
     ]);
     expect(firstOther).toBeGreaterThan(-1);
     expect([...r.inOrder.slice(0, firstOther)].sort()).toEqual([...theDeposits].sort());
-    expect(r.inOrder.slice(firstOther).filter((a) => a.startsWith('params '))).toEqual(['params 14', 'params 16']);
+    expect(r.inOrder.slice(firstOther).filter((a) => a.startsWith('params '))).toEqual(['params 16']);
   });
 
   /*
@@ -160,7 +150,7 @@ describe('warming the public parameters', () => {
     const served = (url: string) => new Response(url.includes('/params/') ? 'not published' : 'ir-ok');
     const source = httpKeyMaterialSource('https://service.example/keys', {
       pins,
-      fetchImpl: (async (url: string) => served(String(url))) as typeof fetch,
+      fetchImpl: async (url) => served(String(url)),
       digest: async (bytes) => (new TextDecoder().decode(bytes) === 'ir-ok' ? 'ir-ok' : 'other'),
       cache: {
         get: async () => null,
@@ -178,11 +168,7 @@ describe('warming the public parameters', () => {
 });
 
 describe('warming the keys a deposit proves with', () => {
-  /*
-   * RED WHEN: a circuit a deposit proves is left out of the warm-up, so a first
-   * deposit still waits on its key; or every circuit's key is fetched, hundreds
-   * of MB nobody asked for.
-   */
+  // RED WHEN: a circuit a deposit proves is left out of the warm-up, or every circuit's key is fetched.
   it('fetches the proving and verifying keys of exactly the circuits a deposit proves', async () => {
     const r = recordingSource(() => 14);
     await provingWarmed(r.source, sizeFromBytes);
@@ -214,17 +200,13 @@ describe('warming the keys a deposit proves with', () => {
   );
   const K = 14;
 
-  /**
-   * The vault worker's checked source over `cache`, built afresh as a reload of
-   * the page builds it, with a service that answers `serve` and a record of
-   * every file it was asked for.
-   */
+  // The vault worker's checked source over `cache`, built afresh as a page reload builds it, recording every file asked.
   const theWorkersSource = (cache: MemoryArtefactCache, serve: (url: string) => Uint8Array = servedAt) => {
     const fetched: string[] = [];
-    const fetchImpl = (async (url: string) => {
+    const fetchImpl: typeof fetch = async (url) => {
       fetched.push(String(url));
-      return new Response(serve(String(url)) as BodyInit);
-    }) as unknown as typeof fetch;
+      return new Response(new Uint8Array(serve(String(url))));
+    };
     const options = { cache, fetchImpl };
     const vault = httpKeyMaterialSource(B, {
       ...options,
@@ -244,22 +226,30 @@ describe('warming the keys a deposit proves with', () => {
   /** Where the ledger asks a vault's deposit to be proven: the vault's address, the circuit and its verifying key. */
   const atTheVault = (circuit: string) => `contract:${'54'.repeat(32)}/${circuit}?vk=${VAULT.expectedVk[circuit]}`;
 
+  /* What a proof thread's listener is handed: a message it said, or an error with no message. */
+  type SaidBy<T> = T extends { (t: 'message', l: infer M): void; (t: 'error', l: infer _E): void } ? M : never;
+  type Said = Parameters<SaidBy<ProofWorkerLike['addEventListener']>>[0];
+  type Heard = (e: Said & { message?: string }) => void;
   /** A proof thread that asks the vault worker for a circuit's keys and its parameters, as a thread proving does. */
   class AThread {
     static made: AThread[] = [];
-    readonly answers: Array<{ ok: boolean; error?: string }> = [];
-    private listeners: Array<(e: { data: unknown }) => void> = [];
+    readonly answers: { ok: boolean; error?: string }[] = [];
+    private listeners: Heard[] = [];
     constructor() {
       AThread.made.push(this);
     }
     postMessage(m: unknown): void {
-      if ((m as { op: string }).op === 'answer') this.answers.push(m as { ok: boolean });
+      if (bodyField(m, 'op') !== 'answer') return;
+      const error = bodyField(m, 'error');
+      this.answers.push({ ok: bodyField(m, 'ok') === true, ...(typeof error === 'string' ? { error } : {}) });
     }
-    addEventListener(type: string, l: (e: { data: unknown }) => void): void {
+    addEventListener(type: string, l: Heard): void {
       if (type === 'message') this.listeners.push(l);
     }
-    terminate(): void {}
-    says(data: unknown): void {
+    terminate(): void {
+      return undefined;
+    }
+    says(data: Said['data']): void {
       for (const l of this.listeners) l({ data });
     }
   }
@@ -270,17 +260,12 @@ describe('warming the keys a deposit proves with', () => {
   /** Proves each location on the proof threads over `source`, each thread asking for that circuit's keys and parameters. */
   const provedOnThreads = async (source: ArtefactSource, locations: readonly string[]) => {
     AThread.made = [];
-    const provider = provingOnWorkers(
-      source,
-      () => new AThread() as unknown as ProofWorkerLike,
-      undefined,
-      locations.length
-    );
+    const provider = provingOnWorkers(source, (): ProofWorkerLike => new AThread(), undefined, locations.length);
     const proofs = locations.map((l) => provider.prove(new Uint8Array([1]), l));
     await settle();
     AThread.made.forEach((t, i) => {
       t.says({ op: 'ready' });
-      t.says({ op: 'lookupKey', askId: 0, keyLocation: locations[i] });
+      t.says({ op: 'lookupKey', askId: 0, keyLocation: locations[i]! });
       t.says({ op: 'getParams', askId: 1, k: K });
     });
     await settle();
@@ -290,11 +275,7 @@ describe('warming the keys a deposit proves with', () => {
     return answers;
   };
 
-  /*
-   * RED WHEN: after the warm-up, a private or a public deposit's proof still
-   * downloads a key, a circuit or its parameters, here or after the page is
-   * opened again; or the proof threads read other files than the warm-up kept.
-   */
+  // RED WHEN: after the warm-up, a deposit's proof downloads any file, here or after the page is opened again.
   it('a deposit proven after the warm-up fetches no file from the network, after a reload too', async () => {
     const cache = new MemoryArtefactCache();
     const warm = theWorkersSource(cache);
@@ -368,7 +349,9 @@ describe('warming the keys a deposit proves with', () => {
 
 describe('the worker and its client carry the ask', () => {
   const asked: unknown[] = [];
-  const deps = (warmed: () => Promise<void>) => ({ provingWarmed: warmed }) as unknown as WorkerDeps;
+  // The worker's loaded modules stood in by the one this ask reads, handed in as the worker's own loader could.
+  const answerWith = (warmed: () => Promise<void>, ask: unknown): Promise<unknown> =>
+    Reflect.apply(answerVaultAsk, undefined, [async () => ({ provingWarmed: warmed }), ask]);
 
   /*
    * RED WHEN: the worker answers the ask without having fetched anything, or
@@ -376,12 +359,11 @@ describe('the worker and its client carry the ask', () => {
    */
   it('answers once the worker has fetched and checked the files', async () => {
     let done = false;
-    const answer = await answerVaultAsk(
-      async () =>
-        deps(async () => {
-          await Promise.resolve();
-          done = true;
-        }),
+    const answer = await answerWith(
+      async () => {
+        await Promise.resolve();
+        done = true;
+      },
       { id: 7, network: 'undeployed', ask: 'warm-proving' }
     );
     expect(answer).toEqual({ id: 7, ok: true, ask: 'warm-proving' });
@@ -393,16 +375,15 @@ describe('the worker and its client carry the ask', () => {
    * as ready when the worker said it could not fetch them.
    */
   it('is asked by the page as one ask, and carries a refusal back', async () => {
-    const listeners: Array<(e: { data: unknown }) => void> = [];
-    let warm: () => Promise<void> = async () => {};
+    const listeners: ((e: { data: unknown }) => void)[] = [];
+    let warm: () => Promise<void> = async () => undefined;
     const client = vaultBuilderOver(
       {
         postMessage: (m) => {
           asked.push(m);
-          void answerVaultAsk(async () => deps(warm), m as never).then(
-            (a: VaultAnswer) => listeners.forEach((l) => l({ data: structuredClone(a) })),
-            (e: Error) =>
-              listeners.forEach((l) => l({ data: { id: (m as { id: number }).id, ok: false, error: e.message } }))
+          void answerWith(warm, m).then(
+            (a) => listeners.forEach((l) => l({ data: structuredClone(a) })),
+            (e: Error) => listeners.forEach((l) => l({ data: { id: bodyField(m, 'id'), ok: false, error: e.message } }))
           );
         },
         addEventListener: (_t, l) => {

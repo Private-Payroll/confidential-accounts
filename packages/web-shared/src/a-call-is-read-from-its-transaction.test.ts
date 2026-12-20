@@ -1,14 +1,10 @@
-/**
- * **WHICH PROPOSAL EACH CALL TO THE ACCOUNT RAISED OR CLOSED, READ FROM ITS TRANSACTION'S BYTES.**
- *
- * What is real here: the compiled account, its circuits run by the simulator, the operations each call ran as the
- * runtime recorded them, split, bound and serialised by the installed ledger into a transaction, and that ledger
- * reading the bytes back. What is the test's: no proof is made, so the bytes carry the `pre-proof` marker and are read
- * with it, the rest of the form being the chain's (signed, bound).
- */
-import { describe, expect, it } from 'vitest';
-import * as L from '@midnightntwrk/ledger-v9';
+// Which proposal each call to the account raised or closed, read from its transaction's bytes: the compiled account
+// and the installed ledger are real, and no proof is made, so the bytes carry the pre-proof marker.
 import * as runtime from '@midnight-ntwrk/compact-runtime';
+import * as L from '@midnightntwrk/ledger-v9';
+import { describe, expect, it } from 'vitest';
+
+import ACCOUNT_INFO from '../../../contracts/managed/compiler/contract-info.json' with { type: 'json' };
 import { ledger as accountReader } from '../../../contracts/managed/contract/index.js';
 import {
   AccountSimulator,
@@ -17,7 +13,8 @@ import {
   privateStateFor,
   transactionOfCalls
 } from '../../../contracts/test/simulator.js';
-import { callsOnTheAccountIn, OPEN_PROPOSALS_FIELD, type CallOnTheAccount } from './governed-call-builder.js';
+import { type CallOnTheAccount, callsOnTheAccountIn } from './governed-call-builder.js';
+import { fieldPathsOf } from './ledger-field-paths.js';
 
 const A = privateStateFor(1);
 const B = privateStateFor(2);
@@ -26,7 +23,7 @@ const unproven = {
   ledger: {
     Transaction: {
       deserialize: (s: string, _p: string, b: string, raw: Uint8Array) =>
-        (L as any).Transaction.deserialize(s, 'pre-proof', b, raw)
+        Reflect.apply(L.Transaction.deserialize, L.Transaction, [s, 'pre-proof', b, raw])
     }
   }
 };
@@ -38,28 +35,33 @@ const read = (raw: Uint8Array, account: string) =>
   }));
 
 describe('A CALL TO THE ACCOUNT, READ FROM ITS TRANSACTION', () => {
-  it("THE FIELD READ AS THE OPEN PROPOSALS IS THE ONE THE COMPILED ACCOUNT'S OWN READER READS THEM FROM", async () => {
+  it("THE PATH READ AS THE PROPOSALS IS THE ONE THE COMPILED ACCOUNT'S OWN READER READS THEM FROM", async () => {
     const sim = await AccountSimulator.liveAccount([A, B], 2n);
-    const RT = runtime as any;
-    const fields = (sim.contractStateForCall as any).data.state.asArray() as unknown[];
     const key = new Uint8Array(32).fill(9);
-    const bytes32 = new RT.CompactTypeBytes(32);
-    /* Each slot in turn holds a map naming `key`; the slots where the compiled reader then finds it open. */
-    const slots = fields.flatMap((_, k) => {
-      const map = new RT.StateMap().insert(
-        { value: bytes32.toValue(key), alignment: bytes32.alignment() },
-        RT.StateValue.newNull()
+    const bytes32 = new runtime.CompactTypeBytes(32);
+    const map = new runtime.StateMap().insert(
+      { value: bytes32.toValue(key), alignment: bytes32.alignment() },
+      runtime.StateValue.newNull()
+    );
+    /* The state with the map naming `key` in place of whatever is at `path`. */
+    const withMapAt = (at: runtime.StateValue, path: readonly number[]): runtime.StateValue => {
+      if (path.length === 0) return runtime.StateValue.newMap(map);
+      const [here, ...rest] = path;
+      return (at.asArray() ?? []).reduce(
+        (out, f, i) => out.arrayPush(i === here ? withMapAt(f, rest) : f),
+        runtime.StateValue.newArray()
       );
-      let state = RT.StateValue.newArray();
-      for (const [i, f] of fields.entries()) state = state.arrayPush(i === k ? RT.StateValue.newMap(map) : f);
+    };
+    const paths = fieldPathsOf(ACCOUNT_INFO);
+    const found = paths.filter(({ path }) => {
       try {
-        return (accountReader(new RT.ChargedState(state)) as any).openProposals.member(key) ? [k] : [];
+        return accountReader(withMapAt(sim.contractStateForCall.data.state, path)).proposals.member(key);
       } catch {
-        return [];
+        return false;
       }
     });
-    /* RED WHEN: the field the device reads a call's raises and closes from is not the compiled account's open proposals. */
-    expect(slots).toEqual([OPEN_PROPOSALS_FIELD]);
+    /* RED WHEN: the path the device reads a call's raises and closes from is not the compiled account's proposals. */
+    expect(found.map((f) => f.name)).toEqual(['proposals']);
   });
 
   it("A RAISE OPENS ITS PROPOSAL, AN APPROVAL OPENS AND CLOSES NOTHING, A WITHDRAWAL CLOSES IT, AND ANOTHER CONTRACT'S CALL IS NOT THE ACCOUNT'S", async () => {

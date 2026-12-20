@@ -3,8 +3,8 @@
  * Warning: never imported by a module the page loads (it reaches the contract's WebAssembly runtime); one-wiring-point.test.ts holds that.
  */
 import { type FinalizedTx, LedgerTransaction } from '@midnightntwrk/midnight-js-types';
+import { newestManifestOf } from 'midnight-identity/wallet/released-versions';
 
-import { WRITE_OVERDUE_AFTER_MS } from '../core/chain-write-bound.js';
 import type { Hex } from '../core/crypto.js';
 import { NothingWasSent, saysNothingWasSent } from '../core/jobs.js';
 import type {
@@ -15,7 +15,6 @@ import type {
   LedgerRecord,
   LedgerStatus,
   PaymentsAmong,
-  SignerRef,
   TxRef,
   VaultTxArrival,
   VaultTxSent,
@@ -25,6 +24,7 @@ import type {
 import { shownAddress, shownAddressesIn } from '../core/networks.js';
 import { messageOf } from '../core/what-was-thrown.js';
 import { refuseInACompanyTransaction } from '../db/postgres-store.js';
+import type { SubmittedTransaction } from '../midnight/account-deploy.js';
 import { MidnightCommitments } from '../midnight/commitments.js';
 import { FeeRefused } from '../midnight/fee-ceiling.js';
 import { type FeeSponsor, type MidnightConfig, MidnightLedger, MidnightProofSystem } from '../midnight/ledger.js';
@@ -37,13 +37,27 @@ import {
 import { FileSealedStateStore } from '../midnight/sealed-store.js';
 import { feeAnswerCodeOf, FeeNotPaid } from '../midnight/sponsor.js';
 import { type ContractBook } from './account-contract.js';
+import {
+  isOverdue,
+  type LaneClock,
+  laneOf,
+  lanes,
+  type Queued,
+  REAL_CLOCK,
+  refusalBehindOverdueWrite,
+  refuseQueued,
+  type Running,
+  secondsOf
+} from './chain-write-lane.js';
 import type { Deployment } from './deployment.js';
+import { HANDED_BACK_FOR_MS, settledByTheChain } from './handed-back-booking.js';
 import {
   readFinishedTransaction,
   readProvenTransaction,
   refusalForProven,
   refusalUnlessOnlyACallTo
 } from './proven-submission.js';
+import { noCustomer, noSponsor, refuseUnwired } from './unwired-seats.js';
 import { refusalForCapability, type WriteCapability } from './write-capability.js';
 
 export {
@@ -52,148 +66,6 @@ export {
   SLOWEST_RECORDED_WRITE_MS,
   WRITE_OVERDUE_AFTER_MS
 } from '../core/chain-write-bound.js';
-
-// The fee-payer seat filled when this deployment has nobody to pay: never null, and every member refuses, so a
-// future reader of the seat is told why in words rather than dereferencing nothing.
-const noSponsor = (refusal: string): FeeSponsor => ({
-  /* What a description reads, so the filled seat is not reported as somebody paying. */
-  paysNothing: true,
-  addFeeAndFinalise: async () => Promise.reject(new Error(refusal)),
-  submit: async () => Promise.reject(new Error(refusal)),
-  release: async () => {
-    /* Succeeds: nothing was booked, and refusing here would put a second error on the cleanup path. */
-  },
-  payingFor: () => {
-    /* A record, not an action; refusing would put a second error in front of the real one. */
-  },
-  capacity: async () =>
-    Promise.reject(
-      new Error(
-        "the fee sponsor's remaining capacity is not available on this deployment: " +
-          'nothing is wired to pay fees, so there is no balance to report'
-      )
-    )
-});
-
-// The customer seat filled when this deployment cannot write: every member refuses, so nothing is ever balanced here.
-const noCustomer = (refusal: string): CustomerWallet => ({
-  coinPublicKey: () => {
-    throw new Error(refusal);
-  },
-  encryptionPublicKey: () => {
-    throw new Error(refusal);
-  },
-  balanceOwnLegs: async () => Promise.reject(new Error(refusal)),
-  release: async () => Promise.resolve()
-});
-
-// For what is not a write and still cannot be done here, so the refusal does not blame a missing wallet.
-const refuseUnwired = (what: string, why: string): Promise<never> =>
-  Promise.reject(new Error(`${what} is not available on this deployment: ${why}`));
-
-/** The clock a lane is judged by; only a test passes another. */
-export interface LaneClock {
-  readonly now: () => number;
-  readonly overdueAfterMs: number;
-}
-const REAL_CLOCK: LaneClock = { now: () => Date.now(), overdueAfterMs: WRITE_OVERDUE_AFTER_MS };
-
-/** The write a fee payer is busy with. */
-interface Running {
-  readonly what: string;
-  readonly startedAt: number;
-  readonly clock: LaneClock;
-  overdue: boolean;
-  timer: ReturnType<typeof setTimeout> | undefined;
-}
-
-/** A write waiting its turn, and how to turn it away. */
-interface Queued {
-  readonly what: string;
-  readonly refuse: (e: Error) => void;
-  gaveUp: boolean;
-}
-
-/** One lane per fee payer: `tail` settles when everything queued so far is done, `running` is under way, `queued` waits. */
-interface Lane {
-  tail: Promise<void>;
-  running: Running | null;
-  readonly queued: Set<Queued>;
-}
-
-/** The lane each fee payer's writes go through (`ChainLedger.write` says why); weak, so an unheld fee payer is not kept. */
-const lanes = new WeakMap<FeeSponsor, Lane>();
-
-const laneOf = (payer: FeeSponsor): Lane => {
-  let lane = lanes.get(payer);
-  if (!lane) {
-    lane = { tail: Promise.resolve(), running: null, queued: new Set() };
-    lanes.set(payer, lane);
-  }
-  return lane;
-};
-
-/** How long a handed-back transaction's booking waits, after its deadline, before the chain is asked again. */
-const ASK_THE_CHAIN_AGAIN_MS = 30_000;
-
-/** How far ahead a transaction handed back to be submitted elsewhere may land: whoever is handed it submits at once. */
-const HANDED_BACK_FOR_MS = 4 * 60_000;
-
-// A handed-back booking is settled by the chain, never by the clock: released only when the fee payer's read says it can
-// no longer land, dropped when it shows, so DUST a transaction may yet spend is never marked free.
-const settledByTheChain = (payer: FeeSponsor, finalised: unknown, deadline: Date): void => {
-  const landed = payer.landed;
-  if (landed === undefined) return;
-  const ask = (wait: number): void => {
-    const t = setTimeout(
-      () => {
-        void landed
-          .call(payer, finalised, deadline)
-          .catch(() => null)
-          .then(async (shown) => {
-            if (shown === true) return;
-            if (shown === false) {
-              try {
-                await payer.release(finalised);
-                return;
-              } catch {
-                /* asked again below */
-              }
-            }
-            ask(ASK_THE_CHAIN_AGAIN_MS);
-          });
-      },
-      Math.max(0, wait)
-    );
-    t.unref?.();
-  };
-  ask(deadline.getTime() - Date.now());
-};
-
-const isOverdue = (r: Running): boolean => r.overdue || r.clock.now() - r.startedAt >= r.clock.overdueAfterMs;
-
-const secondsOf = (r: Running): number => Math.max(0, Math.floor((r.clock.now() - r.startedAt) / 1000));
-
-// It reaches whoever made the later write, so it says their request did nothing, when to retry, and what would make it worse.
-const refusalBehindOverdueWrite = (what: string, r: Running): string =>
-  `${what} was not started, and nothing was spent on it: this deployment's fee payer is still ` +
-  `busy with an earlier write (${r.what}, running since ${new Date(r.startedAt).toISOString()}, ` +
-  `${secondsOf(r)} seconds), longer than a write is expected to take. Nothing else is sent ` +
-  'through that wallet until it finishes, so that no fee is recorded against the wrong ' +
-  'company. Try this again once the health check no longer shows a write in flight - but if ' +
-  'the earlier write was yours, find out first whether it reached the chain, because if it did, ' +
-  'trying again does it a second time. Stopping the server does not undo a write that has ' +
-  'already been sent, and a company being opened would then reach the chain with no record ' +
-  'here, so whoever runs the server should find out whether it landed before stopping it.';
-
-/** Turns away everything queued behind a write that has become overdue. */
-const refuseQueued = (lane: Lane, r: Running): void => {
-  for (const q of lane.queued) {
-    q.gaveUp = true;
-    q.refuse(new Error(refusalBehindOverdueWrite(q.what, r)));
-  }
-  lane.queued.clear();
-};
 
 // The same error with every node address shown without its query, where the network's project token travels;
 // its class, marks and code are untouched.
@@ -211,22 +83,6 @@ function withShownAddresses(e: unknown): unknown {
 const isSerializable = (v: unknown): v is Serializable =>
   typeof v === 'object' && v !== null && 'serialize' in v && typeof v.serialize === 'function';
 
-// The device's transaction as something the providers can seal, refused with nothing sent when it cannot write itself out again.
-const transactionOrRefuse = (tx: unknown): Serializable => {
-  if (!isSerializable(tx)) {
-    throw new NothingWasSent('the transaction this device sent could not be read as one, so nothing was sent.');
-  }
-  return tx;
-};
-
-// The device's proven transaction bound here, refused with nothing sent when it is not one that binds.
-const boundHere = (tx: unknown): unknown => {
-  if (typeof tx !== 'object' || tx === null || !('bind' in tx) || typeof tx.bind !== 'function') {
-    throw new NothingWasSent('the transaction this device sent cannot be bound here, so nothing was sent.');
-  }
-  return tx.bind();
-};
-
 /** What the chain ledger reads and writes through on the ledger underneath it. */
 export type LedgerUnderneath = Pick<
   MidnightLedger,
@@ -239,13 +95,6 @@ export type LedgerUnderneath = Pick<
   | 'paidOnceAmong'
   | 'fetch'
   | 'open'
-  | 'propose'
-  | 'proposeRun'
-  | 'approve'
-  | 'cancel'
-  | 'removeSigner'
-  | 'setThreshold'
-  | 'setVaultThreshold'
 >;
 
 /**
@@ -408,38 +257,6 @@ export class ChainLedger implements Ledger {
     return this.write(accountId, 'opening an account', () => this.inner.open(accountId, opening));
   }
 
-  propose(...args: Parameters<Ledger['propose']>): Promise<TxRef> {
-    return this.write(args[0], 'raising a round', () => this.inner.propose(...args));
-  }
-
-  proposeRun(...args: Parameters<Ledger['proposeRun']>): ReturnType<Ledger['proposeRun']> {
-    return this.write(args[0], 'raising a payroll round', () => this.inner.proposeRun(...args)) as ReturnType<
-      Ledger['proposeRun']
-    >;
-  }
-
-  approve(accountId: string, proposalId: Hex, by: SignerRef): Promise<TxRef> {
-    return this.write(accountId, 'approving a round', () => this.inner.approve(accountId, proposalId, by));
-  }
-
-  cancel(accountId: string, proposalId: Hex, by: SignerRef): Promise<TxRef> {
-    return this.write(accountId, 'cancelling a round', () => this.inner.cancel(accountId, proposalId, by));
-  }
-
-  removeSigner(accountId: string, removedLeaf: Hex, proposalId: Hex, by: SignerRef): Promise<TxRef> {
-    return this.write(accountId, 'removing a signer', () =>
-      this.inner.removeSigner(accountId, removedLeaf, proposalId, by)
-    );
-  }
-
-  setThreshold(...args: Parameters<Ledger['setThreshold']>): Promise<TxRef> {
-    return this.write(args[0], 'changing the approval threshold', () => this.inner.setThreshold(...args));
-  }
-
-  setVaultThreshold(...args: Parameters<Ledger['setVaultThreshold']>): Promise<TxRef> {
-    return this.write(args[0], "changing a vault's approval threshold", () => this.inner.setVaultThreshold(...args));
-  }
-
   /**
    * Pays for and sends a vault transaction a signer's device built, refused with `check`'s sentence until it answers null, the fee payer adding only DUST.
    * @throws marked as nothing sent for every failure before the submission or a refusal at the node's admission; any other submission failure may have landed.
@@ -449,8 +266,8 @@ export class ChainLedger implements Ledger {
     what: string,
     arrival: VaultTxArrival,
     bytes: Uint8Array,
-    check: (tx: unknown) => string | null | Promise<string | null>,
-    read: (bytes: Uint8Array) => Promise<unknown>,
+    check: (tx: SubmittedTransaction) => string | null | Promise<string | null>,
+    read: (bytes: Uint8Array) => Promise<SubmittedTransaction>,
     sending: WriteStart = {}
   ): Promise<VaultTxSent> {
     let submitting = false;
@@ -481,8 +298,8 @@ export class ChainLedger implements Ledger {
     what: string,
     arrival: VaultTxArrival,
     bytes: Uint8Array,
-    check: (tx: unknown) => string | null | Promise<string | null>,
-    read: (bytes: Uint8Array) => Promise<unknown>
+    check: (tx: SubmittedTransaction) => string | null | Promise<string | null>,
+    read: (bytes: Uint8Array) => Promise<SubmittedTransaction>
   ): Promise<FeeAdded> {
     return this.write(accountId, what, async () => {
       const { payer, finalised, transactionHash, deadline, booking } = await this.paidFor(
@@ -524,8 +341,8 @@ export class ChainLedger implements Ledger {
     what: string,
     arrival: VaultTxArrival,
     bytes: Uint8Array,
-    check: (tx: unknown) => string | null | Promise<string | null>,
-    read: (bytes: Uint8Array) => Promise<unknown>,
+    check: (tx: SubmittedTransaction) => string | null | Promise<string | null>,
+    read: (bytes: Uint8Array) => Promise<SubmittedTransaction>,
     handBack = false
   ): Promise<{
     payer: FeeSponsor;
@@ -534,7 +351,7 @@ export class ChainLedger implements Ledger {
     deadline: Date;
     booking: string | null;
   }> {
-    let tx: unknown;
+    let tx: SubmittedTransaction;
     try {
       tx = await read(bytes);
     } catch {
@@ -545,7 +362,7 @@ export class ChainLedger implements Ledger {
     const refusal = await check(tx);
     if (refusal !== null) throw new NothingWasSent(refusal);
     /* Only a depositor's wallet binds and signs what it finished; everything else a device sends is bound here. */
-    const bound = arrival === 'finished-by-the-depositor' ? tx : boundHere(tx);
+    const bound = arrival === 'finished-by-the-depositor' ? tx : tx.bind();
     const deadline = new Date(Date.now() + (handBack ? HANDED_BACK_FOR_MS : 20 * 60_000));
     const payer = this.payer!;
     let finalised: unknown;
@@ -579,7 +396,7 @@ export class ChainLedger implements Ledger {
   submitProven(
     accountId: string,
     proven: Uint8Array,
-    read: (bytes: Uint8Array) => Promise<unknown> = readProvenTransaction
+    read: (bytes: Uint8Array) => Promise<SubmittedTransaction> = readProvenTransaction
   ): Promise<TxRef> {
     return this.sendProven(accountId, proven, read, null);
   }
@@ -592,7 +409,7 @@ export class ChainLedger implements Ledger {
     {
       read = readProvenTransaction,
       started
-    }: WriteStart & { readonly read?: (bytes: Uint8Array) => Promise<unknown> } = {}
+    }: WriteStart & { readonly read?: (bytes: Uint8Array) => Promise<SubmittedTransaction> } = {}
   ): Promise<TxRef> {
     return this.sendProven(accountId, proven, read, circuit, started);
   }
@@ -600,7 +417,7 @@ export class ChainLedger implements Ledger {
   private sendProven(
     accountId: string,
     proven: Uint8Array,
-    read: (bytes: Uint8Array) => Promise<unknown>,
+    read: (bytes: Uint8Array) => Promise<SubmittedTransaction>,
     only: string | null,
     started?: () => Promise<void>
   ): Promise<TxRef> {
@@ -625,7 +442,7 @@ export class ChainLedger implements Ledger {
         // refused between the two is released below.
         const providers = sponsoredProviders(this.company!, this.payer!);
         try {
-          const unbound = LedgerTransaction.seal('v9', 'Unbound', transactionOrRefuse(tx));
+          const unbound = LedgerTransaction.seal('v9', 'Unbound', tx);
           let finalised: FinalizedTx;
           try {
             finalised = await providers.walletProvider.balanceTx(unbound);
@@ -655,7 +472,9 @@ export class ChainLedger implements Ledger {
 }
 
 /** How a vault transaction a device sent is read: bound and signed when a depositor's wallet finished it, proven and unbound otherwise. */
-export const vaultTransactionReader = (arrival: VaultTxArrival): ((bytes: Uint8Array) => Promise<unknown>) =>
+export const vaultTransactionReader = (
+  arrival: VaultTxArrival
+): ((bytes: Uint8Array) => Promise<SubmittedTransaction>) =>
   arrival === 'finished-by-the-depositor' ? readFinishedTransaction : readProvenTransaction;
 
 /** The configuration the ledger takes, derived from the deployment and nowhere else. */
@@ -691,6 +510,7 @@ export function chainLedger(d: Deployment, book: ContractBook, capability?: Writ
           capability?.customer ?? noCustomer(refusal ?? 'nothing is wired to balance writes on this deployment'),
         sponsor: capability?.sponsor ?? nobodyPays,
         artifactsPath: d.zkConfigPath,
+        expectedManifestHash: newestManifestOf('account'),
         privateStateId: d.privateStateId,
         // Only a write unlocks the private state store; it refuses with its own cause, so it stays true if reached elsewhere.
         storagePassword:
@@ -701,8 +521,6 @@ export function chainLedger(d: Deployment, book: ContractBook, capability?: Writ
               'no key is wired to unlock it, and this deployment writes nothing that would need it'
             ))
       }),
-    // A deployment that cannot write leaves the compiled contract absent rather than half built.
-    capability?.compiled,
     // Opening needs this bag: where the founding signer's deploy writes its address, and who may maintain the contract.
     // Accounts are deployed from the founding signer's browser, so this ledger is given no key to deploy under.
     capability && {

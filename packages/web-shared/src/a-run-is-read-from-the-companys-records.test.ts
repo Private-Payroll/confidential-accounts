@@ -6,14 +6,16 @@ import { pureCircuits } from '../../../contracts/managed/contract/index.js';
 import { newStateBlinding, sealState } from '../../../src/core/account.js';
 import {
   canonical,
+  fromHex,
   type Hex,
   newSigningKeypair,
   newSymmetricKey,
   seal,
-  type Sealed
+  type Sealed,
+  toHex
 } from '../../../src/core/crypto.js';
 import { CREATED_BEFORE_SIGNED_STATE, openStateRecord, signedFoundingState } from '../../../src/core/founding-state.js';
-import { signProposalFiling } from '../../../src/core/proposal-filing.js';
+import { CLOCK_AHEAD_SECONDS, signProposalFiling } from '../../../src/core/proposal-filing.js';
 import { signRunFiling } from '../../../src/core/run-filing.js';
 import { factsOfThePaid, proposalListOf, runLegOf } from '../../../src/core/run-legs.js';
 import { openRecord, sealRecord } from '../../../src/core/sealed-records.js';
@@ -25,6 +27,11 @@ import type {
   SealedProposal,
   SealedRun
 } from '../../../src/core/types.js';
+import { assetBlindingOf } from '../../../src/midnight/commitments.js';
+import { newNonceSecret } from '../../../src/midnight/company-nonce-secret.js';
+import { sealingKeyPairOf, sealPayKeyTo } from '../../../src/midnight/on-chain-seal.js';
+import { payKeyOpenerOf } from '../../../src/midnight/on-chain-seal-opened.js';
+import { payKeyCommitmentOf } from '../../../src/midnight/pay-key-commitment.js';
 import type { RecordsAsked } from '../../../src/midnight/records-held.js';
 import { type SealedCompanyRecord, signCompanyFiling } from '../../../src/midnight/sealed-record-wire.js';
 import { aPerson } from '../../../src/testing/a-person.js';
@@ -32,6 +39,7 @@ import { holdersAdopting } from '../../../src/testing/account-holders-adopting.j
 import { registryWithTestPrivateForms, TEST_TOKEN } from '../../../src/testing/assets.js';
 import { accountAddressFrom } from '../../../src/testing/branded-ids.js';
 import { noOneOffsHere } from '../../../src/testing/no-one-offs.js';
+import { payKeysReadOff } from '../../../src/testing/pay-keys-a-wallet-reads-off-the-chain.js';
 import { payeeFor } from '../../../src/testing/payees.js';
 import {
   anchoredOver,
@@ -41,6 +49,7 @@ import {
   heldServing,
   noRoundHeld
 } from '../../../src/testing/record-tree-double.js';
+import { foundedOnChainHere } from './founding-seat-here.js';
 import { RecordWithheld } from './http-sealed-pool-store.js';
 import { payrollRoundsHere, roundClosesAtHere, unheldPastItsWindow } from './payroll-rounds-here.js';
 import type { PeopleHere } from './people-on-device.js';
@@ -48,22 +57,30 @@ import { factsHere, RAISE_CHECKS } from './raise-checks-here.js';
 import {
   believedProposalIdsOnChainHere,
   type CompanyRecordsHere,
+  payKeyAt,
+  payKeysHere,
   RunNotReadHere,
   runRebuiltHere,
   standingOnChainHere
 } from './run-rebuilt-here.js';
 import type { DirectoryHere } from './vault-page-doors.js';
-import { foundedOnChainHere } from './vault-page-doors.js';
 
 const CO = 'acc_1';
 const KEY = newSymmetricKey();
 const SEAT = '4e'.repeat(32);
+const ACCOUNT_HEX = 'ac'.repeat(32) as Hex;
 const COMMITTEE = { tag: 'schnorr', value: '7a'.repeat(32) };
 const founder = newSigningKeypair();
 const LEG = runLegOf(TEST_TOKEN, 'shielded');
 /** A sealed body no test here opens: a filing's signature covers it as bytes. */
 const NOT_OPENED: Sealed = { iv: '00', tag: '00', body: '00' };
-const STATE = signedFoundingState(CO, sealState({ entries: [] }, newStateBlinding(), KEY, 0), founder.secret);
+/** The company's first pay key, the one its state carries and the chain commits to at epoch 0. */
+const PAY_KEY = `${'2a'.repeat(31)}00` as Hex;
+const STATE = signedFoundingState(
+  CO,
+  sealState({ entries: [] }, newStateBlinding(assetBlindingOf, PAY_KEY), KEY, 0),
+  founder.secret
+);
 
 const person = (id: string, n: string): RosterEmployee =>
   aPerson({
@@ -171,7 +188,7 @@ const PAID_LEG: RunPayout = {
   leaves: [],
   facts: RECORDED,
   runId: `run_aaaaaaaaaaa1:${LEG}`,
-  epoch: 0,
+  payKeyEpoch: 0,
   retries: [
     {
       originalIndices: [1],
@@ -180,6 +197,8 @@ const PAID_LEG: RunPayout = {
       opensAt: 1_900_000_000n,
       closesAt: 1_900_600_000n,
       vault: '99'.repeat(32),
+      payKeyEpoch: 0,
+      leaves: [],
       proposalId: 'prp_2',
       proposedBy: 's',
       at: 'now'
@@ -262,7 +281,8 @@ const here = async (o: Founding = {}): Promise<DirectoryHere> => {
     },
     another: new Set<string>(),
     at: () => null,
-    leafOf: () => null
+    leafOf: () => null,
+    retiredOnChain: () => null
   };
   return { ...believed, records: await heldEntering(CO, [], o.founded ?? FOUNDED, believed) };
 };
@@ -295,9 +315,18 @@ const records = (
       roundIdentity: pureCircuits,
       /* A chain that has paid nobody and holds nothing open, as the person's own wallet reads it. */
       payments: {
+        payKeyCircuits: pureCircuits,
         paidOnceOf: pureCircuits.paidOnceOf,
         paidMovementOf: pureCircuits.paidMovementOf,
-        read: async () => ({ payKeyCommitment: null, held: [], openRounds: [], entries: 0 })
+        read: async () => ({
+          payKeyCommitments: [payKeyCommitmentOf(PAY_KEY)],
+          payKeyLinks: ['00'.repeat(32)],
+          payKeyWraps: [],
+          held: [],
+          heldBefore: [],
+          openRounds: [],
+          entries: 0
+        })
       },
       policy: async () => ({ limitsByRole: {} }),
       registry: registryWithTestPrivateForms()
@@ -325,9 +354,8 @@ const firstAnchorNaming = (
 describe('A RUN READ HERE FOR APPROVAL', () => {
   it('IS THE LEG THE PROPOSAL RAISED, PAID TO THE PEOPLE THIS DEVICE BELIEVES, FROM THE STATE THE FOUNDING SEAT SIGNED', async () => {
     const { made } = await runRebuiltHere(records(), CO, 'prp_1', KEY);
-    const blinding = openStateRecord(STATE, KEY).blinding;
-    /* RED WHEN: the seeds or the pay-record key come from anywhere but the signed state. */
-    expect([made.seeds, made.payKey]).toEqual([blinding.payoutSeeds, blinding.payRecordKey]);
+    /* RED WHEN: the pay key of the chain's first epoch comes from anywhere but the signed state. */
+    expect(made.payKeys).toEqual([openStateRecord(STATE, KEY).blinding.payRecordKey]);
     /* RED WHEN: the people paid, their amounts or their addresses are not what the leg records it pays. */
     expect(made.facts.map((f) => [f.amount, f.payee])).toEqual([
       [100n, ALI.address],
@@ -339,13 +367,59 @@ describe('A RUN READ HERE FOR APPROVAL', () => {
       { person: 'p2', month: '2026-09', kind: 'salary', occurrence: 0 }
     ]);
     expect([made.identity, made.asset, made.opensAt, made.closesAt, made.required, made.retry]).toEqual([
-      { accountId: CO, runId: `run_aaaaaaaaaaa1:${LEG}`, epoch: 0 },
+      { accountId: CO, runId: `run_aaaaaaaaaaa1:${LEG}`, payKeyEpoch: 0 },
       TEST_TOKEN,
       '1800000000',
       '1800600000',
       '1',
       undefined
     ]);
+  });
+
+  it("A LATER SEAT OPENS THE NEWEST PAY KEY FROM ITS OWN WRAP, THE REST THROUGH THE CHAIN'S LINKS", async () => {
+    const rotatedKey = newNonceSecret();
+    const seat = sealingKeyPairOf(new Uint8Array(32).fill(9));
+    const at = { account: ACCOUNT_HEX, leaf: SEAT as Hex };
+    const sealedOf = (key: Hex) =>
+      toHex(sealPayKeyTo({ account: at.account, seat: at.leaf, key, sealingKey: seat.publicKey }));
+    const wrap = sealedOf(rotatedKey);
+    /* The service withholds the founding record, and the seat holds no copy in the change: only the chain. */
+    const r = records({ state: null });
+    const chain = {
+      ...r,
+      payments: {
+        ...r.payments,
+        read: async () => ({ ...(await r.payments.read([])), ...payKeysReadOff([PAY_KEY, rotatedKey], [wrap]) }),
+        ownPayKey: payKeyOpenerOf(seat.secretKey, at)
+      }
+    };
+    /* RED WHEN: the seat's own wrap on the chain is not read, so a later seat cannot raise, approve or pay. */
+    expect(await payKeysHere(chain, CO, KEY)).toEqual({
+      payKeys: [PAY_KEY, rotatedKey],
+      assetBlinding: toHex(pureCircuits.assetBlindingOf(fromHex(PAY_KEY)))
+    });
+    /* RED WHEN: a wrap that opens to another key than the newest commitment is taken. */
+    const other = sealedOf(newNonceSecret());
+    const read = async () => ({ ...(await chain.payments.read()), payKeyWraps: [other] });
+    const wrong = { ...chain, payments: { ...chain.payments, read } };
+    await expect(payKeysHere(wrong, CO, KEY)).rejects.toThrow(/does not hold the company's newest pay key/);
+  });
+
+  it('A KEY HELD FROM A CHANGE OF THE KEY OPENS THE NEWEST EPOCH, AND THE REST ARE WALKED BACK', async () => {
+    const [rotatedKey, unheld] = [newNonceSecret(), newNonceSecret()];
+    const r = records();
+    const chainOf = (keys: readonly Hex[]) => ({
+      ...r,
+      payments: { ...r.payments, read: async () => ({ ...(await r.payments.read([])), ...payKeysReadOff(keys) }) }
+    });
+    const held = { epoch: 0, key: KEY, newest: 3, keyAt: () => KEY, sealing: () => ({ key: KEY, epoch: 0 }) };
+    /* RED WHEN: a key the company's changes reached is placed by its directory epoch, not by the commitment it opens. */
+    const reached = { ...held, payKeys: new Map([[payKeyCommitmentOf(rotatedKey), rotatedKey]]) };
+    expect((await payKeysHere(chainOf([PAY_KEY, rotatedKey]), CO, reached)).payKeys).toEqual([PAY_KEY, rotatedKey]);
+    /* RED WHEN: a chain whose newest commitment no key held here opens is read as one this device may act under. */
+    await expect(payKeysHere(chainOf([PAY_KEY, unheld]), CO, KEY)).rejects.toThrow(RunNotReadHere);
+    /* RED WHEN: a chain that commits to no pay key is read as one this device may raise under. */
+    await expect(payKeysHere(chainOf([]), CO, KEY)).rejects.toThrow(/holds no pay key of the company/);
   });
 
   it('A RETRY IS READ AS THE LEG IT RETRIES, WITH ITS OWN WINDOW AND THE PEOPLE IT PAYS', async () => {
@@ -376,7 +450,7 @@ describe('A RUN READ HERE FOR APPROVAL', () => {
       'prp_1',
       KEY
     );
-    expect(made.payKey).toBe(openStateRecord(STATE, KEY).blinding.payRecordKey);
+    expect(made.payKeys).toEqual([PAY_KEY]);
   });
 
   it("A STATE SIGNED BY THE SEAT IN THE FOUNDING SIGNER'S SLOT NOW, OR BY ANY SEAT BUT THE ONE THE FIRST ANCHOR NAMES, IS NOT READ", async () => {
@@ -484,18 +558,19 @@ describe('A RUN READ HERE FOR APPROVAL', () => {
     expect(unheldPastItsWindow({}, 1_900_600_000n)).toBe(false);
   });
 
-  it("A ROUND THE CHAIN NEVER HELD IS COUNTED LIVE FOR A RAISE UNTIL ITS WINDOW CLOSES, BY THIS DEVICE'S CLOCK", async () => {
+  it('A ROUND THE CHAIN NEVER HELD IS COUNTED LIVE FOR A RAISE UNTIL THE CHAIN SURELY HOLDS ITS WINDOW CLOSED', async () => {
     const run = (await runRebuiltHere(records(), CO, 'prp_1', KEY)).run;
     /* The leg's own round, written down and filed by the founding seat; the chain has never held it. */
     const legRound = aRoundRaisedWith({ runId: run.id });
+    const liveAt = async (seconds: number) => [
+      ...(await factsHere(records({ proposals: [legRound] }), CO, run, KEY, new Date(seconds * 1000))).live
+    ];
     /* RED WHEN: a round the chain never held is left out of the rounds still live before its window closes. */
-    expect([
-      ...(await factsHere(records({ proposals: [legRound] }), CO, run, KEY, new Date(1_800_599_999_000))).live
-    ]).toEqual([run.id]);
-    /* RED WHEN: it is still counted live once its window has closed, so its run's month can never be raised again. */
-    expect([
-      ...(await factsHere(records({ proposals: [legRound] }), CO, run, KEY, new Date(1_800_600_000_000))).live
-    ]).toEqual([]);
+    expect(await liveAt(1_800_599_999)).toEqual([run.id]);
+    /* RED WHEN: a device clock ahead of the chain's counts the window closed while the chain may still take it. */
+    expect(await liveAt(1_800_600_000 + CLOCK_AHEAD_SECONDS - 1)).toEqual([run.id]);
+    /* RED WHEN: it is still counted live once the chain surely holds its window closed, so its month can never be raised again. */
+    expect(await liveAt(1_800_600_000 + CLOCK_AHEAD_SECONDS)).toEqual([]);
   });
 
   it('A ROUND CLOSED PAST ITS WINDOW READS WITHDRAWN, AND A CLOSED PAYROLL ROUND READS CLOSED UNPAID WHATEVER ELSE ITS BLOCK HELD', async () => {
@@ -513,7 +588,7 @@ describe('A RUN READ HERE FOR APPROVAL', () => {
       })
     });
     /* RED WHEN: a round closed past its window by anyone's call reads carried out - its month would read raised for good. */
-    expect((await standingOnChainHere(closedBy(['closeExpiredRun']), [legRound]))[0]!.status).toBe('cancelled');
+    expect((await standingOnChainHere(closedBy(['closeDeadProposal']), [legRound]))[0]!.status).toBe('cancelled');
     /* RED WHEN: a proposal closed in a block whose calls that succeeded carried a change out and withdrew none does not read carried out. */
     expect((await standingOnChainHere(closedBy(['removeSignerAndSetThreshold']), [legRound]))[0]!.status).toBe(
       'executed'
@@ -573,7 +648,11 @@ describe('A RUN READ HERE FOR APPROVAL', () => {
   });
 
   it("A FOUNDING STATE IS BELIEVED ONLY AS THE COMPANY'S FIRST ANCHOR HOLDS IT: NOT ANOTHER COPY, AND NOT ONE ANCHORED LATER", async () => {
-    const other = signedFoundingState(CO, sealState({ entries: [] }, newStateBlinding(), KEY, 0), founder.secret);
+    const other = signedFoundingState(
+      CO,
+      sealState({ entries: [] }, newStateBlinding(assetBlindingOf, `${'2a'.repeat(31)}00`), KEY, 0),
+      founder.secret
+    );
     /* RED WHEN: a first state the founding seat signed is believed though its first anchor holds another one - two founding states, either served. */
     await expect(runRebuiltHere(records({ state: other }), CO, 'prp_1', KEY)).rejects.toThrow(
       /not the bytes the company's records anchor on chain/
@@ -615,7 +694,7 @@ describe('A RUN READ HERE FOR APPROVAL', () => {
       ]
     ];
     for (const [why, o] of cases) {
-      /* RED WHEN: that state gives the seeds a run is rebuilt from. */
+      /* RED WHEN: that state gives the pay key a run is rebuilt from. */
       await expect(runRebuiltHere(records(o), CO, 'prp_1', KEY), why).rejects.toThrow(
         /does not believe the company state/
       );
@@ -801,5 +880,15 @@ describe("every way of reading a company's records says how it reads its one-off
     // @ts-expect-error: `oneOffs` is required
     const doors: CompanyRecordsHere = without;
     expect(doors).toBe(without);
+  });
+});
+
+describe('A PAY KEY THIS DEVICE DOES NOT HOLD', () => {
+  it('IS REFUSED BY NAME, IN WORDS THAT SAY WHAT IS MISSING AND NAME NO EPOCH', () => {
+    // RED WHEN: a run is checked under a key this device does not hold, or the refusal names an epoch.
+    expect(() => payKeyAt([null], 0)).toThrow(RunNotReadHere);
+    expect(() => payKeyAt([null], 0)).toThrow(
+      "This device does not hold the company's pay key this run is under, so it cannot check it."
+    );
   });
 });

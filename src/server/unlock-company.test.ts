@@ -7,6 +7,7 @@ import type { Server } from 'node:http';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { CREATION_STEPS } from '../midnight/deferral.js';
 import { bodyField, bodyString } from '../testing/answer-body.js';
 import { aDatabaseForTheWholeFile } from '../testing/fresh-store.js';
 import { importTheServer, useOnlyTheseSettings } from '../testing/server-under-test.js';
@@ -190,14 +191,15 @@ describe("POST /api/accounts takes the label the founding signer's wallet drew, 
         name: 'Acme',
         signers: [{ name: 'Ada', role: 'admin' }],
         threshold: 1,
-        foundingKey: { tag: 'schnorr', value: 'ab'.repeat(32) }
+        foundingKey: { tag: 'schnorr', value: 'ab'.repeat(32) },
+        start: { payKeyCommitment: 'c2'.repeat(32) }
       }
     });
     expect(made.status, JSON.stringify(made.body)).toBe(200);
     const id = bodyString(bodyField(made.body, 'account'), 'id');
     const sent = await call('POST', `/api/accounts/${id}/creation`, {
       token,
-      body: { deploy: 'AA==', insert: 'AA==' }
+      body: { deploy: 'AA==', inserts: CREATION_STEPS.slice(1).map(() => 'AA==') }
     });
     /* RED WHEN: the founding key is not kept for the company, so its account has nothing to be read against. */
     expect([sent.status, bodyField(sent.body, 'error')]).toEqual([422, expect.any(String)]);

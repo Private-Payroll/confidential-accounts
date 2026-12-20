@@ -1,40 +1,21 @@
-/**
- * A SIGNER BEING REMOVED CAN DO NOTHING AGAINST THE COMPANY.
- *
- * Every refusal the account adds for it, run through the compiled circuits:
- *
- *   - a proposal needs the higher of its bar when it was raised and the bar now,
- *     so a threshold that falls never releases approvals already given, and one
- *     that rises applies to what is waiting;
- *   - a governance proposal is withdrawn only by the signer who raised it, and a
- *     run before its window by any signer, as before;
- *   - a removal voids every governance proposal raised before it, and a run
- *     raised before it needs one approval more than its bar for every removal
- *     since;
- *   - removing a signer and setting the threshold is one proposal, a removal
- *     naming 0 keeps the threshold in force, and no removal can "remove" a
- *     leaf that is not seated;
- *   - the company-wide marker can never be given a vault threshold;
- *   - the account is born holding its company label and a removal count of zero.
- *
- * Offline, against the real compiled contract, exactly as the rest of this
- * directory. It shows what the circuits refuse and permit; it does not show a
- * proof, a node or a screen.
- */
-import { describe, it, expect } from 'vitest';
+/** Every refusal the account adds so a signer being removed can do nothing against the company, run through the
+ * compiled circuits: bars that never fall for what waits, withdrawals, removals voiding what came before, and more. */
+import { describe, expect, it } from 'vitest';
+
+import { fromHex, toHex } from '../../src/core/crypto.js';
+import { pureCircuits } from '../managed/contract/index.js';
 import {
+  A_RETIREMENT,
   AccountSimulator,
-  invitePayloadFor,
-  removalPayloadFor,
-  privateStateFor,
+  type Change,
   change,
   COMPANY_LABEL,
-  type Change,
+  invitePayloadFor,
   payoutTreeOf,
+  privateStateFor,
+  removalPayloadFor,
   sumArgsOf
 } from './simulator.js';
-import { pureCircuits } from '../managed/contract/index.js';
-import { toHex, fromHex } from '../../src/core/crypto.js';
 
 const A = privateStateFor(1);
 const B = privateStateFor(2);
@@ -101,7 +82,7 @@ const removeAndSet = async (
   seed: number
 ) => {
   const c = govChange(seed);
-  const payload = pureCircuits.removeAndSetThresholdPayload(sim.leafOf(who), to);
+  const payload = pureCircuits.removeAndSetThresholdPayload(sim.leafOf(who), to, A_RETIREMENT);
   const id = await raise(sim, by, c, payload);
   for (const a of approvers.filter((d) => d !== by)) await sim.as(a).approve(id);
   await sim.as(carrying(sim, by, c)).removeSignerAndSetThreshold(sim.leafOf(who), to, id);
@@ -158,7 +139,7 @@ describe('every proposal carries its hold from the moment it is raised', () => {
 });
 
 describe('a proposal needs the higher of its bar when raised and the bar now', () => {
-  it('X2c: a vault bar that falls does not release a run one signer approved', async () => {
+  it('a vault bar that falls does not release a run one signer approved', async () => {
     const sim = await live([A, B, C], 3n);
     const up = govChange(21);
     const vid = await raise(sim, A, up, pureCircuits.setVaultThresholdPayload(VAULT, 3n));
@@ -255,10 +236,10 @@ describe('the bar a run is paid at is stated once, in the account, and a device 
 });
 
 describe('a governance proposal is withdrawn only by the signer who raised it', () => {
-  it('M1c: the signer being removed cannot cancel their own removal, nor can another signer; its proposer can', async () => {
+  it('the signer being removed cannot cancel their own removal, nor can another signer; its proposer can', async () => {
     const sim = await live([A, B, C], 2n);
     const c = govChange(31);
-    const id = await raise(sim, A, c, pureCircuits.removeAndSetThresholdPayload(sim.leafOf(B), 2n));
+    const id = await raise(sim, A, c, pureCircuits.removeAndSetThresholdPayload(sim.leafOf(B), 2n, A_RETIREMENT));
     /* RED WHEN: cancel lets any signer withdraw a governance proposal (the withdraw-key assert removed). */
     await expect(sim.as(B).cancel(id)).rejects.toThrow(/only the signer who raised this proposal can withdraw it/);
     await expect(sim.as(C).cancel(id)).rejects.toThrow(/only the signer who raised this proposal can withdraw it/);
@@ -289,8 +270,9 @@ describe('a governance proposal is withdrawn only by the signer who raised it', 
     /* RED WHEN: cancel applies the proposer-only rule to runs as well. */
     await sim.as(B).cancel(id);
     expect(sim.isOpen(id)).toBe(false);
-    /* RED WHEN: closing a run keeps its hold. */
+    /* RED WHEN: closing a run keeps its hold or its state. */
     expect(sim.holdOf(id)).toBeUndefined();
+    expect(sim.ledger.proposalState.member(id)).toBe(false);
   });
 });
 
@@ -301,7 +283,7 @@ describe('a removal voids the governance proposals raised before it, and a run r
     const seatD = await raise(sim, A, c, invitePayloadFor(D));
 
     await removeAndSet(sim, A, 2n, B, [B, C], 42);
-    /* RED WHEN: a removal circuit stops calling countRemoval(). */
+    /* RED WHEN: a removal circuit stops counting the removal in `removals`. */
     expect(sim.removals()).toBe(1n);
 
     await sim.as(C).approve(seatD);
@@ -357,11 +339,11 @@ describe('a removal voids the governance proposals raised before it, and a run r
     const id = await raise(sim, B, c, removalPayloadFor(sim.leafOf(A)));
     await sim.as(C).approve(id);
     await sim.as(carrying(sim, B, c)).removeSigner(sim.leafOf(A), id);
-    /* RED WHEN: removeSignerAndSetThreshold stops calling countRemoval() for a removal naming 0. */
+    /* RED WHEN: removeSignerAndSetThreshold stops counting the removal in `removals` for a removal naming 0. */
     expect(sim.removals()).toBe(1n);
   });
 
-  it('X1c: at two of two, a run the leaving signer raised and approved alone is not paid after they leave', async () => {
+  it('at two of two, a run the leaving signer raised and approved alone is not paid after they leave', async () => {
     const sim = await live([A, B], 2n);
     const run = await raiseRun(sim, B, govChange(47), 0x56);
 
@@ -376,11 +358,63 @@ describe('a removal voids the governance proposals raised before it, and a run r
   });
 });
 
+describe('anyone may close inside its time what no approval can carry', () => {
+  const STRANGER = privateStateFor(9);
+
+  it('after a removal at as many signers as the bar, a fully approved run is closed by a stranger', async () => {
+    const sim = await live([A, B, C], 3n);
+    const run = await raiseRun(sim, A, govChange(91), 0x58);
+    await sim.as(B).approve(run.id);
+    await sim.as(C).approve(run.id);
+    /* RED WHEN: a payable run inside its window can be closed. */
+    await expect(sim.as(STRANGER).closeDeadProposal(run.id)).rejects.toThrow(/this run can still be paid/);
+
+    await removeAndSet(sim, C, 2n, A, [A, B, C], 92);
+    /* Three approvals against a bar of three plus one, and two signers left: no approval can save it. */
+    await expect(run.pay()).rejects.toThrow(/not enough approvals yet/);
+    /* RED WHEN: a run no approval can save waits for its window to close. */
+    await sim.as(STRANGER).closeDeadProposal(run.id);
+    expect(sim.isOpen(run.id)).toBe(false);
+  });
+
+  it('a run one more approval can save is not closed, however few signers remain', async () => {
+    const sim = await live([A, B, C], 2n);
+    const run = await raiseRun(sim, A, govChange(93), 0x59);
+    await sim.as(B).approve(run.id);
+    await removeAndSet(sim, A, 2n, B, [B, C], 94);
+    /* Two seats and one removal against a bar of two plus one: C's approval still pays it.
+     * RED WHEN: the closing test counts seats alone, not the approvals already given. */
+    await expect(sim.as(STRANGER).closeDeadProposal(run.id)).rejects.toThrow(/this run can still be paid/);
+
+    await sim.as(C).approve(run.id);
+    await expect(run.pay()).resolves.toBeDefined();
+  });
+
+  it('a run is savable while the seats now held, with at most one given approval per removal, reach its bar', () => {
+    /* RED WHEN: the closing test counts seats alone, or every approval a removed seat gave. */
+    expect(pureCircuits.runSavable(2n, 2n, 2n, 1n, 0n)).toBe(true);
+    expect(pureCircuits.runSavable(3n, 3n, 2n, 1n, 0n)).toBe(false);
+    expect(pureCircuits.runSavable(3n, 3n, 3n, 1n, 1n)).toBe(true);
+  });
+
+  it('a governance proposal a removal voided is closed by a stranger before its deadline', async () => {
+    const sim = await live([A, B, C], 2n);
+    const seatD = await raise(sim, A, govChange(95), invitePayloadFor(D));
+    /* RED WHEN: a governance proposal that can still be carried out is closed before its deadline. */
+    await expect(sim.as(STRANGER).closeDeadProposal(seatD)).rejects.toThrow(/that change can still be carried out/);
+
+    await removeAndSet(sim, B, 2n, A, [A, C], 96);
+    /* RED WHEN: a proposal raised before a removal, which can never be carried out, stays open until its deadline. */
+    await sim.as(STRANGER).closeDeadProposal(seatD);
+    expect(sim.isOpen(seatD)).toBe(false);
+  });
+});
+
 describe('removing a signer and setting the threshold is one proposal', () => {
-  it('M6c: at two of two, one approval is refused; two remove B and set one, and B can then do nothing', async () => {
+  it('at two of two, one approval is refused; two remove B and set one, and B can then do nothing', async () => {
     const sim = await live([A, B], 2n);
     const c = govChange(51);
-    const payload = pureCircuits.removeAndSetThresholdPayload(sim.leafOf(B), 1n);
+    const payload = pureCircuits.removeAndSetThresholdPayload(sim.leafOf(B), 1n, A_RETIREMENT);
     const id = await raise(sim, A, c, payload);
     /* RED WHEN: removeSignerAndSetThreshold skips requireApproved. */
     await expect(sim.as(carrying(sim, A, c)).removeSignerAndSetThreshold(sim.leafOf(B), 1n, id)).rejects.toThrow(
@@ -395,14 +429,17 @@ describe('removing a signer and setting the threshold is one proposal', () => {
     expect(sim.isOpen(id)).toBe(false);
     expect(sim.holdOf(id)).toBeUndefined();
     await expect(sim.as(carrying(sim, B, govChange(52))).propose(bytes(9))).rejects.toThrow(
-      /not a signer on this account/
+      /you are not a signer on this account/
     );
+    /* RED WHEN the removed leaf, offered on a seated signer's path, still opens a seat. */
+    const offering = sim.dishonest(carrying(sim, B, govChange(52)), { ...sim.pathFor(A), leaf: sim.leafOf(B) });
+    await expect(sim.as(offering).propose(bytes(9))).rejects.toThrow(/(?<!you are )not a signer on this account/);
   });
 
   it('refuses a proposal for another removal or another threshold', async () => {
     const sim = await live([A, B, C], 2n);
     const c = govChange(53);
-    const id = await raise(sim, A, c, pureCircuits.removeAndSetThresholdPayload(sim.leafOf(C), 2n));
+    const id = await raise(sim, A, c, pureCircuits.removeAndSetThresholdPayload(sim.leafOf(C), 2n, A_RETIREMENT));
     await sim.as(B).approve(id);
     /* RED WHEN: the id is no longer rebuilt from removeAndSetThresholdPayload(removedLeaf, newThreshold). */
     await expect(sim.as(carrying(sim, A, c)).removeSignerAndSetThreshold(sim.leafOf(C), 1n, id)).rejects.toThrow(
@@ -411,12 +448,30 @@ describe('removing a signer and setting the threshold is one proposal', () => {
     await expect(sim.as(carrying(sim, A, c)).removeSignerAndSetThreshold(sim.leafOf(B), 2n, id)).rejects.toThrow(
       /that proposal is not for this removal and threshold/
     );
+    /* RED WHEN: the payload no longer binds the retirement, so a removal carries another retirement than the one approved. */
+    await expect(
+      sim.as(carrying(sim, A, c)).removeSignerAndSetThreshold(sim.leafOf(C), 2n, id, new Uint8Array(32).fill(0x7a))
+    ).rejects.toThrow(/that proposal is not for this removal and threshold/);
+    expect(sim.ledger.signerLeaves.member(sim.leafOf(C))).toBe(true);
+  });
+
+  it('records the digest of the retirement the carried removal names, under the leaf it removed', async () => {
+    const sim = await live([A, B, C], 2n);
+    const c = govChange(56);
+    const retirement = new Uint8Array(32).fill(0x61);
+    const id = await raise(sim, A, c, removalPayloadFor(sim.leafOf(C), retirement));
+    await sim.as(B).approve(id);
+    expect(sim.retirementOf(sim.leafOf(C))).toBeUndefined();
+    await sim.as(carrying(sim, A, c)).removeSigner(sim.leafOf(C), id, retirement);
+    /* RED WHEN: the removal stops writing its retirement's digest under `retiredSeatKeyOf(leaf)`, or writes another value. */
+    expect(sim.retirementOf(sim.leafOf(C))).toEqual(retirement);
+    expect(sim.retirementOf(sim.leafOf(B))).toBeUndefined();
   });
 
   it('refuses a threshold above the signers left', async () => {
     const sim = await live([A, B, C], 2n);
     const c = govChange(55);
-    const id = await raise(sim, A, c, pureCircuits.removeAndSetThresholdPayload(sim.leafOf(C), 3n));
+    const id = await raise(sim, A, c, pureCircuits.removeAndSetThresholdPayload(sim.leafOf(C), 3n, A_RETIREMENT));
     await sim.as(B).approve(id);
     /* RED WHEN: the signers-left assert is removed from the removal, or checks the threshold before the new one is written. */
     await expect(sim.as(carrying(sim, A, c)).removeSignerAndSetThreshold(sim.leafOf(C), 3n, id)).rejects.toThrow(
@@ -462,7 +517,7 @@ describe('removing a signer and setting the threshold is one proposal', () => {
         [0n, 58]
       ] as const) {
         const c = govChange(seed);
-        const id = await raise(sim, A, c, pureCircuits.removeAndSetThresholdPayload(leaf, to));
+        const id = await raise(sim, A, c, pureCircuits.removeAndSetThresholdPayload(leaf, to, A_RETIREMENT));
         await sim.as(B).approve(id);
         /* RED WHEN: removeSignerAndSetThreshold's `signerLeaves.member(removedLeaf)` assert is removed. */
         await expect(sim.as(carrying(sim, A, c)).removeSignerAndSetThreshold(leaf, to, id)).rejects.toThrow(
@@ -479,7 +534,7 @@ describe('the combined removal takes out exactly the leaf it names', () => {
   const approvedRemovalOfC = async () => {
     const sim = await live([A, B, C], 2n);
     const c = govChange(71);
-    const id = await raise(sim, A, c, pureCircuits.removeAndSetThresholdPayload(sim.leafOf(C), 2n));
+    const id = await raise(sim, A, c, pureCircuits.removeAndSetThresholdPayload(sim.leafOf(C), 2n, A_RETIREMENT));
     await sim.as(B).approve(id);
     return { sim, c, id };
   };
@@ -502,7 +557,11 @@ describe('the combined removal takes out exactly the leaf it names', () => {
     const E = privateStateFor(5);
     /* RED WHEN: removeSignerAndSetThreshold stops calling requireSigner(). */
     await expect(sim.as(carrying(sim, E, c)).removeSignerAndSetThreshold(sim.leafOf(C), 2n, id)).rejects.toThrow(
-      /not a signer on this account/
+      /you are not a signer on this account/
+    );
+    const offering = sim.dishonest(carrying(sim, E, c), { ...sim.pathFor(A), leaf: sim.leafOf(E) });
+    await expect(sim.as(offering).removeSignerAndSetThreshold(sim.leafOf(C), 2n, id)).rejects.toThrow(
+      /(?<!you are )not a signer on this account/
     );
     expect(sim.ledger.signerLeaves.size()).toBe(3n);
   });

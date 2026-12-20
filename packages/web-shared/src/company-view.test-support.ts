@@ -8,11 +8,12 @@ import type { DirectoryFiling } from '../../../src/midnight/seat-directory.js';
 import type { VaultNotes } from '../../../src/midnight/vault-notes.js';
 import { aOneSeatDirectory } from '../../../src/testing/a-companys-records-read-here.js';
 import type { AnchorsOnChain } from './account-anchors-read.js';
-import { type CompanyView, companyViewFor, type HeldReader } from './company-view.js';
+import { type CompanyView, companyViewFor, type HeldReader, viewHeldOver } from './company-view.js';
 import type { ViewDoors } from './company-view-doors.js';
 import { CompanyChangedMeanwhile } from './company-view-probe.js';
 import type { FreshJudge } from './http-sealed-pool-store.js';
-import type { ReadHere } from './records-anchored-here.js';
+import type { TreeService } from './record-entered-here.js';
+import type { AnchorDoors, ReadHere } from './records-anchored-here.js';
 import { type ServiceCall, serviceSource } from './records-source.js';
 import type { RecordsHeldHere } from './vault-page-doors.js';
 
@@ -28,7 +29,8 @@ export const NOTHING_LANDED: AnchorsOnChain = {
   now: { approvals: 1, signerRoot: '', signers: [] },
   seatsNow: [],
   deployed: null,
-  vouching: []
+  vouching: [],
+  removals: {}
 };
 
 /** A held read that is never made: a test that reaches it is told so. */
@@ -72,6 +74,52 @@ export const aProposalFilingBody = (): { proposal: SignedProposalFiling; salt: s
 
 export const COMPANY = 'c1';
 
+const notRead = (what: string) => async (): Promise<never> => {
+  throw new Error(`this test never reads ${what}`);
+};
+
+/** A company's record tree a test never reads: every read refused by name. */
+export const NO_TREE: TreeService = {
+  headersAfter: notRead("the tree's headers"),
+  fileHeader: notRead('a header filed'),
+  proofs: notRead("the tree's proofs"),
+  pending: notRead("the tree's pending entries")
+};
+
+/** A view of the company that reads nothing: every read through it is refused by name. */
+const aViewOfNothing = <H>(): CompanyView<H> =>
+  companyViewFor(
+    serviceSource(notRead('the service'), COMPANY),
+    aViewDoors(notRead('who holds the account')),
+    noHeldRead
+  );
+
+/** A view of the company answering with `over` in place of its own members, over a view that reads nothing. */
+export const aViewServing = <H>(over: Partial<CompanyView<H>>): CompanyView<H> =>
+  new Proxy(aViewOfNothing<H>(), {
+    get: (view, name) => (name in over ? Reflect.get(over, name) : Reflect.get(view, name))
+  });
+
+/** What anchoring asks of a device, answering with `over` and refusing every other door by name. */
+export const anchorDoorsServing = (over: Partial<AnchorDoors> = {}): AnchorDoors => ({
+  accountId: COMPANY,
+  material: { signingSecret: '01'.repeat(32), blinding: '02'.repeat(32) },
+  manifest: { newest: notRead('the manifest'), enter: notRead('the manifest') },
+  tree: NO_TREE,
+  directory: notRead('the directory'),
+  directoryFilings: notRead("the directory's filings"),
+  onChain: notRead('the anchors on the chain'),
+  service: {
+    callState: notRead('the call state'),
+    sendProven: notRead('a proven send'),
+    sealedProposals: notRead('the proposals'),
+    foundingRecords: notRead('the founding records')
+  },
+  builder: { anchorHeads: notRead('the heads'), anchor: notRead('an anchor'), anchorTag: notRead("an anchor's tag") },
+  view: viewHeldOver(() => aViewServing({})),
+  ...over
+});
+
 /** What a request to the service in memory carries, as far as the service reads it. */
 interface RequestBody {
   readonly entries?: readonly { readonly kind: string; readonly id: string; readonly version: number }[];
@@ -81,8 +129,8 @@ interface RequestBody {
   readonly vendors?: readonly string[];
 }
 
-/** A service in memory: the directory, the newest version entered of each record, and every call made to it. */
-export const aService = () => {
+/** A service in memory: the directory (`filings` when given), the newest version entered of each record, and every call made. */
+export const aService = (filings?: readonly unknown[]) => {
   const state = {
     directory: 2,
     newest: new Map<string, number>(),
@@ -107,7 +155,9 @@ export const aService = () => {
       return { ok: true };
     }
     if (p.endsWith('/directory'))
-      return { filings: Array.from({ length: state.directory }, (_, i) => ({ company: COMPANY, version: i + 1 })) };
+      return {
+        filings: filings ?? Array.from({ length: state.directory }, (_, i) => ({ company: COMPANY, version: i + 1 }))
+      };
     if (p.endsWith('/manifest/newest'))
       return { versions: records.map((r) => state.newest.get(`${r.kind}:${r.id}`) ?? 0) };
     if (p.endsWith('/records/read') && !p.endsWith('/vault-records/read'))
@@ -219,7 +269,7 @@ export const A_HEADER: TreeHeader = {
 export const aDirectoryFiling = (version: number): DirectoryFiling => ({
   company: COMPANY,
   version,
-  change: { kind: 'retire', seat: 'aa'.repeat(32), filedUpTo: {}, threshold: 1, signatures: [] }
+  change: { kind: 'retire', seat: 'aa'.repeat(32), threshold: 1 }
 });
 
 /** A company record's entry at `version`, filed by a seat no test names. */

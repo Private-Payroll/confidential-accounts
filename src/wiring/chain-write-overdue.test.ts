@@ -10,6 +10,7 @@ import type * as LedgerModule from '../midnight/ledger.js';
 import type { FeeSponsor } from '../midnight/ledger.js';
 import type { CustomerWallet } from '../midnight/providers.js';
 import { withRetry } from '../midnight/retry.js';
+import { theCompiledAccount } from '../testing/account-providers-a-test-hands.js';
 import { ContractBook } from './account-contract.js';
 import {
   ChainLedger,
@@ -23,6 +24,8 @@ import {
 import type { Deployment } from './deployment.js';
 import type { Built } from './what-the-chain-wiring-builds.test-support.js';
 import type { WriteCapability } from './write-capability.js';
+
+const COMPILED = await theCompiledAccount();
 
 const built = vi.hoisted((): Built[] => []);
 vi.mock('../midnight/ledger.js', async (importOriginal) => {
@@ -62,7 +65,7 @@ const customer: CustomerWallet = {
 
 const capabilityWith = (sponsor: FeeSponsor): WriteCapability => ({
   maintenanceAuthority: { kind: 'unmaintainable' },
-  compiled: { it: 'is here' },
+  compiled: COMPILED,
   customer,
   sponsor,
   storagePassword: async () => 'not-a-secret: a test literal'
@@ -113,14 +116,7 @@ const stalling = (stuckId: string, reached: string[]) => {
       reached.push(id);
       if (id === stuckId) await stuck.p;
       return { ref: id, at: '' };
-    },
-    propose: notReached('raise a round'),
-    proposeRun: notReached('raise a run'),
-    approve: notReached('approve'),
-    cancel: notReached('cancel'),
-    removeSigner: notReached('remove a signer'),
-    setThreshold: notReached('set a threshold'),
-    setVaultThreshold: notReached('set a vault threshold')
+    }
   };
   return { inner, release: stuck.open };
 };
@@ -175,11 +171,11 @@ describe('a write that has run past its deadline', () => {
     void ledger.open('acc_first', opening);
     await sleep(OVERDUE_MS + 30);
 
-    const refusal = await ledger.removeSigner('acc_second', '00', '00', { signerId: 'a signer', leaf: '00' }).then(
+    const refusal = await ledger.open('acc_second', opening).then(
       () => '',
       (e: Error) => e.message
     );
-    expect(refusal).toMatch(/^removing a signer was not started, and nothing was spent on it/);
+    expect(refusal).toMatch(/^opening an account was not started, and nothing was spent on it/);
     expect(refusal).toMatch(/busy with an earlier write \(opening an account, running since /);
     const since = /running since (\S+), /.exec(refusal)?.[1] ?? '';
     expect(Date.parse(since), "the start time is not the running write's").toBeGreaterThanOrEqual(before - 5);
@@ -342,7 +338,7 @@ describe('the deadline is arithmetic over what was measured, not a guess', () =>
   it('the chain ledger passes no retry of its own', () => {
     built.length = 0;
     chainLedger(DEPLOYMENT, new ContractBook(async () => null, 'chain'), capabilityWith(namingSponsor([])));
-    const deployments = built.map((b) => b.with[6]);
+    const deployments = built.map((b) => b.with[5]);
     expect(deployments, 'the wiring built no account ledger underneath, so this case reads nothing').toHaveLength(1);
     expect(deployments[0], 'the deployment bag is missing, so this case reads nothing').toBeTruthy();
     expect(deployments[0]?.retry).toBeUndefined();

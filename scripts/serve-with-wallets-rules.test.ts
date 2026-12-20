@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { PAIR_NETWORK } from '../src/midnight/network.js';
-import { servedCircuits } from '../src/server/proving-parameters.js';
+import { servedCircuits } from '../src/server/proving-parameters-needed.js';
 import { refuseIncompleteSetup } from './create-company-rules.js';
 import {
   PAGES_START_WITHIN_MS,

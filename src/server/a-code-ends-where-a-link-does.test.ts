@@ -2,7 +2,7 @@
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { Hex } from '../core/crypto.js';
+import { type Hex, HEX64 } from '../core/crypto.js';
 vi.mock('midnight-identity/network', async (original) =>
   (await import('../testing/a-test-network.js')).aBuildForTheTestNetwork(original)
 );
@@ -142,7 +142,7 @@ describe('A CODE ENDS WHERE A LINK DOES: THE SAME PACKAGE, THE SAME SEAT REQUEST
     const { seatProof: proofB, person: personB, invited: invitedB, seatAddress: addressB, ...restB } = b;
     /* RED WHEN: a code or a link carries another address than the one the joiner's wallet signed for the seat. */
     expect([addressA?.address, addressA?.salt]).toEqual([addressB?.address, addressB?.salt]);
-    expect(addressB?.address).toMatch(/^[0-9a-f]{64}$/u);
+    expect(addressB?.address).toMatch(HEX64);
     /* RED WHEN: a code's invitation does not name the leaf the code carries and the person its wallet signed for, so another leaf could be seated under it. */
     expect(invitedB!.terms).toMatchObject({
       company: CO,

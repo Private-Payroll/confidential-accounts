@@ -1,8 +1,7 @@
 /**
- * **WHAT A GOVERNED CALL IS CALLED WITH**: the circuit's arguments made from its order, a proposal's identity
- * made by the account's own functions, and the keys a spending policy is kept under.
+ * What a governed call is called with: the circuit's arguments from its order, a proposal's identity and the keys a
+ * spending policy is kept under, each made by the account's own functions.
  */
-import { PAY_KEY_PARTS } from '../../../src/midnight/pay-key-round.js';
 import { policyOpeningFromWire, type PolicyOpeningOnTheWire } from '../../../src/midnight/spending-policy-record.js';
 import {
   assetKeyMadeHere,
@@ -21,18 +20,10 @@ import {
   type RaiseAdoptionOrder,
   type RaiseGovernanceOrder,
   type RaisePayKeyOrder,
+  type RaiseRunOrder,
   raisesARun,
   type RoundChangeOnTheWire
 } from './governed-call-wire.js';
-
-/**
- * The circuit's arguments, from the order and, for a raise, the `raiseBy` the device read from the
- * proposal's own record, which is the circuit's last argument, its `deadline`.
- */
-export function argumentsFor(order: GovernedCallOrder, raiseBy?: string): unknown[] {
-  const parts = partsFor(order);
-  return order.circuit === 'propose' ? [...parts, deadlineOf(raiseBy)] : parts;
-}
 
 /** The last chain time a raise may land at, refused unless this device read it from the proposal's record. */
 export const deadlineOf = (raiseBy: string | undefined): bigint => {
@@ -46,8 +37,30 @@ export const deadlineOf = (raiseBy: string | undefined): bigint => {
   return digitsOf('time to send it by', raiseBy);
 };
 
+/** What a raise passes after its parts: the deadline read from its record, then the record anchor's head it read. */
+export const raiseTailOf = (raiseBy: string | undefined, head: Uint8Array | undefined): [bigint, Uint8Array] => {
+  const deadline = deadlineOf(raiseBy);
+  if (head === undefined) {
+    throw new Error("the record anchor's head this raise is built over was not read, so nothing was built or sent.");
+  }
+  return [deadline, head];
+};
+
+/**
+ * The circuit's arguments, from the order and, for a raise, the `raiseBy` the device read from the
+ * proposal's own record, which is the circuit's last argument, its `deadline`.
+ */
+export function argumentsFor(order: GovernedCallOrder, raiseBy?: string, head?: Uint8Array): unknown[] {
+  const parts = partsFor(order);
+  return order.circuit === 'propose' ? [...parts, ...raiseTailOf(raiseBy, head)] : parts;
+}
+
+/** Stand-ins in a governance raise's arguments, replaced with the contract's own values before the call is built. */
+const GOVERNANCE_PAYLOAD = Symbol('the governance payload');
+const NO_VAULT = Symbol('no vault');
+
 /** The circuit's arguments but a raise's deadline, from the order and from nothing else. */
-export function partsFor(order: GovernedCallOrder): unknown[] {
+function partsFor(order: GovernedCallOrder): unknown[] {
   if (order.circuit === 'approve' || order.circuit === 'cancel')
     return [bytesOf("proposal's identity", order.proposal)];
   if (order.circuit === 'removeSignerAndSetThreshold') {
@@ -55,6 +68,7 @@ export function partsFor(order: GovernedCallOrder): unknown[] {
     return [
       bytesOf("signer's leaf", order.leaf),
       removalThresholdOf(order.threshold),
+      bytesOf("leaving signer's retirement", order.retirement),
       bytesOf("proposal's identity", order.proposal)
     ];
   }
@@ -81,27 +95,21 @@ export function partsFor(order: GovernedCallOrder): unknown[] {
   if (order.circuit === 'setPolicyBar') {
     return [policyBarOf(order.bar), bytesOf("proposal's identity", order.proposal)];
   }
-  if (order.circuit === 'sealPayKey') {
-    if (!Array.isArray(order.wrap) || order.wrap.length !== PAY_KEY_PARTS) {
-      throw new Error(
-        'a sealed pay-record key is four entries of thirty-two bytes, and this is not. Nothing was built.'
-      );
-    }
-    return [
-      order.wrap.map((part) => bytesOf('sealed pay-record key', part)),
-      bytesOf("pay-record key's commitment", order.commitment),
-      bytesOf("proposal's identity", order.proposal)
-    ];
+  if (order.circuit === 'rotateCompanyKeys') {
+    return [bytesOf("new pay key's commitment", order.commitment), bytesOf("proposal's identity", order.proposal)];
   }
   if (!raisesARun(order)) {
-    /*
-     * The merged circuit on its governance branch: the payload is passed, the
-     * run's own parts are empty, and the vault is the one no vault can equal.
-     * The payload and that vault are made where the call is built, from the
-     * contract's own functions, so they are not arguments this file can get wrong.
-     */
+    // A governance raise passes the payload, empty run parts and the vault no vault can equal; both stand-ins are
+    // replaced with the contract's own values where the call is built.
     return [GOVERNANCE_PAYLOAD, ZERO_32, 0n, 0n, 0n, 0n, false, NO_VAULT];
   }
+  return [...runPartsOf(order)];
+}
+
+/** A run raise's arguments, on the merged circuit's run branch. */
+export function runPartsOf(
+  order: RaiseRunOrder
+): readonly [Uint8Array, Uint8Array, bigint, bigint, bigint, bigint, boolean, Uint8Array] {
   const r = order.run;
   const payees = digitsOf('number of people paid', r.payees);
   const opensAt = digitsOf("window's opening", r.opensAt);
@@ -127,10 +135,6 @@ export const raisedChange = (
   order: RaiseGovernanceOrder | RaiseAdoptionOrder | RaisePayKeyOrder
 ): RoundChangeOnTheWire => ('adoption' in order ? order.adoption : 'payKey' in order ? order.payKey : order.governance);
 
-/** Stand-ins in a governance raise's arguments, replaced with the contract's own values before the call is built. */
-const GOVERNANCE_PAYLOAD = Symbol('the governance payload');
-const NO_VAULT = Symbol('no vault');
-
 /** A governance proposal's payload and its identity on the chain, each the hexadecimal of its thirty-two bytes. */
 export interface ProposalIdentity {
   readonly digest: string;
@@ -140,9 +144,8 @@ export interface ProposalIdentity {
 }
 
 /**
- * **THE PAYLOAD A GOVERNANCE CHANGE COMMITS TO, AND ITS IDENTITY UNDER `salt`**,
- * made by the contract's own functions. A device writing a governance proposal
- * down takes both from here, so what it files is what the chain will compute.
+ * The payload a governance change commits to and its identity under `salt`, by the contract's own functions, so what a
+ * device files is what the chain will compute.
  */
 export function identityOfAChange(
   deps: Pick<GovernedCallDeps, 'accountPure'>,
@@ -159,14 +162,26 @@ export function identityOfAChange(
   };
 }
 
+/** The approvals a run of `total` needs under `policy`, or null above every band, each by the contract's own function. */
+const bandApprovalsMadeHere = (
+  deps: Pick<GovernedCallDeps, 'accountPure'>,
+  policy: PolicyOpeningOnTheWire,
+  total: string
+): string | null => {
+  const P = deps.accountPure;
+  if (typeof P.bandApprovals !== 'function') {
+    throw new Error(
+      "this device was not given the account's functions for a policy's bands, so nothing was worked out."
+    );
+  }
+  const { bands } = policyOpeningFromWire(policy).terms;
+  const amount = digitsOf("run's total", total);
+  return P.fitsABand(bands, amount) ? P.bandApprovals(bands, amount).toString() : null;
+};
+
 /**
- * **WHERE THE CHAIN KEEPS ONE VAULT'S SPENDING POLICY FOR ONE CURRENCY, AND
- * WHAT A POLICY COMMITS TO**, each by the contract's own function: the
- * currency's blinded key (from the currency and the account's blinding), the
- * key the policy's commitment is kept under, the vault's policy marker, the
- * key the approvals a policy change needs are kept under, and, given an
- * opening, the commitment it makes - and, given a run's total too, the
- * approvals its band needs.
+ * Where the chain keeps one vault's spending policy for one currency and what a policy commits to, each by the
+ * contract's own function; given an opening and a run's total, the approvals its band needs too.
  */
 export interface SpendingPolicyKeys {
   readonly assetKey: string;
@@ -174,11 +189,7 @@ export interface SpendingPolicyKeys {
   readonly onKey: string;
   readonly barKey: string;
   readonly commitment: string | null;
-  /**
-   * Given an opening and a run's total: the approvals the band that total fits
-   * needs, as decimal digits, or null when it is above every band - a run the
-   * chain will never charge.
-   */
+  /** The approvals the band a run's total fits needs, as digits, or null above every band: a run never charged. */
   readonly required?: string | null;
 }
 
@@ -215,31 +226,6 @@ export function spendingPolicyKeysOf(
       : { required: bandApprovalsMadeHere(deps, input.policy, input.total) })
   };
 }
-
-/**
- * The approvals a run of `total` needs under `policy`, by the contract's own
- * function, or null when the total is above every band: the contract refuses
- * such a total, and that refusal is the only one taken as "above every band".
- */
-const bandApprovalsMadeHere = (
-  deps: Pick<GovernedCallDeps, 'accountPure'>,
-  policy: PolicyOpeningOnTheWire,
-  total: string
-): string | null => {
-  if (typeof deps.accountPure.bandApprovals !== 'function') {
-    throw new Error(
-      "this device was not given the account's function for a policy's bands, so nothing was worked out."
-    );
-  }
-  const opening = policyOpeningFromWire(policy);
-  const amount = digitsOf("run's total", total);
-  try {
-    return deps.accountPure.bandApprovals(opening.terms.bands, amount).toString();
-  } catch (e) {
-    if (/above every band/u.test(String((e as Error)?.message ?? e))) return null;
-    throw e;
-  }
-};
 
 /** The arguments as the circuit is handed them, with the contract's own payload and no-vault in place. */
 export const argumentsBuilt = (deps: Pick<GovernedCallDeps, 'accountPure'>, order: GovernedCallOrder): unknown[] => {

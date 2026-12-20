@@ -4,7 +4,7 @@ import type { ContractState } from '@midnight-ntwrk/compact-runtime';
 import type { PublicDataProvider } from '@midnightntwrk/midnight-js-types';
 import express from 'express';
 
-import type { Hex } from '../core/crypto.js';
+import { type Hex, HEX64 } from '../core/crypto.js';
 import type { CompanyVault } from '../core/types.js';
 import type { PostgresStore } from '../db/postgres-store.js';
 import type { CompanyScopeOf, CompanyWriteScopeOf } from '../db/scopes.js';
@@ -42,7 +42,6 @@ export const companyVaultAt =
 /** A contract state the chain holds and the vault's ledger cannot read: not a vault. */
 export class NotAVaultsState extends Error {}
 
-const HEX64 = /^[0-9a-f]{64}$/u;
 const fold = (h: string): string => h.trim().toLowerCase().replace(/^0x/u, '');
 
 /** Whether the directory of the company `scope` admits to holds a seat of `person` filing under the key `filer`, now. */

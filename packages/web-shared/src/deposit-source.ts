@@ -1,47 +1,10 @@
-/**
- * **WHERE THE MONEY IN A DEPOSIT COMES FROM, KEPT APART FROM WHAT THE VAULT
- * DOES WITH IT.**
- *
- * A deposit has two halves. The first is the SOURCE: what the company brings,
- * and how it becomes what the vault takes. The second is one of the vault's two
- * deposit steps, and `endsIn` names which:
- *
- *   · `'private-deposit'` (`depositIntoCompanyVault`): checks the vault and the
- *     chain, chooses and records the coin on this device, builds and proves the
- *     deposit in the vault worker, has the source pay it in, sends it, waits
- *     until the chain at the indexer the person's wallet names holds it, and
- *     records it;
- *   · `'public-deposit'` (`depositPubliclyIntoCompanyVault`): checks the vault
- *     and the chain, builds and proves the vault's public deposit of one token
- *     and one amount in the vault worker, has the source pay it in, checks the
- *     wallet paid exactly that, sends it, and waits until the chain at the
- *     indexer the person's wallet names shows it; one not seen in time is
- *     reported as possibly sent, never as done. No coin is chosen and nothing
- *     is recorded on this device: the chain's public balance of the vault is
- *     the only record of public money.
- *
- * A source is given two things to do and nothing else:
- *
- *   · `money` says what the vault receives from what the company chose to
- *     bring, or refuses before anything is chosen, filed or built;
- *   · `payIn` is handed the proven deposit and returns it finished, with the
- *     company's money in it. It sees the proven transaction, the company and
- *     the vault, and never the coin's nonce, the vault's secrets or the
- *     unproven transaction, because the vault's step never gives it them.
- *
- * **TWO SOURCES ARE BUILT, BOTH PAID IN BY THE SIGNER'S OWN WALLET:** a private
- * token the company already holds (`privateTokenFromTheWallet`), and a public
- * token the company already holds, put in as it is (`publicTokenFromTheWallet`).
- * The page's deposit (`putMoneyIn`) takes only a source's `money`, and runs the
- * vault's step for the way the person picked, never the other.
- * `depositFromSource` runs the step a source ends in; nothing on the page calls
- * it, and the tests of the vault's two steps deposit through it.
- */
-import type { Hex } from '../../../src/core/crypto.js';
+/** Where a deposit's money comes from (its source), kept apart from the vault's private or public deposit step it ends in. */
 import type { AccountAddress, CompanyLabel, VaultAddress } from 'midnight-identity/profile/company-label';
-import { assets, ledgerFormOf, ledgerTokenOf, type AssetId, type AssetRegistry } from '../../../src/core/assets.js';
-import type { DepositMoney } from '../../../src/midnight/deposit-nonce.js';
-import { depositIntoCompanyVault, type DepositDoors } from './vault-private-deposit.js';
+
+import { type AssetId, type AssetRegistry, assets, ledgerFormOf, ledgerTokenOf } from '../../../src/core/assets.js';
+import type { Hex } from '../../../src/core/crypto.js';
+import type { DepositMoney } from '../../../src/midnight/deposits-on-the-chain.js';
+import { type DepositDoors, depositIntoCompanyVault } from './vault-private-deposit.js';
 import { depositPubliclyIntoCompanyVault, type PublicDepositMoney } from './vault-public-deposit.js';
 
 /** What the vault's deposit step hands a source to pay in: the proven deposit, and nothing else of it. */
@@ -88,10 +51,8 @@ export interface PublicDepositSource {
 export type DepositSource = PrivateDepositSource | PublicDepositSource;
 
 /**
- * **A PRIVATE TOKEN THE COMPANY ALREADY HOLDS, PAID IN BY THE SIGNER'S OWN
- * WALLET.** The vault receives the asset's private token, unchanged, and the
- * wallet adds the coins of that token the deposit needs. `pay` is the ask to
- * the wallet; it is given exactly what the vault's step hands this source.
+ * A private token the company already holds, paid in by the signer's own wallet, which adds the coins the deposit needs.
+ * @param pay the ask to the wallet, given exactly what the vault's step hands this source.
  */
 export function privateTokenFromTheWallet(
   pay: (ask: DepositAsk) => Promise<PaidIn>,
@@ -113,12 +74,8 @@ export function privateTokenFromTheWallet(
 }
 
 /**
- * **A PUBLIC TOKEN THE COMPANY ALREADY HOLDS, PUT IN AS IT IS, PAID IN BY THE
- * SIGNER'S OWN WALLET.** The vault receives the asset's public token, unchanged,
- * and the wallet spends that token from its public balance. What goes in, from
- * where and into which vault can be read by anyone reading the chain; the
- * wallet says so before it pays. `pay` is the ask to the wallet; it is given
- * exactly what the vault's step hands this source.
+ * A public token the company already holds, put in as it is from the signer's wallet; anyone reading the chain sees it.
+ * @param pay the ask to the wallet, given exactly what the vault's step hands this source.
  */
 export function publicTokenFromTheWallet(
   pay: (ask: DepositAsk) => Promise<PaidIn>,
@@ -140,9 +97,8 @@ export function publicTokenFromTheWallet(
 }
 
 /**
- * **A DEPOSIT FROM ONE SOURCE, THROUGH THE VAULT'S STEP THAT SOURCE ENDS IN.**
- * The amount and the source's refusal are both asked before the vault's step
- * runs, so a deposit that cannot be brought chooses, files and builds nothing.
+ * A deposit from one source, through the vault's step that source ends in; the amount and the source's refusal are
+ * asked first, so a deposit that cannot be brought files and builds nothing.
  */
 export async function depositFromSource(
   doors: Omit<DepositDoors, 'pay'>,

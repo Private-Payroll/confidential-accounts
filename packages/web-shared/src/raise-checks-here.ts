@@ -8,6 +8,7 @@ import type { AssetRegistry } from '../../../src/core/assets.js';
 import { type AssetId, assets as theAssets } from '../../../src/core/assets.js';
 import type { KeysHeld } from '../../../src/core/company-key.js';
 import { evaluatePolicy } from '../../../src/core/company-policy.js';
+import { CLOCK_AHEAD_SECONDS } from '../../../src/core/proposal-filing.js';
 import { isLiveRound } from '../../../src/core/retry-cover.js';
 import { assetOfLeg, legEmployees, legName, listOfRun, openSealedRun } from '../../../src/core/run-legs.js';
 import {
@@ -72,7 +73,7 @@ export interface FactsHere {
   /** Every payroll round of the company's, opened here, and where any of its proposals stands, by name. */
   readonly rounds: readonly PayrollRound[];
   readonly standingOf: (proposalId: string) => ProposalStandingRead | undefined;
-  /** Now, by this device's clock, in seconds since the Unix epoch: what a window is judged against. */
+  /** This device's clock less `CLOCK_AHEAD_SECONDS`, in seconds since the Unix epoch: a window is past once the chain surely holds it past. */
   readonly nowInSeconds: bigint;
   /** Where the proposal stands under its vault's spending policy, read here (`policyForARunHere`). */
   readonly spendingPolicy: PolicyForARun;
@@ -427,7 +428,7 @@ export async function factsHere(
     runsListedHere(records),
     read.spendingPolicy ?? policyOfTheRound(records, accountId, viewingKey, round)
   ]);
-  const nowInSeconds = BigInt(Math.floor(now.getTime() / 1000));
+  const nowInSeconds = BigInt(Math.floor(now.getTime() / 1000) - CLOCK_AHEAD_SECONDS);
   const rounds = payrollRoundsHere(proposals, accountId, viewingKey, { identity: records.roundIdentity, nowInSeconds });
   const live = new Set(rounds.filter(isLiveRound).map((r) => r.runId));
   const others = runs

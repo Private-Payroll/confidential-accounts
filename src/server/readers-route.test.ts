@@ -96,7 +96,12 @@ const directoryOf: DirectoryOf = async (scope): Promise<DirectoryNow> => {
   return {
     dir: { company: CO, version: 3, seats: [ADA.s, BO.s, GONE.s] },
     label: null,
-    chain: { seats: { committee: [], threshold: 1, seats: [ADA.s.seat, BO.s.seat] }, approvals: 1, seatBar }
+    chain: {
+      seats: { committee: [], threshold: 1, seats: [ADA.s.seat, BO.s.seat] },
+      approvals: 1,
+      seatBar,
+      retiredOnChain: () => null
+    }
   };
 };
 /* Each reader's entry, with a recipient key of its own; a limited reader by default. */

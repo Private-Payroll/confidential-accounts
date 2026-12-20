@@ -2,7 +2,8 @@
  * waiting from its inbox, never as the page or service describe them; one seating anybody other than the window shows is refused. */
 import type { ActIntent } from 'midnight-identity/profile/request';
 
-import { InvitationNotBound, InvitationOutrun } from '../../../../packages/web-shared/src/company-change-on-device.js';
+import { InvitationOutrun } from '../../../../packages/web-shared/src/company-change-carried-here.js';
+import { InvitationNotBound } from '../../../../packages/web-shared/src/company-change-on-device.js';
 import { withCompanyKeys } from '../../../../packages/web-shared/src/governed-call-on-device.js';
 import { governedCallServiceThrough } from '../../../../packages/web-shared/src/governed-call-through-the-view.js';
 import { NothingToApprove } from '../../../../packages/web-shared/src/proposal-approved-on-device.js';
@@ -24,7 +25,7 @@ import { type CompanyReach, governanceDoorsFor } from './company-reach.js';
 import { codeOfError, type ShownLine, type StepContext, StepRefused, type Words } from './definition.js';
 import { type Handed } from './hand-over-in-the-wallet.js';
 import { type ApprovalStop, type OpenedRound, type ProposalKind, said } from './proposal-kinds.js';
-import { anchorDirectoryDoorIn } from './upkeep.js';
+import { anchorDirectoryDoorIn } from './upkeep-anchor-doors.js';
 
 /** What the add-signer kind reads beside the company. */
 export interface AddSignerReach {

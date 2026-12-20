@@ -21,7 +21,7 @@ import { inFlightInMemory } from '../../../../packages/web-shared/src/vault-oper
 import type { PaymentInFlight } from '../../../../packages/web-shared/src/vault-payment-in-flight.js';
 import type { PayrollRound } from '../../../../src/core/account.js';
 import { formatAmount } from '../../../../src/core/assets.js';
-import { newWrappingKeypair, signingPublicKeyOf } from '../../../../src/core/crypto.js';
+import { HEX64, newWrappingKeypair, signingPublicKeyOf } from '../../../../src/core/crypto.js';
 import { PUBLIC_PAYMENT_SAYS } from '../../../../src/core/movement.js';
 import type { Employee, PayrollRun, RosterEmployee, RunLeg } from '../../../../src/core/types.js';
 import { refuseWhatTheVaultCannotPay, type VaultHoldings } from '../../../../src/core/vault-holdings.js';
@@ -321,7 +321,7 @@ const raisedOpeningAt = (opensAt: bigint): PayrollRun =>
         leaves: [],
         facts: [],
         runId: `run_1:${LEG}`,
-        epoch: 0,
+        payKeyEpoch: 0,
         vault: VAULT,
         opensAt,
         closesAt: BigInt(NOW + 86_400),
@@ -333,6 +333,8 @@ const raisedOpeningAt = (opensAt: bigint): PayrollRun =>
             vault: VAULT,
             opensAt: BigInt(NOW + 3600),
             closesAt: BigInt(NOW + 86_400),
+            payKeyEpoch: 0,
+            leaves: [],
             proposalId: 'prp_retry',
             proposedBy: 's1',
             at: 'now'
@@ -428,9 +430,12 @@ const reachOf = () =>
       chain: aChainServing({
         indexer: { indexerUri: 'https://indexer.wallet.example', indexerWsUri: 'wss://indexer.wallet.example' },
         callState: async () => ({ blockHash: 'b'.repeat(64), accountState: 'AS', parameters: 'PP' }),
-        payments: async (_a: string, _l: string, entries: string[]) => ({
-          payKeyCommitment: null,
+        payments: async () => (entries: readonly string[]) => ({
+          payKeyCommitments: [],
+          payKeyLinks: [],
+          payKeyWraps: [],
           held: [],
+          heldBefore: [],
           openRounds: [],
           entries: entries.length
         }),
@@ -607,7 +612,7 @@ describe("THE RUN IS RAISED THROUGH THE ONE RECORDS DOOR, WITH THE ACCOUNT'S CIR
     /* RED WHEN: two raises share a salt, so a run raised again under the same identity cannot be approved again by those who approved it. */
     const salts = new Set([doors.filing.salt(), doors.filing.salt()]);
     expect(salts.size).toBe(2);
-    for (const s of salts) expect(s).toMatch(/^[0-9a-f]{64}$/u);
+    for (const s of salts) expect(s).toMatch(HEX64);
     /* RED WHEN: the outcome is not where the chain holds it: the vault's bar, not the service's count. */
     expect(told).toMatchObject({ state: 'raised', approvals: 1, needed: 2 });
   });

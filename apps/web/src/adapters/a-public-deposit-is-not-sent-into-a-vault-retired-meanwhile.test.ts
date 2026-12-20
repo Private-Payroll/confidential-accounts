@@ -1,14 +1,18 @@
 // @vitest-environment jsdom
+import type { AccountHolders } from 'midnight-identity/profile/records-key';
+import type * as serviceTransportModule from 'vaults-web-shared/service-transport.js';
+import type { PublicDepositDoors } from 'vaults-web-shared/vault-public-deposit.js';
+import type * as walletAsksModule from 'vaults-web-shared/wallet-asks.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { aVaultServiceServing } from '../../../../packages/web-shared/src/vault-operation.test-support.js';
 import type { Asset, AssetRegistry } from '../../../../src/core/assets.js';
+import { holdersAdopting } from '../../../../src/testing/account-holders-adopting.js';
+import { accountAddressFrom, companyLabelFrom } from '../../../../src/testing/branded-ids.js';
 import type { DepositNow } from './deposit.js';
 
-/*
- * A PUBLIC DEPOSIT FROM THE PAGE IS SENT THROUGH THE DEPOSIT'S OWN VIEW OF THE COMPANY, so who holds the company is read
- * again immediately before the send, after the person approved the deposit in their wallet. A vault retired while they
- * read the approval takes nothing. The person's wallet, the service and the vault worker are stood in for; the page's
- * adapter, the company's view and the shared public deposit run as they are.
- */
+// A public deposit from the page is sent through its own view of the company, so a vault retired while the person
+// approved it takes nothing; the wallet, the service and the worker are stood in for.
 const VAULT = 'ab'.repeat(32);
 const LABEL = `co_${'c1'.repeat(32)}`;
 const ACCOUNT = 'c0'.repeat(32);
@@ -21,14 +25,10 @@ const INDEXER = {
   indexerUri: 'https://indexer.example/api/v3/graphql',
   indexerWsUri: 'wss://indexer.example/api/v3/graphql/ws'
 };
-const holders = (adopted: string[]) => ({
+const holders = (adopted: string[]): AccountHolders => ({
+  ...holdersAdopting(adopted),
   committee: COMMITTEE,
-  threshold: 2,
-  seats: [],
-  approvals: 1,
-  adoptedVaults: adopted,
-  vaultThresholds: [],
-  policyBar: null
+  threshold: 2
 });
 const st = vi.hoisted(() => ({
   /* Whether the vault's retirement lands while the person reads the approval in their wallet. */
@@ -39,7 +39,7 @@ const st = vi.hoisted(() => ({
 }));
 vi.mock('./keyring-person.js', () => ({ keyringFor: async () => true }));
 vi.mock('vaults-web-shared/wallet-asks.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/wallet-asks.js')>()),
+  ...(await real<typeof walletAsksModule>()),
   holdersFromTheWallet: async () => ({ holders: holders(st.adopted), indexer: INDEXER }),
   payIntoAVaultFromTheWallet: async (_origin: string, ask: { transaction: string }) => {
     st.paid += 1;
@@ -52,7 +52,7 @@ vi.mock('vaults-web-shared/wallet-asks.js', async (real) => ({
 }));
 vi.mock('vaults-web-shared/service-transport.js', async (real) =>
   (await import('./service-in-memory.test-support.js')).withTheView({
-    ...(await real<typeof import('vaults-web-shared/service-transport.js')>()),
+    ...(await real<typeof serviceTransportModule>()),
     api: async (path: string) => {
       st.asked.push(path);
       if (path === '/api/accounts/c1') return { id: 'c1', companyLabel: LABEL, contractAddress: ACCOUNT };
@@ -66,6 +66,7 @@ const asBuilt = {
   identifiers: ['00aa'],
   timeToLive: Date.now() + 3_600_000,
   calls: [{ address: VAULT, entryPoint: 'depositUnshielded', segments: [0] }],
+  claims: [[{ address: VAULT, circuit: 'depositUnshielded', named: `${VAULT}/depositUnshielded`, claims: [] }]],
   coinsForContracts: [],
   publicTakes: [{ address: VAULT, entryPoint: 'depositUnshielded', colour: PUB, amount: '40' }],
   publicDeposits: [{ vault: VAULT, colour: PUB, amount: '40' }]
@@ -168,26 +169,26 @@ describe('a public deposit from the page reads who holds the company again befor
       marked(async () => {
         throw Object.assign(new VaultNotAdopted(VAULT), { nothingWasSent: true, thisSendNotSent: true });
       });
-    const doors = {
-      sleep: async () => {},
+    const doors: PublicDepositDoors = {
+      sleep: async () => undefined,
       builder: await (await import('./vault-builder.js')).theVaultBuilder(),
-      company: LABEL,
-      account: ACCOUNT,
+      company: companyLabelFrom(LABEL),
+      account: accountAddressFrom(ACCOUNT),
       onChain: async () => ({ holders: holders([VAULT]) }),
       indexer: async () => INDEXER,
-      pay: async (ask: { transaction: string }) => ({
+      pay: async (ask) => ({
         transaction: ask.transaction,
         leaves: [{ token: PUB, amount: '40', kind: 'unshielded' }]
       }),
-      service: { depositPublicly: refusedByTheView }
+      service: aVaultServiceServing({ depositPublicly: refusedByTheView })
     };
-    const e = await depositPubliclyIntoCompanyVault(doors as never, VAULT as never, {
-      token: PUB as never,
+    const e = await depositPubliclyIntoCompanyVault(doors, VAULT, {
+      token: PUB,
       value: 40n
     }).catch((x: unknown) => x);
     expect(e).toBeInstanceOf(PublicDepositStoppedByAChange);
     /* RED WHEN: the person is told the signed deposit would land in the retired vault, which the vault itself refuses. */
-    expect((e as Error).message).toMatch(
+    expect(e instanceof Error ? e.message : e).toMatch(
       /^this page did not send the public deposit, because the company no longer adopts this vault[^]*No money moved[^]*the vault refuses it, because it is retired, and no money moves/
     );
   });

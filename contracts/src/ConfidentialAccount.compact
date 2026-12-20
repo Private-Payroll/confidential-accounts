@@ -1,176 +1,234 @@
 pragma language_version 0.29.0;
 
 import CompactStandardLibrary;
+
 import "modules/Seats";
+
 import "modules/Commitments";
+
 import "modules/Policy";
+
 import "modules/RunInterface";
 
-export {
-  signerPublicKey, signerLeaf, coinPublicKeyOf, inviteAddressOf, allVaults, rightsScopeOf,
-  coversVault, noVault, vacantSlot, companyWide, slotOf
-};
-export {
-  assetKeyOf, changeCommitmentOf, proposalIdOf, approvalNullifierOf, signerInvitePayload,
-  setThresholdPayload, reseatPayload, setPolicyBarPayload, holderKeyOf, releasedMark,
-  paidFromMark, companyChangeMark, paidMovementOf, setVaultThresholdPayload, adoptVaultPayload,
-  retireVaultPayload, removeAndSetThresholdPayload, withdrawSecretOf, withdrawKeyOf, paidOnceOf,
-  payKeyCommitmentKey, payKeyWrapKeyOf, payKeyCommitmentOf, payKeyPayload, companyLabelKey,
-  anchorKey, anchorSeatKey, anchorTagOf, lastRecoveryKey, recoverAnchorPayload, anchorHeadOf,
-  changesUsedKeyOf, removalCountKey, anchorHeldOf, anchorRecoveredOf
-};
-export {
-  policyKeyOf, policyOnKeyOf, policyOnMark, policyCommitmentOf, periodKeyOf, periodBlindingOf,
-  periodTotalTag, legTakenTag, periodTotalOf, legTakenOf, chargedKeyOf, retrySaltOf,
-  chargedMark, clearedMark, policyBarKey, setPolicyPayload, bandApprovals
-};
-export {
-  runPayload, payoutLeaf, sumLeafNode, sumInnerNode, sumRootOf, sumPathRoot, paymentReceiptTag,
-  changeReceiptTag, retireReceiptTag, companyWideDetailsOf, batchLeafOf
-};
+import "modules/SecretLinks";
 
-/*
- * THE ACCOUNT. An M-of-N rulebook that decides what a company's vaults may pay.
- *
- * Signers are blinded leaves in a Merkle tree, so the chain holds a root and
- * never a list of who they are. A signer proves membership without saying
- * which one they are, and an approval is a nullifier: it shows a distinct
- * signer agreed without naming them. The threshold, the approvals so far and
- * the existence of each proposal are public on purpose.
- *
- * It holds no money and sends none. A payment is recorded only with a receipt:
- * the paying vault mints one unit of its own token to this account in the same
- * transaction, and `recordPaymentFromVault` receives it, accepting only a vault
- * this account has ever adopted. A call with no real payment behind it leaves
- * that token unbalanced, and the network refuses the whole transaction. The
- * receipts accumulate here as tokens with no value; nothing can spend them.
- *
- * For each payment the account records two values: one for the payee's leaf,
- * so no leaf is paid twice, and one for the person, month, kind and occurrence
- * the payee's nonce was derived from, so nobody is paid twice for one month at
- * another amount, address or form. A real second payment is a later occurrence.
- *
- * The key those nonces are derived from is kept in `signerRoles`, sealed to
- * each signer by that signer, beside one commitment to it written under an
- * approved proposal.
- *
- * It refuses a signer-only call from anyone else, a second approval from one
- * signer, a proposal short of its threshold, a payment without a vault's
- * receipt, from a contract it never adopted, outside its run's window or not in
- * its run, a payee leaf already paid, a person already paid for that month, kind
- * and occurrence, and any change that leaves fewer signers than the account
- * threshold.
- *
- * A run's root is a sum tree: each node commits both children and both their
- * sums, and the root commits the run's total and the one asset it pays in, so
- * what a run can pay is at most the total its signers approved. A run names the
- * approvals its total needs, inside its id. A company may put a vault under a
- * spending policy per asset: four bands, each a ceiling on a run's total and the
- * approvals it needs, and a limit per period. `clearRun` charges an approved run
- * to its period once, inside its window; a vault under a policy pays only its
- * own runs once charged, and refuses an asset it has no policy for. A vault with
- * no policy is paid at its approvals, with no limit.
- *
- * A signer being removed can do nothing against the company. A proposal needs
- * the higher of the threshold when it was raised and the threshold now, so a
- * fall never releases approvals already given. A governance proposal is
- * withdrawn only by the signer who raised it. A removal voids every governance
- * proposal raised before it, and a run raised before it needs one approval
- * more for every removal since. Removing a signer and setting the threshold is
- * one proposal.
- *
- * What a signer may do lives in their own leaf, never in a field. A leaf seated with
- * `allVaults()` may do everything on every vault; any other leaf's scope is the hash of a
- * rights record: may raise runs, may approve runs, may hold runs, and the set of vaults they
- * act on. Rights are checked for runs only. A governance proposal needs a seat and nothing
- * more, so no change of rights can leave the company unable to change them back. There is no
- * right to stop a run: any signer may withdraw one before its window. A held run is neither
- * charged nor paid until its hold is released, by the signer who placed it or by as many
- * signers seated now as the run needs, never more than are seated. A run is held at most once,
- * and never once it has been charged to a period or a payment from it has landed. Changing a
- * signer's rights is a re-seat, and a re-seat counts as a removal. Seating, removing and
- * re-seating a signer need the higher of the account threshold and the approvals a policy
- * change needs, and setting a policy raises those to its highest band.
- *
- * A signer is seated only by invitation. The proposal names a hiding commitment to the
- * invitee's wallet address and the rights their seat will carry, and the invitee carries it
- * out themselves with `seatInvited`, proving inside the call that they hold that address's
- * coin secret key. So only the address the signers approved can take the seat, only with the
- * rights they approved, and the chain learns neither the address nor who the signer is.
- *
- * Why each piece is shaped this way: docs/design/the-account-contract.md
- */
+import "modules/Grants";
 
-// The signer set: one slot per signer, each holding a blinded leaf.
-export ledger signers: MerkleTree<10, Bytes<32>>;
+import "modules/Notes";
 
-// Every approval ever given, as nullifiers. Never cleared.
-export ledger approvals: Set<Bytes<32>>;
+export { signerPublicKey,
+         signerLeaf,
+         coinPublicKeyOf,
+         inviteAddressOf,
+         allVaults,
+         rightsScopeOf,
+         coversVault,
+         noVault,
+         vacantSlot,
+         companyWide,
+         slotOf };
 
-// The open proposals, by id, each with its change commitment.
-export ledger openProposals: Map<Bytes<32>, Bytes<32>>;
+export { assetKeyOf,
+         changeCommitmentOf,
+         proposalIdOf,
+         approvalNullifierOf,
+         signerInvitePayload,
+         setThresholdPayload,
+         reseatPayload,
+         setPolicyBarPayload,
+         holderKeyOf,
+         releasedMark,
+         companyChangeMark,
+         paidMovementOf,
+         changedMovementOf,
+         setBrakePayload,
+         setVaultThresholdPayload,
+         adoptVaultPayload,
+         removeAndSetThresholdPayload,
+         retiredSeatKeyOf,
+         withdrawSecretOf,
+         withdrawKeyOf,
+         paidOnceOf,
+         payKeyCommitmentOf,
+         assetBlindingOf,
+         payKeyPayload,
+         companyLabelKey,
+         anchorKey,
+         anchorSeatKey,
+         anchorTagOf,
+         lastRecoveryKey,
+         recoverAnchorPayload,
+         anchorHeadOf,
+         anchorHeldOf,
+         anchorRecoveredOf };
 
-// How many approvals each open proposal has. Public.
-export ledger approvalCounts: Map<Bytes<32>, Uint<64>>;
+export { policyKeyOf,
+         policyOnKeyOf,
+         policyOnMark,
+         policyCommitmentOf,
+         periodKeyOf,
+         totalBlindingOf,
+         periodTotalTag,
+         legTakenTag,
+         periodTotalOf,
+         legTakenOf,
+         chargedKeyOf,
+         retrySaltOf,
+         chargedMark,
+         policyBarKey,
+         setPolicyPayload,
+         fitsABand,
+         bandApprovals };
 
-// Two markers per payment, in any run: its payee leaf, and the person and month it pays.
-// Nothing removes from it.
-export ledger movements: Set<Bytes<32>>;
+export { runPayload,
+         payoutLeaf,
+         sumLeafNode,
+         sumInnerNode,
+         sumRootOf,
+         sumPathRoot,
+         companyWideDetailsOf,
+         batchLeafOf,
+         vaultChangePayload,
+         RunTerms,
+         VaultChange };
 
-// M in M of N, for the account and for every vault without its own. Public.
-export ledger threshold: Uint<64>;
+export { isNonceSecretShape, sealedEarlierOf, earlierSecretOf };
 
-// Per-vault thresholds. A vault with no row uses the account's.
-export ledger thresholds: Map<Bytes<32>, Uint<64>>;
+export { PayeeKind,
+         GrantTerms,
+         GrantPay,
+         helperKeyOf,
+         grantSecretHashOf,
+         grantKeyOf,
+         grantRunKeyOf,
+         grantTermsOf,
+         grantRecordOf,
+         grantHelperPayload,
+         approvedPayeeOf,
+         grantNonceOf };
 
-// The vaults this account has adopted. With `retiredAt`, the only contracts a payment is accepted from.
-export ledger vaults: Set<Bytes<32>>;
+// A company's M-of-N rulebook for what its vaults may pay; it holds no money.
+// Why each piece is shaped this way: docs/design/the-account-contract.md
+
+// Whether a proposal changes the company or is a run its vaults pay or change from.
+export enum ProposalKind {
+  governance,
+  run
+}
 
 // When a run may be paid: from `opensAt`, and before `closesAt`.
-struct Window {
+export struct Window {
   opensAt: Uint<64>;
   closesAt: Uint<64>;
 }
 
-// Each run's window. A governance proposal has no row, and `cancel` relies on that.
-export ledger runWindow: Map<Bytes<32>, Window>;
+// What a proposal is, fixed when it is raised and never written again, so reading it never
+// conflicts with another call. `head` is the record anchor its raiser read; nothing here reads it.
+export struct Proposal {
+  kind: ProposalKind;
+  change: Bytes<32>;
+  window: Window;
+  deadline: Uint<64>;
+  needed: Uint<64>;
+  removals: Uint<64>;
+  withdrawKey: Bytes<32>;
+  head: Bytes<32>;
+  payees: Uint<64>;
+  byGrant: Boolean;
+}
 
-// Every leaf currently seated. Its size is the number of signers.
-export ledger signerLeaves: Set<Bytes<32>>;
-
-// Every vault this account has ever retired. The value is a marker, not a date.
-export ledger retiredAt: Map<Bytes<32>, Uint<64>>;
-
-// A hold placed on a run, and what releases it. Empty until a signer holds the run.
-// `placedBy` is the holder's key, `releasedMark()` once the hold is released, or
-// `paidFromMark()` once a payment from the run has landed. `releaseApprovals` counts the
-// agreements given since the removal count was `releaseRemovals`.
-struct RunHold {
+// What changes on an open run: its hold, and whether it has been charged to its period.
+// `releaseApprovals` counts the agreements given while the removal count was `releaseRemovals`.
+export struct RunState {
   placedBy: Bytes<32>;
   releaseNeeded: Uint<64>;
   releaseApprovals: Uint<64>;
   releaseRemovals: Uint<64>;
+  charged: Boolean;
 }
 
-// What a proposal carries from the moment it is raised until it closes.
-struct Hold {
-  // The approvals it needed when it was raised.
-  needed: Uint<64>;
-  // A hash of the proposer's withdraw secret: only the proposer can withdraw it.
-  withdrawKey: Bytes<32>;
-  // How many signers the account had removed when it was raised.
-  removals: Uint<64>;
-  runHold: RunHold;
+// One epoch of the company's pay key: its commitment, and the previous epoch's key masked by a
+// hash of this one's, empty for epoch 0.
+export struct PayKeyEpoch {
+  commitment: Bytes<32>;
+  earlier: Bytes<32>;
 }
 
-// Each open proposal's hold, by id, and the account's removal count under its own key.
-export ledger proposalHolds: Map<Bytes<32>, Hold>;
+// `by` is the leaf of the seat that pulled the brake; none once the signers extend it, so no one seat can end it.
+export struct Brake {
+  until: Uint<64>;
+  by: Bytes<32>;
+}
 
-// Reserved for a replacement account's address. No circuit writes it.
+export ledger signers: MerkleTree<10, Bytes<32>>;
+
+// Two marks per payment, its payee leaf and the person and month it pays, kept for good so
+// neither is ever paid again.
+export ledger movements: Set<Bytes<32>>;
+
+// One mark per vault change carried, so no change is carried twice and `movements` holds payments alone.
+export ledger vaultChanges: Set<Bytes<32>>;
+
+// The approvals the account, and every vault without a threshold of its own, needs.
+export ledger threshold: Uint<64>;
+
+export ledger thresholds: Map<Bytes<32>, Uint<64>>;
+
+// With `retiredAt`, the only contracts a payment is accepted from.
+export ledger vaults: Set<Bytes<32>>;
+
+// Every leaf seated now, so its size is the number of signers.
+export ledger signerLeaves: Set<Bytes<32>>;
+
+// The value is a marker, not a date.
+export ledger retiredAt: Map<Bytes<32>, Uint<64>>;
+
+// Room for the address of the account that replaces this one; no circuit writes it.
 export ledger successor: Bytes<32>;
 
-// One shared map of 32-byte entries. Every key is derived inside a circuit under its own tag.
+// Settings and sealed copies, each under a key a circuit derives with its own tag, so a later
+// circuit can add an entry without a new field.
 export ledger signerRoles: Map<Bytes<32>, Bytes<32>>;
+
+// A proposal is open exactly while it is here.
+export ledger proposals: Map<Bytes<32>, Proposal>;
+
+export ledger proposalState: Map<Bytes<32>, RunState>;
+
+// Each open proposal's approval and release nullifiers, removed with it.
+export ledger approvals: Map<Bytes<32>, Set<Bytes<32>>>;
+
+// Counters, so approvals landing in one block never conflict.
+export ledger approvalCounts: Map<Bytes<32>, Counter>;
+
+// How many of each open run's leaves have been paid or used.
+export ledger uses: Map<Bytes<32>, Counter>;
+
+// Signers removed or re-seated.
+export ledger removals: Counter;
+
+// Room for the address of the account this one replaces; unset at creation.
+export ledger predecessor: Bytes<32>;
+
+export ledger payKeyEpochs: Map<Uint<32>, PayKeyEpoch>;
+
+export ledger openRuns: Counter;
+
+export ledger helperGrants: Map<Bytes<32>, Bytes<32>>;
+
+// Each seated leaf's published sealing key.
+export ledger sealingKeys: Map<Bytes<32>, Vector<38, Bytes<32>>>;
+
+// Per recipient leaf, each writer's wrap of the newest pay key, under the writer's nullifier.
+export ledger seatWraps: Map<Bytes<32>, Map<Bytes<32>, Vector<37, Bytes<32>>>>;
+
+export ledger brake: Brake;
+
+// The nullifier of each pull of the brake.
+export ledger brakePulls: Set<Bytes<32>>;
+
+// The runs that have begun paying.
+export ledger paying: Set<Bytes<32>>;
 
 // The signer's secret key, from their own device. Never disclosed.
 witness localSecretKey(): Bytes<32>;
@@ -181,12 +239,12 @@ witness signerPath(leaf: Bytes<32>): MerkleTreePath<10, Bytes<32>>;
 // The blinding that hides this signer's leaf. Held on their device only.
 witness signerBlinding(): Bytes<32>;
 
-// What this signer may do: `allVaults()` for everything on every vault, or the hash of their
+// `allVaults()` for a seat that may do everything on every vault, otherwise the hash of its
 // rights record. Part of the leaf.
 witness signerScope(): Bytes<32>;
 
-// The coin secret key of the wallet address a signer was invited at. Only `seatInvited` reads
-// it, on the invitee's own device, to prove they hold that address. Never disclosed.
+// The coin secret key of the address a signer was invited at, read only by `seatInvited` on the
+// invitee's own device. Never disclosed.
 witness inviteeCoinSecretKey(): Bytes<32>;
 
 // The salt that hides the invited address inside the seating proposal. Never disclosed.
@@ -195,7 +253,7 @@ witness inviteAddressSalt(): Bytes<32>;
 // The asset a proposal concerns. Only ever used inside a blinded commitment.
 witness assetId(): Bytes<32>;
 
-// The account's blinding for asset keys, the same for every signer.
+// The same for every signer of the account.
 witness assetBlinding(): Bytes<32>;
 
 // The fresh salt that blinds a proposal's id.
@@ -207,10 +265,10 @@ witness changeAmount(): Uint<128>;
 // A digest over the entries a proposal's change appends.
 witness changeBatchDigest(): Bytes<32>;
 
-// The key a new proposal is withdrawn with: the hash of the proposer's withdraw secret for it.
+// The hash of the proposer's withdraw secret for a new proposal.
 witness withdrawKey(proposal: Bytes<32>): Bytes<32>;
 
-// The proposer's withdraw secret for one proposal. Held on their device only.
+// Held on the proposer's device only.
 witness withdrawSecret(proposal: Bytes<32>): Bytes<32>;
 
 // What a run's id opens to: the payload, the vault it names and its salt.
@@ -220,12 +278,10 @@ struct RunOpening {
   salt: Bytes<32>;
 }
 
-// The caller's rights record, which a scope other than `allVaults()` must be the hash of.
-// Held on their device only.
+// The record a scope other than `allVaults()` must be the hash of. Held on the signer's device only.
 witness signerRights(): Rights;
 
-// What a run's id opens to, from the caller's device. Asked of every signer who approves or
-// holds a run; only a signer seated with rights needs a true answer.
+// Asked of every signer who approves or holds a run; only a seat with rights needs a true answer.
 witness runOpening(proposal: Bytes<32>): RunOpening;
 
 // The opening of the policy a run is charged against. Held by the signers only.
@@ -237,17 +293,36 @@ witness periodSpent(): Uint<128>;
 // What earlier retries of a leg have taken without a charge, which the stored total opens to.
 witness legTaken(): Uint<128>;
 
-// One signer's approval of one proposal here.
+// The company's pay key of one epoch, from the signer's device; checked against its commitment.
+witness payKeyAt(epoch: Uint<32>): Bytes<32>;
+
+// The blinding the stored total was written under, which this device opened it with.
+witness totalBlinding(): Bytes<32>;
+
 circuit approvalNullifier(sk: Bytes<32>, proposal: Bytes<32>): Bytes<32> {
   return approvalNullifierOf(sk, kernel.self().bytes, proposal);
 }
 
-// One signer's agreement to release one held run, given while the removal count is `removals`.
-// Its own tag, so it is never an approval.
-circuit releaseNullifier(sk: Bytes<32>, proposal: Bytes<32>, removals: Uint<64>): Bytes<32> {
-  return persistentHash<Vector<5, Bytes<32>>>([
-    pad(32, "midnight-accounts:release:"), kernel.self().bytes, proposal, sk, removals as Field as Bytes<32>
-  ]);
+// One signer's agreement to release one held run while the removal count is `count`, under
+// its own tag so it is never an approval.
+circuit releaseNullifier(sk: Bytes<32>, proposal: Bytes<32>, count: Uint<64>): Bytes<32> {
+  return persistentHash<Vector<5, Bytes<32>>>(
+           [pad(32, "midnight-accounts:release:"),
+            kernel.self().bytes,
+            proposal,
+            sk,
+            count as Field as Bytes<32>]
+           );
+}
+
+// One pull of the brake per seat between removals; it names neither the seat nor its other pulls.
+circuit brakePullOf(sk: Bytes<32>, count: Uint<64>): Bytes<32> {
+  return persistentHash<Vector<4, Bytes<32>>>(
+           [pad(32, "midnight-accounts:brake-pull:"),
+            kernel.self().bytes,
+            sk,
+            count as Field as Bytes<32>]
+           );
 }
 
 // A proved seat: the caller's secret key, and the scope their leaf commits to.
@@ -258,19 +333,19 @@ struct Seat {
 
 // A proved seat with the blinding its leaf is made with, which a seat's anchor tag is worked out from.
 struct OpenedSeat {
+  leaf: Bytes<32>;
   sk: Bytes<32>;
   pk: Bytes<32>;
   scope: Bytes<32>;
   blinding: Bytes<32>;
 }
 
-// The root a path through the signers' tree leads to. Each caller checks the path's leaf and that
-// the tree holds this root, with its own messages.
+// Each caller checks the path's leaf and that the tree holds this root, with its own messages.
 circuit seatPathRoot(path: MerkleTreePath<10, Bytes<32>>): MerkleTreeDigest {
   return merkleTreePathRoot<10, Bytes<32>>(path);
 }
 
-// Proves the caller is a signer without saying which, and returns their secret and public keys, scope and blinding.
+// Proves the caller is a signer without saying which.
 circuit openedSeat(): OpenedSeat {
   const sk = localSecretKey();
   const scope = signerScope();
@@ -279,39 +354,33 @@ circuit openedSeat(): OpenedSeat {
   const leaf = signerLeaf(pk, blinding, scope);
   const path = signerPath(leaf);
 
-  // The path must lead to the caller's own leaf.
   assert(path.leaf == leaf, "that membership path is not yours");
 
   const root = seatPathRoot(path);
   assert(signers.checkRoot(disclose(root)), "not a signer on this account");
-  return OpenedSeat { sk: sk, pk: pk, scope: scope, blinding: blinding };
+  return OpenedSeat { leaf: leaf, sk: sk, pk: pk, scope: scope, blinding: blinding };
 }
 
-// Proves the caller is a signer without saying which, and returns their key and scope.
 circuit seat(): Seat {
   const opened = openedSeat();
   return Seat { sk: opened.sk, scope: opened.scope };
 }
 
-// Proves the caller is a signer without saying which. Refuses anyone else.
 circuit requireSigner(): Bytes<32> {
   return seat().sk;
 }
 
-// Whether a seat grants one right on one vault: everything on every vault for a seat with
-// `allVaults()`; otherwise the right its rights record grants, on a vault in its set.
-// `right` is 0 to raise, 1 to approve, 2 to hold. `vaultIsTheRuns` says the vault named is the
-// run's own; only a seat with rights needs it true. Every seat is asked for a rights record; a seat
-// with `allVaults()` answers with an empty one, which is never read.
+// `right` is 0 to raise, 1 to approve, 2 to hold. A seat with `allVaults()` answers with an empty
+// rights record, which is never read; only a seat with rights needs `vaultIsTheRuns` true.
 circuit grants(scope: Bytes<32>, right: Uint<8>, vault: Bytes<32>, vaultIsTheRuns: Boolean): Boolean {
   const rights = signerRights();
   const granted = rightIn(rights, right);
-  return scope == allVaults() || (
-    rightsScopeOf(rights) == scope && granted && vaultIsTheRuns && coversVault(rights, vault));
+  return scope == allVaults() ||
+         (rightsScopeOf(rights) == scope && granted && vaultIsTheRuns && coversVault(rights, vault));
 }
 
-// Whether a seat may raise, and whether it may approve, a run on that vault, read from one opening
-// of its rights record, as `grants` reads each: everything for a seat with `allVaults()`.
+// Whether a seat may raise, and whether it may approve, a run on that vault, from one opening of
+// its rights record.
 circuit raisesAndApproves(scope: Bytes<32>, vault: Bytes<32>): [Boolean, Boolean] {
   const rights = signerRights();
   const all = scope == allVaults();
@@ -319,86 +388,180 @@ circuit raisesAndApproves(scope: Bytes<32>, vault: Bytes<32>): [Boolean, Boolean
   return [all || (covered && rightIn(rights, 0)), all || (covered && rightIn(rights, 1))];
 }
 
-// Whether a run's hold stops it: placed, and not yet released.
-circuit isHeld(runHold: RunHold): Boolean {
-  return runHold.placedBy != default<Bytes<32>> && runHold.placedBy != releasedMark() &&
-    runHold.placedBy != paidFromMark();
+circuit isHeld(state: RunState): Boolean {
+  return state.placedBy != default<Bytes<32>> && state.placedBy != releasedMark();
 }
 
-// Closes one proposal: its entry, its count, its hold and its window, if it has one.
+circuit isRunRecord(record: Proposal): Boolean {
+  return record.kind == ProposalKind.run;
+}
+
+// Refuses an id that is not open.
+circuit recordOf(proposal: Bytes<32>): Proposal {
+  assert(proposals.member(proposal), "there is no open proposal with that id");
+  return proposals.lookup(proposal);
+}
+
+// Only a run has a state.
+circuit runStateOf(proposal: Bytes<32>, record: Proposal): RunState {
+  assert(isRunRecord(record), "that proposal is not a run");
+  return proposalState.lookup(proposal);
+}
+
+// Refuses a proposal that is not open, so a second close fails.
 circuit closeProposal(proposal: Bytes<32>): [] {
-  openProposals.remove(proposal);
+  closeOpen(proposal, recordOf(proposal));
+}
+
+// The one place a proposal's facts are removed, all of them, so it can never be carried again.
+// `record` is the open proposal's, read by the caller.
+circuit closeOpen(proposal: Bytes<32>, record: Proposal): [] {
+  proposals.remove(proposal);
+  approvals.remove(proposal);
   approvalCounts.remove(proposal);
-  proposalHolds.remove(proposal);
-  runWindow.remove(proposal);
+  if (isRunRecord(record)) {
+    proposalState.remove(proposal);
+    uses.remove(proposal);
+    paying.remove(proposal);
+    openRuns.decrement(1);
+  }
 }
 
-// How many signers this account has removed. Written by the constructor, so always present.
 circuit removalsSoFar(): Uint<64> {
-  return proposalHolds.lookup(removalCountKey()).removals;
+  return removals.read();
 }
 
-// Adds one to the removal count. Every circuit that unseats a leaf calls it.
-circuit countRemoval(): [] {
-  proposalHolds.insert(removalCountKey(), Hold {
-    needed: 0,
-    withdrawKey: default<Bytes<32>>,
-    removals: (removalsSoFar() + 1) as Uint<64>,
-    runHold: default<RunHold>,
-  });
+// Every circuit that unseats a leaf calls it, recording the retirement its proposal carried; the
+// leaf's sealing key and the wraps sealed to it go with the seat.
+circuit retireSeat(leaf: Bytes<32>, retirement: Bytes<32>): [] {
+  signerRoles.insert(disclose(retiredSeatKeyOf(leaf)), disclose(retirement));
+  sealingKeys.remove(disclose(leaf));
+  seatWraps.remove(disclose(leaf));
+  removals.increment(1);
 }
 
-// The larger of two bars.
+// Witness-free, so another contract can read it.
+export circuit removalCount(): Uint<64> {
+  return removalsSoFar();
+}
+
+// How long a governance proposal may stay open after it is raised, in seconds: 7 days.
+export circuit governanceLife(): Uint<64> {
+  return 604800;
+}
+
+// How long after its raise a run's payment window may close, in seconds: 28 days.
+export circuit runWindowCap(): Uint<64> {
+  return 2419200;
+}
+
+// The longest a pull of the brake, or an extension of it, lasts: 72 hours.
+export circuit brakeLimit(): Uint<64> {
+  return 259200;
+}
+
+circuit brakeOn(): Boolean {
+  return blockTimeLt(brake.until);
+}
+
+// An end no later than the brake's limit from now.
+circuit brakeEndAllowed(end: Uint<64>): Boolean {
+  return blockTimeLt(end) && withinOfNow(end, brakeLimit());
+}
+
+// Whether `time` is at most `limit` seconds after the chain's time now.
+circuit withinOfNow(time: Uint<64>, limit: Uint<64>): Boolean {
+  return limit < time ? blockTimeGte((time - limit) as Uint<64>) : true;
+}
+
 circuit higher(a: Uint<64>, b: Uint<64>): Uint<64> {
   return a < b ? b : a;
 }
 
-// A proposal's hold. Refuses one raised without a hold: it can never be carried out.
-circuit holdOf(proposal: Bytes<32>): Hold {
-  assert(proposalHolds.member(proposal),
-    "that proposal has no record of the approvals it needs, so it can never be carried out");
-  return proposalHolds.lookup(proposal);
+circuit lower(a: Uint<64>, b: Uint<64>): Uint<64> {
+  return a < b ? a : b;
 }
 
-// The approvals a vault's runs need at least: its own threshold `row` when the account holds one
-// for it, otherwise the account's `threshold`. Pure, so whatever reads the account can work out the
-// same bar the account enforces, its fallback included.
+// The approvals a vault's runs need at least: its own threshold `row` when the account holds one,
+// otherwise `threshold`. Pure, so a reader of the account works out the same bar it enforces.
 export circuit vaultBarOf(hasRow: Boolean, row: Uint<64>, threshold: Uint<64>): Uint<64> {
   return hasRow ? row : threshold;
 }
 
-// The approvals one run needs before a vault pays or charges it: the higher of its bar when it was
-// raised and its vault's bar now, plus one for every signer removed since it was raised, because
-// each removed signer's approval may be among those given. Pure, so a device judging whether a
-// run's approvals vouch for anything counts them exactly as the account does.
+// One more for every signer removed since the run was raised, because a removed signer's approval
+// may be among those given. Pure, so a device counts a run's approvals exactly as the account does.
 export circuit runApprovalsNeeded(
-  neededWhenRaised: Uint<64>, vaultBar: Uint<64>, removalsNow: Uint<64>, removalsWhenRaised: Uint<64>,
-): Uint<64> {
+                 neededWhenRaised: Uint<64>,
+                 vaultBar: Uint<64>,
+                 removalsNow: Uint<64>,
+                 removalsWhenRaised: Uint<64>,
+                 ): Uint<64> {
   return (higher(neededWhenRaised, vaultBar) + (removalsNow - removalsWhenRaised)) as Uint<64>;
 }
 
-// A vault's own threshold if it has one, otherwise the account's.
 circuit thresholdFor(vault: Bytes<32>): Uint<64> {
   const hasRow = thresholds.member(vault);
   return vaultBarOf(hasRow, hasRow ? thresholds.lookup(vault) : 0, threshold);
 }
 
-// Whether a vault's own bar is stricter than the company's, so the company's runs never reach it.
+circuit fitsSigners(bar: Uint<64>): Boolean {
+  return !(signerLeaves.size() < bar);
+}
+
+circuit capAtSigners(bar: Uint<64>): Uint<64> {
+  return lower(signerLeaves.size(), bar);
+}
+
+// Whether approvals from the seats now held can still bring a run to its bar: a removed signer's
+// approval may still count, so at most one given per removal since the raise is from a seat gone.
+export circuit runSavable(
+                 neededWhenRaised: Uint<64>,
+                 given: Uint<64>,
+                 seated: Uint<64>,
+                 removalsNow: Uint<64>,
+                 removalsWhenRaised: Uint<64>,
+                 ): Boolean {
+  const since = (removalsNow - removalsWhenRaised) as Uint<64>;
+  return !(seated + lower(given, since) <
+           runApprovalsNeeded(neededWhenRaised, neededWhenRaised, removalsNow, removalsWhenRaised));
+}
+
+// From the run's stored record alone, never a caller-named vault. A grant run's approvals came
+// from no seat, so they stand in for the seats and none count as given since its raise.
+circuit runCanStillBePaid(proposal: Bytes<32>, record: Proposal): Boolean {
+  const given = approvalCounts.lookup(proposal).read();
+  return runSavable(
+           record.needed,
+           record.byGrant ? 0 : given,
+           record.byGrant ? given : signerLeaves.size(),
+           removalsSoFar(),
+           record.removals
+           );
+}
+
+// A vault whose own bar is stricter than the company's is never reached by the company's runs.
 circuit companyRunOverBar(vault: Bytes<32>): Boolean {
   return thresholds.member(vault) && threshold < thresholds.lookup(vault);
 }
 
-// Refuses a change of who is seated short of the higher of the account's threshold and the
-// approvals a policy change needs, which setting a policy raises to its highest band. Otherwise
-// signers short of that bar could seat leaves they hold until they reach it.
-circuit requireSeatBar(proposal: Bytes<32>): [] {
-  assert(!(approvalCounts.lookup(proposal) < higher(threshold, thresholdFor(policyBarKey()))),
-    "seating, removing or re-seating a signer needs as many approvals as a policy change needs, and at least the threshold; ask more signers to approve it");
+circuit hasApprovals(proposal: Bytes<32>, needed: Uint<64>): Boolean {
+  return !approvalCounts.lookup(proposal).lessThan(needed);
 }
 
-// Raises the approvals a policy change needs to `most` when the stored number is lower, or when
-// none is stored and so the threshold stands in for it: lowering the threshold later then never
-// leaves `most` above what a change of who is seated needs. Never lowers it.
+// The bar for any change of who is seated, and for a grant, which stands in for signers' approvals:
+// otherwise signers short of it could seat leaves they hold until they reach it.
+circuit seatBarMet(proposal: Bytes<32>): Boolean {
+  return hasApprovals(proposal, higher(threshold, thresholdFor(policyBarKey())));
+}
+
+circuit requireSeatBar(proposal: Bytes<32>): [] {
+  assert(seatBarMet(proposal),
+         "seating, removing or re-seating a signer needs as many approvals as a policy change needs, and at least the threshold; ask more signers to approve it"
+         );
+}
+
+// Never lowers the stored bar, and raises it when none is stored, so lowering the threshold later
+// never leaves `most` above what a change of who is seated needs.
 circuit raiseBarTo(most: Uint<64>): [] {
   const stored = thresholds.member(policyBarKey()) ? thresholds.lookup(policyBarKey()) : 0;
   if (stored < most) {
@@ -406,57 +569,75 @@ circuit raiseBarTo(most: Uint<64>): [] {
   }
 }
 
-// Marks a run's hold once a payment or a change from it has landed, after which it can never be
-// held. A released hold keeps its own mark, which already refuses a second hold.
-circuit markPaidFrom(proposal: Bytes<32>): [] {
-  const hold = holdOf(proposal);
-  if (hold.runHold.placedBy == default<Bytes<32>>) {
-    proposalHolds.insert(proposal, Hold {
-      needed: hold.needed,
-      withdrawKey: hold.withdrawKey,
-      removals: hold.removals,
-      runHold: RunHold { placedBy: paidFromMark(), releaseNeeded: 0, releaseApprovals: 0, releaseRemovals: 0 },
-    });
-  }
+// An approved run's state, and the removal count it was raised at.
+struct ApprovedRun {
+  state: RunState;
+  removals: Uint<64>;
 }
 
-// Refuses a held run, or one short of the higher of its bar when raised and the vault's today,
-// plus one for every signer removed since it was raised. Its bar when raised already holds the
-// approvals its total needs. Returns its change.
-circuit requireApprovedForVault(proposal: Bytes<32>, vault: Bytes<32>): Bytes<32> {
-  assert(openProposals.member(proposal), "there is no open proposal with that id");
-  const hold = holdOf(proposal);
-  assert(!isHeld(hold.runHold),
-    "a signer has held that run, so it cannot be charged or paid; the signer who held it can release it, or enough signers can agree to release it");
-  const needed = runApprovalsNeeded(hold.needed, thresholdFor(vault), removalsSoFar(), hold.removals);
-  assert(!(approvalCounts.lookup(proposal) < needed), "not enough approvals yet");
-  return openProposals.lookup(proposal);
+// Refuses a held run, or one short of its bar: the higher of its bar when raised, which holds the
+// approvals its total needs, and its vault's today, plus one per removal since.
+circuit requireApprovedForVault(proposal: Bytes<32>, vault: Bytes<32>): ApprovedRun {
+  const record = recordOf(proposal);
+  const state = runStateOf(proposal, record);
+  assert(!isHeld(state),
+         "a signer has held that run, so it cannot be charged or paid; the signer who held it can release it, or enough signers can agree to release it"
+         );
+  const needed = runApprovalsNeeded(
+                   record.needed,
+                   thresholdFor(vault),
+                   removalsSoFar(),
+                   record.removals
+                   );
+  assert(hasApprovals(proposal, needed), "not enough approvals yet");
+  return ApprovedRun { state: state, removals: record.removals };
 }
 
-// Refuses a governance proposal raised before the latest removal, or short of the higher of
-// its bar when raised and the account's today. Returns its change.
+// Refuses a governance proposal raised before the latest removal, expired, or short of the
+// higher of its bar when raised and the account's today. Returns its change.
 circuit requireApproved(proposal: Bytes<32>): Bytes<32> {
-  assert(openProposals.member(proposal), "there is no open proposal with that id");
-  const hold = holdOf(proposal);
-  assert(hold.removals == removalsSoFar(), "a signer has been removed or replaced since this was raised; raise it again");
-  assert(!(approvalCounts.lookup(proposal) < higher(hold.needed, threshold)), "not enough approvals yet");
-  return openProposals.lookup(proposal);
+  const record = recordOf(proposal);
+  assert(record.removals == removalsSoFar(),
+         "a signer has been removed or replaced since this was raised; raise it again"
+         );
+  assert(blockTimeLt(record.deadline),
+         "the time to carry out this change has passed; raise it again and have it approved"
+         );
+  assert(hasApprovals(proposal, higher(record.needed, threshold)), "not enough approvals yet");
+  return record.change;
 }
 
-// A governance proposal's id: its payload and salt, naming no vault.
 circuit governanceIdOf(payload: Bytes<32>, salt: Bytes<32>): Bytes<32> {
   return proposalIdOf(payload, noVault(), salt);
 }
 
-// A run's id, rebuilt from its parts, the vault it names and its salt.
-circuit runIdOf(
-  root: Bytes<32>, payees: Uint<64>, opensAt: Uint<64>, closesAt: Uint<64>, required: Uint<64>,
-  vault: Bytes<32>, salt: Bytes<32>,
-): Bytes<32> {
-  return proposalIdOf(runPayload(root, payees, opensAt, closesAt, required), vault, salt);
+// A run's proposal identity, from the terms it was raised with.
+export circuit runIdOf(run: RunTerms): Bytes<32> {
+  return proposalIdOf(
+           runPayload(run.root, run.payees, run.opensAt, run.closesAt, run.required),
+           run.runVault,
+           run.salt
+           );
 }
 
-// Proves a slot holds the vacancy marker, and returns which slot it is.
+// Refuses a run that is not the one named, is outside its window, or is not approved.
+circuit requireRunOpen(run: RunTerms): ApprovedRun {
+  assert(runIdOf(run) == run.proposal, "that is not this run, or you were not given it");
+  assert(blockTimeGte(run.opensAt), "that run has not started yet");
+  assert(blockTimeLt(run.closesAt), "the window for this run has closed");
+  return requireApprovedForVault(run.proposal, run.runVault);
+}
+
+// Counts a leaf of a run as used, or closes the run at its last leaf.
+circuit useLeaf(proposal: Bytes<32>, payees: Uint<64>): [] {
+  if (uses.lookup(proposal).lessThan((payees - 1) as Uint<64>)) {
+    uses.lookup(proposal).increment(1);
+  } else {
+    closeProposal(proposal);
+  }
+}
+
+// Returns which slot holds the vacancy marker.
 circuit takeVacatedSlot(): Uint<64> {
   const path = signerPath(vacantSlot());
   assert(path.leaf == vacantSlot(), "that slot has not been vacated");
@@ -465,121 +646,147 @@ circuit takeVacatedSlot(): Uint<64> {
   return slotOf(path);
 }
 
-// Seats one founding signer at a threshold of one, and writes the company's label.
-constructor(foundingLeaf: Bytes<32>, companyLabel: Bytes<32>) {
-  // Neither zero nor the vacancy marker may be seated.
+// Seats one founding signer at a threshold of one, and writes the company's label and its first
+// pay-key epoch.
+constructor(foundingLeaf: Bytes<32>, companyLabel: Bytes<32>, firstPayKeyCommitment: Bytes<32>,) {
   assert(foundingLeaf != default<Bytes<32>>, "that is not a usable signer leaf");
   assert(foundingLeaf != vacantSlot(), "that is not a usable signer leaf");
   assert(companyLabel != default<Bytes<32>>, "a company needs a label");
+  assert(firstPayKeyCommitment != default<Bytes<32>>,
+         "a company needs its first pay-key commitment"
+         );
   const seatedLeaf = disclose(foundingLeaf);
   signers.insert(seatedLeaf);
   signerLeaves.insert(seatedLeaf);
   threshold = 1;
-  // The label, under a key derived here and never taken from a caller.
+  // Under a key derived here and never taken from a caller.
   signerRoles.insert(companyLabelKey(), disclose(companyLabel));
-  // No signer removed yet.
-  proposalHolds.insert(removalCountKey(), Hold {
-    needed: 0,
-    withdrawKey: default<Bytes<32>>,
-    removals: 0,
-    runHold: default<RunHold>,
-  });
+  payKeyEpochs.insert(
+    0,
+    PayKeyEpoch { commitment: disclose(firstPayKeyCommitment), earlier: default<Bytes<32>> }
+    );
 }
 
-// Seats an invited signer, carried out by the invitee, who need not be a signer yet. The
-// invitee's device proves it holds the coin secret key of the address the proposal commits to,
-// and the new leaf is rebuilt here from the invitee's seat key and blinding with the rights the
-// proposal fixed, so nobody else can take the seat and the invitee cannot widen their rights.
-// It discloses only the new leaf, as every seat does; never the address, its salt or the key.
-// The proposal also fixes the threshold the seat sets, so a signer and the approvals the company
-// needs change together under one approval.
-export circuit seatInvited(proposal: Bytes<32>, intoVacatedSlot: Boolean, newThreshold: Uint<64>): [] {
+// The one place a proposal opens; it writes the removal count now over `record.removals`. Inserting
+// over an open id would reset its approvals, so the id must be new.
+circuit openProposal(proposal: Bytes<32>, record: Proposal, start: Uint<16>): [] {
+  assert(!proposals.member(proposal), "that proposal is already open");
+  if (isRunRecord(record)) {
+    assert(record.payees > 0, "this proposal names nobody to pay and nothing to set up");
+    assert(withinOfNow(record.window.closesAt, runWindowCap()),
+           "a run's payment window must close within 28 days of when it is raised; raise it again with an earlier end"
+           );
+    proposalState.insertDefault(proposal);
+    uses.insertDefault(proposal);
+    openRuns.increment(1);
+  } else {
+    assert(withinOfNow(record.deadline, governanceLife()),
+           "a change to the company must be decided within 7 days of being raised; raise it again with an earlier deadline"
+           );
+  }
+  proposals.insert(proposal, Proposal { ...record, removals: removalsSoFar() });
+  approvals.insertDefault(proposal);
+  approvalCounts.insertDefault(proposal);
+  if (start > 0) {
+    approvalCounts.lookup(proposal).increment(start);
+  }
+}
+
+// The raiser's approval, counted at the opening, so their own approve is refused as a second one.
+circuit countRaiser(proposal: Bytes<32>, sk: Bytes<32>): [] {
+  approvals.lookup(proposal).insert(disclose(approvalNullifier(sk, proposal)));
+}
+
+// The leaf is rebuilt here from the invitee's own key and blinding with the rights the proposal
+// fixed, so nobody else can take the seat and the invitee cannot widen their rights.
+export circuit seatInvited(
+                 proposal: Bytes<32>,
+                 intoVacatedSlot: Boolean,
+                 newThreshold: Uint<64>,
+                 sealingKey: Vector<38, Bytes<32>>
+                 ): [] {
   const scope = signerScope();
   const address = inviteAddressOf(coinPublicKeyOf(inviteeCoinSecretKey()), inviteAddressSalt());
 
   const id = disclose(proposal);
-  assert(
-    disclose(governanceIdOf(signerInvitePayload(address, scope, newThreshold), proposalSalt()) == proposal),
-    "that proposal does not invite this wallet with these rights"
-  );
+  assert(disclose(governanceIdOf(signerInvitePayload(address, scope, newThreshold), proposalSalt()) ==
+                  proposal),
+         "that proposal does not invite this wallet with these rights"
+         );
 
   const newSignerLeaf = signerLeaf(signerPublicKey(localSecretKey()), signerBlinding(), scope);
 
-  // Neither zero nor the vacancy marker may be seated.
   assert(newSignerLeaf != default<Bytes<32>>, "that is not a usable signer leaf");
   assert(newSignerLeaf != vacantSlot(), "that is not a usable signer leaf");
-
-  // One leaf, one seat.
   assert(!signerLeaves.member(disclose(newSignerLeaf)), "that signer is already on this account");
 
   requireApproved(id);
   requireSeatBar(id);
   closeProposal(id);
 
-  // Into a vacated slot, or appended.
   if (disclose(intoVacatedSlot)) {
     signers.insertIndex(disclose(newSignerLeaf), disclose(takeVacatedSlot()));
   } else {
     signers.insert(disclose(newSignerLeaf));
   }
   signerLeaves.insert(disclose(newSignerLeaf));
+  sealingKeys.insert(disclose(newSignerLeaf), disclose(sealingKey));
 
-  // A threshold the invitation names is checked against the seats with the new one counted; 0
-  // keeps the threshold in force, and is never a threshold itself.
+  // 0 keeps the threshold in force, and is never a threshold itself.
   if (disclose(newThreshold) != 0) {
-    assert(!(signerLeaves.size() < disclose(newThreshold)),
-      "the threshold an invitation sets cannot exceed the signers seated once it is taken");
+    assert(fitsSigners(disclose(newThreshold)),
+           "the threshold an invitation sets cannot exceed the signers seated once it is taken"
+           );
     threshold = disclose(newThreshold);
   }
 }
 
-// Changes the threshold under an approved proposal. Refuses zero, or more than the signers.
 export circuit setThreshold(newThreshold: Uint<64>, proposal: Bytes<32>): [] {
   requireSigner();
 
   const id = disclose(proposal);
   requireApproved(id);
-  assert(
-    disclose(governanceIdOf(setThresholdPayload(newThreshold), proposalSalt()) == proposal),
-    "that proposal is not for this threshold"
-  );
+  assert(disclose(governanceIdOf(setThresholdPayload(newThreshold), proposalSalt()) == proposal),
+         "that proposal is not for this threshold"
+         );
 
   assert(disclose(newThreshold) > 0, "the threshold must be at least one");
 
-  assert(!(signerLeaves.size() < disclose(newThreshold)),
-    "the threshold cannot exceed the number of signers, or one signer could seat their own");
+  assert(fitsSigners(disclose(newThreshold)),
+         "the threshold cannot exceed the number of signers, or one signer could seat their own"
+         );
 
   threshold = disclose(newThreshold);
 
   closeProposal(disclose(proposal));
 }
 
-// Removes one signer under one approved proposal, and sets the threshold to `newThreshold`, or
-// keeps the one in force when it is 0. The only way a signer is removed. Needs a signer as caller.
+// The only way a signer is removed; a `newThreshold` of 0 keeps the one in force.
 export circuit removeSignerAndSetThreshold(
-  removedLeaf: Bytes<32>,
-  newThreshold: Uint<64>,
-  proposal: Bytes<32>,
-): [] {
+                 removedLeaf: Bytes<32>,
+                 newThreshold: Uint<64>,
+                 retirement: Bytes<32>,
+                 proposal: Bytes<32>,
+                 ): [] {
   requireSigner();
 
   const id = disclose(proposal);
   requireApproved(id);
   // At the bar before the new threshold is written.
   requireSeatBar(id);
-  assert(
-    disclose(governanceIdOf(removeAndSetThresholdPayload(removedLeaf, newThreshold), proposalSalt()) == proposal),
-    "that proposal is not for this removal and threshold"
-  );
+  assert(disclose(governanceIdOf(
+                    removeAndSetThresholdPayload(removedLeaf, newThreshold, retirement),
+                    proposalSalt()
+                    ) ==
+                  proposal),
+         "that proposal is not for this removal and threshold"
+         );
 
-  // Only a seated leaf can be removed: never the vacancy marker, never a stranger.
   assert(signerLeaves.member(disclose(removedLeaf)), "that signer is not seated on this account");
 
-  // The departing leaf must be in the tree; its path gives its slot.
   const path = signerPath(removedLeaf);
   assert(path.leaf == removedLeaf, "that path is not for the leaf being removed");
-  assert(signers.checkRoot(disclose(seatPathRoot(path))),
-    "that signer is not on this account");
+  assert(signers.checkRoot(disclose(seatPathRoot(path))), "that signer is not on this account");
 
   // Stamped vacant rather than cleared, so the slot can be reused.
   signers.insertIndex(vacantSlot(), disclose(slotOf(path)));
@@ -588,397 +795,427 @@ export circuit removeSignerAndSetThreshold(
   if (disclose(newThreshold) != 0) {
     threshold = disclose(newThreshold);
   }
-  // Refuses a removal that leaves fewer signers than the threshold in force once it is carried out.
-  assert(!(signerLeaves.size() < threshold),
-    "that would leave fewer signers than the threshold, and the account could never approve again");
-  // Or fewer than the approvals a policy change needs, which could then never be changed.
-  assert(!(signerLeaves.size() < thresholdFor(policyBarKey())),
-    "that would leave fewer signers than a policy change needs; seat another signer first, or lower the approvals policy changes need");
+  assert(fitsSigners(threshold),
+         "that would leave fewer signers than the threshold, and the account could never approve again"
+         );
+  assert(fitsSigners(thresholdFor(policyBarKey())),
+         "that would leave fewer signers than a policy change needs; seat another signer first, or lower the approvals policy changes need"
+         );
 
-  countRemoval();
+  retireSeat(removedLeaf, retirement);
   closeProposal(id);
 }
 
-// Replaces one seated leaf with another in the same slot, under one approved proposal: how a
-// signer's rights change. It counts as a removal, because the new leaf may be another person's.
-export circuit reseatSigner(oldLeaf: Bytes<32>, newLeaf: Bytes<32>, proposal: Bytes<32>): [] {
+// How a signer's rights change. It counts as a removal, because the new leaf may be another person's.
+export circuit reseatSigner(
+                 oldLeaf: Bytes<32>,
+                 newLeaf: Bytes<32>,
+                 retirement: Bytes<32>,
+                 proposal: Bytes<32>,
+                 ): [] {
   requireSigner();
 
   const id = disclose(proposal);
   requireApproved(id);
   requireSeatBar(id);
-  assert(
-    disclose(governanceIdOf(reseatPayload(oldLeaf, newLeaf), proposalSalt()) == proposal),
-    "that proposal is not for this change of seat"
-  );
+  assert(disclose(governanceIdOf(reseatPayload(oldLeaf, newLeaf, retirement), proposalSalt()) ==
+                  proposal),
+         "that proposal is not for this change of seat"
+         );
 
-  // Only a seated leaf can be replaced, and only by a usable leaf not already seated.
   assert(signerLeaves.member(disclose(oldLeaf)), "that signer is not seated on this account");
   assert(newLeaf != default<Bytes<32>>, "that is not a usable signer leaf");
   assert(newLeaf != vacantSlot(), "that is not a usable signer leaf");
   assert(!signerLeaves.member(disclose(newLeaf)), "that signer is already on this account");
 
-  // The replaced leaf must be in the tree; its path gives the slot.
   const path = signerPath(oldLeaf);
   assert(path.leaf == oldLeaf, "that path is not for the leaf being replaced");
-  assert(signers.checkRoot(disclose(seatPathRoot(path))),
-    "that signer is not on this account");
+  assert(signers.checkRoot(disclose(seatPathRoot(path))), "that signer is not on this account");
 
   signers.insertIndex(disclose(newLeaf), disclose(slotOf(path)));
   signerLeaves.remove(disclose(oldLeaf));
   signerLeaves.insert(disclose(newLeaf));
 
-  countRemoval();
+  retireSeat(oldLeaf, retirement);
   closeProposal(id);
 }
 
-// Refuses a raise sent at or after `deadline`, the block time, in seconds, its raiser's device fixed for it.
+circuit requireOpensBeforeCloses(opensAt: Uint<64>, closesAt: Uint<64>): [] {
+  assert(opensAt < closesAt, "the time to carry out this proposal ends before it starts");
+}
+
+// `deadline` is fixed by the raiser's device and carried by its proof, so a raise held back past it
+// can never open the proposal.
 circuit requireRaisableBy(deadline: Uint<64>): [] {
   assert(blockTimeLt(disclose(deadline)),
-    "the time to send this proposal to the chain has passed, so it can never be raised; write it down and raise it again");
+         "the time to send this proposal to the chain has passed, so it can never be raised; write it down and raise it again"
+         );
 }
 
-// Writes an open proposal's records: `stored` against its id, the raiser's approval when `counted`, and
-// its hold: the bar it was raised at, who may withdraw it, and the removals so far. The raiser's approval
-// is counted once, so their own approve is then refused as a second one. The raiser's approval marker is
-// inserted without checking that it is new, so a withdrawn proposal with a fixed salt can be raised again by
-// a signer who raised it before. A run's bar is the higher of its vault's threshold and the approvals its
-// total needs; any other's is the threshold, and `vault` and `required` are then not read.
-circuit openProposal(
-  id: Bytes<32>, stored: Bytes<32>, sk: Bytes<32>, counted: Boolean, isRun: Boolean, vault: Bytes<32>, required: Uint<64>,
-): [] {
-  openProposals.insert(id, stored);
-  if (counted) {
-    approvals.insert(disclose(approvalNullifier(sk, id)));
-  }
-  approvalCounts.insert(id, counted ? 1 : 0);
-  proposalHolds.insert(id, Hold {
-    needed: isRun ? higher(thresholdFor(vault), required) : threshold,
-    withdrawKey: disclose(withdrawKey(id)),
-    removals: removalsSoFar(),
-    runHold: default<RunHold>,
-  });
-}
-
-// Opens a proposal, a run built from its parts or a governance payload, counting the raiser's
-// approval: always for a governance payload, and for a run only when the raiser may approve on its vault.
-// `deadline` is a block time, in seconds, from which this raise is refused; the raiser's device fixes it
-// and its proof carries it, so a raise held back until then can never open the proposal.
-export circuit propose(
-  payloadHash: Bytes<32>,
-  root: Bytes<32>,
-  payees: Uint<64>,
-  opensAt: Uint<64>,
-  closesAt: Uint<64>,
-  required: Uint<64>,
-  isRun: Boolean,
-  vault: Bytes<32>,
-  deadline: Uint<64>,
-): [] {
+// Opens a run built from its parts, or a governance payload. The raiser's approval counts always for
+// a governance payload, and for a run only when the raiser may approve on its vault.
+export circuit propose(payloadHash: Bytes<32>,
+                       root: Bytes<32>,
+                       payees: Uint<64>,
+                       opensAt: Uint<64>,
+                       closesAt: Uint<64>,
+                       required: Uint<64>,
+                       isRun: Boolean,
+                       vault: Bytes<32>,
+                       deadline: Uint<64>,
+                       head: Bytes<32>,
+                       ): [] {
   const caller = seat();
   requireRaisableBy(deadline);
-  // A run's raiser has its rights opened once, for the raise right and the approve right.
-  const raiser = disclose(isRun) ? raisesAndApproves(caller.scope, disclose(vault)) : [true, true];
-  // The change and the id are computed once, for a run and a governance proposal alike.
+  const run = disclose(isRun);
+  const forVault = disclose(vault);
+  const raiser = run ? raisesAndApproves(caller.scope, forVault) : [true, true];
   const salt = proposalSalt();
   const change = disclose(changeCommitmentOf(
-    assetKeyOf(assetId(), assetBlinding()), changeAmount(), changeBatchDigest(), salt));
-  const payload = disclose(isRun)
-    ? runPayload(disclose(root), disclose(payees), disclose(opensAt), disclose(closesAt), disclose(required))
-    : payloadHash;
-  const id = disclose(proposalIdOf(payload, disclose(vault), salt));
-  assert(!openProposals.member(id), "that proposal is already open");
+                            assetKeyOf(assetId(), assetBlinding()),
+                            changeAmount(),
+                            changeBatchDigest(),
+                            salt
+                            ));
+  const payload = run
+                    ? runPayload(
+                        disclose(root),
+                        disclose(payees),
+                        disclose(opensAt),
+                        disclose(closesAt),
+                        disclose(required)
+                        )
+                    : payloadHash;
+  const id = disclose(proposalIdOf(payload, forVault, salt));
 
-  if (disclose(isRun)) {
-  // A run needs payees, a window that opens before it closes, and a vault other than `noVault()`.
-  assert(disclose(payees) > 0, "this proposal names nobody to pay and nothing to set up");
-  assert(disclose(opensAt) < disclose(closesAt), "the time to carry out this proposal ends before it starts");
-  assert(disclose(vault) != noVault(), "this proposal must name the vault it is for");
-  // Only a signer who may raise runs on that vault. A governance proposal needs a seat alone.
-  assert(raiser[0],
-    "your seat does not let you propose payments from that vault or finish setting it up; ask a signer who may, or ask the company to change your rights");
-  // The only place a window is written.
-  runWindow.insert(id, Window { opensAt: disclose(opensAt), closesAt: disclose(closesAt) });
+  if (run) {
+    requireOpensBeforeCloses(disclose(opensAt), disclose(closesAt));
+    assert(forVault != noVault(), "this proposal must name the vault it is for");
+    assert(raiser[0],
+           "your seat does not let you propose payments from that vault or finish setting it up; ask a signer who may, or ask the company to change your rights"
+           );
   } else {
-  // A governance proposal names no vault, so no vault can ever be paid against it.
-  assert(disclose(vault) == noVault(), "a change to the company cannot name a vault");
+    // So no vault can ever be paid against a governance proposal.
+    assert(forVault == noVault(), "a change to the company cannot name a vault");
   }
 
-  openProposal(id, change, caller.sk, disclose(raiser[1]), disclose(isRun), disclose(vault), disclose(required));
+  const counted = disclose(raiser[1]);
+  openProposal(
+    id,
+    Proposal { kind: run ? ProposalKind.run : ProposalKind.governance,
+               change: change,
+               window: run
+                         ? Window { opensAt: disclose(opensAt), closesAt: disclose(closesAt) }
+                         : default<Window>,
+               deadline: disclose(deadline),
+               needed: run ? higher(thresholdFor(forVault), disclose(required)) : threshold,
+               removals: 0,
+               withdrawKey: disclose(withdrawKey(id)),
+               head: disclose(head),
+               payees: run ? disclose(payees) : 0,
+               byGrant: false, },
+    counted ? 1 : 0
+    );
+  if (counted) {
+    countRaiser(id, caller.sk);
+  }
 }
 
-// Opens a proposal for a change to the company, counting the raiser's approval. It names no vault
-// and sets no run window, so nothing can ever be paid against it, and it stores `companyChangeMark()`
-// where a run stores its change. `deadline` is as `propose`'s: the raise is refused from that block time on.
-export circuit proposeCompanyChange(payloadHash: Bytes<32>, deadline: Uint<64>): [] {
+// It stores `companyChangeMark()` where a run stores its change.
+export circuit proposeCompanyChange(payloadHash: Bytes<32>, deadline: Uint<64>, head: Bytes<32>): [] {
   const caller = seat();
   requireRaisableBy(deadline);
   const id = disclose(proposalIdOf(payloadHash, noVault(), proposalSalt()));
-  assert(!openProposals.member(id), "that proposal is already open");
-  // Not a run: the vault and required approvals passed are not read.
-  openProposal(id, companyChangeMark(), caller.sk, true, false, noVault(), 0);
+  openProposal(
+    id,
+    Proposal { kind: ProposalKind.governance,
+               change: companyChangeMark(),
+               window: default<Window>,
+               deadline: disclose(deadline),
+               needed: threshold,
+               removals: 0,
+               withdrawKey: disclose(withdrawKey(id)),
+               head: disclose(head),
+               payees: 0,
+               byGrant: false, },
+    1
+    );
+  countRaiser(id, caller.sk);
 }
 
-// Adds the caller's approval to one open proposal. Refuses a second from the same signer.
 export circuit approve(proposal: Bytes<32>): [] {
   const caller = seat();
   const id = disclose(proposal);
-  assert(openProposals.member(id), "there is no open proposal with that id");
+  const record = recordOf(id);
+  assert(!record.byGrant,
+         "a run raised under a helper's grant takes no approvals; cancel it before it opens, or revoke the grant"
+         );
 
-  // A run needs the right to approve on its vault. A governance proposal needs a seat and
-  // nothing more, so no change of rights can leave the company unable to change them back.
-  if (runWindow.member(id)) {
+  // A governance proposal needs a seat and nothing more, so no change of rights can leave the
+  // company unable to change them back.
+  if (isRunRecord(record)) {
     const opened = runOpening(id);
-    assert(grants(caller.scope, 1, opened.vault, proposalIdOf(opened.payload, opened.vault, opened.salt) == id),
-      "your seat does not let you approve payments from that vault or finish setting it up, or this device does not hold this proposal's details; open it again, and if it still refuses, ask a signer who may approve there, or ask the company to change your rights");
+    assert(grants(caller.scope,
+                  1,
+                  opened.vault,
+                  proposalIdOf(opened.payload, opened.vault, opened.salt) == id
+                  ),
+           "your seat does not let you approve payments from that vault or finish setting it up, or this device does not hold this proposal's details; open it again, and if it still refuses, ask a signer who may approve there, or ask the company to change your rights"
+           );
   }
 
   const nul = disclose(approvalNullifier(caller.sk, id));
-  assert(!approvals.member(nul), "you have already approved this proposal");
-
-  approvals.insert(nul);
-  approvalCounts.insert(id, (approvalCounts.lookup(id) + 1) as Uint<64>);
+  assert(!approvals.lookup(id).member(nul), "you have already approved this proposal");
+  approvals.lookup(id).insert(nul);
+  approvalCounts.lookup(id).increment(1);
 }
 
-// Withdraws an open proposal: a run before its window by any signer, a governance
-// proposal only by the signer who raised it.
+// A run is withdrawn before its window by any signer, a governance proposal only by its raiser.
 export circuit cancel(proposal: Bytes<32>): [] {
   requireSigner();
   const id = disclose(proposal);
-  assert(openProposals.member(id), "there is no open proposal with that id");
+  const record = recordOf(id);
 
-  if (runWindow.member(id)) {
-    assert(blockTimeLt(runWindow.lookup(id).opensAt),
-           "that run has already started; it can no longer be cancelled");
+  if (isRunRecord(record)) {
+    assert(blockTimeLt(record.window.opensAt),
+           "that run has already started; it can no longer be cancelled"
+           );
   } else {
-    assert(disclose(withdrawKeyOf(withdrawSecret(id))) == holdOf(id).withdrawKey,
-           "only the signer who raised this proposal can withdraw it");
+    assert(disclose(withdrawKeyOf(withdrawSecret(id))) == record.withdrawKey,
+           "only the signer who raised this proposal can withdraw it"
+           );
   }
 
-  closeProposal(id);
+  closeOpen(id, record);
 }
 
-// Anyone may close a run whose window has passed. A governance proposal is not a run.
-export circuit closeExpiredRun(proposal: Bytes<32>): [] {
+// Anyone may close what nothing can carry: a run past its window or that no approval can save, a
+// governance proposal past its deadline or raised before a removal, which `requireApproved` refuses.
+export circuit closeDeadProposal(proposal: Bytes<32>): [] {
   const id = disclose(proposal);
-  assert(openProposals.member(id), "there is no open proposal with that id");
-  assert(runWindow.member(id), "that is not a run");
-  assert(blockTimeGte(runWindow.lookup(id).closesAt), "the payment window for this run has not closed yet");
-  closeProposal(id);
+  const record = recordOf(id);
+  if (isRunRecord(record)) {
+    assert(blockTimeGte(record.window.closesAt) || !runCanStillBePaid(id, record),
+           "this run can still be paid: its payment window is open and enough signers remain to approve it"
+           );
+  } else {
+    assert(blockTimeGte(record.deadline) || record.removals < removalsSoFar(),
+           "that change can still be carried out; until its time passes only the signer who raised it can withdraw it"
+           );
+  }
+  closeOpen(id, record);
 }
 
-// Holds an open run, by a signer who may hold runs on its vault: it is neither charged nor paid
-// until the hold is released. A run is held at most once, and only before it is charged to a
-// period and before any payment from it lands, so a hold never strands a partly paid run or
-// leaves a charge behind it.
+// Only before the run is charged or any payment from it lands, so a hold never strands a partly
+// paid run or leaves a charge behind it; a run is held at most once.
 export circuit holdRun(proposal: Bytes<32>): [] {
   const caller = seat();
   const id = disclose(proposal);
-  assert(openProposals.member(id), "there is no open proposal with that id");
-  assert(runWindow.member(id), "only a run can be held; a governance proposal is stopped by not approving it, or withdrawn by the signer who raised it");
+  const record = recordOf(id);
+  assert(isRunRecord(record),
+         "only a run can be held; a governance proposal is stopped by not approving it, or withdrawn by the signer who raised it"
+         );
 
   const opened = runOpening(id);
-  assert(grants(caller.scope, 2, opened.vault, proposalIdOf(opened.payload, opened.vault, opened.salt) == id),
-    "your seat does not let you hold runs on that vault, or this device does not hold the run's details; open the run again, and if it still refuses, ask a signer who may, or ask the company to change your rights");
+  assert(grants(caller.scope,
+                2,
+                opened.vault,
+                proposalIdOf(opened.payload, opened.vault, opened.salt) == id
+                ),
+         "your seat does not let you hold runs on that vault, or this device does not hold the run's details; open the run again, and if it still refuses, ask a signer who may, or ask the company to change your rights"
+         );
 
-  const hold = holdOf(id);
-  assert(!isHeld(hold.runHold), "that run is already held");
-  assert(openProposals.lookup(id) != clearedMark(),
-    "that run has already been charged to its period, so it can no longer be held; a run can be held only before it is charged or paid");
-  assert(hold.runHold.placedBy != paidFromMark(),
-    "a payment or a change from that run has already been made, so it can no longer be held; a run can be held only before it is charged, paid or changed");
-  assert(hold.runHold.placedBy == default<Bytes<32>>,
-    "that run was held and released, and a run is held only once; any signer may still cancel it before its payment window opens");
+  const state = proposalState.lookup(id);
+  assert(!isHeld(state), "that run is already held");
+  assert(!state.charged,
+         "that run has already been charged to its period, so it can no longer be held; a run can be held only before it is charged or paid"
+         );
+  assert(uses.lookup(id).lessThan(1),
+         "a payment or a change from that run has already been made, so it can no longer be held; a run can be held only before it is charged, paid or changed"
+         );
+  assert(state.placedBy == default<Bytes<32>>,
+         "that run was held and released, and a run is held only once; any signer may still cancel it before its payment window opens"
+         );
 
   // Released by the holder alone, or by as many signers as the run needs.
-  proposalHolds.insert(id, Hold {
-    needed: hold.needed,
-    withdrawKey: hold.withdrawKey,
-    removals: hold.removals,
-    runHold: RunHold {
-      placedBy: disclose(holderKeyOf(caller.sk, kernel.self().bytes, id)),
-      releaseNeeded: hold.needed,
-      releaseApprovals: 0,
-      releaseRemovals: removalsSoFar(),
-    },
-  });
+  proposalState.insert(
+    id,
+    RunState { ...state,
+               placedBy: disclose(holderKeyOf(caller.sk, kernel.self().bytes, id)),
+               releaseNeeded: record.needed,
+               releaseApprovals: 0,
+               releaseRemovals: removalsSoFar(), }
+    );
 }
 
-// Releases a held run: at once by the signer who held it, otherwise once as many signers agree
-// as the run needed when it was raised, never more than are seated. Only agreements given since
-// the latest removal count, so a removed signer's agreement is never among them and a re-seat
-// makes no fresh agreement count twice. Needs a seat and no right, so a hold can always be
-// released.
+// At once by the holder, otherwise once as many signers agree as the run needed when raised, never
+// more than are seated. Needs a seat and no right, so a hold can always be released.
 export circuit releaseHold(proposal: Bytes<32>): [] {
   const sk = requireSigner();
   const id = disclose(proposal);
-  assert(openProposals.member(id), "there is no open proposal with that id");
-  const hold = holdOf(id);
-  assert(isHeld(hold.runHold), "that run is not held");
+  const state = runStateOf(id, recordOf(id));
+  assert(isHeld(state), "that run is not held");
 
-  if (disclose(holderKeyOf(sk, kernel.self().bytes, id) == hold.runHold.placedBy)) {
-    proposalHolds.insert(id, Hold {
-      needed: hold.needed,
-      withdrawKey: hold.withdrawKey,
-      removals: hold.removals,
-      runHold: RunHold {
-        placedBy: releasedMark(),
-        releaseNeeded: hold.runHold.releaseNeeded,
-        releaseApprovals: hold.runHold.releaseApprovals,
-        releaseRemovals: hold.runHold.releaseRemovals,
-      },
-    });
+  if (disclose(holderKeyOf(sk, kernel.self().bytes, id) == state.placedBy)) {
+    proposalState.insert(id, RunState { ...state, placedBy: releasedMark() });
   } else {
-    // Agreements given before the latest removal no longer count: the signer who gave one may
-    // be gone, and each signer may agree again, once, after every removal.
-    const removals = removalsSoFar();
-    const nul = disclose(releaseNullifier(sk, id, removals));
-    assert(!approvals.member(nul), "you have already agreed to release this hold");
-    approvals.insert(nul);
-    const counted = hold.runHold.releaseRemovals == removals ? hold.runHold.releaseApprovals : 0;
-    const agreed = (counted + 1) as Uint<64>;
-    // The run's bar, but never more than the signers seated, so the signers left can release it.
-    const seated = signerLeaves.size();
-    const needed = seated < hold.runHold.releaseNeeded ? seated : hold.runHold.releaseNeeded;
-    proposalHolds.insert(id, Hold {
-      needed: hold.needed,
-      withdrawKey: hold.withdrawKey,
-      removals: hold.removals,
-      runHold: RunHold {
-        placedBy: agreed < needed ? hold.runHold.placedBy : releasedMark(),
-        releaseNeeded: hold.runHold.releaseNeeded,
-        releaseApprovals: agreed,
-        releaseRemovals: removals,
-      },
-    });
+    // Only agreements given since the latest removal count: the signer who gave an earlier one may be
+    // gone, and each signer may agree again, once, after every removal.
+    const now = removalsSoFar();
+    const nul = disclose(releaseNullifier(sk, id, now));
+    assert(!approvals.lookup(id).member(nul), "you have already agreed to release this hold");
+    approvals.lookup(id).insert(nul);
+    const agreed = ((state.releaseRemovals == now ? state.releaseApprovals : 0) + 1) as Uint<64>;
+    const needed = capAtSigners(state.releaseNeeded);
+    proposalState.insert(
+      id,
+      RunState { ...state,
+                 placedBy: agreed < needed ? state.placedBy : releasedMark(),
+                 releaseApprovals: agreed,
+                 releaseRemovals: now, }
+      );
   }
 }
 
-// Every check a payment from a run passes before its payees are looked at, for a single payee
-// and a batch alike: not a governance proposal; a vault this account adopted, now or before it was
-// retired; the run's own vault, or a company-wide run and a vault whose bar is not stricter; the
-// vault's receipt; the run's id from its salt; its window; its approvals and no hold; then the
-// run is marked paid from, and a vault under a spending policy pays only its own runs, each
-// charged to its period first. Returns whether the run is company-wide.
-circuit requirePayable(
-  id: Bytes<32>,
-  forRun: Bytes<32>,
-  payer: Bytes<32>,
-  root: Bytes<32>,
-  payees: Uint<64>,
-  opensAt: Uint<64>,
-  closesAt: Uint<64>,
-  required: Uint<64>,
-  salt: Bytes<32>,
-): Boolean {
-  // A governance proposal names no vault, so nothing can ever be paid against it.
-  assert(forRun != noVault(), "a governance proposal pays nobody");
-
-  // Only a contract this account adopted, now or before it was retired.
-  assert(vaults.member(payer) || retiredAt.member(payer),
-         "that contract is not a vault this company has adopted, so it cannot record a payment");
-
-  const companyRun = forRun == companyWide();
-  if (!companyRun) {
-    assert(payer == forRun, "that run is for another vault");
-  } else {
-    // A vault whose own bar is stricter than the company's is never paid on the company's.
-    assert(!companyRunOverBar(payer),
-           "that vault needs more approvals than the company's threshold; pay it through a run of its own");
-  }
-
-  // The receipt. With no mint behind it the token does not balance, and the transaction fails.
-  receiveUnshielded(tokenType(paymentReceiptTag(), ContractAddress { bytes: payer }), 1);
-
-  // The arguments must recompute this proposal's id, which needs its salt.
-  assert(
-    disclose(runIdOf(root, payees, opensAt, closesAt, required, forRun, salt) == id),
-    "that is not this proposal, or you were not given it");
-
-  // Only inside the approved window.
-  assert(blockTimeGte(disclose(opensAt)), "that run has not started yet");
-  assert(blockTimeLt(disclose(closesAt)), "the payment window for this run has closed");
-
-  // Not held, and with the run's approvals: the higher of its bar when raised, which holds the
-  // approvals its total needs, and the vault's today, plus one for every signer removed since.
-  const change = requireApprovedForVault(id, forRun);
-
-  // A payment from this run is landing, so from now on it can never be held.
-  markPaidFrom(id);
-
-  // A vault under a spending policy pays only its own runs, each charged to its period first.
-  if (signerRoles.member(disclose(policyOnKeyOf(payer)))) {
-    assert(!companyRun,
-           "that vault has a spending policy, so it pays only its own runs; raise this payment on a run for that vault");
-    assert(change == clearedMark(),
-           "that vault has a spending policy, so each run is charged to its period before it pays; charge this run to its period, then pay it");
-  }
-
-  return companyRun;
+// Pauses every run of the company's vaults that has not begun paying, until `until`, at most
+// `brakeLimit()` away. Any seat with the hold right on `vault`; the chain shows the seat's leaf.
+export circuit pullBrake(vault: Bytes<32>, until: Uint<64>): [] {
+  const caller = openedSeat();
+  assert(grants(caller.scope, 2, disclose(vault), true),
+         "your seat does not let you hold runs on that vault, so it cannot pull the brake"
+         );
+  assert(!brakeOn(),
+         "the brake is already on; the signer who pulled it can lift it, or the signers can lift or extend it together"
+         );
+  const end = disclose(until);
+  assert(brakeEndAllowed(end), "the brake lasts at most 72 hours from now; choose an earlier end");
+  const pull = disclose(brakePullOf(caller.sk, removalsSoFar()));
+  assert(!brakePulls.member(pull),
+         "your seat has already pulled the brake since a signer was last removed or replaced"
+         );
+  brakePulls.insert(pull);
+  brake = Brake { until: end, by: disclose(caller.leaf) };
 }
 
-// Records one payee of an approved run as paid, against the paying vault's receipt: one unit
-// of `tokenType(paymentReceiptTag(), payingVault)`, minted by that vault to this account in
-// the same transaction. Returns this account's address, which the vault mints to.
-// A run names one vault, which must pay it; a company-wide run may be paid by any vault
-// ever adopted whose own bar is not stricter than the company's and that has no spending
-// policy. A vault with a spending policy pays only its own runs, and only once each is
-// charged to its period. The amount and token are the ones the payee's path in the run's
-// sum tree carries, so what a run pays is at most the total its root commits to.
-export circuit recordPaymentFromVault(
-  proposal: Bytes<32>,
-  runVault: Bytes<32>,
-  payingVault: Bytes<32>,
-  root: Bytes<32>,
-  payees: Uint<64>,
-  opensAt: Uint<64>,
-  closesAt: Uint<64>,
-  required: Uint<64>,
-  salt: Bytes<32>,
-  details: Bytes<32>,
-  nonce: Bytes<32>,
-  amount: Uint<128>,
-  asset: Bytes<32>,
-  path: Vector<16, SumStep>,
-): ContractAddress {
+// The seat that pulled the brake lifts it early.
+export circuit liftBrake(): [] {
+  const caller = openedSeat();
+  assert(brakeOn(), "the brake is not on");
+  assert(disclose(caller.leaf) == brake.by,
+         "only the signer who pulled the brake can lift it alone; the signers can lift it together"
+         );
+  brake = default<Brake>;
+}
+
+// Lifts the brake (`until` 0) or extends it to at most `brakeLimit()` after it is carried, under a
+// proposal naming the brake as it stands, so it never touches a later pull.
+export circuit setBrake(until: Uint<64>, proposal: Bytes<32>): [] {
+  requireSigner();
   const id = disclose(proposal);
-  const forRun = disclose(runVault);
-  const payer = disclose(payingVault);
-  const companyRun = requirePayable(id, forRun, payer, root, payees, opensAt, closesAt, required, salt);
-
-  // The payee must be a leaf of the approved run, at the amount and in the token its path
-  // carries to the root; a company-wide leaf names its vault.
-  const leaf = payoutLeaf(companyRun ? companyWideDetailsOf(details, payer) : details, nonce);
-  assert(sumPathRoot(leaf, amount, path, asset) == root,
-         "that payee is not in the approved run, at that amount and in that currency, from that vault");
-
-  // Once ever, in any run.
-  const movement = disclose(paidMovementOf(leaf));
-  assert(!movements.member(movement), "that payment has already been made");
-  movements.insert(movement);
-
-  // And once for the person, month, kind and occurrence the nonce stands for, at any
-  // amount, address or form. A real second payment is raised as a later occurrence.
-  const once = disclose(paidOnceOf(nonce));
-  assert(!movements.member(once),
-         "this payee has already been paid this payment; to pay them again, make a new payment, or on a pay run a numbered extra");
-  movements.insert(once);
-
-  return kernel.self();
+  const end = disclose(until);
+  assert(disclose(governanceIdOf(setBrakePayload(end, brake.until, brake.by), proposalSalt()) == id),
+         "that proposal is not for this change to the brake as it stands"
+         );
+  requireApproved(id);
+  assert(brakeOn(), "the brake is not on");
+  assert(end == 0 || brakeEndAllowed(end),
+         "an extension of the brake lasts at most 72 hours from when it is carried; choose an earlier end"
+         );
+  brake = end == 0 ? default<Brake> : Brake { until: end, by: default<Bytes<32>> };
+  closeProposal(id);
 }
 
-// One place's payee leaf, the same leaf a single payment to that payee would have, or zero for
-// an unused place. A live place at nothing is refused, and an unused place carries no amount.
+// Refuses any caller but that vault: the ledger names the contract that made this call.
+circuit requireCalledBy(vault: Bytes<32>): [] {
+  const caller = kernel.caller();
+  assert(caller.is_some && caller.value.is_left && caller.value.left.bytes == vault,
+         "only that vault can make this call to the account"
+         );
+}
+
+// A live run as a vault's call finds it: whether it is company-wide, and its approval.
+struct LiveRun {
+  companyRun: Boolean;
+  approved: ApprovedRun;
+}
+
+// Every check a payment or a change from a run passes before its leaf is looked at.
+circuit requireRunLive(run: RunTerms, payer: Bytes<32>): LiveRun {
+  assert(run.runVault != noVault(), "a governance proposal pays or changes nothing");
+  requireCalledBy(payer);
+  // A retired vault may still hold money, pay its open runs and change its secret.
+  assert(vaults.member(payer) || retiredAt.member(payer),
+         "that contract is not a vault this company holds"
+         );
+  const companyRun = run.runVault == companyWide();
+  if (!companyRun) {
+    assert(payer == run.runVault, "that run is for another vault");
+  } else {
+    assert(!companyRunOverBar(payer),
+           "that vault needs more approvals than the company's threshold; raise this on a run of its own"
+           );
+  }
+  return LiveRun { companyRun: companyRun, approved: requireRunOpen(run) };
+}
+
+// Every check a payment passes before its payees are looked at, for a single payee and a batch
+// alike, and the run marked as paying. Returns whether the run is company-wide.
+circuit requirePayable(run: RunTerms, payer: Bytes<32>): Boolean {
+  const live = requireRunLive(run, payer);
+  const state = live.approved.state;
+  if (signerRoles.member(disclose(policyOnKeyOf(payer)))) {
+    assert(!live.companyRun,
+           "that vault has a spending policy, so it pays only its own runs; raise this payment on a run for that vault"
+           );
+    assert(state.charged,
+           "that vault has a spending policy, so each run is charged to its period before it pays; charge this run to its period, then pay it"
+           );
+  }
+  // `paying` is read only while the brake is on, so a first payment never voids its run's others.
+  assert(!brakeOn() || state.charged || paying.member(run.proposal),
+         "the brake is on, so a run that has not begun paying waits until it ends or the signers lift it"
+         );
+  paying.insert(run.proposal);
+  return live.companyRun;
+}
+
+// Records one payee of an approved run as paid, called by the paying vault.
+export circuit recordPaymentFromVault(
+                 run: RunTerms,
+                 payingVault: Bytes<32>,
+                 details: Bytes<32>,
+                 nonce: Bytes<32>,
+                 amount: Uint<128>,
+                 asset: Bytes<32>,
+                 path: Vector<16, SumStep>,
+                 ): [] {
+  const terms = disclose(run);
+  const payer = disclose(payingVault);
+  const companyRun = requirePayable(terms, payer);
+  const slot = BatchSlot { live: true, details: details, nonce: nonce, amount: amount };
+  const leaf = batchPayeeLeaf(slot, companyRun, payer);
+  assert(sumPathRoot(leaf, amount, path, asset) == terms.root,
+         "that payee is not in the approved run, at that amount and in that currency, from that vault"
+         );
+  markBatchPayee(slot, leaf);
+  useLeaf(terms.proposal, terms.payees);
+}
+
+// An unused place carries no amount and its leaf is zero; a company-wide leaf names its vault.
 circuit batchPayeeLeaf(slot: BatchSlot, companyRun: Boolean, payer: Bytes<32>): Bytes<32> {
   assert(slot.live ? !(slot.amount == 0) : slot.amount == 0,
-    "a batch place either pays someone something or is unused and pays nothing");
+         "a batch place either pays someone something or is unused and pays nothing"
+         );
   return slot.live
-    ? payoutLeaf(companyRun ? companyWideDetailsOf(slot.details, payer) : slot.details, slot.nonce)
-    : default<Bytes<32>>;
+           ? payoutLeaf(
+               companyRun ? companyWideDetailsOf(slot.details, payer) : slot.details,
+               slot.nonce
+               )
+           : default<Bytes<32>>;
 }
 
-// Records one place's payee as paid, by both marks a single payment writes, so nobody is paid
-// twice in a batch, alone, or once in each.
+// Both marks every paid place writes, so nobody is paid twice in a batch, alone, or once in each.
+// The second is once for the person, month, kind and occurrence the nonce stands for, at any amount.
 circuit markBatchPayee(slot: BatchSlot, leaf: Bytes<32>): [] {
   if (disclose(slot.live)) {
     const movement = disclose(paidMovementOf(leaf));
@@ -986,208 +1223,173 @@ circuit markBatchPayee(slot: BatchSlot, leaf: Bytes<32>): [] {
     movements.insert(movement);
     const once = disclose(paidOnceOf(slot.nonce));
     assert(!movements.member(once),
-           "this payee has already been paid this payment; to pay them again, make a new payment, or on a pay run a numbered extra");
+           "this payee has already been paid this payment; to pay them again, make a new payment, or on a pay run a numbered extra"
+           );
     movements.insert(once);
   }
 }
 
-// Records a batch of up to four payees of an approved run as paid, against one receipt from the
-// paying vault, under every check a single payment passes. The run approved the batch as one leaf
-// at its total, so its places are paid together or not at all. Returns this account's address,
-// which the vault mints to.
+// The run approved the batch as one leaf at its total, so its places are paid together or not at all.
 export circuit recordBatchFromVault(
-  proposal: Bytes<32>,
-  runVault: Bytes<32>,
-  payingVault: Bytes<32>,
-  root: Bytes<32>,
-  payees: Uint<64>,
-  opensAt: Uint<64>,
-  closesAt: Uint<64>,
-  required: Uint<64>,
-  salt: Bytes<32>,
-  slots: Vector<4, BatchSlot>,
-  asset: Bytes<32>,
-  path: Vector<16, SumStep>,
-): ContractAddress {
-  const id = disclose(proposal);
-  const forRun = disclose(runVault);
+                 run: RunTerms,
+                 payingVault: Bytes<32>,
+                 slots: Vector<4, BatchSlot>,
+                 asset: Bytes<32>,
+                 path: Vector<16, SumStep>,
+                 ): [] {
+  const terms = disclose(run);
   const payer = disclose(payingVault);
-  const companyRun = requirePayable(id, forRun, payer, root, payees, opensAt, closesAt, required, salt);
+  const companyRun = requirePayable(terms, payer);
 
-  // The batch must be a leaf of the approved run, at the total its places pay and in the token its
-  // path carries to the root; a company-wide run's places name the paying vault.
   const leaves = map((s: BatchSlot): Bytes<32> => batchPayeeLeaf(s, companyRun, payer), slots);
   const amounts = map((s: BatchSlot): Uint<128> => s.amount, slots);
   const total = (amounts[0] + amounts[1] + amounts[2] + amounts[3]) as Uint<128>;
   assert(!(disclose(total) == 0), "a batch with no place that pays records no payment");
-  assert(sumPathRoot(batchLeafOf(leaves, amounts), total, path, asset) == root,
-         "that batch is not in the approved run, with those payees at those amounts and in that token, from that vault");
+  assert(sumPathRoot(batchLeafOf(leaves, amounts), total, path, asset) == terms.root,
+         "that batch is not in the approved run, with those payees at those amounts and in that token, from that vault"
+         );
 
   markBatchPayee(slots[0], leaves[0]);
   markBatchPayee(slots[1], leaves[1]);
   markBatchPayee(slots[2], leaves[2]);
   markBatchPayee(slots[3], leaves[3]);
-  return kernel.self();
+  useLeaf(terms.proposal, terms.payees);
 }
 
-// Approves one change to a vault that moves no money - its nonce secret, a split of its notes -
-// against an approved run, at the bar a payment from that vault needs, and records nothing as
-// paid. Only a vault this account has adopted, and only with that vault's own receipt for a
-// change in the same transaction; a vault whose own bar is stricter than the company's is never
-// changed on the company's run. The leaf carries no amount. The vault itself refuses a change
-// approved twice: each is bound to the one secret or the one note it changes. A run whose every
-// leaf is a change closes when its vaults have used the last of them, rather than at the end of
-// its window.
+// Approves one change to a vault that moves no money, once, at the bar a payment from that vault
+// needs. Returns the removal count the run was raised at.
 export circuit approveVaultChange(
-  proposal: Bytes<32>,
-  runVault: Bytes<32>,
-  payingVault: Bytes<32>,
-  root: Bytes<32>,
-  payees: Uint<64>,
-  opensAt: Uint<64>,
-  closesAt: Uint<64>,
-  required: Uint<64>,
-  salt: Bytes<32>,
-  details: Bytes<32>,
-  nonce: Bytes<32>,
-  asset: Bytes<32>,
-  path: Vector<16, SumStep>,
-): ContractAddress {
-  const id = disclose(proposal);
-  const named = disclose(runVault);
+                 run: RunTerms,
+                 payingVault: Bytes<32>,
+                 details: Bytes<32>,
+                 nonce: Bytes<32>,
+                 asset: Bytes<32>,
+                 path: Vector<16, SumStep>,
+                 ): Uint<64> {
+  const terms = disclose(run);
   const vault = disclose(payingVault);
+  const live = requireRunLive(terms, vault);
 
-  assert(named != noVault(), "a governance proposal changes no vault");
+  const leaf = payoutLeaf(live.companyRun ? companyWideDetailsOf(details, vault) : details, nonce);
+  assert(sumPathRoot(leaf, 0, path, asset) == terms.root,
+         "that change is not in the approved run, for that vault"
+         );
+  const changed = disclose(changedMovementOf(leaf));
+  assert(!vaultChanges.member(changed), "that change has already been made");
+  vaultChanges.insert(changed);
 
-  // Only a contract this account adopted, now or before it was retired: a retired vault may still
-  // hold private money, and its secret is changed after a removal like any other's.
-  assert(vaults.member(vault) || retiredAt.member(vault),
-         "that contract is not a vault this company holds, so no change to it can be approved");
-
-  const companyRun = named == companyWide();
-  if (!companyRun) {
-    assert(vault == named, "that run is for another vault");
-  } else {
-    assert(!companyRunOverBar(vault),
-           "that vault needs more approvals than the company's threshold; change it through a run of its own");
-  }
-
-  // The vault's receipt for a change. With no mint behind it the transaction fails.
-  receiveUnshielded(tokenType(changeReceiptTag(), ContractAddress { bytes: vault }), 1);
-
-  assert(
-    disclose(runIdOf(root, payees, opensAt, closesAt, required, named, salt) == id),
-    "that is not this run, or you were not given it");
-
-  assert(blockTimeGte(disclose(opensAt)), "that run has not started yet, so it can change nothing");
-  assert(blockTimeLt(disclose(closesAt)), "the window for this run has closed");
-
-  requireApprovedForVault(id, named);
-
-  // A change from this run is landing, so from now on it can never be held.
-  markPaidFrom(id);
-
-  // The change must be a leaf of the approved run, carrying no amount.
-  const leaf = payoutLeaf(companyRun ? companyWideDetailsOf(details, vault) : details, nonce);
-  assert(sumPathRoot(leaf, 0, path, asset) == root,
-         "that change is not in the approved run, for that vault");
-
-  // Counted, and the run closed once as many changes are used as it has leaves.
-  const usedKey = disclose(changesUsedKeyOf(id));
-  const used = (signerRoles.member(usedKey) ? degradeToTransient(signerRoles.lookup(usedKey)) : 0 as Field) + 1;
-  if (used == (disclose(payees) as Field)) {
-    signerRoles.remove(usedKey);
-    closeProposal(id);
-  } else {
-    signerRoles.insert(usedKey, upgradeFromTransient(used));
-  }
-
-  return kernel.self();
+  useLeaf(terms.proposal, terms.payees);
+  return live.approved.removals;
 }
 
-// Seals the pay-record key to the calling signer: four parts under keys only they can derive.
-// The first call also writes the account's commitment to the key, under an approved proposal;
-// every later call must name the same commitment. Each signer seals their own copy, once.
-export circuit sealPayKey(
-  wrap: Vector<4, Bytes<32>>,
-  commitment: Bytes<32>,
-  proposal: Bytes<32>,
-): [] {
-  const sk = requireSigner();
-  const account = kernel.self().bytes;
-
-  if (!signerRoles.member(payKeyCommitmentKey())) {
-    // Never first-come: the commitment is what every signer's approval named.
-    const id = disclose(proposal);
-    requireApproved(id);
-    assert(
-      disclose(governanceIdOf(payKeyPayload(commitment), proposalSalt()) == proposal),
-      "that proposal is not for this pay-record key"
-    );
-    assert(commitment != default<Bytes<32>>, "that is not a usable pay-record key");
-    signerRoles.insert(payKeyCommitmentKey(), disclose(commitment));
-    closeProposal(id);
-  } else {
-    assert(signerRoles.lookup(payKeyCommitmentKey()) == disclose(commitment),
-           "that is not the pay-record key this company confirmed. Reopen your copy of the company's key and try again");
-  }
-
-  const base = payKeyWrapBaseOf(account, sk);
-  const first = disclose(payKeyWrapKeyFrom(base, 0));
-  assert(!signerRoles.member(first), "you have already sealed the pay-record key to yourself");
-  signerRoles.insert(first, disclose(wrap[0]));
-  signerRoles.insert(disclose(payKeyWrapKeyFrom(base, 1)), disclose(wrap[1]));
-  signerRoles.insert(disclose(payKeyWrapKeyFrom(base, 2)), disclose(wrap[2]));
-  signerRoles.insert(disclose(payKeyWrapKeyFrom(base, 3)), disclose(wrap[3]));
+circuit newestEpoch(): Uint<32> {
+  return (payKeyEpochs.size() - 1) as Uint<32>;
 }
 
-// Sets one vault's threshold under an approved proposal. Refuses zero, or more than the
-// signers; the vault need not be adopted, but bytes it does not hold never raise the bar. A vault's threshold is guarded as a policy's highest
-// band is: one above the approvals a policy change needs raises that number to it, so a change
-// of who is seated needs at least it too, and raising it past that number or lowering a vault's
-// threshold needs that many approvals.
-export circuit setVaultThreshold(
-  vault: Bytes<32>,
-  newThreshold: Uint<64>,
-  proposal: Bytes<32>,
-): [] {
+// The pay key of `epoch`, refused unless it opens that epoch's commitment and can carry a link.
+circuit shapedPayKeyOf(epoch: Uint<32>): Bytes<32> {
+  const key = payKeyOfEpoch(epoch);
+  assert(isNonceSecretShape(key), "that pay key is not one a company can use");
+  return key;
+}
+
+// Publishes the caller's own sealing key, once per seat, and seals the newest pay key to a seat that
+// has published one; each writer's wrap sits under its own key, so a writer replaces only its own.
+export circuit sealToSeat(
+                 sealingKey: Maybe<Vector<38, Bytes<32>>>,
+                 recipient: Bytes<32>,
+                 wrap: Maybe<Vector<37, Bytes<32>>>,
+                 ): [] {
+  const opened = openedSeat();
+  if (disclose(sealingKey.is_some)) {
+    const own = disclose(opened.leaf);
+    assert(!sealingKeys.member(own), "this seat has already published its sealing key");
+    sealingKeys.insert(own, disclose(sealingKey.value));
+  }
+  if (disclose(wrap.is_some)) {
+    const to = disclose(recipient);
+    assert(signerLeaves.member(to), "that signer is not seated on this account");
+    assert(sealingKeys.member(to), "that signer has not published a sealing key yet");
+    shapedPayKeyOf(newestEpoch());
+    if (!seatWraps.member(to)) {
+      seatWraps.insert(to, default<Map<Bytes<32>, Vector<37, Bytes<32>>>>);
+    }
+    seatWraps.lookup(to).insert(
+      disclose(sealWriterOf(kernel.self().bytes, opened.sk)),
+      disclose(wrap.value)
+      );
+  }
+}
+
+// Starts a new pay-key epoch under an approved proposal, keeping the previous key masked by the new
+// one. Refused while a run is open, so no run is charged across two keys.
+export circuit rotateCompanyKeys(commitment: Bytes<32>, proposal: Bytes<32>): [] {
   requireSigner();
   const id = disclose(proposal);
-  assert(
-    disclose(governanceIdOf(setVaultThresholdPayload(vault, newThreshold), proposalSalt()) == id),
-    "that proposal does not authorise this vault threshold");
+  requireApproved(id);
+  assert(disclose(governanceIdOf(payKeyPayload(commitment), proposalSalt()) == proposal),
+         "that proposal is not for this pay key"
+         );
+  assert(openRuns.lessThan(1),
+         "a run is still open; close or finish every run, then change the pay key"
+         );
+  const newest = newestEpoch();
+  const previous = shapedPayKeyOf(newest);
+  const next = (newest + 1) as Uint<32>;
+  const key = payKeyAt(next);
+  assert(isNonceSecretShape(key), "that pay key is not one a company can use");
+  assert(payKeyCommitmentOf(key) == commitment, "this device does not hold the new pay key");
+  payKeyEpochs.insert(
+    next,
+    PayKeyEpoch { commitment: disclose(commitment),
+                  earlier: disclose(sealedEarlierOf(previous, key)) }
+    );
+  closeProposal(id);
+}
+
+// A vault's threshold above the approvals a policy change needs raises that number to it, as a
+// policy's highest band does; the vault need not be adopted, but bytes it does not hold never raise it.
+export circuit setVaultThreshold(vault: Bytes<32>, newThreshold: Uint<64>, proposal: Bytes<32>,): [] {
+  requireSigner();
+  const id = disclose(proposal);
+  assert(disclose(governanceIdOf(setVaultThresholdPayload(vault, newThreshold), proposalSalt()) ==
+                  id),
+         "that proposal does not authorise this vault threshold"
+         );
   requireApproved(id);
 
   const forVault = disclose(vault);
   const wanted = disclose(newThreshold);
   assert(!(wanted == 0), "a vault threshold of zero would authorise anything");
-  assert(forVault != companyWide(), "the company-wide decision always takes the account's threshold");
+  assert(forVault != companyWide(),
+         "the company-wide decision always takes the account's threshold"
+         );
   assert(forVault != policyBarKey(),
-    "that is not a vault; to change the approvals a policy change needs, raise that change instead");
-  assert(!(signerLeaves.size() < wanted),
-    "a vault cannot need more approvals than the company has signers, or nothing from it could be approved; seat more signers first, or choose a smaller number");
-  // Bytes the company does not hold as a vault never raise the bar. At or below it they may carry
-  // a threshold, so one can be set before its vault is adopted.
+         "that is not a vault; to change the approvals a policy change needs, raise that change instead"
+         );
+  assert(fitsSigners(wanted),
+         "a vault cannot need more approvals than the company has signers, or nothing from it could be approved; seat more signers first, or choose a smaller number"
+         );
   assert(vaults.member(forVault) || !(thresholdFor(policyBarKey()) < wanted),
-    "that is not a vault this company holds, so its threshold cannot exceed the approvals a policy change needs; adopt the vault first, or choose a smaller number");
-  // Past the bar, or below what the vault needs today: as many approvals as a change of who is
-  // seated, so signers short of that bar can neither raise it nor loosen a vault it guards.
+         "that is not a vault this company holds, so its threshold cannot exceed the approvals a policy change needs; adopt the vault first, or choose a smaller number"
+         );
+  // So signers short of the seat bar can neither raise the bar nor loosen a vault it guards.
   if (thresholdFor(policyBarKey()) < wanted || wanted < thresholdFor(forVault)) {
-    assert(!(approvalCounts.lookup(id) < higher(threshold, thresholdFor(policyBarKey()))),
-      "raising a vault's threshold past the approvals a policy change needs, or lowering a vault's threshold, needs that many approvals and at least the threshold; ask more signers to approve it");
+    assert(hasApprovals(id, higher(threshold, thresholdFor(policyBarKey()))),
+           "raising a vault's threshold past the approvals a policy change needs, or lowering a vault's threshold, needs that many approvals and at least the threshold; ask more signers to approve it"
+           );
   }
   raiseBarTo(wanted);
   thresholds.insert(forVault, wanted);
   closeProposal(id);
 }
 
-// Adds a vault to the company's vaults under an approved proposal. Refuses one already there.
 export circuit adopt(vault: Bytes<32>, proposal: Bytes<32>): [] {
   requireSigner();
   const id = disclose(proposal);
-  assert(
-    disclose(governanceIdOf(adoptVaultPayload(vault), proposalSalt()) == id),
-    "that proposal does not authorise adopting this vault");
+  assert(disclose(governanceIdOf(adoptVaultPayload(vault), proposalSalt()) == id),
+         "that proposal does not authorise adopting this vault"
+         );
   requireApproved(id);
 
   assert(!vaults.member(disclose(vault)), "this account has already adopted that vault");
@@ -1195,89 +1397,114 @@ export circuit adopt(vault: Bytes<32>, proposal: Bytes<32>): [] {
   closeProposal(id);
 }
 
-// Unregisters a vault and marks it retired, on an approved proposal and its salt, and only with
-// that vault's own receipt for its retirement in the same transaction: the vault marks itself
-// retired as it mints it, so no vault leaves the registry still taking deposits. Returns this
-// account's address, for the receipt.
-export circuit retireVault(
-  proposal: Bytes<32>,
-  vault: Bytes<32>,
-  salt: Bytes<32>,
-): ContractAddress {
+// A change to one vault the signers approved, carried only by that vault: a retirement at the
+// account threshold, a converter at the bar that seats a signer as well.
+export circuit vaultGovernance(
+                 proposal: Bytes<32>,
+                 vault: Bytes<32>,
+                 kind: VaultChange,
+                 subject: Bytes<32>,
+                 salt: Bytes<32>,
+                 ): [] {
   const id = disclose(proposal);
   const forVault = disclose(vault);
-  // The vault's receipt for its retirement. With no mint behind it the transaction fails.
-  receiveUnshielded(tokenType(retireReceiptTag(), ContractAddress { bytes: forVault }), 1);
-  assert(
-    disclose(governanceIdOf(retireVaultPayload(forVault), disclose(salt)) == id),
-    "that proposal does not authorise retiring this vault");
+  const change = disclose(kind);
+  requireCalledBy(forVault);
+  assert(disclose(governanceIdOf(
+                    vaultChangePayload(change, forVault, disclose(subject)),
+                    disclose(salt)
+                    ) ==
+                  id),
+         "that proposal does not authorise this change to this vault"
+         );
   requireApproved(id);
-  assert(vaults.member(forVault), "this account has not adopted that vault");
-  vaults.remove(forVault);
-  retiredAt.insert(forVault, 1);
+  assert(vaults.member(forVault), "this account has not adopted that vault, or has retired it");
+  if (change == VaultChange.retire) {
+    vaults.remove(forVault);
+    retiredAt.insert(forVault, 1);
+  } else {
+    requireSeatBar(id);
+  }
   closeProposal(id);
-  return kernel.self();
 }
 
-// Sets the approvals a policy change needs, under an approved proposal at the higher of the
-// account's threshold and the approvals a policy change needs today. Refuses zero, or more than
-// the signers.
+// Needs the higher of the threshold and the approvals a policy change needs today.
 export circuit setPolicyBar(newBar: Uint<64>, proposal: Bytes<32>): [] {
   requireSigner();
   const id = disclose(proposal);
-  assert(
-    disclose(governanceIdOf(setPolicyBarPayload(newBar), proposalSalt()) == id),
-    "that proposal is not for this number of approvals for policy changes");
+  assert(disclose(governanceIdOf(setPolicyBarPayload(newBar), proposalSalt()) == id),
+         "that proposal is not for this number of approvals for policy changes"
+         );
   requireApproved(id);
-  assert(!(approvalCounts.lookup(id) < thresholdFor(policyBarKey())),
-    "this change needs as many approvals as a policy change needs today; ask more signers to approve it");
+  assert(hasApprovals(id, thresholdFor(policyBarKey())),
+         "this change needs as many approvals as a policy change needs today; ask more signers to approve it"
+         );
 
   assert(disclose(newBar) > 0, "a policy change needs at least one approval");
-  assert(!(signerLeaves.size() < disclose(newBar)),
-    "a policy change cannot need more approvals than the company has signers; seat more signers first, or choose a smaller number");
+  assert(fitsSigners(disclose(newBar)),
+         "a policy change cannot need more approvals than the company has signers; seat more signers first, or choose a smaller number"
+         );
   thresholds.insert(policyBarKey(), disclose(newBar));
   closeProposal(id);
 }
 
-// Sets one vault's spending policy for one currency under an approved proposal: the policy's
-// commitment under a key derived here from the vault and the currency, and the marker that the
-// vault is under a policy. It needs the higher of the account's bar and the bar the company
-// set for policy changes. Only on a vault the company holds. It opens the policy, refuses a band
-// needing more approvals than the company has signers, and raises the approvals a policy change
-// needs to its highest band.
-export circuit setPolicy(
-  vault: Bytes<32>,
-  commitment: Bytes<32>,
-  proposal: Bytes<32>,
-): [] {
+// The policy this device holds, refused unless it is the one `commitment` names.
+circuit policyOpenedAs(commitment: Bytes<32>): Policy {
+  const policy = policyOpening();
+  assert(policyCommitmentOf(policy) == commitment,
+         "this device does not hold that policy as the chain names it; get the current policy on this device and try again"
+         );
+  return policy;
+}
+
+// The company's pay key of `epoch`, refused unless it opens that epoch's commitment.
+circuit payKeyOfEpoch(epoch: Uint<32>): Bytes<32> {
+  const key = payKeyAt(epoch);
+  assert(payKeyCommitmentOf(key) == payKeyEpochs.lookup(epoch).commitment,
+         "this device does not hold the company's pay key; open the company's keys again on this device and retry"
+         );
+  return key;
+}
+
+// Sets one vault's spending policy for one currency, and raises the approvals a policy change needs
+// to its highest band. Only on a vault the company holds, so a policy that governs nothing never raises it.
+export circuit setPolicy(vault: Bytes<32>, commitment: Bytes<32>, proposal: Bytes<32>,): [] {
   requireSigner();
   const id = disclose(proposal);
   const forVault = disclose(vault);
-  const assetKey = assetKeyOf(assetId(), assetBlinding());
-  assert(
-    disclose(governanceIdOf(setPolicyPayload(forVault, assetKey, commitment), proposalSalt()) == id),
-    "that proposal is for a different policy, vault or currency; raise a proposal for this one");
+  // One asset blinding for the company's life, so each currency has one policy per vault.
+  const assetKey = assetKeyOf(assetId(), assetBlindingOf(payKeyOfEpoch(0)));
+  assert(disclose(governanceIdOf(setPolicyPayload(forVault, assetKey, commitment), proposalSalt()) ==
+                  id),
+         "that proposal is for a different policy, vault or currency; raise a proposal for this one"
+         );
   requireApproved(id);
-  assert(!(approvalCounts.lookup(id) < thresholdFor(policyBarKey())),
-    "a change to a spending policy needs the approvals the company set for policy changes; ask more signers to approve it");
+  assert(hasApprovals(id, thresholdFor(policyBarKey())),
+         "a change to a spending policy needs the approvals the company set for policy changes; ask more signers to approve it"
+         );
 
   assert(forVault != noVault(), "a spending policy is set on a vault; name the vault it is for");
-  assert(forVault != companyWide(), "a policy is set on one vault, not on the company; name the vault it is for");
-  assert(forVault != policyBarKey(),
-    "that is not a vault; name the vault the policy is for");
-  // Only a vault the company holds, so a policy that governs nothing never raises the bar.
+  assert(forVault != companyWide(),
+         "a policy is set on one vault, not on the company; name the vault it is for"
+         );
+  assert(forVault != policyBarKey(), "that is not a vault; name the vault the policy is for");
   assert(vaults.member(forVault),
-    "that is not a vault this company holds; adopt the vault first, then set its policy");
-  assert(commitment != default<Bytes<32>>, "that policy is empty; set its bands, limit and periods, then raise it again");
-  // The policy itself, so the most any of its bands needs is known here.
-  const policy = policyOpening();
-  assert(policyCommitmentOf(policy) == commitment,
-    "this device does not hold the policy the signers approved; open that policy on this device and try again");
+         "that is not a vault this company holds; adopt the vault first, then set its policy"
+         );
+  assert(commitment != default<Bytes<32>>,
+         "that policy is empty; set its bands, limit and periods, then raise it again"
+         );
+  const policy = policyOpenedAs(commitment);
+  assert(policy.terms.periodLength > 0,
+         "a policy's periods must last at least one second; set their length, then raise it again"
+         );
   const bands = policy.terms.bands;
-  const most = higher(higher(bands[0].approvals, bands[1].approvals), higher(bands[2].approvals, bands[3].approvals));
-  assert(!(signerLeaves.size() < most),
-    "a band of that policy needs more approvals than the company has signers, so no run in it could be paid; seat more signers first, or lower that band");
-  // A policy change, and so any change of who is seated, needs at least its highest band from now on.
+  const most = higher(higher(bands[0].approvals, bands[1].approvals),
+                      higher(bands[2].approvals, bands[3].approvals)
+                      );
+  assert(fitsSigners(most),
+         "a band of that policy needs more approvals than the company has signers, so no run in it could be paid; seat more signers first, or lower that band"
+         );
   raiseBarTo(disclose(most));
 
   signerRoles.insert(disclose(policyKeyOf(forVault, assetKey)), disclose(commitment));
@@ -1285,19 +1512,19 @@ export circuit setPolicy(
   closeProposal(id);
 }
 
-// Charges a run's total to its vault's period once per tree, or a free retry's to its leg (once,
-// because `clearRun` refuses a run it has already cleared): refuses a total this device gives that
-// does not open the stored one, and a charge past the period's limit or the leg's total.
-//
-// A retry is free when its leg was charged in the retry's own period under the policy the
-// vault has today: that charge already counted its people. What the leg's retries take
-// together is then kept against the leg's total, under the record that the leg was charged
-// and that period's blinding. Any other run, a retry of a leg charged elsewhere among them,
-// is charged to its own period and its tree marked charged there.
+// A retry is free when its leg was charged in the retry's own period under the vault's policy
+// today; its retries together are then kept against the leg's total. Any other run is charged to its period.
 circuit chargeToPeriod(
-  policyKey: Bytes<32>, commitment: Bytes<32>, policy: Policy, period: Uint<64>, forRoot: Bytes<32>,
-  forLeg: Bytes<32>, isRetry: Boolean, total: Uint<128>, legTotal: Uint<128>,
-): [] {
+          policyKey: Bytes<32>,
+          commitment: Bytes<32>,
+          policy: Policy,
+          period: Uint<64>,
+          forRoot: Bytes<32>,
+          forLeg: Bytes<32>,
+          isRetry: Boolean,
+          total: Uint<128>,
+          legTotal: Uint<128>,
+          ): [] {
   const inPeriod = disclose(period);
   const periodKey = disclose(periodKeyOf(policyKey, commitment, inPeriod));
   const legCharged = disclose(chargedKeyOf(periodKey, forLeg));
@@ -1306,145 +1533,334 @@ circuit chargeToPeriod(
 
   const totalKey = free ? legCharged : periodKey;
   const totalTag = free ? legTakenTag() : periodTotalTag();
-  const blinding = periodBlindingOf(policy.blinding, inPeriod);
+  const blinding = totalBlinding();
+  const writing = totalBlindingOf(payKeyOfEpoch(newestEpoch()), policyKey, inPeriod);
   const before = free ? legTaken() : periodSpent();
   const stored = signerRoles.member(totalKey) ? signerRoles.lookup(totalKey) : default<Bytes<32>>;
   const untouched = stored == default<Bytes<32>> || (free && stored == chargedMark());
   const opens = untouched ? before == 0 : stored == runningTotalOf(totalTag, before, blinding);
   assert(opens || !untouched || free,
-         "this device says the vault has spent something this period, but the account has nothing charged to it; refresh the total for the period and try again");
+         "this device says the vault has spent something this period, but the account has nothing charged to it; refresh the total for the period and try again"
+         );
   assert(opens || untouched || free,
-         "that is not what this vault has spent in the period; refresh the total for the period on this device and try again");
+         "that is not what this vault has spent in the period; refresh the total for the period on this device and try again"
+         );
   assert(opens || !untouched || !free,
-         "this device says the leg's retries have taken something, but the account has nothing kept for them; refresh the leg's retries and try again");
+         "this device says the leg's retries have taken something, but the account has nothing kept for them; refresh the leg's retries and try again"
+         );
   assert(opens || untouched || !free,
-         "that is not what this leg's retries have taken so far; refresh the leg's retries on this device and try again");
+         "that is not what this leg's retries have taken so far; refresh the leg's retries on this device and try again"
+         );
 
   if (free || !signerRoles.member(charged)) {
     const after = (before + total) as Uint<128>;
     assert(free || !(policy.terms.periodLimit < after),
-           "this run would take the vault past its limit for the period; pay it in a later period, pay less, or raise the limit for the period");
+           "this run would take the vault past its limit for the period; pay it in a later period, pay less, or raise the limit for the period"
+           );
     assert(!free || !(legTotal < after),
-           "this retry would pay the leg's people more than the leg's total, counting the retries before it; raise a run of its own for the difference");
-    signerRoles.insert(totalKey, disclose(runningTotalOf(totalTag, after, blinding)));
+           "this retry would pay the leg's people more than the leg's total, counting the retries before it; raise a run of its own for the difference"
+           );
+    signerRoles.insert(totalKey, disclose(runningTotalOf(totalTag, after, writing)));
     if (!free) {
       signerRoles.insert(charged, chargedMark());
     }
   }
 }
 
-// Charges an approved run to its vault's period, once, inside its window. Refuses a run not
-// approved at the bar it needs, outside its window, already charged, paying a token its
-// vault has no policy for, needing more approvals than it was raised with, whose window
-// leaves the period, or taking the period past its limit. A run raised again over the same
-// tree in the same period is marked cleared without being charged again.
-//
-// Every run is raised with the salt retrySaltOf(leg, fresh): no leg for a run of its own, and
-// for a retry the root of the run whose people it pays again, so the id every signer approved
-// says which it is, and a run is cleared only as what it was raised as. A retry is charged
-// nothing while its leg's charge stands in the retry's own period under the vault's policy
-// today, and never pays more than its leg's total, counting the retries of that leg before it.
-// A retry of a leg charged in another period or under an earlier policy, or never charged, is
-// charged as a run of its own.
+// Charges an approved run to its vault's period, once, inside its window. Every run's salt is
+// retrySaltOf(leg, fresh), so a run is cleared only as what its signers approved: a run of its own or a retry.
 export circuit clearRun(
-  proposal: Bytes<32>,
-  vault: Bytes<32>,
-  root: Bytes<32>,
-  payees: Uint<64>,
-  opensAt: Uint<64>,
-  closesAt: Uint<64>,
-  required: Uint<64>,
-  salt: Bytes<32>,
-  top: Field,
-  total: Uint<128>,
-  period: Uint<64>,
-  leg: Bytes<32>,
-  fresh: Bytes<32>,
-  legTop: Field,
-  legTotal: Uint<128>,
-): [] {
-  const id = disclose(proposal);
-  const forVault = disclose(vault);
-  const forRoot = disclose(root);
-  assert(
-    disclose(runIdOf(forRoot, payees, opensAt, closesAt, required, forVault, salt) == id),
-    "that is not this run, or you were not given it");
+                 run: RunTerms,
+                 top: Field,
+                 total: Uint<128>,
+                 period: Uint<64>,
+                 leg: Bytes<32>,
+                 fresh: Bytes<32>,
+                 legTop: Field,
+                 legTotal: Uint<128>,
+                 ): [] {
+  const terms = disclose(run);
+  const forVault = terms.runVault;
+  const forRoot = terms.root;
   const forLeg = disclose(leg);
   const isRetry = forLeg != default<Bytes<32>>;
 
   // Only once its window has opened, so a run that can still be withdrawn is never charged.
-  assert(blockTimeGte(disclose(opensAt)), "that run has not started yet, so it cannot be charged to a period");
-  assert(blockTimeLt(disclose(closesAt)), "the payment window for this run has closed");
+  const state = requireRunOpen(terms).state;
+  assert(!state.charged, "that run has already been charged to its period");
+  assert(!brakeOn() || paying.member(terms.proposal),
+         "the brake is on, so a run that has not begun paying waits until it ends or the signers lift it"
+         );
 
-  // Only at the bar it needs and not held, so no signer can charge a period alone.
-  const change = requireApprovedForVault(id, forVault);
-  assert(change != clearedMark(), "that run has already been charged to its period");
-
-  // The total and token the run's root commits to are the ones the policy is looked up by.
   const asset = assetId();
   assert(sumRootOf(top, total, asset) == forRoot,
-         "that total or currency is not the one the signers approved for this run");
+         "that total or currency is not the one the signers approved for this run"
+         );
 
-  // The run is cleared as what it was raised as: a run of its own with no leg, a retry with
-  // the leg its id was raised over. A retry's leg is in the same currency, and what the leg
-  // pays bounds the retry in `chargeToPeriod`, with the retries before it.
-  assert(disclose(retrySaltOf(forLeg, fresh) == disclose(salt)),
-         "that run was not raised as a retry of that leg, or was raised as a retry and names none; charge it as it was raised, naming the leg its proposal was raised over or none");
+  assert(disclose(retrySaltOf(forLeg, fresh) == terms.salt),
+         "that run was not raised as a retry of that leg, or was raised as a retry and names none; charge it as it was raised, naming the leg its proposal was raised over or none"
+         );
   if (isRetry) {
     assert(sumRootOf(legTop, legTotal, asset) == forLeg,
-           "that total or currency is not the one the leg's signers approved; get the leg's run again and retry");
+           "that total or currency is not the one the leg's signers approved; get the leg's run again and retry"
+           );
   }
 
   const policyKey = disclose(policyKeyOf(forVault, assetKeyOf(asset, assetBlinding())));
   assert(signerRoles.member(policyKey),
-         "this vault has no spending policy for the currency this run pays in, so there is nothing to charge the run to; a vault with no policy at all is paid without a charge, and one with a policy for another currency needs a policy set for this one first");
+         "this vault has no spending policy for the currency this run pays in, so there is nothing to charge the run to; a vault with no policy at all is paid without a charge, and one with a policy for another currency needs a policy set for this one first"
+         );
   const commitment = signerRoles.lookup(policyKey);
-  const policy = policyOpening();
-  assert(policyCommitmentOf(policy) == commitment, "that is not this vault's current policy for this currency; get the current policy and try again");
+  const policy = policyOpenedAs(commitment);
 
-  // The band its total falls in, against the approvals it was raised with.
-  assert(!(disclose(required) < bandApprovals(policy.terms.bands, total)),
-         "this run's total needs more approvals than it was raised with; raise it again with the approvals its band needs");
+  assert(!(terms.required < bandApprovals(policy.terms.bands, total)),
+         "this run's total needs more approvals than it was raised with; raise it again with the approvals its band needs"
+         );
 
   // The period is the one its whole window lies in.
-  const starts = policy.terms.periodStart + disclose(period) * policy.terms.periodLength;
-  assert(!(disclose(opensAt) < starts), "that run's window starts before the period it is charged to; if its window crosses two periods, raise the run again inside one");
-  assert(!(starts + policy.terms.periodLength < disclose(closesAt)),
-         "that run's window ends after the period it is charged to; if its window crosses two periods, raise the run again inside one");
+  const bounds = periodBoundsOf(policy, disclose(period));
+  assert(!(terms.opensAt < bounds.starts),
+         "that run's window starts before the period it is charged to; if its window crosses two periods, raise the run again inside one"
+         );
+  assert(!(bounds.ends < terms.closesAt),
+         "that run's window ends after the period it is charged to; if its window crosses two periods, raise the run again inside one"
+         );
 
   chargeToPeriod(policyKey, commitment, policy, period, forRoot, forLeg, isRetry, total, legTotal);
 
-  openProposals.insert(id, clearedMark());
+  proposalState.insert(terms.proposal, RunState { ...state, charged: true });
 }
 
-// Checks one batch may move the anchor on from `previous`: it covers something, the account's
-// holders are the ones it was judged against, and `previous` is the head the chain holds. Returns
-// the caller's tag, disclosed.
-circuit anchorMayMove(previous: Bytes<32>, batch: Bytes<32>, approvals: Uint<64>, signerRoot: MerkleTreeDigest, caller: OpenedSeat): Bytes<32> {
-  assert(batch != default<Bytes<32>>, "that batch covers no records; file a record first, then anchor it");
+// The signers' grant to a helper, at the bar seating a signer needs; it ends at the next removal or reseat.
+export circuit grantHelper(
+                 terms: GrantTerms,
+                 blinding: Bytes<32>,
+                 deadline: Uint<64>,
+                 proposal: Bytes<32>,
+                 ): [] {
+  requireSigner();
+  requireRaisableBy(deadline);
+  const id = disclose(proposal);
+  const grant = disclose(grantKeyOf(kernel.self().bytes, terms.helper));
+  const commitment = disclose(grantTermsOf(terms, blinding));
+  assert(disclose(governanceIdOf(grantHelperPayload(grant, commitment), proposalSalt()) == id),
+         "that proposal is not for this grant"
+         );
+  requireApproved(id);
+  assert(seatBarMet(id),
+         "a grant needs as many approvals as seating a signer: those a policy change needs, and at least the threshold; ask more signers to approve it"
+         );
+  requireGrantable(terms);
+  assert(disclose(deadline) < terms.expiry,
+         "that grant has expired, or expires before this carry's time to land ends; raise it again with a later expiry"
+         );
+  assert(!helperGrants.member(grant),
+         "that helper already holds a grant; revoke it first, then grant again"
+         );
+  helperGrants.insert(
+    grant,
+    disclose(grantRecordOf(commitment, approvalCounts.lookup(id).read(), removalsSoFar()))
+    );
+  closeProposal(id);
+}
+
+circuit requireGrantable(terms: GrantTerms): [] {
+  const forVault = disclose(terms.vault);
+  assert(forVault != noVault() && forVault != companyWide() && forVault != policyBarKey(),
+         "a grant names one vault of the company's"
+         );
+  assert(vaults.member(forVault), "that is not a vault this company holds; adopt the vault first");
+  assert(signerRoles.member(disclose(policyOnKeyOf(forVault))),
+         "a grant needs a vault with a spending policy, which caps what its helper can pay each period"
+         );
+  assert(terms.payees != default<MerkleTreeDigest>, "a grant names the people its helper may pay");
+  assert(terms.cap > 0, "a grant's cap of nothing would let its helper pay nobody");
+  assert(terms.secretHash != default<Bytes<32>>,
+         "a grant names the secret its helper's runs pay under"
+         );
+  assert(terms.notice > 0,
+         "a grant needs a notice, the signers' time to hold or revoke a run before it opens"
+         );
+}
+
+// A grant run, raised and approved in one call with the approvals the grant was made with.
+export circuit raiseRunByGrant(
+                 terms: GrantTerms,
+                 blinding: Bytes<32>,
+                 secret: Bytes<32>,
+                 approvals: Uint<16>,
+                 removals: Uint<64>,
+                 pays: Vector<4, GrantPay>,
+                 window: Window,
+                 deadline: Uint<64>,
+                 period: Uint<64>,
+                 fresh: Bytes<32>,
+                 ): [] {
+  requireRaisableBy(deadline);
+  const grant = liveGrantOf(terms, blinding, secret, approvals, removals);
+  const forVault = disclose(terms.vault);
+  const runKey = disclose(grantRunKeyOf(grant));
+  assert(!helperGrants.member(runKey) || grantRunSettled(helperGrants.lookup(runKey)),
+         "this grant's last run is not charged to its period yet; charge it, or let it close, before raising another"
+         );
+  const times = disclose(window);
+  const raiseBy = disclose(deadline);
+  requireGrantWindow(terms, times, raiseBy, period);
+  // From the grant's own secret, never the company's pay key, so revoking the grant ends what its helper can pay.
+  const seed = grantNonceSeedOf(secret, grant, period);
+  const run = grantRunRootOf(pays, terms.asset, terms.payees, terms.cap, seed);
+  const required = disclose(approvals) as Uint<64>;
+  const needed = higher(thresholdFor(forVault), required);
+  assert(!(required < needed),
+         "that vault now needs more approvals than the grant was made with; the signers must grant again"
+         );
+  const payees = disclose(run.payees);
+  const id = disclose(proposalIdOf(
+                        runPayload(
+                          disclose(run.root),
+                          payees,
+                          times.opensAt,
+                          times.closesAt,
+                          required
+                          ),
+                        forVault,
+                        retrySaltOf(default<Bytes<32>>, fresh)
+                        ));
+  openProposal(
+    id,
+    Proposal { kind: ProposalKind.run,
+               change: default<Bytes<32>>,
+               window: times,
+               deadline: raiseBy,
+               needed: needed,
+               removals: 0,
+               withdrawKey: default<Bytes<32>>,
+               head: default<Bytes<32>>,
+               payees: payees,
+               byGrant: true, },
+    disclose(approvals)
+    );
+  helperGrants.insert(runKey, id);
+}
+
+circuit liveGrantOf(
+          terms: GrantTerms,
+          blinding: Bytes<32>,
+          secret: Bytes<32>,
+          approvals: Uint<16>,
+          removals: Uint<64>
+          ): Bytes<32> {
+  assert(helperKeyOf(localSecretKey()) == terms.helper,
+         "this device does not hold that grant's helper key"
+         );
+  const grant = disclose(grantKeyOf(kernel.self().bytes, terms.helper));
+  assert(helperGrants.member(grant),
+         "there is no grant for this helper; the signers may have revoked it"
+         );
+  assert(helperGrants.lookup(grant) ==
+         grantRecordOf(grantTermsOf(terms, blinding), approvals, removals),
+         "that is not the grant the signers made"
+         );
+  assert(grantSecretHashOf(secret) == terms.secretHash,
+         "that is not the secret the signers made for this grant; get it from a signer again"
+         );
+  assert(removals == removalsSoFar(),
+         "a signer has been removed or replaced since this grant was made, which ends it; a signer must revoke this grant, then the signers grant again"
+         );
+  return grant;
+}
+
+// Closed, or charged to its period: a grant keeps at most one run that is neither.
+circuit grantRunSettled(last: Bytes<32>): Boolean {
+  return !proposals.member(last) || proposalState.lookup(last).charged;
+}
+
+// Checked on private values only: the window and the raise's deadline are public as on any run, and the
+// charge, made only inside the window, finds the period current.
+circuit requireGrantWindow(
+          terms: GrantTerms,
+          window: Window,
+          raiseBy: Uint<64>,
+          period: Uint<64>
+          ): [] {
+  requireOpensBeforeCloses(window.opensAt, window.closesAt);
+  assert(!(window.opensAt < raiseBy + terms.notice),
+         "a grant run opens only the grant's notice after the time to raise it ends, the signers' time to hold or revoke it"
+         );
+  assert(!(terms.expiry < window.closesAt), "the grant has expired by the time this run closes");
+  const policy = grantPolicyOf(terms);
+  const bounds = periodBoundsOf(policy, period);
+  assert(!(window.opensAt < bounds.starts) &&
+         !(bounds.starts + terms.deadline < window.closesAt) &&
+         !(bounds.ends < window.closesAt),
+         "a grant run sits in its period and closes by the grant's deadline"
+         );
+}
+
+circuit grantPolicyOf(terms: GrantTerms): Policy {
+  const policyKey = disclose(policyKeyOf(terms.vault, assetKeyOf(terms.asset, assetBlinding())));
+  assert(signerRoles.member(policyKey),
+         "that vault has no spending policy for the grant's currency as this device names it, so a grant run there could never be charged"
+         );
+  return policyOpenedAs(signerRoles.lookup(policyKey));
+}
+
+// Any one signer ends a grant at once, closing its run unless that run is charged or paid from.
+export circuit revokeGrant(helper: Bytes<32>): [] {
+  requireSigner();
+  const grant = disclose(grantKeyOf(kernel.self().bytes, helper));
+  assert(helperGrants.member(grant), "there is no grant for that helper");
+  const runKey = disclose(grantRunKeyOf(grant));
+  if (helperGrants.member(runKey)) {
+    const last = helperGrants.lookup(runKey);
+    if (proposals.member(last) &&
+        !proposalState.lookup(last).charged &&
+        uses.lookup(last).lessThan(1) &&
+        !paying.member(last)) {
+      closeOpen(last, proposals.lookup(last));
+    }
+    helperGrants.remove(runKey);
+  }
+  helperGrants.remove(grant);
+}
+
+// Refuses a batch that covers nothing, judged against other holders, or not following the head the
+// chain holds. Returns the caller's tag, disclosed.
+circuit anchorMayMove(
+          previous: Bytes<32>,
+          batch: Bytes<32>,
+          approvals: Uint<64>,
+          signerRoot: MerkleTreeDigest,
+          caller: OpenedSeat
+          ): Bytes<32> {
+  assert(batch != default<Bytes<32>>,
+         "that batch covers no records; file a record first, then anchor it"
+         );
   assert(threshold == approvals,
-         "the approvals the account requires changed after this device judged the batch; read the account again and anchor again");
+         "the approvals the account requires changed after this device judged the batch; read the account again and anchor again"
+         );
   assert(signers.checkRoot(signerRoot),
-         "the account's signers changed after this device judged the batch; read the account again and anchor again");
+         "the account's signers changed after this device judged the batch; read the account again and anchor again"
+         );
   if (signerRoles.member(anchorKey())) {
     assert(signerRoles.lookup(anchorKey()) == previous,
-           "another device anchored the company's records first; read the anchor again and anchor what it does not yet cover");
+           "another device anchored the company's records first; read the anchor again and anchor what it does not yet cover"
+           );
   } else {
     assert(previous == default<Bytes<32>>,
-           "this company's records have never been anchored, so the first anchor follows the empty head; read the anchor again and retry");
+           "this company's records have never been anchored, so the first anchor follows the empty head; read the anchor again and retry"
+           );
   }
   return disclose(anchorTagOf(kernel.self().bytes, caller.pk, caller.blinding));
 }
 
-// Moves the company's record anchor on by one batch of records. Any signer may, and nobody else.
-// The caller names the head they read; if another anchor landed first the call is refused, so
-// two devices anchoring at once never lose a batch. The first head follows the empty one.
-// The caller also names who held the account as they judged the batch: the approvals it requires
-// and the root of its signer tree. If either is not the account's as the call runs, the call is
-// refused and nothing changes, so a batch lands only while what it was judged against still holds.
-// The anchor also names the seat that moved it: its tag, written beside the head under its own key
-// and folded into the head, so a header naming another seat's key never folds to it.
-export circuit anchor(previous: Bytes<32>, batch: Bytes<32>, approvals: Uint<64>, signerRoot: MerkleTreeDigest): [] {
+// Moves the record anchor on by one batch, by any signer, so two devices anchoring at once never
+// lose a batch and a batch lands only while the holders it was judged against still hold.
+export circuit anchor(previous: Bytes<32>,
+                      batch: Bytes<32>,
+                      approvals: Uint<64>,
+                      signerRoot: MerkleTreeDigest
+                      ): [] {
   const caller = openedSeat();
   const before = disclose(previous);
   const records = disclose(batch);
@@ -1455,35 +1871,44 @@ export circuit anchor(previous: Bytes<32>, batch: Bytes<32>, approvals: Uint<64>
   signerRoles.insert(anchorSeatKey(), tag);
 }
 
-// Moves the company's record anchor past a batch nobody can check - a header nobody kept, or one
-// whose own message is false - to a header resuming from `resumesFrom`, the head of a header the
-// approvers' own devices checked. Only under a proposal approved at the bar for changing who is
-// seated, raised since the latest removal, for exactly that head, and only before the latest time
-// it was approved with; any signer carries it out, from the head the chain holds, as an anchor is.
-// The batches after `resumesFrom` are given up, and their filers file them again.
-// The approval also names `lastRecovery`, the head the latest recovery carried out wrote (32 zero
-// bytes before any), and is refused once another has been carried out: each recovery carried out
-// writes its own head there, so every recovery approved before it is void, and one seat can never
-// use a second approval to give up batches anchored since. A new one can always be raised.
+// Moves the anchor past a batch nobody can check, to a header the approvers' own devices checked,
+// at the seat bar. Void once another recovery is carried out, so one approval never gives up batches anchored since.
 export circuit recoverAnchor(
-  previous: Bytes<32>, batch: Bytes<32>, approvals: Uint<64>, signerRoot: MerkleTreeDigest, resumesFrom: Bytes<32>,
-  latest: Uint<64>, lastRecovery: Bytes<32>, proposal: Bytes<32>,
-): [] {
+                 previous: Bytes<32>,
+                 batch: Bytes<32>,
+                 approvals: Uint<64>,
+                 signerRoot: MerkleTreeDigest,
+                 resumesFrom: Bytes<32>,
+                 latest: Uint<64>,
+                 lastRecovery: Bytes<32>,
+                 proposal: Bytes<32>,
+                 ): [] {
   const caller = openedSeat();
   const id = disclose(proposal);
   requireApproved(id);
   requireSeatBar(id);
+  const records = disclose(batch);
   const resumed = disclose(resumesFrom);
   const until = disclose(latest);
   const after = disclose(lastRecovery);
-  assert(disclose(governanceIdOf(recoverAnchorPayload(resumed, until, after), proposalSalt()) == proposal),
-    "that proposal is not a recovery of the company's records from that head before that time; carry out the recovery the signers approved, from the head and before the time it names");
-  assert(blockTimeLt(until), "the time to carry out this recovery has passed; raise it again, with a later time, and have it approved");
-  const latestCarriedOut = signerRoles.member(lastRecoveryKey()) ? signerRoles.lookup(lastRecoveryKey()) : default<Bytes<32>>;
+  assert(disclose(governanceIdOf(
+                    recoverAnchorPayload(resumed, until, after, records),
+                    proposalSalt()
+                    ) ==
+                  proposal),
+         "that proposal is not a recovery of the company's records from that head, with that batch, before that time; carry out the recovery the signers approved, as it names them"
+         );
+  assert(blockTimeLt(until),
+         "the time to carry out this recovery has passed; raise it again, with a later time, and have it approved"
+         );
+  const latestCarriedOut =
+          signerRoles.member(lastRecoveryKey())
+            ? signerRoles.lookup(lastRecoveryKey())
+            : default<Bytes<32>>;
   assert(after == latestCarriedOut,
-    "this recovery names a latest recovery that is no longer the latest one carried out, so it is void; raise it again and have it approved");
+         "this recovery names a latest recovery that is no longer the latest one carried out, so it is void; raise it again and have it approved"
+         );
   const before = disclose(previous);
-  const records = disclose(batch);
   const judged = disclose(approvals);
   const root = disclose(signerRoot);
   const tag = anchorMayMove(before, records, judged, root, caller);

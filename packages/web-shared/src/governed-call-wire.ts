@@ -3,14 +3,10 @@
  * company, and the order a governed call is built from, each in the plain values a message carries.
  */
 import type { RetirementTerms } from '../../../src/core/proposal-filing.js';
-import type { MadeHere, VouchedHere } from './what-this-device-made.js';
 import type { PolicyOpeningOnTheWire } from '../../../src/midnight/spending-policy-record.js';
+import type { MadeHere, VouchedHere } from './what-this-device-made.js';
 
-/**
- * **THE ACCOUNT'S HALF OF A RAISE**, as the company's service hands it over.
- * Every value is the hexadecimal of its thirty-two bytes, except the amount,
- * which is decimal digits.
- */
+/** The account's half of a raise, as the company's service hands it over: each value hexadecimal, the amount digits. */
 export interface RaiseHalfOnTheWire {
   readonly assetId: string;
   readonly assetBlinding: string;
@@ -31,75 +27,54 @@ export interface RunOnTheWire {
 }
 
 /**
- * **A GOVERNANCE ROUND, AS THE DEVICE IS ASKED TO RAISE IT.** Only the change
- * itself is named: the device makes the proposal's payload from it with the
- * contract's own function, so the payload proved is the one for the seat or the
- * threshold this person was shown, and never a digest handed over as bytes.
+ * A governance round as the device is asked to raise it, naming only the change: the device makes the payload with the
+ * contract's own function, so the payload proved is the one for the change this person was shown.
  */
 export type GovernanceOnTheWire =
   /**
-   * An invitation to seat whoever holds an address: the hiding commitment to
-   * the address (`inviteAddressOf`), the rights the seat will carry, and the
-   * threshold the account needs once the seat is taken, as digits, where none
-   * or 0 keeps the threshold in force. The invitee takes the seat from their own
-   * wallet once it is approved.
+   * An invitation to seat whoever holds an address: the address's hiding commitment, the seat's rights, and the
+   * threshold once it is taken, as digits, none or 0 keeping the one in force.
    */
   | { readonly kind: 'add-signer'; readonly address: string; readonly scope: string; readonly threshold?: string }
   /**
-   * A seated signer's leaf, taken off the account, and the threshold the account needs once they are gone: a whole number
-   * as digits, where none or 0 keeps the threshold in force.
+   * A seated signer's leaf, taken off the account, the threshold the account needs once they are gone (digits, none or
+   * 0 keeping the one in force), and the digest of the leaving seat's retirement the chain records.
    */
-  | { readonly kind: 'remove-signer'; readonly leaf: string; readonly threshold?: string }
+  | { readonly kind: 'remove-signer'; readonly leaf: string; readonly threshold?: string; readonly retirement: string }
   | { readonly kind: 'threshold'; readonly threshold: string }
   /** One vault's own approvals needed: the vault's address, and the number. */
   | { readonly kind: 'vault-threshold'; readonly vault: string; readonly threshold: string }
-  /**
-   * One vault's spending policy for one currency: the vault, the currency's
-   * blinded key and the commitment to the policy. The policy itself is never
-   * on the proposal; it is in the company's record of it, sealed to the signers.
-   */
+  /** One vault's spending policy for one currency, named by its commitment; the policy itself is sealed to the signers. */
   | { readonly kind: 'spending-policy'; readonly vault: string; readonly assetKey: string; readonly commitment: string }
   /** The approvals any change to a spending policy needs. */
   | { readonly kind: 'policy-bar'; readonly bar: string }
   /**
-   * The company's record anchor moved past a batch nobody can check, resuming
-   * from the header whose head is `resumesFrom` (`recoverAnchor`), before
-   * `latest`, the last time it may be carried out, in whole seconds since
-   * 1970 as the chain's block time counts them. `lastRecovery` is the head the
-   * latest recovery carried out wrote, thirty-two zero bytes before any: the
-   * account carries this one out only while that is still its latest, so a
-   * recovery approved before another is carried out can never be used after it.
+   * The record anchor moved past a batch nobody can check to the raiser's `batch`, resuming from `resumesFrom` before
+   * chain time `latest`, only while `lastRecovery` is still the account's latest recovery.
    */
   | {
       readonly kind: 'recover-anchor';
       readonly resumesFrom: string;
       readonly latest: string;
       readonly lastRecovery: string;
+      readonly batch: string;
     }
   /** A vault taken out of the company's account; the vault itself carries it out, whatever it holds. */
   | { readonly kind: 'retire-vault'; readonly vault: string };
 
-/**
- * **THE COMPANY'S ACCOUNT TAKING A NEW VAULT AS ITS OWN**, named by the vault's
- * address: the proposal a vault's creation raises from the device that made it.
- * Its payload is made the same way, by the contract's own function.
- */
+/** The company's account taking a new vault as its own, raised by the device that made the vault. */
 interface AdoptionOnTheWire {
   readonly kind: 'adopt-vault';
   readonly vault: string;
 }
 
-/**
- * **THE COMPANY'S ACCOUNT COMMITTED TO ITS PAY-RECORD KEY**, named by the
- * commitment to the key: the proposal a company's creation raises from its
- * founding signer's device. Its payload is made by the contract's own function.
- */
-interface PayKeyOnTheWire {
+/** A round over a pay-record key's commitment: the payload the account's key rotation is carried out under. */
+export interface PayKeyOnTheWire {
   readonly kind: 'pay-key';
   readonly commitment: string;
 }
 
-/** Any change a governance round on the account makes: a seat, a threshold, a vault adopted, or the pay-record key committed. */
+/** Any change a governance round on the account makes: a seat, a threshold, a vault adopted, or a pay-record key. */
 export type RoundChangeOnTheWire = GovernanceOnTheWire | AdoptionOnTheWire | PayKeyOnTheWire;
 
 /** Raising a payroll run. */
@@ -128,7 +103,7 @@ export interface RaiseAdoptionOrder {
   readonly proposal: string;
 }
 
-/** Raising the proposal that commits the account to its pay-record key, with the identity this device made for it. */
+/** Raising a round over a pay-record key's commitment, with the identity this device made for it. */
 export interface RaisePayKeyOrder {
   readonly circuit: 'propose';
   readonly payKey: PayKeyOnTheWire;
@@ -137,9 +112,8 @@ export interface RaisePayKeyOrder {
 }
 
 /**
- * **WHAT TO BUILD.** One shape per call a device makes here. `proposal` is the
- * proposal's identity on the chain; `proposalSalt` is the salt that identity
- * was made with, which the seating and threshold circuits recompute it from.
+ * One shape per call a device makes here: `proposal` is the proposal's identity on the chain, `proposalSalt` the salt
+ * it was made with, from which the seating and threshold circuits recompute it.
  */
 export type GovernedCallOrder =
   | RaiseRunOrder
@@ -149,11 +123,7 @@ export type GovernedCallOrder =
   | {
       readonly circuit: 'approve';
       readonly proposal: string;
-      /**
-       * For a seat or a threshold change: the change this person was asked to
-       * approve and the salt the proposal's identity was made with. The identity is
-       * remade from them and an approval of any other proposal is refused.
-       */
+      /** For a governance change: the change and salt the person approved, from which the identity is remade. */
       readonly of?: { readonly governance: RoundChangeOnTheWire; readonly proposalSalt: string };
     }
   /**
@@ -164,6 +134,7 @@ export type GovernedCallOrder =
       readonly circuit: 'removeSignerAndSetThreshold';
       readonly leaf: string;
       readonly threshold: string;
+      readonly retirement: string;
       readonly proposal: string;
       readonly proposalSalt: string;
       readonly removing: true;
@@ -183,10 +154,8 @@ export type GovernedCallOrder =
       readonly proposalSalt: string;
     }
   /**
-   * Carrying out an approved spending policy: the vault and the commitment the
-   * proposal names, and the three the circuit reads off this device - the
-   * currency, the account's blinding its key is made with, and the policy's
-   * opening, which must make the commitment.
+   * Carrying out an approved spending policy, with the currency, the account's blinding, the company's epoch-0 pay key it
+   * is derived from and the policy's opening this device holds, which must make the commitment the proposal names.
    */
   | {
       readonly circuit: 'setPolicy';
@@ -196,6 +165,7 @@ export type GovernedCallOrder =
       readonly proposalSalt: string;
       readonly asset: string;
       readonly assetBlinding: string;
+      readonly payKey: string;
       readonly policy: PolicyOpeningOnTheWire;
     }
   /** Carrying out an approved change to the approvals any change to a spending policy needs. */
@@ -208,24 +178,21 @@ export type GovernedCallOrder =
   /** Carrying out an approved adoption: the vault joins the account's vaults. */
   | { readonly circuit: 'adopt'; readonly vault: string; readonly proposal: string; readonly proposalSalt: string }
   /**
-   * Sealing the pay-record key to this signer, as four entries; the first to
-   * seal also writes the commitment, under the approved round named.
+   * Carrying out an approved change of the pay key: `payKey` is the new key the proposal's commitment names, and
+   * `previousPayKey` the chain's newest, which the account keeps masked under the new one.
    */
   | {
-      readonly circuit: 'sealPayKey';
-      readonly wrap: readonly string[];
+      readonly circuit: 'rotateCompanyKeys';
       readonly commitment: string;
       readonly proposal: string;
       readonly proposalSalt: string;
+      readonly previousPayKey: string;
+      readonly payKey: string;
     };
 
 /**
- * **WHAT THIS DEVICE OPENED ITSELF** from the company's records, with the
- * viewing key it holds: the proposal's own record and the payload sealed inside
- * it, and the company's roster for the leaf of a person to be seated. Every
- * value is the hexadecimal of its thirty-two bytes except the threshold and the
- * amount, which are decimal digits. The service's order is checked against
- * this, and the call is proved with this.
+ * What this device opened itself from the company's records with the viewing key it holds; the service's order is
+ * checked against it and the call is proved with it.
  */
 export interface OpenedRound {
   /** The identity the proposal's record carries, and the payload and vault it is made from with the salt. */
@@ -234,19 +201,11 @@ export interface OpenedRound {
   readonly vault: string;
   /** The salt sealed inside the proposal. */
   readonly salt: string;
-  /**
-   * For a payroll run: what its salt was made from, sealed inside the proposal
-   * beside it - the head its raiser checked and a random value - and whether
-   * this device checked that head itself (`refuseWhatThisDeviceDidNotMake`).
-   */
+  /** For a payroll run: what its salt was made from, and whether this device checked that head itself. */
   readonly vouched?: VouchedHere;
   /** What the person is shown for this proposal. */
   readonly summary: string;
-  /**
-   * For an invitation or a threshold change: the change the proposal names, read
-   * from the company's own record of it. For a vault adopted: that vault. For
-   * the pay-record key: the commitment to the key this device holds.
-   */
+  /** For a governance change: the change the proposal names, read from the company's own record of it. */
   readonly governance?: RoundChangeOnTheWire;
   /** For a raise: the change sealed inside the proposal. */
   readonly half?: Omit<RaiseHalfOnTheWire, 'proposalSalt' | 'assetBlinding'>;
@@ -270,9 +229,8 @@ export interface OpenedRound {
   /** Opened to be withdrawn, a signer's removal: the leaf it would take off, as its sealed record names it. */
   readonly removes?: string;
   /**
-   * For a raise, and for a withdrawal of a proposal written down: the last chain time, in whole seconds as digits,
-   * at which its raise may land (`raiseByOf`), from the time its signed record says it was written down. A raise
-   * carries it as the circuit's `deadline`, so every send of one record carries the one deadline.
+   * For a raise, and a withdrawal of a recorded proposal: the last chain time, in whole seconds, its raise may land,
+   * from when its signed record was written, so every send of one record carries the one deadline.
    */
   readonly raiseBy?: string;
 }
@@ -285,6 +243,7 @@ const SAID: Readonly<Record<string, string>> = {
   vault: 'proposal',
   'run vault': 'account this run pays from',
   leaf: 'signer being removed',
+  retirement: 'retirement of the signer being removed',
   invitation: 'person being invited',
   threshold: 'number of approvals required',
   'vault adopted': 'vault being adopted',
@@ -304,18 +263,13 @@ const IF_AGAIN: Readonly<Record<string, string>> = {
   removeSignerAndSetThreshold: 'do not remove this signer',
   setThreshold: 'do not make this change',
   adopt: 'do not adopt this vault',
-  sealPayKey: 'do not seal this key',
   setVaultThreshold: 'do not make this change',
   cancel: 'do not withdraw it',
   setPolicy: 'do not set this policy',
   setPolicyBar: 'do not make this change'
 };
 
-/**
- * **A VALUE THE SERVICE SENT THAT IS NOT THE ONE THIS DEVICE OPENED.** `value`
- * names it exactly, for whoever reads the refusal afterwards; the sentence names
- * it in the words of the page it is shown on.
- */
+/** A value the service sent that is not the one this device opened: `value` names it exactly, the sentence for the page. */
 export class NotWhatThisDeviceOpened extends Error {
   constructor(
     readonly value: string,

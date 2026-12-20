@@ -1,50 +1,20 @@
 /**
- * **A RECOVERY OF THE COMPANY'S RECORD ANCHOR, RAISED, APPROVED AND CARRIED OUT
- * ON THE SIGNERS' OWN DEVICES, WITH NOTHING READ THROUGH THE COMPANY'S SERVICE.**
- *
- * Where a batch of the company's records can be checked by no device - its
- * header given by nobody, or given and false - every device's read stops
- * there, and the quorum moves the anchor on past it from the last header its
- * devices checked (`recoverAnchor`). The seat raising it hands the
- * other signers a file (`ProposalFile`, through
- * `governance-from-the-chain.ts`); each device checks that file
- * against the chain at the indexer the person's own wallet names, and
- * approves only where its own read rule holds: the
- * header the recovery resumes from is one this device checked, and the header
- * right after it is one this device cannot check. Carrying it out makes the
- * recovery's header here and builds the call - the account's own checks refuse
- * it before anything is kept - then keeps the header on this device, files it
- * with the service where the service takes it, and sends the call, believed
- * carried out only when the chain shows it. A recovery is raised to be
- * carried out before a time its raiser chooses, which the approvals bind; past
- * it the account refuses it, and it is raised again. It also names the head the
- * latest recovery carried out wrote, read off the account's state, which the
- * approvals bind too: once another recovery is carried out the account refuses
- * it, so no device approves or carries it out from then on, and it is raised
- * again. The service makes each step
- * faster and is needed for none: the account's state, the proposal's standing
- * and who holds the account are read at the wallet's indexer, and a call the
- * service will not send, or says it sent and the chain does not show, is sent
- * and paid for by the person's own wallet when the person chooses it. A device
- * that asks the service nothing at all leaves out `read`: its standing is then
- * the last head it kept and the chain, and the person chooses to go on without
- * the service before any step.
+ * Raises, approves and carries out a recovery of the company's record anchor on the signers' own devices, reading
+ * nothing through the company's service; the service only makes each step faster.
  */
-import type { Hex } from '../../../src/core/crypto.js';
+import { type Hex, HEX64 } from '../../../src/core/crypto.js';
+import { messageOf } from '../../../src/core/what-was-thrown.js';
 import { EMPTY_HEAD } from '../../../src/midnight/record-manifest.js';
 import {
+  type CheckedHead,
   headStepOf,
   nextTreeHeader,
-  treeBatchOf,
-  type CheckedHead,
   type ResumesFrom,
   type TransitionStop,
+  treeBatchOf,
   type TreeHeader
 } from '../../../src/midnight/record-tree.js';
-import type { AnchorsOnChain } from './governed-call-builder.js';
-import type { TreeService } from './record-entered-here.js';
-import type { VaultBuilderClient } from './vault-worker-client.js';
-import { keptWith, type CheckedHeadsStore, type HeadersKeptStore, type KeptRecoveryWindow } from './tree-kept-here.js';
+import { sameHeld } from '../../../src/midnight/record-tree-leaves.js';
 import {
   durationSaid,
   RECOVERY_WINDOW_RANGE,
@@ -54,14 +24,19 @@ import {
   approveFromAFile,
   callStateHere,
   fileCheckedAgainstTheChain,
-  PROPOSAL_FILE_FORMAT,
-  raiseFromTheChain,
-  sentFromHere,
-  standingNow,
   type FromTheChainDoors,
   type ProposalFile,
-  type SentBy
+  raiseFromTheChain,
+  type SentBy,
+  sentFromHere,
+  standingNow
 } from './governance-from-the-chain.js';
+import type { AnchorsOnChain } from './governed-call-builder.js';
+import { refusedBeforeSending } from './hand-over.js';
+import type { TreeService } from './record-entered-here.js';
+import { recoveryOf, recoverySummary } from './recovery-file.js';
+import { type CheckedHeadsStore, type HeadersKeptStore, type KeptRecoveryWindow, keptWith } from './tree-kept-here.js';
+import type { VaultBuilderClient } from './vault-worker-client.js';
 
 /** What a recovery asks of this device, beside what any proposal read from the chain and a file does. */
 export interface RecoveryDoors extends FromTheChainDoors {
@@ -94,11 +69,8 @@ export interface OwnStanding {
 }
 
 /**
- * **THIS DEVICE'S OWN READ, WITH THE SERVICE OR WITHOUT IT**: the read the page
- * makes; where the service cannot be reached for it, or this device asks it
- * nothing (`read` absent), the last head this device checked and kept, stopped
- * at the batch after it whenever the chain holds another head - no device can
- * be given that batch's header then.
+ * This device's own read: the page's, or where the service cannot be reached or is asked nothing, the last head this
+ * device checked and kept, stopped at the batch after it whenever the chain holds another head.
  */
 async function ownStandingHere(
   doors: Pick<RecoveryDoors, 'accountId' | 'read' | 'checked' | 'onChain'>
@@ -110,7 +82,7 @@ async function ownStandingHere(
     try {
       return { ...(await doors.read()), serviceUnreached: false };
     } catch (e) {
-      unread = `this device could not read the company's records (${(e as Error)?.message ?? String(e)})`;
+      unread = `this device could not read the company's records (${messageOf(e)})`;
     }
   }
   const kept = await doors.checked?.read(doors.accountId);
@@ -133,11 +105,8 @@ async function ownStandingHere(
 }
 
 /**
- * **WHY THIS DEVICE MAY NOT RAISE, APPROVE OR CARRY OUT A RECOVERY RESUMING FROM
- * `resumesFrom`, OR NULL WHEN IT MAY**: the header it resumes
- * from is one this device checked, and the header right after it is one this
- * device cannot check - not given, or false. So an honest device never gives
- * up a batch it can check.
+ * Why this device may not raise, approve or carry out a recovery resuming from `resumesFrom`, or null when it may: it
+ * resumes from a header this device checked, and the next is one it cannot check, so no device gives up a checkable batch.
  */
 export function recoveryRefusal(own: OwnStanding, resumesFrom: ResumesFrom): string | null {
   if (own.stop === null) {
@@ -199,37 +168,15 @@ async function standingFor(
 }
 
 /**
- * A recovery's file - the header it resumes from, the last time it may be
- * carried out and the head the latest recovery carried out wrote when it was
- * raised - or refused as not one.
- */
-const recoveryOf = (
-  file: ProposalFile
-): { readonly resumesFrom: ResumesFrom; readonly latest: number; readonly lastRecovery: string } => {
-  if (file.change.kind !== 'recover-anchor' || file.resumesFrom === undefined) {
-    throw new Error(
-      "this file is not a recovery of the company's records. Nothing was built or sent. Open it where the change it names is made"
-    );
-  }
-  return {
-    resumesFrom: file.resumesFrom,
-    latest: Number(file.change.latest),
-    lastRecovery: String(file.change.lastRecovery).toLowerCase()
-  };
-};
-
-/**
- * **THE HEAD THE LATEST RECOVERY CARRIED OUT WROTE**, thirty-two zero bytes
- * before any, read off the account's state at the indexer the person's own
- * wallet names (`callStateHere`) and never from the service; with that state,
- * for a call to be built on.
+ * The head the latest recovery carried out wrote (zero bytes before any), read off the account's state at the wallet's
+ * indexer and never from the service, with that state for a call to be built on.
  */
 async function latestRecoveryHere(
   doors: RecoveryDoors
 ): Promise<{ readonly head: string; readonly chain: Awaited<ReturnType<typeof callStateHere>> }> {
   const chain = await callStateHere(doors);
   const head = String(await doors.builder.lastRecovery({ accountState: chain.accountState })).toLowerCase();
-  if (!/^[0-9a-f]{64}$/u.test(head)) {
+  if (!HEX64.test(head)) {
     throw new Error(
       "the account's latest recovery could not be read from its state. Nothing was built or sent. Reload the page to use the current build"
     );
@@ -238,13 +185,8 @@ async function latestRecoveryHere(
 }
 
 /**
- * **A RECOVERY THAT NAMES A LATEST RECOVERY THE ACCOUNT NO LONGER HOLDS, REFUSED
- * BEFORE ANYTHING IS BUILT OR SENT.** The account refuses to carry it out, and
- * that refusal lands after the fee is paid, so approving or carrying it out
- * could only spend a fee. The refusal shows both heads, because a device whose
- * indexer is behind the chain reads an older one: the one behind waits for its
- * wallet to catch up, and the recovery is raised again only from a current read,
- * since one raised from a read that is behind names the same old head.
+ * Refuses a recovery naming a latest recovery the account no longer holds, before anything is built: the account would
+ * refuse it after the fee; both heads are shown, since a device whose indexer is behind reads an older one.
  */
 const refusedVoid = (approved: string, latest: string, step: string): void => {
   if (approved !== latest) {
@@ -261,18 +203,8 @@ const refusedVoid = (approved: string, latest: string, step: string): void => {
 export class RecoveryWindowNotRead extends Error {}
 
 /**
- * **HOW FAR AHEAD A RECOVERY'S LAST TIME MAY BE**, from the moment a device
- * raises or approves it: the company's recovery window, as this wallet kept it
- * for the batch the recovery resumes from (`KeptRecoveryWindow`). A recovery
- * needs a quorum, and an honest approver's device refuses one further ahead, so
- * an approval never stays good long after the records have moved on. The chain
- * does not hold the window, and carrying a recovery out applies none: each
- * signer's device holds it when it raises or approves.
- * With no window kept for that batch, the longest the window's range allows,
- * so a recovery is never refused for being slower than the company chose; with
- * none in force in the records read, `windowWhenNoneInForce`. A window the
- * records name that this device holds no key to open refuses the recovery,
- * until an upkeep reads it.
+ * How far ahead a recovery's last time may be: the recovery window this wallet kept for the batch it resumes from, the
+ * range's longest with none kept, `windowWhenNoneInForce` with none in force; a window it cannot open refuses it.
  */
 async function recoveryHorizonSeconds(
   doors: Pick<RecoveryDoors, 'window'>,
@@ -294,12 +226,7 @@ async function recoveryHorizonSeconds(
 const secondsNow = (doors: Pick<RecoveryDoors, 'now'>): number =>
   Math.floor((doors.now ?? (() => new Date()))().getTime() / 1000);
 
-/**
- * **A RECOVERY WHOSE LAST TIME HAS PASSED, REFUSED BEFORE ANYTHING IS MADE OR
- * SENT.** The account refuses to carry it out from that time on, so approving it
- * or carrying it out could change nothing; it is raised again, with a later
- * time. Judged by this device's clock: the chain judges again by its own.
- */
+/** Refuses a recovery whose last time has passed by this device's clock; the chain judges again by its own. */
 const refusedPast = (doors: Pick<RecoveryDoors, 'now'>, latest: number, step: string): void => {
   if (secondsNow(doors) >= latest) {
     throw new Error(
@@ -310,12 +237,8 @@ const refusedPast = (doors: Pick<RecoveryDoors, 'now'>, latest: number, step: st
 };
 
 /**
- * **A RECOVERY RAISED FROM THIS DEVICE**, resuming from the last header it
- * checked, where its read stopped at the header right after, to be carried out
- * before `latest` - the time the person raising it chose - and naming the head
- * the latest recovery carried out wrote (`latestRecoveryHere`), both of which
- * the approvals bind: raised from the chain (`raiseFromTheChain`), and the file
- * to hand the other signers returned.
+ * Raises a recovery from this device, resuming from the last header it checked and naming its last time and the latest
+ * recovery's head, both of which the approvals bind; answers the file to hand the other signers.
  */
 export async function raiseRecoveryHere(
   doors: RecoveryDoors,
@@ -323,94 +246,126 @@ export async function raiseRecoveryHere(
 ): Promise<{ readonly file: ProposalFile; readonly sentBy: SentBy }> {
   const latest = Math.floor(input.latest.getTime() / 1000);
   if (!Number.isSafeInteger(latest) || latest <= secondsNow(doors)) {
-    throw new Error(
-      'the last time to carry out a recovery must be later than now. Nothing was sent. Choose a later time'
+    throw refusedBeforeSending(
+      new Error('the last time to carry out a recovery must be later than now. Nothing was sent. Choose a later time')
     );
   }
   const own = await ownStandingHere(doors);
   if (own.reached.seq < 0) {
-    throw new Error(
-      "this device has checked no batch of the company's records, so there is nothing a recovery could resume from. Nothing was sent"
+    throw refusedBeforeSending(
+      new Error(
+        "this device has checked no batch of the company's records, so there is nothing a recovery could resume from. Nothing was sent"
+      )
     );
   }
   const horizon = await recoveryHorizonSeconds(doors, own.reached);
   if (latest > secondsNow(doors) + horizon) {
-    throw new Error(
-      `the last time to carry out a recovery may be at most ${durationSaid(horizon)} from now, the company's recovery window. Nothing was sent. Choose a nearer time`
+    throw refusedBeforeSending(
+      new Error(
+        `the last time to carry out a recovery may be at most ${durationSaid(horizon)} from now, the company's recovery window. Nothing was sent. Choose a nearer time`
+      )
     );
   }
   const resumesFrom: ResumesFrom = { seq: own.reached.seq, head: own.reached.head, root: own.reached.root };
-  await standingFor(doors, resumesFrom, input.withoutTheService === true);
+  const standing = await standingFor(doors, resumesFrom, input.withoutTheService === true);
   const { head: lastRecovery } = await latestRecoveryHere(doors);
+  const random = doors.random ?? ((n: number) => crypto.getRandomValues(new Uint8Array(n)));
+  const salt = Array.from(random(32), (b) => b.toString(16).padStart(2, '0')).join('') as Hex;
+  const raisedAt = (doors.now ?? (() => new Date()))().getTime();
+  const header = await recoveryHeaderKeptHere(doors, standing.reached, { salt, raisedAt });
   return raiseFromTheChain(doors, {
-    change: { kind: 'recover-anchor', resumesFrom: resumesFrom.head, latest: String(latest), lastRecovery },
+    change: {
+      kind: 'recover-anchor',
+      resumesFrom: resumesFrom.head,
+      latest: String(latest),
+      lastRecovery,
+      batch: treeBatchOf(header)
+    },
     summary: recoverySummary(resumesFrom.seq, latest),
-    resumesFrom
+    resumesFrom,
+    salt,
+    raisedAt: String(raisedAt)
   });
 }
 
-/** What a recovery's file says it does, in the same words on every device that makes the file. */
-const recoverySummary = (seq: number, latest: number): string =>
-  `Recover the company's records from batch ${seq}, giving up every batch after it, which the raising device could not check, ` +
-  `if it is carried out before ${new Date(latest * 1000).toISOString()}`;
+/** The head the chain holds now, the empty head before any anchor. */
+const chainHeadOf = (onChain: AnchorsOnChain): Hex =>
+  (onChain.landed.length === 0 ? EMPTY_HEAD : onChain.landed[onChain.landed.length - 1]!.head).toLowerCase() as Hex;
 
-/** A recovery's file in parts, each a fact the chain or the raise fixed: what a wallet hands back, and is handed, in place of the file. */
-export interface RecoveryParts {
-  readonly company: string;
-  readonly account: string;
-  readonly chainId: string;
-  readonly salt: string;
-  /** The last time it may be carried out, in seconds. */
-  readonly latest: string;
-  readonly lastRecovery: string;
-  readonly resumesFrom: ResumesFrom;
+/** What a recovery's header is made from besides the chain and the seat: the file's salt and the time it was raised. */
+interface RaisedWith {
+  readonly salt: Hex;
+  readonly raisedAt: number;
 }
 
-/** A recovery's parts, as its file carries them; the inverse of `recoveryFileOf`. */
-export const recoveryPartsOf = (file: ProposalFile): RecoveryParts => {
-  const { resumesFrom, latest, lastRecovery } = recoveryOf(file);
-  return {
-    company: file.company,
-    account: file.account,
-    chainId: file.chainId,
-    salt: file.salt,
-    latest: String(latest),
-    lastRecovery,
-    resumesFrom
-  };
-};
-
 /**
- * **A RECOVERY'S FILE MADE AGAIN FROM ITS PARTS**, word for word the file its
- * raiser saved. It is believed in nothing: every step that takes it checks it
- * against the chain (`fileCheckedAgainstTheChain`), where a part changed makes
- * another proposal than the one it names, and is refused.
+ * The recovery's header under this seat's tag and key, the chain's head and holders now, and the file's salt and time:
+ * the same on every device of the seat while the chain has not moved, so its batch says which seat raised it.
  */
-export const recoveryFileOf = (p: RecoveryParts): ProposalFile => ({
-  format: PROPOSAL_FILE_FORMAT,
-  company: p.company,
-  account: p.account.toLowerCase(),
-  change: {
-    kind: 'recover-anchor',
-    resumesFrom: p.resumesFrom.head.toLowerCase(),
-    latest: p.latest,
-    lastRecovery: p.lastRecovery.toLowerCase()
-  },
-  salt: p.salt.toLowerCase(),
-  chainId: p.chainId.toLowerCase(),
-  summary: recoverySummary(p.resumesFrom.seq, Number(p.latest)),
-  resumesFrom: {
-    seq: p.resumesFrom.seq,
-    head: p.resumesFrom.head.toLowerCase(),
-    root: p.resumesFrom.root.toLowerCase()
+async function recoveryHeaderOf(
+  doors: RecoveryDoors,
+  before: CheckedHead,
+  raised: RaisedWith,
+  onChain: AnchorsOnChain
+): Promise<TreeHeader> {
+  const made = nextTreeHeader(
+    {
+      company: doors.accountId,
+      before,
+      entries: [],
+      current: new Map(),
+      proof: { siblings: [] },
+      priorChain: () => undefined,
+      held: onChain.now,
+      at: new Date(raised.raisedAt).toISOString(),
+      tag: (await doors.builder.anchorTag({ account: doors.account, material: doors.material })) as Hex,
+      recovery: { previous: chainHeadOf(onChain), salt: raised.salt }
+    },
+    doors.material.signingSecret as Hex
+  );
+  if (made === null) {
+    throw refusedBeforeSending(
+      new Error("the recovery's header could not be made. Nothing was sent. Reload the page to use the current version")
+    );
   }
-});
+  return made.header;
+}
 
-/**
- * **A RECOVERY APPROVED FROM THIS DEVICE**, from its file, only where this
- * device's own read holds to the rule and the account still holds as its latest
- * recovery the one the file names.
- */
+/** Makes the recovery's header as it is raised and keeps it here, refusing the raise when it cannot be read back. */
+async function recoveryHeaderKeptHere(
+  doors: RecoveryDoors,
+  before: CheckedHead,
+  raised: RaisedWith
+): Promise<TreeHeader> {
+  if (doors.headers === undefined) {
+    throw refusedBeforeSending(
+      new Error(
+        "this device keeps no headers of the company's records, so it could not carry out a recovery it raised. Nothing was sent. " +
+          'Raise it from your wallet'
+      )
+    );
+  }
+  const header = await recoveryHeaderOf(doors, before, raised, await doors.onChain());
+  await doors.headers.signed(
+    doors.accountId,
+    keptWith(
+      header,
+      () => undefined,
+      () => undefined
+    )
+  );
+  if ((await headerRaisedHere(doors, before, treeBatchOf(header))) === undefined) {
+    throw refusedBeforeSending(
+      new Error(
+        "this device could not keep the recovery's header, which carrying it out needs. Nothing was sent. " +
+          "Raise it from your wallet, or from a browser that keeps this site's data"
+      )
+    );
+  }
+  return header;
+}
+
+/** Approves a recovery from its file, only where this device's read holds to the rule and the latest recovery still matches. */
 export async function approveRecoveryHere(
   doors: RecoveryDoors,
   file: ProposalFile,
@@ -432,11 +387,7 @@ export async function approveRecoveryHere(
   });
 }
 
-/**
- * A recovery carried out: its header, the head the account moved to, how the
- * call went, whether the service kept the header, and where in its transaction
- * the call landed, as read off it.
- */
+/** A recovery carried out: its header, the account's new head, how the call went, whether the service kept the header. */
 interface RecoveryCarriedOut {
   readonly header: TreeHeader;
   readonly head: Hex;
@@ -446,11 +397,8 @@ interface RecoveryCarriedOut {
 }
 
 /**
- * **A CARRYING OUT THE CHAIN TOOK AND THE ACCOUNT REFUSED, OR THAT ANOTHER
- * ANCHOR BEAT**: nothing was written, and the recovery is still open, to be
- * carried out again within its window. Where the call landed in its
- * transaction's fallible section and the chain shows it refused, its fee was
- * paid.
+ * A carrying out the account refused as the chain took it, or that another anchor beat: nothing was written and the
+ * recovery is still open; a call seen refused in its fallible section paid its fee.
  */
 export class RecoveryNotCarriedOut extends Error {}
 
@@ -458,23 +406,8 @@ export class RecoveryNotCarriedOut extends Error {}
 type CarriedOutOnTheChain = 'landed' | 'another' | { readonly beaten: boolean; readonly feePaid: boolean };
 
 /**
- * **WHAT THE CHAIN SHOWS OF THIS CARRYING OUT**, read at the indexer the
- * person's own wallet names, or null while it shows nothing of it:
- *   - `landed` once the head the recovery moves to is on the chain with its
- *     proposal closed;
- *   - `beaten` while the proposal stays open and the head has moved on from
- *     the one the call was built on - its own call moves the head only as it
- *     closes the proposal, so another anchor got there first. The proposal is
- *     read again once the head is seen moved, and whether this call's fee was
- *     paid is read from that second reading;
- *   - refused while the proposal stays open, the head has not moved, and a
- *     call to `recoverAnchor` landed refused since this one was sent - read off
- *     its transaction's result (`failedCalls`): its time passed, who holds
- *     the account changed, or another recovery was carried out, before the
- *     chain took it;
- *   - `another` once the proposal was closed with that head never on the chain:
- *     another signer's device carried it out, or its raiser withdrew it.
- * A refused call seen is a fee paid.
+ * What the chain shows of this carrying out at the wallet's indexer, or null while it shows nothing: landed, beaten by
+ * another anchor, refused with its fee paid, or closed by another device or a withdrawal.
  */
 const carriedOutOnTheChain =
   (doors: RecoveryDoors, chainId: string, previous: Hex, head: Hex, failedBefore: number) =>
@@ -486,11 +419,8 @@ const carriedOutOnTheChain =
     if (standing.held === 'open') {
       const now = (landed.length === 0 ? EMPTY_HEAD : landed[landed.length - 1]!.head).toLowerCase();
       if (now === previous) return paidIn(standing) ? { beaten: false, feePaid: true } : null;
-      /*
-       * The head moved: read the proposal again, so this device's own call landing between the two reads is not read
-       * as beaten, and whether its fee was paid is read from that second reading, which can hold the refused call the
-       * first was taken too early to see.
-       */
+      // The head moved: the proposal is read again, so this device's own call landing between the two reads is not
+      // read as beaten, and the second read says whether its fee was paid.
       const again = await standingNow(doors, chainId);
       if (again.held === 'open') return { beaten: true, feePaid: paidIn(again) };
     }
@@ -498,75 +428,114 @@ const carriedOutOnTheChain =
     return standing.held === 'never' ? null : 'another';
   };
 
+/** Refuses a carrying out the chain did not take as this device sent it, saying what is still open and until when. */
+function refuseACarryingOutNotLanded(went: CarriedOutOnTheChain, latest: number): void {
+  const until = new Date(latest * 1000).toISOString();
+  if (typeof went === 'object' && went.beaten) {
+    throw new RecoveryNotCarriedOut(
+      `another anchor of the company's records got there first, so this carrying out wrote nothing${went.feePaid ? ' and its fee was paid' : ''}. ` +
+        'The head the recovery was raised on has moved, so it is void: raise it again and have it approved'
+    );
+  }
+  if (typeof went === 'object') {
+    throw new RecoveryNotCarriedOut(
+      "the company's account refused this carrying out as the chain took it - its time had passed, who holds the account " +
+        `changed, or another recovery was carried out, since it was built - so it wrote nothing and its fee was paid. The recovery is still open: reload the page and carry it out again before ${until}, ` +
+        'or, if that time has passed, ask the signer who raised it to raise it again'
+    );
+  }
+  if (went === 'another') {
+    throw new Error(
+      'the chain no longer holds this recovery open, and the head this device sent is not on it: it was withdrawn or closed before this carrying out landed. ' +
+        "Reload the page to read the company's records as they stand"
+    );
+  }
+}
+
+/** The header this device made and kept as it raised the recovery whose batch the signers approved, if it did. */
+async function headerRaisedHere(
+  doors: Pick<RecoveryDoors, 'accountId' | 'headers'>,
+  resumesFrom: ResumesFrom,
+  batch: string
+): Promise<TreeHeader | undefined> {
+  const kept = (await doors.headers?.at(doors.accountId, resumesFrom.seq + 1)) ?? [];
+  return kept.find((k) => k.header.kind === 'recovery' && treeBatchOf(k.header) === batch)?.header;
+}
+
+/** The header this seat makes again for the recovery `file` names, from the file and the chain, as `before` stands. */
+async function headerOfThisSeat(
+  doors: RecoveryDoors,
+  before: CheckedHead,
+  file: ProposalFile,
+  onChain: AnchorsOnChain
+): Promise<TreeHeader> {
+  const { salt, raisedAt } = recoveryOf(file);
+  return recoveryHeaderOf(doors, before, { salt: salt as Hex, raisedAt }, onChain);
+}
+
+/** Whether this seat raised the recovery `file` names and the chain has not moved since, so this device can carry it out. */
+export const raisedHere = async (doors: RecoveryDoors, file: ProposalFile): Promise<boolean> => {
+  const { resumesFrom, batch } = recoveryOf(file);
+  if ((await headerRaisedHere(doors, resumesFrom, batch)) !== undefined) return true;
+  const own = await ownStandingHere(doors);
+  if (own.reached.seq !== resumesFrom.seq) return false;
+  return treeBatchOf(await headerOfThisSeat(doors, own.reached, file, await doors.onChain())) === batch;
+};
+
+/** Why the header the approvals name cannot be made here, in words that say what to do; `kept` is this device's own. */
+function notThisSeatsHeader(kept: TreeHeader | undefined, onChain: AnchorsOnChain): string {
+  const refused =
+    'so the account would refuse it and carrying it out could only spend a fee. Nothing was built or sent.';
+  if (kept !== undefined && chainHeadOf(onChain) !== kept.previous) {
+    return `the company's records were anchored again after this recovery was raised, ${refused} Raise the recovery again, and have it approved`;
+  }
+  if (kept !== undefined && !sameHeld(kept.held, onChain.now)) {
+    return (
+      `who holds the account changed after this recovery was raised - a signer seated or removed, or the threshold changed - ${refused} ` +
+      'Do not carry it out again: raise the recovery again, and have it approved'
+    );
+  }
+  return (
+    'this seat did not raise this recovery, or the records were anchored again or who holds the account changed since it was, ' +
+    'so this device cannot make the header its approvals name. Nothing was built or sent. ' +
+    "Carry it out from the raising seat's wallet; if it cannot, raise the recovery again from a seat's wallet and have it approved"
+  );
+}
+
 /**
- * **A RECOVERY CARRIED OUT FROM THIS DEVICE**, once the chain holds its proposal
- * approved: its header made here on the last header this device checked -
- * the one it resumes from - anchoring nothing, naming who holds the account
- * now and this seat's tag; the call built on the account's state at the
- * wallet's indexer, naming the head the chain holds now, and refused before it
- * is built while the account's latest recovery is not the one the approvals
- * name (`refusedVoid`), so the account's own
- * checks - its approvals at the bar for changing who is seated, its window,
- * the head and holders - refuse it before anything is kept or sent; then the
- * header kept on this device and filed with the service where the service
- * takes it (a device that kept it files it again when the service is back);
- * and the call sent (`sentFromHere`) and believed carried out only when the
- * chain shows it (`carriedOutOnTheChain`). One another anchor beat is said,
- * with the recovery still open.
+ * Carries out an approved recovery from any device of the seat that raised it, its header made again from the file and
+ * the chain; the call is built so the account refuses it before it is sent, and believed once the chain shows it.
  */
 export async function carryOutRecoveryHere(
   doors: RecoveryDoors,
   file: ProposalFile,
   input: { readonly withoutTheService?: boolean } = {}
 ): Promise<RecoveryCarriedOut> {
-  const { resumesFrom, latest, lastRecovery } = recoveryOf(file);
+  const { resumesFrom, latest, lastRecovery, batch } = recoveryOf(file);
   refusedPast(doors, latest, 'carrying it out now');
   const { standing } = await fileCheckedAgainstTheChain(doors, file);
   refusedVoid(lastRecovery, (await latestRecoveryHere(doors)).head, 'carrying it out');
   const own = await standingFor(doors, resumesFrom, input.withoutTheService === true);
-  const onChain = await doors.onChain();
   const company = doors.accountId;
-  const chainHead = (
-    onChain.landed.length === 0 ? EMPTY_HEAD : onChain.landed[onChain.landed.length - 1]!.head
-  ).toLowerCase() as Hex;
-  const tag = (await doors.builder.anchorTag({ account: doors.account, material: doors.material })) as Hex;
-  const made = nextTreeHeader(
-    {
-      company,
-      before: own.reached,
-      entries: [],
-      current: new Map(),
-      proof: { siblings: [] },
-      priorChain: () => undefined,
-      held: onChain.now,
-      at: (doors.now ?? (() => new Date()))().toISOString(),
-      tag,
-      recovery: { previous: chainHead, salt: file.salt as Hex }
-    },
-    doors.material.signingSecret as Hex
-  );
-  if (made === null)
-    throw new Error(
-      "the recovery's header could not be made. Nothing was sent. Reload the page to use the current version"
-    );
-  const { header } = made;
+  const onChain = await doors.onChain();
+  const header = await headerOfThisSeat(doors, own.reached, file, onChain);
+  if (treeBatchOf(header) !== batch) {
+    throw new Error(notThisSeatsHeader(await headerRaisedHere(doors, resumesFrom, batch), onChain));
+  }
+  const chainHead = header.previous;
   const head = String(
     (await doors.builder.anchorHeads({ after: [headStepOf(header)] })).after[0]!
   ).toLowerCase() as Hex;
   /* Read again off the state the call is built on: a recovery carried out since the read above voids this one too. */
   const { head: latestNow, chain } = await latestRecoveryHere(doors);
   refusedVoid(lastRecovery, latestNow, 'carrying it out');
-  /*
-   * Built before anything is kept or sent: where the account refuses it - its approvals short of the bar for changing
-   * who is seated, its window, the head or the holders - the builder says why in the account's own words, and nothing
-   * is kept or sent.
-   */
+  // Built before anything is filed or sent, so where the account refuses it the builder says why in its own words.
   const built = await doors.builder.recoverAnchor({
     account: chain.account,
     material: doors.material,
     chain,
     previous: chainHead,
-    batch: treeBatchOf(header),
+    batch,
     held: { approvals: header.held.approvals, signerRoot: header.held.signerRoot },
     resumesFrom: resumesFrom.head,
     latest: String(latest),
@@ -574,15 +543,6 @@ export async function carryOutRecoveryHere(
     proposal: file.chainId,
     proposalSalt: file.salt
   });
-  /* Kept on this device first, so a header the chain takes is one this device can always file again. */
-  await doors.headers?.signed(
-    company,
-    keptWith(
-      header,
-      () => undefined,
-      () => undefined
-    )
-  );
   let filed = false;
   try {
     /* A repair as the recovery files it: through the view it never ends the read the carrying out stands on. */
@@ -600,25 +560,6 @@ export async function carryOutRecoveryHere(
     built.tx,
     carriedOutOnTheChain(doors, file.chainId, chainHead, head, failedBefore)
   );
-  const until = new Date(latest * 1000).toISOString();
-  if (typeof went === 'object' && went.beaten) {
-    throw new RecoveryNotCarriedOut(
-      `another anchor of the company's records got there first, so this carrying out wrote nothing${went.feePaid ? ' and its fee was paid' : ''}. ` +
-        `The recovery is still open: carry it out again before ${until}`
-    );
-  }
-  if (typeof went === 'object') {
-    throw new RecoveryNotCarriedOut(
-      "the company's account refused this carrying out as the chain took it - its time had passed, who holds the account " +
-        `changed, or another recovery was carried out, since it was built - so it wrote nothing and its fee was paid. The recovery is still open: reload the page and carry it out again before ${until}, ` +
-        'or, if that time has passed, ask the signer who raised it to raise it again'
-    );
-  }
-  if (went === 'another') {
-    throw new Error(
-      "the chain no longer holds this recovery open, and the head this device sent is not on it: another signer's device carried it out first, " +
-        "or its raiser withdrew it. Reload the page to read the company's records as they stand"
-    );
-  }
+  refuseACarryingOutNotLanded(went, latest);
   return { header, head, sentBy, filed, placement: built.placement };
 }
