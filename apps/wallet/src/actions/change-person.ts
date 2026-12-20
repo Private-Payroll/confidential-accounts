@@ -19,6 +19,7 @@ import {
 } from '../../../../packages/web-shared/src/vendors-on-device.js';
 import { type AssetId, type AssetRegistry, assets as theAssets, formatAmount } from '../../../../src/core/assets.js';
 import { SERVED, servedOr } from '../../../../src/core/company-records-served.js';
+import { HEX64 } from '../../../../src/core/crypto.js';
 import { EMPLOYEE_CLASSIFICATIONS } from '../../../../src/core/invitation.js';
 import { firstDayNotRaised, type PersonChange } from '../../../../src/core/person-record.js';
 import type { SealedRun } from '../../../../src/core/types.js';
@@ -71,7 +72,6 @@ const why = (key: string, values?: Readonly<Record<string, string | number>>): W
   key: `act.change-person.why.${key}`,
   ...(values === undefined ? {} : { values })
 });
-const HEX64 = /^[0-9a-f]{64}$/u;
 const PERSON_FIELDS = [
   'payAmount',
   'asset',

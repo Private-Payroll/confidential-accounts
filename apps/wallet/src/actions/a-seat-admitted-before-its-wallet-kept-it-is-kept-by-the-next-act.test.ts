@@ -1,25 +1,27 @@
-import { describe, expect, it, vi } from 'vitest';
 import { x25519 } from '@noble/curves/ed25519.js';
 import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import { seatKeysFor } from 'midnight-identity/profile/seat-keys';
-import type { ActIntent } from 'midnight-identity/profile/request';
-import { signingPublicKeyOf, toHex, wrapKey, type Hex } from '../../../../src/core/crypto.js';
-import type { StepContext } from './definition.js';
-import { firstReadsAnswered, stepOverItsCall } from './step-views.test-support.js';
+import { describe, expect, it, vi } from 'vitest';
 
-/*
- * **A SEAT TAKEN BY ADDRESS AND ADMITTED BEFORE ITS OWN WALLET KEPT IT IS KEPT BY THE NEXT ACT ON THE COMPANY.** The
- * joiner's wallet kept the seat as waiting before it proved it; the service filed its request to be admitted and never
- * gave the answer back (or gave it after the inviter admitted it), so the wallet has no id for it. Once the inviter
- * admitted it, the next act reads the company, finds the wrap of the company's key its seat opens, and keeps the seat
- * under that wrap's id when the roster names that id, active, at the leaf the chain holds. The company's judges are
- * stood in: what they believe of the roster is what each case hands them.
- */
+import type * as companyJudgesModule from '../../../../packages/web-shared/src/company-judges.js';
+import type { Keyring } from '../../../../packages/web-shared/src/keyring-blob.js';
+import type { PendingSeat } from '../../../../packages/web-shared/src/keyring-entry-readers.js';
+import { type Hex, signingPublicKeyOf, toHex, wrapKey } from '../../../../src/core/crypto.js';
+import type { SignerOffer } from '../../../../src/core/invitation.js';
+import { aServedAccount } from '../../../../src/testing/a-sealed-account-of-members.js';
+import { aWorkerAnswering } from '../../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
+import { holdersAdopting } from '../../../../src/testing/account-holders-adopting.js';
+import { accountAddressFrom } from '../../../../src/testing/branded-ids.js';
+import { aChainServing, aKeyringReading, aStepContext, intent } from './a-company-reach.test-support.js';
+import { firstReadsAnswered } from './step-views.test-support.js';
+
+// A seat taken by address and admitted before its own wallet kept it is kept by the next act on the company, under
+// the id of the wrap its seat opens. The judges are stood in: what they believe of the roster is each case's.
 
 const t = vi.hoisted(() => ({ roster: null as unknown }));
 vi.mock('../../../../packages/web-shared/src/company-judges.js', async (real) => ({
-  ...(await real<typeof import('../../../../packages/web-shared/src/company-judges.js')>()),
+  ...(await real<typeof companyJudgesModule>()),
   companyJudges: () => ({ companyKeysFor: async () => ({}), openedHere: async () => t.roster })
 }));
 
@@ -34,6 +36,18 @@ const WRAPPING = toHex(x25519.utils.randomSecretKey()) as Hex;
 const OTHERS = toHex(x25519.utils.randomSecretKey()) as Hex;
 /* The seat this wallet's words make for the company: the one it took by address. */
 const SIGNING = toHex(seatKeysFor(identity, LABEL, 0).signingSecret) as Hex;
+/* The seat offered by the link the person took: what the reach never reads. */
+const OFFER: SignerOffer = {
+  kind: 'signer',
+  name: 'Dee',
+  role: 'approver',
+  seat: { nonce: '0a'.repeat(32), secret: '0b'.repeat(32) },
+  invited: {
+    terms: { company: 'acc_1', invitation: 'inv', person: 'dee', name: 'Dee', role: 'approver' },
+    signedBy: '0c'.repeat(32),
+    signature: '0d'.repeat(64)
+  }
+};
 const WAITING = {
   accountId: 'acc_1',
   signingPublicKey: signingPublicKeyOf(SIGNING).toLowerCase(),
@@ -55,20 +69,16 @@ const WAITING = {
     inbox: '09'.repeat(32),
     label: LABEL,
     account: ACCOUNT,
-    offer: {},
+    offer: OFFER,
     confirmed: true as const
   }
-};
+} satisfies PendingSeat;
 const wrapTo = (secretKey: Hex, signerId: string) => ({
   signerId,
   ...wrapKey('11'.repeat(32), toHex(x25519.getPublicKey(Buffer.from(secretKey, 'hex'))) as Hex)
 });
-const SEALED = (wrapped: unknown[]) => ({
-  id: 'acc_1',
-  companyLabel: LABEL,
-  contractAddress: ACCOUNT,
-  wrappedKeys: wrapped
-});
+const SEALED = (wrapped: ReturnType<typeof wrapTo>[]) =>
+  aServedAccount('acc_1', [], { companyLabel: LABEL, contractAddress: ACCOUNT, wrappedKeys: wrapped });
 const why = (key: string) => ({ key });
 const activeAt = (id: string, leaf: string, status = 'active') => ({
   id: 'acc_1',
@@ -79,52 +89,47 @@ const activeAt = (id: string, leaf: string, status = 'active') => ({
 });
 
 const world = (
-  o: { seats?: string[]; account?: { status: number; body: unknown }; roster?: unknown; waiting?: unknown } = {}
+  o: { seats?: string[]; account?: { status: number; body: unknown }; roster?: unknown; waiting?: PendingSeat } = {}
 ) => {
   const waiting = o.waiting ?? WAITING;
-  let keys: any = { accounts: {}, pendingSeats: { [WAITING.signingPublicKey]: waiting } };
+  let keys: Keyring = { accounts: {}, pendingSeats: { [WAITING.signingPublicKey]: waiting } };
   const order: string[] = [];
   const roster = o.roster ?? activeAt('sgn_dee', LEAF);
-  const chain = {
+  const chain = aChainServing({
     indexer: { indexerUri: 'https://indexer.example', indexerWsUri: 'wss://indexer.example' },
-    holders: async () =>
-      ({
-        seats: o.seats ?? [LEAF, 'bb'.repeat(32)],
-        committee: [],
-        threshold: 1,
-        approvals: 1,
-        vaultThresholds: [],
-        adoptedVaults: [],
-        account: ACCOUNT,
-        founding: 'bb'.repeat(32)
-      }) as never,
+    holders: async () => ({
+      ...holdersAdopting([]),
+      seats: o.seats ?? [LEAF, 'bb'.repeat(32)],
+      account: accountAddressFrom(ACCOUNT),
+      founding: 'bb'.repeat(32)
+    }),
     callState: async () => null
-  };
-  const builder = {
-    ownSeat: async (s: { signingSecret: string }) => (s.signingSecret === SIGNING ? LEAF : 'cc'.repeat(32))
-  } as never;
+  });
+  const builder = aWorkerAnswering({
+    ownSeat: async (s) => (s.signingSecret === SIGNING ? LEAF : 'cc'.repeat(32))
+  });
   const answer = o.account ?? { status: 200, body: SEALED([wrapTo(OTHERS, 'sgn_ada'), wrapTo(WRAPPING, 'sgn_dee')]) };
-  const ctx = stepOverItsCall({
-    intent: { name: 'give-vault-keys', fields: { record: 'acc_1', company: LABEL, account: ACCOUNT } } as ActIntent,
-    asker: { origin: 'https://app.example', name: 'Payroll', rdns: 'example.payroll' },
+  const ctx = aStepContext({
+    intent: intent('give-vault-keys', { record: 'acc_1', company: LABEL, account: ACCOUNT }),
     person: 'dee',
     held: { identity, secret },
-    at: { step: 1, steps: 3 },
-    signal: new AbortController().signal,
-    relay: async () => {},
+    step: 1,
+    steps: 3,
+    relay: async () => undefined,
     call: firstReadsAnswered(async () => answer),
-    tell: () => {},
-    keyring: {
-      open: () => ({ read: () => structuredClone(keys) }),
-      keep: async (change: (k: any) => any) => {
+    tell: () => undefined,
+    keys,
+    keyring: aKeyringReading(
+      () => structuredClone(keys),
+      async (change) => {
         order.push('kept');
         keys = change(structuredClone(keys));
       }
-    }
-  }) as unknown as StepContext;
+    )
+  });
   const reached = () => {
     t.roster = roster;
-    return companyReachFor(ctx, chain as never, builder, why);
+    return companyReachFor(ctx, chain, builder, why);
   };
   return { ctx, chain, builder, keysNow: () => keys, order, reached };
 };

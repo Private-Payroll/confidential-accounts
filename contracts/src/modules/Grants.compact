@@ -1,0 +1,214 @@
+// A helper's grant: its terms, its keys, and the run a helper raises under it, rebuilt here from
+// approved payees so no change, batch or unapproved leaf can enter it. Reads no ledger field.
+module Grants {
+  import CompactStandardLibrary;
+  import "RunInterface";
+  import "Notes";
+
+  // How an approved payee is paid. Hashed into the payee's leaf as its ordinal, so a later kind is a
+  // new value under the same grant, never a new shape.
+  export enum PayeeKind {
+    shielded,
+    unshielded
+  }
+
+  // What a grant lets its helper do, fixed when the signers approve it.
+  export struct GrantTerms {
+    vault: Bytes<32>;
+    asset: Bytes<32>;
+    payees: MerkleTreeDigest;
+    cap: Uint<128>;
+    deadline: Uint<64>;
+    notice: Uint<64>;
+    expiry: Uint<64>;
+    helper: Bytes<32>;
+    secretHash: Bytes<32>;
+  }
+
+  // One place in a grant run: an approved payee paid an amount, or unused.
+  export struct GrantPay {
+    live: Boolean;
+    kind: PayeeKind;
+    recipient: Bytes<32>;
+    amount: Uint<128>;
+    blinding: Bytes<32>;
+    approved: MerkleTreePath<10, Bytes<32>>;
+  }
+
+  // A grant run's root and how many people it pays.
+  export struct GrantRunRoot {
+    root: Bytes<32>;
+    payees: Uint<64>;
+  }
+
+  export circuit helperKeyOf(sk: Bytes<32>): Bytes<32> {
+    return persistentHash<Vector<2, Bytes<32>>>([pad(32, "midnight-accounts:helper:pk:"), sk]);
+  }
+
+  // A grant's secret: random, made by the signers for that grant alone and never on the chain.
+  export circuit grantSecretHashOf(secret: Bytes<32>): Bytes<32> {
+    return persistentHash<Vector<2, Bytes<32>>>(
+             [pad(32, "midnight-accounts:grant-secret:"), secret]
+             );
+  }
+
+  export circuit grantKeyOf(account: Bytes<32>, helper: Bytes<32>): Bytes<32> {
+    return persistentHash<Vector<3, Bytes<32>>>(
+             [pad(32, "midnight-accounts:grant:"), account, helper]
+             );
+  }
+
+  // Where a grant keeps the id of the last run raised under it.
+  export circuit grantRunKeyOf(grant: Bytes<32>): Bytes<32> {
+    return persistentHash<Vector<2, Bytes<32>>>([pad(32, "midnight-accounts:grant-run:"), grant]);
+  }
+
+  export circuit grantTermsOf(terms: GrantTerms, blinding: Bytes<32>): Bytes<32> {
+    return persistentCommit<GrantTerms>(terms, blinding);
+  }
+
+  // A grant as the account keeps it: its terms with the approvals and removal count it was made at.
+  export circuit grantRecordOf(terms: Bytes<32>, approvals: Uint<64>, removals: Uint<64>): Bytes<32> {
+    return persistentHash<Vector<4, Bytes<32>>>(
+             [pad(32, "midnight-accounts:grant-record:"),
+              terms,
+              approvals as Field as Bytes<32>,
+              removals as Field as Bytes<32>]
+             );
+  }
+
+  export circuit grantHelperPayload(grant: Bytes<32>, terms: Bytes<32>): Bytes<32> {
+    return persistentHash<Vector<3, Bytes<32>>>(
+             [pad(32, "midnight-accounts:grant-helper:"), grant, terms]
+             );
+  }
+
+  // The same 32 bytes are a coin key when paid shielded and an address when paid unshielded, so
+  // the kind is part of what the signers approved.
+  export circuit approvedPayeeOf(kind: PayeeKind, recipient: Bytes<32>): Bytes<32> {
+    return persistentHash<Vector<3, Bytes<32>>>(
+             [pad(32, "midnight-accounts:grant-payee:"),
+              (kind as Uint<8>) as Field as Bytes<32>,
+              recipient]
+             );
+  }
+
+  // A place that pays nothing: as a sibling it is the device's empty node, zero with a sum of zero.
+  circuit emptyStep(): SumStep {
+    return SumStep { sibling: 0 as Field, siblingSum: 0, goesLeft: true };
+  }
+
+  circuit stepOver(right: SumNode): SumStep {
+    return SumStep { sibling: right.node, siblingSum: right.sum, goesLeft: true };
+  }
+
+  // Every nonce a grant's runs pay under in one period comes from this seed, under its own tag.
+  export circuit grantNonceSeedOf(secret: Bytes<32>, grant: Bytes<32>, period: Uint<64>): Bytes<32> {
+    return persistentHash<Vector<4, Bytes<32>>>(
+             [pad(32, "midnight-accounts:grant-seed:"), secret, grant, period as Field as Bytes<32>]
+             );
+  }
+
+  // One payee's nonce in a period: the same in every run of the grant, so the account pays it once.
+  circuit grantPlaceNonceOf(seed: Bytes<32>, kind: PayeeKind, recipient: Bytes<32>): Bytes<32> {
+    return persistentHash<Vector<4, Bytes<32>>>(
+             [pad(32, "midnight-accounts:grant-nonce:"),
+              seed,
+              (kind as Uint<8>) as Field as Bytes<32>,
+              recipient]
+             );
+  }
+
+  // The nonce a grant run pays a payee under, for devices that build its tree.
+  export circuit grantNonceOf(
+                   secret: Bytes<32>,
+                   grant: Bytes<32>,
+                   period: Uint<64>,
+                   kind: PayeeKind,
+                   recipient: Bytes<32>,
+                   ): Bytes<32> {
+    return grantPlaceNonceOf(grantNonceSeedOf(secret, grant, period), kind, recipient);
+  }
+
+  // A used place's leaf, refused unless it pays an approved payee, the way approved, within the cap.
+  circuit slotLeaf(
+            pay: GrantPay,
+            asset: Bytes<32>,
+            payees: MerkleTreeDigest,
+            cap: Uint<128>,
+            seed: Bytes<32>
+            ): Bytes<32> {
+    assert(pay.live ? !(pay.amount == 0) : pay.amount == 0,
+           "a place in a grant run either pays an approved payee something or is unused and pays nothing"
+           );
+    assert(!pay.live || !(cap < pay.amount),
+           "that payment is more than the grant lets one person be paid in a period"
+           );
+    assert(!pay.live ||
+           (pay.approved.leaf == approvedPayeeOf(pay.kind, pay.recipient) &&
+            merkleTreePathRoot<10, Bytes<32>>(pay.approved) == payees),
+           "that payee is not one the grant may pay, or not paid that way"
+           );
+    const details = pay.kind == PayeeKind.unshielded
+                      ? unshieldedPayoutDetails(pay.recipient, asset, pay.amount, pay.blinding)
+                      : payoutDetails(pay.recipient, asset, pay.amount, pay.blinding);
+    return payoutLeaf(details, grantPlaceNonceOf(seed, pay.kind, pay.recipient));
+  }
+
+  circuit slotNode(pay: GrantPay, leaf: Bytes<32>): SumNode {
+    return pay.live
+             ? SumNode { node: sumLeafNode(leaf, pay.amount), sum: pay.amount }
+             : SumNode { node: 0 as Field, sum: 0 };
+  }
+
+  // Two empty places stay empty, as the device's tree leaves a pair with nothing on its left.
+  circuit pairOf(left: SumNode, right: SumNode): SumNode {
+    return left.node == 0 as Field ? left : sumStepUp(left, stepOver(right));
+  }
+
+  circuit samePayee(earlier: GrantPay, later: GrantPay): Boolean {
+    return later.live && earlier.recipient == later.recipient;
+  }
+
+  // The root of a run of these places, the first used and every unused one after the used ones,
+  // as the device builds a run's tree: the first place's path past its neighbours and empty levels.
+  export circuit grantRunRootOf(
+                   pays: Vector<4, GrantPay>,
+                   asset: Bytes<32>,
+                   payees: MerkleTreeDigest,
+                   cap: Uint<128>,
+                   seed: Bytes<32>,
+                   ): GrantRunRoot {
+    assert(pays[0].live && (pays[1].live || !pays[2].live) && (pays[2].live || !pays[3].live),
+           "a grant run pays someone, and its unused places come after the used ones"
+           );
+    assert(!(samePayee(pays[0], pays[1]) ||
+             samePayee(pays[0], pays[2]) ||
+             samePayee(pays[0], pays[3]) ||
+             samePayee(pays[1], pays[2]) ||
+             samePayee(pays[1], pays[3]) ||
+             samePayee(pays[2], pays[3])),
+           "a grant run pays one person once"
+           );
+    const leaves = map((pay: GrantPay): Bytes<32> => slotLeaf(pay, asset, payees, cap, seed), pays);
+    const path = [stepOver(slotNode(pays[1], leaves[1])),
+                  stepOver(pairOf(slotNode(pays[2], leaves[2]), slotNode(pays[3], leaves[3]))),
+                  emptyStep(),
+                  emptyStep(),
+                  emptyStep(),
+                  emptyStep(),
+                  emptyStep(),
+                  emptyStep(),
+                  emptyStep(),
+                  emptyStep(),
+                  emptyStep(),
+                  emptyStep(),
+                  emptyStep(),
+                  emptyStep(),
+                  emptyStep(),
+                  emptyStep()];
+    const counted = map((pay: GrantPay): Uint<64> => pay.live ? 1 : 0, pays);
+    return GrantRunRoot { root: sumPathRoot(leaves[0], pays[0].amount, path, asset),
+                          payees: (counted[0] + counted[1] + counted[2] + counted[3]) as Uint<64> };
+  }
+}

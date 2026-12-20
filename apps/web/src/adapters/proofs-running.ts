@@ -1,4 +1,5 @@
-import type { ProofInProgress, VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
+import type { ProofInProgress } from 'vaults-web-shared/vault-worker-ask.js';
+import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
 
 let builder: VaultBuilderClient | null = null;
 

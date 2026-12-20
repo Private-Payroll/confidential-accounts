@@ -7,27 +7,26 @@ import { type CompanyLabel, readAccountAddress } from 'midnight-identity/profile
 import { seatBarOf } from 'midnight-identity/profile/records-key';
 
 import { storedLabelOf } from '../core/company-address.js';
-import { fromHex, type Hex } from '../core/crypto.js';
+import { fromHex, type Hex, toHex } from '../core/crypto.js';
 import { messageOf } from '../core/what-was-thrown.js';
 import type { DirectoryRead } from '../db/invitation-at.js';
 import type { PostgresStore } from '../db/postgres-store.js';
 import type { CompanyScopeOf } from '../db/scopes.js';
+import { retiredSeatKeyOf } from '../midnight/commitments.js';
+import { applyFiling } from '../midnight/directory-filing-applied.js';
+import { believedDirectory } from '../midnight/directory-replayed.js';
 import { readContractAuthority } from '../midnight/ledger.js';
 import {
-  applyFiling,
-  AT_THE_SERVER,
-  believedDirectory,
+  atTheServer,
   type ChainHolders,
   type Directory,
   DIRECTORY_REFUSAL,
   type DirectoryFiling,
-  type DirectoryRefusalCode,
   DirectoryRefused,
-  directoryReplayed,
   type DirectorySeat,
   emptyDirectory,
   filerSeatOf,
-  refiledRefusalOf,
+  type RetiredOnChain,
   type ServerSeatRefusal,
   signerSeatOf
 } from '../midnight/seat-directory.js';
@@ -37,11 +36,15 @@ import { companyScopeOf, readHere } from './request-scope.js';
 import type {} from './signed-in-request.js';
 
 /** What the chain says of a company's account, read by this server: null when it has no contract this server can read. */
-export type DirectoryChainRead = (accountId: string, seats: readonly string[]) => Promise<ChainHolders | null>;
+export type DirectoryChainRead = (accountId: string, seats: readonly string[]) => Promise<DirectoryChainHeld | null>;
+
+/** Who holds the account, and what it recorded for the retirement of each seat asked, as the service read it. */
+export type DirectoryChainHeld = ChainHolders & { readonly retiredOnChain: RetiredOnChain };
 
 /** What the account's contract holds, as the compiled contract reads its public state. */
 export interface AccountHolds {
   readonly signerLeaves: { member(leaf: Uint8Array): boolean };
+  readonly signerRoles: { member(key: Uint8Array): boolean; lookup(key: Uint8Array): Uint8Array };
   readonly threshold: bigint;
   /** Each vault's own approvals, and the approvals a policy change needs under the account's own `policyBarKey`. */
   readonly thresholds: { member(key: Uint8Array): boolean; lookup(key: Uint8Array): bigint };
@@ -72,7 +75,17 @@ export const directoryChainFromTheContract =
     );
     const barKey = fromHex(policyBarKey());
     const approvals = Number(holds.threshold);
+    const retired = new Map(
+      seats.map((seat) => {
+        const key = fromHex(retiredSeatKeyOf(seat.toLowerCase() as Hex));
+        return [
+          seat.toLowerCase(),
+          holds.signerRoles.member(key) ? toHex(holds.signerRoles.lookup(key)) : null
+        ] as const;
+      })
+    );
     return {
+      retiredOnChain: (seat) => retired.get(seat.toLowerCase()) ?? null,
       seats: {
         committee: read.authority.committee.map((k) => ({ tag: k.tag, value: k.value.toLowerCase() })),
         threshold: read.authority.threshold,
@@ -92,12 +105,18 @@ export interface DirectoryNow {
   /** The directory as filed up to `version`, replayed with no chain read and without the versions the records passed over. */
   readonly at?: (version: number) => Directory;
   /** What the chain said of the account for this read; null when it has no account on a chain this server can read. */
-  readonly chain: ChainHolders | null;
+  readonly chain: DirectoryChainHeld | null;
   /** The company's stored label, parsed; null when it was made without one. */
   readonly label: CompanyLabel | null;
-  /** Whether a quorum's change filed again as the next version is believed here now, by the rule a device's replay applies. */
-  readonly refiledRefusal?: (filing: DirectoryFiling) => DirectoryRefusalCode | null;
 }
+
+/** The seat a filing's entry or retirement names, as a list: empty for any other change, or one out of its shape. */
+const seatNamedBy = (f: DirectoryFiling | undefined): string[] => {
+  const c = f?.change;
+  if (c?.kind === 'claim' && typeof c.entry?.statement?.seat === 'string') return [c.entry.statement.seat];
+  if (c?.kind === 'retire' && typeof c.seat === 'string' && /^[0-9a-f]{64}$/iu.test(c.seat)) return [c.seat];
+  return [];
+};
 
 /** A company's directory now, read under the scope its company check made (`directoryOf` bound to the store and chain). */
 export type DirectoryOf = (scope: CompanyScopeOf, also?: readonly string[]) => Promise<DirectoryNow>;
@@ -130,12 +149,8 @@ export const directoryFrom = async (
   const { filings, passed } = held;
   /* A version the company's records passed over is replayed as no change here too, so its seat may file its entry again. */
   const skipped = (v: number) => (passed.has(v) ? null : undefined);
-  /* Every seat an entry names, believed or not: which seats the chain is asked about, and nothing more. */
-  const named = filings.flatMap((f) =>
-    f?.change?.kind === 'claim' && typeof f.change.entry?.statement?.seat === 'string'
-      ? [f.change.entry.statement.seat]
-      : []
-  );
+  /* Every seat an entry or a retirement names, believed or not: which seats the chain is asked about, and nothing more. */
+  const named = filings.flatMap(seatNamedBy);
   const read = await chain(accountId, [...new Set([...named, ...also])]).catch((e: unknown) => {
     throw new DirectoryChainUnread(e);
   });
@@ -146,19 +161,13 @@ export const directoryFrom = async (
       filings.slice(0, Math.max(0, version)),
       label,
       address,
-      AT_THE_SERVER,
+      atTheServer(read.retiredOnChain),
       undefined,
       skipped
     );
   const now = { approvals: read.approvals, seats: read.seats.seats, seatBar: read.seatBar };
-  const replayed = directoryReplayed(accountId, filings, label, address, AT_THE_SERVER, now, skipped);
-  return {
-    at,
-    dir: replayed.dir,
-    chain: read,
-    label,
-    refiledRefusal: (filing) => refiledRefusalOf(replayed.replay, filing, now)
-  };
+  const dir = believedDirectory(accountId, filings, label, address, atTheServer(read.retiredOnChain), now, skipped);
+  return { at, dir, chain: read, label };
 };
 
 /** The three reads `directoryFrom` makes, and the company's members, in one read of the company under `scope`. */
@@ -260,10 +269,7 @@ export const seatDirectoryRoutes = (deps: {
       res.status(409).json({ refused: 'no-account', error: DIRECTORY_REFUSAL['no-account'] });
       return;
     }
-    const claimed =
-      filing.change?.kind === 'claim' && typeof filing.change.entry?.statement?.seat === 'string'
-        ? [filing.change.entry.statement.seat]
-        : [];
+    const claimed = seatNamedBy(filing);
     let now: DirectoryNow;
     try {
       now = await directoryFrom(deps.chain, scope.company, read, claimed);
@@ -283,19 +289,11 @@ export const seatDirectoryRoutes = (deps: {
       return;
     }
     try {
-      /* A quorum's change filed again is filed only as a device's replay would believe it. */
-      const again =
-        filing.signedAt === undefined
-          ? null
-          : now.refiledRefusal === undefined
-            ? 'not-a-change'
-            : now.refiledRefusal(filing);
-      if (again !== null) throw new DirectoryRefused(again);
       applyFiling(dir, filing, {
         label: now.label,
         account: address,
         chain,
-        judge: AT_THE_SERVER,
+        judge: atTheServer(chain.retiredOnChain),
         who: { person, members: read.memberUserIds }
       });
     } catch (e) {

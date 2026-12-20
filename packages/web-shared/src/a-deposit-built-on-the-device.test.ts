@@ -14,21 +14,22 @@ import { seatBarOf } from 'midnight-identity/profile/records-key';
 import { beforeAll, describe, expect, it } from 'vitest';
 
 import * as vaultModule from '../../../contracts/managed-vault/contract/index.js';
-import { keysOnDisk } from '../../../contracts/test/keys-on-disk.js';
+import { keysOnDisk, provingKeysHere } from '../../../contracts/test/keys-on-disk.js';
 import { StaticAssetRegistry } from '../../../src/core/assets.js';
 import { type Hex, toHex } from '../../../src/core/crypto.js';
-import {
-  currentDepositNonceKey,
-  openNonceSecrets,
-  recordsKeypairFrom
-} from '../../../src/midnight/company-nonce-secret.js';
+import { openNonceSecrets, recordsKeypairFrom } from '../../../src/midnight/company-nonce-secret.js';
 import { accountModuleFor } from '../../../src/midnight/contract-modules.js';
 import { transactionSettingsFor } from '../../../src/midnight/providers.js';
 import type { WireRecord } from '../../../src/midnight/sealed-record-wire.js';
 import { MemorySealedPoolStore } from '../../../src/midnight/vault-pool.js';
+import { aSeat, readerOf } from '../../../src/testing/a-seat-that-opens-its-own-copy.js';
+import {
+  anAccountCountingNoRemovals,
+  aVaultTakingDepositsUnder
+} from '../../../src/testing/a-vault-that-takes-a-deposit.js';
 import { aWorkerOnThePageThread } from '../../../src/testing/a-worker-answering-on-the-page-thread.js';
 import { workerDepsWith } from '../../../src/testing/a-worker-built-with-only-what-a-test-hands-it.js';
-import { refusalForDeposit } from '../../../src/wiring/vault-submission.js';
+import { refusalForDeposit } from '../../../src/wiring/deposit-submission.js';
 import { contractCallsOf } from './contract-call-built.js';
 import { depositFromSource, privateTokenFromTheWallet } from './deposit-source.js';
 import { inFlightInMemory, type InFlightRecords, sealedOnThisDevice } from './in-flight-on-this-device.js';
@@ -48,9 +49,12 @@ function present<T>(value: T | undefined): T {
   return value;
 }
 
+/* Ada's seat: its leaf is her signer id, and the opener of its own copies is on her device, as her wallet hands it. */
+const ADA = aSeat(7);
+
 /** Deposits in flight, sealed as the page keeps them, over this test's own record of every write. */
 const inFlightOver = (records: InFlightRecords, wrappingSecret: string): DepositsInFlight =>
-  sealedOnThisDevice<DepositInFlight>(records, { signerId: 'ada', wrappingSecret }, 'deposit');
+  sealedOnThisDevice<DepositInFlight>(records, { signerId: ADA.seat, wrappingSecret }, 'deposit');
 
 const NET = 'undeployed';
 /* The company's account, and the label it carries. */
@@ -65,7 +69,7 @@ const LANDED_IN = '7e'.repeat(32);
 
 /* The deposit is built from every verifier key this build compiled, which only a full vault compile produces. */
 const KEYS = keysOnDisk();
-const KEYS_ON_DISK = KEYS.ok;
+const KEYS_ON_DISK = provingKeysHere();
 if (!KEYS_ON_DISK) {
   console.log(
     `  NOT CHECKED HERE: a deposit was not built on the device and searched for what it sends, because ${KEYS.why}`
@@ -206,7 +210,7 @@ const aWalletHolding = (network: string) => {
 };
 
 describe.skipIf(!KEYS_ON_DISK)(
-  'A DEPOSIT FROM THE PAGE, BUILT ON THE DEVICE [needs contracts/managed-vault/keys; `npm run compact:vault -- --full` builds them]',
+  'A DEPOSIT FROM THE PAGE, BUILT ON THE DEVICE [needs contracts/managed-vault/keys and contracts/managed/keys; `npm run compact` then `npm run compact:vault -- --full` build them]',
   () => {
     const zk = new NodeZkConfigProvider(new URL('../../../contracts/managed-vault', import.meta.url).pathname);
     const compiled = CompiledContract.make('Vault', vaultModule.Contract).pipe(
@@ -265,7 +269,7 @@ describe.skipIf(!KEYS_ON_DISK)(
     let vault: Hex;
     let state: string;
     /* The vault's state with its commitment to `secret`: the vault holds the secret the company's records hold. */
-    let stateHolding: (secret: string) => string;
+    let stateHolding: (secret: string) => Promise<string>;
 
     beforeAll(async () => {
       unproven = [];
@@ -279,28 +283,11 @@ describe.skipIf(!KEYS_ON_DISK)(
       const action = present([...(deploy.intents?.values() ?? [])][0]?.actions[0]);
       if (!(action instanceof L.ContractDeploy)) throw new Error('the vault deploy carries no deploy');
       const initial = action.initialState.serialize();
-      stateHolding = (secret: string): string => {
-        const deployed = L.ContractState.deserialize(initial);
-        const fields = present(deployed.data.state.asArray());
+      stateHolding = async (secret: string): Promise<string> => {
         const held = vaultModule.pureCircuits.secretCommitmentOf(Buffer.from(vault, 'hex'), Buffer.from(secret, 'hex'));
-        const bytes32 = new runtime.CompactTypeBytes(32);
-        const aligned = (b: Uint8Array) => ({ value: bytes32.toValue(b), alignment: bytes32.alignment() });
-        const commitment = L.StateValue.newCell(aligned(held));
-        let next = L.StateValue.newArray();
-        /* And the mark the last sealed copy leaves, without which the vault still takes no money. */
-        const written = L.StateValue.newMap(
-          present(present(fields[7]).asMap()).insert(
-            aligned(vaultModule.pureCircuits.copiesWrittenKey()),
-            L.StateValue.newCell(aligned(held))
-          )
-        );
-        fields.forEach((f, i) => {
-          next = next.arrayPush(i === 5 ? commitment : i === 7 ? written : f);
-        });
-        deployed.data = new L.ChargedState(next);
-        return Buffer.from(deployed.serialize()).toString('base64');
+        return Buffer.from(await aVaultTakingDepositsUnder(initial, held)).toString('base64');
       };
-      state = stateHolding('51'.repeat(31) + '00');
+      state = await stateHolding('51'.repeat(31) + '00');
     });
 
     it('SENDS THE SERVICE ONLY THE DEPOSIT THE WALLET FINISHED, WHICH SHOWS NO TOKEN OR AMOUNT, AND NOTHING SENT ANYWHERE CARRIES THE NONCE, ITS SECRET OR ANY PART OF THE UNPROVEN TRANSACTION', async () => {
@@ -343,7 +330,8 @@ describe.skipIf(!KEYS_ON_DISK)(
             Transaction: {
               deserialize: (s: 'signature', _p: 'proof', _b: 'binding' | 'pre-binding', raw: Uint8Array) =>
                 L.Transaction.deserialize(s, 'no-proof', 'no-binding', raw)
-            }
+            },
+            entryPointHash: L.entryPointHash
           };
           const read = readTransaction({ ledger: unproved }, bytes);
           reads.push(read);
@@ -371,9 +359,10 @@ describe.skipIf(!KEYS_ON_DISK)(
           return {
             blockHash: 'b1'.repeat(32),
             vaultState: state,
-            zswapState: '',
+            zswapState: Buffer.from(new L.ZswapChainState().serialize()).toString('base64'),
             parameters: Buffer.from(CHAIN_PARAMETERS).toString('base64'),
-            accountState: ''
+            /* The deposit asks the account how many signers it has removed, so the account is read at the same block. */
+            accountState: Buffer.from(await anAccountCountingNoRemovals()).toString('base64')
           };
         },
         eventsOf: async () => {
@@ -440,10 +429,6 @@ describe.skipIf(!KEYS_ON_DISK)(
         everCreated: []
       });
       const service: VaultService = {
-        keys: async () => {
-          catching('service keys', []);
-          return { committee: null, why: null, readers: [] };
-        },
         deploy: async () => {
           throw new Error('no deploy');
         },
@@ -492,7 +477,7 @@ describe.skipIf(!KEYS_ON_DISK)(
       };
       const companyKey = new Uint8Array(32).map((_, i) => 200 - i);
       const wrapping = recordsKeypairFrom(companyKey);
-      const me = { signerId: 'ada', wrappingSecret: wrapping.secret, companyKey };
+      const me = { signerId: ADA.seat, wrappingSecret: wrapping.secret, companyKey, ownCopy: ADA.open };
       const doors = {
         sleep: async () => undefined,
         waitMs: 3,
@@ -517,7 +502,7 @@ describe.skipIf(!KEYS_ON_DISK)(
           }
         }),
         myRecordsKey: recordsKeypairFrom(companyKey).publicKey,
-        signers: async () => [{ id: 'ada', wrappingPublicKey: wrapping.publicKey }]
+        signers: async () => [{ id: ADA.seat, wrappingPublicKey: wrapping.publicKey }]
       };
       /* The pool is opened from this device's own read of the vault, at the indexer the wallet names, as the deposit is. */
       await openCompanyVaultPool(
@@ -530,12 +515,12 @@ describe.skipIf(!KEYS_ON_DISK)(
           })
         },
         vault,
-        async () => undefined
+        async () => undefined,
+        async () => [readerOf(ADA)]
       );
       /* The vault holds the secret the company's records now hold, as a started vault does: the worker checks it. */
-      state = stateHolding(
-        openNonceSecrets((await kept.get('nonce-secret')!.get(vault))!, vault, recordsKeypairFrom(companyKey))
-          .secrets[0]!
+      state = await stateHolding(
+        openNonceSecrets((await kept.get('nonce-secret')!.get(vault))!, vault, ADA).secrets[0]!
       );
       /* RED WHEN: the worker's own comparison says yes for a secret the vault's commitment does not name. */
       expect(await builder.secretIsTheVaults({ vault, state, secret: '52'.repeat(31) + '00' })).toBe(false);
@@ -625,8 +610,18 @@ describe.skipIf(!KEYS_ON_DISK)(
       ]);
 
       /* ---- what the chain is sent states neither the deposit's token nor its amount ---- */
-      const onChain = L.Transaction.deserialize('signature', 'no-proof', 'no-binding', finished[0]!);
-      const before = L.Transaction.deserialize('signature', 'no-proof', 'no-binding', erased[0]!);
+      const onChain = L.Transaction.deserialize<L.SignatureEnabled, L.NoProof, L.NoBinding>(
+        'signature',
+        'no-proof',
+        'no-binding',
+        finished[0]!
+      );
+      const before = L.Transaction.deserialize<L.SignatureEnabled, L.NoProof, L.NoBinding>(
+        'signature',
+        'no-proof',
+        'no-binding',
+        erased[0]!
+      );
       type Unproved = L.Transaction<L.Signaturish, L.Proofish, L.Bindingish>;
       const deltasOf = (t: Unproved) =>
         [t.guaranteedOffer, ...(t.fallibleOffer?.values() ?? [])]
@@ -650,26 +645,24 @@ describe.skipIf(!KEYS_ON_DISK)(
       expect(shieldedImbalancesOf(onChain), 'the finished deposit leaves a private token unbalanced').toEqual([]);
       /* RED WHEN: the service's deposit refusal stops reading the private offer - it then sends a deposit that states both. */
       expect(
-        refusalForDeposit(before, { vault }),
+        refusalForDeposit(before, { vault, account: ACCOUNT }),
         'the service would send a deposit that states its token and amount'
       ).toMatch(/could have seen which token it moves and how much/);
       /* RED WHEN: the refusal reads the network fee, or a zero entry, as money stated - the finished deposit is then never sent. */
-      expect(refusalForDeposit(onChain, { vault }), 'the service refuses the finished deposit').toBeNull();
+      expect(
+        refusalForDeposit(onChain, { vault, account: ACCOUNT }),
+        'the service refuses the finished deposit'
+      ).toBeNull();
       /* RED WHEN: the token or the amount appears anywhere in what the chain is sent, however it is written. */
       expect(carries([finished[0]!], Buffer.from(TOKEN, 'hex')), 'the finished deposit names its token').toBe(false);
       expect(holdsAmount(finished[0]!, VALUE), 'the finished deposit names its amount').toBe(false);
 
       /* ---- and nothing any of them was sent carries a secret ---- */
       const inside = (x: string) => `{"note":"${x}"}`;
-      const opened = openNonceSecrets(
-        (await kept.get('nonce-secret')!.get(vault))!,
-        vault,
-        recordsKeypairFrom(companyKey)
-      );
+      const opened = openNonceSecrets((await kept.get('nonce-secret')!.get(vault))!, vault, ADA);
       const nonce = Buffer.from(done.note.nonce, 'hex');
       const secrets: [string, Uint8Array][] = [
         ["the deposit's nonce", nonce],
-        ['the key the nonce is derived from', currentDepositNonceKey(opened)],
         ...opened.secrets.map(
           (s, i) => [`the vault's nonce secret, epoch ${i + 1}`, Buffer.from(s, 'hex')] as [string, Uint8Array]
         ),

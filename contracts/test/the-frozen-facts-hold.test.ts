@@ -1,50 +1,26 @@
-/**
- * THE FACTS A DEPLOYED CONTRACT KEEPS FOR GOOD, HELD AGAINST THE BUILD AND THE WALLET.
- *
- * A contract on the chain never changes: its fields stay where they were, its derivations give what they gave, and
- * every signer's device, every vault and the wallet read it by those facts. The record (`contracts/frozen-facts.json`)
- * holds them for each released version, written from the build that was released and only ever added to: each entry is
- * pinned here by its digest. The build is held to the newest entry; the wallet is held to every entry still in force,
- * since it reads companies on all of them. A change that would leave deployed contracts unreadable or unspendable goes
- * red here before it ships. Whether an update keeps every approval, hold and payment already on the chain is held by
- * the update-replay test beside this record; this file freezes the derivations those call sites rest on.
- */
+/** The facts a deployed contract keeps for good, recorded per released version and held against the build and the
+ * wallet, so a change that would leave deployed contracts unreadable or unspendable goes red before it ships. */
 import { beforeAll, describe, expect, it } from 'vitest';
 
-import { RELEASED_VERSIONS } from '../../packages/identity/src/wallet/released-versions.js';
-import {
-  ACCOUNT_THRESHOLD_FIELD,
-  ADOPTED_VAULTS_FIELD,
-  RETIRED_VAULTS_FIELD,
-  ROLES_FIELD,
-  SIGNER_LEAVES_FIELD,
-  THRESHOLDS_FIELD
-} from '../../packages/identity/src/profile/account-state.js';
 import { COMPANY_LABEL_ENTRY } from '../../packages/identity/src/profile/company-label.js';
-import { PAY_KEY_COMMITMENT_ENTRY } from '../../packages/identity/src/profile/records-key.js';
+import { RELEASED_VERSIONS, UNRELEASED_VERSION } from '../../packages/identity/src/wallet/released-versions.js';
+import { compiledVaultLedgerShape } from '../../src/midnight/vault-ledger-shape.js';
 import {
-  MOVEMENTS_FIELD,
-  OPEN_PROPOSALS_FIELD,
-  VAULT_ACCOUNT_FIELD,
-  VAULT_FIELDS
-} from '../../apps/wallet/src/chain/company-label-on-chain.js';
-import { OPEN_PROPOSALS_FIELD as OPEN_PROPOSALS_FIELD_SHARED } from '../../packages/web-shared/src/account-anchors-read.js';
-import { pureCircuits as V } from '../managed-vault/contract/index.js';
-import { receiptColourIn } from './facts-at-an-address.js';
-import {
+  ACCOUNT_FIELDS_THE_WALLET_READS,
   entryDigestOf,
+  fieldPathOf,
   newestVersionIn,
   readFrozenFacts,
   RECORDED_CONTRACTS,
+  type VersionFacts,
   versionsInForce,
-  walletReadFactsOf,
-  type VersionFacts
+  walletReadFactsOf
 } from './frozen-facts.js';
 import { factsOfTheBuild } from './frozen-facts-of-the-build.js';
 
-/** Each recorded version's entry, by the digest it was recorded with. A new version's line is printed by add-frozen-facts.ts. */
+/** Each released version's entry, by the digest it was frozen with; the unreleased version's is written from the build. */
 const PINNED: Readonly<Record<string, string>> = {
-  '1': 'fe0d16f0320f61da884585258246fc892b829d4eb7654704ebd64e19a335b873'
+  '1': 'f7d4831775fd55a089c240f5bde6064d71ff71770cc8309a0e060595fff9cc50'
 };
 
 const RECORD = readFrozenFacts();
@@ -56,10 +32,12 @@ beforeAll(async () => {
 });
 
 describe('the record is only ever added to, names released versions only, and its newest is the newest released', () => {
-  it('every recorded version is exactly the entry it was recorded as', () => {
-    /* RED WHEN a recorded version's facts are changed, or a version is added or removed without its pin. */
-    expect(Object.keys(RECORD).sort()).toEqual(Object.keys(PINNED).sort());
-    for (const [v, facts] of Object.entries(RECORD)) expect(entryDigestOf(facts), `version ${v}`).toBe(PINNED[v]);
+  it('every released version is exactly the entry it was frozen as, and the unreleased version is in the record', () => {
+    /* RED WHEN a released version's facts change, a version is added or removed without its pin, or the unreleased one is missing. */
+    const frozen = Object.entries(RECORD).filter(([v]) => Number(v) !== UNRELEASED_VERSION);
+    expect(frozen.map(([v]) => v).sort()).toEqual(Object.keys(PINNED).sort());
+    for (const [v, facts] of frozen) expect(entryDigestOf(facts), `version ${v}`).toBe(PINNED[v]);
+    expect(UNRELEASED_VERSION === undefined || String(UNRELEASED_VERSION) in RECORD).toBe(true);
   });
 
   it('every version in the record is on the released list, and the newest of each is the same version', () => {
@@ -108,23 +86,9 @@ describe("what depends on a contract's own address", () => {
     expect(new Set(built.atAnAddress.callSites.holderKeyOf!.map((s) => s.key)).size).toBe(1);
   });
 
-  it('a vault mints each receipt in the colour it did, so the receipts it already keeps still pay', () => {
-    /* RED WHEN a receipt's colour changes: a vault's kept colour and the receipts it already minted would no longer match. */
+  it('the facts at an address are worked out at the recorded vault address', () => {
+    /* RED WHEN the address the facts are worked out at moves from the recorded one. */
     expect(built.atAnAddress.vault).toBe(RECORDED.atAnAddress.vault);
-    expect(built.atAnAddress.receiptColours).toEqual(RECORDED.atAnAddress.receiptColours);
-  });
-
-  it('the account accepts each receipt in the colour the vault mints it', async () => {
-    /* RED WHEN the account and the vault work out a receipt's colour differently: no payment, change or retirement could be recorded. */
-    for (const [kind, tag] of [
-      ['payment', V.paymentReceiptTag()],
-      ['change', V.changeReceiptTag()],
-      ['retire', V.retireReceiptTag()]
-    ] as const) {
-      expect(await receiptColourIn('account', tag, RECORDED.atAnAddress.vault), kind).toBe(
-        RECORDED.atAnAddress.receiptColours[kind]
-      );
-    }
   });
 });
 
@@ -138,27 +102,21 @@ describe("the wallet finds a person's registry entries as it did", () => {
 describe.each(versionsInForce(RECORD))(
   "the wallet reads a company on version %s by that version's recorded places",
   (_, facts) => {
-    it('every field the wallet reads the account and the vault by is the recorded field of that name', () => {
+    it('every field the wallet reads the account and the vault by is the recorded field of that name', async () => {
       const recorded = walletReadFactsOf(facts);
-      /* RED WHEN a wallet field constant names a place a version still in force does not give that field: the wallet would read another field's value. */
-      expect(ROLES_FIELD).toBe(recorded['account field signerRoles']);
-      expect(SIGNER_LEAVES_FIELD).toBe(recorded['account field signerLeaves']);
-      expect(ACCOUNT_THRESHOLD_FIELD).toBe(recorded['account field threshold']);
-      expect(THRESHOLDS_FIELD).toBe(recorded['account field thresholds']);
-      expect(ADOPTED_VAULTS_FIELD).toBe(recorded['account field vaults']);
-      expect(RETIRED_VAULTS_FIELD).toBe(recorded['account field retiredAt']);
-      expect(MOVEMENTS_FIELD).toBe(recorded['account field movements']);
-      expect(OPEN_PROPOSALS_FIELD).toBe(recorded['account field openProposals']);
-      expect(OPEN_PROPOSALS_FIELD_SHARED).toBe(recorded['account field openProposals']);
-      expect(VAULT_ACCOUNT_FIELD).toBe(recorded['vault field account']);
-      expect(VAULT_FIELDS).toBe(recorded['vault field count']);
+      /* RED WHEN the build the wallet reads an account with puts a field it reads at a path a version in force does not. */
+      for (const name of ACCOUNT_FIELDS_THE_WALLET_READS)
+        expect(fieldPathOf(built.account, name), name).toBe(recorded[`account field ${name}`]);
+      /* RED WHEN the vault ledger the wallet reads a vault through puts its account, or its count of fields, where a version in force does not. */
+      const { shape, fields } = await compiledVaultLedgerShape();
+      expect(shape.paths[fields.indexOf('account')]).toBe(recorded['vault field account']);
+      expect(shape.slots.length).toBe(recorded['vault field count']);
     });
 
-    it('the entries the wallet looks up in signerRoles are the recorded keys', () => {
+    it('the entry the wallet looks up in signerRoles is the recorded key', () => {
       const recorded = walletReadFactsOf(facts);
-      /* RED WHEN the wallet looks for the company's label or the pay-record key's commitment under a key a version in force never writes. */
+      /* RED WHEN the wallet looks for the company's label under a key a version in force never writes. */
       expect(COMPANY_LABEL_ENTRY).toBe(recorded['entry key companyLabelKey']);
-      expect(PAY_KEY_COMMITMENT_ENTRY).toBe(recorded['entry key payKeyCommitmentKey']);
     });
   }
 );

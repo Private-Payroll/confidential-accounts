@@ -1,21 +1,28 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { useMemo, useState } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KitProvider, languagesFrom } from 'vaults-ui';
-import { CurrentPageProvider } from '../router.js';
-import { PanelProvider } from '../shell/right-panel.js';
-import { DEFAULT_PREFERENCES } from '../preferences.js';
-import { SessionProvider, type Session } from '../session.js';
-import { VIEWS } from '../pages.js';
-import { untilPageShown } from '../page-shown.test-support.js';
-import { ENGLISH } from '../english.test-support.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-/*
- * THE SETUP WIZARD AND ITS BUILT STEPS, DRAWN, with the adapters that act
- * and read stood in for, so what each step shows and when it acts is read
- * from the screen.
- */
+import type * as CompanyRecordsAdapterModule from '../adapters/company-records.js';
+import type * as CompanyVaultsReadModule from '../adapters/company-vaults-read.js';
+import type * as CreateVaultModule from '../adapters/create-vault.js';
+import type { Readiness, VaultCreated } from '../adapters/create-vault.js';
+import type * as CreationStandingModule from '../adapters/creation-standing.js';
+import type * as HandoverStateModule from '../adapters/handover-state.js';
+import type * as InviteModule from '../adapters/invite.js';
+import type * as SessionAdapterModule from '../adapters/session.js';
+import type * as VaultRowsModule from '../adapters/vault-rows.js';
+import { ENGLISH } from '../english.test-support.js';
+import { untilPageShown } from '../page-shown.test-support.js';
+import { VIEWS } from '../pages.js';
+import { DEFAULT_PREFERENCES } from '../preferences.js';
+import type * as RecordsModule from '../records/company-records.js';
+import { CurrentPageProvider } from '../router.js';
+import { type Session, SessionProvider } from '../session.js';
+import { PanelProvider } from '../shell/right-panel.js';
+
+/* The setup wizard and its built steps, drawn with the adapters that act and read stood in for. */
 const state = vi.hoisted(() => ({
   handover: { of: 'held-by-other-keys' } as Record<string, unknown>,
   acted: [] as string[],
@@ -32,8 +39,8 @@ const state = vi.hoisted(() => ({
   startedAgainHere: { of: 'done' } as Record<string, unknown>,
   /** The company's vaults as the service lists them, and whether one can be created, and what creating one comes to. */
   vaults: [] as { vault: string; createdAt: string; standing: string }[] | null,
-  ready: { of: 'ready' } as Record<string, unknown>,
-  vaultCreated: { of: 'done', vault: 'v-new' } as Record<string, unknown>,
+  ready: { of: 'ready' } as Readiness,
+  vaultCreated: { of: 'done', vault: 'v-new' } as VaultCreated,
   /** The name the company filed for the vault being carried on, as this device reads it; null when none was filed. */
   vaultName: 'Payroll' as string | null,
   opened: [] as string[],
@@ -70,11 +77,11 @@ const state = vi.hoisted(() => ({
 
 /* A panel shown here without the page's frame is handed the view the frame would hand it. */
 vi.mock('../records/company-records.js', async (real) => ({
-  ...(await real<typeof import('../records/company-records.js')>()),
+  ...(await real<typeof RecordsModule>()),
   useCompanyView: (await import('../adapters/page-view.test-support.js')).useTheViewOfTheTest
 }));
 vi.mock('../adapters/creation-standing.js', async (real) => ({
-  ...(await real<typeof import('../adapters/creation-standing.js')>()),
+  ...(await real<typeof CreationStandingModule>()),
   creationOf: vi.fn(async (company: string | null) => {
     if (state.gate !== null) await state.gate;
     /* With no company shown there is no creation to read: each kept creation is read by its own company. */
@@ -104,7 +111,7 @@ vi.mock('../adapters/creation-standing.js', async (real) => ({
   keptCreationLabel: () => state.label
 }));
 vi.mock('../adapters/vault-rows.js', async (real) => ({
-  ...(await real<typeof import('../adapters/vault-rows.js')>()),
+  ...(await real<typeof VaultRowsModule>()),
   readVaultRows: vi.fn(async () => {
     state.vaultReads += 1;
     if (state.vaultsGate !== null) await state.vaultsGate;
@@ -118,7 +125,7 @@ vi.mock('../adapters/committee-change.js', () => ({
   })
 }));
 vi.mock('../adapters/invite.js', async (real) => ({
-  ...(await real<typeof import('../adapters/invite.js')>()),
+  ...(await real<typeof InviteModule>()),
   sendInvite: vi.fn(async (...args: unknown[]) => {
     state.sent.push(args[2]);
     if (state.invited.of === 'done' && state.afterInvite !== null) state.records = state.afterInvite;
@@ -126,21 +133,21 @@ vi.mock('../adapters/invite.js', async (real) => ({
   })
 }));
 vi.mock('../adapters/session.js', async (real) => ({
-  ...(await real<typeof import('../adapters/session.js')>()),
+  ...(await real<typeof SessionAdapterModule>()),
   companyNamesFor: async () => new Map()
 }));
 vi.mock('../adapters/company-records.js', async (real) => ({
-  ...(await real<typeof import('../adapters/company-records.js')>()),
+  ...(await real<typeof CompanyRecordsAdapterModule>()),
   readCompany: vi.fn(async () => state.records)
 }));
 vi.mock('../adapters/company-vaults-read.js', async (real) => ({
-  ...(await real<typeof import('../adapters/company-vaults-read.js')>()),
+  ...(await real<typeof CompanyVaultsReadModule>()),
   readVaultName: vi.fn(async (_p: string, _c: string, _v: string, unread?: unknown) =>
     state.vaultName === 'unread' ? (unread ?? null) : state.vaultName
   )
 }));
 vi.mock('../adapters/create-vault.js', async (real) => ({
-  ...(await real<typeof import('../adapters/create-vault.js')>()),
+  ...(await real<typeof CreateVaultModule>()),
   readVaultReadiness: vi.fn(async () => state.ready),
   openYourKeys: vi.fn(async (person: string) => {
     state.opened.push(person);
@@ -162,12 +169,12 @@ vi.mock('../adapters/create-vault.js', async (real) => ({
   ),
   giveYourVaultKeys: vi.fn(async (person: string, company: { company: string }) => {
     state.acted.push(JSON.stringify(['give-vault-keys', person, company.company]));
-    state.ready = { of: 'others-missing' };
+    state.ready = { of: 'roster-refused' };
     return state.gaveKeys;
   })
 }));
 vi.mock('../adapters/handover-state.js', async (real) => ({
-  ...(await real<typeof import('../adapters/handover-state.js')>()),
+  ...(await real<typeof HandoverStateModule>()),
   readHandover: vi.fn(async () => state.handover)
 }));
 vi.mock('../adapters/create-company.js', () => ({
@@ -223,10 +230,11 @@ const { HANDOVER } = await import('../adapters/handover-state.js');
 const { STEP } = await import('./step-ids.js');
 const recordsModule = await import('../records/company-records.js');
 
+const noop = (): void => undefined;
 (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
+  observe = noop;
+  unobserve = noop;
+  disconnect = noop;
 };
 const EN = ENGLISH;
 const LANGUAGES = languagesFrom({ './locales/en.json': EN });
@@ -244,7 +252,7 @@ function sessionWith(over: Partial<Session> = {}): Session {
     choose: vi.fn(),
     signOut: vi.fn(),
     mac: true,
-    companiesChanged: vi.fn(async () => {}),
+    companiesChanged: vi.fn(async () => undefined),
     ...over
   };
 }
@@ -291,7 +299,7 @@ async function drawWizard(session: Session) {
   await untilPageShown(view.container);
   return view;
 }
-const q = (c: HTMLElement, sel: string) => c.querySelector(sel) as HTMLElement | null;
+const q = <E extends HTMLElement = HTMLElement>(c: HTMLElement, sel: string) => c.querySelector<E>(sel);
 /** The vault's name typed in, as Create a vault needs before it can be pressed. */
 const nameIt = async (c: HTMLElement, text = 'Payroll UK') => {
   await act(async () => {
@@ -308,7 +316,7 @@ const pick = async (c: HTMLElement, step: string) => {
 };
 
 beforeEach(() => {
-  vi.spyOn(console, 'error').mockImplementation(() => {});
+  vi.spyOn(console, 'error').mockImplementation(noop);
   state.handover = { of: 'held-by-other-keys' };
   state.acted = [];
   state.gaveKeys = { of: 'done' };
@@ -384,9 +392,8 @@ describe('the wizard reads the one list', () => {
   });
 
   /*
-   * RED WHEN: the signers step does not draw the signers component and the change of the approvals needed once each, draws the
-   * committee change that belongs to Super admins, or is Coming soon as a whole or in part; or the words once kept for saying that choosing how many
-   * must approve is Coming soon are still in the language.
+   * RED WHEN: the signers step does not draw the signers component and the approvals-needed change once each, draws Super admins' committee change,
+   * or is Coming soon in whole or part; or the old words for choosing how many must approve being Coming soon are still in the language.
    */
   it('draws the signers and the change of the approvals needed, without the committee change, in the signers step, with nothing in it Coming soon', async () => {
     const { container } = await drawWizard(signing());
@@ -402,9 +409,8 @@ describe('the wizard reads the one list', () => {
   });
 
   /*
-   * RED WHEN: one act in the signers step, an invitation sent for a signer, asks for
-   * the company's records to be read again more than once, or not at all, so the same read is asked for two or three times, or the step goes on
-   * showing what it read before.
+   * RED WHEN: one act in the signers step (an invitation sent for a signer) asks for the company's records to be read again more than once,
+   * or not at all, or the step goes on showing what it read before.
    */
   it.each([
     [
@@ -523,15 +529,13 @@ describe('a step held back until the company is finished', () => {
   };
 
   /*
-   * RED WHEN: a step after finishing the company, while it is not done, shows
-   * its own action, has a tab that cannot be pressed (rather than one marked
-   * unavailable), gives no reason, or leads nowhere; or a step up to and
-   * including finishing the company is held back.
+   * RED WHEN: a step after finishing the company, while not done, shows its action, has a tab that is pressable (not marked unavailable), gives
+   * no reason or leads nowhere; or a step up to and including finishing the company is held back.
    */
   it('keeps the tab of a held back step pressable and marked unavailable, and its panel gives the reason and the way to finish', async () => {
     state.creation = unfinished;
     const { container } = await drawWizard(sessionWith({ company: 'c-1' }));
-    const tab = (id: string) => q(container, `[data-setup-steps] [data-step=${id}]`) as HTMLButtonElement;
+    const tab = (id: string) => q<HTMLButtonElement>(container, `[data-setup-steps] [data-step=${id}]`)!;
     for (const id of [STEP.createCompany, STEP.finishCompany])
       expect(tab(id).getAttribute('aria-disabled'), id).toBeNull();
     for (const id of [STEP.signers, STEP.vault, STEP.people]) {
@@ -585,8 +589,8 @@ describe('a step held back until the company is finished', () => {
   it('shows beside a disabled Skip or Continue the reason it is disabled', async () => {
     state.creation = unfinished;
     const { container } = await drawWizard(sessionWith({ company: 'c-1' }));
-    const skip = () => q(container, '[data-action=skip]') as HTMLButtonElement;
-    const go = () => q(container, '[data-action=continue]') as HTMLButtonElement;
+    const skip = () => q<HTMLButtonElement>(container, '[data-action=skip]')!;
+    const go = () => q<HTMLButtonElement>(container, '[data-action=continue]')!;
     const why = (which: string) => q(container, `[data-setup-bar] [data-why-disabled~=${which}]`)?.textContent ?? null;
     /* Finishing the company: it cannot be skipped, and it is not done. */
     expect(q(container, '[data-current-step]')!.getAttribute('data-current-step')).toBe(STEP.finishCompany);
@@ -611,7 +615,7 @@ describe('a step held back until the company is finished', () => {
     cleanup();
     state.creation = { ...unfinished, standing: 'finished', confirmedFinished: true, mark: null };
     const again = await drawWizard(sessionWith({ company: 'c-1' }));
-    expect((q(again.container, '[data-action=skip]') as HTMLButtonElement).disabled).toBe(false);
+    expect(q<HTMLButtonElement>(again.container, '[data-action=skip]')!.disabled).toBe(false);
     expect(q(again.container, '[data-why-disabled~=skip]')).toBeNull();
     expect(q(again.container, '[data-why-disabled~=continue]')!.textContent).toBe(EN['setup.continue.notDone']);
   });
@@ -624,7 +628,7 @@ describe('a step held back until the company is finished', () => {
       'done'
     ).mockReturnValue(true);
     await pick(container, STEP.people);
-    expect((q(container, '[data-action=continue]') as HTMLButtonElement).disabled).toBe(true);
+    expect(q<HTMLButtonElement>(container, '[data-action=continue]')!.disabled).toBe(true);
     expect(q(container, '[data-why-disabled~=continue]')!.textContent).toBe(EN['setup.continue.last']);
   });
 
@@ -641,7 +645,7 @@ describe('a step held back until the company is finished', () => {
       startSetupAt(STEP.people);
       const { container } = await drawWizard(sessionWith({ company: 'c-1' }));
       expect(q(container, '[data-current-step]')!.getAttribute('data-current-step')).toBe(STEP.people);
-      expect((q(container, '[data-action=skip]') as HTMLButtonElement).disabled).toBe(true);
+      expect(q<HTMLButtonElement>(container, '[data-action=skip]')!.disabled).toBe(true);
       expect(q(container, '[data-why-disabled~=skip]')!.textContent).toBe(EN['setup.skip.done']);
     } finally {
       people.cannotBeUndone = kept;
@@ -666,9 +670,7 @@ describe('a step held back until the company is finished', () => {
 
 describe('the wizard chooses where to open when what it needs arrives', () => {
   /*
-   * RED WHEN: the wizard opens at a step chosen from nothing (before the
-   * company's creation is read) and stays there, so a step the person already
-   * skipped, or one done, is opened first.
+   * RED WHEN: the wizard opens at a step chosen before the company's creation is read and stays there, so a step already skipped or done opens first.
    */
   it('opens again at the first step neither done nor skipped once the creation is read', async () => {
     skippedFor('c-1').add(STEP.signers);
@@ -767,9 +769,8 @@ describe('a step that cannot be undone', () => {
   });
 
   /*
-   * RED WHEN: after the company is created the wizard stays on Create the
-   * company, or does not move on to finishing it, or its tab does not say
-   * done, can be pressed, or shows the form again, blank.
+   * RED WHEN: after the company is created the wizard stays on Create the company or does not move on to finishing it, or its tab does not say done,
+   * can be pressed, or shows the form again, blank.
    */
   it('moves on by itself once the company is created, and never reopens it blank', async () => {
     state.creation = { standing: null, awaitingSecondPress: false, kept: false, confirmedFinished: false, mark: null };
@@ -820,7 +821,7 @@ describe('a step that cannot be undone', () => {
     expect(q(container, '[data-drawn-label]')!.textContent).toBe(
       EN['setup.finishCompany.named']!.replace('{label}', 'co_drawn')
     );
-    const tab = q(container, `[data-setup-steps] [data-step=${STEP.createCompany}]`) as HTMLButtonElement;
+    const tab = q<HTMLButtonElement>(container, `[data-setup-steps] [data-step=${STEP.createCompany}]`)!;
     expect(tab.getAttribute('data-standing')).toBe('done');
     expect(tab.hasAttribute('data-done-for-good')).toBe(true);
     expect(tab.querySelector('[data-done]')!.textContent).toBe(EN['setup.done']);
@@ -831,10 +832,8 @@ describe('a step that cannot be undone', () => {
   });
 
   /*
-   * RED WHEN: after Create succeeds the wizard stays on creating the company
-   * until the network's read of the new company comes back, so the person has
-   * to press to reach finishing it; or it moves them off a step they chose
-   * themselves afterwards.
+   * RED WHEN: after Create succeeds the wizard stays on creating the company until the network's read of it returns, so the person must press
+   * to reach finishing it; or it moves them off a step they chose themselves afterwards.
    */
   it('moves to finishing the company as soon as it is started, with no press, and leaves a later choice alone', async () => {
     state.creation = { standing: null, awaitingSecondPress: false, kept: false, confirmedFinished: false, mark: null };
@@ -972,10 +971,8 @@ describe('a step that cannot be undone', () => {
   });
 
   /*
-   * RED WHEN: before the company's vaults are read, the vault step's action is
-   * drawn or its tab can be pressed, so a company that already has its vault is
-   * offered creating one again, even for a moment; or the step is drawn as
-   * anything but the kit's section loading while it is read.
+   * RED WHEN: before the company's vaults are read the vault step's action is drawn or its tab can be pressed, so a company with a vault is offered
+   * creating one again; or the step is drawn as anything but the kit's section loading while it is read.
    */
   it('offers no step that cannot be undone while the company is still being read', async () => {
     state.vaults = [{ vault: 'v-1', createdAt: '2026-09-01T00:00:00.000Z', standing: 'held-by-committee' }];
@@ -992,9 +989,9 @@ describe('a step that cannot be undone', () => {
     /* The step is drawn as the kit's section loading while it is read, not as loose lines. */
     expect(q(container, '[data-step-reading]')!.getAttribute('data-slot')).toBe('section-loading');
     expect(q(container, '[data-step-reading]')!.getAttribute('aria-busy')).toBe('true');
-    expect((q(container, `[data-setup-steps] [data-step=${STEP.vault}]`) as HTMLButtonElement).disabled).toBe(true);
-    expect((q(container, `[data-setup-steps] [data-step=${STEP.people}]`) as HTMLButtonElement).disabled).toBe(false);
-    expect((q(container, '[data-action=skip]') as HTMLButtonElement).disabled).toBe(true);
+    expect(q<HTMLButtonElement>(container, `[data-setup-steps] [data-step=${STEP.vault}]`)!.disabled).toBe(true);
+    expect(q<HTMLButtonElement>(container, `[data-setup-steps] [data-step=${STEP.people}]`)!.disabled).toBe(false);
+    expect(q<HTMLButtonElement>(container, '[data-action=skip]')!.disabled).toBe(true);
     expect(q(container, '[data-why-disabled~=skip]')!.textContent).toBe(EN['setup.skip.reading']);
     await act(async () => {
       release();
@@ -1017,7 +1014,7 @@ describe('a step that cannot be undone', () => {
       await settle();
     });
     for (const id of [STEP.signers, STEP.vault, STEP.people]) {
-      expect((q(container, `[data-setup-steps] [data-step=${id}]`) as HTMLButtonElement).disabled, id).toBe(false);
+      expect(q<HTMLButtonElement>(container, `[data-setup-steps] [data-step=${id}]`)!.disabled, id).toBe(false);
     }
     await pick(container, STEP.signers);
     expect(q(container, '[data-current-step]')!.getAttribute('data-current-step')).toBe(STEP.signers);
@@ -1044,9 +1041,8 @@ describe('skipping', () => {
   });
 
   /*
-   * RED WHEN: a skipped step is forgotten when the tab reloads (the skip kept
-   * only in the page's memory), is kept under another company, or a skip
-   * kept for a step no longer in the list is read back as a step.
+   * RED WHEN: a skipped step is forgotten when the tab reloads, is kept under another company, or a skip kept for a step no longer in the list
+   * is read back as a step.
    */
   it('keeps a skipped step through a reload of the tab, for its own company', async () => {
     const { container } = await drawWizard(sessionWith({ company: 'c-1' }));
@@ -1102,7 +1098,7 @@ describe('skipping', () => {
     expect(q(container, `[data-mark=${STEP.finishCompany}]`)!.getAttribute('data-filled')).toBe('true');
     expect(q(container, '[data-progress]')!.getAttribute('aria-valuenow')).toBe('2');
     expect(q(container, '[data-current-step]')!.getAttribute('data-current-step')).toBe(STEP.signers);
-    expect((q(container, '[data-action=continue]') as HTMLButtonElement).disabled).toBe(true);
+    expect(q<HTMLButtonElement>(container, '[data-action=continue]')!.disabled).toBe(true);
     state.vaults = [{ vault: 'v-1', createdAt: '2026-09-01T00:00:00.000Z', standing: 'held-by-committee' }];
     cleanup();
     const again = await drawWizard(sessionWith({ company: 'c-1' }));
@@ -1128,7 +1124,7 @@ describe('creating a vault: one component, on the step and on the Vaults page', 
     startSetupAt(STEP.vault);
     const { container } = await drawWizard(sessionWith({ company: 'c-1' }));
     expect(q(container, '[data-current-step]')!.getAttribute('data-current-step')).toBe(STEP.people);
-    const tab = q(container, `[data-setup-steps] [data-step=${STEP.vault}]`) as HTMLButtonElement;
+    const tab = q<HTMLButtonElement>(container, `[data-setup-steps] [data-step=${STEP.vault}]`)!;
     expect(tab.disabled).toBe(true);
     expect(tab.querySelector('[data-done]')).not.toBeNull();
     expect(q(container, '[data-action=create-vault]')).toBeNull();
@@ -1140,7 +1136,7 @@ describe('creating a vault: one component, on the step and on the Vaults page', 
     state.vaults = null;
     startSetupAt(STEP.vault);
     const { container } = render(framed(<Setup />, sessionWith({ company: 'c-1' })));
-    expect((q(container, `[data-setup-steps] [data-step=${STEP.vault}]`) as HTMLButtonElement).disabled).toBe(true);
+    expect(q<HTMLButtonElement>(container, `[data-setup-steps] [data-step=${STEP.vault}]`)!.disabled).toBe(true);
     await untilPageShown(container);
     expect(q(container, '[data-current-step]')!.getAttribute('data-current-step')).toBe(STEP.vault);
     expect(q(container, `[data-setup-steps] [data-step=${STEP.vault}]`)!.getAttribute('data-standing')).toBe('open');
@@ -1149,11 +1145,8 @@ describe('creating a vault: one component, on the step and on the Vaults page', 
   /* RED WHEN: keys not open in this tab are said as anything but that, or there is no way to open them with the account from the step. */
   it('with the keys not open, offers to open them with the account', async () => {
     state.ready = { of: 'locked' };
-    const { container } = await draw(
-      <CreateVault leadTo={() => {}} onChanged={() => {}} />,
-      sessionWith({ company: 'c-1' })
-    );
-    expect((q(container, '[data-action=create-vault-now]') as HTMLButtonElement).disabled).toBe(true);
+    const { container } = await draw(<CreateVault leadTo={noop} onChanged={noop} />, sessionWith({ company: 'c-1' }));
+    expect(q<HTMLButtonElement>(container, '[data-action=create-vault-now]')!.disabled).toBe(true);
     expect(q(container, '[data-why]')!.textContent).toBe(EN['createVault.why.locked']);
     expect(q(container, '[data-action=create-vault-now]')!.getAttribute('aria-describedby')).toBe(
       q(container, '[data-why]')!.id
@@ -1164,19 +1157,16 @@ describe('creating a vault: one component, on the step and on the Vaults page', 
     });
     expect(state.opened).toEqual(['u1']);
     await nameIt(container);
-    expect((q(container, '[data-action=create-vault-now]') as HTMLButtonElement).disabled).toBe(false);
+    expect(q<HTMLButtonElement>(container, '[data-action=create-vault-now]')!.disabled).toBe(false);
   });
 
   /* RED WHEN: with the keys not open, Create a vault cannot be pressed once the vault is named, so creating it costs a
    * window to open the keys first: the action in the wallet reads them itself (the moved action's own button). */
   it('with the keys not open, Create a vault can be pressed once the vault is named, without opening them first', async () => {
     state.ready = { of: 'locked' };
-    const { container } = await draw(
-      <CreateVault leadTo={() => {}} onChanged={() => {}} />,
-      sessionWith({ company: 'c-1' })
-    );
+    const { container } = await draw(<CreateVault leadTo={noop} onChanged={noop} />, sessionWith({ company: 'c-1' }));
     await nameIt(container);
-    expect((q(container, '[data-action=create-vault-now]') as HTMLButtonElement).disabled).toBe(false);
+    expect(q<HTMLButtonElement>(container, '[data-action=create-vault-now]')!.disabled).toBe(false);
     expect(q(container, '[data-why]')).toBeNull();
     expect(state.opened).toEqual([]);
   });
@@ -1184,28 +1174,22 @@ describe('creating a vault: one component, on the step and on the Vaults page', 
   /* RED WHEN: a person whose own vault keys are still to give cannot press Create a vault, though the action gives them first. */
   it('with only your own vault keys still to give, Create a vault can be pressed once the vault is named', async () => {
     state.ready = { of: 'yours-missing' };
-    const { container } = await draw(
-      <CreateVault leadTo={() => {}} onChanged={() => {}} />,
-      sessionWith({ company: 'c-1' })
-    );
+    const { container } = await draw(<CreateVault leadTo={noop} onChanged={noop} />, sessionWith({ company: 'c-1' }));
     await nameIt(container);
-    expect((q(container, '[data-action=create-vault-now]') as HTMLButtonElement).disabled).toBe(false);
+    expect(q<HTMLButtonElement>(container, '[data-action=create-vault-now]')!.disabled).toBe(false);
   });
 
   /* RED WHEN: Create a vault is hidden, enabled, or says no reason while it cannot be used, or does not lead to the step that makes it possible. */
   it('is always shown, and disabled with why and the way on while it cannot be used', async () => {
-    const cases: [Record<string, unknown>, string][] = [
+    const cases: [Readiness, string][] = [
       [{ of: 'yours-missing' }, 'createVault.why.yoursMissing'],
-      [{ of: 'others-missing' }, 'createVault.why.othersMissing'],
+      [{ of: 'roster-refused' }, 'createVault.why.rosterRefused'],
       [{ of: 'not-on-chain' }, 'createVault.why.notOnChain']
     ];
     for (const [ready, why] of cases) {
       state.ready = ready;
-      const { container } = await draw(
-        <CreateVault leadTo={() => {}} onChanged={() => {}} />,
-        sessionWith({ company: 'c-1' })
-      );
-      expect((q(container, '[data-action=create-vault-now]') as HTMLButtonElement).disabled, why).toBe(true);
+      const { container } = await draw(<CreateVault leadTo={noop} onChanged={noop} />, sessionWith({ company: 'c-1' }));
+      expect(q<HTMLButtonElement>(container, '[data-action=create-vault-now]')!.disabled, why).toBe(true);
       expect(q(container, '[data-why]')!.textContent, why).toBe(EN[why]);
       expect(q(container, '[data-action=create-vault-now]')!.getAttribute('aria-describedby'), why).toBe(
         q(container, '[data-why]')!.id
@@ -1215,8 +1199,8 @@ describe('creating a vault: one component, on the step and on the Vaults page', 
       cleanup();
     }
     const leadTo = vi.fn();
-    const { container } = await draw(<CreateVault leadTo={leadTo} onChanged={() => {}} />, sessionWith());
-    expect((q(container, '[data-action=create-vault-now]') as HTMLButtonElement).disabled).toBe(true);
+    const { container } = await draw(<CreateVault leadTo={leadTo} onChanged={noop} />, sessionWith());
+    expect(q<HTMLButtonElement>(container, '[data-action=create-vault-now]')!.disabled).toBe(true);
     expect(q(container, '[data-why]')!.textContent).toBe(EN['createVault.why.noCompany']);
     expect(q(container, '[data-action=create-vault-now]')!.getAttribute('aria-describedby')).toBe(
       q(container, '[data-why]')!.id
@@ -1226,10 +1210,8 @@ describe('creating a vault: one component, on the step and on the Vaults page', 
   });
 
   /*
-   * RED WHEN: a person who has not given their vault keys is sent to another
-   * step to give them, rather than giving them where Create a vault is; the
-   * keys are given for another person or company; what happened is not said;
-   * or whether a vault can be created is not read again after.
+   * RED WHEN: a person without vault keys is sent to another step to give them, the keys are given for another person or company, what happened is
+   * not said, or whether a vault can be created is not read again after.
    */
   it("gives the person's vault keys where Create a vault is, and reads again after", async () => {
     for (const [gave, says] of [
@@ -1253,7 +1235,7 @@ describe('creating a vault: one component, on the step and on the Vaults page', 
       expect(state.acted).toEqual([JSON.stringify(['give-vault-keys', 'u1', 'c-1'])]);
       expect(leadTo).not.toHaveBeenCalled();
       expect(onChanged).toHaveBeenCalled();
-      expect(q(container, '[data-why]')!.textContent).toBe(EN['createVault.why.othersMissing']);
+      expect(q(container, '[data-why]')!.textContent).toBe(EN['createVault.why.rosterRefused']);
       if (says === null) expect(q(container, '[data-refusal=unreachable]')).not.toBeNull();
       else expect(q(container, '[data-gave-keys]')!.textContent).toBe(says);
       cleanup();
@@ -1264,7 +1246,7 @@ describe('creating a vault: one component, on the step and on the Vaults page', 
   it('asks to confirm in the account, then creates, says where it got to and what it came to', async () => {
     const onChanged = vi.fn();
     const { container } = await draw(
-      <CreateVault leadTo={() => {}} onChanged={onChanged} />,
+      <CreateVault leadTo={noop} onChanged={onChanged} />,
       sessionWith({ company: 'c-1' })
     );
     await nameIt(container);
@@ -1309,9 +1291,8 @@ describe('creating a vault: one component, on the step and on the Vaults page', 
   });
 
   /*
-   * RED WHEN: after a vault is created, the page says the company's account is held by its super admins when the read says anything
-   * else, or says another read's words (a change owed, unreadable, unreachable, held by other keys), or leaves a change owed without
-   * the way to the signers page, or says anything but the one line when the read says held.
+   * RED WHEN: after a vault is created the page says the account is held by its super admins when the read says otherwise, says another read's words,
+   * leaves a change owed without the way to the signers page, or says anything but the one line when the read says held.
    */
   it('says what the read of who holds the company says, and leads to the signers page where a change is owed', async () => {
     const extra: Record<string, Record<string, unknown>> = {
@@ -1330,10 +1311,7 @@ describe('creating a vault: one component, on the step and on the Vaults page', 
     expect(Object.keys(words).sort()).toEqual(Object.values(HANDOVER).sort());
     for (const of of Object.values(HANDOVER)) {
       state.handover = { of, ...extra[of] };
-      const { container } = await draw(
-        <CreateVault leadTo={() => {}} onChanged={() => {}} />,
-        sessionWith({ company: 'c-1' })
-      );
+      const { container } = await draw(<CreateVault leadTo={noop} onChanged={noop} />, sessionWith({ company: 'c-1' }));
       await nameIt(container);
       await act(async () => {
         fireEvent.click(q(container, '[data-action=create-vault-now]')!);
@@ -1346,7 +1324,7 @@ describe('creating a vault: one component, on the step and on the Vaults page', 
         await settle();
       });
       expect(q(container, '[data-created]')!.textContent, of).toBe(EN['createVault.done']);
-      const key = words[of];
+      const key = words[of]!;
       const notice = q(container, '[data-held-notice]');
       if (key === null) expect(notice, of).toBeNull();
       else {
@@ -1357,7 +1335,7 @@ describe('creating a vault: one component, on the step and on the Vaults page', 
               ? HANDOVER.unreachable
               : of
         );
-        expect(notice!.textContent, of).toContain(EN[key as string]);
+        expect(notice!.textContent, of).toContain(EN[key]);
       }
       /* The way to the signers page is offered where a change is owed, and only there. */
       const lead = q(container, '[data-action=go-signers]');
@@ -1377,31 +1355,28 @@ describe('creating a vault: one component, on the step and on the Vaults page', 
   /* RED WHEN: a press can be made without a name, or without the reason shown beside Create, or the name and description typed are not what is handed to the adapter. */
   it('asks a name and a description, and creates only with a name, handing both over', async () => {
     const { createVault } = await import('../adapters/create-vault.js');
-    const { container } = await draw(
-      <CreateVault leadTo={() => {}} onChanged={() => {}} />,
-      sessionWith({ company: 'c-1' })
-    );
-    const name = q(container, '[data-field=vault-name]') as HTMLInputElement;
-    const description = q(container, '[data-field=vault-description]') as HTMLTextAreaElement;
+    const { container } = await draw(<CreateVault leadTo={noop} onChanged={noop} />, sessionWith({ company: 'c-1' }));
+    const name = q<HTMLInputElement>(container, '[data-field=vault-name]')!;
+    const description = q<HTMLTextAreaElement>(container, '[data-field=vault-description]')!;
     expect(name.maxLength).toBe(64);
     expect(description.maxLength).toBe(1000);
     expect(container.querySelector(`label[for="${name.id}"]`)!.textContent).toBe(EN['createVault.nameLabel']);
     expect(container.querySelector(`label[for="${description.id}"]`)!.textContent).toBe(
       EN['createVault.descriptionLabel']
     );
-    expect((q(container, '[data-action=create-vault-now]') as HTMLButtonElement).disabled).toBe(true);
+    expect(q<HTMLButtonElement>(container, '[data-action=create-vault-now]')!.disabled).toBe(true);
     expect(q(container, '[data-why]')!.textContent).toBe(EN['createVault.why.nameFirst']);
     expect(q(container, '[data-action=create-vault-now]')!.getAttribute('aria-describedby')).toBe(
       q(container, '[data-why]')!.id
     );
     await nameIt(container, '   ');
-    expect((q(container, '[data-action=create-vault-now]') as HTMLButtonElement).disabled).toBe(true);
+    expect(q<HTMLButtonElement>(container, '[data-action=create-vault-now]')!.disabled).toBe(true);
     await nameIt(container, ' Payroll UK ');
     await act(async () => {
       fireEvent.change(description, { target: { value: 'Pays the London team.' } });
       await settle();
     });
-    expect((q(container, '[data-action=create-vault-now]') as HTMLButtonElement).disabled).toBe(false);
+    expect(q<HTMLButtonElement>(container, '[data-action=create-vault-now]')!.disabled).toBe(false);
     expect(q(container, '[data-why]')).toBeNull();
     await act(async () => {
       fireEvent.click(q(container, '[data-action=create-vault-now]')!);
@@ -1438,12 +1413,9 @@ describe('creating a vault: one component, on the step and on the Vaults page', 
       mark: 'not-finished'
     };
     const leadTo = vi.fn();
-    const { container } = await draw(
-      <CreateVault leadTo={leadTo} onChanged={() => {}} />,
-      sessionWith({ company: 'c-1' })
-    );
+    const { container } = await draw(<CreateVault leadTo={leadTo} onChanged={noop} />, sessionWith({ company: 'c-1' }));
     await nameIt(container);
-    expect((q(container, '[data-action=create-vault-now]') as HTMLButtonElement).disabled).toBe(true);
+    expect(q<HTMLButtonElement>(container, '[data-action=create-vault-now]')!.disabled).toBe(true);
     expect(q(container, '[data-why]')!.textContent).toBe(EN['createVault.why.notFinished']);
     expect(q(container, '[data-action=create-vault-now]')!.getAttribute('aria-describedby')).toBe(
       q(container, '[data-why]')!.id
@@ -1463,7 +1435,7 @@ describe('creating a vault: one component, on the step and on the Vaults page', 
       mark: null
     };
     state.ready = { of: 'locked' };
-    const locked = await draw(<CreateVault leadTo={leadTo} onChanged={() => {}} />, sessionWith({ company: 'c-1' }));
+    const locked = await draw(<CreateVault leadTo={leadTo} onChanged={noop} />, sessionWith({ company: 'c-1' }));
     expect(q(locked.container, '[data-why]')!.textContent).toBe(EN['createVault.why.locked']);
     expect(q(locked.container, `[data-lead-to=${STEP.finishCompany}]`)).toBeNull();
     cleanup();
@@ -1475,17 +1447,14 @@ describe('creating a vault: one component, on the step and on the Vaults page', 
       mark: null
     };
     state.ready = { of: 'ready' };
-    const done = await draw(<CreateVault leadTo={leadTo} onChanged={() => {}} />, sessionWith({ company: 'c-1' }));
+    const done = await draw(<CreateVault leadTo={leadTo} onChanged={noop} />, sessionWith({ company: 'c-1' }));
     await nameIt(done.container);
-    expect((q(done.container, '[data-action=create-vault-now]') as HTMLButtonElement).disabled).toBe(false);
+    expect(q<HTMLButtonElement>(done.container, '[data-action=create-vault-now]')!.disabled).toBe(false);
   });
 
   /* RED WHEN: a refusal of the press reaches the page as "it did not finish", or as the words of another kind of refusal. */
   it('says every refusal of the press by its own words', async () => {
-    const { container } = await draw(
-      <CreateVault leadTo={() => {}} onChanged={() => {}} />,
-      sessionWith({ company: 'c-1' })
-    );
+    const { container } = await draw(<CreateVault leadTo={noop} onChanged={noop} />, sessionWith({ company: 'c-1' }));
     await nameIt(container);
     for (const [why, key] of [
       ['seat-unknown', 'act.refused.seatUnknown'],
@@ -1499,7 +1468,7 @@ describe('creating a vault: one component, on the step and on the Vaults page', 
       ['entry-not-filed', 'act.refused.entryNotFiled'],
       ['entry-waits-for-its-invitation', 'act.refused.entryWaitsForItsInvitation']
     ] as const) {
-      state.vaultCreated = { of: 'refused', why } as never;
+      state.vaultCreated = { of: 'refused', why };
       await act(async () => {
         fireEvent.click(q(container, '[data-action=create-vault-now]')!);
         await settle();
@@ -1520,10 +1489,7 @@ describe('creating a vault: one component, on the step and on the Vaults page', 
     /* RED WHEN: a name that could not be filed is said to be nameable later, when nothing in the product renames a vault. */
     expect(EN['createVault.said.nameNotFiled']).not.toMatch(/name it later/);
     expect(EN['createVault.said.nameNotFiled']).toMatch(/shown by its number/);
-    const { container } = await draw(
-      <CreateVault leadTo={() => {}} onChanged={() => {}} />,
-      sessionWith({ company: 'c-1' })
-    );
+    const { container } = await draw(<CreateVault leadTo={noop} onChanged={noop} />, sessionWith({ company: 'c-1' }));
     await nameIt(container);
     for (const [said, keys] of [
       [undefined, []],
@@ -1533,7 +1499,7 @@ describe('creating a vault: one component, on the step and on the Vaults page', 
         ['createVault.said.nameGivenBefore', 'createVault.said.proposalNotWrittenDown']
       ]
     ] as const) {
-      state.vaultCreated = { of: 'done', vault: 'v-7', ...(said === undefined ? {} : { said }) } as never;
+      state.vaultCreated = { of: 'done', vault: 'v-7', ...(said === undefined ? {} : { said }) };
       await act(async () => {
         fireEvent.click(q(container, '[data-action=create-vault-now]')!);
         await settle();
@@ -1555,7 +1521,7 @@ describe('creating a vault: one component, on the step and on the Vaults page', 
       approvals: 1,
       needed: 2,
       said: ['proposal-not-written-down']
-    } as never;
+    };
     await act(async () => {
       fireEvent.click(q(container, '[data-action=create-vault-now]')!);
       await settle();
@@ -1574,10 +1540,7 @@ describe('creating a vault: one component, on the step and on the Vaults page', 
   /* RED WHEN: the vault's words say money goes in before it is set up, say the signers hold it, or call it done without saying it is set up and who holds it. */
   it('says the vault is held by the super admins and takes no money until it is set up', async () => {
     state.handover = { of: HANDOVER.held };
-    const { container } = await draw(
-      <CreateVault leadTo={() => {}} onChanged={() => {}} />,
-      sessionWith({ company: 'c-1' })
-    );
+    const { container } = await draw(<CreateVault leadTo={noop} onChanged={noop} />, sessionWith({ company: 'c-1' }));
     await nameIt(container);
     await act(async () => {
       fireEvent.click(q(container, '[data-action=create-vault-now]')!);
@@ -1602,27 +1565,19 @@ describe('creating a vault: one component, on the step and on the Vaults page', 
 
   /* RED WHEN: the vaults a company sent and never handed over are listed on the vault page again, though the service no longer holds any in that state. */
   it('lists no vault as owed on the page', async () => {
-    const { container } = await draw(
-      <CreateVault leadTo={() => {}} onChanged={() => {}} />,
-      sessionWith({ company: 'c-1' })
-    );
+    const { container } = await draw(<CreateVault leadTo={noop} onChanged={noop} />, sessionWith({ company: 'c-1' }));
     expect(q(container, '[data-owed]')).toBeNull();
     expect(q(container, '[data-action=finish-handover]')).toBeNull();
   });
 
   /*
-   * RED WHEN: a set up waiting for other signers' approvals is said as done, as
-   * a failure, or without its round and how many approvals it has and needs; a
-   * set up that stopped is not said as that; or finishing it does anything but
-   * carry that same vault on, after the account confirms.
+   * RED WHEN: a set up waiting for approvals is said as done, as a failure or without its round and counts; a set up that stopped is not said as that;
+   * or finishing it does anything but carry that same vault on, after the account confirms.
    */
   it('says a set up waiting for approvals, or one that stopped, and finishes setting up that vault', async () => {
     const said = (key: string, approvals: number, needed: number) =>
       EN[key]!.replace('{approvals}', String(approvals)).replace('{needed}', String(needed));
-    const { container } = await draw(
-      <CreateVault leadTo={() => {}} onChanged={() => {}} />,
-      sessionWith({ company: 'c-1' })
-    );
+    const { container } = await draw(<CreateVault leadTo={noop} onChanged={noop} />, sessionWith({ company: 'c-1' }));
     await nameIt(container);
     for (const [result, says] of [
       [
@@ -1635,7 +1590,7 @@ describe('creating a vault: one component, on the step and on the Vaults page', 
       ],
       [{ of: 'start-owed', vault: 'v-4' }, EN['createVault.startOwed']]
     ] as const) {
-      state.vaultCreated = result as never;
+      state.vaultCreated = result;
       state.acted.length = 0;
       await act(async () => {
         fireEvent.click(q(container, '[data-action=create-vault-now]')!);
@@ -1687,16 +1642,11 @@ describe('creating a vault: one component, on the step and on the Vaults page', 
       expect(EN[`createVault.stopped.${k}`], k).not.toMatch(/anything was approved|Nothing was approved/);
     }
     /* RED WHEN: a stop a press can never clear is worded as one it can ("finish setting it up"), or is worded without saying what to do. */
-    for (const k of ['adoptionStale', 'anotherSecret', 'readBackOnly']) {
+    for (const k of ['anotherSecret', 'readBackOnly']) {
       expect(EN[`createVault.stopped.${k}`], k).not.toMatch(/finish setting it up/i);
       expect(EN[`createVault.stopped.${k}`], k).toMatch(/new vault/);
     }
-    /* RED WHEN: a stale adoption sends the person to withdraw it, which the wallet refuses, or to propose it again, which no earlier approver could approve. */
-    expect(EN['createVault.stopped.adoptionStale']).not.toMatch(/can withdraw it|proposed again|raised again/u);
-    const { container } = await draw(
-      <CreateVault leadTo={() => {}} onChanged={() => {}} />,
-      sessionWith({ company: 'c-1' })
-    );
+    const { container } = await draw(<CreateVault leadTo={noop} onChanged={noop} />, sessionWith({ company: 'c-1' }));
     await nameIt(container);
     for (const [stopped, key] of [
       ['wallet', 'createVault.stopped.wallet'],
@@ -1704,13 +1654,12 @@ describe('creating a vault: one component, on the step and on the Vaults page', 
       ['directory', 'createVault.stopped.directory'],
       ['signers', 'createVault.stopped.signers'],
       ['mismatch', 'createVault.stopped.mismatch'],
-      ['adoption-stale', 'createVault.stopped.adoptionStale'],
       ['too-few-approvers', 'createVault.stopped.tooFewApprovers'],
       ['readers-cannot-open', 'createVault.stopped.readersCannotOpen'],
       ['another-secret', 'createVault.stopped.anotherSecret'],
       ['read-back-only', 'createVault.stopped.readBackOnly']
     ] as const) {
-      state.vaultCreated = { of: 'start-owed', vault: 'v-5', stopped } as never;
+      state.vaultCreated = { of: 'start-owed', vault: 'v-5', stopped };
       await act(async () => {
         fireEvent.click(q(container, '[data-action=create-vault-now]')!);
         await settle();
@@ -1747,10 +1696,7 @@ describe('creating a vault: one component, on the step and on the Vaults page', 
       [...c.querySelectorAll('[data-result] button')].map(
         (b) => b.getAttribute('data-action') ?? `lead-to ${b.getAttribute('data-lead-to')}`
       );
-    const { container } = await draw(
-      <CreateVault leadTo={() => {}} onChanged={() => {}} />,
-      sessionWith({ company: 'c-1' })
-    );
+    const { container } = await draw(<CreateVault leadTo={noop} onChanged={noop} />, sessionWith({ company: 'c-1' }));
     await nameIt(container);
     for (const [stopped, actions] of [
       ['wallet', ['finish-start']],
@@ -1760,11 +1706,10 @@ describe('creating a vault: one component, on the step and on the Vaults page', 
       ['too-few-approvers', ['finish-start']],
       ['readers-cannot-open', ['finish-start']],
       ['mismatch', []],
-      ['adoption-stale', []],
       ['another-secret', []],
       ['read-back-only', []]
     ] as const) {
-      state.vaultCreated = { of: 'start-owed', vault: 'v-5', stopped } as never;
+      state.vaultCreated = { of: 'start-owed', vault: 'v-5', stopped };
       await press(container);
       expect(offered(container), stopped).toEqual(actions);
     }
@@ -1774,10 +1719,10 @@ describe('creating a vault: one component, on the step and on the Vaults page', 
   it('opened to carry a vault on, asks once and not again after the set up ends', async () => {
     const { readVaultReadiness } = await import('../adapters/create-vault.js');
     /* Every read answers with a new object, as the adapter does. */
-    vi.mocked(readVaultReadiness).mockImplementation(async () => ({ ...state.ready }) as never);
-    state.vaultCreated = { of: 'start-owed', vault: 'v-6', stopped: 'mismatch' } as never;
+    vi.mocked(readVaultReadiness).mockImplementation(async () => ({ ...state.ready }));
+    state.vaultCreated = { of: 'start-owed', vault: 'v-6', stopped: 'mismatch' };
     const { container } = await draw(
-      <CreateVault leadTo={() => {}} onChanged={() => {}} starting="v-6" />,
+      <CreateVault leadTo={noop} onChanged={noop} starting="v-6" />,
       sessionWith({ company: 'c-1' })
     );
     await act(async () => {
@@ -1789,20 +1734,17 @@ describe('creating a vault: one component, on the step and on the Vaults page', 
     await act(settle);
     expect(q(container, '[data-result]')!.dataset.stopped).toBe('mismatch');
     expect(q(container, '[data-slot=confirm-in-your-account]')).toBeNull();
-    vi.mocked(readVaultReadiness).mockImplementation(async () => state.ready as never);
+    vi.mocked(readVaultReadiness).mockImplementation(async () => state.ready);
   });
 
   /* RED WHEN: what a set up came to is put on the screen where a screen reader does not announce it. */
   it('announces what a set up came to', async () => {
-    const { container } = await draw(
-      <CreateVault leadTo={() => {}} onChanged={() => {}} />,
-      sessionWith({ company: 'c-1' })
-    );
+    const { container } = await draw(<CreateVault leadTo={noop} onChanged={noop} />, sessionWith({ company: 'c-1' }));
     await nameIt(container);
     const live = q(container, '[data-outcome]')!;
     /* A status region is announced politely by its role alone. */
     expect(live.getAttribute('role')).toBe('status');
-    state.vaultCreated = { of: 'start-owed', vault: 'v-5', stopped: 'wallet' } as never;
+    state.vaultCreated = { of: 'start-owed', vault: 'v-5', stopped: 'wallet' };
     await act(async () => {
       fireEvent.click(q(container, '[data-action=create-vault-now]')!);
       await settle();
@@ -1814,7 +1756,7 @@ describe('creating a vault: one component, on the step and on the Vaults page', 
       await settle();
     });
     expect(q(live, '[data-says]')!.textContent).toBe(EN['createVault.stopped.wallet']);
-    state.vaultCreated = { of: 'done', vault: 'v-6' } as never;
+    state.vaultCreated = { of: 'done', vault: 'v-6' };
     await act(async () => {
       fireEvent.click(q(container, '[data-action=create-vault-now]')!);
       await settle();
@@ -1830,16 +1772,13 @@ describe('creating a vault: one component, on the step and on the Vaults page', 
 
   /* RED WHEN: a set up refused for the signer's seat - none in the records, or one their own key does not make - is not said in its own words on the screen. */
   it('drives a set up to each of the two seat refusals and says each in its own words', async () => {
-    const { container } = await draw(
-      <CreateVault leadTo={() => {}} onChanged={() => {}} />,
-      sessionWith({ company: 'c-1' })
-    );
+    const { container } = await draw(<CreateVault leadTo={noop} onChanged={noop} />, sessionWith({ company: 'c-1' }));
     await nameIt(container);
     for (const [why, key] of [
       ['no-seat', 'act.refused.noSeat'],
       ['not-your-seat', 'act.refused.notYourSeat']
     ] as const) {
-      state.vaultCreated = { of: 'refused', why } as never;
+      state.vaultCreated = { of: 'refused', why };
       await act(async () => {
         fireEvent.click(q(container, '[data-action=create-vault-now]')!);
         await settle();
@@ -1858,15 +1797,15 @@ describe('creating a vault: one component, on the step and on the Vaults page', 
   /* RED WHEN: asked to carry one vault's set up on, the component opens its confirm before it has read the company. */
   it("opened to carry a vault's set up on, reads the company before asking to confirm", async () => {
     const { readVaultReadiness } = await import('../adapters/create-vault.js');
-    let release: () => void = () => {};
+    let release: () => void = noop;
     vi.mocked(readVaultReadiness).mockImplementationOnce(
       () =>
         new Promise((r) => {
-          release = () => r(state.ready as never);
+          release = () => r(state.ready);
         })
     );
     const { container } = await draw(
-      <CreateVault leadTo={() => {}} onChanged={() => {}} starting="v-6" />,
+      <CreateVault leadTo={noop} onChanged={noop} starting="v-6" />,
       sessionWith({ company: 'c-1' })
     );
     expect(q(container, '[data-slot=confirm-in-your-account]')).toBeNull();
@@ -1884,13 +1823,13 @@ describe('creating a vault: one component, on the step and on the Vaults page', 
   it('opened to carry on a vault with no name filed, asks its name and description first and hands them on', async () => {
     state.vaultName = null;
     const { container } = await draw(
-      <CreateVault leadTo={() => {}} onChanged={() => {}} starting="v-6" />,
+      <CreateVault leadTo={noop} onChanged={noop} starting="v-6" />,
       sessionWith({ company: 'c-1' })
     );
     await act(settle);
     expect(q(container, '[data-name-again]')!.textContent).toBe(EN['createVault.resume.nameAgain']);
     expect(q(container, '[data-slot=confirm-in-your-account]')).toBeNull();
-    expect((q(container, '[data-field=vault-name]') as HTMLInputElement).disabled).toBe(false);
+    expect(q<HTMLInputElement>(container, '[data-field=vault-name]')!.disabled).toBe(false);
     await nameIt(container, 'Payroll');
     await act(async () => {
       fireEvent.change(q(container, '[data-field=vault-description]')!, { target: { value: 'Founding vault.' } });
@@ -1912,20 +1851,20 @@ describe('creating a vault: one component, on the step and on the Vaults page', 
   it('opened to carry on a vault whose name could not be read, says so and asks no name', async () => {
     state.vaultName = 'unread';
     const { container } = await draw(
-      <CreateVault leadTo={() => {}} onChanged={() => {}} starting="v-6" />,
+      <CreateVault leadTo={noop} onChanged={noop} starting="v-6" />,
       sessionWith({ company: 'c-1' })
     );
     await act(settle);
     expect(q(container, '[data-name-unread]')!.textContent).toBe(EN['createVault.resume.nameUnread']);
     expect(q(container, '[data-name-again]')).toBeNull();
     expect(q(container, '[data-slot=confirm-in-your-account]')).toBeNull();
-    expect((q(container, '[data-field=vault-name]') as HTMLInputElement).disabled).toBe(true);
+    expect(q<HTMLInputElement>(container, '[data-field=vault-name]')!.disabled).toBe(true);
   });
 
   /* RED WHEN: asked to carry one vault's set up on, the component does not ask to confirm that, or carries another vault on. */
   it("opened to carry a vault's set up on, asks to confirm that and carries that vault on", async () => {
     const { container } = await draw(
-      <CreateVault leadTo={() => {}} onChanged={() => {}} starting="v-6" />,
+      <CreateVault leadTo={noop} onChanged={noop} starting="v-6" />,
       sessionWith({ company: 'c-1' })
     );
     await settle();
@@ -1947,19 +1886,16 @@ describe('creating a vault: one component, on the step and on the Vaults page', 
       ['checking', 'createVault.stage.checking'],
       ['building', 'createVault.stage.building']
     ] as const;
-    const { container } = await draw(
-      <CreateVault leadTo={() => {}} onChanged={() => {}} />,
-      sessionWith({ company: 'c-1' })
-    );
+    const { container } = await draw(<CreateVault leadTo={noop} onChanged={noop} />, sessionWith({ company: 'c-1' }));
     await nameIt(container);
     for (const [stage, key] of STAGES) {
-      let release: () => void = () => {};
+      let release: () => void = noop;
       vi.mocked(createVault).mockImplementationOnce(async (_p, _c, onStage) => {
         onStage(stage);
         await new Promise<void>((r) => {
           release = r;
         });
-        return state.vaultCreated as never;
+        return state.vaultCreated;
       });
       await act(async () => {
         fireEvent.click(q(container, '[data-action=create-vault-now]')!);
@@ -1991,13 +1927,13 @@ describe('creating the company', () => {
 
   /* RED WHEN: Create is enabled with no name or says no reason; the first signer's name or the company's name is not what is handed to the adapter; or the wizard is not told so it reads where the company stands. */
   it('creates with the name typed and the person as its first signer, and tells the wizard', async () => {
-    const companiesChanged = vi.fn(async () => {});
+    const companiesChanged = vi.fn(async () => undefined);
     const onChanged = vi.fn();
     const { container } = await draw(
-      <CreateCompany leadTo={() => {}} onChanged={onChanged} />,
+      <CreateCompany leadTo={noop} onChanged={onChanged} />,
       sessionWith({ companiesChanged })
     );
-    expect((q(container, '[data-action=create]') as HTMLButtonElement).disabled).toBe(true);
+    expect(q<HTMLButtonElement>(container, '[data-action=create]')!.disabled).toBe(true);
     expect(q(container, '[data-why-disabled]')!.textContent).toBe(EN['setup.createCompany.nameFirst']);
     await create(container);
     expect(state.acted).toEqual([JSON.stringify(['create', 'u1', { name: 'Acme', firstSigner: 'Priya' }])]);
@@ -2009,7 +1945,7 @@ describe('creating the company', () => {
   /* RED WHEN: a person whose account gives no name is sent to the service with none, which the service refuses. */
   it("names a person with no name by the language file's word", async () => {
     const { container } = await draw(
-      <CreateCompany leadTo={() => {}} onChanged={() => {}} />,
+      <CreateCompany leadTo={noop} onChanged={noop} />,
       sessionWith({ person: { id: 'u1', name: '' } })
     );
     await create(container);
@@ -2021,7 +1957,7 @@ describe('creating the company', () => {
   /* RED WHEN: the label the wallet drew is not shown, or the person is not led to the step that finishes the company, or the first press says the company is finished. */
   it('shows the label the wallet drew and leads to finishing the company', async () => {
     const leadTo = vi.fn();
-    const { container } = await draw(<CreateCompany leadTo={leadTo} onChanged={() => {}} />, sessionWith());
+    const { container } = await draw(<CreateCompany leadTo={leadTo} onChanged={noop} />, sessionWith());
     await create(container);
     expect(q(container, '[data-created]')!.getAttribute('data-created')).toBe('c-new');
     expect(q(container, '[data-created]')!.textContent).toBe(
@@ -2033,8 +1969,8 @@ describe('creating the company', () => {
 
   /* RED WHEN: Create stays enabled once a company is started, so a second press could start a second company; or its reason is not shown, or not tied to it. */
   it('shuts Create once a company is started, with its reason tied to it', async () => {
-    const { container } = await draw(<CreateCompany leadTo={() => {}} onChanged={() => {}} />, sessionWith());
-    const button = () => q(container, '[data-action=create]') as HTMLButtonElement;
+    const { container } = await draw(<CreateCompany leadTo={noop} onChanged={noop} />, sessionWith());
+    const button = () => q<HTMLButtonElement>(container, '[data-action=create]')!;
     const why = () => q(container, '[data-why-disabled]');
     /* RED WHEN: the reason beside a disabled Create is not tied to it, for a screen reader. */
     expect(button().disabled).toBe(true);
@@ -2060,7 +1996,7 @@ describe('creating the company', () => {
       mark: 'not-finished'
     };
     const onChanged = vi.fn();
-    const { container } = await draw(<CreateCompany leadTo={() => {}} onChanged={onChanged} />, sessionWith());
+    const { container } = await draw(<CreateCompany leadTo={noop} onChanged={onChanged} />, sessionWith());
     await create(container);
     expect(q(container, '[data-refusal]')).toBeNull();
     expect(q(container, '[data-action=start-again]')).toBeNull();
@@ -2070,7 +2006,7 @@ describe('creating the company', () => {
     /* Any other refusal is still shown, with nothing to start again. */
     cleanup();
     state.created = { of: 'refused', why: 'sign-in-again' };
-    const other = await draw(<CreateCompany leadTo={() => {}} onChanged={() => {}} />, sessionWith());
+    const other = await draw(<CreateCompany leadTo={noop} onChanged={noop} />, sessionWith());
     await create(other.container);
     expect(q(other.container, '[data-refusal]')).not.toBeNull();
     expect(q(other.container, `[data-lead-to=${STEP.finishCompany}]`)).toBeNull();
@@ -2079,7 +2015,7 @@ describe('creating the company', () => {
   /* RED WHEN: a refusal is not shown, or is shown in words that are not the language file's. */
   it('says why it did not happen', async () => {
     state.created = { of: 'refused', why: 'sign-in-again', waiting: null };
-    const { container } = await draw(<CreateCompany leadTo={() => {}} onChanged={() => {}} />, sessionWith());
+    const { container } = await draw(<CreateCompany leadTo={noop} onChanged={noop} />, sessionWith());
     await create(container);
     expect(q(container, '[data-refusal]')!.getAttribute('data-refusal')).toBe('sign-in-again');
     expect(q(container, '[data-refusal]')!.textContent).toContain(EN['act.refused.signInAgain']);
@@ -2101,8 +2037,8 @@ describe('finishing the company', () => {
     const view = render(
       framed(
         <FinishCompany
-          leadTo={props.leadTo ?? (() => {})}
-          onChanged={props.onChanged ?? (() => {})}
+          leadTo={props.leadTo ?? noop}
+          onChanged={props.onChanged ?? noop}
           startNewCompany={props.startNewCompany}
         />,
         sessionWith({ company: 'c-1', ...over })
@@ -2119,6 +2055,21 @@ describe('finishing the company', () => {
     });
   };
   const carries = () => state.acted.filter((a) => a.startsWith('["carry"')).length;
+
+  const startAgainConfirmed = async (container: HTMLElement) => {
+    await act(async () => {
+      fireEvent.click(q(container, '[data-action=start-again]')!);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    const sure = [...container.querySelectorAll('[data-slot=confirm-in-your-account] button')].find(
+      (b) => b.textContent === EN['kit.confirm.confirm']
+    )!;
+    expect(state.acted.filter((a) => a.startsWith('["start-again-here"'))).toEqual([]);
+    await act(async () => {
+      fireEvent.click(sure);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+  };
 
   /* RED WHEN: the label the wallet drew, kept by the keyring, is not shown on finishing the company, or is shown when nothing is kept. */
   it('shows the label the wallet drew for the company being created, and nothing when none is kept', async () => {
@@ -2191,9 +2142,9 @@ describe('finishing the company', () => {
 
   /* RED WHEN: a look still under way when the person leaves the step goes on to tell the app and the wizard the company is finished, or to look again. */
   it('ignores a look that comes back after the step was left', async () => {
-    const companiesChanged = vi.fn(async () => {});
+    const companiesChanged = vi.fn(async () => undefined);
     const onChanged = vi.fn();
-    let release = () => {};
+    let release = noop;
     state.carryGate = new Promise<void>((r) => {
       release = r;
     });
@@ -2209,7 +2160,7 @@ describe('finishing the company', () => {
 
   /* RED WHEN: a company carried to finished does not tell the app and the wizard, or goes on looking afterwards. */
   it('when the company is finished, lists it as a company, tells the wizard, and stops looking', async () => {
-    const companiesChanged = vi.fn(async () => {});
+    const companiesChanged = vi.fn(async () => undefined);
     const onChanged = vi.fn();
     state.carried = [
       { of: 'waiting', companyId: 'c-1', stage: 'key' },
@@ -2228,23 +2179,22 @@ describe('finishing the company', () => {
     state.carried = [{ of: 'done', companyId: 'c-1' }];
     /* The company just created is shown by its id before the app lists it. */
     const view = render(
-      framed(<FinishCompany leadTo={() => {}} onChanged={() => {}} creation="c-1" />, sessionWith({ company: null }))
+      framed(<FinishCompany leadTo={noop} onChanged={noop} creation="c-1" />, sessionWith({ company: null }))
     );
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
     });
     expect(carries()).toBe(1);
     view.rerender(
-      framed(<FinishCompany leadTo={() => {}} onChanged={() => {}} creation="c-1" />, sessionWith({ company: 'c-1' }))
+      framed(<FinishCompany leadTo={noop} onChanged={noop} creation="c-1" />, sessionWith({ company: 'c-1' }))
     );
     await wait(30_000);
     expect(carries()).toBe(1);
   });
 
   /*
-   * RED WHEN: switching from one company to another shows the first company's stage or its Start it again for the second;
-   * the first company finishing marks the second finished, or stops the second from being looked at; or Start it again
-   * acts on a company other than the one shown.
+   * RED WHEN: switching company shows the first company's stage or Start it again for the second, the first finishing marks the second finished
+   * or stops it being looked at, or Start it again acts on a company other than the one shown.
    */
   it("shows its own company's stage after a switch, is not finished by the one left, and starts again the one shown", async () => {
     let releaseA!: () => void;
@@ -2257,10 +2207,10 @@ describe('finishing the company', () => {
       },
       'c-2': { result: { of: 'waiting', companyId: 'c-2', stage: 'key' } }
     };
-    const companiesChanged = vi.fn(async () => {});
+    const companiesChanged = vi.fn(async () => undefined);
     const onChanged = vi.fn();
     const at = (company: string) =>
-      framed(<FinishCompany leadTo={() => {}} onChanged={onChanged} />, sessionWith({ company, companiesChanged }));
+      framed(<FinishCompany leadTo={noop} onChanged={onChanged} />, sessionWith({ company, companiesChanged }));
     const view = render(at('c-1'));
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
@@ -2360,7 +2310,7 @@ describe('finishing the company', () => {
       await vi.advanceTimersByTimeAsync(0);
     });
     expect(q(container, '[data-refusal]')!.getAttribute('data-refusal')).toBe('declined');
-    expect((q(container, '[data-action=open-wallet]') as HTMLButtonElement).disabled).toBe(false);
+    expect(q<HTMLButtonElement>(container, '[data-action=open-wallet]')!.disabled).toBe(false);
   });
 
   /* RED WHEN: a refusal from a step is not shown by its kind, the screen goes on sending after it, or Try again does not take the look again. */
@@ -2398,21 +2348,6 @@ describe('finishing the company', () => {
     expect(startNewCompany).toHaveBeenCalledTimes(1);
   });
 
-  const startAgainConfirmed = async (container: HTMLElement) => {
-    await act(async () => {
-      fireEvent.click(q(container, '[data-action=start-again]')!);
-      await vi.advanceTimersByTimeAsync(0);
-    });
-    const sure = [...container.querySelectorAll('[data-slot=confirm-in-your-account] button')].find(
-      (b) => b.textContent === EN['kit.confirm.confirm']
-    )!;
-    expect(state.acted.filter((a) => a.startsWith('["start-again-here"'))).toEqual([]);
-    await act(async () => {
-      fireEvent.click(sure);
-      await vi.advanceTimersByTimeAsync(0);
-    });
-  };
-
   /* RED WHEN: a kept creation waiting for its press is not offered to be started again here, starting again acts before the person confirms, forgets another company, or the person is left on the company that cannot be finished. */
   it('offers to start again a kept creation waiting for its press, asks first, then leads to creating a new company', async () => {
     state.carried = [{ of: 'press', companyId: 'c-1' }];
@@ -2445,11 +2380,12 @@ describe('finishing the company', () => {
 
   /* RED WHEN: a creation kept because its deploy landed or may still land is led on as dropped, or says nothing of why it was kept. */
   it('says why a creation was kept, and does not lead on', async () => {
-    for (const [again, words] of [
-      [{ of: 'landed' }, EN['setup.again.landed']],
+    const kept: [Record<string, unknown>, string][] = [
+      [{ of: 'landed' }, EN['setup.again.landed']!],
       [{ of: 'wait', minutes: 7 }, (EN['setup.again.wait'] ?? '').replace('{minutes}', '7')],
-      [{ of: 'unsure' }, EN['setup.again.unsure']]
-    ] as [Record<string, unknown>, string][]) {
+      [{ of: 'unsure' }, EN['setup.again.unsure']!]
+    ];
+    for (const [again, words] of kept) {
       state.carried = [{ of: 'press', companyId: 'c-1' }];
       state.acted = [];
       state.startedAgainHere = again;
@@ -2492,7 +2428,7 @@ describe('the People step is done once somebody is invited', () => {
   const waiting = (kind: string) => ({ kind, name: 'Ada', sentAt: '2026-10-29T00:00:00.000Z', expiresAt: null });
   const stand = (c: HTMLElement, id: string) =>
     q(c, `[data-setup-steps] [data-step=${id}]`)!.getAttribute('data-standing');
-  const continueButton = (c: HTMLElement) => q(c, '[data-action=continue]') as HTMLButtonElement;
+  const continueButton = (c: HTMLElement) => q<HTMLButtonElement>(c, '[data-action=continue]')!;
 
   /*
    * RED WHEN: after an invitation is filed from the People step the step still reads open and Continue stays disabled; or the

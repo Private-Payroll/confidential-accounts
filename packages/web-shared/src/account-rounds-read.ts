@@ -1,8 +1,10 @@
 /** Where each proposal stands on the chain, read from the account's history with the account's own ledger reader. */
 import { canonicalContractAddress, encodeContractAddress } from '@midnight-ntwrk/compact-runtime';
 
-import type { Ledger } from '../../../contracts/managed/contract/index.js';
+import { type Ledger, ProposalKind } from '../../../contracts/managed/contract/index.js';
 import { HEX64 } from '../../../src/midnight/directory-change-shape.js';
+import { governanceMayBePastDeadline } from '../../../src/midnight/proposal-past-its-time.js';
+import { headInState } from './account-anchors-read.js';
 import { callsOnTheAccountIn, type RoundOnChain } from './account-calls-read.js';
 import { bytesOf, hexOf } from './governance-payload.js';
 import type { GovernedCallDeps } from './governed-call-builder.js';
@@ -26,10 +28,27 @@ type Call = {
   readonly transaction: string;
   readonly opened?: ReadonlySet<string>;
   readonly closed?: ReadonlySet<string>;
+  readonly unseated?: ReadonlySet<string>;
+  readonly marked?: ReadonlySet<string>;
 };
 
 /** What a proposal's standing is read from in one state of the account. */
-type View = Pick<Ledger, 'approvals' | 'openProposals' | 'approvalCounts' | 'proposalHolds' | 'runWindow'>;
+type View = Pick<Ledger, 'approvals' | 'proposals' | 'proposalState' | 'approvalCounts' | 'removals'>;
+
+const lastStateOf = (b: Block): Uint8Array => b.steps[b.steps.length - 1]!.state;
+
+/** The anchored head and the seat bar the account held at the end of block `b`. */
+function heldAtTheEndOf(
+  deps: Pick<GovernedCallDeps, 'accountPure' | 'accountLedger' | 'runtimeState'>,
+  b: Block,
+  seatBarIn: (state: Uint8Array) => number
+): { readonly head: string; readonly seatBar: number } {
+  const state = lastStateOf(b);
+  const seatBar = seatBarIn(state);
+  if (!Number.isSafeInteger(seatBar) || seatBar < 1)
+    throw new Error("the approvals a change of who is seated needs could not be read from the account's state");
+  return { head: headInState(deps, state).head, seatBar };
+}
 
 /** The history's steps grouped by block, oldest first. */
 function blocksOf(steps: readonly HistoryStep[]): Block[] {
@@ -83,19 +102,27 @@ const failedCallsFrom = (blocks: readonly Block[]): string[] =>
     .filter((x) => !x.succeeded)
     .map((x) => x.entryPoint ?? '');
 
-const removalsIn = (v: View, id: Uint8Array): bigint | null =>
-  v.proposalHolds.member(id) ? v.proposalHolds.lookup(id).removals : null;
+/** The circuits of `block` that took proposal `hex` out, or every unread call of it where none was read doing so. */
+function closedByIn(block: Block, succeeded: (b: Block) => Call[], hex: string): string[] {
+  const closing = succeeded(block);
+  const closers = closing.filter((c) => c.closed?.has(hex));
+  const named = closers.length > 0 ? closers : closing.filter((c) => c.closed === undefined);
+  /* Every call of that block read from its bytes and none took it out: the history and its transactions disagree. */
+  if (named.length === 0 && callsIn(block).every((x) => x.raw !== undefined)) {
+    throw new Error(
+      "where a proposal stands was not read: the account's history shows it closed in a block where no call read " +
+        "from that block's transactions closed it, so how it closed is not known. Read again; if it happens again, the indexer " +
+        'your wallet names is serving a history its transactions do not explain'
+    );
+  }
+  return [...new Set(named.map((c) => c.entryPoint))];
+}
 
-/** Whether signers were removed since the proposal was raised, and how many, by the account's own count where it keeps one. */
-function removalsSinceRaised(
-  now: View,
-  id: Uint8Array,
-  removalKey: Uint8Array | undefined
-): { outrun: boolean; since: number } {
-  const atRaise = removalKey === undefined ? null : removalsIn(now, id);
-  const removalsNow = removalKey === undefined ? null : (removalsIn(now, removalKey) ?? 0n);
-  const outrun = atRaise !== null && removalsNow !== null && atRaise !== removalsNow;
-  const since = outrun && removalsNow! > atRaise! ? Number(removalsNow! - atRaise!) : 0;
+/** Whether signers were removed since the proposal was raised, and how many, by the account's own count. */
+function removalsSinceRaised(now: View, id: Uint8Array): { outrun: boolean; since: number } {
+  const atRaise = now.proposals.lookup(id).removals;
+  const outrun = atRaise !== now.removals;
+  const since = outrun && now.removals > atRaise ? Number(now.removals - atRaise) : 0;
   return { outrun, since };
 }
 
@@ -105,11 +132,8 @@ function raisedHereOf(
   id: Uint8Array,
   withdrawKeyHere: ((proposal: Uint8Array) => Uint8Array) | undefined
 ): { raisedHere?: boolean } {
-  const heldKey = now.proposalHolds.member(id) ? now.proposalHolds.lookup(id).withdrawKey : undefined;
-  /* A proposal no hold is read for says nothing of who raised it: absent, never read as another seat's. */
-  return withdrawKeyHere === undefined || heldKey === undefined
-    ? {}
-    : { raisedHere: hexOf(heldKey) === hexOf(withdrawKeyHere(id)) };
+  const heldKey = now.proposals.lookup(id).withdrawKey;
+  return withdrawKeyHere === undefined ? {} : { raisedHere: hexOf(heldKey) === hexOf(withdrawKeyHere(id)) };
 }
 
 /** The latest time it was held: an identity proposed again after it closed is read from that second time on. */
@@ -117,7 +141,7 @@ function heldSpanOf(views: readonly View[], id: Uint8Array): { first: number; go
   let first = -1;
   let gone = -1;
   views.forEach((v, i) => {
-    const held = v.openProposals.member(id);
+    const held = v.proposals.member(id);
     if (held && (first < 0 || gone >= 0)) {
       first = i;
       gone = -1;
@@ -128,45 +152,40 @@ function heldSpanOf(views: readonly View[], id: Uint8Array): { first: number; go
 }
 
 /**
- * Where each proposal in `chainIds` stands, from the account's history, each block's state read once with the account's
- * own reader; with `seat`, whether that seat approved it and raised it. Refused when a transaction's bytes cannot be read.
+ * Where each proposal in `chainIds` stands, from the account's history read once per block; with `seat`, whether that
+ * seat approved and raised it; with `seatBarIn`, a company change's `atRaise`. Refused when a transaction is unread.
  */
 export function roundsOnChainIn(
   deps: Pick<GovernedCallDeps, 'accountPure' | 'accountLedger' | 'runtimeState'> &
-    Partial<Pick<GovernedCallDeps, 'ledger'>>,
+    Partial<Pick<GovernedCallDeps, 'ledger' | 'now'>>,
   steps: readonly HistoryStep[],
   chainIds: readonly string[],
   seat?: { readonly account: string; readonly signingSecret: string },
-  account?: string
+  account?: string,
+  seatBarIn?: (state: Uint8Array) => number
 ): ReadonlyMap<string, RoundOnChain> {
-  const cleared = deps.accountPure.clearedMark;
   const read = deps.accountLedger;
-  if (read === undefined || typeof cleared !== 'function') {
+  if (read === undefined) {
     throw new Error(
       "this device was not given the account's reader, so where its proposals stand on the chain was not read. Reload the page"
     );
   }
   const markerOf = seat === undefined ? undefined : approvalMarkerOf(deps, seat);
   const withdrawKeyHere = seat === undefined ? undefined : withdrawKeyMadeBy(deps, seat);
-  /* The account's own count of signers removed, where this device was given where it keeps it. */
-  const removalKey = deps.accountPure.removalCountKey?.();
   const viewOf = (state: Uint8Array): View => read(deps.runtimeState.deserialize(state).data);
   /* The indexer gives every step of a block the state after the whole block, so a block is read once, from its last
    * step; which call moved a proposal is read from the transactions' bytes. */
   const blocks = blocksOf(steps);
   const views = blocks.map((b) => viewOf(b.steps[b.steps.length - 1]!.state));
   const succeeded = succeededCallsOf(deps, account);
-  const latest = views[views.length - 1];
   const out = new Map<string, RoundOnChain>();
   for (const asked of chainIds) {
     const hex = String(asked).toLowerCase();
     if (!HEX64.test(hex)) throw new Error('a proposal was asked about by an identity that is not thirty-two bytes');
     const id = bytesOf('proposal', hex);
-    const mine =
-      markerOf === undefined ? {} : { approvedHere: latest !== undefined && latest.approvals.member(markerOf(id)) };
     const { first, gone } = heldSpanOf(views, id);
     if (first < 0) {
-      out.set(hex, { held: 'never', approvals: 0, ...mine });
+      out.set(hex, { held: 'never', approvals: 0, ...(markerOf === undefined ? {} : { approvedHere: false }) });
       continue;
     }
     const raised = blocks[first]!;
@@ -177,48 +196,104 @@ export function roundsOnChainIn(
     const base = { raisedAt: raised.at, ...(txRef === undefined ? {} : { txRef }) };
     /* Held: the latest state. Closed: the last state that held it, the one before the block that closed it. */
     const now = views[gone >= 0 ? gone - 1 : views.length - 1]!;
-    const approvals = now.approvalCounts.member(id) ? Number(now.approvalCounts.lookup(id)) : 0;
-    const needed = now.proposalHolds.member(id) ? Number(now.proposalHolds.lookup(id).needed) : undefined;
-    const neededRead = needed === undefined || !Number.isSafeInteger(needed) ? {} : { needed };
+    /* A proposal's approvals leave the chain with it, so whether this seat approved is read where it was last held. */
+    const mine = markerOf === undefined ? {} : { approvedHere: now.approvals.lookup(id).member(markerOf(id)) };
+    const record = now.proposals.lookup(id);
+    const approvals = Number(now.approvalCounts.lookup(id).read());
+    const needed = Number(record.needed);
+    const neededRead = {
+      ...(Number.isSafeInteger(needed) ? { needed } : {}),
+      ...(record.kind !== ProposalKind.governance || seatBarIn === undefined
+        ? {}
+        : { atRaise: heldAtTheEndOf(deps, raised, seatBarIn) })
+    };
     if (gone >= 0) {
-      const closing = succeeded(blocks[gone]!);
-      const closers = closing.filter((c) => c.closed?.has(hex));
-      const named = closers.length > 0 ? closers : closing.filter((c) => c.closed === undefined);
-      /* Every call of that block read from its bytes and none took it out: the history and its transactions disagree. */
-      if (named.length === 0 && callsIn(blocks[gone]!).every((x) => x.raw !== undefined)) {
-        throw new Error(
-          "where a proposal stands was not read: the account's history shows it closed in a block where no call read " +
-            "from that block's transactions closed it, so how it closed is not known. Read again; if it happens again, the indexer " +
-            'your wallet names is serving a history its transactions do not explain'
-        );
-      }
       out.set(hex, {
         held: 'closed',
         approvals,
         ...neededRead,
         ...base,
-        closedBy: [...new Set(named.map((c) => c.entryPoint))],
+        closedBy: closedByIn(blocks[gone]!, succeeded, hex),
         ...mine
       });
       continue;
     }
     const failedCalls = failedCallsFrom(blocks.slice(first));
-    const { outrun, since } = removalsSinceRaised(now, id, removalKey);
-    const window = now.runWindow.member(id) ? Number(now.runWindow.lookup(id).opensAt) : undefined;
+    const { outrun, since } = removalsSinceRaised(now, id);
+    const isRun = record.kind === ProposalKind.run;
+    const window = isRun ? Number(record.window.opensAt) : undefined;
     const raisedHere = raisedHereOf(now, id, withdrawKeyHere);
+    const expired = governanceMayBePastDeadline(record, BigInt(Math.floor((deps.now ?? Date.now)() / 1000)));
     out.set(hex, {
-      held: hexOf(now.openProposals.lookup(id)) === hexOf(cleared()) ? 'cleared' : 'open',
+      held: isRun && now.proposalState.lookup(id).charged ? 'cleared' : 'open',
       approvals,
       ...base,
       ...(failedCalls.length === 0 ? {} : { failedCalls }),
       ...neededRead,
       ...(window === undefined || !Number.isSafeInteger(window) ? {} : { opensAt: window }),
       ...(outrun ? { outrun: true as const } : {}),
+      ...(expired ? { expired: true as const } : {}),
       ...(since > 0 && Number.isSafeInteger(since) ? { removals: since } : {}),
       ...mine,
       ...raisedHere
     });
   }
+  return out;
+}
+
+/**
+ * One removal the account carried for a seat: the proposal it closed, and the anchored head and the seat bar the account
+ * held at the end of the block that raised it.
+ */
+export interface RemovalOnChain {
+  readonly proposal: string;
+  readonly head: string;
+  readonly seatBar: number;
+}
+
+const CARRYING_A_REMOVAL: ReadonlySet<string> = new Set(['removeSignerAndSetThreshold', 'reseatSigner']);
+
+/**
+ * Every removal the account carried, by the seat it removed, oldest first, read per call: the call that removed a seat
+ * and wrote its retirement mark names the removal it closed, raised in the first block of the span that held it up to then.
+ * @throws when a carrying call's bytes are not served, or it removed, marked or closed other than one seat and its proposal
+ */
+export function removalsOnChainIn(
+  deps: Pick<GovernedCallDeps, 'accountPure' | 'accountLedger' | 'runtimeState'> &
+    Partial<Pick<GovernedCallDeps, 'ledger'>>,
+  steps: readonly HistoryStep[],
+  seatBarIn: (state: Uint8Array) => number,
+  account: string
+): Readonly<Record<string, readonly RemovalOnChain[]>> {
+  const read = deps.accountLedger;
+  const keyOf = deps.accountPure.retiredSeatKeyOf;
+  if (read === undefined || keyOf === undefined) {
+    throw new Error(
+      "this device was not given the account's reader, so the removals it carried were not read. Reload the page"
+    );
+  }
+  const notRead = (why: string): Error =>
+    new Error(`the removals the account carried were not read: ${why}. Read again`);
+  const out: Record<string, RemovalOnChain[]> = {};
+  const blocks = blocksOf(steps);
+  const views = blocks.map((b) => read(deps.runtimeState.deserialize(lastStateOf(b)).data));
+  const succeeded = succeededCallsOf(deps, account);
+  blocks.forEach((b, carry) => {
+    for (const call of succeeded(b).filter((c) => CARRYING_A_REMOVAL.has(c.entryPoint))) {
+      if (call.unseated === undefined || call.marked === undefined || call.closed === undefined)
+        throw notRead("a carrying call's transaction was not served with it");
+      const [seat, ...more] = call.unseated;
+      if (seat === undefined || more.length > 0)
+        throw notRead('a call that carried a removal removed other than one seat');
+      if (!call.marked.has(hexOf(keyOf.call(deps.accountPure, bytesOf('seat', seat)))))
+        throw notRead("a call that removed a seat did not write that seat's retirement mark");
+      if (call.closed.size !== 1) throw notRead('a call that retired a seat closed other than one proposal');
+      const proposal = [...call.closed][0]!;
+      const { first, gone } = heldSpanOf(views.slice(0, carry), bytesOf('proposal', proposal));
+      const raised = blocks[first >= 0 && gone < 0 ? first : carry]!;
+      (out[seat] ??= []).push({ proposal, ...heldAtTheEndOf(deps, raised, seatBarIn) });
+    }
+  });
   return out;
 }
 

@@ -28,7 +28,7 @@ const answersTo = async (messages: unknown[]): Promise<unknown[]> => {
 describe("THE WALLET'S ACCOUNT BUILDER READS EACH MESSAGE BY ITS KIND", () => {
   it('an ask of a kind it builds reaches its builder, one of any other kind is refused unbuilt, and a failure keeps its name', async () => {
     const answers = await answersTo([
-      { id: 1, ask: 'pay-key-standing' },
+      { id: 1, ask: 'founding-seal-standing' },
       { id: 2, ask: 'deploy' },
       { id: 3, ask: 'toString' },
       { ask: 'anchor' }

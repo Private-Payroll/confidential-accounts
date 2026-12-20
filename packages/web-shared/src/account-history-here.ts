@@ -1,52 +1,41 @@
 /**
- * **THE COMPANY ACCOUNT'S HISTORY, READ IN THE VAULT WORKER AT THE INDEXER THE PERSON'S OWN WALLET NAMES**, and
- * what is read off it: the anchors and who holds the account, which payments it records, which runs a removal has
- * outrun, and which seat each invitation took. Nothing here is taken from the company's service.
+ * The company account's history, read in the vault worker at the indexer the person's own wallet names, and what is read
+ * off it; nothing here is taken from the company's service.
  */
+import { type Hex, HEX64 } from '../../../src/core/crypto.js';
+import type { ContractHistory } from '../../../src/midnight/contract-history.js';
+import { removalsOnChainIn } from './account-rounds-read.js';
 import {
   accountDeployedIn,
   anchorsLandedIn,
+  type AnchorsOnChain,
   batchHoldersIn,
   runsOutrunIn,
   seatsNamedBy,
-  vouchingRunsIn,
-  type AnchorsOnChain
+  vouchingRunsIn
 } from './governed-call-builder.js';
-import { seatingsIn, seatsInvitedIn, type Seating } from './seats-invited-in.js';
-import type { Hex } from '../../../src/core/crypto.js';
+import { type Seating, seatingsIn, seatsInvitedIn } from './seats-invited-in.js';
 import type { VaultBuilderDeps } from './vault-builder.js';
 import type { VaultAnswer, VaultAsk } from './vault-worker-client.js';
 import type { WorkerDeps } from './vault-worker-deps.js';
 
-/*
- * An account's history as last read, per indexer and account, with the latest
- * transaction it was read up to and the anchors and seatings read off it: read
- * again in full only when the account has acted since, because a history only
- * ever grows.
- */
-type HistorySteps = Awaited<ReturnType<import('../../../src/midnight/contract-history.js').ContractHistory['of']>>;
-/** One history read, with what is worked out from it once and kept while it stands: its anchors, and its seatings. */
+/* Kept per indexer and account, and read again only once the account has acted since: a history only ever grows. */
 type HistoryRead = {
   readonly latest: string;
-  readonly steps: HistorySteps;
+  readonly steps: Awaited<ReturnType<ContractHistory['of']>>;
   anchors?: AnchorsOnChain;
   seatings?: readonly Seating[];
 };
 const historiesRead = new Map<string, HistoryRead>();
 
-/**
- * **THE ACCOUNT'S HISTORY, READ HERE AT THE INDEXER THE PERSON'S OWN WALLET
- * NAMES**, every step oldest first: the one read the anchors and where the
- * company's proposals stand are both made from.
- */
+/** The account's history, every step oldest first, read at the indexer the person's own wallet names. */
 export async function historyHere(
   d: Pick<WorkerDeps, 'historyAt'>,
   ask: { readonly account: string; readonly indexer: { indexerUri: string; indexerWsUri: string } },
   what: string
 ): Promise<HistoryRead> {
   const account = String(ask.account).toLowerCase();
-  if (!/^[0-9a-f]{64}$/u.test(account))
-    throw new Error(`${what} not read: that is not a company account this device can name.`);
+  if (!HEX64.test(account)) throw new Error(`${what} not read: that is not a company account this device can name.`);
   const { indexerContractHistory } = await import('../../../src/midnight/contract-history.js');
   const history = (d.historyAt ?? ((i) => indexerContractHistory(i.indexerUri, i.indexerWsUri)))(ask.indexer);
   const key = `${ask.indexer.indexerUri}|${account}`;
@@ -60,55 +49,64 @@ export async function historyHere(
   return read;
 }
 
+/** Each state of the account read with its own reader. */
+const fieldsReaderOf = (d: Pick<WorkerDeps, 'accountLedger' | 'runtimeState'>, what: string) => {
+  const { accountLedger } = d;
+  if (accountLedger === undefined) {
+    throw new Error(`this device was not given the account's reader for its state, so ${what} not read.`);
+  }
+  return (state: Uint8Array) => accountLedger(d.runtimeState.deserialize(state).data);
+};
+
+/** The seat bar in one state of the account, read the one way a wallet reads it, under the account's own `policyBarKey`. */
+export async function seatBarReaderHere(
+  d: Pick<WorkerDeps, 'accountPure' | 'accountLedger' | 'runtimeState'>,
+  what: string
+): Promise<(state: Uint8Array) => number> {
+  const { governanceInAccountState } = await import('midnight-identity/profile/account-state');
+  const { policyBarKey } = d.accountPure;
+  if (typeof policyBarKey !== 'function') {
+    throw new Error(
+      `this device was not given the account's function for the key its policy bar is kept under, so ${what} not read.`
+    );
+  }
+  const fieldsOf = fieldsReaderOf(d, what);
+  const barKey = Array.from(policyBarKey(), (b) => b.toString(16).padStart(2, '0')).join('');
+  return (state) => governanceInAccountState(fieldsOf(state), barKey).seatBar;
+}
+
 /**
- * **EVERY HEAD THE ACCOUNT'S HISTORY SHOWS, ONE PER BLOCK, AND WHO HOLDS IT NOW, READ
- * HERE** from its history at the indexer the person's own wallet names, each
- * state read with the account's own functions: who holds it in the latest
- * state as a batch's header names them (`batchHoldersIn`), how it was
- * deployed, its committee then read the one way a wallet reads it
- * (`accountDeployedIn`, `seatsInAccountState`), and the seat bar in each
- * head's state read the one way a wallet reads it (`governanceInAccountState`,
- * under the key the account's own `policyBarKey` makes).
+ * Every head the account's history shows, one per block, with its seat bar, who holds the account now as a batch's header
+ * names them, and how it was deployed, each state read with the account's own functions.
  */
 async function anchorsOnChainHere(
-  d: Pick<WorkerDeps, 'accountPure' | 'accountLedger' | 'runtimeState' | 'historyAt'>,
+  d: Pick<WorkerDeps, 'accountPure' | 'accountLedger' | 'runtimeState' | 'historyAt' | 'ledger'>,
   ask: { readonly account: string; readonly indexer: { indexerUri: string; indexerWsUri: string } }
 ): Promise<AnchorsOnChain> {
   const history = await historyHere(d, ask, "the account's anchors were");
   if (history.anchors !== undefined) return history.anchors;
   const { steps } = history;
-  const { governanceInAccountState, seatsInAccountState } = await import('midnight-identity/profile/account-state');
-  const { policyBarKey } = d.accountPure as unknown as { policyBarKey?: () => Uint8Array };
-  if (typeof policyBarKey !== 'function') {
-    throw new Error(
-      "this device was not given the account's function for the key its policy bar is kept under, so its anchors were not read."
-    );
-  }
-  const barKey = Array.from(policyBarKey(), (b) => b.toString(16).padStart(2, '0')).join('');
-  const landed = anchorsLandedIn(d, steps, (state) => governanceInAccountState(state, barKey).seatBar);
+  const seatBarIn = await seatBarReaderHere(d, 'its anchors were');
+  const { seatsInAccountState } = await import('midnight-identity/profile/account-state');
+  const fieldsOf = fieldsReaderOf(d, 'its anchors were');
+  const landed = anchorsLandedIn(d, steps, seatBarIn);
   const now = batchHoldersIn(d, steps[steps.length - 1]!.state);
-  const deployed = accountDeployedIn(d, steps, seatsInAccountState);
+  const deployed = accountDeployedIn(d, steps, (state) => seatsInAccountState(state, fieldsOf(state)));
   const read: AnchorsOnChain = {
     landed,
     now,
     seatsNow: seatsNamedBy(d, now.signers),
     deployed,
-    vouching: vouchingRunsIn(d, steps)
+    vouching: vouchingRunsIn(d, steps, ask.account),
+    removals: removalsOnChainIn(d, steps, seatBarIn, ask.account)
   };
   history.anchors = read;
   return read;
 }
 
 /**
- * **WHICH OF THE LEAVES ASKED ABOUT THE ACCOUNT RECORDS PAID, READ HERE** from
- * the latest state of the account's history at the indexer the person's own
- * wallet names, never from the company's service: a leaf is paid once the
- * account's `movements` hold the entry its own `paidMovementOf` makes of it
- * (`recordedAt`). Keyed by each leaf, as 64 lower-case hex digits. A state that
- * cannot be read is refused, never an answer of "not paid". `false` means only
- * "not seen in the newest state this indexer holds": an indexer behind the
- * chain gives it for a leaf just paid, so it is never read as owed, and a
- * caller treats it as not yet seen.
+ * Which of the leaves asked about the account records paid, in its newest state at the indexer the wallet names; `false`
+ * means only not yet seen there, never owed, and a state that cannot be read is refused.
  */
 async function paidLeavesHere(
   d: Pick<WorkerDeps, 'accountPure' | 'accountLedger' | 'runtimeState' | 'historyAt'>,
@@ -125,7 +123,7 @@ async function paidLeavesHere(
     );
   }
   const leaves = ask.leaves.map((l) => String(l).toLowerCase());
-  if (leaves.some((l) => !/^[0-9a-f]{64}$/u.test(l)))
+  if (leaves.some((l) => !HEX64.test(l)))
     throw new Error('a payment was asked about by a leaf that is not thirty-two bytes');
   const { steps } = await historyHere(d, ask, 'which payments the account records was');
   const { recordedAt } = await import('./recorded-payments.js');
@@ -145,10 +143,7 @@ async function paidLeavesHere(
   return Object.fromEntries(leaves.map((l, i) => [l, paid[i]!]));
 }
 
-/**
- * **EVERY RUN OPEN NOW, WITH THE SIGNERS REMOVED SINCE ITS RAISE, READ HERE** from the account's history at the indexer the person's own
- * wallet names (`runsOutrunIn`), never from a list the company's service gives.
- */
+/** Every run open now with the signers removed since its raise, read from the account's history (`runsOutrunIn`). */
 async function runsOutrunHere(
   d: Pick<WorkerDeps, 'accountPure' | 'accountLedger' | 'runtimeState' | 'historyAt'>,
   ask: { readonly account: string; readonly indexer: { indexerUri: string; indexerWsUri: string } }
@@ -157,11 +152,7 @@ async function runsOutrunHere(
   return runsOutrunIn(d, steps);
 }
 
-/**
- * The seat each invitation's proposal took, read from the account's own history in this worker (`seatsInvitedIn`). The
- * seatings are worked out once per history read and kept on it, so asking again decodes no transaction again; a refusal
- * keeps nothing, and is made again at the next ask.
- */
+/** The seat each invitation's proposal took, worked out once per history read and kept on it (`seatsInvitedIn`). */
 async function invitedSeatsHere(
   d: Pick<WorkerDeps, 'accountPure' | 'accountLedger' | 'runtimeState' | 'historyAt' | 'ledger'>,
   ask: {

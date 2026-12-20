@@ -4,13 +4,13 @@
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import { describe, expect, it } from 'vitest';
 
+import { NO_RETIREMENT } from '../midnight/retirement-digest.js';
 import { TEST_TOKEN } from '../testing/assets.js';
 import { freshStore } from '../testing/fresh-store.js';
 import { AccountService, type CreatedAccount, openAccount } from './account.js';
 import { NO_ASSET } from './assets.js';
 import type { Hex } from './crypto.js';
-import { commit, newProposalSalt } from './crypto.js';
-import type { Ledger } from './ledger.js';
+import { commit, newBlinding } from './crypto.js';
 import { SimulatedCommitments, SimulatedLedger } from './ledger.js';
 /** The `i`th of `xs`, refusing an index the list does not have. */
 const at = <T>(xs: readonly T[], i: number): T => {
@@ -31,7 +31,7 @@ const FAST: Hex = 'a1'.repeat(32);
 
 async function harness() {
   const store = await freshStore();
-  const ledger: Ledger = new SimulatedLedger(SimulatedCommitments);
+  const ledger = new SimulatedLedger(SimulatedCommitments);
   const accounts = new AccountService(store, ledger, SimulatedCommitments);
   return { store, ledger, accounts };
 }
@@ -60,7 +60,7 @@ async function giveFastItsOwnThreshold(
   const opened = openAccount(await h.accounts.require(scope), viewingKey);
   const refs = opened.signers.map((s) => ({ signerId: s.id, leaf: s.leafCommitment! }));
   const payloadHash = SimulatedCommitments.vaultThresholdPayload(FAST, 2);
-  const change = { asset: NO_ASSET, amount: 0n, batchDigest: commit('', ''), salt: newProposalSalt() };
+  const change = { asset: NO_ASSET, amount: 0n, batchDigest: commit('', ''), salt: newBlinding() };
   const noVault = SimulatedCommitments.noVault();
   await h.ledger.propose(account.id, payloadHash, change, at(refs, 0), noVault);
   const id = SimulatedCommitments.proposalId(payloadHash, change.salt, noVault);
@@ -250,13 +250,13 @@ describe("a governance round is judged by the ACCOUNT's threshold, never a vault
     await h.ledger.approve(account.id, id, at(refs, 1));
 
     /* `FAST`'s bar is met at 2. The account's is 3, and the account's is the one. */
-    await expect(h.ledger.removeSigner(account.id, doomed, id, at(refs, 0))).rejects.toThrow(
+    await expect(h.ledger.removeSigner(account.id, doomed, NO_RETIREMENT, id, at(refs, 0))).rejects.toThrow(
       /not enough approvals yet: 2 of 3/
     );
     expect((await h.ledger.status(account.id))!.signerCount).toBe(before);
 
     await h.ledger.approve(account.id, id, at(refs, 2));
-    await expect(h.ledger.removeSigner(account.id, doomed, id, at(refs, 0))).rejects.toThrow(
+    await expect(h.ledger.removeSigner(account.id, doomed, NO_RETIREMENT, id, at(refs, 0))).rejects.toThrow(
       /that proposal is not for this removal/
     );
     expect((await h.ledger.status(account.id))!.signerCount).toBe(before);

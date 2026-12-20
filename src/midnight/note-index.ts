@@ -2,9 +2,11 @@
  * Where the chain filed a vault's note, read from the chain's record of the transaction that created it. The position
  * is assigned when the transaction is applied, so it is read from the ledger's events, never counted here.
  */
-import type { Hex } from '../core/crypto.js';
-import type { NotePool } from './vault-ledger.js';
+import { type Hex, HEX64 } from '../core/crypto.js';
+import { bare } from './account-deploy.js';
+import type { NotePool } from './vault-note-pool.js';
 import type { Note } from './vault-notes.js';
+export { bare } from './account-deploy.js';
 export {
   indexerNoteEvents,
   type IndexerSocket,
@@ -97,8 +99,6 @@ export class NoteIndexRefused extends Error {
   }
 }
 
-export const bare = (hex: string): string => hex.trim().toLowerCase().replace(/^0x/, '');
-
 export const named = (tx: CreatingTransaction): string =>
   'hash' in tx ? `transaction ${tx.hash}` : `transaction identifier ${tx.identifier}`;
 
@@ -183,7 +183,7 @@ export function theTransactionTheseEventsAreFrom(
 ): Hex {
   const fromTheCaller = 'hash' in transaction;
   const value = fromTheCaller ? bare(transaction.hash) : bare(events[0]!.transactionHash);
-  if (!/^[0-9a-f]{64}$/.test(value)) {
+  if (!HEX64.test(value)) {
     throw new NoteIndexRefused(
       fromTheCaller
         ? `"${transaction.hash}" is not a transaction hash. One is thirty-two bytes written as ` +
@@ -391,9 +391,7 @@ export function vaultCallOnChain(
     };
   }
   const parts = ours[0]!.segments;
-  const listed = found.find(
-    (tx) => /^[0-9a-f]{64}$/u.test(tx.hash) && tx.calls.some((c) => counts(c.address, c.entryPoint))
-  );
+  const listed = found.find((tx) => HEX64.test(tx.hash) && tx.calls.some((c) => counts(c.address, c.entryPoint)));
   if (listed === undefined) return { of: 'not-seen' };
   const transactionHash = listed.hash;
   if (listed.status === 'SUCCESS') return { of: 'landed', transactionHash };

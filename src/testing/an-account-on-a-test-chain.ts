@@ -47,6 +47,7 @@ export const aGovernedCallInItsOwnWords =
       accountCompiled: 'COMPILED',
       accountZkConfig: 'ZK',
       accountPure: pureCircuits,
+      accountLedger: () => anAccountLedger({ signerRoles: { member: () => false } }),
       prove: async () => ({ serialize: () => new TextEncoder().encode('proved') }),
       random: (n: number) => new Uint8Array(n).fill(7),
       now

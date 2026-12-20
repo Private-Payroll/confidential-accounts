@@ -176,6 +176,7 @@ const recordsWith = (
     state: async (id) => (id === '0' ? state : null),
     roundIdentity: pureCircuits,
     payments: {
+      payKeyCircuits: pureCircuits,
       paidOnceOf: () => {
         throw new Error('not read here');
       },

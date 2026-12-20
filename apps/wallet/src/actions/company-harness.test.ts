@@ -69,18 +69,19 @@ const doorsOf = (holders: number, onChain: number, builder: number, indexer: num
   builder,
   indexer
 });
-/* What an invitation reads today, step by step, on this company at its first size and at twice it: the last step reads every vault's state in one read. */
+/* What an invitation reads today, step by step, on this company at its first size and at twice it: each step reads the
+ * account's record of payments once, for the seat's pay keys, and the last step reads every vault's state in one read. */
 const INVITE_AT_N = [
-  { routes: 15, doors: doorsOf(1, 1, 1, 2) },
-  { routes: 12, doors: doorsOf(1, 1, 1, 1) },
+  { routes: 15, doors: doorsOf(1, 1, 1, 3) },
+  { routes: 12, doors: doorsOf(1, 1, 1, 2) },
   { routes: 40, doors: doorsOf(4, 3, 5, 9) },
-  { routes: 38, doors: doorsOf(3, 3, 5, 4) }
+  { routes: 38, doors: doorsOf(3, 3, 6, 5) }
 ];
 const INVITE_AT_2N = [
-  { routes: 15, doors: doorsOf(1, 1, 1, 2) },
-  { routes: 12, doors: doorsOf(1, 1, 1, 1) },
+  { routes: 15, doors: doorsOf(1, 1, 1, 3) },
+  { routes: 12, doors: doorsOf(1, 1, 1, 2) },
   { routes: 40, doors: doorsOf(4, 3, 5, 9) },
-  { routes: 38, doors: doorsOf(3, 3, 5, 4) }
+  { routes: 38, doors: doorsOf(3, 3, 6, 5) }
 ];
 const invite = (person: string) =>
   runIntent(

@@ -1,36 +1,32 @@
-/**
- * **WHY AN ASK OF THE VAULT WORKER FAILED**, as one error class and the words each kind of failure is said in. Every
- * ask the page makes of the worker refuses with it.
- */
+/** Why an ask of the vault worker failed, as the one error class every ask the page makes of the worker refuses with,
+ * and the words each kind of failure is said in. */
 import { PROOF_CEILING_MS } from './proof-ceiling.js';
 
-/**
- * Why an ask of the vault worker failed: the worker said nothing for the time
- * limit, it stopped, it sent an answer the page could not read, a new worker did
- * not start, or the worker answered with a refusal of its own.
- */
+/** Why an ask of the vault worker failed: no answer in time, it stopped, an unreadable answer, a new worker did not
+ * start, or a refusal of the worker's own. */
 export type VaultAskFailure = 'took-too-long' | 'stopped' | 'unreadable-answer' | 'did-not-start' | 'answered';
 
-/**
- * **EVERY FAILED ASK OF THE VAULT WORKER, ONE CLASS.** `reason` says which kind
- * of failure it was. When the worker answered with a refusal, the message is the
- * worker's own, `name` and `workerName` are the name of the worker's error, and
- * `kind` is how proving material was refused when that was the refusal. The
- * message never says whether anything was sent: that is for the step that
- * asked, which alone knows whether it sent anything before.
- */
+/** Every failed ask of the vault worker; for a refusal of the worker's own, its message, error name, proving-material
+ * refusal kind and its own mark that it sent nothing, as the worker gave them. */
 export class VaultAskFailed extends Error {
   readonly ask: string;
   readonly reason: VaultAskFailure;
   readonly workerName?: string;
   readonly kind?: string;
-  constructor(ask: string, reason: VaultAskFailure, message: string, said: { name?: string; kind?: string } = {}) {
+  readonly nothingWasSent?: true;
+  constructor(
+    ask: string,
+    reason: VaultAskFailure,
+    message: string,
+    said: { name?: string; kind?: string; nothingWasSent?: true } = {}
+  ) {
     super(message);
     this.ask = ask;
     this.reason = reason;
     this.name = said.name ?? 'VaultAskFailed';
     if (said.name !== undefined) this.workerName = said.name;
     if (said.kind !== undefined) this.kind = said.kind;
+    if (said.nothingWasSent === true) this.nothingWasSent = true;
   }
 }
 

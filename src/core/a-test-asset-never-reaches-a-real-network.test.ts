@@ -26,6 +26,7 @@ import {
   testAssetsFor,
   testTokenOn
 } from './assets.js';
+import { HEX64 } from './crypto.js';
 import { NETWORK_IDS, networkRecord } from './networks.js';
 
 afterEach(afterABuildForANetwork);
@@ -327,7 +328,7 @@ describe('§4 what the row says about itself, and what it must not say', () => {
     /* RED WHEN the row stops exercising the same parsing and printing path a real stablecoin will. */
     expect(row.decimals).toBe(6);
     /* RED WHEN the row is identified by anything but its token, or shows anything but its symbol. */
-    expect(row.code).toMatch(/^[0-9a-f]{64}$/);
+    expect(row.code).toMatch(HEX64);
     expect(row.ledger.shielded).toBe(row.code);
     expect(row.symbol).toBe('tUSD');
   });

@@ -1,35 +1,34 @@
-import { describe, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ACCOUNT_KEYS, VAULT_KEYS, moduleAgainstKeys, verifiersIn, type ContractKeys } from './keys-on-disk.js';
 
-/*
- * EACH COMPILED MODULE PINS ITS VERIFIER KEYS (`expectedVk`), AND THE KEYS ON
- * DISK ARE THOSE KEYS: the sha256 of every `keys/*.verifier` is the value its
- * module pins, for the account and for the vault, and no module pins nothing
- * while keys sit beside it. It stands down, saying so, only when a contract
- * has no keys on disk at all.
- */
-for (const c of [ACCOUNT_KEYS, VAULT_KEYS]) {
-  const onDisk = verifiersIn(c.dir).length > 0;
-  if (!onDisk) {
-    console.log(
-      `  NOT CHECKED HERE: no verifier keys are on disk for ${c.name}, so ${c.module} was not pinned against them. \`npm run compact\` then \`npm run compact:vault -- --full\` build them.`
-    );
-  }
-  describe.skipIf(!onDisk)(
-    "A COMPILED MODULE AGAINST THE KEYS ON DISK, the account's then the vault's [needs verifier keys in its keys folder; `npm run compact` then `npm run compact:vault -- --full` build them]",
-    () => {
-      it(`${c.name}: pins a key for every circuit, and every key on disk is the one it pins`, () => {
-        /* RED WHEN a module pins nothing, or pins keys other than the ones on disk, or a key it pins is not there. */
-        expect(Object.keys(c.expectedVk).length).toBeGreaterThan(0);
-        expect(moduleAgainstKeys(c)).toEqual([]);
-      });
-    }
-  );
-}
+import { describe, expect, it } from 'vitest';
+
+import { ACCOUNT_KEYS, type ContractKeys, moduleAgainstKeys, provingKeysHere, VAULT_KEYS } from './keys-on-disk.js';
+
+// Each compiled module pins its verifier keys (`expectedVk`) and the keys on disk are those keys: no module pins nothing
+// while keys sit beside it. Each contract is asked on its own, so a run declared keyless stands down only where told to.
+const ACCOUNT_ON_DISK = provingKeysHere(['account']);
+const VAULT_ON_DISK = provingKeysHere(['vault']);
+
+const agreesWithItsKeys = (c: ContractKeys) => (): void => {
+  it(`${c.name}: pins a key for every circuit, and every key on disk is the one it pins`, () => {
+    /* RED WHEN a module pins nothing, or pins keys other than the ones on disk, or a key it pins is not there. */
+    expect(Object.keys(c.expectedVk).length).toBeGreaterThan(0);
+    expect(moduleAgainstKeys(c)).toEqual([]);
+  });
+};
+
+describe.skipIf(!ACCOUNT_ON_DISK)(
+  "A COMPILED MODULE AGAINST THE KEYS ON DISK, the account's [needs contracts/managed/keys; `npm run compact` builds them]",
+  agreesWithItsKeys(ACCOUNT_KEYS)
+);
+
+describe.skipIf(!VAULT_ON_DISK)(
+  "A COMPILED MODULE AGAINST THE KEYS ON DISK, the vault's [needs contracts/managed-vault/keys; `npm run compact:vault -- --full` builds them]",
+  agreesWithItsKeys(VAULT_KEYS)
+);
 
 describe('the comparison itself, asked of keys written here', () => {
   const sha = (s: string): string => createHash('sha256').update(Buffer.from(s)).digest('hex');

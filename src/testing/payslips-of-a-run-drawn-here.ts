@@ -23,7 +23,6 @@ import type { CompanyWritesAt } from '../db/company-at.js';
 import { versionOf } from '../db/postgres-store.js';
 import type { Payee } from '../midnight/payee-address.js';
 import { buildRun, type PayoutTree } from '../midnight/payout-tree.js';
-import { currentPayoutSeed, type PayoutSeed } from '../midnight/run-keys.js';
 import { vaultDetails } from './vault-details.js';
 
 /** A company as a signer's device holds it to draw and raise: its key, its label, its account now, and its paying state. */
@@ -32,20 +31,15 @@ export interface CompanyHere {
   readonly viewingKey: Hex;
   readonly label: CompanyLabel;
   readonly registry: AssetRegistry;
-  /** The payout seeds, the pay-record key and the asset blinding, opened from the state the company was founded with. */
-  readonly seeds: PayoutSeed[];
+  /** The first pay key and the asset blinding, opened from the state the company was founded with. */
   readonly payKey: Hex;
   readonly assetBlinding: Hex;
 }
 
-/** The payout seeds, pay-record key and asset blinding a run is raised with, opened from the company's sealed first state. */
-export const payingStateOf = (
-  sealedState: Sealed,
-  viewingKey: Hex
-): Pick<CompanyHere, 'seeds' | 'payKey' | 'assetBlinding'> => {
+/** The first pay key and asset blinding a run is raised with, opened from the company's sealed first state. */
+export const payingStateOf = (sealedState: Sealed, viewingKey: Hex): Pick<CompanyHere, 'payKey' | 'assetBlinding'> => {
   const { blinding } = openStateRecord({ sealed: sealedState }, viewingKey);
   return {
-    seeds: [...(blinding.payoutSeeds ?? [])],
     payKey: String(blinding.payRecordKey) as Hex,
     assetBlinding: String(blinding.assetBlinding) as Hex
   };
@@ -133,16 +127,15 @@ export const aLegRaisedHere = async (
   const leg = legOf(run, legChoiceOf(o.asset === undefined ? {} : { asset: o.asset }), c.registry);
   const paid = legEmployees(run, leg);
   const facts = factsOfThePaid(paid, (id) => people.find((p) => p.id === id), c.registry);
-  const identity = { accountId: c.accountId, runId: runIdForLeg(run, leg), epoch: currentPayoutSeed(c.seeds).epoch };
+  const identity = { accountId: c.accountId, runId: runIdForLeg(run, leg), payKeyEpoch: 0 };
   const records = payRecordsOf(run, paid);
-  const { tree } = buildRun(c.seeds, identity, facts, vaultDetails, { key: c.payKey, records }, assetOfLeg(leg));
+  const { tree } = buildRun(identity, facts, vaultDetails, { key: c.payKey, records }, assetOfLeg(leg));
   const company = o.account;
   const raised: PayrollRun = {
     ...run,
     payslips: receiptsOf(
       run,
-      c.seeds,
-      c.payKey,
+      new Map([[0, c.payKey]]),
       { leg, leaves: tree.leaves, closesAt: o.closesAt, company, identity, records },
       { company, label: c.label }
     ),
@@ -159,7 +152,7 @@ export const aLegRaisedHere = async (
         facts,
         records,
         runId: identity.runId,
-        epoch: identity.epoch,
+        payKeyEpoch: identity.payKeyEpoch,
         company
       }
     },

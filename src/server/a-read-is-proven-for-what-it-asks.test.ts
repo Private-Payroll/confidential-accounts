@@ -1,6 +1,7 @@
 /** A read of the company's records is proven for what it asks, from the last head this device checked: over real HTTP with the
  * record tree and directory as the service keeps them, each leaf proven against the root the chain's head binds; the chain is the test's. */
 import { sha256 } from '@noble/hashes/sha2.js';
+import { foundingSeatHere } from 'vaults-web-shared/founding-seat-here.js';
 import { vouchedRunIdentityOf } from 'vaults-web-shared/governed-call-builder.js';
 import { vouchedRunsHere } from 'vaults-web-shared/payroll-rounds-here.js';
 import { type TreeService } from 'vaults-web-shared/record-entered-here.js';
@@ -18,7 +19,6 @@ import {
   directoryHere,
   type DirectoryHereDeps,
   directoryJudge,
-  foundingSeatHere,
   namedHere
 } from 'vaults-web-shared/vault-page-doors.js';
 import { describe, expect, it } from 'vitest';
@@ -47,7 +47,6 @@ import { anchorFunctions, anchorSentInATest } from '../testing/record-tree-doubl
 import { foundingRecordsOver } from '../testing/writes-over-a-send.js';
 import {
   acmeChain,
-  acmeClock,
   acmeDirectoryDeps,
   acmeDirectoryWithItsFold,
   aCompanyOfTwoSeats,
@@ -826,36 +825,6 @@ describe("A DEVICE NEW TO THE COMPANY STARTS FROM THE NEWEST HEAD A PAYROLL RUN'
     const { before: _none, ...noRuns } = after;
     await kept.write(CO, noRuns);
     expect((await kept.read(CO))!.before).toEqual(atN.before);
-  });
-
-  it('A DEVICE THAT STARTED PAST AN OLDER HEAD ANSWERS NONE FOR IT: THE NEWEST HEAD LANDED BY A TIME IS ONE IT CHECKED, OR OLDER THAN WHERE IT STARTED', async () => {
-    const was = acmeClock.now;
-    const HOUR = 60 * 60 * 1000;
-    /* A clock past every batch anchored before: four batches, an hour of block time apart. */
-    const X = Date.now() + 40 * 24 * HOUR;
-    try {
-      for (const [i, t] of [X, X + HOUR, X + 2 * HOUR, X + 3 * HOUR].entries()) {
-        await ADA.entered.enter([await aRecordFiledBy(ADA, `pol_landed_from_s${i}`)]);
-        acmeClock.now = () => t;
-        await anchorTheRecordsHere(throughAView(doorsOf(ADA)));
-      }
-      const read = await recordsHeldHere(
-        doorsOf(ADA, treeServiceOf(serviceSource(apiAs('ada'), CO)), checkedHeadsInMemory()),
-        {}
-      );
-      /* Held by one key, a device new to the company starts at the header before the latest (landed at X plus two hours) and checks
-         from there; the batch landed at X plus an hour is older than where it started, and not among the heads it checked. */
-      expect(read.records.checkedFrom?.by).toBe('latest');
-      const start = read.records.seqOfHead?.(read.records.checkedFrom!.head);
-      expect(typeof start).toBe('number');
-      expect(read.records.seqOfHead?.(acmeChain.landed.at(-3)!.head)).toBeNull();
-      /* RED WHEN: a head older than where this device started is answered as one it did not check, so every honest raise over a newer head is refused. */
-      expect([read.records.newestLandedBy?.(X + HOUR + HOUR / 2), read.records.newestLandedBy?.(X + 2 * HOUR)]).toEqual(
-        ['none', { seq: start }]
-      );
-    } finally {
-      acmeClock.now = was;
-    }
   });
 
   it("A DEVICE THAT STARTED PAST THE FIRST HEADER FINDS IT AMONG EVERY ANCHOR OF THE ACCOUNT'S FIRST BLOCK, WHOSE HISTORY SHOWS ONLY THE LAST", async () => {

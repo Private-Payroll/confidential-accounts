@@ -1,17 +1,13 @@
 // @vitest-environment jsdom
 // @vitest-environment-options {"url":"https://identity.payroll.example/"}
-import { A_PRIVATE_DEPOSIT_IS_ASKED_BY_INTENT } from '../chain/balance-for-page.js';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, waitFor } from '../testing/render.js';
 import { IDBFactory } from 'fake-indexeddb';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-/*
- * **AN ASK THAT REACHES A LOCKED WALLET IS ONE WINDOW.** The whole wallet is mounted here - session, routes, the
- * locked window, the opened screens - over real storage, in a window opened by a page that re-sends its ask each time
- * the wallet says it is listening. Only the browser's passkey call and its verification are stood in for, because a
- * test runner has no authenticator; the passkey call is also what "a passkey was asked for" means below, and the
- * presses counted are the ones this file makes.
- */
+import { A_PRIVATE_DEPOSIT_IS_ASKED_BY_INTENT } from '../chain/balance-for-page.js';
+import { cleanup, fireEvent, render, waitFor } from '../testing/render.js';
+
+// An ask that reaches a locked wallet is one window: the whole wallet mounted over real storage, with only the
+// browser's passkey call and its verification stood in for, as a test runner has no authenticator.
 
 /* The page this wallet is built to answer: a window opened by any other page is answered nothing. */
 vi.hoisted(() => {
@@ -19,14 +15,14 @@ vi.hoisted(() => {
 });
 
 vi.mock('midnight-identity/browser', () => ({
-  ensureBuffer: (): void => {},
+  ensureBuffer: (): void => undefined,
   passkeysAvailable: (): boolean => true,
   createPasskey: vi.fn(),
   usePasskey: vi.fn()
 }));
 
 vi.mock('midnight-identity', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('midnight-identity')>();
+  const actual = await importOriginal<typeof midnightIdentityModule>();
   return { ...actual, verifyRegistration: vi.fn(), verifyAssertion: vi.fn() };
 });
 
@@ -34,26 +30,29 @@ import { Buffer as PolyfillBuffer } from 'buffer/';
 
 (globalThis as { Buffer?: unknown }).Buffer = PolyfillBuffer;
 
-import { usePasskey } from 'midnight-identity/browser';
+import type * as midnightIdentityModule from 'midnight-identity';
 import { verifyAssertion } from 'midnight-identity';
-import type { Passkey } from 'midnight-identity/passkey/verify';
+import { usePasskey } from 'midnight-identity/browser';
 import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
-import { emptyProfile, grantTo, recordRelease } from 'midnight-identity/profile/model';
-import { save } from 'midnight-identity/profile/store';
-import { parseAsk } from 'midnight-identity/profile/request';
-import { Approve } from './approve.js';
-import { chooseSlot } from '../accounts/slot-choice.js';
-import { fingerprintOf } from 'midnight-identity/recovery/pieces';
 import { toBase64Url } from 'midnight-identity/passkey/bytes';
-import { READY_PING } from 'midnight-identity/profile/channel';
+import type { Passkey } from 'midnight-identity/passkey/verify';
 import type { ChannelWindow } from 'midnight-identity/profile/channel';
-import { App } from '../app.js';
-import { SessionProvider, useSession } from '../session.js';
-import { anAskIsApproved, approveBeforeThePasskey, forgetApprovalBeforeThePasskey } from '../framing.js';
-import { ApproveEntry } from './approve-entry.js';
-import { forgetOpenWallet, heldWallets, openWallet } from '../accounts/wallets-held.js';
+import { READY_PING } from 'midnight-identity/profile/channel';
+import { readAccountAddress, readCompanyLabel } from 'midnight-identity/profile/company-label';
+import { emptyProfile, grantTo, recordRelease } from 'midnight-identity/profile/model';
+import { parseAsk } from 'midnight-identity/profile/request';
+import { save } from 'midnight-identity/profile/store';
+import { fingerprintOf } from 'midnight-identity/recovery/pieces';
+
+import { chooseSlot } from '../accounts/slot-choice.js';
 import { savePasskey, saveSecret, saveWalletName } from '../accounts/storage.js';
+import { forgetOpenWallet, heldWallets, openWallet } from '../accounts/wallets-held.js';
+import { App } from '../app.js';
+import { anAskIsApproved, approveBeforeThePasskey, forgetApprovalBeforeThePasskey } from '../framing.js';
 import { rememberSignIn, signedInWalletHere } from '../lib/signed-in-here.js';
+import { SessionProvider, useSession } from '../session.js';
+import { Approve } from './approve.js';
+import { ApproveEntry } from './approve-entry.js';
 
 const ASKER = 'https://app.payroll.example';
 const mockUsePasskey = vi.mocked(usePasskey);
@@ -80,8 +79,15 @@ const passkeyAnswers = (credentialId: string): void => {
     authenticatorData: new Uint8Array(),
     signature: new Uint8Array(),
     userHandle: 'cGVyc29uLTE'
-  } as never);
-  mockVerifyAssertion.mockResolvedValueOnce({ passkey: passkeyFixture(credentialId) } as never);
+  });
+  const passkey = passkeyFixture(credentialId);
+  mockVerifyAssertion.mockResolvedValueOnce({
+    personHandle: passkey.personHandle,
+    signCount: passkey.signCount,
+    userVerified: true,
+    backedUpNow: passkey.backedUpNow,
+    passkey
+  });
 };
 
 const putWallet = async (name: string, credentialId: string | null) => {
@@ -107,26 +113,36 @@ const ask = (kind: string, over: Record<string, unknown> = {}): Record<string, u
 
 /* The page that opened this window: it keeps what the wallet posts, and sends its ask whenever the wallet says it is
  * listening, as the asking side does. */
+/** One field of a value of unknown shape, or undefined where it is not an object. */
+const fieldOf = (value: unknown, field: string): unknown =>
+  typeof value === 'object' && value !== null ? Reflect.get(value, field) : undefined;
+
 let posted: unknown[] = [];
 let asking: Record<string, unknown> | null = null;
 const page = {
   postMessage: (message: unknown) => {
     posted.push(message);
-    if ((message as { schema?: unknown }).schema === READY_PING && asking !== null) {
+    if (fieldOf(message, 'schema') === READY_PING && asking !== null) {
       const sending = asking;
       setTimeout(() => send(sending), 0);
     }
   }
 };
-const send = (data: unknown): void => {
+function send(data: unknown): void {
   const event = new Event('message');
   Object.defineProperties(event, { data: { value: data }, origin: { value: ASKER }, source: { value: page } });
   window.dispatchEvent(event);
+}
+
+/* A message the asking page posts from `source`, as the browser hands it to a window's listeners. */
+const fromThePage = (source: object, data: unknown): MessageEvent => {
+  const event = new MessageEvent('message', { data, origin: ASKER });
+  Object.defineProperty(event, 'source', { value: source });
+  return event;
 };
 const answers = (schema: string): unknown[] =>
   posted.filter((m) => {
-    const said = m as { schema?: unknown; payload?: { schema?: unknown } };
-    return said.schema === schema || said.payload?.schema === schema;
+    return fieldOf(m, 'schema') === schema || fieldOf(fieldOf(m, 'payload'), 'schema') === schema;
   });
 const RESPONSE = 'midnight-identity/disclosure-response/v1';
 const REFUSED = 'midnight-identity/disclosure-refused/v1';
@@ -142,10 +158,10 @@ const mount = (theAsk: Record<string, unknown>) => {
 };
 const theWindow = async (kind: string): Promise<HTMLButtonElement> => {
   await waitFor(() => expect(document.querySelector(`[data-ask-window="${kind}"]`)).not.toBeNull());
-  return document.querySelector('[data-approve-window]') as HTMLButtonElement;
+  return document.querySelector<HTMLButtonElement>('[data-approve-window]')!;
 };
 const press = (selector: string): void => {
-  fireEvent.click(document.querySelector(selector) as HTMLElement);
+  fireEvent.click(document.querySelector<HTMLElement>(selector)!);
 };
 
 beforeEach(() => {
@@ -203,7 +219,7 @@ describe('an ask that reaches a locked wallet is one window', () => {
     await waitFor(() => expect(document.querySelector('[data-passkey-again]')).not.toBeNull());
     /* RED WHEN: a cancelled passkey declines the ask or leaves the window, so the page must ask again. */
     expect(document.querySelector('[data-ask-window="sign-in"]')).not.toBeNull();
-    expect((document.querySelector('[data-approve-window]') as HTMLButtonElement).disabled).toBe(false);
+    expect(document.querySelector<HTMLButtonElement>('[data-approve-window]')!.disabled).toBe(false);
     expect(answers(RESPONSE)).toHaveLength(0);
     expect(answers(REFUSED)).toHaveLength(0);
     passkeyAnswers('cred-a');
@@ -354,7 +370,7 @@ describe('the list of wallets appears only at the first sign-in', () => {
     /* RED WHEN: a record with no wallet place opens a wallet without letting the person choose. */
     expect(document.querySelectorAll('[data-wallet-choice]')).toHaveLength(2);
     /* RED WHEN: the list's first choice is not the wallet the old record names, which this browser can read before any passkey. */
-    expect((document.querySelector(`[data-wallet-choice="${second.id}"]`) as HTMLInputElement).checked).toBe(true);
+    expect(document.querySelector<HTMLInputElement>(`[data-wallet-choice="${second.id}"]`)!.checked).toBe(true);
     press(`[data-wallet-choice="${second.id}"]`);
     passkeyAnswers('cred-b');
     fireEvent.click(approve);
@@ -373,7 +389,7 @@ describe('a payment this wallet cannot read', () => {
         received.push(message);
       }
     };
-    const view = {
+    const view: ChannelWindow = {
       opener: asker,
       addEventListener: (_t: string, h: (e: MessageEvent) => void) => {
         handlers.push(h);
@@ -381,7 +397,7 @@ describe('a payment this wallet cannot read', () => {
       removeEventListener: () => {
         /* torn down by cleanup */
       }
-    } as unknown as ChannelWindow;
+    };
     await putWallet('Everyday', 'cred-a');
     render(
       <SessionProvider>
@@ -403,10 +419,10 @@ describe('a payment this wallet cannot read', () => {
       vault: 'aa'.repeat(32),
       transaction: 'AAAA'
     });
-    for (const h of handlers) h({ source: asker, origin: ASKER, data: payment } as unknown as MessageEvent);
+    for (const h of handlers) h(fromThePage(asker, payment));
     await waitFor(() => expect(document.querySelector('[data-balance-refused]')).not.toBeNull());
     /* RED WHEN: a payment this wallet could not read can still be approved, or the page is not told. */
-    expect((document.querySelector('[data-approve-window]') as HTMLButtonElement).disabled).toBe(true);
+    expect(document.querySelector<HTMLButtonElement>('[data-approve-window]')!.disabled).toBe(true);
     expect(received).toContainEqual({ schema: REFUSED, reason: 'unreadable' });
     expect(mockUsePasskey).not.toHaveBeenCalled();
   });
@@ -415,8 +431,8 @@ describe('a payment this wallet cannot read', () => {
 describe('what the window shows, and what the opened wallet still refuses', () => {
   it('a window asked to pay for a private deposit the page built refuses it before any passkey, and offers no passkey', async () => {
     const handlers: ((event: MessageEvent) => void)[] = [];
-    const asker = { postMessage: () => {} };
-    const view = {
+    const asker = { postMessage: () => undefined };
+    const view: ChannelWindow = {
       opener: asker,
       addEventListener: (_t: string, h: (e: MessageEvent) => void) => {
         handlers.push(h);
@@ -424,20 +440,21 @@ describe('what the window shows, and what the opened wallet still refuses', () =
       removeEventListener: () => {
         /* torn down by cleanup */
       }
-    } as unknown as ChannelWindow;
+    };
     const VAULT = 'aa'.repeat(32);
     const TOKEN = '02'.repeat(32);
-    const ledger = async () =>
-      ({
-        Transaction: {
-          deserialize: () => ({
-            intents: new Map([[1, { actions: [{ address: VAULT, entryPoint: 'deposit' }] }]]),
-            guaranteedOffer: { inputs: [], transients: [], outputs: [{ contractAddress: VAULT }] },
-            imbalances: (s: number) => new Map(s === 0 ? [[{ tag: 'shielded', raw: TOKEN }, -2500n]] : [])
-          })
-        }
-      }) as never;
-    const CO = 'co_1f2e3d4c5b6a79880a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f6071';
+    const ledger = async () => ({
+      Transaction: {
+        deserialize: () => ({
+          intents: new Map([
+            [1, { actions: [{ address: VAULT, entryPoint: 'deposit', communicationCommitment: '0c'.repeat(33) }] }]
+          ]),
+          guaranteedOffer: { inputs: [], transients: [], outputs: [{ contractAddress: VAULT }] },
+          imbalances: (s: number) => new Map(s === 0 ? [[{ tag: 'shielded', raw: TOKEN }, -2500n]] : [])
+        })
+      }
+    });
+    const CO = readCompanyLabel('co_1f2e3d4c5b6a79880a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f6071')!;
     await putWallet('Everyday', 'cred-a');
     render(
       <SessionProvider>
@@ -446,7 +463,7 @@ describe('what the window shows, and what the opened wallet still refuses', () =
           entry={null}
           view={view}
           port={localStorage}
-          readLabel={async () => ({ of: 'carries', label: CO }) as never}
+          readLabel={async () => ({ of: 'carries' as const, label: CO })}
           readLedger={ledger}
         />
       </SessionProvider>
@@ -457,12 +474,12 @@ describe('what the window shows, and what the opened wallet still refuses', () =
       vault: VAULT,
       transaction: 'AAAA'
     });
-    for (const h of handlers) h({ source: asker, origin: ASKER, data: payment } as unknown as MessageEvent);
+    for (const h of handlers) h(fromThePage(asker, payment));
     /* RED WHEN: a private deposit the page built, its coin chosen by the page, can be approved and paid: this wallet makes a private deposit whole, asked by intent. */
     await waitFor(() => expect(document.body.textContent).toContain(A_PRIVATE_DEPOSIT_IS_ASKED_BY_INTENT));
     expect(document.querySelector('[data-leaving-amount]')).toBeNull();
     expect(document.querySelector('[data-leaving-token]')?.textContent ?? '').not.toContain(TOKEN);
-    expect((document.querySelector('[data-approve-window]') as HTMLButtonElement | null)?.disabled ?? true).toBe(true);
+    expect(document.querySelector<HTMLButtonElement>('[data-approve-window]')?.disabled ?? true).toBe(true);
   });
 
   it('a wallet chosen from the list that did not sign in to the page gives nothing after the passkey, and says why there', async () => {
@@ -526,23 +543,23 @@ describe('a wallet picked from the list is kept for the page', () => {
     await putWallet('Everyday', 'cred-a');
     mount(ask('keyring'));
     await theWindow('keyring');
-    const bar = document.querySelector('[data-ask-actions]') as HTMLElement;
+    const bar = document.querySelector<HTMLElement>('[data-ask-actions]')!;
     /* RED WHEN: the window's buttons scroll out of the frame below its warnings. */
     expect(bar.className.split(' ')).toContain('sticky');
     expect(bar.contains(document.querySelector('[data-approve-window]'))).toBe(true);
     expect(bar.contains(document.querySelector('[data-decline]'))).toBe(true);
     /* RED WHEN: a warning that must be read before Approve sits below the buttons instead of above them. */
-    const warning = document.querySelector('[data-warning]') as HTMLElement;
+    const warning = document.querySelector<HTMLElement>('[data-warning]')!;
     expect(warning.compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });
 
 describe('a key approved in the window is given at once only when nothing warns', () => {
   const NOW = 1_755_000_000_000;
-  const CO = 'co_1f2e3d4c5b6a79880a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f6071';
-  const ACCOUNT = 'dbe119a304f8e7ea882353435c1d536cf2faf4298236a9aae77670e750af65c8';
+  const CO = readCompanyLabel('co_1f2e3d4c5b6a79880a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f6071')!;
+  const ACCOUNT = readAccountAddress('dbe119a304f8e7ea882353435c1d536cf2faf4298236a9aae77670e750af65c8')!;
   const carries = async (account: string) =>
-    (account === ACCOUNT ? { of: 'carries', label: CO } : { of: 'no-account' }) as never;
+    account === ACCOUNT ? { of: 'carries' as const, label: CO } : { of: 'no-account' as const };
   const secret = newSecret();
   const identity = identityFromSecret(secret);
   const wire = (kind: 'unlock' | 'keyring', nonce: string) => ({
@@ -565,7 +582,7 @@ describe('a key approved in the window is given at once only when nothing warns'
         received.push(message);
       }
     };
-    const view = {
+    const view: ChannelWindow = {
       opener: asker,
       addEventListener: (_t: string, h: (e: MessageEvent) => void) => {
         handlers.push(h);
@@ -573,7 +590,7 @@ describe('a key approved in the window is given at once only when nothing warns'
       removeEventListener: () => {
         /* torn down by cleanup */
       }
-    } as unknown as ChannelWindow;
+    };
     approveBeforeThePasskey(parseAsk(data, ASKER, NOW));
     render(
       <Approve
@@ -586,8 +603,8 @@ describe('a key approved in the window is given at once only when nothing warns'
         embedder={ASKER}
       />
     );
-    for (const h of handlers) h({ source: asker, origin: ASKER, data } as unknown as MessageEvent);
-    const given = () => received.filter((m) => (m as { schema?: unknown }).schema !== READY_PING);
+    for (const h of handlers) h(fromThePage(asker, data));
+    const given = () => received.filter((m) => fieldOf(m, 'schema') !== READY_PING);
     return { given };
   };
   const keyWentTo = async (origin: string) => {
@@ -600,8 +617,8 @@ describe('a key approved in the window is given at once only when nothing warns'
           at: NOW - 1000,
           nonce: 'earlier',
           recipient: { origin, name: 'Elsewhere', rdns: 'example.elsewhere' },
-          company: CO as never,
-          account: ACCOUNT as never
+          company: CO,
+          account: ACCOUNT
         },
         NOW
       )
@@ -692,7 +709,7 @@ describe('a sign-in approved in the window waits when the address it would give 
         received.push(message);
       }
     };
-    const view = {
+    const view: ChannelWindow = {
       opener: asker,
       addEventListener: (_t: string, h: (e: MessageEvent) => void) => {
         handlers.push(h);
@@ -700,17 +717,17 @@ describe('a sign-in approved in the window waits when the address it would give 
       removeEventListener: () => {
         /* torn down by cleanup */
       }
-    } as unknown as ChannelWindow;
+    };
     approveBeforeThePasskey(parseAsk(data, ASKER, NOW));
     render(
       <Approve identity={identity} secret={secret} port={localStorage} view={view} now={() => NOW} embedder={ASKER} />
     );
-    for (const h of handlers) h({ source: asker, origin: ASKER, data } as unknown as MessageEvent);
+    for (const h of handlers) h(fromThePage(asker, data));
     await waitFor(() => expect(document.querySelector('[data-wallet-shared]')).not.toBeNull());
     await new Promise((r) => {
       setTimeout(r, 300);
     });
     /* RED WHEN: a sign-in is answered at once with an address another site already has, before the person has seen that. */
-    expect(received.filter((m) => (m as { schema?: unknown }).schema !== READY_PING)).toEqual([]);
+    expect(received.filter((m) => fieldOf(m, 'schema') !== READY_PING)).toEqual([]);
   });
 });

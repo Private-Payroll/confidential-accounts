@@ -1,29 +1,15 @@
 import type { Identity, Secret } from 'midnight-identity/keys/derivation';
-import type { ActIntent } from 'midnight-identity/profile/request';
 import type { RelayLabel, StepAt } from 'midnight-identity/profile/channel';
 import type { ReadKeysReleased } from 'midnight-identity/profile/read-keys-release';
+import type { ActIntent } from 'midnight-identity/profile/request';
+
 import type { Keyring } from '../../../../packages/web-shared/src/keyring-blob.js';
+import type { FeeSource, InvitationSource } from '../../../../packages/web-shared/src/records-source.js';
 import type { HeldKeyring } from '../keyring/held-keyring.js';
 import type { StepViews, StraightDoor, ViewFor } from './step-views.js';
-import type {
-  CreationSource,
-  FeeSource,
-  InvitationSource
-} from '../../../../packages/web-shared/src/records-source.js';
 
-/**
- * WHAT ONE ACTION IS, FOR THE WALLET THAT RUNS IT.
- *
- * An action is three fixed lists and nothing else: what the window shows
- * before the passkey, what is checked after it, and its steps. Each line shown
- * is marked by whose words it is: this wallet's own read that needs no seed,
- * only the page's words, or the action's own account of what it does or checks.
- * What is checked runs with the opened
- * wallet before any step, and a check that does not hold builds nothing. Each
- * step builds its transactions itself and hands each to the page to send; the
- * page's answer means only that it was handed to the service, so a step that
- * needs to know what landed reads the chain for itself.
- */
+/* What one action is for the wallet that runs it: what the window shows before the passkey, what is checked after it, and its steps.
+ * Each step hands its transactions to the page; the page's answer means only that the service has them, so a step that needs what landed reads the chain. */
 
 /** Words on a screen: a key into the wallet's language files, and what goes into it. */
 export interface Words {
@@ -49,21 +35,15 @@ export interface Held {
   readonly account?: number;
 }
 
-/**
- * THIS WALLET'S OWN RECORD OF A COMPANY, as the action reads it: whether it drew the company's label itself. Kept in
- * this wallet's own storage, never read from the page. The account a company is pinned to is kept in the person's
- * saved keys and read and written only through `company-pin.ts`.
- */
+/** This wallet's own record of a company, kept in its own storage and never read from the page; the account a company is pinned to is read only through `company-pin.ts`. */
 export interface WalletRecord {
   /** Whether this wallet released a key for `label` before the company had any account: it drew the label. */
   drewTheLabel(label: string): boolean;
 }
 
 /**
- * A step that finds what it acts on is not what this wallet can stand behind: it builds nothing more, and the action
- * stops with these words on the window, as a check after the passkey that did not hold. `code`, when the step names
- * one, is the kind of refusal: a short code of lower-case words that the stop carries to the page with the words' key,
- * never their values.
+ * A step found that what it acts on is not what this wallet can stand behind: the action stops with `words` on the window.
+ * `code`, when given, is a short code of lower-case words that the stop carries to the page with the words' key and never their values.
  */
 export class StepRefused extends Error {
   readonly words: Words;
@@ -77,23 +57,20 @@ export class StepRefused extends Error {
 }
 
 /**
- * The kind of an error as a refusal's code: its class name in lower-case words joined by hyphens (`NothingToApprove`
- * is `nothing-to-approve`), or `error` for a name that makes none. Only the class is read, never its message, so no
- * secret, key, address or amount reaches the page's report through it.
+ * An error's class name as a refusal's code, in lower-case words joined by hyphens, or `error` for a name that makes none;
+ * its message is never read, so no secret, key, address or amount reaches the page through it.
  */
 export const codeOfError = (e: unknown): string => {
-  const name = String((e as { name?: unknown } | null)?.name ?? '');
+  const name = String(
+    (typeof e === 'object' || typeof e === 'function') && e !== null && 'name' in e ? (e.name ?? '') : ''
+  );
   const code = name.replace(/([a-z0-9])([A-Z])/gu, '$1-$2').toLowerCase();
   return /^[a-z]+(?:-[a-z]+){0,7}$/u.test(code) ? code : 'error';
 };
 
 /**
- * THE PERSON'S SAVED KEYS, FOR A STEP THAT READS OR CHANGES THEM. `open` opens the sealed copy the page handed in,
- * once, and throws `ActionStopped` (`keys-did-not-open`, `older-keys`) for one this wallet refuses. `keep` applies
- * `change` to the saved keys held at that moment, seals the result one write on and hands it to the page in turn with
- * the transactions; it resolves once the page says the service kept them, and throws `ActionStopped` (`keep-refused`,
- * `no-keep-answer`) and stops the action otherwise. A change that drops or alters a seat already held is refused and
- * fails the step. A step keeps the saved keys before it hands over a transaction that needs them kept.
+ * The person's saved keys for a step that reads or changes them: `open` opens the sealed copy the page handed in once, and `keep` seals a change one write on and hands it to the page.
+ * @throws ActionStopped (`keys-did-not-open`, `older-keys`, `keep-refused`, `no-keep-answer`); a change that drops or alters a seat already held fails the step.
  */
 export interface ActKeyring {
   open(): HeldKeyring;
@@ -101,12 +78,8 @@ export interface ActKeyring {
 }
 
 /**
- * What a step is given: the action, the opened wallet, where it is, how to hand a transaction over, its one view of a
- * company and the asks made before there is one, and the person's saved keys when the ask carried them. A step makes
- * no call to the service of its own: every one goes through its view or a named ask.
- *
- * **A STEP TAKEN UP AGAIN WORKS OUT WHAT IS DONE FROM THE CHAIN**, never from the counts an earlier run of the action
- * ended with: a transaction the page refused or did not answer was still handed to it, and may still land.
+ * What a step is given: the action, the opened wallet, where it is, how to hand a transaction over, its one view of a company and the asks made before there is one, and the saved keys.
+ * A step taken up again works out what is done from the chain, never from an earlier run's counts: a transaction the page refused or left unanswered may still land.
  */
 export interface StepContext {
   readonly intent: ActIntent;
@@ -120,60 +93,32 @@ export interface StepContext {
   /** Aborted when the person presses Stop or the action runs out of time. A step stops building when it is. */
   readonly signal: AbortSignal;
   /**
-   * Hands one built transaction to the page and resolves once the page says it
-   * handed it to the service. Throws `ActionStopped` if the page refused it,
-   * did not answer in time, or the action was stopped first. After a refusal or
-   * no answer, every later call throws too and the action stops at this step,
-   * whatever the step does with the error. Calls are handed over one at a time:
-   * each waits for the page's answer to the one before. `label` says what the
-   * transaction is for, from the action's list in `act-intents.ts`, and carries
-   * a second transaction sent in the same request. Before it is handed over, the
-   * step's views read the company again (the runner's gate): a change by another
-   * signer hands nothing over and stops the action.
+   * Hands one built transaction to the page and resolves once the page says it handed it to the service; `label`, from `act-intents.ts`, says what it is for and carries a second transaction in the same request.
+   * @throws ActionStopped if the page refused it, did not answer in time or the action was stopped first, and then every later call throws too; the views read the company again first, and another signer's change hands nothing over.
    */
   relay(transaction: string, label?: RelayLabel): Promise<void>;
   /**
-   * The step's one view of a company: the step names the company, the doors it reads who holds it through and how the
-   * view reads which records the anchor holds, and the runner builds the view over its calls for this step. Everything
-   * the step reads of the company is read once through it, and every write it makes is checked first; it ends with the
-   * step.
+   * The step's one view of a company, built by the runner over its calls: the step names the company, the doors it reads who holds it through and how it reads which records the anchor holds.
+   * Everything the step reads of the company is read once through it and every write is checked first; it ends with the step.
    */
   readonly viewFor: ViewFor;
-  /**
-   * The invitations the step asks about before it is one of the company's members, made over the runner's calls for this step
-   * with no view and no check of the company first: their offers, acceptances, seats and the directory of the company
-   * one names.
-   */
+  /** The invitations the step asks about before it is one of the company's members, with no view and no check of the company first: their offers, acceptances, seats and the company's directory. */
   readonly invitations: InvitationSource;
-  /** The company being created, asked over the runner's calls for this step before its records are anyone's: its pay key and the proposal that raises it. */
-  readonly creation: CreationSource;
   /**
-   * Says, before the step sends it, that the first of `sends` to go (each named exactly: a proposal's step or a vault's
-   * start written through the view, a call by its path, or a call sent straight to the chain by its circuit and contract) moves who
-   * holds the company, and how (`move`): once that send is handed over, the step's views expect the holders they last
-   * checked moved by `move` and by nothing else, so the step's next write is not refused as another signer's change,
-   * and a change by another signer at the same time still is. A send that goes nowhere drops the move.
+   * Says, before the step sends it, that the first of `sends` to go moves who holds the company, and how (`move`), so the views expect exactly that move and the step's next write is not refused as another signer's change.
+   * Each send is named exactly: a proposal's step or a vault's start written through the view, a call by its path, or a call sent straight to the chain by its circuit and contract. A send that goes nowhere drops the move.
    */
   readonly movesWhoHolds: StepViews['movesWhoHolds'];
   /**
-   * The runner's one door for a transaction this wallet sends itself (`send`), into a vault (`into`) or not: the
-   * step's views read the company again first, and again when the send calls `door.ready()` after a wait, and the
-   * send counts as handed over once it calls `door.handedOver()`. A change by another signer, or a vault the account
-   * no longer adopts, throws before anything is sent and stops the action. `into` names every vault a call of the
-   * transaction deposits into, and `calls` every chain call it carries, in order, for the moves the step declared for
-   * them; a deposit is sent only into a vault the account adopts both as read and as those calls move it.
+   * The runner's one door for a transaction this wallet sends itself, into a vault (`into`, every vault it deposits into) or not: the views read the company again first and after `door.ready()`, and `door.handedOver()` counts it handed over.
+   * `calls` names every chain call it carries, in order, for the moves the step declared; a deposit goes only into a vault the account adopts as read and as those calls move it, and another signer's change throws before anything is sent.
    */
   sendStraight<T>(
     send: (door: StraightDoor) => Promise<T>,
     into?: readonly { readonly vault: string }[],
     calls?: readonly { readonly circuit: string; readonly contract: string }[]
   ): Promise<T>;
-  /**
-   * Says that this wallet has itself handed one transaction to the chain or to the company's own service, without the
-   * page (`sentFromTheOwnWallet`). The page cannot see such a send, so without this an action that stops after one
-   * would end saying nothing was handed over, and a person who believed it could raise the same payment twice. Each
-   * one counts as handed over and not confirmed when the action stops, and closes `confirm` like a relay does.
-   */
+  /** Says that this wallet itself handed one transaction to the chain or to the company's own service without the page, which cannot see it; it counts as handed over and not confirmed when the action stops, and closes `confirm` like a relay. */
   sentByTheWallet(): void;
   /**
    * Says that this wallet read the chain and found there the call it last handed the page that the page did not answer
@@ -182,43 +127,23 @@ export interface StepContext {
   seenOnTheChain(): void;
   /** Adds to what the action's end tells the page: only the parts the action's entry lists, all of them public. */
   tell(outcome: Readonly<Record<string, string | number>>): void;
-  /**
-   * Hands the page, at the end of an action that ends done, the read keys a reader's grant in force wraps to it, for
-   * the action's one company. Only the `reader-keys` action's end carries them; the page refuses them on any other.
-   * A later call replaces an earlier one.
-   */
+  /** Hands the page, at the end of an action that ends done, the read keys a reader's grant in force wraps to it, for the action's one company; only the `reader-keys` action's end carries them, and a later call replaces an earlier one. */
   releaseReadKeys(keys: ReadKeysReleased): void;
-  /**
-   * Words the wallet's own window shows when the action ends done, such as a fingerprint the person reads out or an
-   * invitation's link to send. They stay in the wallet: nothing of them is sent to the page. Each call adds its words
-   * after those of the calls before it.
-   */
+  /** Words the wallet's own window shows when the action ends done, such as a fingerprint to read out or an invitation's link; they stay in the wallet and each call adds its words after the earlier ones. */
   show(words: Words): void;
   /**
-   * Shows the person, in this window, what a step read with the seat's keys that the approval is about (a spending
-   * policy's terms, whose seat a removal takes), and resolves once they press Confirm. It is the one place an action
-   * waits on the person after the passkey: no second passkey, a button. It is asked at most once in an action, and
-   * only before anything is handed over to be sent or written; asked again, or after a hand-over, it throws
-   * `ActionStopped` and the action stops. Throws `ActionStopped` when the person presses Stop instead, or the action is stopped or runs out of
-   * time while it waits, so nothing after it is built, signed or sent. A step signs exactly the value it showed: it
-   * never reads that value again between showing it and signing it.
+   * Shows the person, in this window, what a step read with the seat's keys that the approval is about, and resolves once they press Confirm: the one wait on the person after the passkey, with no second passkey.
+   * It is asked at most once in an action and only before anything is handed over, else it throws `ActionStopped`, as it does when the person presses Stop or the action stops while it waits; a step signs exactly the value it showed.
    */
   confirm(lines: readonly Words[]): Promise<void>;
   /**
-   * Asks the person, in this window, whether this wallet pays a network fee from their own DUST, showing the fee
-   * (`fee`, in SPECKs), and resolves true only when they press its button. The one question that may come after a
-   * hand-over: a no holds for the rest of the action, and a yes pays every later fee no larger than `fee`; a larger
-   * one is asked again. A window that cannot ask resolves false. Throws `ActionStopped` when the action is stopped or
-   * runs out of time while it waits. Absent where no window runs the action: nothing is paid.
+   * Asks the person, in this window, whether this wallet pays a network fee (`fee`, in SPECKs) from their own DUST, and resolves true only when they press its button; a no holds for the rest of the action, a yes pays every later fee no larger than `fee`.
+   * A window that cannot ask resolves false. @throws ActionStopped when the action is stopped or runs out of time while it waits.
    */
   confirmFee?(lines: readonly Words[], fee?: bigint): Promise<boolean>;
   /** The fee routes of our service, through the page, for a call whose fee alone it is asked to pay. Absent in a run with no page. */
   readonly fees?: FeeSource;
-  /**
-   * Names the write of this person's entry in the network's private registry as owed: the run calls `write` once,
-   * after the action's last step has passed and before its end is answered, within a time limit. Whatever the write
-   * does, throws or takes, never changes how the action ends. A later call replaces an earlier one.
-   */
+  /** Names the write of this person's entry in the network's private registry as owed: the run calls `write` once after the last step has passed, within a time limit, and whatever it does never changes how the action ends. */
   registryEntryOwed?(write: (context: StepContext) => Promise<void>): void;
   /** The person's saved keys, or null when the ask carried none. */
   readonly keyring: ActKeyring | null;

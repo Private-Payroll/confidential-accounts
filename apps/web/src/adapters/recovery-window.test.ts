@@ -10,11 +10,12 @@ import type * as FilingJudgeModule from './filing-judge.js';
 import { aViewOf } from './page-view.test-support.js';
 import type * as VaultPrivateMoneyModule from './vault-private-money.js';
 
+const LABEL = `co_${'c1'.repeat(32)}`;
 /* The recovery window's read on the page: the shared reader, which the wallet also calls, is handed the company's records
    through the opening's view and nothing else; the keyring, the seat and the reader are stood in for. */
 const COMPANY = 'c-1';
 const kr = vi.hoisted(() => ({
-  named: { companyLabel: 'label-1', contractAddress: 'c0'.repeat(32) } as unknown,
+  named: { companyLabel: `co_${'c1'.repeat(32)}`, contractAddress: 'c0'.repeat(32) } as unknown,
   seat: null as unknown,
   reach: null as RecoveryWindowHereModule.WindowReach | null
 }));
@@ -71,7 +72,7 @@ async function load() {
 const key = (n: number): Hex => n.toString(16).padStart(64, '0') as Hex;
 const HERE = {
   leaf: '01'.padEnd(64, '0'),
-  company: 'label-1',
+  company: LABEL,
   account: 'c0'.repeat(32),
   viewingKey: {},
   opened: { signers: [] },

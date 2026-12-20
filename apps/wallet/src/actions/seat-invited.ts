@@ -2,7 +2,6 @@
  * A signer invited by address takes the seat from their own wallet: it opens the offer, finds a free seat, proves
  * `seatInvited` with the address's coin key, and asks to be admitted; the coin key and the seat's secrets never leave it.
  */
-import { encodeContractAddress } from '@midnight-ntwrk/compact-runtime';
 import { ZswapSecretKeys } from '@midnightntwrk/ledger-v9';
 import { x25519 } from '@noble/curves/ed25519.js';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
@@ -24,8 +23,7 @@ import {
   withSeatSetAside
 } from '../../../../packages/web-shared/src/keyring-blob.js';
 import { signerMaterialOf } from '../../../../packages/web-shared/src/private-state.js';
-import { retiredInTheDirectory } from '../../../../packages/web-shared/src/role-change-on-device.js';
-import { fromHex, type Hex, signingPublicKeyOf, toHex } from '../../../../src/core/crypto.js';
+import { fromHex, type Hex, HEX64, signingPublicKeyOf, toHex } from '../../../../src/core/crypto.js';
 import {
   acceptanceProofOf,
   invitationIdOf,
@@ -39,6 +37,7 @@ import { rightsRecordFor } from '../../../../src/core/seat-rights.js';
 import type { PendingSignerPayload } from '../../../../src/core/types.js';
 import { messageOf } from '../../../../src/core/what-was-thrown.js';
 import { watchFor } from '../keyring/nothing-secret-crosses.js';
+import { sealingKeyOfSeat } from '../keyring/own-copy-opener.js';
 import { seatAt } from '../keyring/seat-at.js';
 import { heldAt } from './claim-by-address.js';
 import { pinnedFor } from './company-pin.js';
@@ -48,7 +47,6 @@ import { seated } from './holders-moved-here.js';
 import { pinnedAndOwedHere } from './seat-invited-pinned.js';
 import { fieldOf, isSealed, refuse, type SeatInvitedReach, why } from './seat-invited-reach.js';
 import {
-  directoryServed,
   isByAddress,
   leafOfKept,
   leafTheChainLeft,
@@ -83,8 +81,8 @@ const refusedIn = (read: readonly AccountRoleEntry[] | Words): read is Words => 
  */
 export function seatInvitedAction(reach: SeatInvitedReach): ActionDefinition {
   /*
-   * The first seat number whose pay-key slot is empty, that no other kept seat holds, and whose leaf (at the invitation's
-   * rights or at all vaults) and signing key no entry of the company's directory names, retired seats included.
+   * The first seat number no other kept seat holds, and whose leaf (at the invitation's rights or at all vaults) and
+   * signing key no entry of the company's directory names, retired seats included.
    */
   const freeSeatOf = async <T extends Tried>(
     ctx: StepContext,
@@ -92,25 +90,26 @@ export function seatInvitedAction(reach: SeatInvitedReach): ActionDefinition {
     mine: readonly T[],
     keptByAnother: ReadonlySet<string>
   ): Promise<T | undefined> => {
-    const account = readAccountAddress(ctx.intent.fields['account'])!;
-    const label = readCompanyLabel(ctx.intent.fields['company'])!;
-    const chain = reach.chain();
-    if (chain.roles === undefined) return refuse('no-slots');
-    const slotKeyOf = await reach.payKeyWrapKeyOf();
-    const accountBytes = encodeContractAddress(account);
-    const slots = mine.map((d) => toHex(slotKeyOf(accountBytes, fromHex(d.signingSecret), 0n)).toLowerCase());
-    const read = await chain.roles(account, label, slots);
-    if (refusedIn(read)) throw new StepRefused(read);
-    const filled = new Set(read.filter((r) => r.value !== null).map((r) => r.key.toLowerCase()));
     const named = await namedByTheCompany(ctx, o, mine);
     return mine.find(
-      (d, n) =>
-        !filled.has(slots[n]!) &&
+      (d) =>
         !keptByAnother.has(signingPublicKeyOf(d.signingSecret).toLowerCase()) &&
         !named.has(d.leaf) &&
         !named.has(d.leafAtAll) &&
         !named.has(signingPublicKeyOf(d.signingSecret).toLowerCase())
     );
+  };
+
+  /** Whether the account holds a retirement mark for `leaf`, which only a carried removal of that seat writes. */
+  const removalCarriedOf = async (ctx: StepContext, leaf: string): Promise<boolean> => {
+    const account = readAccountAddress(ctx.intent.fields['account'])!;
+    const label = readCompanyLabel(ctx.intent.fields['company'])!;
+    const chain = reach.chain();
+    if (chain.roles === undefined) return refuse('removal-not-filed');
+    const key = toHex((await reach.retiredSeatKeyOf())(fromHex(leaf))).toLowerCase();
+    const read = await chain.roles(account, label, [key]);
+    if (refusedIn(read)) throw new StepRefused(read);
+    return read.some((r) => r.key.toLowerCase() === key && r.value !== null);
   };
 
   const stepsFor = (): readonly ActionStep[] => {
@@ -127,7 +126,7 @@ export function seatInvitedAction(reach: SeatInvitedReach): ActionDefinition {
       const label = readCompanyLabel(f['company']);
       const account = readAccountAddress(f['account']);
       const token = f['token'] as Hex | undefined;
-      if (label === null || account === null || token === undefined || !/^[0-9a-f]{64}$/u.test(token))
+      if (label === null || account === null || token === undefined || !HEX64.test(token))
         return refuse('not-a-company');
       /* A label this wallet pinned to another account is refused before anything is read or derived for this one. */
       const pin = pinnedFor(ctx, label);
@@ -220,7 +219,7 @@ export function seatInvitedAction(reach: SeatInvitedReach): ActionDefinition {
       const onChain = new Set(holders.seats.map((x) => x.toLowerCase()));
       const held: Keyring = ctx.keyring?.open().read() ?? { accounts: {} };
       const left = leafTheChainLeft(held.accounts[company], onChain, scheme);
-      setAside = left !== null && retiredInTheDirectory(company, await directoryServed(ctx, company), left);
+      setAside = left !== null && (await removalCarriedOf(ctx, left));
       if (left !== null && !setAside) return refuse('removal-not-filed');
       const took =
         (await reach.builder().invitedSeats({ account, indexer: reach.chain().indexer, proposals: [proposal] }))[
@@ -397,6 +396,7 @@ export function seatInvitedAction(reach: SeatInvitedReach): ActionDefinition {
               proposal,
               intoVacatedSlot: false,
               newThreshold: threshold,
+              sealingKey: sealingKeyOfSeat(ctx.held.identity, readCompanyLabel(ctx.intent.fields['company'])!, s.n),
               proposalSalt: o.offer.byAddress.proposalSalt,
               material: signerMaterialOf(s),
               invite: { coinSecretKey, addressSalt: o.offer.invited.terms.invite!.salt },

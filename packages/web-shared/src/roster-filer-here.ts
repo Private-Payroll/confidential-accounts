@@ -1,43 +1,23 @@
+/** Who filed the company's roster, judged, and which of its entries' records-key statements this device counts. */
+
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
+
 import {
   believedSigners,
+  type DirectoryWitness,
   foundingRosterRefusal,
   ROSTER_ID,
-  type DirectoryWitness,
   type RosterWitnesses
 } from '../../../src/core/roster-record.js';
 import type { Account, Signer } from '../../../src/core/types.js';
-import { verifiedCompanyFiler, type SealedCompanyRecord } from '../../../src/midnight/sealed-record-wire.js';
 import { companyRecordEntry } from '../../../src/midnight/record-manifest.js';
-import {
-  companyRecordKey,
-  seatsWithAnotherRecordsKey,
-  type DirectorySeat
-} from '../../../src/midnight/seat-directory.js';
-import {
-  attestedIn,
-  directoryHere,
-  foundingRecordRefusalHere,
-  judgeIn,
-  newerNamedRefusal,
-  type DirectoryHere
-} from './vault-page-doors.js';
+import { type SealedCompanyRecord, verifiedCompanyFiler } from '../../../src/midnight/sealed-record-wire.js';
+import { companyRecordKey, type DirectorySeat } from '../../../src/midnight/seat-directory.js';
+import { seatsWithAnotherRecordsKey } from '../../../src/midnight/seat-records-keys.js';
+import { foundingRecordRefusalHere } from './founding-seat-here.js';
+import { attestedIn, type DirectoryHere, type directoryHere, judgeIn, newerNamedRefusal } from './vault-page-doors.js';
 
-/**
- * **WHO FILED THE COMPANY'S ROSTER, JUDGED, AND WHICH OF ITS ENTRIES' RECORDS-KEY STATEMENTS COUNT.**
- *
- * Every device that reads the company's records needs the records keys the seats' own wallets attested, or no filing
- * of theirs is believed; those statements are in the roster, and they are taken only from the entries this device
- * believes, each held to its own signer's witnesses (`believedSigners`): the directory this device read with the chain,
- * and this device's own key where it holds a seat. A seat's device and a reader's wallet both come here, so the rule is
- * held once. The roster's own filer is then judged against the directory read with those statements; a refusal is
- * returned as words, for the caller to refuse with.
- */
-/**
- * The seats of a directory this device believes whose entry it opened and
- * believed: only those carry a wallet key to witness a roster entry with, and
- * only those are believed to have signed an invitation.
- */
+/** The seats this device believes whose entry it opened: only those carry a wallet key to witness a roster entry with. */
 export const provedSeatsOf = (seats: readonly DirectorySeat[]): DirectoryWitness[] =>
   seats.flatMap((x) =>
     x.committeeKey === undefined
@@ -55,10 +35,7 @@ export const provedSeatsOf = (seats: readonly DirectorySeat[]): DirectoryWitness
         ]
   );
 
-/**
- * The seats a retirement anchored in the company's records retired, as the directory stood at the newest version the
- * anchor holds: one retired by a version filed and not yet anchored still has its entry, until that version is anchored.
- */
+/** The seats retired as the directory stood at the newest version the anchor holds; a retirement not yet anchored retires none. */
 const retiredAsAnchored = (read: {
   readonly records: { readonly directory: ReadonlyMap<number, unknown> };
   readonly at: DirectoryHere['at'];
@@ -69,13 +46,8 @@ const retiredAsAnchored = (read: {
 };
 
 /**
- * Why this device does not believe a company's first roster, or null when it
- * does. It is filed with the company by its founding signer's device and
- * anchored in the company's first batch, so it is believed by the rule the
- * first state is (`foundingRecordRefusalHere`), and only while no newer version
- * is named. On the founding signer's own device, on its own signing key, it is
- * believed before that first anchor too, while nothing is anchored and no newer
- * version is named: that device made it.
+ * Why this device does not believe a company's first roster, or null: believed as the first state is, while no newer
+ * version is named, and on the founding signer's own device before the first anchor too.
  */
 const firstRosterRefusal = (
   here: Awaited<ReturnType<typeof directoryHere>>,
@@ -99,9 +71,8 @@ const firstRosterRefusal = (
 type RosterDirectoryRead = Awaited<ReturnType<typeof directoryHere>>;
 
 /**
- * The roster's entries (`opened`, as this device opened them) held to their witnesses, the directory with the statements of those believed (`here`), and why
- * the roster's filer is not believed, or null when it is. Trusts only `read`, which the caller made from the chain and
- * the company's directory with no statements, and this device's own key.
+ * The roster's entries held to their witnesses, the directory with the statements of those believed, and why its filer
+ * is not believed, or null; trusts only `read`, made from the chain and the directory, and this device's own key.
  */
 export function rosterFilerJudged(
   opened: Pick<Account, 'signers'>,

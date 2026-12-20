@@ -31,6 +31,7 @@ import { seatBlinding } from '../../../src/core/seat-opening.js';
 import { scopeOfRole } from '../../../src/core/seat-rights.js';
 import { storedSignerLeaf } from '../../../src/core/signer-leaf.js';
 import { MidnightCommitments } from '../../../src/midnight/commitments.js';
+import { NO_RETIREMENT, retirementDigestOf } from '../../../src/midnight/retirement-digest.js';
 import { recordsHereServing, serviceServing } from '../../../src/testing/a-device-reads-only-what-a-test-serves.js';
 import {
   aGovernanceProposalWrittenDownHere,
@@ -84,18 +85,21 @@ const accountPure = {
   retrySaltOf: (leg: Uint8Array, fresh: Uint8Array) => sha(Buffer.from('retry-salt'), leg, fresh),
   signerInvitePayload: (address: Uint8Array, scope: Uint8Array, t: bigint) =>
     sha(Buffer.from('invite'), address, scope, t),
-  removeAndSetThresholdPayload: (leaf: Uint8Array, t: bigint) => sha(Buffer.from('remove'), leaf, t),
+  removeAndSetThresholdPayload: (leaf: Uint8Array, t: bigint, retirement: Uint8Array) =>
+    sha(Buffer.from('remove'), leaf, t, retirement),
   setThresholdPayload: (t: bigint) => sha(Buffer.from('threshold'), t),
   /* Asked of the account's own function first, so a call with other arguments than the account takes is refused as the account refuses it. */
-  recoverAnchorPayload: (...args: [Uint8Array, bigint, Uint8Array]) => {
+  recoverAnchorPayload: (...args: [Uint8Array, bigint, Uint8Array, Uint8Array]) => {
     pureCircuits.recoverAnchorPayload(...args);
     return sha(Buffer.from('recover'), ...args);
   },
   noVault: () => new Uint8Array(32).fill(0xfe),
-  /* What an approval of a run also reads: the pay-record key's commitment and where it is kept. */
+  /* Where the record anchor's head is kept, which a raise reads and passes. */
+  anchorKey: () => sha(Buffer.from('anchor-at')),
+  /* What an approval of a run also reads: the pay-record key's commitment. */
   payKeyCommitmentOf: (key: Uint8Array) => sha(Buffer.from('pay-key-commitment'), key),
-  payKeyCommitmentKey: () => sha(Buffer.from('pay-key-at')),
-  policyOnKeyOf: (vault: Uint8Array) => sha(Buffer.from('policy-on'), vault)
+  policyOnKeyOf: (vault: Uint8Array) => sha(Buffer.from('policy-on'), vault),
+  fitsABand: pureCircuits.fitsABand
 };
 const bytes = (h: string) => Uint8Array.from(Buffer.from(h, 'hex'));
 const hex = (b: Uint8Array) => Buffer.from(b).toString('hex');
@@ -106,6 +110,7 @@ const chain = { accountState: new Uint8Array([1]), parameters: new Uint8Array([2
 /* A run of its own's salt, over no leg and the run's fresh salt; the invitation, the removal and the threshold change are raised with it too. */
 const SALT = hex(accountPure.retrySaltOf(new Uint8Array(32), bytes(RUN_FRESH)));
 const LEAF = 'ab'.repeat(32);
+const RETIREMENT = '5e'.repeat(32);
 /* The address a person is invited at, and the rights their seat will carry. */
 const ADDRESS = 'ad'.repeat(32);
 const RIGHTS = '5c'.repeat(32);
@@ -125,13 +130,14 @@ const record = (digest: Uint8Array, vault: Uint8Array, salt = SALT) => ({
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const payloadOf = (g: GovernanceOnTheWire) => {
   if (g.kind === 'add-signer') return accountPure.signerInvitePayload(bytes(g.address), bytes(g.scope), 0n);
-  if (g.kind === 'remove-signer') return accountPure.removeAndSetThresholdPayload(bytes(g.leaf), 0n);
+  if (g.kind === 'remove-signer')
+    return accountPure.removeAndSetThresholdPayload(bytes(g.leaf), 0n, bytes(g.retirement));
   if (g.kind === 'threshold') return accountPure.setThresholdPayload(BigInt(g.threshold));
   throw new Error(`no payload is built here for a ${g.kind}`);
 };
 
 const seat = { kind: 'add-signer', address: ADDRESS, scope: RIGHTS } as const;
-const removal = { kind: 'remove-signer', leaf: LEAF } as const;
+const removal = { kind: 'remove-signer', leaf: LEAF, retirement: RETIREMENT } as const;
 const three = { kind: 'threshold', threshold: '3' } as const;
 /* What the device opened: the company's own records of a run, an invitation, a removal and a threshold change. */
 /* The run as the approving device made it again: here the honest case, the run the record names. */
@@ -163,10 +169,14 @@ const recovery = {
   kind: 'recover-anchor',
   resumesFrom: LEAF,
   latest: '1800003600',
-  lastRecovery: '00'.repeat(32)
+  lastRecovery: '00'.repeat(32),
+  batch: 'ab'.repeat(32)
 } as const;
 const RECOVERY: OpenedRound = {
-  ...record(accountPure.recoverAnchorPayload(bytes(LEAF), 1800003600n, new Uint8Array(32)), accountPure.noVault()),
+  ...record(
+    accountPure.recoverAnchorPayload(bytes(LEAF), 1800003600n, new Uint8Array(32), bytes('ab'.repeat(32))),
+    accountPure.noVault()
+  ),
   governance: recovery,
   half: { ...half, changeAmount: '0' },
   raiseBy: recovery.latest
@@ -206,6 +216,7 @@ const removeIt: GovernedCallOrder = {
   circuit: 'removeSignerAndSetThreshold',
   leaf: LEAF,
   threshold: '0',
+  retirement: RETIREMENT,
   proposal: REMOVAL.chainId,
   proposalSalt: SALT,
   removing: true
@@ -250,7 +261,7 @@ const depsWith = (log: string[], raising = false): GovernedCallDeps => ({
   network: 'undeployed',
   /* The chain holds every proposal asked about open. */
   /* The chain holds every proposal open for an approval, and none yet for a raise. */
-  accountLedger: () => anAccountLedger(aLedgerHolding(raising ? 'none' : 'every proposal')),
+  accountLedger: () => anAccountLedger(aLedgerHolding(raising ? 'none' : 'every proposal', RUN_MADE)),
   vaultDetails,
   prove: async () => {
     log.push('proved');
@@ -266,6 +277,7 @@ const SAYS: Record<string, string> = {
   salt: 'proposal',
   vault: 'proposal',
   leaf: 'signer being removed',
+  retirement: 'retirement of the signer being removed',
   invitation: 'person being invited',
   threshold: 'number of approvals required',
   run: 'payroll run',
@@ -347,6 +359,7 @@ describe('THE BUILDER PROVES ONLY WHAT THIS DEVICE READ', () => {
     ['salt', 'setThreshold', { ...setIt, proposalSalt: OTHER }, noHalf(THREE)],
     ['salt', 'approve', { ...approveSeat, of: { governance: seat, proposalSalt: OTHER } }, noHalf(SEAT)],
     ['leaf', 'removeSignerAndSetThreshold', { ...removeIt, leaf: OTHER }, noHalf(REMOVAL)],
+    ['retirement', 'removeSignerAndSetThreshold', { ...removeIt, retirement: OTHER }, noHalf(REMOVAL)],
     [
       'invitation',
       'approve',
@@ -365,7 +378,7 @@ describe('THE BUILDER PROVES ONLY WHAT THIS DEVICE READ', () => {
       'leaf',
       'removeSignerAndSetThreshold',
       { ...removeIt, leaf: OTHER },
-      { ...noHalf(REMOVAL), governance: { kind: 'remove-signer', leaf: OTHER } }
+      { ...noHalf(REMOVAL), governance: { kind: 'remove-signer', leaf: OTHER, retirement: RETIREMENT } }
     ],
     /* A removal record whose identity is made with a vault, which no governance round names. */
     [
@@ -911,9 +924,9 @@ describe("THE PAGE READS THE COMPANY'S OWN RECORDS WITH THE VIEWING KEY", () => 
       /does not say which signer it removes/u
     ],
     [
-      'a removal whose retirement names no boundary',
+      'a removal whose retirement names no threshold',
       'prp_x',
-      [aRecord('prp_x', { kind: 'remove-signer', payload: { leaf: 'ab'.repeat(32), retirement: { threshold: 2 } } })],
+      [aRecord('prp_x', { kind: 'remove-signer', payload: { leaf: 'ab'.repeat(32), retirement: {} } })],
       /retirement of the leaving signer is not in its shape/u
     ],
     [
@@ -922,7 +935,7 @@ describe("THE PAGE READS THE COMPANY'S OWN RECORDS WITH THE VIEWING KEY", () => 
       [
         aRecord('prp_x', {
           kind: 'remove-signer',
-          payload: { leaf: 'ab'.repeat(32), retirement: { filedUpTo: {}, threshold: 0 } }
+          payload: { leaf: 'ab'.repeat(32), retirement: { threshold: 0 } }
         })
       ],
       /retirement of the leaving signer is not in its shape/u
@@ -1093,12 +1106,12 @@ describe("THE PAGE READS THE COMPANY'S OWN RECORDS WITH THE VIEWING KEY", () => 
     expect(other.kind).toBe('adopt-a-vault');
   });
 
-  it('a removal is read with the leaf it takes off and the retirement it carries, exactly as sealed', async () => {
-    const retirement = {
-      filedUpTo: { 'roster:signers': 3 },
+  it('a removal is read with the leaf it takes off and the terms of the retirement it carries, and nothing sealed beside them', async () => {
+    const terms = {
       threshold: 2,
       statement: { recordsKey: 'b2'.repeat(32), seat: 'ab'.repeat(32), signature: '9b'.repeat(64) }
     };
+    const retirement = { ...terms, filedUpTo: { 'roster:signers': 3 } };
     const opened = await openTheRoundHere(
       honest([aRecord('prp_x', { kind: 'remove-signer', payload: { leaf: 'AB'.repeat(32), retirement } })]),
       company,
@@ -1107,8 +1120,26 @@ describe("THE PAGE READS THE COMPANY'S OWN RECORDS WITH THE VIEWING KEY", () => 
       false
     );
     /* RED WHEN: a removal's leaf or retirement is read from anywhere but the proposal's own sealed payload. */
-    expect(opened.governance).toEqual({ kind: 'remove-signer', leaf: 'ab'.repeat(32) });
-    expect(opened.retirement).toEqual(retirement);
+    expect(opened.governance).toEqual({
+      kind: 'remove-signer',
+      leaf: 'ab'.repeat(32),
+      retirement: retirementDigestOf(company, 'ab'.repeat(32), terms)
+    });
+    /* RED WHEN: a field a raiser sealed beside the terms is read as part of the retirement. */
+    expect(opened.retirement).toEqual(terms);
+  });
+
+  it('a removal whose retirement carries a statement not in its shape is not opened', async () => {
+    const retirement = { threshold: 2, statement: { recordsKey: 'b2'.repeat(32), seat: 'ab'.repeat(32) } };
+    const opened = openTheRoundHere(
+      honest([aRecord('prp_x', { kind: 'remove-signer', payload: { leaf: 'ab'.repeat(32), retirement } })]),
+      company,
+      'prp_x',
+      viewingKey,
+      false
+    );
+    /* RED WHEN: a statement with no signature is opened, so the leaver's records key would be taken on nobody's word. */
+    await expect(opened).rejects.toThrow(/retirement of the leaving signer is not in its shape/u);
   });
 
   it('a removal is read with the new threshold it carries, and one that keeps the threshold in force names none', async () => {
@@ -1120,7 +1151,12 @@ describe("THE PAGE READS THE COMPANY'S OWN RECORDS WITH THE VIEWING KEY", () => 
       false
     );
     /* RED WHEN: a removal's new threshold is dropped when it is opened, so its approval and its carrying out keep the threshold in force. */
-    expect(opened.governance).toEqual({ kind: 'remove-signer', leaf: 'ab'.repeat(32), threshold: '2' });
+    expect(opened.governance).toEqual({
+      kind: 'remove-signer',
+      leaf: 'ab'.repeat(32),
+      threshold: '2',
+      retirement: NO_RETIREMENT
+    });
     const keeps = await openTheRoundHere(
       honest([aRecord('prp_x', { kind: 'remove-signer', payload: { leaf: 'ab'.repeat(32), newThreshold: 0 } })]),
       company,
@@ -1129,7 +1165,7 @@ describe("THE PAGE READS THE COMPANY'S OWN RECORDS WITH THE VIEWING KEY", () => 
       false
     );
     /* RED WHEN: a removal sealed with 0 opens as a change to the threshold. */
-    expect(keeps.governance).toEqual({ kind: 'remove-signer', leaf: 'ab'.repeat(32) });
+    expect(keeps.governance).toEqual({ kind: 'remove-signer', leaf: 'ab'.repeat(32), retirement: NO_RETIREMENT });
   });
 
   it('a spending policy and a policy bar written whole are not refused for what their records say', async () => {

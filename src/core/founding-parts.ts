@@ -1,6 +1,7 @@
+import { FieldKeyError, fieldShaped } from 'midnight-identity/profile/field-key';
 import { nanoid } from 'nanoid';
 
-import { canonical, type Hex, newBlinding, seal } from './crypto.js';
+import { canonical, fromHex, type Hex, seal, toHex } from './crypto.js';
 import type { SealedStateAt } from './ledger.js';
 import type { RosterSecrets } from './roster-record.js';
 import { inboxPublicKey, sealRecord } from './sealed-records.js';
@@ -94,17 +95,17 @@ export function companyAtItsFounding(input: {
 /* ---------------- a company's state secrets, and their sealing ---------------- */
 
 /**
- * A new company's state secrets: its asset blinding, first payout seed and pay-record key, made on the founding signer's
- * device (or, on the simulated ledger, this service), by one function so the two never make them differently.
+ * A new company's state secrets: its first pay key, and the asset blinding `assetBlindingOf` derives from it as the
+ * contract derives it; every payout seed derives from a pay key, so none is kept.
  */
-export function newStateBlinding(): StateBlinding {
+export function newStateBlinding(assetBlindingOf: (firstPayKey: Hex) => Hex, firstPayKey: Hex): StateBlinding {
+  if (toHex(fieldShaped(fromHex(firstPayKey))) !== firstPayKey.toLowerCase())
+    throw new FieldKeyError("the company's first pay key is not one field element, so no company was made.");
   return {
-    /* Made once and never again, not even by a change of the company's key: every approved change names an asset through it. */
-    assetBlinding: newBlinding(),
-    /* The first payout seed, so a run raised on the first day is rebuildable by every signer; nothing removes it, so an approved run stays payable. */
-    payoutSeeds: [{ epoch: GENESIS_KEY_EPOCH, seed: newBlinding() }],
-    /* Every payment's nonce derives from it; kept through every change of the company's key, so a month already paid keeps its nonce. */
-    payRecordKey: newBlinding()
+    /* Never changed, not even by a change of the company's key: every approved change names an asset through it. */
+    assetBlinding: assetBlindingOf(firstPayKey),
+    /* Each later epoch's pay key is on the chain, its link leading back to this one. */
+    payRecordKey: firstPayKey
   };
 }
 

@@ -16,7 +16,7 @@ import { withSeatInvitationKept } from '../../../../packages/web-shared/src/kept
 import { type Keyring, metadataOf } from '../../../../packages/web-shared/src/keyring-blob.js';
 import { FiledNotEntered } from '../../../../packages/web-shared/src/record-entered-here.js';
 import type * as SeatInvitedOnDeviceModule from '../../../../packages/web-shared/src/seat-invited-on-device.js';
-import { fromHex, type Hex, signingPublicKeyOf } from '../../../../src/core/crypto.js';
+import { fromHex, type Hex, HEX64, signingPublicKeyOf } from '../../../../src/core/crypto.js';
 import {
   invitationIdOf,
   invitationLink,
@@ -183,7 +183,6 @@ const VENDOR = {
   address: DEES_ADDRESS
 };
 const SIGNER = { ...AT, kind: 'signer', personName: 'Dee', role: 'approver', address: DEES_ADDRESS };
-const HEX64 = /^[0-9a-f]{64}$/u;
 const intent = (fields: Record<string, string | undefined>): ActIntent => intentNamed('invite', fields);
 /** What `t.invite` was last asked with, once it has been: the shared code the wallet's invitation hands over to. */
 const inviteKept = (): (() => InviteAsked) & { reset(): void } => {

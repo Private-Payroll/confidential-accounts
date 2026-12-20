@@ -3,10 +3,11 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import { aDirectoryFiling } from '../../../../packages/web-shared/src/company-view.test-support.js';
 import type { AnsweredCall } from '../../../../packages/web-shared/src/records-source.js';
-import { NOT_SEALED } from '../../../../packages/web-shared/src/vault-notes-here.js';
 import { inFlightInMemory } from '../../../../packages/web-shared/src/vault-operation.test-support.js';
 import type { DepositInFlight } from '../../../../packages/web-shared/src/vault-private-deposit.js';
-import { signingPublicKeyOf } from '../../../../src/core/crypto.js';
+import { NOT_SEALED } from '../../../../packages/web-shared/src/vault-records-filed-again-here.js';
+import { type Hex, signingPublicKeyOf } from '../../../../src/core/crypto.js';
+import { SEALED_KEY_BYTES } from '../../../../src/midnight/on-chain-seal.js';
 import { acmeAccountOf } from '../../../../src/testing/acme-account-of-signers.js';
 import {
   aChainServing,
@@ -252,6 +253,7 @@ describe("the head changes the company's key first, then follows the roster, all
             : undefined
     });
     const seats: (string | undefined)[] = [];
+    const opened: string[] = [];
     const reach = withItsView(
       reachWith({
         builder: {
@@ -260,6 +262,10 @@ describe("the head changes the company's key first, then follows the roster, all
             seats.push(q.seat);
             return {};
           }
+        },
+        ownPayKey: (sealed) => {
+          opened.push(sealed);
+          return '33'.repeat(32);
         }
       }),
       ctx
@@ -272,9 +278,10 @@ describe("the head changes the company's key first, then follows the roster, all
     if (!readsRounds(records)) throw new Error('the doors read no proposal rounds');
     await records.roundsOnChain(['ab'.repeat(32)]);
     expect(seats).toEqual([SEAT.signingSecret]);
-    /* RED WHEN: the company key the change is made under is one the page released rather than the one this wallet derives. */
-    expect(doors.released()).toBe('11'.repeat(32));
-    expect(await doors.askTheWallet()).toBe('11'.repeat(32));
+    /* RED WHEN: the pay key the change is made under is opened by anything but this wallet's own seat's pay-key opener. */
+    const copy = { seat: reach.leaf, sealed: `01${'00'.repeat(SEALED_KEY_BYTES - 1)}` as Hex };
+    expect(await doors.payKeyOpened(copy, false)).toBe('33'.repeat(32));
+    expect(opened).toEqual([copy.sealed]);
     expect(await doors.served()).toBe('22'.repeat(32));
     expect(await doors.waiting!()).toEqual([{ box: 1 }]);
     const before = calls.filter((c) => c === 'GET /api/accounts/acc_1').length;
@@ -463,7 +470,7 @@ describe('the tail finishes a change of a vault secret that stopped part way, an
 describe("the anchor in the wallet is told who is leaving, on the wallet's own reads", () => {
   it('hands the anchor who is leaving, and an unread read leaves the upkeep partial without stopping the anchor', async () => {
     t.onTheWayIn = async (doors) => {
-      t.order.push(`leaving ${[...(await leavingOf(doors)).keys()].join()}`);
+      t.order.push(`leaving ${[...(await leavingOf(doors)).boundaries.keys()].join()}`);
       return { anchored: 2, head: '00' };
     };
     const { ctx, told } = ctxWith('private-deposit');
@@ -511,6 +518,109 @@ describe("the anchor in the wallet is told who is leaving, on the wallet's own r
       key: 'act.upkeep.left.leaving-unread',
       values: { why: 'the seat bar of the company was not read' }
     });
+  });
+});
+
+describe("the tail seals the company's newest pay key to every seat owed it, before the anchor", () => {
+  it("seals after giving the vaults' secrets and before the policies and the anchor, and is done when none is owed", async () => {
+    t.payKey = [];
+    const { ctx, told } = ctxWith('admit-signer');
+    await upkeepSteps(company([givingReach()]).doors, {}).last.run(ctx);
+    /* RED WHEN: a signer seated since the last seal never gets the pay key on the chain from a seat's upkeep. */
+    const at = t.order.indexOf('pay key');
+    expect(at).toBeGreaterThan(Math.max(...t.order.map((x, i) => (x.startsWith('give') ? i : -1))));
+    expect(at).toBeLessThan(t.order.indexOf('reseal'));
+    expect(told).toStrictEqual({ upkeep: UPKEEP.done, anchored: 2 });
+  });
+
+  it("sends each seal from the person's own wallet, its fee only paid, and never through the service", async () => {
+    t.payKey = [JOINER];
+    const sent: unknown[] = [];
+    const { ctx, calls, told } = ctxWith('admit-signer');
+    const reach = givingReach('admin', {
+      builder: { ...THE_WALLETS_BUILDER, sealToSeat: async () => 'sealed-tx' },
+      handOver: {
+        path: 'service',
+        fallback: {
+          toChain: async (tx, call) => {
+            sent.push([tx, call]);
+          },
+          fellBack: () => undefined,
+          taken: () => false
+        }
+      }
+    });
+    await upkeepSteps(company([withItsView(reach, ctx)]).doors, {}).last.run(ctx);
+    /* RED WHEN: a seal of the pay key is handed to the service to send, where only the wallet sends. */
+    expect(sent).toStrictEqual([['sealed-tx', { kind: 'account-call', contract: ACCOUNT, circuit: 'sealToSeat' }]]);
+    expect(calls.filter((c) => c.endsWith('/proven'))).toStrictEqual([]);
+    expect(told.upkeep).toBe(UPKEEP.done);
+  });
+
+  it('a seal owed where the wallet reaches no way to send it itself is left, and nothing goes through the service', async () => {
+    t.payKey = [JOINER];
+    const { ctx, calls, told } = ctxWith('admit-signer');
+    const reach = givingReach('admin', { builder: { ...THE_WALLETS_BUILDER, sealToSeat: async () => 'sealed-tx' } });
+    await upkeepSteps(company([withItsView(reach, ctx)]).doors, {}).last.run(ctx);
+    /* RED WHEN: a seal with no way from the wallet falls back to the service, or reads as done. */
+    expect(calls.filter((c) => c.endsWith('/proven'))).toStrictEqual([]);
+    expect(told.upkeep).toBe(UPKEEP.partial);
+  });
+
+  it('one seal refused leaves the next seat sealed, the upkeep partial, and names the seat whose seal is owed', async () => {
+    const OTHER = 'cd'.repeat(32);
+    t.payKey = [JOINER, OTHER];
+    const sent: unknown[] = [];
+    const shown: unknown[] = [];
+    const { ctx, told } = ctxWith('admit-signer');
+    Object.assign(ctx, {
+      show: (w: unknown) => {
+        shown.push(w);
+      }
+    });
+    const reach = givingReach('admin', {
+      builder: { ...THE_WALLETS_BUILDER, sealToSeat: async ({ wrap }) => `tx-${wrap.recipient}` },
+      handOver: {
+        path: 'chain',
+        toChain: async (tx) => {
+          if (tx === `tx-${JOINER}`) throw new Error('the fee was not paid');
+          sent.push(tx);
+        }
+      }
+    });
+    await upkeepSteps(company([withItsView(reach, ctx)]).doors, {}).last.run(ctx);
+    /* RED WHEN: one refused seal stops the seals after it, or the seat still owed its seal is not named. */
+    expect(sent).toStrictEqual([`tx-${OTHER}`]);
+    expect(shown).toContainEqual({
+      key: 'act.upkeep.left.pay-key-not-sealed',
+      values: { seats: `${JOINER}: the fee was not paid` }
+    });
+    expect(told.upkeep).toBe(UPKEEP.partial);
+  });
+
+  it('a seat that holds no newest pay key seals nothing, and the upkeep is left partial saying so', async () => {
+    t.payKey = 'not-held';
+    const shown: unknown[] = [];
+    const { ctx, told } = ctxWith('admit-signer');
+    await upkeepSteps(company([givingReach()]).doors, {}).last.run(
+      Object.assign(ctx, {
+        show: (w: unknown) => {
+          shown.push(w);
+        }
+      })
+    );
+    /* RED WHEN: an upkeep that sealed nothing for lack of the newest key reads as done. */
+    expect(shown).toContainEqual({ key: 'act.upkeep.left.pay-key-not-held' });
+    expect(told).toStrictEqual({ upkeep: UPKEEP.partial, anchored: 2 });
+  });
+
+  it('a seal that fails leaves the upkeep partial and still anchors', async () => {
+    t.payKey = new Error('the seal did not reach the chain');
+    const { ctx, told } = ctxWith('admit-signer');
+    await upkeepSteps(company([givingReach()]).doors, {}).last.run(ctx);
+    /* RED WHEN: a pay key left unsealed reads as done, so the person is not told the upkeep is owed again. */
+    expect(t.order.indexOf('anchor')).toBeGreaterThan(t.order.indexOf('pay key'));
+    expect(told).toStrictEqual({ upkeep: UPKEEP.partial, anchored: 2 });
   });
 });
 

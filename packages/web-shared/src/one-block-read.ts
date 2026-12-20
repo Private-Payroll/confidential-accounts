@@ -1,12 +1,8 @@
-/**
- * **ONE BLOCK, NAMED FIRST, AND THE CONTRACTS READ AS OF IT.** The one read of a
- * vault with its account, and of a company's account alone, at the newest block
- * the indexer names, and the form each crosses in: every state as base64 of its
- * bytes. The vault worker, the wallet and the company's service each hand it
- * their own reader. It imports nothing but the reader's type, so a service or a
- * wallet screen can use it without loading the worker.
- */
+/** The vault and its account, and the company's account alone, read at one block, and the base64 form each crosses in. */
 import type { PublicDataProvider } from '@midnightntwrk/midnight-js-types';
+
+import { fromBase64, toBase64 } from './base64-bytes.js';
+import type { PayoutChain } from './vault-builder.js';
 
 /** The vault, the commitment tree, the ledger's parameters and the account, as one block holds them. */
 export interface VaultAtOneBlock {
@@ -36,13 +32,8 @@ export interface AccountCallChainOnTheWire {
 /** The part of the indexer's reader that names a block and reads contracts as of it, as the package declares it. */
 export type BlockReader = Pick<PublicDataProvider, 'queryBlock' | 'queryZSwapAndContractState' | 'queryContractState'>;
 
-/**
- * **ONE BLOCK, NAMED FIRST, AND BOTH CONTRACTS READ AS OF IT.** The vault's
- * call reads the account's state inside the same circuit, so the two must be
- * the same moment; the commitment tree comes from that block too, because the
- * chain keeps only a window of past roots a spend may prove against. Null when
- * the indexer names no block, or holds either contract at none.
- */
+/** Both contracts and the commitment tree at one block, since the vault's call reads the account inside its circuit; null when the
+ * indexer names no block or holds either contract at none. */
 export async function atOneBlockOver(r: BlockReader, vault: string, account: string): Promise<VaultAtOneBlock | null> {
   const block = await r.queryBlock();
   if (block === null) return null;
@@ -71,15 +62,7 @@ export interface AccountAtOneBlock {
   readonly parameters: StatesRead['ledgerParameters'];
 }
 
-/**
- * **ONE BLOCK, NAMED FIRST, AND THE ACCOUNT READ AS OF IT, WITH THE LEDGER'S
- * PARAMETERS THE SAME READ GIVES**: what a call to the account alone - a
- * recovery of its record anchor, its proposal and approvals - is built on, and
- * what tells whether a company's creation is finished. The one read of a
- * company's account at the newest block, wherever it is read: the vault
- * worker, the wallet and the service each hand it their own reader. Null when
- * the indexer names no block, or holds the account at none.
- */
+/** The account and the ledger's parameters at the newest block named; null when the indexer names none or holds the account at none. */
 export async function accountAtOneBlockOver(r: BlockReader, account: string): Promise<AccountAtOneBlock | null> {
   const block = await r.queryBlock();
   if (block === null) return null;
@@ -87,12 +70,6 @@ export async function accountAtOneBlockOver(r: BlockReader, account: string): Pr
   if (read === null) return null;
   return { blockHash: block.hash, account: read.contractState, parameters: read.ledgerParameters };
 }
-
-export const toBase64 = (bytes: Uint8Array): string => {
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(binary);
-};
 
 /** The vault and its account at one block as they cross to whoever builds the step: each state as base64 of its bytes. */
 export const payoutChainOf = (at: VaultAtOneBlock | null): PayoutChainOnTheWire | null =>
@@ -105,6 +82,15 @@ export const payoutChainOf = (at: VaultAtOneBlock | null): PayoutChainOnTheWire 
         parameters: toBase64(at.parameters.serialize()),
         accountState: toBase64(at.account.serialize())
       };
+
+/** The chain at one block as the worker builds on it: each state's bytes. Parameters that did not cross stay empty. */
+export const payoutChainFromWire = (c: PayoutChainOnTheWire): PayoutChain => ({
+  blockHash: c.blockHash,
+  vaultState: fromBase64(c.vaultState),
+  zswapState: fromBase64(c.zswapState),
+  parameters: typeof c.parameters === 'string' ? fromBase64(c.parameters) : new Uint8Array(0),
+  accountState: fromBase64(c.accountState)
+});
 
 /** The account at one block as it crosses to whoever builds the call: each state as base64 of its bytes. */
 export const accountCallChainOf = (

@@ -1,82 +1,70 @@
 /**
- * **THE COMPANY'S RECORDS AS THE ANCHOR ON CHAIN HOLDS THEM, READ ON THIS
- * DEVICE.** It reads the account's history at the indexer the person's own
- * wallet names, then checks every header of the company's record tree from the
- * last head this device checked to the head the chain holds, and proves the
- * leaves a read asks against that head's root. What a read gives back is what
- * the anchor holds and nothing the service only says.
+ * The company's records as the anchor on chain holds them, read on this device: every header checked from the last head
+ * this device checked to the chain's, and the leaves a read asks proven against that root, never the service's word.
  */
 import type { Hex } from '../../../src/core/crypto.js';
 import {
   boundaryKeyOfEntry,
+  type DirectoryAsAnchored,
   EMPTY_HEAD,
   entryIdOf,
   filedKindOfEntry,
-  manifestEntryRefusal,
-  recordKeyOf,
-  type DirectoryAsAnchored,
   type ManifestEntry,
-  type ManifestEntryBody
+  type ManifestEntryBody,
+  recordKeyOf
 } from '../../../src/midnight/record-manifest.js';
-import { filingRefusalOf } from '../../../src/midnight/seat-directory.js';
-import {
-  pastTheRaisedBoundary,
-  type DirectoryBelieved,
-  type HeldAsAnchored,
-  type LeavingBoundaries,
-  type RecordsHeldHere
-} from './vault-page-doors.js';
-import type { AnchorsOnChain } from './governed-call-builder.js';
-import type { CheckedHeads, StartedFrom } from './tree-kept-here.js';
 import {
   checkedAfter,
+  type CheckedHead,
   GENESIS,
   headStepOf,
-  HEADERS_AT_ONCE,
+  type KindAsked,
   PROVEN_AT_ONCE,
   provenRefusal,
-  transitionRefusal,
-  treeHeaderReadable,
-  type CheckedHead,
-  type KindAsked,
   type RecordName,
   type TransitionInput,
+  transitionRefusal,
   type TreeHeader,
+  treeHeaderReadable,
   type TreeLeaf
 } from '../../../src/midnight/record-tree.js';
 import {
   DIRECTORY,
-  directoryVersionsOf,
-  kindKeyOf,
-  recordsProvenFor,
-  versionsOf,
   type DirectoryVersionHeld,
+  directoryVersionsOf,
   type HeldVersion,
-  type RecordsAsked
+  kindKeyOf,
+  type RecordsAsked,
+  recordsProvenFor,
+  versionsOf
 } from '../../../src/midnight/records-held.js';
+import { filingRefusalOf } from '../../../src/midnight/seat-directory.js';
+import { isManifestEntry } from '../../../src/server/filings-checked.js';
+import { raiseHeadsOf, retiredBoundariesIn } from './boundary-at-the-raise.js';
+import type { AnchorsOnChain } from './governed-call-builder.js';
 import { checkedForwardHere, seatOfAsAnchored } from './held-checked-forward.js';
 import {
+  type DirectoryAsAnchoredHere,
   directoryAsAnchoredHere,
+  headerAtHead,
+  type HeadsHere,
   headsHere,
+  type HeldDoors,
   heldKey,
   NOT_PROVEN,
   olderOf,
   ROOT_NOT_KEPT,
-  seatsHere,
-  type DirectoryAsAnchoredHere,
-  type HeadsHere,
-  type HeldDoors,
-  type SeatsHere
+  type SeatsHere,
+  seatsHere
 } from './held-heads-here.js';
-import { AnchorNotMade, seatAsAnchoredHere, headOn, type ReadHere } from './records-as-anchored.js';
+import { pastTheRaisedBoundary } from './record-refused-here.js';
+import { AnchorNotMade, headOn, type ReadHere, seatAsAnchoredHere } from './records-as-anchored.js';
+import type { CheckedHeads, StartedFrom } from './tree-kept-here.js';
+import type { DirectoryBelieved, HeldAsAnchored, LeavingBoundaries, RecordsHeldHere } from './vault-page-doors.js';
 
 /**
- * **WHICH SEAT THIS DEVICE BELIEVES SIGNED, AS IT BELIEVES EVERY FILING.** In a
- * batch already anchored, by the directory as it was anchored with the batch
- * (`seatAsAnchoredHere`). An entry not yet anchored: the seat holding the key,
- * if it may file that record at that version now (`filingRefusalOf`). Whether that
- * seat's own wallet attested its records key is asked of the record when it is
- * read, by the reader that knows which statements it holds.
+ * Which seat this device believes signed: in an anchored batch, by the directory as anchored with it; for an entry not
+ * yet anchored, the seat holding the key if it may file that record at that version now (`filingRefusalOf`).
  */
 const seatOfHere = (here: DirectoryBelieved, held: HeldAsAnchored) => {
   /* The directory now, each version anchored counted against who held the account as it was anchored. */
@@ -85,14 +73,7 @@ const seatOfHere = (here: DirectoryBelieved, held: HeldAsAnchored) => {
     if (asAnchored !== undefined) return seatAsAnchoredHere(here, asAnchored, publicKey, entry, held);
     const seat = now.seats.find((x) => x.signingKey === publicKey.toLowerCase());
     if (seat === undefined || entry === undefined) return null;
-    return filingRefusalOf(
-      now,
-      here.holders,
-      publicKey,
-      filedKindOfEntry(entry),
-      boundaryKeyOfEntry(entry),
-      entry.version
-    ) === null
+    return filingRefusalOf(now, here.holders, publicKey, filedKindOfEntry(entry), boundaryKeyOfEntry(entry)) === null
       ? seat.seat
       : null;
   };
@@ -117,44 +98,9 @@ const keptAt = (start: StartHere): CheckedHeads => ({
 /** A start a device passed over: the record its run vouched with does not prove into the root reached from it. */
 class PassedOver extends Error {}
 
-/** How many pages of headers a device reads looking for the header at a head it starts from, before it gives that head up. */
-const START_PAGES_AT_MOST = 16;
-
 /**
- * **THE HEADER WHOSE HEAD IS `head`**, among the headers the service keeps from
- * the seq after `after`: believed only as the account's own functions make
- * `head` from it and the head it names before it, so it is the one the chain
- * took. Null when none of the pages read holds it.
- */
-const headerAtHead = async (doors: HeldDoors, head: Hex, after: number): Promise<TreeHeader | null> => {
-  let seq = Math.max(-1, after);
-  for (let pages = 0; pages < START_PAGES_AT_MOST; pages += 1) {
-    const page = await doors.tree.headersAfter(doors.accountId, seq, HEADERS_AT_ONCE);
-    const given = (page.headers ?? []).filter((h): h is TreeHeader => treeHeaderReadable(h) && h.seq > seq);
-    if (given.length === 0) return null;
-    const a = await doors.builder.anchorHeads({ after: given.map(headStepOf) });
-    const i = given.findIndex((_, k) => String(a?.after?.[k] ?? '').toLowerCase() === head);
-    if (i >= 0) return given[i]!;
-    seq = Math.max(...given.map((h) => h.seq));
-  }
-  return null;
-};
-
-/**
- * **WHERE A DEVICE NEW TO THE COMPANY MAY START, NEWEST FIRST**, never from what
- * the service says alone:
- *   - a company whose account requires one approval (its threshold 1), so that
- *     one key is a whole quorum: from the header before the
- *     latest, so the latest is checked against it - one key is the whole
- *     quorum, so the company trusts its latest header;
- *   - otherwise: each head a payroll run vouches for, newest on the chain
- *     first - a run the account's history shows paid or charged with its
- *     threshold of approvals (`AnchorsOnChain.vouching`), whose sealed proposal
- *     makes its identity again with the head it seals - from the header whose
- *     head that is. A head the account's history does not show is passed over.
- * Nothing - a company of more than one key whose runs vouch for nothing, or
- * none of whose vouched heads can be reached - means checking from its first
- * header.
+ * Where a device new to the company may start, newest first, never from the service's word alone: at threshold one the
+ * header before the latest; otherwise each head a run the chain shows approved vouches for. None: from the first header.
  */
 async function* startsHere(doors: HeldDoors, now: AnchorsOnChain): AsyncGenerator<StartHere> {
   const landed = now.landed.map((l) => l.head.toLowerCase() as Hex);
@@ -205,20 +151,8 @@ async function* startsHere(doors: HeldDoors, now: AnchorsOnChain): AsyncGenerato
 }
 
 /**
- * **THE COMPANY'S RECORDS AS THE HEAD ON CHAIN HOLDS THEM, FOR WHAT ONE READ
- * ASKED, READ HERE NOW.** The head is the one the account's history holds at
- * the indexer the person's own wallet names. Every header from the last head
- * this device checked (kept in its own storage; from the company's first
- * header when it kept none) up to that head is checked against the one before
- * it (`checkForward`): a header's filings and its anchoring seat are judged by
- * the company's directory as anchored with it, each version of which is
- * counted against who held the account as the batch that first anchored it
- * named them - the approvals and the seats its signer tree's leaves name,
- * which the call checked; a claim is believed by its own opening, never by the
- * committee. Then, in one request each, the
- * entries not yet anchored at the root reached, and the leaves of every record
- * and kind asked - with the directory always, and the founding records when
- * founding is asked - proven against that root, each with every older version.
+ * The company's records as the head on chain at the wallet's indexer holds them, for what one read asked: every header
+ * since the last head this device checked, checked forward, then the entries waiting and the leaves asked, proven.
  */
 export async function recordsHeldHere(doors: HeldDoors, asked: RecordsAsked): Promise<ReadHere> {
   const [now, here] = await Promise.all([doors.onChain(), doors.directory()]);
@@ -226,11 +160,7 @@ export async function recordsHeldHere(doors: HeldDoors, asked: RecordsAsked): Pr
   /* Only heads checked from the company's first header, or from a start this device chose, say which head each batch left. */
   if (kept !== null && kept.fromZero === null && kept.from === undefined) kept = null;
   if (kept !== null) return heldFrom(doors, asked, now, here, kept, null);
-  /*
-   * **A DEVICE NEW TO THE COMPANY** starts where `startsHere` says, newest
-   * first, and keeps nothing until the read from that start holds what it must;
-   * with no start, it checks from the company's first header.
-   */
+  /* A device new to the company keeps nothing until the read from a start holds what it must; with none, the first header. */
   for await (const start of startsHere(doors, now)) {
     try {
       return await heldFrom(doors, asked, now, here, keptAt(start), start);
@@ -274,6 +204,10 @@ async function provenAt(doors: HeldDoors, root: Hex, names: readonly RecordName[
   return { leaves, older, history };
 }
 
+const INDEXER_BEHIND =
+  "the account's history at your wallet's indexer is behind what this device has already checked, so nothing is " +
+  "read from it now. Wait a minute and reload the page; if it stays behind, your wallet's indexer is serving an older chain";
+
 /** **THE READ ITSELF**, from what this device kept (`kept`), or from a start it chose (`start`), or from the company's first header. */
 async function heldFrom(
   doors: HeldDoors,
@@ -312,8 +246,8 @@ async function heldFrom(
   );
   const { forward, reached, stop, first } = checked;
   kept = checked.kept;
-  const { pending, wanted, kindKeys, history, directory, held, leaving, notYetAnchored, seenWaiting } =
-    await heldAtTheRoot(doors, asked, chosen, reached, stop, here, anchored, seats, heads);
+  const { pending, wanted, kindKeys, history, directory, held, leaving, leftUnchecked, notYetAnchored, seenWaiting } =
+    await heldAtTheRoot(doors, asked, chosen, reached, stop, { here, now }, anchored, seats, heads);
   const founding = await foundingAsked(doors, asked, reached, first, seatOf, heads, seats, landed);
   const servedShort = shortOf();
   /* A start this device chose is kept only now, the read from it holding what it must. */
@@ -336,12 +270,58 @@ async function heldFrom(
     deployed: now.deployed ?? null,
     ...founding,
     ...(leaving === undefined ? {} : { leaving }),
-    seqOfHead: heads.seqOfHead,
-    newestLandedBy: heads.newestLandedBy,
+    ...(leftUnchecked.size === 0 ? {} : { leftUnchecked }),
+    seqAtHead: async (h: string) => {
+      await heads.headsBackTo([h]);
+      return heads.seqOfHead(h);
+    },
     ...(stop !== null && servedShort !== undefined ? { directoryServed: servedShort } : {})
   };
   return { landed, now, here, records, pending: new Set(pending.map(entryIdOf)) };
 }
+
+/** The newest version of each asked record the service gave as waiting, whether this read believed that entry or left it out. */
+export const newestWaitingOf = (
+  pending: readonly ManifestEntry[],
+  ofAsked: (e: ManifestEntryBody) => boolean
+): ReadonlyMap<string, number> => {
+  const newest = new Map<string, number>();
+  for (const e of pending)
+    if (ofAsked(e)) newest.set(recordKeyOf(e), Math.max(e.version, newest.get(recordKeyOf(e)) ?? 0));
+  return newest;
+};
+
+/**
+ * What is not yet anchored of the entries waiting: the first at each version of an asked record, newer than its leaf,
+ * filed by a seat that may file it now, naming no older bytes, and none past a leaving seat's raised boundary.
+ */
+const waitingAmong = (
+  pending: readonly ManifestEntry[],
+  history: ReadonlyMap<string, readonly HeldVersion[]>,
+  ofAsked: (e: ManifestEntryBody) => boolean,
+  seatNow: (publicKey: Hex, entry: ManifestEntryBody) => string | null,
+  leaving?: LeavingBoundaries
+): ManifestEntry[] => {
+  const out: ManifestEntry[] = [];
+  const named = new Set<string>();
+  const seen = new Map<string, Hex[]>([...history].map(([k, v]) => [k, v.map((x) => x.digest)]));
+  for (const e of pending) {
+    const key = recordKeyOf(e);
+    const at = history.get(key);
+    const anchored = at === undefined || at.length === 0 ? 0 : at[at.length - 1]!.version;
+    if (!ofAsked(e) || anchored >= e.version || named.has(`${key}@${e.version}`)) continue;
+    if (seatNow(e.filedBy.publicKey, e) === null || (seen.get(key) ?? []).includes(e.digest)) continue;
+    if (
+      e.store !== 'directory' &&
+      pastTheRaisedBoundary(leaving, e.filedBy.publicKey, boundaryKeyOfEntry(e), e.version)
+    )
+      continue;
+    named.add(`${key}@${e.version}`);
+    seen.set(key, [...(seen.get(key) ?? []), e.digest]);
+    out.push(e);
+  }
+  return out;
+};
 
 /** **WHAT THE ROOT REACHED HOLDS** of what the read asked: the entries not yet anchored at it, and every leaf the read needs, proven. */
 async function heldAtTheRoot(
@@ -350,7 +330,7 @@ async function heldAtTheRoot(
   chosen: StartHere | null,
   reached: CheckedHead,
   stop: RecordsHeldHere['stopped'],
-  here: DirectoryBelieved,
+  { here, now }: { readonly here: DirectoryBelieved; readonly now: AnchorsOnChain },
   anchored: DirectoryAsAnchoredHere,
   seats: SeatsHere,
   heads: HeadsHere
@@ -362,7 +342,7 @@ async function heldAtTheRoot(
   /* The entries not yet anchored at the root reached, then every leaf this read needs, proven against that root. */
   const pendingGiven = await doors.tree.pending(company, reached.root);
   if (pendingGiven === null) throw new AnchorNotMade(ROOT_NOT_KEPT);
-  const pending = pendingGiven.filter((e) => manifestEntryRefusal(company, e) === null) as ManifestEntry[];
+  const pending = pendingGiven.filter((e) => isManifestEntry(company, e));
   const names = recordsProvenFor(asked);
   /* From a vouched head: the proposal its run's approvers approved, which must prove into the root reached. */
   if (chosen?.holds !== undefined && !names.some((n) => recordKeyOf(n) === recordKeyOf(chosen.holds!.name)))
@@ -378,11 +358,7 @@ async function heldAtTheRoot(
       names.push({ store: e.store, kind: e.kind, id: e.id });
     }
   }
-  /*
-   * One request for what the read asked; an anchoring read asking every
-   * pending entry's record asks in parts of what one request may hold, each
-   * part proven against the same root.
-   */
+  /* An anchoring read asking every waiting entry's record asks in parts one request may hold, each proven at one root. */
   const { leaves, older, history } = await provenAt(doors, reached.root, names, kinds);
   if (
     chosen?.holds !== undefined &&
@@ -406,7 +382,14 @@ async function heldAtTheRoot(
     return stop !== null && version > maxAnchored ? null : undefined;
   };
 
-  const leaving = await doors.leaving?.();
+  /* Each retired or removed seat's boundary is worked out here, at its last removal's raise, beside the leaving ones given. */
+  await heads.headsBackTo(raiseHeadsOf(here.dir.seats, now));
+  const given = await doors.leaving?.();
+  const retired = retiredBoundariesIn(here.dir.seats, now, history, heads.seqOfHead);
+  const leaving =
+    given === undefined && retired.boundaries.size === 0
+      ? undefined
+      : new Map([...(given?.boundaries ?? []), ...retired.boundaries]);
   const notYetAnchored = waitingAmong(pending, history, ofAsked, seatOfHere(here, held), leaving);
   return {
     pending,
@@ -416,21 +399,11 @@ async function heldAtTheRoot(
     directory,
     held,
     leaving,
+    leftUnchecked: new Set([...(given?.unchecked ?? []), ...retired.unchecked]),
     notYetAnchored,
     seenWaiting: newestWaitingOf(pending, ofAsked)
   };
 }
-
-/** The newest version of each asked record the service gave as waiting, whether this read believed that entry or left it out. */
-export const newestWaitingOf = (
-  pending: readonly ManifestEntry[],
-  ofAsked: (e: ManifestEntryBody) => boolean
-): ReadonlyMap<string, number> => {
-  const newest = new Map<string, number>();
-  for (const e of pending)
-    if (ofAsked(e)) newest.set(recordKeyOf(e), Math.max(e.version, newest.get(recordKeyOf(e)) ?? 0));
-  return newest;
-};
 
 /** Who founded the company, when the read asked it. */
 async function foundingAsked(
@@ -462,48 +435,7 @@ async function foundingAsked(
 }
 
 /**
- * **WHAT IS NOT YET ANCHORED**, of the entries a service lists as waiting: each
- * of a record the read asked, newer than its leaf (`history`), entered by a seat
- * `seatNow` says may file it now, naming no older version's bytes - the first
- * at each version. An entry a seat under an approved removal filed past the
- * boundary the raise names (`leaving`) is never one: no device anchors it. A
- * directory version is judged by its own replay, never by a boundary.
- */
-const waitingAmong = (
-  pending: readonly ManifestEntry[],
-  history: ReadonlyMap<string, readonly HeldVersion[]>,
-  ofAsked: (e: ManifestEntryBody) => boolean,
-  seatNow: (publicKey: Hex, entry: ManifestEntryBody) => string | null,
-  leaving?: LeavingBoundaries
-): ManifestEntry[] => {
-  const out: ManifestEntry[] = [];
-  const named = new Set<string>();
-  const seen = new Map<string, Hex[]>([...history].map(([k, v]) => [k, v.map((x) => x.digest)]));
-  for (const e of pending) {
-    const key = recordKeyOf(e);
-    const at = history.get(key);
-    const anchored = at === undefined || at.length === 0 ? 0 : at[at.length - 1]!.version;
-    if (!ofAsked(e) || anchored >= e.version || named.has(`${key}@${e.version}`)) continue;
-    if (seatNow(e.filedBy.publicKey, e) === null || (seen.get(key) ?? []).includes(e.digest)) continue;
-    if (
-      e.store !== 'directory' &&
-      pastTheRaisedBoundary(leaving, e.filedBy.publicKey, boundaryKeyOfEntry(e), e.version)
-    )
-      continue;
-    named.add(`${key}@${e.version}`);
-    seen.set(key, [...(seen.get(key) ?? []), e.digest]);
-    out.push(e);
-  }
-  return out;
-};
-
-const INDEXER_BEHIND =
-  "the account's history at your wallet's indexer is behind what this device has already checked, so nothing is " +
-  "read from it now. Wait a minute and reload the page; if it stays behind, your wallet's indexer is serving an older chain";
-
-/**
- * **THE COMPANY'S FIRST HEADER**, asked of the service and believed only once it
- * is an honest first step from the empty tree and the head after it is the
+ * The company's first header, believed only once it is an honest first step from the empty tree and its head is the
  * first head this device checked.
  */
 async function firstHeaderHere(
@@ -515,17 +447,15 @@ async function firstHeaderHere(
   const page = await doors.tree.headersAfter(company, -1, 1);
   /* Every first header the service keeps - one filed before a call the chain refused among them - and the one whose head the chain took. */
   const candidates = (page.headers ?? []).filter(
-    (h) => treeHeaderReadable(h) && h.seq === 0 && h.previous === EMPTY_HEAD
-  ) as TreeHeader[];
+    (h): h is TreeHeader => treeHeaderReadable(h) && h.seq === 0 && h.previous === EMPTY_HEAD
+  );
   const heads =
     candidates.length === 0 || firstHead === undefined
       ? []
       : (await doors.builder.anchorHeads({ after: candidates.map(headStepOf) })).after;
   const h0 = candidates.find((_, i) => String(heads[i] ?? '').toLowerCase() === firstHead);
   const entries = new Map(
-    (page.entries ?? [])
-      .filter((e) => manifestEntryRefusal(company, e) === null)
-      .map((e) => [entryIdOf(e as ManifestEntry), e])
+    (page.entries ?? []).filter((e) => isManifestEntry(company, e)).map((e) => [entryIdOf(e), e])
   );
   const refused =
     h0 === undefined
@@ -548,10 +478,8 @@ async function firstHeaderHere(
 }
 
 /**
- * **THE ONE WAY A DEVICE'S READS BELIEVE THE COMPANY'S RECORDS**: for a
- * directory just believed and what a read asked, the records as the head on
- * chain holds them, read now. What every reader is handed with the directory
- * (`DirectoryHereDeps.anchored`).
+ * The one way a device's reads believe the company's records: for a directory just believed and what a read asked, the
+ * records as the head on chain holds them now (`DirectoryHereDeps.anchored`).
  */
 export const heldFor =
   (doors: Omit<HeldDoors, 'directory'>) =>

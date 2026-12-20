@@ -1,86 +1,113 @@
-/**
- * **A SERVICE THAT GIVES NO ANSWER AT ALL IS GONE AROUND ON THE CHAIN, AND A CALL THAT MAY HAVE REACHED IT IS LOOKED
- * FOR ON THE CHAIN BEFORE IT IS SENT AGAIN.**
- *
- * The person's wallet is a stand-in that logs what it reads and sends, and reads a call by the words written into
- * it; whether a call is already on the chain is a stand-in for the wallet's own indexer. Our service and the
- * company's own service are stand-ins that answer, refuse, or give no answer at all.
- */
-import { describe, it, expect } from 'vitest';
-import { OUR_SERVICE, type CompanyService } from '../../../../src/midnight/company-service-record.js';
+/** A service that gives no answer is gone around on the chain, and a call that may have reached it is looked for there first. */
+import type * as L from '@midnightntwrk/ledger-v9';
+import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
+import { DefaultForkSchedule } from '@midnightntwrk/wallet-sdk';
+import { identityFromWords } from 'midnight-identity';
+import { of } from 'rxjs';
+import { describe, expect, it, vi } from 'vitest';
+
+import { aProposalFilingBody } from '../../../../packages/web-shared/src/company-view.test-support.js';
+import { nothingWasSentBy } from '../../../../packages/web-shared/src/governed-call-on-device.js';
+import { governedCallServiceThrough } from '../../../../packages/web-shared/src/governed-call-through-the-view.js';
 import {
   handedOver,
   notThroughOurService,
   ServiceNotReached,
   serviceNotReached
 } from '../../../../packages/web-shared/src/hand-over.js';
-import { nothingWasSentBy } from '../../../../packages/web-shared/src/governed-call-on-device.js';
-import { governedCallServiceThrough } from '../../../../packages/web-shared/src/governed-call-through-the-view.js';
-import { holdersAdopting, vaultServiceOver, viewOver } from '../../../../src/testing/writes-over-a-send.js';
+import { DEVICE_RAISE_VERSION } from '../../../../src/core/device-raise.js';
+import { messageOf } from '../../../../src/core/what-was-thrown.js';
+import { type CompanyService, OUR_SERVICE } from '../../../../src/midnight/company-service-record.js';
 import { readRoutesOver } from '../../../../src/testing/service-routes-in-memory.js';
-
+import { holdersAdopting, vaultServiceOver, viewOver } from '../../../../src/testing/writes-over-a-send.js';
+import {
+  dustSpentOn,
+  theFeeFor,
+  withItsFeeAdded
+} from '../../../../src/wiring/a-call-with-only-its-fee-added.test-support.js';
+import { callsIn, type Unproven } from '../../../../src/wiring/a-transaction-the-ledger-built.test-support.js';
+import { fieldOf } from '../chain/fields-read-off-unknown-values.js';
+import type { OwnWalletDoors } from '../chain/sent-straight-to-the-chain.js';
 import WORDS from '../locales/en.json';
-import { serviceCallOver } from './step-views.js';
-import { handOverFor } from './hand-over-in-the-wallet.js';
-import { FELL_ORDER, fellBackLine, type FellBack } from './fall-back-line.js';
 import type { StepContext } from './definition.js';
-import { of } from 'rxjs';
-import { DefaultForkSchedule } from '@midnightntwrk/wallet-sdk';
+import { FELL_ORDER, type FellBack, fellBackLine } from './fall-back-line.js';
+import { handOverFor } from './hand-over-in-the-wallet.js';
+import { facadeOf } from './own-wallet-double.test-support.js';
+import { serviceCallOver } from './step-views.js';
 import { viewsOfTheStep } from './step-views.test-support.js';
+type SubmittedTransaction = L.Transaction<L.SignatureEnabled, L.Proofish, L.Bindingish>;
 
 const ACCOUNT = 'ac'.repeat(32);
 const OWN: CompanyService = { service: 'own', at: 'https://relay.example.com' };
 const NONE: CompanyService = { service: 'none' };
+const person = identityFromWords(TEST_MNEMONIC);
+const FILER = 'ef'.repeat(32);
 const APPROVE = { kind: 'account-call', contract: ACCOUNT, circuit: 'approve' } as const;
 
-const anAct = (shown: unknown[]) =>
-  ({
-    intent: { name: 'approve-proposal', fields: {} },
-    held: { identity: {} as never, account: 0 },
-    signal: new AbortController().signal,
-    show: (words: unknown) => {
-      shown.push(words);
-    },
-    /* The person says yes when their own DUST is offered for a fee. */
-    confirmFee: async () => true,
-    /* The runner's door for a call this wallet sends itself, with no read of the company to check here. */
-    sendStraight: viewsOfTheStep(async () => {
-      throw new Error('a hand-over reads nothing of the company here');
-    }).sendStraight
-  }) as unknown as Pick<StepContext, 'intent' | 'held' | 'signal' | 'show' | 'sendStraight' | 'confirmFee'>;
+const anAct = (
+  shown: unknown[]
+): Pick<StepContext, 'intent' | 'held' | 'signal' | 'show' | 'sendStraight' | 'confirmFee'> => ({
+  intent: { name: 'approve-proposal', fields: {} },
+  held: { identity: person, secret: new Uint8Array(32), account: 0 },
+  signal: new AbortController().signal,
+  show: (words) => {
+    shown.push(words);
+  },
+  /* The person says yes when their own DUST is offered for a fee. */
+  confirmFee: async () => true,
+  /* The runner's door for a call this wallet sends itself, with no read of the company to check here. */
+  sendStraight: viewsOfTheStep(async () => {
+    throw new Error('a hand-over reads nothing of the company here');
+  }).sendStraight
+});
 const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64');
 const CALL = b64({ circuit: 'approve', to: ACCOUNT });
-const intentOf = (actions: readonly unknown[]) => ({
-  actions,
-  guaranteedUnshieldedOffer: undefined,
-  fallibleUnshieldedOffer: undefined,
-  dustActions: undefined
-});
-/**
- * This wallet's ledger: a call read by its words, naming one identifier the chain would index it by, kept whatever
- * fee is added. Every call it is asked to read is written down in `read`.
- */
-const ledgerReading = (read: string[]) => async () =>
-  ({
-    Transaction: {
-      deserialize: (_s: 'signature', _p: 'proof', _b: 'pre-binding' | 'binding', raw: Uint8Array) => {
-        read.push(Buffer.from(raw).toString('base64'));
-        const t = JSON.parse(Buffer.from(raw).toString()) as { circuit: string; to: string; fee?: true };
-        const intents = new Map<number, unknown>([
-          [1, intentOf([{ address: t.to, entryPoint: t.circuit, toString: () => `${t.to}:${t.circuit}` }])]
-        ]);
-        if (t.fee === true) intents.set(2, { ...intentOf([]), dustActions: { spends: [1], registrations: [] } });
-        return {
-          guaranteedOffer: undefined,
-          fallibleOffer: undefined,
-          intents,
-          imbalances: () => new Map(),
-          identifiers: () => [`id:${t.to}:${t.circuit}`],
-          serialize: () => raw
-        };
-      }
+const SPONSORED = b64({ circuit: 'approve', to: ACCOUNT, fee: true });
+
+/** The ledger's own transactions for the words a test wrote, built once each: the call, or it with its fee added. */
+const callsRead = new Map<string, Unproven>();
+const finished = new Map<string, SubmittedTransaction>();
+const wireOf = (raw: string): { circuit: string; to: string } => {
+  const parsed: unknown = JSON.parse(Buffer.from(raw, 'base64').toString());
+  const circuit = fieldOf(parsed, 'circuit');
+  const to = fieldOf(parsed, 'to');
+  if (typeof circuit !== 'string' || typeof to !== 'string') throw new Error('the words name no call');
+  return { circuit, to };
+};
+const callOf = (raw: string): Unproven => {
+  const t = wireOf(raw);
+  const key = JSON.stringify([t.to, t.circuit]);
+  const call = callsRead.get(key) ?? callsIn([[t.to, t.circuit]]);
+  callsRead.set(key, call);
+  return call;
+};
+const finishedOf = (raw: string): SubmittedTransaction => {
+  const known = finished.get(raw) ?? withItsFeeAdded(callOf(raw));
+  finished.set(raw, known);
+  return known;
+};
+/** Which of the call's transactions a read of the chain looks for, named. */
+const lookedFor = (ids: readonly string[]): string => {
+  const these = ids.join(',');
+  if (these === callOf(CALL).identifiers().join(',')) return 'the call';
+  if (these === finishedOf(SPONSORED).identifiers().join(',')) return 'the call with its fee';
+  return these;
+};
+/** This wallet's ledger: each call read as the ledger's own, every call it is asked to read written down in `read`. */
+const ledgerReading = (read: string[]) => async () => ({
+  Transaction: {
+    deserialize: (
+      _s: 'signature',
+      _p: 'proof',
+      b: 'pre-binding' | 'binding',
+      raw: Uint8Array
+    ): SubmittedTransaction => {
+      const words = Buffer.from(raw).toString('base64');
+      read.push(words);
+      return b === 'binding' || words === SPONSORED ? finishedOf(words) : callOf(words);
     }
-  }) as never;
+  }
+});
 
 interface World {
   /** What the wallet's own read of the chain answers, in turn; the last answer holds after. */
@@ -101,9 +128,9 @@ const aChain = (log: unknown[], w: World = {}) => {
   return {
     ownWallet: () => ({
       ledger: ledgerReading(w.read ?? []),
-      signSegment: () => ({}) as never,
+      signSegment: () => vi.fn<ReturnType<OwnWalletDoors['signSegment']>>(),
       landed: async (ids: readonly string[]) => {
-        log.push(`read the chain for ${ids.join(',')}`);
+        log.push(`read the chain for ${lookedFor(ids)}`);
         const answers = w.onChain ?? [false];
         const answer = answers[Math.min(reads, answers.length - 1)];
         reads += 1;
@@ -111,36 +138,25 @@ const aChain = (log: unknown[], w: World = {}) => {
         return answer === true;
       },
       facade: async () =>
-        ({
+        facadeOf({
           dust: {
             state: {
               subscribe: (s: { next: (x: unknown) => void }) => {
                 s.next({ progress: { isConnected: true, isStrictlyComplete: () => true } });
-                return { unsubscribe: () => {} };
+                return { unsubscribe: () => undefined };
               }
             }
           },
           state: () => of({ activeProtocolVersion: DefaultForkSchedule.v9 }),
-          adoptTransaction: (bytes: Uint8Array) => ({ adopted: bytes }),
-          estimateTransactionFee: async () => 1n,
-          balanceUnboundTransaction: async (call: unknown) => {
+          adoptTransaction: (bytes: Uint8Array) => callOf(Buffer.from(bytes).toString('base64')),
+          estimateTransactionFee: async (call: Unproven) => dustSpentOn(call),
+          balanceUnboundTransaction: async (call: Unproven) => {
             if (w.ownDust !== true) throw new Error('no fee is paid from this wallet');
             log.push('own DUST');
-            return {
-              baseTransaction: call,
-              balancingTransaction: {
-                guaranteedOffer: undefined,
-                fallibleOffer: undefined,
-                intents: new Map([[2, { ...intentOf([]), dustActions: { spends: [{ vFee: 1n }], registrations: [] } }]])
-              }
-            };
+            return { baseTransaction: call, balancingTransaction: theFeeFor(call) };
           },
           signRecipe: async (r: unknown) => r,
-          finalizeRecipe: async (r: { baseTransaction: unknown }) => ({
-            ...(r.baseTransaction as object),
-            identifiers: () => [`id:${ACCOUNT}:approve`],
-            serialize: () => Buffer.from(CALL, 'base64')
-          }),
+          finalizeRecipe: async (r: { baseTransaction: Unproven }) => withItsFeeAdded(r.baseTransaction),
           submitTransaction: async () => {
             /* A stand-in for the ledger refusing a second copy of one call, which `one-call-lands-once-on-the-ledger.test.ts` pins on the ledger itself. */
             if (w.refusesTheSend === true) {
@@ -150,13 +166,13 @@ const aChain = (log: unknown[], w: World = {}) => {
             log.push('sent to the chain');
           },
           revert: async () => undefined
-        }) as never
+        })
     }),
-    ownServiceSend: (async (url: string) => {
-      log.push(`handed to ${url}`);
+    ownServiceSend: async (input: Parameters<typeof fetch>[0]) => {
+      log.push(`handed to ${input instanceof Request ? input.url : String(input)}`);
       if (w.ownService === 'unreached') throw new TypeError('Failed to fetch');
       return new Response('{}', { status: w.ownService === 'answers-500' ? 500 : 200 });
-    }) as typeof fetch
+    }
   };
 };
 /* Our fee sponsorship: hands the call back with one DUST spend added. */
@@ -186,10 +202,7 @@ const handing = async (
     after: async () => "read from our service's record"
   }).then(
     (got) => ({ got }),
-    (x: unknown) => ({
-      refused: (x as Error).message,
-      nothingWasSent: (x as { nothingWasSent?: unknown }).nothingWasSent
-    })
+    (x: unknown) => ({ refused: messageOf(x), nothingWasSent: fieldOf(x, 'nothingWasSent') })
   );
   return { asked, ...e };
 };
@@ -245,7 +258,7 @@ describe('THE CALL WENT OUT TO OUR SERVICE AND NO ANSWER CAME BACK', () => {
     const got = await handing(over, unreached(false));
     /* RED WHEN: a call the service took, which is on the chain, is sent again or reported as not sent. */
     expect(got).toEqual({ asked: 1, got: "read from our service's record" });
-    expect(log).toEqual([`read the chain for id:${ACCOUNT}:approve`]);
+    expect(log).toEqual(['read the chain for the call']);
     /* RED WHEN: the window says the call went another way, when it went through our service. */
     expect(shown).toEqual([]);
     expect(notThroughOurService(over)).toBe(false);
@@ -264,7 +277,7 @@ describe('THE CALL WENT OUT TO OUR SERVICE AND NO ANSWER CAME BACK', () => {
     const got = await handing(over, unreached(false));
     /* RED WHEN: a call that may have reached the service is sent without the chain being read first, or not sent at all. */
     expect(got).toEqual({ asked: 1, got: "read from our service's record" });
-    expect(log).toEqual([`read the chain for id:${ACCOUNT}:approve`, 'sponsored', 'sent to the chain']);
+    expect(log).toEqual(['read the chain for the call', 'sponsored', 'sent to the chain']);
     expect(shown).toEqual([{ key: 'act.fell-back.unreached' }]);
   });
 
@@ -282,10 +295,10 @@ describe('THE CALL WENT OUT TO OUR SERVICE AND NO ANSWER CAME BACK', () => {
     /* RED WHEN: a call that landed while the wallet sent it again is reported as failed or as not sent. */
     expect(got).toEqual({ asked: 1, got: "read from our service's record" });
     expect(log).toEqual([
-      `read the chain for id:${ACCOUNT}:approve`,
+      'read the chain for the call',
       'sponsored',
       'the network refused it',
-      `read the chain for id:${ACCOUNT}:approve`
+      'read the chain for the call'
     ]);
   });
 
@@ -301,7 +314,7 @@ describe('THE CALL WENT OUT TO OUR SERVICE AND NO ANSWER CAME BACK', () => {
     );
     const got = await handing(over, unreached(false));
     /* RED WHEN: a call that may have reached the service is sent blind when the chain cannot be read. */
-    expect(log).toEqual([`read the chain for id:${ACCOUNT}:approve`]);
+    expect(log).toEqual(['read the chain for the call']);
     expect(got).toMatchObject({
       asked: 1,
       refused: expect.stringMatching(/may have reached the company's service.*Do not send it again/su),
@@ -396,7 +409,7 @@ describe("THE COMPANY'S OWN SERVICE GIVES NO ANSWER AT ALL", () => {
     expect(log).toEqual([
       'sponsored',
       'handed to https://relay.example.com/relay',
-      `read the chain for id:${ACCOUNT}:approve`,
+      'read the chain for the call with its fee',
       'sent to the chain'
     ]);
     expect(shown).toEqual([{ key: 'act.fell-back.unreached' }]);
@@ -419,7 +432,7 @@ describe("THE COMPANY'S OWN SERVICE GIVES NO ANSWER AT ALL", () => {
     expect(log).toEqual([
       'sponsored',
       'handed to https://relay.example.com/relay',
-      `read the chain for id:${ACCOUNT}:approve`
+      'read the chain for the call with its fee'
     ]);
     expect(shown).toEqual([]);
   });
@@ -440,7 +453,6 @@ describe('THE CALL SENT AROUND IS THE VERY CALL THAT WAS PROVEN', () => {
     /* RED WHEN: the call sent straight to the chain is anything but the one handed to our service, or is built again. */
     expect(got).toEqual({ asked: 1, got: "read from our service's record" });
     /* The wallet reads the call to look for it, then to send it; the only other call it reads is that call with its fee added. */
-    const SPONSORED = b64({ circuit: 'approve', to: ACCOUNT, fee: true });
     expect(read.filter((x) => x === CALL)).toHaveLength(2);
     expect(read.filter((x) => x !== CALL && x !== SPONSORED)).toEqual([]);
   });
@@ -454,17 +466,16 @@ describe('A SERVICE THAT GIVES NO ANSWER IS SEEN AS THAT THROUGH EVERY ROUTE A M
     }),
     { directory: 'empty', newest: 'none-entered' }
   );
-  const roster = async () => ({ signers: [] }) as never;
   it('approve, send, file, carry, charge, cancel, payout, merge and deposit each carry the mark through', async () => {
     const governed = governedCallServiceThrough(viewOver(silent, 'acc_1'));
-    const vaults = vaultServiceOver(silent, 'acc_1', roster, holdersAdopting('ab'.repeat(32)));
+    const vaults = vaultServiceOver(silent, 'acc_1', holdersAdopting('ab'.repeat(32)));
     const calls: [string, () => Promise<unknown>][] = [
-      ['approve', () => governed.approve('p1', { tx: CALL } as never)],
-      ['send', () => governed.send('p1', { tx: CALL } as never)],
-      ['file', () => governed.file!('acc_1', { tx: CALL } as never)],
-      ['carry', () => governed.carry!('p1', { tx: CALL } as never)],
-      ['charge', () => governed.charge!('p1', { tx: CALL } as never)],
-      ['cancel', () => governed.cancel!('p1', { tx: CALL } as never)],
+      ['approve', () => governed.approve('p1', { tx: CALL, filer: FILER })],
+      ['send', () => governed.send('p1', { tx: CALL, version: DEVICE_RAISE_VERSION, filer: FILER })],
+      ['file', () => governed.file!('acc_1', { ...aProposalFilingBody(), tx: CALL })],
+      ['carry', () => governed.carry!('p1', { tx: CALL, circuit: 'setThreshold', filer: FILER })],
+      ['charge', () => governed.charge!('p1', { tx: CALL, filer: FILER })],
+      ['cancel', () => governed.cancel!('p1', { tx: CALL, filer: FILER })],
       ['payout', () => vaults.payout!('ab'.repeat(32), CALL)],
       ['merge', () => vaults.merge!('ab'.repeat(32), CALL)],
       ['deposit', () => vaults.depositPublicly!('ab'.repeat(32), CALL)]
@@ -476,7 +487,7 @@ describe('A SERVICE THAT GIVES NO ANSWER IS SEEN AS THAT THROUGH EVERY ROUTE A M
       );
       /* RED WHEN: a money call's route drops the mark, so a service that gave no answer is never gone around. */
       expect(serviceNotReached(e), name).toBe(true);
-      expect((e as { nothingWasSent?: unknown }).nothingWasSent, name).toBe(false);
+      expect(fieldOf(e, 'nothingWasSent'), name).toBe(false);
     }
   });
 
@@ -490,18 +501,18 @@ describe('A SERVICE THAT GIVES NO ANSWER IS SEEN AS THAT THROUGH EVERY ROUTE A M
       Date.now,
       sponsorship(log)
     );
-    const e = await handedOver(over, {
+    const kept = await handedOver(over, {
       tx: CALL,
       call: APPROVE,
-      viaService: () => governedCallServiceThrough(viewOver(silent, 'acc_1')).approve('p1', { tx: CALL } as never),
-      after: async () => 'kept' as never
-    }).then(
-      (x) => x,
-      (x: unknown) => x
-    );
+      viaService: async () => {
+        await governedCallServiceThrough(viewOver(silent, 'acc_1')).approve('p1', { tx: CALL, filer: FILER });
+        return 'kept';
+      },
+      after: async () => 'kept'
+    });
     /* RED WHEN: an approval our service gave no answer to stops instead of being read for and sent straight. */
-    expect(e).toBe('kept');
-    expect(log).toEqual([`read the chain for id:${ACCOUNT}:approve`, 'sponsored', 'sent to the chain']);
+    expect(kept).toBe('kept');
+    expect(log).toEqual(['read the chain for the call', 'sponsored', 'sent to the chain']);
     expect(shown).toEqual([{ key: 'act.fell-back.unreached' }]);
   });
 

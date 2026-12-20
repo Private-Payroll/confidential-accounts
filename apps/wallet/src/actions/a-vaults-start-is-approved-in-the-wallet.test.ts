@@ -253,16 +253,21 @@ describe("A NEW VAULT'S ADOPTION ANOTHER SIGNER RAISED IS APPROVED AND CARRIED O
     expect(told).toContainEqual({ state: 'carried-out', approvals: 2, needed: 2 });
   });
 
-  it('an adoption a removal has outrun is refused in words that say the chain never carries it out, never that it can be raised again', async () => {
+  it('an adoption a removal has outrun is refused in words that say the chain never carries it out and that this device closed it', async () => {
     t.chain[CHAIN_ID] = { held: 'open', approvals: 1, needed: 2, raisedAt: 1, outrun: true };
     const i = intent({ kind: 'adopt-vault' });
     const refused = await refusalOf(run(i, ctxOf(i).ctx));
     /* RED WHEN: an adoption the account will never carry out is approved. */
     expect(refused.key).toBe('act.approve-start.why.outrun');
     expect(acts()).toEqual(['opened']);
-    /* RED WHEN: the words lead the person to withdraw it and raise it again, under an identity its approvers can no longer count. */
-    expect(WORDS['act.approve-start.why.outrun']).not.toMatch(/raise it again\.|withdraw it and/iu);
-    expect(WORDS['act.approve-start.why.outrun']).toMatch(/will never carry it out/u);
+    /* RED WHEN: the words send the person to withdraw it, say the vault is empty, say to wait, or do not say its close clears it. */
+    expect(WORDS['act.approve-start.why.outrun']).not.toMatch(/withdraw|holds nothing|new vault/iu);
+    expect(WORDS['act.approve-start.why.outrun']).toBe(
+      'A signer was removed or replaced after this vault was set up, so the network will never finish setting it up. Nothing was approved. This device closed the old setup. Set the vault up again.'
+    );
+    /* RED WHEN: the words say nothing was sent, when the close of the old adoption was. */
+    expect(WORDS['act.approve-start.why.outrun']).not.toMatch(/nothing was sent/iu);
+    expect(WORDS['act.approve-start.why.outrun']).not.toMatch(/week|wait/u);
     /* RED WHEN: the shared code's own refusal of a stale adoption is said as anything else. */
     t.chain[CHAIN_ID] = { held: 'open', approvals: 1, needed: 2, raisedAt: 1 };
     t.approve = async () => {

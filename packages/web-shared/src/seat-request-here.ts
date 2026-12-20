@@ -23,6 +23,7 @@ import type {
   Signer
 } from '../../../src/core/types.js';
 import { messageOf } from '../../../src/core/what-was-thrown.js';
+import { refusedBeforeSending } from './hand-over.js';
 import { inviterRefusalOf, signedByASeatHeld } from './invitation-signed-by-a-seat.js';
 import { proposalRefusalHere } from './proposal-believed-here.js';
 import type { RosterReads } from './roster-here.js';
@@ -55,8 +56,10 @@ const onTheChain = (leaf: string, reads: Pick<SeatingReads, 'onTheChain'>): bool
 
 /** Thrown with the sentence an approving device shows; nothing was raised, approved, carried out or filed. */
 export const notTheInvited = (why: string): SeatKeyNotFromTheInvitee =>
-  new SeatKeyNotFromTheInvitee(
-    `${why} Nothing was sent. Do not give this person access: ask a seated signer to invite them again.`
+  refusedBeforeSending(
+    new SeatKeyNotFromTheInvitee(
+      `${why} Nothing was sent. Do not give this person access: ask a seated signer to invite them again.`
+    )
   );
 
 /**
@@ -192,8 +195,8 @@ export async function waitingHere(
 ): Promise<{ readonly payload: PendingSignerPayload; readonly userId: string | null }> {
   const box = sealed.pendingSigners.find((p) => p.id === signerId);
   if (box === undefined) {
-    throw new SeatKeyNotFromTheInvitee(
-      'That person is no longer waiting for a seat. Reload the page. Nothing was sent.'
+    throw refusedBeforeSending(
+      new SeatKeyNotFromTheInvitee('That person is no longer waiting for a seat. Reload the page. Nothing was sent.')
     );
   }
   let opened: { readonly value: PendingSignerPayload; readonly key: Hex };
@@ -213,17 +216,21 @@ export async function waitingHere(
           (x.leafCommitment ?? '').toLowerCase() === payload.leafCommitment.toLowerCase())
     )
   ) {
-    throw new SeatKeyNotFromTheInvitee(
-      'These keys already belong to another signer on this company, so they cannot be ' +
-        'seated under this name. Nothing was sent. Do not give this person access: they need a new invitation.'
+    throw refusedBeforeSending(
+      new SeatKeyNotFromTheInvitee(
+        'These keys already belong to another signer on this company, so they cannot be ' +
+          'seated under this name. Nothing was sent. Do not give this person access: they need a new invitation.'
+      )
     );
   }
   /* A seat taken by address was proved on the chain by the address's own key: nothing is read out for it. */
   if (!madeByAddress(payload.invited)) refuseASeatWhoseFingerprintIsNotTheJoiners(payload, readOut);
   if (typeof payload.person !== 'string' || payload.person !== box.userId) {
-    throw new SeatKeyNotFromTheInvitee(
-      'This seat request was not sealed for the sign-in it would make a member of the ' +
-        'company, so nobody is seated from it. Nothing was sent. Ask the person to accept their invitation again.'
+    throw refusedBeforeSending(
+      new SeatKeyNotFromTheInvitee(
+        'This seat request was not sealed for the sign-in it would make a member of the ' +
+          'company, so nobody is seated from it. Nothing was sent. Ask the person to accept their invitation again.'
+      )
     );
   }
   await refuseASeatNotForTheInvited(sealed, viewingKey, box, payload, seating);

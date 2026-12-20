@@ -1,20 +1,8 @@
-/**
- * **ONE APPROVAL, FOR EVERY KIND OF PROPOSAL, IN THE WALLET.** A proposal another signer raised is approved here in one
- * step: the proposal named is opened from the company's own records and checked as its kind requires, where it stands
- * is read from the chain through this wallet's own indexer, this seat's approval is built and sent only when it is still
- * owed and the proposal is short of the approvals the account needs, and what the page is told (where it got to, its
- * approvals and the approvals it needs) is read from the chain again after the send, never from the service.
- *
- * Each kind brings only what is its own (`ProposalKind`): the lines the window shows, the checks of what it opens, the
- * approvals the account needs for it, and what carries it out once those are given. A change the wallet carries out
- * itself is carried out by the one carry step (`carryStep`), which reads the chain again first and declares the move a
- * kind that moves who holds the company names (`carries`, one table: holders-moved-here.ts). Whether this seat's approval is
- * already counted (a raise counts the seat that proved it) is read from the chain, by this seat's own approval marker
- * (`approvedHere`), never from a refused build. A recovery of the company's records is the one kind that brings its own
- * lines and steps instead (`ChainOnlyKind`): it runs on the chain and the person's own wallet alone.
- */
-import type { ActIntent } from 'midnight-identity/profile/request';
+/** One approval, for every kind of proposal, in the wallet: opened from the company's own records, read on the chain
+ * through this wallet's own indexer, and approved or carried out only while it is owed. */
 import type { AccountGovernance } from 'midnight-identity/profile/records-key';
+import type { ActIntent } from 'midnight-identity/profile/request';
+
 import type { RoundOnChain } from '../../../../packages/web-shared/src/governed-call-builder.js';
 import { nothingWasSentBy } from '../../../../packages/web-shared/src/governed-call-on-device.js';
 import { SentStraightNotRecorded } from '../../../../packages/web-shared/src/hand-over.js';
@@ -22,35 +10,33 @@ import {
   ApprovalNotOwed,
   WithdrawnWhileSent
 } from '../../../../packages/web-shared/src/proposal-approved-on-device.js';
+import type { VaultBuilderClient } from '../../../../packages/web-shared/src/vault-worker-client.js';
+import { messageOf } from '../../../../src/core/what-was-thrown.js';
 import { addSignerKind, type AddSignerReach } from './add-signer-kind.js';
 import { thresholdKind } from './change-threshold.js';
-import { removalKind, type RemoveSignerReach } from './remove-signer.js';
-import type { VaultBuilderClient } from '../../../../packages/web-shared/src/vault-worker-client.js';
 import type { CompanyChain, CompanyReach } from './company-reach.js';
-import type { Handed } from './hand-over-in-the-wallet.js';
 import {
-  codeOfError,
-  StepRefused,
   type ActionStep,
+  codeOfError,
   type ShownLine,
   type StepContext,
+  StepRefused,
   type Words
 } from './definition.js';
+import type { Handed } from './hand-over-in-the-wallet.js';
+import { carriedCall, type CarryMoves, carryWrites, movesWhoHoldsByCircuit } from './holders-moved-here.js';
 import { oneOffKind, type OneOffPaymentReach } from './one-off-payment.js';
-import { payrollKind } from './raise-run.js';
-import { ActionStopped } from './run.js';
-import type { upkeepSteps } from './upkeep.js';
-import { recoveryKind, type RecoveryReach } from './recovery.js';
 import { policyBarKind, spendingPolicyKind } from './policy-kinds.js';
-import { adoptVaultKind, vaultSecretKind, type StartKindsReach } from './start-kinds.js';
-import { payKeyKind } from './pay-key-kind.js';
+import { payrollKind } from './raise-run.js';
+import { recoveryKind, type RecoveryReach } from './recovery.js';
+import { removalKind, type RemoveSignerReach } from './remove-signer.js';
 import { retireVaultKind, type RetireVaultReach } from './retire-vault.js';
-import { carriedCall, carryWrites, movesWhoHoldsByCircuit, type CarryMoves } from './holders-moved-here.js';
+import { ActionStopped } from './run.js';
+import { adoptVaultKind, type StartKindsReach, vaultSecretKind } from './start-kinds.js';
+import type { upkeepSteps } from './upkeep.js';
 
-/**
- * A proposal as this wallet opened it from the company's records: its id and its identity on the chain, and, for an
- * intent its kind reads first (`readsFirst`), what it read and the lines the window shows of it.
- */
+/** A proposal as this wallet opened it from the company's records: its id, its identity on the chain, and for a kind that
+ * reads first what it read and the lines the window shows. */
 export interface OpenedRound {
   readonly id: string;
   readonly chainId: string;
@@ -63,10 +49,7 @@ export interface OpenedRound {
 /** The proposal the approval and the carrying out act on: its id, its identity on the chain, and what was read of it. */
 export type RoundHere = { readonly id: string; readonly chainId: string; readonly read?: unknown };
 
-/**
- * What every step of one approval shares: the proposal approved, as it was opened in the first step when its kind reads
- * first, where the chain last showed it, and the bar it needs.
- */
+/** What every step of one approval shares: the proposal as first opened, where the chain last showed it, and its bar. */
 export interface Approving {
   round: RoundHere | null;
   opened: OpenedRound | null;
@@ -93,7 +76,15 @@ export interface ReadCompany {
 
 /** Why an approval stopped, in words every kind says its own way. */
 export type ApprovalStop =
-  'not-approved' | 'may-be-sent' | 'withdrawn' | 'closed' | 'counted' | 'not-raised' | 'outrun' | 'not-carried';
+  | 'not-approved'
+  | 'may-be-sent'
+  | 'withdrawn'
+  | 'closed'
+  | 'counted'
+  | 'not-raised'
+  | 'outrun'
+  | 'expired'
+  | 'not-carried';
 
 /** What one kind of proposal brings to the one approval. */
 export interface ProposalKind {
@@ -101,22 +92,15 @@ export interface ProposalKind {
   readonly fields: readonly string[];
   /** Whether it changes the company, so a removal since its raise means the account never carries it out (`requireApproved`). */
   readonly changesTheCompany: boolean;
-  /**
-   * Set when what the approval is about opens only with the seat's keys (a spending policy's terms, whose seat a removal
-   * takes), or must be compared by the person with what somebody tells them (the fingerprint of a seat named by its
-   * leaf), for every intent or for the intents it answers true for: the proposal is opened in the first step, before
-   * anything is sent, and the person confirms what was read in the window before the action goes on (`confirmFirst`).
-   */
+  /** Set when what is approved opens only with the seat's keys or must be compared by the person: the proposal is then
+   * opened and confirmed in the first step, before anything is sent. */
   readonly readsFirst?: true | ((intent: ActIntent) => boolean);
   /** The lines the window shows for it, before the upkeep's. */
   shown(intent: ActIntent): Promise<readonly ShownLine[]>;
   /** A check of the intent's own fields, before anything is read: the words of the refusal, or null. */
   check(intent: ActIntent): Words | null;
-  /**
-   * Opens the proposal named from the company's records and checks it as this kind requires, before anything is built:
-   * its id and its identity on the chain, as a record this device checked names it, never as the service lists it; for a
-   * kind that reads first, also what it read and the lines to confirm. It reads and sends nothing else.
-   */
+  /** Opens the proposal named from the company's records and checks it as this kind requires, before anything is built;
+   * it reads and sends nothing else. */
   opened(ctx: StepContext, r: CompanyReach, intent: ActIntent): Promise<OpenedRound>;
   /** The approvals the account needs to carry it out, from where the chain shows it and the account as the chain holds it; null when not known. */
   needed(round: RoundOnChain, held: AccountGovernance, intent: ActIntent): number | null;
@@ -126,15 +110,11 @@ export interface ProposalKind {
   stateAt(atItsBar: boolean, approvedNow: boolean, outrun: boolean): string | null;
   /** The steps that carry it out once approved, sharing `here`; absent when another carries it out (the invitee, for a seat). */
   carry?(here: Approving, read: ReadCompany, intent: ActIntent): readonly ActionStep[];
-  /**
-   * For a kind whose carrying out moves who holds the company (`CARRIED_BY`), how it moves them. Absent, the carry
-   * step sends no call that does straight to the chain.
-   */
+  /** For a kind whose carrying out moves who holds the company (`CARRIED_BY`), how; absent, the carry step sends no call
+   * that does straight to the chain. */
   carries?(intent: ActIntent, round: RoundHere): CarryMoves;
-  /**
-   * What is still owed of it once the chain has closed it other than by a withdrawal, done here: the state the page is
-   * told, or null when nothing is owed and the proposal is refused as closed. Absent, a closed proposal is refused.
-   */
+  /** What is still owed once the chain closed it other than by a withdrawal, done here: the state the page is told, or
+   * null to refuse it as closed. Absent, a closed proposal is refused. */
   afterClosed?(ctx: StepContext, r: CompanyReach, intent: ActIntent, round: RoundHere): Promise<string | null>;
   /** What the upkeep keeps beside the company for it (the coins a payment keeps in flight), when anything. */
   readonly upkeep?: Parameters<typeof upkeepSteps>[1];
@@ -143,7 +123,7 @@ export interface ProposalKind {
 }
 
 /** What an error says, as the words of a refusal carry it. */
-export const said = (e: unknown): string => String((e as Error)?.message ?? e);
+export const said = messageOf;
 
 /** Where the proposal stands, read from the chain through this wallet's own indexer. */
 export const onTheChain = async (r: CompanyReach, chainId: string): Promise<RoundOnChain | undefined> =>
@@ -159,12 +139,8 @@ export const atTheBar = (round: RoundOnChain | null, needed: number | null): boo
 export const readsFirstFor = (kind: ProposalKind, intent: ActIntent): boolean =>
   kind.readsFirst === true || (typeof kind.readsFirst === 'function' && kind.readsFirst(intent));
 
-/**
- * **WHAT THE PERSON CONFIRMS BEFORE ANYTHING IS SENT**, for a kind that reads first: opens the proposal with the seat's
- * keys, keeps what was read in `here` for the approval and the carrying out, and waits on the person's Confirm of the
- * lines it shows. Run in the first step, before any step hands anything over; nothing is read again before it is signed.
- * Does nothing for a kind that does not read first. Stops the action when the kind gives nothing to show.
- */
+/** What the person confirms before anything is sent, for a kind that reads first: the proposal opened with the seat's
+ * keys, kept in `here`, and the person's Confirm of its lines awaited. */
 export async function confirmFirst(
   kind: ProposalKind,
   intent: ActIntent,
@@ -179,13 +155,8 @@ export async function confirmFirst(
   await ctx.confirm(named.confirm);
 }
 
-/**
- * **THE ONE APPROVE STEP.** Refuses, before anything is built, a proposal the chain never held or has closed (unless its
- * kind still owes something once it is closed, `afterClosed`, which is then done instead), and a change to the company a removal since its raise has outrun. Builds nothing when the proposal already has the approvals it
- * needs. Otherwise the kind checks and approves; an approval the account says it already counts is not owed. The count
- * and the bar are read from the chain after. A kind that reads first approves the proposal as the first step opened it
- * and the person confirmed it, never opened again.
- */
+/** The one approve step: refuses a proposal never held, closed, outrun or expired before anything is built, builds
+ * nothing at its bar, and otherwise has the kind check and approve it. */
 export function approveStep(
   kind: ProposalKind,
   intent: ActIntent,
@@ -220,6 +191,7 @@ export function approveStep(
         return;
       }
       if (kind.changesTheCompany && before.outrun === true) throw new StepRefused(kind.why('outrun'));
+      if (before.expired === true) throw new StepRefused(kind.why('expired'));
       const held = await r.holders();
       let counted = false;
       let approvedNow = false;
@@ -255,11 +227,8 @@ export function approveStep(
   };
 }
 
-/**
- * Carries out one change at its bar. `handed.over` is set once anything is handed over to be sent. It answers nothing
- * when the change is carried out, or the state the page is told instead where carrying it out waits on something more
- * than the approvals (a removal whose retirement is not yet signed by enough seats).
- */
+/** Carries out one change at its bar, setting `handed.over` once anything is handed over; answers the state the page is
+ * told where carrying it out waits on more than approvals. */
 export type CarryOut = (
   ctx: StepContext,
   r: CompanyReach,
@@ -273,14 +242,8 @@ export type CarryOut = (
 /** What the page is told the carry step got to. */
 export const CARRY_STATE = { waiting: 'waiting-for-approvals', carried: 'carried-out' } as const;
 
-/**
- * The carry step's context, and its word that the carrying out begins (`declare`): the move its kind names (`carries`)
- * is declared then for the carry written through the view, and again, as one move under both, for that write and its
- * own chain call right before that call goes straight to the chain, so a carry the service took nothing of and the
- * wallet sent itself moves what the step read by exactly the same, once: a later write on the same proposal (its close)
- * takes nothing. A call that moves who holds the company and is not this kind's carry is refused before anything is
- * sent. `account` is the company's account, once read.
- */
+/* The carry step's context and `declare`: the move its kind names is declared for the carry written through the view, and
+ * again with its own chain call when that call goes straight to the chain. */
 const carrying = (ctx: StepContext, kind: ProposalKind, intent: ActIntent, round: RoundHere, account: () => string) => {
   const moves = kind.carries?.(intent, round);
   const declare = (): void => {
@@ -314,14 +277,8 @@ const carrying = (ctx: StepContext, kind: ProposalKind, intent: ActIntent, round
   return { ctx: carryingCtx, declare };
 };
 
-/**
- * **THE ONE CARRY STEP.** Carries out the change `here` names once the chain counts the approvals its kind needs, read
- * again from the chain through this wallet's own indexer, never from the service. A change the chain never held or has
- * closed, or one a removal since its raise has outrun, is refused before anything is built; one still short of its bar
- * is left for the others to approve, and nothing is sent. The page is told the approvals and the bar the chain showed,
- * and that the change was carried out, or the state its kind answered instead. What it carries out reads and sends
- * through `carrying`, which holds the step's views to the move its kind names.
- */
+/** The one carry step: carries out the change `here` names once the chain, read through this wallet's own indexer, counts
+ * its bar; a change never held, closed, outrun or expired is refused before anything is built. */
 export function carryStep(
   kind: ProposalKind,
   intent: ActIntent,
@@ -344,6 +301,7 @@ export function carryStep(
       if (now.held === 'closed')
         throw new StepRefused(kind.why((now.closedBy ?? []).includes('cancel') ? 'withdrawn' : 'closed'));
       if (kind.changesTheCompany && now.outrun === true) throw new StepRefused(kind.why('outrun'));
+      if (now.expired === true) throw new StepRefused(kind.why('expired'));
       const needed = kind.needed(now, await r.holders(), intent);
       here.standing = now;
       here.needed = needed;
@@ -382,11 +340,8 @@ export type ProposalKindsReach = AddSignerReach &
   } & Pick<StartKindsReach, 'indexerHttp'> &
   Pick<RetireVaultReach, 'inFlight'>;
 
-/**
- * **A KIND APPROVED ON THE CHAIN AND THE PERSON'S OWN WALLET ALONE**: its own
- * lines and its own steps, which ask nothing of the company's service and keep
- * none of the company's records, in place of the steps every other kind shares.
- */
+/** A kind approved on the chain and the person's own wallet alone: its own lines and steps, asking nothing of the
+ * company's service and keeping none of its records. */
 export interface ChainOnlyKind {
   readonly chainOnly: true;
   readonly fields: readonly string[];
@@ -415,6 +370,5 @@ export const proposalKinds = (reach: ProposalKindsReach): Readonly<Record<string
     'policy-bar': policyBarKind(reach),
     'adopt-vault': adoptVaultKind(reach),
     'vault-secret': vaultSecretKind(reach),
-    'pay-key': payKeyKind(reach),
     'retire-vault': retireVaultKind(reach)
   });

@@ -1,4 +1,4 @@
-/** Starts the run's PostgreSQL server once with every migration applied to the template, and stops it when the run ends. */
+/** Starts the run's PostgreSQL server in a folder of its own, migrates a template database in it, and at the run's end stops it and removes the folder. */
 import postgres from 'postgres';
 import type { TestProject } from 'vitest/node';
 
@@ -6,9 +6,11 @@ import { startedServer } from '../../scripts/embedded-server.js';
 import { provisionLogins } from '../db/database-roles.js';
 import { migrate } from '../db/migrate.js';
 import {
-  clearAnEarlierRun,
+  aFreshFolder,
+  aTemplateName,
   MAX_CONNECTIONS,
-  TEMPLATE_DATABASE,
+  removedAtItsEnd,
+  stopEarlierRuns,
   TEMPLATE_STRATEGY,
   TEST_LOGINS,
   TEST_SERVER_PASSWORD,
@@ -17,9 +19,12 @@ import {
   testDatabaseSettings
 } from './test-database.js';
 
-export default async function setup(project: TestProject): Promise<() => Promise<void>> {
-  const { dir, port } = testDatabaseSettings();
-  await clearAnEarlierRun(dir);
+export default async function setup(project: Pick<TestProject, 'provide'>): Promise<() => Promise<void>> {
+  const { dir: base, port } = testDatabaseSettings();
+  /* Named by its port, so the run stops only a server a crashed run left on that port, never another run's. */
+  const runs = `${base}-${port}`;
+  await stopEarlierRuns(runs);
+  const dir = aFreshFolder(runs);
   const server = await startedServer(
     {
       dir,
@@ -27,11 +32,12 @@ export default async function setup(project: TestProject): Promise<() => Promise
       user: TEST_SERVER_USER,
       password: TEST_SERVER_PASSWORD,
       maxConnections: MAX_CONNECTIONS,
-      keepsItsFolder: false,
+      ...removedAtItsEnd(dir),
       portSetting: 'TEST_POSTGRES_PORT'
     },
     true
   );
+  const templateName = aTemplateName();
   const admin = postgres({
     host: 'localhost',
     port,
@@ -42,7 +48,7 @@ export default async function setup(project: TestProject): Promise<() => Promise
     onnotice: () => undefined
   });
   try {
-    await admin.unsafe(`CREATE DATABASE ${TEMPLATE_DATABASE}`);
+    await admin.unsafe(`CREATE DATABASE ${templateName}`);
   } finally {
     await admin.end();
   }
@@ -51,7 +57,7 @@ export default async function setup(project: TestProject): Promise<() => Promise
     port,
     user: TEST_SERVER_USER,
     password: TEST_SERVER_PASSWORD,
-    database: TEMPLATE_DATABASE,
+    database: templateName,
     max: 1,
     onnotice: () => undefined
   });
@@ -66,7 +72,7 @@ export default async function setup(project: TestProject): Promise<() => Promise
     port,
     user: TEST_SERVER_USER,
     password: TEST_SERVER_PASSWORD,
-    template: TEMPLATE_DATABASE,
+    template: templateName,
     strategy: TEMPLATE_STRATEGY,
     logins: TEST_LOGINS
   };

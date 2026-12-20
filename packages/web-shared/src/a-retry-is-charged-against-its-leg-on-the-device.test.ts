@@ -1,25 +1,35 @@
-/**
- * **A RUN IS CHARGED ON THE DEVICE AS WHAT ITS PROPOSAL WAS RAISED AS.** A run
- * of its own names no leg; a retry names the leg it pays again, and what that
- * leg's retries have taken is worked out again here from the company's records
- * and taken only when it opens what the chain keeps. Every case runs the
- * charge's own builder with the account's compiled pure circuits, over a chain
- * held here, up to the call it would prove.
- */
+/** A run is charged on the device as its proposal was raised: on its own, or as a retry against its leg's earlier take. */
+import { ContractState } from '@midnight-ntwrk/compact-runtime';
+import * as Ledger from '@midnightntwrk/ledger-v9';
 import { beforeEach, describe, expect, it } from 'vitest';
+
 import { pureCircuits } from '../../../contracts/managed/contract/index.js';
 import { assetIdHex } from '../../../src/core/assets.js';
 import { fromHex, toHex } from '../../../src/core/crypto.js';
 import { sumTreeOfLeaves } from '../../../src/midnight/payout-tree.js';
 import { policyOpeningFromWire } from '../../../src/midnight/spending-policy-record.js';
+import {
+  aCallBuilder,
+  type CallHanded,
+  fieldHandedIn
+} from '../../../src/testing/a-call-builder-that-builds-nothing.js';
+import {
+  anAccountLedger,
+  payKeyEpochsOf
+} from '../../../src/testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
 import { TEST_TOKEN } from '../../../src/testing/assets.js';
+import { TEST_SETTINGS } from '../../../src/testing/served-state.js';
+import type { GovernedCallDeps } from './governed-call-builder.js';
 import { buildClearRun, type RunToChargeOnTheWire, type RunTreeOnTheWire } from './run-charge-builder.js';
 
 const P = pureCircuits;
 const ASSET = assetIdHex(TEST_TOKEN).toLowerCase();
 const VAULT = 'a1'.repeat(32);
 const ACCOUNT = 'cc'.repeat(32);
-const BLINDING = 'b1'.repeat(32);
+const PAY_KEY = 'd1'.repeat(32);
+const LATER_KEY = 'd2'.repeat(32);
+const NEWEST_KEY = 'd3'.repeat(32);
+const BLINDING = toHex(P.assetBlindingOf(fromHex(PAY_KEY)));
 const NOW = 1_800_000_000n;
 const OPENING = {
   terms: {
@@ -42,54 +52,63 @@ const NO_LEG = new Uint8Array(32);
 const leaf = (n: number) => n.toString(16).padStart(2, '0').repeat(32);
 /** A tree of the company's, as its record names it. */
 const treeOf = (leaves: string[], amounts: bigint[]): RunTreeOnTheWire & { top: bigint; total: bigint } => {
-  const t = sumTreeOfLeaves(leaves as never, amounts, ASSET as never);
-  return {
-    root: t.root.toLowerCase(),
-    leaves,
-    amounts: amounts.map(String),
-    top: t.top as unknown as bigint,
-    total: t.total
-  };
+  const t = sumTreeOfLeaves(leaves, amounts, ASSET);
+  return { root: t.root.toLowerCase(), leaves, amounts: amounts.map(String), top: t.top, total: t.total };
 };
 const LEG = treeOf([leaf(1), leaf(2), leaf(3)], [400n, 250n, 350n]);
 const THE_RETRY = treeOf([leaf(2)], [250n]);
-/* The leg's earlier retries, as the records name them: none names a proposal this device believes, so none is ruled out by the chain. */
+/* The leg's earlier retries, as the records name them: none names a proposal the chain holds, so the chain excludes none. */
 const EARLIER = [treeOf([leaf(1)], [400n]), treeOf([leaf(3)], [350n])].map((t) => ({ ...t, proposal: null }));
 const FRESH = 'f1'.repeat(32);
 
 /* The chain as one block holds it. */
 let roles: Map<string, Uint8Array>;
-let open: Map<string, Uint8Array>;
-const view = () => ({
-  signerRoles: { member: (k: Uint8Array) => roles.has(toHex(k)), lookup: (k: Uint8Array) => roles.get(toHex(k))! },
-  openProposals: { member: (k: Uint8Array) => open.has(toHex(k)), lookup: (k: Uint8Array) => open.get(toHex(k))! }
-});
+/* Each open run, by whether the chain holds it charged. */
+let open: Map<string, boolean>;
+/* The company's pay key of each epoch the chain holds. */
+let epochs: string[];
+const NOT_HELD = { placedBy: new Uint8Array(32), releaseNeeded: 0n, releaseApprovals: 0n, releaseRemovals: 0n };
+const view = () =>
+  anAccountLedger({
+    signerRoles: { member: (k) => roles.has(toHex(k)), lookup: (k) => roles.get(toHex(k))! },
+    proposals: { member: (k) => open.has(toHex(k)) },
+    proposalState: {
+      member: (k) => open.has(toHex(k)),
+      lookup: (k) => ({ ...NOT_HELD, charged: open.get(toHex(k))! })
+    },
+    payKeyEpochs: payKeyEpochsOf(epochs.map((k) => toHex(P.payKeyCommitmentOf(fromHex(k)))))
+  });
 const policyKey = () => P.policyKeyOf(fromHex(VAULT), P.assetKeyOf(fromHex(ASSET), fromHex(BLINDING)));
 const periodKey = () => P.periodKeyOf(policyKey(), P.policyCommitmentOf(POLICY), 0n);
 const legCharged = () => P.chargedKeyOf(periodKey(), fromHex(LEG.root));
-const takenOnChain = (total: bigint) => P.legTakenOf(total, P.periodBlindingOf(POLICY.blinding, 0n));
+const blindingUnder = (key: string) => P.totalBlindingOf(fromHex(key), policyKey(), 0n);
+const takenOnChain = (total: bigint, key = PAY_KEY) => P.legTakenOf(total, blindingUnder(key));
 
-/** What the call would be proved with: its arguments and the record it reads, or nothing when it was refused first. */
-let built: { args: unknown[]; record: { legTaken?: bigint; periodSpent?: bigint } } | null;
-const deps = () =>
-  ({
-    accountPure: P,
-    runtimeState: { deserialize: () => ({ data: null }) },
-    accountLedger: () => view(),
-    ledger: {
-      ZswapSecretKeys: { fromSeed: () => ({ coinPublicKey: '', encryptionPublicKey: '' }) },
-      ZswapChainState: class {},
-      LedgerParameters: { deserialize: () => ({}) }
-    },
-    contracts: {
-      buildCall: async (_: unknown, o: { args: unknown[]; initialPrivateState: never }) => {
-        built = { args: o.args, record: o.initialPrivateState };
-        return { private: { nextPrivateState: o.initialPrivateState, unprovenTx: {} } };
-      }
-    },
-    prove: async () => ({ serialize: () => new Uint8Array([1]) }),
-    random: (n: number) => new Uint8Array(n)
-  }) as never;
+/* Each call the charge asked for, with its arguments and the record it reads; none when it was refused first. */
+let handed: CallHanded[];
+const deps = (): GovernedCallDeps => ({
+  ledger: Ledger,
+  runtimeState: { deserialize: () => new ContractState() },
+  accountLedger: () => view(),
+  contracts: aCallBuilder(handed),
+  network: TEST_SETTINGS.networkId,
+  accountCompiled: 'COMPILED',
+  accountZkConfig: 'ZK',
+  accountPure: P,
+  prove: async () => ({ serialize: () => new Uint8Array([1]) }),
+  random: (n: number) => new Uint8Array(n)
+});
+const lastCall = () => {
+  const asked = handed.at(-1)?.asked;
+  if (asked === undefined) throw new Error('the charge asked for no call');
+  return asked;
+};
+const lastArgs = () => {
+  const { args } = lastCall();
+  if (args === undefined) throw new Error('the charge asked for a call with no arguments');
+  return args;
+};
+const lastRecord = (field: string) => fieldHandedIn(lastCall(), field);
 
 /** A run raised over `tree` with salt `retrySaltOf(leg, fresh)`, open on the chain, as it is handed to be charged. */
 const raised = (
@@ -104,7 +123,7 @@ const raised = (
     fromHex(VAULT),
     salt
   );
-  open.set(toHex(id), new Uint8Array(32).fill(9));
+  open.set(toHex(id), false);
   return {
     proposal: toHex(id),
     vault: VAULT,
@@ -114,6 +133,7 @@ const raised = (
     closesAt: String(WINDOW.closesAt),
     asset: ASSET,
     assetBlinding: BLINDING,
+    payKeys: epochs,
     policy: OPENING,
     root: tree.root,
     leaves: tree.leaves,
@@ -132,22 +152,42 @@ const charge = (run: RunToChargeOnTheWire) =>
 const asRetry = { leg: { root: LEG.root, leaves: LEG.leaves, amounts: LEG.amounts }, others: EARLIER };
 
 beforeEach(() => {
-  built = null;
+  handed = [];
   roles = new Map([[toHex(policyKey()), P.policyCommitmentOf(POLICY)]]);
   open = new Map();
+  epochs = [PAY_KEY];
 });
 
 describe('A RUN IS CHARGED AS WHAT ITS PROPOSAL WAS RAISED AS', () => {
   it('A RUN OF ITS OWN NAMES NO LEG AND THE FRESH HALF OF ITS SALT', async () => {
     await charge(raised(LEG, NO_LEG));
     /* RED WHEN: a run of its own is charged naming a leg, or with another fresh salt than its record keeps. */
-    expect(built!.args.slice(-4)).toEqual([NO_LEG, fromHex(FRESH), 0n, 0n]);
+    expect(lastArgs().slice(-4)).toEqual([NO_LEG, fromHex(FRESH), 0n, 0n]);
   });
 
   it("A RETRY NAMES ITS LEG, ITS FRESH SALT AND ITS LEG'S TOP AND TOTAL", async () => {
     await charge(raised(THE_RETRY, fromHex(LEG.root), asRetry));
     /* RED WHEN: a retry is charged without its leg, so the chain charges its people whole a second time. */
-    expect(built!.args.slice(-4)).toEqual([fromHex(LEG.root), fromHex(FRESH), LEG.top, LEG.total]);
+    expect(lastArgs().slice(-4)).toEqual([fromHex(LEG.root), fromHex(FRESH), LEG.top, LEG.total]);
+  });
+
+  it("THE RUN'S TERMS GO AS ONE, WITH THE PAY KEY AND THE BLINDING ITS PERIOD'S TOTAL IS KEPT UNDER", async () => {
+    const run = raised(LEG, NO_LEG);
+    await charge(run);
+    /* RED WHEN: a term of the run is left out or swapped, so the chain finds no proposal with them. */
+    expect(lastArgs()[0]).toEqual({
+      proposal: fromHex(run.proposal),
+      runVault: fromHex(VAULT),
+      root: fromHex(LEG.root),
+      payees: BigInt(LEG.leaves.length),
+      opensAt: WINDOW.opensAt,
+      closesAt: WINDOW.closesAt,
+      required: 1n,
+      salt: fromHex(run.salt)
+    });
+    /* RED WHEN: the total is opened under any blinding but the pay key's for this policy and period. */
+    expect(lastRecord('payKeys')).toEqual({ '0': fromHex(PAY_KEY) });
+    expect(lastRecord('totalBlinding')).toEqual(P.totalBlindingOf(fromHex(PAY_KEY), policyKey(), 0n));
   });
 
   it('A SALT THAT IS NOT retrySaltOf(LEG OR NONE, FRESH) IS REFUSED BEFORE ANYTHING IS BUILT', async () => {
@@ -159,7 +199,23 @@ describe('A RUN IS CHARGED AS WHAT ITS PROPOSAL WAS RAISED AS', () => {
     await expect(charge({ ...raised(THE_RETRY, NO_LEG), retry: asRetry })).rejects.toThrow(
       /was not raised over the leg its record names/
     );
-    expect(built).toBeNull();
+    expect(handed).toEqual([]);
+  });
+
+  it("A STATE WHOSE ASSET BLINDING THE COMPANY'S FIRST PAY KEY DOES NOT MAKE IS REFUSED BY NAME BEFORE ANYTHING IS BUILT", async () => {
+    /* RED WHEN: a stored blinding is charged with unchecked against the one the contract derives from the pay key. */
+    await expect(charge({ ...raised(LEG, NO_LEG), assetBlinding: 'b2'.repeat(32) })).rejects.toThrow(
+      /holds an asset blinding its first pay key does not make/u
+    );
+    expect(handed).toEqual([]);
+  });
+
+  it('A RUN WHOSE TERMS DO NOT MAKE THE PROPOSAL IT NAMES IS REFUSED BEFORE ANYTHING IS BUILT', async () => {
+    /* RED WHEN: the run's identity is not made again from its terms by the account's own function. */
+    await expect(charge({ ...raised(LEG, NO_LEG), required: '2' })).rejects.toThrow(
+      /are not the ones its proposal was raised with/u
+    );
+    expect(handed).toEqual([]);
   });
 });
 
@@ -168,22 +224,22 @@ describe("WHAT A LEG'S RETRIES HAVE TAKEN, WORKED OUT AGAIN FROM THE RECORDS", (
     roles.set(toHex(legCharged()), P.chargedMark());
     await charge(raised(THE_RETRY, fromHex(LEG.root), asRetry));
     /* RED WHEN: a leg's first retry says earlier retries took something, which the chain refuses. */
-    expect(built!.record.legTaken).toBe(0n);
+    expect(lastRecord('legTaken')).toBe(0n);
     roles.delete(toHex(legCharged()));
     await charge(raised(THE_RETRY, fromHex(LEG.root), asRetry));
     /* RED WHEN: a retry of a leg not charged in its period says its leg's retries took something: the chain charges it as a run of its own. */
-    expect(built!.record.legTaken).toBe(0n);
+    expect(lastRecord('legTaken')).toBe(0n);
   });
 
   it("IS THE TOTAL OF THE LEG'S OTHER RETRIES THAT OPENS WHAT THE CHAIN KEEPS", async () => {
     roles.set(toHex(legCharged()), takenOnChain(350n));
     await charge(raised(THE_RETRY, fromHex(LEG.root), asRetry));
     /* RED WHEN: what the leg's retries took is not found among the records' retries, or another total that does not open the chain's is used. */
-    expect(built!.record.legTaken).toBe(350n);
+    expect(lastRecord('legTaken')).toBe(350n);
     roles.set(toHex(legCharged()), takenOnChain(750n));
     await charge(raised(THE_RETRY, fromHex(LEG.root), asRetry));
     /* RED WHEN: only one earlier retry at a time is tried, so a third retry after two free ones is refused and its people left unpaid. */
-    expect(built!.record.legTaken).toBe(750n);
+    expect(lastRecord('legTaken')).toBe(750n);
   });
 
   it('WHEN NO TOTAL OF THE RECORDS OPENS IT, NOTHING IS CHARGED, AND THE REFUSAL SAYS WHAT IS MISSING AND WHAT A RUN OF ITS OWN WOULD COST', async () => {
@@ -192,7 +248,7 @@ describe("WHAT A LEG'S RETRIES HAVE TAKEN, WORKED OUT AGAIN FROM THE RECORDS", (
     await expect(charge(raised(THE_RETRY, fromHex(LEG.root), asRetry))).rejects.toThrow(
       /a retry of this leg that was charged is missing from the company's records[\s\S]*charge its whole 250 to the period/
     );
-    expect(built).toBeNull();
+    expect(handed).toEqual([]);
   });
 
   it('A LEG WHOSE RECORD DOES NOT MAKE ITS ROOT, OR MORE RETRIES THAN ARE WORKED OVER, IS REFUSED, AND NOTHING IS BUILT', async () => {
@@ -206,23 +262,23 @@ describe("WHAT A LEG'S RETRIES HAVE TAKEN, WORKED OUT AGAIN FROM THE RECORDS", (
     await expect(
       charge({ ...run, retry: { ...asRetry, others: Array.from({ length: 21 }, () => EARLIER[0]!) } })
     ).rejects.toThrow(/worked out over more than 20 retries of one leg/);
-    expect(built).toBeNull();
+    expect(handed).toEqual([]);
   });
 
   it("A RETRY THE CHAIN HOLDS OPEN AND NEVER CLEARED IS NOT COUNTED: A SEAT'S SPARE RETRIES CROWD OUT NONE THAT WERE", async () => {
     roles.set(toHex(legCharged()), takenOnChain(350n));
     /* The retry that took 350 was cleared; twenty-one more of the same people were raised and never approved. */
     const cleared = { ...EARLIER[1]!, proposal: 'e0'.repeat(32) };
-    open.set(cleared.proposal, P.clearedMark());
+    open.set(cleared.proposal, true);
     const spares = Array.from({ length: 21 }, (_, i) => ({
       ...EARLIER[0]!,
       proposal: (i + 1).toString(16).padStart(2, '0').repeat(32)
     }));
-    for (const s of spares) open.set(s.proposal, new Uint8Array(32).fill(7));
+    for (const s of spares) open.set(s.proposal, false);
     /* RED WHEN: retries the chain never cleared are worked over - one seat's spare retries stop every free retry of the leg. */
     await charge(raised(THE_RETRY, fromHex(LEG.root), { ...asRetry, others: [cleared, ...spares] }));
     /* RED WHEN: the cleared retry's take is not the one found, so the leg's taken total is not the chain's. */
-    expect(built!.record.legTaken).toBe(350n);
+    expect(lastRecord('legTaken')).toBe(350n);
   });
 
   it('A RETRY THE CHAIN NO LONGER HOLDS OPEN IS STILL AMONG THE TOTALS TRIED: THIS DEVICE DOES NOT READ WHETHER IT WAS CLEARED BEFORE IT CLOSED', async () => {
@@ -230,6 +286,48 @@ describe("WHAT A LEG'S RETRIES HAVE TAKEN, WORKED OUT AGAIN FROM THE RECORDS", (
     const closed = { ...EARLIER[1]!, proposal: 'e1'.repeat(32) };
     /* RED WHEN: only retries the chain still holds as cleared are counted, so a leg whose cleared retry has since closed is charged whole again. */
     await charge(raised(THE_RETRY, fromHex(LEG.root), { ...asRetry, others: [closed] }));
-    expect(built!.record.legTaken).toBe(350n);
+    expect(lastRecord('legTaken')).toBe(350n);
+  });
+});
+
+describe('A CHARGE AFTER THE PAY KEY CHANGED', () => {
+  it("OPENS A TOTAL WRITTEN UNDER AN OLDER EPOCH'S KEY, AND HANDS THE CALL EVERY KEY IT HOLDS", async () => {
+    epochs = [PAY_KEY, LATER_KEY, NEWEST_KEY];
+    roles.set(toHex(periodKey()), P.periodTotalOf(0n, blindingUnder(LATER_KEY)));
+    await charge(raised(LEG, NO_LEG));
+    /* RED WHEN: only the newest key's blinding is tried, so a period charged before the key changed is never charged again. */
+    expect(lastRecord('totalBlinding')).toEqual(blindingUnder(LATER_KEY));
+    /* RED WHEN: the newest key the chain writes the new total under is not handed to the call. */
+    expect(lastRecord('payKeys')).toEqual({
+      '0': fromHex(PAY_KEY),
+      '1': fromHex(LATER_KEY),
+      '2': fromHex(NEWEST_KEY)
+    });
+  });
+
+  it("OPENS A LEG'S TAKE WRITTEN UNDER AN OLDER EPOCH'S KEY WITH THAT KEY'S BLINDING", async () => {
+    epochs = [PAY_KEY, LATER_KEY];
+    roles.set(toHex(legCharged()), takenOnChain(350n, PAY_KEY));
+    await charge(raised(THE_RETRY, fromHex(LEG.root), asRetry));
+    /* RED WHEN: the leg's take is opened under the period's blinding, which the chain refuses for a free retry. */
+    expect([lastRecord('legTaken'), lastRecord('totalBlinding')]).toEqual([350n, blindingUnder(PAY_KEY)]);
+  });
+
+  it('IS REFUSED BY NAME, AND NOTHING IS BUILT, WITHOUT THE NEWEST KEY OR THE KEY A TOTAL WAS WRITTEN UNDER', async () => {
+    epochs = [PAY_KEY, LATER_KEY, NEWEST_KEY];
+    /* RED WHEN: a charge is built without the key the chain writes the new total under. */
+    await expect(charge({ ...raised(LEG, NO_LEG), payKeys: [PAY_KEY, LATER_KEY, null] })).rejects.toThrow(
+      /does not hold the company's pay key this run is charged under, so it cannot charge it/u
+    );
+    roles.set(toHex(periodKey()), P.periodTotalOf(0n, blindingUnder(LATER_KEY)));
+    /* RED WHEN: a total that opens under no key held is said to be a missing run rather than a missing key. */
+    await expect(charge({ ...raised(LEG, NO_LEG), payKeys: [PAY_KEY, null, NEWEST_KEY] })).rejects.toThrow(
+      /does not hold all of the company's pay keys, and the period's total opens under none it holds/u
+    );
+    /* RED WHEN: a key handed in for an epoch is used without opening that epoch's commitment on the chain. */
+    await expect(charge({ ...raised(LEG, NO_LEG), payKeys: [PAY_KEY, NEWEST_KEY, LATER_KEY] })).rejects.toThrow(
+      /pay key does not open the commitment the chain holds for it/u
+    );
+    expect(handed).toEqual([]);
   });
 });

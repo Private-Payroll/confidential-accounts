@@ -69,14 +69,22 @@ MSG
   exit 1
 fi
 
+# Moves a path into _to_delete under a name stamped with the time and this run, so nothing is replaced or deleted.
+set_aside () { # <path> <name>
+  mkdir -p "$ROOT/_to_delete"; mv "$1" "$ROOT/_to_delete/$2-$(date +%s)-$$"
+}
+
 # Links each generated module a contract imports by folder name; relative, so it holds from any path.
+# A link already right is kept and anything else at that name is set aside, so this never deletes.
 link_modules () { # <table row>
-  local row="$1" field folder to target
+  local row="$1" field folder to target link want
   for field in $(cut -f4- <<< "$row" | tr '\t' ' '); do
     folder="${field%%=*}"; to="${field#*=}"
     target="$(grep "^$to"$'\t' <<< "$TABLE" | cut -f3)"
-    rm -rf "$ROOT/contracts/$folder"
-    ln -s "$(basename "$target")" "$ROOT/contracts/$folder"
+    link="$ROOT/contracts/$folder"; want="$(basename "$target")"
+    if [ -L "$link" ] && [ "$(readlink "$link")" = "$want" ]; then continue; fi
+    if [ -e "$link" ] || [ -L "$link" ]; then set_aside "$link" "$folder"; fi
+    ln -s "$want" "$link"
   done
 }
 
@@ -85,7 +93,12 @@ compile_quick () { # <source> <compiled folder>
   local SRC="$1" REL="$2" OUT="$ROOT/$2" KEPT=""
   echo "compiling $SRC without proving keys ($ACTUAL)"
   if [ -d "$OUT/keys" ] && [ -f "$OUT/.keys-version" ]; then
-    KEPT="$ROOT/contracts/.keys-kept-$(basename "$OUT")"; mv "$OUT/keys" "$KEPT"; cp "$OUT/.keys-version" "$KEPT.version"
+    KEPT="$ROOT/contracts/.keys-kept-$(basename "$OUT")"
+    # A run cut off after this point leaves its kept keys behind; set them aside so the move below cannot nest them.
+    for left in "$KEPT" "$KEPT.version"; do
+      if [ -e "$left" ] || [ -L "$left" ]; then set_aside "$left" "$(basename "$left")"; fi
+    done
+    mv "$OUT/keys" "$KEPT"; cp "$OUT/.keys-version" "$KEPT.version"
   fi
   # A failed compile, map step or record puts the kept keys back before it stops.
   { "$COMPACTC" --skip-zk "$ROOT/$SRC" "$OUT" && node scripts/contract-source-map.mjs "$REL" \
@@ -96,10 +109,10 @@ compile_quick () { # <source> <compiled folder>
     if node scripts/contract-version.mjs --current "$REL" .keys-version; then
       mv "$KEPT" "$OUT/keys"; echo "  the proving keys still match the code and are kept"
     else
-      mkdir -p "$ROOT/_to_delete"; mv "$KEPT" "$ROOT/_to_delete/keys-$(basename "$OUT")-$(date +%s)"
+      set_aside "$KEPT" "keys-$(basename "$OUT")"
       echo "  the code or the compiler changed: the old proving keys are set aside; run the key build"
     fi
-    mv "$KEPT.version" "$ROOT/_to_delete/" 2>/dev/null || true
+    set_aside "$KEPT.version" "$(basename "$KEPT").version"
   fi
 }
 

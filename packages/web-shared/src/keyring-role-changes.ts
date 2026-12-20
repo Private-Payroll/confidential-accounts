@@ -1,30 +1,28 @@
-/*
- * What this wallet keeps of each role change it started, and the only writes of it in the saved keys: kept when the
- * seat's removal is raised, and taken out once the invitation that follows it is raised.
- */
+/** What this wallet keeps of each role change it started: kept when the seat's removal is raised, and taken out once the
+ * invitation that follows it is raised. */
+import { z } from 'zod';
+
 import type { SignerRole } from '../../../src/core/roles.js';
 import type { Keyring } from './keyring-blob.js';
+import { signerRole } from './keyring-entry-readers.js';
 
-/**
- * **ONE ROLE CHANGE THIS WALLET STARTED**: the company, the seat, the coin key of the address the person is invited
- * again at, the new role, and the token of the invitation link it is invited under, as the person confirmed them
- * when the seat's removal was raised. The invitation that follows the removal is held to them. Public values only.
- */
-export interface RoleChangeKept {
-  readonly accountId: string;
-  readonly leaf: string;
-  readonly coinPublicKey: string;
-  readonly role: SignerRole;
-  readonly token: string;
-}
+/** The company, the seat, the coin key the person is invited again at, the new role and the link's token, as confirmed. */
+export const roleChangeKept = z.object({
+  accountId: z.string(),
+  leaf: z.string(),
+  coinPublicKey: z.string(),
+  role: signerRole,
+  token: z.string()
+});
+
+/** One role change this wallet started; public values only. */
+export type RoleChangeKept = z.infer<typeof roleChangeKept>;
 
 /** Where a role change of `leaf` on `accountId` is kept in the saved keys. */
 export const roleChangeKeyOf = (accountId: string, leaf: string): string => `${accountId}|${leaf.toLowerCase()}`;
 
-/**
- * The saved keys keeping the role change of `leaf` this wallet confirmed when it raised the seat's removal. Raising
- * the same seat's removal again replaces what was kept for it, so there is never more than one entry for a seat.
- */
+/** The saved keys keeping the role change of `leaf` confirmed when the seat's removal was raised; raising it again
+ * replaces what was kept, so a seat has one entry at most. */
 export const withRoleChangeKept = (
   k: Keyring,
   accountId: string,
@@ -46,11 +44,8 @@ export const withRoleChangeKept = (
   }
 });
 
-/**
- * The saved keys with the role change of `leaf` on `accountId` taken out, once the invitation that follows the removal
- * is raised: the change is carried, and nothing is left to hold a second press to. Saved keys keeping no such change
- * are returned as they are.
- */
+/** The saved keys with the role change of `leaf` on `accountId` taken out once the invitation that follows the removal
+ * is raised; keys keeping no such change are returned as they are. */
 export const withRoleChangeDone = (k: Keyring, accountId: string, leaf: string): Keyring => {
   const key = roleChangeKeyOf(accountId, leaf);
   if (k.roleChangesKept?.[key] === undefined) return k;

@@ -5,13 +5,18 @@ import { describe, expect, it, vi } from 'vitest';
 
 import * as accountModule from '../../../../contracts/managed/contract/index.js';
 import { witnesses } from '../../../../contracts/src/witnesses.js';
-import { COMPANY_LABEL, leafOfDevice, privateStateFor } from '../../../../contracts/test/simulator.js';
+import { foundedAndSealed, seatLeaves } from '../../../../contracts/test/a-founding-seat-that-sealed.js';
+import {
+  COMPANY_LABEL,
+  FIRST_PAY_KEY_COMMITMENT,
+  leafOfDevice,
+  PAY_RECORD_KEY,
+  privateStateFor
+} from '../../../../contracts/test/simulator.js';
 import {
   COMPANY_ADDRESS_NOT_VALID,
   companyAddressRefusal
 } from '../../../../packages/web-shared/src/company-address-refused.js';
-import { newWrappingKeypair } from '../../../../src/core/crypto.js';
-import { payKeyRoundOf } from '../../../../src/midnight/pay-key-round.js';
 import {
   type AccountBuilderAsk,
   accountBuilderDeps,
@@ -27,18 +32,20 @@ import { ACCOUNT_CIRCUITS_THE_WALLET_PROVES } from './account-circuits.js';
 const hex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
 
 describe('the account circuits the wallet proves', () => {
-  it('are every circuit a signer governs the account with, the two that anchor its records, the charge of a payment to its period, and the seat an invited person takes', () => {
-    // RED WHEN: a circuit a seat action needs is left out of what the wallet proves, so that action can only be proved on the page; or a vault under a spending policy cannot be paid from the wallet; or a person invited cannot take their seat from their own wallet
+  it('are every circuit a signer governs the account with, the two that anchor its records, the charge of a payment to its period, the seat an invited person takes and its seal', () => {
+    // RED WHEN: a circuit a seat action needs is left out of what the wallet proves, so that action can only be proved on the page; or a vault under a spending policy cannot be paid from the wallet; or a person invited cannot take their seat from their own wallet; or the pay key cannot be changed from the wallet
     expect([...ACCOUNT_CIRCUITS_THE_WALLET_PROVES].sort()).toEqual([
       'adopt',
       'anchor',
       'approve',
       'cancel',
       'clearRun',
+      'closeDeadProposal',
       'propose',
       'recoverAnchor',
       'removeSignerAndSetThreshold',
-      'sealPayKey',
+      'rotateCompanyKeys',
+      'sealToSeat',
       'seatInvited',
       'setPolicy',
       'setPolicyBar',
@@ -107,36 +114,51 @@ describe('the builder in its worker', () => {
     expect(companyAddressRefusal(undefined, refusal)).toBeNull();
   });
 
-  it('reads where the pay-record key stands from the account state it is handed, and seals the key to the wrapping key named', async () => {
-    // RED WHEN: the standing is worked out from another key than the pay-record key asked about, so the proposal it names is not the company's
+  it("reads where the founding seal stands from the account state it is handed: epoch 0's key, the seat's key and its wrap", async () => {
     const founder = privateStateFor(1);
     const init = await new accountModule.Contract(witnesses).initialState(
       runtime.createConstructorContext(founder, '0'.repeat(64)),
       leafOfDevice(founder),
-      COMPANY_LABEL
+      COMPANY_LABEL,
+      FIRST_PAY_KEY_COMMITMENT
     );
-    const key = hex(new Uint8Array(randomBytes(32)));
-    const account = 'c0'.repeat(32);
+    const standingFor = async (key: Uint8Array) => {
+      const answer = await answerAccountAsk(accountBuilderDeps(), {
+        id: 3,
+        ask: 'founding-seal-standing',
+        key: hex(key),
+        leaf: hex(leafOfDevice(founder)),
+        accountState: Buffer.from(init.currentContractState.serialize()).toString('base64')
+      });
+      if (!answer.ok || answer.ask !== 'founding-seal-standing')
+        throw new Error(`no standing: ${JSON.stringify(answer)}`);
+      return answer.standing;
+    };
+    // RED WHEN: the standing is read from another epoch than 0, or judged against another key than the one asked about
+    expect(await standingFor(PAY_RECORD_KEY)).toEqual({
+      committed: hex(FIRST_PAY_KEY_COMMITMENT),
+      isThisKey: true,
+      published: false,
+      wrapped: false,
+      sealed: false
+    });
+    expect((await standingFor(new Uint8Array(randomBytes(32)))).isThisKey).toBe(false);
+  });
+
+  it('reads the founding seal done once the founding seat, having sealed, has left the account', async () => {
+    const [founder, b, c] = [privateStateFor(1), privateStateFor(2), privateStateFor(3)];
+    const sim = await foundedAndSealed([founder, b, c]);
+    await seatLeaves(sim, founder, [b, c]);
     const answer = await answerAccountAsk(accountBuilderDeps(), {
-      id: 3,
-      ask: 'pay-key-standing',
-      account,
-      key,
-      accountState: Buffer.from(init.currentContractState.serialize()).toString('base64'),
-      signingSecret: hex(founder.secretKey),
-      wrappingPublicKey: newWrappingKeypair().publicKey
+      id: 4,
+      ask: 'founding-seal-standing',
+      key: hex(PAY_RECORD_KEY),
+      leaf: hex(sim.leafOf(founder)),
+      accountState: Buffer.from(sim.contractStateForCall.serialize()).toString('base64')
     });
-    if (!answer.ok || answer.ask !== 'pay-key-standing') throw new Error(`no standing: ${JSON.stringify(answer)}`);
-    const round = payKeyRoundOf(accountModule.pureCircuits, key);
-    expect(answer.standing.round).toMatchObject({
-      proposal: round.proposal,
-      commitment: round.commitment,
-      salt: round.salt,
-      open: false
-    });
-    expect(answer.standing.committed).toBeNull();
-    expect(answer.standing.sealedMine).toBe(false);
-    expect(answer.standing.noVault).toBe(hex(accountModule.pureCircuits.noVault()));
-    expect(answer.standing.wrap).toHaveLength(4);
+    if (!answer.ok || answer.ask !== 'founding-seal-standing')
+      throw new Error(`no standing: ${JSON.stringify(answer)}`);
+    // RED WHEN: the founding seat's removal, which drops its key and wrap, reads as a seal still owed
+    expect(answer.standing).toMatchObject({ published: false, wrapped: false, sealed: true });
   });
 });

@@ -62,9 +62,6 @@ const proposal: z.ZodType<SealedProposal> = z.looseObject({
   filedBy: filedBy.optional(),
   pays: z.string().optional(),
   sealed: sealedShape,
-  retirementSignatures: z
-    .array(z.object({ signedFor: z.number(), publicKey: z.string(), signature: z.string() }))
-    .optional(),
   wiring
 });
 

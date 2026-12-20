@@ -2,7 +2,7 @@
  * exact bytes and their digest, and who filed it, each checked by whichever end reads it; nothing here opens a record. */
 import { sha256 } from '@noble/hashes/sha2.js';
 
-import type { Sealed } from '../core/crypto.js';
+import { HEX64, HEX64 as VAULT, type Sealed } from '../core/crypto.js';
 import { canonical, type Hex, sign, signingPublicKeyOf, toHex, utf8, verify } from '../core/crypto.js';
 import type { Purpose } from '../core/sealed-records.js';
 import { accountPath } from './account-paths.js';
@@ -79,8 +79,6 @@ export class SealedRecordWireRefused extends Error {
     this.name = 'SealedRecordWireRefused';
   }
 }
-
-const VAULT = /^[0-9a-f]{64}$/u;
 
 export const digestOfBody = (body: string): string => toHex(sha256(utf8(body)));
 
@@ -323,7 +321,7 @@ export const whyThisIsNotACompanyRecord = (
       typeof filedBy !== 'object' ||
       !('publicKey' in filedBy) ||
       typeof filedBy.publicKey !== 'string' ||
-      !/^[0-9a-f]{64}$/u.test(filedBy.publicKey) ||
+      !HEX64.test(filedBy.publicKey) ||
       !('signature' in filedBy) ||
       typeof filedBy.signature !== 'string' ||
       !/^[0-9a-f]{128}$/u.test(filedBy.signature)

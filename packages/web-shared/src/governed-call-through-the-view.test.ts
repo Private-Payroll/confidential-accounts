@@ -4,7 +4,9 @@
  */
 import { describe, expect, it } from 'vitest';
 
+import { aServedAccount } from '../../../src/testing/a-sealed-account-of-members.js';
 import { bodyList } from '../../../src/testing/answer-body.js';
+import { aServedProposal } from '../../../src/testing/sealed-records.js';
 import { companyViewFor } from './company-view.js';
 import { aProposalFilingBody, aViewDoors, noHeldRead } from './company-view.test-support.js';
 import type { HoldersStanding } from './company-view-probe.js';
@@ -24,8 +26,9 @@ const HOLDERS: HoldersStanding = {
 
 const aCompany = () => {
   const asked: string[] = [];
-  const state: { proposals: unknown[]; directory: number } = {
-    proposals: [{ id: 'prp_1', accountId: 'acc_1' }],
+  const state: { proposals: unknown[]; directory: number; account: unknown } = {
+    account: aServedAccount('acc_1', []),
+    proposals: [aServedProposal('acc_1', 'prp_1')],
     directory: 0
   };
   const call: ServiceCall = async (path, init) => {
@@ -36,12 +39,13 @@ const aCompany = () => {
       return { versions: bodyList(JSON.parse(String(init?.body)), 'records').map(() => 0) };
     if (path === '/api/accounts/acc_1/proposals' && method === 'GET') return state.proposals;
     if (path === '/api/accounts/acc_1/proposals') {
-      state.proposals = [...state.proposals, { id: 'prp_2', accountId: 'acc_1' }];
-      return { id: 'prp_2' };
+      state.proposals = [...state.proposals, aServedProposal('acc_1', 'prp_2')];
+      return { id: 'prp_2', chainId: 'chain_1', status: 'open' };
     }
-    if (path === '/api/accounts/acc_1') return { id: 'acc_1' };
-    if (path === '/api/accounts/acc_1/call-state') return { account: 'ab', blockHash: 'cd' };
-    return { approvalCount: 1 };
+    if (path === '/api/accounts/acc_1') return state.account;
+    if (path === '/api/accounts/acc_1/call-state')
+      return { account: 'ab', blockHash: 'cd', accountState: 'ef', parameters: 'gh' };
+    return { id: 'prp_1', chainId: 'chain_1', status: 'open', approvalCount: 1 };
   };
   const view = companyViewFor(
     serviceSource(call, 'acc_1'),
@@ -107,5 +111,38 @@ describe("A PROPOSAL IS FILED AND STEPPED THROUGH THE COMPANY'S VIEW", () => {
     await expect(c.service.file!('acc_2', aProposalFilingBody())).rejects.toThrow(/another company/u);
     await expect(c.service.sealedProposals!('acc_2')).rejects.toThrow(/another company/u);
     expect(c.asked).toEqual([]);
+  });
+
+  it('reads the account the service served, and refuses a malformed one', async () => {
+    const c = aCompany();
+    expect((await c.service.sealedAccount!('acc_1')).id).toBe('acc_1');
+
+    const refusing = aCompany();
+    refusing.state.account = { id: 'acc_1' };
+    /* RED WHEN: the account is read without its schema - a served account missing its fields reaches the page. */
+    await expect(refusing.service.sealedAccount!('acc_1')).rejects.toThrow(
+      /did not answer with the company's account/u
+    );
+  });
+
+  it('refuses a malformed proposals list, a malformed round and a malformed call state at the read', async () => {
+    const c = aCompany();
+    c.state.proposals = [{ id: 'prp_1', accountId: 'acc_1' }];
+    /* RED WHEN: a served answer is cast instead of read through its schema - a half-shaped one is handed on. */
+    await expect(c.service.sealedProposals!('acc_1')).rejects.toThrow(/did not answer with the company's proposals/u);
+    await expect(c.service.standing('prp_1')).resolves.toMatchObject({ id: 'prp_1' });
+
+    const bare = governedCallServiceThrough({
+      current: () => ({
+        ...c.view,
+        standing: async () => ({ id: 'prp_1' }),
+        callState: async () => ({ account: 'ab' })
+      })
+    });
+    await expect(bare.standing('prp_1')).rejects.toThrow(/did not answer with a proposal/u);
+    /* RED WHEN: a call state the view read, which in the wallet is its own read of the chain, is worded as the service's answer. */
+    await expect(bare.callState('acc_1')).rejects.toThrow(
+      "the company's call state this view read is not one, so nothing was built from it"
+    );
   });
 });

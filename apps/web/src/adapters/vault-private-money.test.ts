@@ -58,6 +58,11 @@ const kr = vi.hoisted(() => ({
   /* The company key this tab's wallet released, and the seat this signer's own key material makes. */
   companyKey: null as string | null,
   released: 0,
+  /* This seat's sealed copy of the vault's secret on the chain, and whether its wallet has released opened copies. */
+  copyOnChain: null as string[] | null,
+  copiesReleased: false,
+  /* The vaults whose copy the chain fails to give at the next ask, once each. */
+  copyFailsOnce: new Set<string>(),
   ownSeat: '',
   /* The indexer the person's own wallet names, and every read of the vault this device's worker made. */
   indexer: null as { indexerUri: string; indexerWsUri: string } | null,
@@ -102,6 +107,7 @@ vi.mock('vaults-web-shared/keyring.js', async (real) => ({
     return kr.keys === null ? null : { signingPublicKey: signingPublicKeyOf(kr.keys.signingSecret).toLowerCase() };
   },
   companyKeyReleasedFor: () => kr.companyKey,
+  ownCopyReleasedFor: () => (kr.copiesReleased ? () => null : undefined),
   /* The wallet window that releases the company key: counted, and it releases the key when opened. */
   companyKeysForVaults: async () => {
     kr.released += 1;
@@ -118,7 +124,7 @@ vi.mock('vaults-web-shared/company-judges.js', async (real) => ({
 }));
 vi.mock('vaults-web-shared/wallet-asks.js', async (real) => ({
   ...(await real<typeof WalletAsks>()),
-  holdersFromTheWallet: async () => {
+  holdersFromTheWallet: async (_origin: string, ask: { roles?: readonly string[] }) => {
     if (kr.holdersFail !== null) throw kr.holdersFail;
     return {
       holders: {
@@ -134,6 +140,8 @@ vi.mock('vaults-web-shared/wallet-asks.js', async (real) => ({
         account: ACCOUNT
       },
       vault: null,
+      /* The account carried no removal: nothing is recorded under any roles key asked. */
+      ...(ask.roles === undefined ? {} : { roles: ask.roles.map((key) => ({ key, value: null })) }),
       /* The indexer the wallet reads through: the vault is read there on this device, and nowhere else. */
       indexer: kr.indexer
     };
@@ -209,6 +217,12 @@ vi.mock('./vault-builder.js', () => ({
       held: `h${i.vault.slice(0, 2)}${i.coin.nonce.slice(2)}`
     }),
     paymentsFit: async () => ({ of: 'fits' }),
+    ownChainCopy: async (i: { vault: string }) => {
+      if (kr.copyFailsOnce.delete(i.vault.toLowerCase())) throw new Error('the indexer did not answer');
+      return { commitment: null, parts: kr.copyOnChain };
+    },
+    /* Where the account records each seat's retirement, as the worker makes the key: one per seat. */
+    retiredSeatKeys: async (seats: readonly string[]) => seats.map((s) => `r${s.slice(1)}`),
     ownSeat: async () => {
       kr.ownSeatAsked += 1;
       return kr.ownSeat;
@@ -227,7 +241,8 @@ vi.mock('./vault-builder.js', () => ({
     anchorsOnChain: async () => ({
       landed: [],
       now: { approvals: 1, signerRoot: '00'.repeat(32), signers: ['00'.repeat(32)] },
-      seatsNow: ['00'.repeat(32)]
+      seatsNow: ['00'.repeat(32)],
+      removals: {}
     }),
     /* The vault worker's rebuild of the vault's notes, naming what a test says the records name. */
     vaultRebuilt: async () => {
@@ -362,6 +377,9 @@ async function load() {
 beforeEach(() => {
   kr.signedIn = 'u1';
   kr.released = 0;
+  kr.copyOnChain = null;
+  kr.copiesReleased = false;
+  kr.copyFailsOnce = new Set();
   kr.filed = null;
   kr.asked = [];
   kr.companyKey = COMPANY_KEY;
@@ -644,6 +662,50 @@ describe("a vault's private money, read on this device", () => {
       'another person'
     ).toBe('not-signed-in');
     expect(asked).toBe(1);
+  });
+
+  /* RED WHEN: a deposit's ask of the wallet carries no copy of this seat's off the chain, or asks again once copies are held. */
+  it("asks the wallet with this seat's copy of each adopted vault's secret off the chain, until it holds them", async () => {
+    const { seatAndRecordsHere } = await load();
+    kr.adopted = true;
+    kr.copyOnChain = Array.from({ length: 37 }, (_, i) => (i === 0 ? '01'.padEnd(64, '0') : '00'.repeat(32)));
+    const asked: unknown[] = [];
+    const release = async (copies: unknown) => {
+      asked.push(copies);
+    };
+    await seatAndRecordsHere('u1', aViewOf('c1'), release);
+    expect(asked).toEqual([[{ vault: VAULT, reader: SEAT.toLowerCase(), parts: kr.copyOnChain }]]);
+    kr.copiesReleased = true;
+    await seatAndRecordsHere('u1', aViewOf('c1'), release);
+    expect(asked).toHaveLength(1);
+  });
+
+  /* RED WHEN: a vault whose copy could not be read is held as gathered, so this tab never asks for it again, or its failure stops its sibling vault's copy, or goes unsaid. */
+  it("asks again for a vault whose copy could not be read, says it unread with why, and still hands in its sibling's copy", async () => {
+    const { seatAndRecordsHere } = await load();
+    const SIBLING = 'ef'.repeat(32);
+    kr.adopted = true;
+    kr.alsoAdopted = [SIBLING];
+    kr.viewOf = { [SIBLING]: chainHolding([]) };
+    kr.copyOnChain = Array.from({ length: 37 }, (_, i) => (i === 0 ? '01'.padEnd(64, '0') : '00'.repeat(32)));
+    kr.copyFailsOnce = new Set([VAULT.toLowerCase()]);
+    const asked: string[][] = [];
+    const release = async (copies: readonly { vault: string }[]) => {
+      asked.push(copies.map((c) => c.vault));
+      kr.copiesReleased = true;
+    };
+    const first = await seatAndRecordsHere('u1', aViewOf('c1'), release);
+    if (typeof first === 'string') throw new Error(`no seat: ${first}`);
+    expect(asked).toEqual([[SIBLING.toLowerCase()]]);
+    expect([...first.unread].map(([v, e]) => [v, e instanceof Error ? e.message : e])).toEqual([
+      [VAULT.toLowerCase(), 'the indexer did not answer']
+    ]);
+    const second = await seatAndRecordsHere('u1', aViewOf('c1'), release);
+    if (typeof second === 'string') throw new Error(`no seat: ${second}`);
+    expect(asked).toEqual([[SIBLING.toLowerCase()], [VAULT.toLowerCase(), SIBLING.toLowerCase()]]);
+    expect(second.unread.size).toBe(0);
+    await seatAndRecordsHere('u1', aViewOf('c1'), release);
+    expect(asked, 'every copy held, nothing is asked again').toHaveLength(2);
   });
 
   /* RED WHEN: a read of the company's spending policies is given no seat leaf or no company key set, so it must work them out again beside this one. */

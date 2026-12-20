@@ -10,6 +10,7 @@ import {
   symbolOf
 } from '../../../src/core/assets.js';
 import type { KeysHeld } from '../../../src/core/company-key.js';
+import { HEX64 } from '../../../src/core/crypto.js';
 import {
   DEVICE_RAISE_VERSION,
   type PaymentChecked,
@@ -24,6 +25,7 @@ import {
 } from '../../../src/core/vault-holdings.js';
 import type { RaiseRunOrder } from './governed-call-builder.js';
 import {
+  builtOnTheChainNow,
   filerHere,
   type GovernedCallDoors,
   onChainHere,
@@ -32,7 +34,8 @@ import {
   theRoundAsked,
   waitFor
 } from './governed-call-on-device.js';
-import { handedOver } from './hand-over.js';
+import { handedOver, refusedBeforeSending } from './hand-over.js';
+import { type LegRaiseDoors } from './leg-raise-doors.js';
 import {
   legPaymentsHere,
   NotMadeHere,
@@ -41,7 +44,7 @@ import {
   retryPaymentsHere
 } from './material-made-here.js';
 import { raiseRetryHere } from './retry-raised-here.js';
-import { type LegRaiseDoors, raiseLegHere } from './run-raised-here.js';
+import { raiseLegHere } from './run-raised-here.js';
 import type { CompanyRecordsHere } from './run-rebuilt-here.js';
 
 /** A proposal written down and not yet sent, as the service hands it to the device that builds it. */
@@ -167,20 +170,11 @@ async function buildAndSend(
   send: (tx: string) => Promise<RoundOnThePage>
 ): Promise<RoundOnThePage> {
   const opened = await opensFor(doors)(order.proposalId, viewingKey, true);
-  doors.progress?.('reading-the-chain');
-  const chain = await doors.service.callState(doors.accountId);
-  doors.progress?.('building');
-  const { tx } = await doors.builder.governedCall({
-    account: chain.account,
-    order: order.order,
-    material: doors.material,
-    chain,
-    opened
-  });
+  const { account, tx } = await builtOnTheChainNow(doors, opened, order.order);
   doors.progress?.('sending');
   const answer = await handedOver(doors.handOver, {
     tx,
-    call: { kind: 'account-call', contract: chain.account, circuit: order.order.circuit },
+    call: { kind: 'account-call', contract: account, circuit: order.order.circuit },
     viaService: () => send(tx),
     after: () => doors.service.standing(order.proposalId)
   });
@@ -234,9 +228,11 @@ async function refusePaymentsTheVaultCannotPay(
     const registry = doors.assets ?? theAssets;
     const named = (asset: string, form: LedgerForm | undefined) =>
       `${form === undefined ? '' : `${form === 'shielded' ? 'private' : 'public'} `}${symbolOf(asset, registry)}`;
-    throw new Error(
-      `The service returned the ${named(leg.asset, leg.form)} payments when the ` +
-        `${named(input.asset ?? leg.asset, input.form)} payments were asked for. Nothing was sent for approval and no fee was spent.`
+    throw refusedBeforeSending(
+      new Error(
+        `The service returned the ${named(leg.asset, leg.form)} payments when the ` +
+          `${named(input.asset ?? leg.asset, input.form)} payments were asked for. Nothing was sent for approval and no fee was spent.`
+      )
     );
   }
   const payments = leg.payments.map((p, at): PaymentAsked => {
@@ -257,12 +253,12 @@ async function refusePaymentsTheVaultCannotPay(
     const salt = String(half?.proposalSalt ?? '');
     const assetBlinding = String(half?.assetBlinding ?? '');
     if (
-      !/^[0-9a-f]{64}$/u.test(salt) ||
+      !HEX64.test(salt) ||
       !/^[0-9a-f]{64}$/iu.test(assetBlinding) ||
       paysCommitmentOf({ vault: input.vault, asset: leg.asset, payments: leg.payments }, salt, assetBlinding) !==
         String(input.order.pays).toLowerCase()
     ) {
-      throw new Error(WRITTEN_DOWN_IS_NOT_WHAT_IS_CHECKED);
+      throw refusedBeforeSending(new Error(WRITTEN_DOWN_IS_NOT_WHAT_IS_CHECKED));
     }
     if (!DIGITS.test(String(input.order.order.run.payees))) {
       throw new Error(

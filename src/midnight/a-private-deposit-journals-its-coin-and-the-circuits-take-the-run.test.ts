@@ -26,16 +26,9 @@ import {
   SECRET,
   VAULT
 } from './a-vault-ledger-on-a-fake-chain.test-support.js';
-import { DepositCoinAlreadyMade, depositNonceAt, depositNonceKeyFor } from './deposit-nonce.js';
+import { NoDepositKey } from './deposits-on-the-chain.js';
 import { sealedOf } from './vault-pool.js';
 
-/** The nonce of the coin a deposit call is handed, as hex; a call handed no coin fails the test here. */
-const nonceOf = (coin: unknown): string => {
-  if (typeof coin !== 'object' || coin === null || !('nonce' in coin) || !(coin.nonce instanceof Uint8Array)) {
-    throw new Error('the call was not handed a coin');
-  }
-  return toHex(coin.nonce);
-};
 /** A circuit's argument that must be bytes; any other fails the test here. */
 const bytesOf = (arg: unknown): Uint8Array => {
   if (!(arg instanceof Uint8Array)) throw new Error('the circuit was not handed bytes');
@@ -48,7 +41,6 @@ const unread = (): void => undefined;
  * with nowhere to record it refuses rather than deposits. */
 describe('a private deposit journals its coin before the call', () => {
   const MONEY = { token: GBP, value: 500n };
-  const COIN = { nonce: '77'.repeat(32), ...MONEY };
 
   it('REFUSES A VAULT CARRYING ITS OWN RETIRED MARK BEFORE ANY COIN IS JOURNALLED OR ANY CALL MADE', async () => {
     const { ledger, depositsJournalled, calls } = harness({ notes: [], retired: true });
@@ -61,7 +53,7 @@ describe('a private deposit journals its coin before the call', () => {
   });
 
   it('records the coin it is about to create, whole, BEFORE the deposit call and before the pool write', async () => {
-    const { ledger, depositsJournalled, calls, current } = harness({ notes: [] });
+    const { ledger, depositsJournalled, calls, current, depositedNonce } = harness({ notes: [] });
     await ledger.deposit(VAULT, MONEY, BY);
     expect(depositsJournalled).toHaveLength(1);
     expect(
@@ -69,92 +61,23 @@ describe('a private deposit journals its coin before the call', () => {
       "RED WHEN: the deposit's line is written after the call -- a nonce recorded after the money moved is not on disk when the process stops in between, which is the only moment this record exists for"
     ).toBe(0);
     expect(itemAt(depositsJournalled, 0).savesMadeSoFar).toBe(0);
-    expect(
-      itemAt(depositsJournalled, 0).slot,
-      'RED WHEN: the first slot is not the one after everything the chain has made for this vault'
-    ).toBe(1);
     expect(calls.map((c) => c.circuit)).toEqual(['deposit']);
     expect(
       itemAt(depositsJournalled, 0).coin,
       'RED WHEN: the line is not the coin the call creates -- a different nonce or value names a note the chain never held, and the real one stays unnameable'
-    ).toEqual(COIN);
+    ).toEqual({ nonce: depositedNonce(), ...MONEY });
     expect(Number.isNaN(Date.parse(itemAt(depositsJournalled, 0).attemptedAt))).toBe(false);
-    expect(current().notes.map((n) => n.nonce)).toEqual([COIN.nonce]);
+    expect(current().notes.map((n) => n.nonce)).toEqual([depositedNonce()]);
   });
 
-  it('CALLS THE CONTRACT WITH THE COIN THE CLAIM RETURNED, and with no nonce of its own', async () => {
-    const { ledger, calls, current } = harness({ notes: [], depositNonces: ['5a'.repeat(32)] });
-    await ledger.deposit(VAULT, MONEY, BY);
-    expect(
-      nonceOf(itemAt(calls, 0).args[0]),
-      'RED WHEN: the deposit is made under any nonce but the one its claim filed -- a note whose line names another coin can only be named by luck'
-    ).toBe('5a'.repeat(32));
-    expect(current().notes.map((n) => n.nonce)).toEqual(['5a'.repeat(32)]);
-  });
-
-  it('A COIN THE CHAIN HAS ALREADY MADE AND SPENT IS NOT ATTEMPTED AGAIN: the claim moves on, and the coin made is the next one', async () => {
-    /* A deposit of the same amount landed and was spent after this one read the vault, so only the vault's history sees
-     * that slot's coin: refused here before the proof and submission, the slot passed over unfiled, the next claimed. */
-    const { ledger, calls, current, depositsJournalled } = harness({ notes: [], history: ['77'.repeat(32)] });
-    await ledger.deposit(VAULT, MONEY, BY);
-    expect(
-      depositsJournalled.map((d) => d.coin.nonce),
-      'RED WHEN: the coin the chain already made is claimed, or a line is filed for it'
-    ).toEqual(['78'.repeat(32)]);
-    expect(
-      depositsJournalled.map((d) => d.slot),
-      'RED WHEN: the slot claimed is not the lowest one whose coin was never made'
-    ).toEqual([2]);
-    expect(
-      nonceOf(itemAt(calls, 0).args[0]),
-      'RED WHEN: the history is not read, or only the notes held NOW are, so a spent coin is attempted a second time'
-    ).toBe('78'.repeat(32));
-    expect(calls).toHaveLength(1);
-    expect(current().notes.map((n) => n.nonce)).toEqual(['78'.repeat(32)]);
-  });
-
-  it('a coin the POOL already holds under that nonce, or the vault HOLDS NOW, is not made again either', async () => {
-    const pooled = harness({ notes: [{ nonce: '77'.repeat(32), value: 9n }] });
-    const outcome = await pooled.ledger.deposit(VAULT, MONEY, BY).then(
-      () => 'deposited',
-      (e: unknown) => String(e)
-    );
-    expect(
-      [outcome, pooled.calls.map((c) => nonceOf(c.args[0]))],
-      'RED WHEN: a nonce the pool already holds is deposited under, so the pool write refuses after the money has moved'
-    ).toEqual(['deposited', ['78'.repeat(32)]]);
-
-    const held = harness({ notes: [], chain: [{ nonce: '77'.repeat(32), value: 500n }], history: [] });
-    await held.ledger.deposit(VAULT, MONEY, BY);
-    expect(
-      held.depositsJournalled.map((d) => d.coin.nonce),
-      'RED WHEN: a coin the vault holds now is claimed a second time'
-    ).toEqual(['78'.repeat(32)]);
-    expect(held.calls.every((c) => nonceOf(c.args[0]) !== '77'.repeat(32))).toBe(true);
-  });
-
-  it('REFUSES, AND CALLS NOTHING, when every slot tried names a coin that already exists', async () => {
-    /* Slots 1 to 3 made before; the vault holds the coins at 4, 5 and 6 now; a rebuild of three outputs walks to 6. */
-    const { ledger, calls, saves, depositsJournalled } = harness({
-      notes: [],
-      history: ['77'.repeat(32), '78'.repeat(32), '79'.repeat(32)],
-      chain: ['7a', '7b', '7c'].map((h) => ({ nonce: h.repeat(32), value: MONEY.value }))
-    });
-    const refused = await ledger.deposit(VAULT, MONEY, BY).then(
-      () => undefined,
-      (e: unknown) => e
-    );
-    expect(
-      refused,
-      'RED WHEN: the claims stop being bounded, or the last collision is deposited anyway'
-    ).toBeInstanceOf(DepositCoinAlreadyMade);
-    if (!(refused instanceof Error)) throw new Error('the deposit was not refused with an error');
-    expect(refused.message, 'RED WHEN: the refusal stops naming what resolves it').toMatch(
-      /read the vault again, and deposit again/
-    );
-    expect(calls, 'RED WHEN: a refused deposit reaches the contract').toEqual([]);
-    expect(saves).toHaveLength(0);
-    expect(depositsJournalled, 'RED WHEN: a line is filed although no slot a rebuild walks was free').toEqual([]);
+  it("REFUSES, AND FILES NOTHING, when the vault's secret has no deposit key on the chain", async () => {
+    const { ledger, depositsJournalled, calls } = harness({ notes: [], depositKey: 'none' });
+    await expect(
+      ledger.deposit(VAULT, MONEY, BY),
+      'RED WHEN: a coin is made with no deposit key on the chain, so its signers could never open its record'
+    ).rejects.toBeInstanceOf(NoDepositKey);
+    expect(depositsJournalled).toHaveLength(0);
+    expect(calls).toEqual([]);
   });
 
   it('REFUSES a private deposit by name when the ledger has nowhere to write the coin, and calls nothing', async () => {
@@ -169,23 +92,6 @@ describe('a private deposit journals its coin before the call', () => {
     ).rejects.toThrow(/Construct the ledger with a deposit journal/);
     expect(calls, 'RED WHEN: the refusal arrives after the call').toEqual([]);
     expect(saves).toHaveLength(0);
-  });
-
-  it('REFUSES by name when the ledger cannot read what the chain has made for the vault, and FILES NOTHING', async () => {
-    for (const history of ['none', 'unreadable'] as const) {
-      const { ledger, calls, depositsJournalled } = harness({ notes: [], history });
-      await expect(
-        ledger.deposit(VAULT, MONEY, BY),
-        `RED WHEN (${history}): a deposit goes ahead without knowing whether its coin already exists`
-      ).rejects.toThrow(
-        history === 'none' ? /Construct the ledger with the vault's output history/ : /cannot be listed/
-      );
-      expect(calls).toEqual([]);
-      expect(
-        depositsJournalled,
-        `RED WHEN (${history}): the history is read after a line is filed, so every unreadable read leaves a line`
-      ).toHaveLength(0);
-    }
   });
 
   it('a deposit journal that cannot be written STOPS the deposit with nothing spent', async () => {
@@ -233,14 +139,13 @@ describe("the product's store, from where a person stands", () => {
     const { SealedNotePool, openPool } = await import('./vault-pool.js');
     const { PaymentJournalInStore, DepositJournalInStore, attemptsFromJournalVersions } =
       await import('./vault-journal.js');
-    const { reconcileVaultPool, commitmentForNote } = await import('./vault-recovery.js');
+    const { reconcileVaultPool } = await import('./vault-pool-reconciled.js');
+    const { commitmentForNote } = await import('./vault-recovery.js');
     const { newWrappingKeypair } = await import('../core/crypto.js');
 
     const k = newWrappingKeypair();
     const signers = async () => [{ id: 'kc', wrappingPublicKey: k.publicKey }];
     const opener = { id: 'kc', wrappingSecret: k.secret };
-    const nonces = depositNonceKeyFor(new Uint8Array(32).fill(7), VAULT);
-    const DERIVED = depositNonceAt(nonces, { token: GBP, value: 500n }, 1);
     const { sql, url } = await freshDatabase();
     const store = await PostgresStore.open(sql);
     const c1 = await aCompanyMade(store, aSealedAccount('c1', ['kc']));
@@ -262,12 +167,13 @@ describe("the product's store, from where a person stands", () => {
         keptIn: {
           pool: new SealedNotePool(records.of('pool'), { signerId: 'kc', wrappingSecret: k.secret }, signers),
           payments: new PaymentJournalInStore(records.of('payment-journal'), VAULT, opener, signers),
-          deposits: new DepositJournalInStore(records.of('deposit-journal'), VAULT, opener, signers, nonces)
+          deposits: new DepositJournalInStore(records.of('deposit-journal'), VAULT, opener, signers)
         }
       });
 
       await h.ledger.openPool(VAULT);
       await h.ledger.deposit(VAULT, { token: GBP, value: 500n }, BY, eventsInUse);
+      const DERIVED = h.depositedNonce();
       const paid = await h.ledger.payout(VAULT, payment(200n), BY, EVENTS, SECRET);
       if (paid.kind !== 'shielded') throw new Error('a private payee was paid through another door');
       expect(paid.spentNote).toBe(DERIVED);
@@ -286,12 +192,13 @@ describe("the product's store, from where a person stands", () => {
       ).toEqual([[300n, payHash(1)]]);
 
       const attempted = attemptsFromJournalVersions({
-        deposits: await theirs.of('deposit-journal').versions(VAULT),
         payments: await theirs.of('payment-journal').versions(VAULT),
         opener
       });
+      const lines = (await new DepositJournalInStore(theirs.of('deposit-journal'), VAULT, opener, signers).open())
+        .attempts;
       expect(
-        attempted.deposits,
+        lines.map(({ nonce, token, value }) => ({ nonce, token, value })),
         'RED WHEN: the deposit was made without its coin written down first, in the store'
       ).toEqual([{ nonce: DERIVED, token: GBP, value: 500n }]);
       expect(
@@ -321,20 +228,27 @@ describe("the product's store, from where a person stands", () => {
  * a proof and a fee, and a secret not handed over is a private payment that cannot be proved. */
 describe('the run, the path and the secret, as the vault circuits take them', () => {
   const expectedRun = () => ({
-    proposal: Buffer.from('11'.repeat(32), 'hex'),
-    runVault: Buffer.from(VAULT, 'hex'),
-    root: Buffer.from('22'.repeat(32), 'hex'),
-    payees: 3n,
-    opensAt: 1_800_000_000n,
-    closesAt: 1_800_604_800n,
-    required: 2n,
-    salt: Buffer.from('33'.repeat(32), 'hex'),
+    terms: {
+      proposal: Buffer.from('11'.repeat(32), 'hex'),
+      runVault: Buffer.from(VAULT, 'hex'),
+      root: Buffer.from('22'.repeat(32), 'hex'),
+      payees: 3n,
+      opensAt: 1_800_000_000n,
+      closesAt: 1_800_604_800n,
+      required: 2n,
+      salt: Buffer.from('33'.repeat(32), 'hex')
+    },
     nonce: Buffer.from('66'.repeat(32), 'hex'),
     asset: Buffer.from(GBP, 'hex'),
     path: PATH
   });
-  const asPlain = (run: unknown) =>
-    Object.fromEntries(Object.entries(run ?? {}).map(([k, v]) => [k, v instanceof Uint8Array ? toHex(v) : v]));
+  const asPlain = (run: unknown): Record<string, unknown> =>
+    Object.fromEntries(
+      Object.entries(run ?? {}).map(([k, v]) => [
+        k,
+        v instanceof Uint8Array ? toHex(v) : k === 'terms' ? asPlain(v) : v
+      ])
+    );
 
   it("a private payment hands the circuit the whole run, the payee, and the vault's current secret", async () => {
     const { ledger, calls, secretsRead } = harness();

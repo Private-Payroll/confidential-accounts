@@ -22,12 +22,5 @@ export const aLedgerUnderneath = (answers: Partial<LedgerUnderneath>): LedgerUnd
   paidOnceAmong: notAsked('paidOnceAmong'),
   fetch: notAsked('fetch'),
   open: notAsked('open'),
-  propose: notAsked('propose'),
-  proposeRun: notAsked('proposeRun'),
-  approve: notAsked('approve'),
-  cancel: notAsked('cancel'),
-  removeSigner: notAsked('removeSigner'),
-  setThreshold: notAsked('setThreshold'),
-  setVaultThreshold: notAsked('setVaultThreshold'),
   ...answers
 });

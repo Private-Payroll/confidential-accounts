@@ -1,4 +1,5 @@
 // Every version of the contracts this product has released, newest first, each key held by the SHA-256 of its file.
+import { UNRELEASED_DIGESTS } from './unreleased-digests.js';
 
 /** A verifier-key slot of an operation: `v2` for a key of the older proving system, `v3` for the newer. */
 export type KeySlot = 'v2' | 'v3';
@@ -17,15 +18,43 @@ export interface ReleasedVersion {
   /** Whether runs still open must finish before a contract is updated to this version. */
   readonly openRunsFinishFirst: boolean;
   readonly withdrawn: boolean;
-  readonly keys: Readonly<Record<ReleasedContract, Readonly<Record<string, SlotDigests>>>>;
+  /** Why a withdrawn version was withdrawn, in words a company's signer can read; every withdrawn version says. */
+  readonly withdrawnBecause?: string;
+  /** The keys a contract holds from its creation on. */
+  readonly keys: Readonly<Record<ReleasedContract, CircuitDigests>>;
+  /** Circuits a company may add later, all of a contract's together or none of them. */
+  readonly plugins?: Readonly<Partial<Record<ReleasedContract, CircuitDigests>>>;
+  /** The SHA-256, hex, of each contract's compiled `contract-manifest.json`, which certifies every key and circuit file. */
+  readonly manifests?: Readonly<Record<ReleasedContract, string>>;
 }
 
+/** Each circuit's digests, by circuit name. */
+export type CircuitDigests = Readonly<Record<string, SlotDigests>>;
+
+/** The digests a version's contracts are known by: generated from the compiler manifests while the version is unreleased. */
+export type UnreleasedDigests = Required<Pick<ReleasedVersion, 'keys' | 'manifests'>> &
+  Pick<ReleasedVersion, 'plugins'>;
+
+const BEING_BUILT: ReleasedVersion = {
+  version: 2,
+  reachedFrom: [],
+  openRunsFinishFirst: false,
+  withdrawn: false,
+  ...UNRELEASED_DIGESTS
+};
+
+/** The version this build is while it is not released; once released its digests are written into the list and never change. */
+export const UNRELEASED_VERSION: number | undefined = BEING_BUILT.version;
+
 export const RELEASED_VERSIONS: readonly ReleasedVersion[] = [
+  BEING_BUILT,
   {
     version: 1,
     reachedFrom: [],
     openRunsFinishFirst: false,
-    withdrawn: false,
+    withdrawn: true,
+    withdrawnBecause:
+      'A test release from before launch. Version 2 replaced every contract, so a company made on version 1 is not a published build.',
     keys: {
       account: {
         adopt: { v3: 'a45b20d8d74a80cec2e409e96f8a81c7f695316b9481ccb5389291de16f09045' },
@@ -34,7 +63,7 @@ export const RELEASED_VERSIONS: readonly ReleasedVersion[] = [
         approveVaultChange: { v3: 'd4d75c740601ee394b60d206cf4eec3a9c4a333b16bb9bcb2295cdb21e390dcf' },
         cancel: { v3: 'c2f049a1362b2d2ae9844e8e2c2fa1f58beac495f1dcc917a8aedce46d30661f' },
         clearRun: { v3: 'fefcc492aec2edf6c043e353c6c1ffe4d7df9df62a7bc271db54fe274dda71d3' },
-        closeExpiredRun: { v3: 'f9cf54054f4dc2fcaedb6a86bdedff1f6940fc15032f2d74bcfd9d3801ff8e79' },
+        closeDeadProposal: { v3: 'f9cf54054f4dc2fcaedb6a86bdedff1f6940fc15032f2d74bcfd9d3801ff8e79' },
         holdRun: { v3: '8ecc3ca9bddf787a3394f96f438c1de02a7803d4f8b290507f52fb0afe7f8fbb' },
         propose: { v3: '1f7987f1bbd8955f2d6ea68dd3842fd56b37f78359c8d8d2b880d46e745717dc' },
         proposeCompanyChange: { v3: 'f074e87faa92197e0401594e473c6ac63b8f93bd62813144a9f7f87b64ea2e93' },
@@ -75,13 +104,18 @@ export const RELEASED_VERSIONS: readonly ReleasedVersion[] = [
 const SLOTS: readonly KeySlot[] = ['v2', 'v3'];
 const fromHex = (h: string): Uint8Array => Uint8Array.from(h.match(/../gu) ?? [], (x) => Number.parseInt(x, 16));
 
-/** One version's keys for one contract, as the key matcher takes them: each circuit's digests, one per filled slot. */
+/**
+ * One version's keys for one contract, as the key matcher takes them: each circuit's digests, one per filled slot.
+ * @param withPlugins whether the contract's plug-ins are counted with its creation keys
+ */
 export function expectedKeysOf(
   version: ReleasedVersion,
-  contract: ReleasedContract
+  contract: ReleasedContract,
+  withPlugins = false
 ): ReadonlyMap<string, readonly Uint8Array[]> {
+  const plugins = withPlugins ? (version.plugins?.[contract] ?? {}) : {};
   return new Map(
-    Object.entries(version.keys[contract]).map(
+    Object.entries({ ...version.keys[contract], ...plugins }).map(
       ([circuit, slots]) =>
         [
           circuit,
@@ -96,8 +130,41 @@ export function expectedKeysOf(
 
 const DIGEST = /^[0-9a-f]{64}$/u;
 
+/** The newest released version's manifest digest for a contract, which its compiled artefacts are pinned to, if it pins one. */
+export const newestManifestOf = (contract: ReleasedContract): string | undefined =>
+  RELEASED_VERSIONS[0]?.manifests?.[contract];
+
+function digestRefusals(v: ReleasedVersion, contract: ReleasedContract, circuits: [string, SlotDigests][]): string[] {
+  const out: string[] = [];
+  for (const [circuit, slots] of circuits) {
+    const filled = SLOTS.flatMap((s) => {
+      const d = slots[s];
+      return d === undefined ? [] : [[s, d] as const];
+    });
+    if (filled.length === 0) out.push(`version ${v.version}: ${contract} ${circuit} fills no slot`);
+    for (const [s, d] of filled)
+      if (!DIGEST.test(d)) out.push(`version ${v.version}: ${contract} ${circuit} ${s} is not a digest`);
+  }
+  return out;
+}
+
+function contractRefusals(v: ReleasedVersion, contract: ReleasedContract): string[] {
+  const circuits = Object.entries(v.keys[contract] ?? {});
+  const plugins = Object.entries(v.plugins?.[contract] ?? {});
+  const out = circuits.length === 0 ? [`version ${v.version} holds no keys for the ${contract}`] : [];
+  for (const [circuit] of plugins)
+    if (circuit in (v.keys[contract] ?? {}))
+      out.push(`version ${v.version}: ${contract} ${circuit} is both a creation key and a plug-in`);
+  out.push(...digestRefusals(v, contract, [...circuits, ...plugins]));
+  const manifest = v.manifests?.[contract];
+  if (v.manifests !== undefined && !DIGEST.test(manifest ?? ''))
+    out.push(`version ${v.version}: the ${contract}'s manifest digest is not a digest`);
+  return out;
+}
+
 /**
- * What is wrong with a released list: a repeated or out-of-order version, an unknown or newer source, or an empty or malformed key.
+ * What is wrong with a released list: a repeated, out-of-order or unexplained withdrawn version, an unknown source, a bad key,
+ * a plug-in that is also a creation key, or a version that pins no manifests though an older one does.
  * @param list the released versions, newest first
  * @returns each refusal, or none
  */
@@ -110,19 +177,12 @@ export function releasedListRefusals(list: readonly ReleasedVersion[]): string[]
       out.push(`version ${v.version} is not older than the one before it`);
     for (const from of v.reachedFrom)
       if (!older.includes(from)) out.push(`version ${v.version} is reached from ${from}, which is no older version`);
-    for (const contract of RELEASED_CONTRACTS) {
-      const circuits = Object.entries(v.keys[contract] ?? {});
-      if (circuits.length === 0) out.push(`version ${v.version} holds no keys for the ${contract}`);
-      for (const [circuit, slots] of circuits) {
-        const filled = SLOTS.flatMap((s) => {
-          const d = slots[s];
-          return d === undefined ? [] : [[s, d] as const];
-        });
-        if (filled.length === 0) out.push(`version ${v.version}: ${contract} ${circuit} fills no slot`);
-        for (const [s, d] of filled)
-          if (!DIGEST.test(d)) out.push(`version ${v.version}: ${contract} ${circuit} ${s} is not a digest`);
-      }
-    }
+    if (v.withdrawn && (v.withdrawnBecause ?? '').trim() === '')
+      out.push(`version ${v.version} is withdrawn and does not say why`);
+    const pinning = list.slice(i + 1).find((o) => o.manifests !== undefined);
+    if (v.manifests === undefined && pinning !== undefined)
+      out.push(`version ${v.version} pins no manifest digests, and version ${pinning.version} before it does`);
+    for (const contract of RELEASED_CONTRACTS) out.push(...contractRefusals(v, contract));
   });
   return out;
 }

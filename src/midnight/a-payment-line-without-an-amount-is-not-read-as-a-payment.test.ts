@@ -39,7 +39,7 @@ describe('A PAYMENT LINE IS READ ONLY WITH A WHOLE AMOUNT', () => {
     const another = { spent: { nonce: '03'.repeat(32), token: GBP, value: 90n }, amount: 10n, attemptedAt: 'now' };
     await new PaymentJournalInStore(store, VAULT, OPENER, async () => [ADA]).record(VAULT, another);
     const newest = (await store.versions(VAULT)).slice(-1);
-    const read = attemptsFromJournalVersions({ deposits: [], payments: newest, opener: OPENER });
+    const read = attemptsFromJournalVersions({ payments: newest, opener: OPENER });
     /* RED WHEN: the append drops the line it cannot read, so a rebuild loses what it said. */
     expect(read.unread).toHaveLength(1);
     expect(read.payments.map((p) => p.spent.nonce)).toEqual(['02'.repeat(32), '03'.repeat(32)]);
@@ -47,15 +47,11 @@ describe('A PAYMENT LINE IS READ ONLY WITH A WHOLE AMOUNT', () => {
 
   it('says the line when the vault is rebuilt, and reads no payment from it', async () => {
     const store = await aJournalWithATextAmount();
-    const read = attemptsFromJournalVersions({ deposits: [], payments: await store.versions(VAULT), opener: OPENER });
+    const read = attemptsFromJournalVersions({ payments: await store.versions(VAULT), opener: OPENER });
     /* RED WHEN: a line whose amount is text is read as a payment of that amount. */
     expect(read.payments).toEqual([{ spent: { nonce: '02'.repeat(32), token: GBP, value: 90n }, amount: 30n }]);
-    expect(read.unread.map((u) => [u.record, u.version, u.why])).toEqual([
-      [
-        'payment-journal',
-        1,
-        'a payment journal line is not an attempt (the notes it spends and the amount), so it is not read'
-      ]
+    expect(read.unread.map((u) => [u.version, u.why])).toEqual([
+      [1, 'a payment journal line is not an attempt (the notes it spends and the amount), so it is not read']
     ]);
   });
 });

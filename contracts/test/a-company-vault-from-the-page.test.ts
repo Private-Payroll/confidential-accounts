@@ -21,7 +21,7 @@ import {
 import { signRecordsKey } from 'midnight-identity/profile/records-key';
 import { parseAsk } from 'midnight-identity/profile/request';
 import { unlockKeyFor } from 'midnight-identity/profile/unlock';
-import { type DeviceSigner, recordsReaderOf } from 'vaults-web-shared/deposit-on-device.js';
+import { type DeviceSigner } from 'vaults-web-shared/deposit-on-device.js';
 import { governedCallServiceThrough } from 'vaults-web-shared/governed-call-through-the-view.js';
 import { HttpSealedPoolStore } from 'vaults-web-shared/http-sealed-pool-store.js';
 import {
@@ -32,7 +32,6 @@ import {
 import type { InvitationSend as WireSend } from 'vaults-web-shared/invitation-on-device.js';
 import { recordsEnteredFor } from 'vaults-web-shared/record-entered-here.js';
 import { believedFilerHere } from 'vaults-web-shared/round-opened-here.js';
-import { readTransaction } from 'vaults-web-shared/vault-builder.js';
 import { createCompanyVault } from 'vaults-web-shared/vault-created-and-started.js';
 import { kindAsked, listedHere } from 'vaults-web-shared/vault-page-doors.js';
 import { openCompanyVaultPool } from 'vaults-web-shared/vault-pool-opened.js';
@@ -47,11 +46,23 @@ import { checkedAccountKeys } from 'vaults-web-shared/vault-worker-entry.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { base64FromBytes, bytesFromBase64, readWhatThePageAsks } from '../../apps/wallet/src/chain/balance-for-page.js';
-import { seatsInAccountState, vaultInState } from '../../apps/wallet/src/chain/company-label-on-chain.js';
+import {
+  accountFieldsIn,
+  seatsInAccountState,
+  vaultInState
+} from '../../apps/wallet/src/chain/company-label-on-chain.js';
+import { FOUNDING_SEAT } from '../../apps/wallet/src/keyring/founding-seat.js';
+import { ownCopyOpenerFor } from '../../apps/wallet/src/keyring/own-copy-opener.js';
 import { manifestServiceOf, serviceSource } from '../../packages/web-shared/src/records-source.js';
 import { openAccount, sealAccount } from '../../src/core/account.js';
-import { type Hex, newSigningKeypair, newWrappingKeypair, toHex } from '../../src/core/crypto.js';
-import { parseCanonical, unseal } from '../../src/core/crypto.js';
+import {
+  type Hex,
+  newSigningKeypair,
+  newWrappingKeypair,
+  parseCanonical,
+  toHex,
+  unseal
+} from '../../src/core/crypto.js';
 import { openRecord } from '../../src/core/sealed-records.js';
 import type { SeatOpening } from '../../src/core/seat-opening.js';
 import { approverRosterFrom, EVERY_RIGHT } from '../../src/core/vault-approvers.js';
@@ -60,11 +71,12 @@ import { UNLOCK_PURPOSE, UNLOCK_WINDOW_MS, unlockAsk } from '../../src/core/wall
 import type { PostgresStore } from '../../src/db/postgres-store.js';
 import type { PostgresCompanyRecords } from '../../src/db/vault-records.js';
 import { MidnightCommitments } from '../../src/midnight/commitments.js';
-import { recordsKeypairFrom } from '../../src/midnight/company-nonce-secret.js';
+import { openNonceSecrets, recordsKeypairFrom } from '../../src/midnight/company-nonce-secret.js';
 import { DEPLOYED_CIRCUITS } from '../../src/midnight/deferral.js';
 import { type CreatingTransaction, NoteIndexUnreadable } from '../../src/midnight/note-index.js';
 import type { WireRecord } from '../../src/midnight/sealed-record-wire.js';
-import { openSecretCopy, secretCopyOnTheChain } from '../../src/midnight/sealed-secret-copy.js';
+import { copyOnTheChain } from '../../src/midnight/secret-copies-on-the-chain.js';
+import { startingLedgerFrom } from '../../src/midnight/vault-circuits.js';
 import { ACCOUNT_CIRCUITS_SERVED_TO_A_DEVICE, VAULT_CIRCUITS } from '../../src/midnight/vault-contract.js';
 import { MemorySealedPoolStore, SealedNotePool } from '../../src/midnight/vault-pool.js';
 import { companyVaultRoutes, type VaultChain } from '../../src/server/company-vaults.js';
@@ -80,6 +92,8 @@ import {
 } from '../../src/server/vault-records-authority.js';
 import { keptInMemory } from '../../src/server/vault-records-kept-in-memory.test-support.js';
 import { aLedgerUnderneath } from '../../src/testing/a-ledger-underneath-answering-only-what-a-test-hands-it.js';
+import { type ASeat, readerOf } from '../../src/testing/a-seat-that-opens-its-own-copy.js';
+import { theCompiledAccount } from '../../src/testing/account-providers-a-test-hands.js';
 import { accountAddressFrom } from '../../src/testing/branded-ids.js';
 import { aServedDatabase } from '../../src/testing/fresh-store.js';
 import { keptNowIn } from '../../src/testing/kept-now.js';
@@ -94,19 +108,18 @@ import {
   refusalForProven,
   refusalUnlessOnlyACallTo
 } from '../../src/wiring/proven-submission.js';
-import { startingLedgerFrom } from '../../src/wiring/vault-submission.js';
 import * as accountModule from '../managed/contract/index.js';
 import * as vaultModule from '../managed-vault/contract/index.js';
 import { type AccountPrivateState, witnesses } from '../src/witnesses.js';
+import { readsUnproven } from './a-ledger-reading-unproven-transactions.js';
 import { aWorkerInThisProcess } from './a-vault-worker-in-this-process.js';
 import { type AWalletThatPaysPrivately, aWalletThatPaysPrivately } from './a-wallet-that-pays-privately.js';
 import { anAccountBornHeld } from './an-account-born-held.js';
 import { keysFoldedIntoTheRoster } from './keys-folded-into-the-roster.js';
-import { keysOnDisk } from './keys-on-disk.js';
-import { leafOfDevice, privateStateFor } from './simulator.js';
+import { keysOnDisk, provingKeysHere } from './keys-on-disk.js';
+import { FIRST_PAY_KEY_COMMITMENT, leafOfDevice, privateStateFor } from './simulator.js';
 import { callsTheProductBuilds } from './the-calls-the-product-builds.js';
 import {
-  directoryBelievedOver,
   directoryChainOver,
   directoryHereOver,
   fileOwnEntry,
@@ -115,6 +128,9 @@ import {
   mayFileUnderOver,
   walletReadsOver
 } from './the-chain-as-a-wallet-reads-it.js';
+import { sealingKeysPublished, theWalletsSeat } from './the-seats-sealing-keys-on-the-chain.js';
+
+const COMPILED = await theCompiledAccount();
 
 /** Deposits or payments on their way, kept for the length of one test, sealed as the page keeps them. */
 const keptOnThisDevice = <T>(kind: 'deposit' | 'payment'): KeptOnThisDevice<T> =>
@@ -131,24 +147,6 @@ const ACCOUNT_ID = 'acc_vaulted';
 const TOKEN_HEX = 'a7'.repeat(32);
 const hex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
 
-/**
- * A deposit here is built without its proof, which the vault worker's reader of a proved transaction cannot read: the
- * product's own reader reads it, and what the wallet bound, as built.
- */
-const readsUnproven = {
-  readTransaction: async ({ transaction }: { transaction: string }) =>
-    readTransaction(
-      {
-        ledger: {
-          Transaction: {
-            deserialize: (s: L.Signaturish['instance'], _p: string, b: L.Bindingish['instance'], raw: Uint8Array) =>
-              L.Transaction.deserialize(s, 'pre-proof', b, raw)
-          }
-        }
-      },
-      Buffer.from(transaction, 'base64')
-    )
-};
 const asRuntime = (state: { serialize(): Uint8Array }) => runtime.ContractState.deserialize(state.serialize());
 const vaultLedgerOf = (state: { serialize(): Uint8Array }) => vaultModule.ledger(asRuntime(state).data);
 
@@ -281,7 +279,7 @@ const accountKeys = accountVerifierKeysIn(fileURLToPath(new URL('../..', import.
  * makes, so the general checks skip this file and the job that builds the keys runs it. */
 /* Every circuit of the account and of the vault has its verifier key on disk, and each is the key this build compiled. */
 const KEYS = keysOnDisk();
-const KEYS_ON_DISK = KEYS.ok;
+const KEYS_ON_DISK = provingKeysHere();
 if (!KEYS_ON_DISK) {
   console.log(
     `  NOT CHECKED HERE: a company vault was not created, handed over, pooled and funded through the routes the page calls, because ${KEYS.why}`
@@ -307,6 +305,8 @@ describe.skipIf(!KEYS_ON_DISK)(
     let label: CompanyLabel;
     let words: string;
     let me: DeviceSigner;
+    /* The founding seat as its wallet holds it, its sealing key on the account. */
+    let founderSeat: ASeat;
     let signing: ReturnType<typeof newSigningKeypair>;
     let wrapping: ReturnType<typeof newWrappingKeypair>;
     let sent: string[];
@@ -450,7 +450,12 @@ describe.skipIf(!KEYS_ON_DISK)(
         } catch (refused) {
           let unproven: L.Transaction<L.SignatureEnabled, L.PreProof, L.PreBinding>;
           try {
-            unproven = L.Transaction.deserialize('signature', 'pre-proof', 'pre-binding', b);
+            unproven = L.Transaction.deserialize<L.SignatureEnabled, L.PreProof, L.PreBinding>(
+              'signature',
+              'pre-proof',
+              'pre-binding',
+              b
+            );
           } catch {
             throw refused;
           }
@@ -458,7 +463,8 @@ describe.skipIf(!KEYS_ON_DISK)(
           return unproven;
         }
       },
-      finished: async (b: Uint8Array) => L.Transaction.deserialize('signature', 'pre-proof', 'binding', b)
+      finished: async (b: Uint8Array) =>
+        L.Transaction.deserialize<L.SignatureEnabled, L.PreProof, L.Binding>('signature', 'pre-proof', 'binding', b)
     };
 
     beforeEach(async () => {
@@ -485,7 +491,7 @@ describe.skipIf(!KEYS_ON_DISK)(
         label,
         foundingLeaf: hex(leafOfDevice(founder))
       });
-      for (const step of [made.deploy.proven, made.insert.proven]) {
+      for (const step of [made.deploy.proven, ...made.inserts.map((i) => i.proven)]) {
         const seeded = chain.seed(
           L.Transaction.deserialize<L.SignatureEnabled, L.Proof, L.PreBinding>(
             'signature',
@@ -501,7 +507,14 @@ describe.skipIf(!KEYS_ON_DISK)(
       companyThreshold = 1;
       signing = newSigningKeypair();
       wrapping = newWrappingKeypair();
-      me = { signerId: 'ada', wrappingSecret: wrapping.secret, companyKey: releasedCompanyKey(words, label, company) };
+      founderSeat = theWalletsSeat(identityFromWords(words), label, FOUNDING_SEAT, hex(leafOfDevice(founder)) as Hex);
+      sealingKeysPublished(chain, company, [readerOf(founderSeat)]);
+      me = {
+        signerId: founderSeat.seat,
+        wrappingSecret: wrapping.secret,
+        companyKey: releasedCompanyKey(words, label, company),
+        ownCopy: founderSeat.open
+      };
       sent = [];
       /* A company of one, with its roster sealed under a viewing key the page holds, as the product keeps it. */
       viewingKey = toHex(new Uint8Array(32).fill(0x5e));
@@ -541,7 +554,8 @@ describe.skipIf(!KEYS_ON_DISK)(
           accountId: ACCOUNT_ID,
           foundingKey: made.foundingKey,
           foundingLeaf: hex(leafOfDevice(founder)),
-          companyLabel: label
+          companyLabel: label,
+          payKeyCommitment: toHex(FIRST_PAY_KEY_COMMITMENT)
         })
       );
       await keptNow.at(ACCOUNT_ID).write((ops) =>
@@ -551,7 +565,7 @@ describe.skipIf(!KEYS_ON_DISK)(
           foundingKey: made.foundingKey,
           recordedAt: new Date().toISOString(),
           deploy: base64FromBytes(made.deploy.proven),
-          insert: base64FromBytes(made.insert.proven)
+          inserts: made.inserts.map((i) => base64FromBytes(i.proven))
         })
       );
 
@@ -575,8 +589,7 @@ describe.skipIf(!KEYS_ON_DISK)(
         contractState: async (v) => chain.contract(v),
         serialize: (s) => stateIn(s).serialize(),
         notesOf: (s) => [...vaultLedgerOf(stateIn(s)).notes].map((c: Uint8Array) => hex(c) as Hex),
-        startingLedgerOf: (s) =>
-          startingLedgerFrom(vaultLedgerOf(stateIn(s)), vaultModule.pureCircuits.copiesWrittenKey()),
+        startingLedgerOf: (s) => startingLedgerFrom(vaultLedgerOf(stateIn(s))),
         everCreated: async (v) => chain.everCreated.get(v.toLowerCase()) ?? new Set(),
         /* One moment of this chain; a deposit reads the ledger parameters from it. */
         payoutState: async (v, account) => {
@@ -652,7 +665,7 @@ describe.skipIf(!KEYS_ON_DISK)(
         },
         {
           maintenanceAuthority: { kind: 'unmaintainable' },
-          compiled: {},
+          compiled: COMPILED,
           customer: {
             balanceOwnLegs: async () => {
               throw new Error('no company wallet is asked');
@@ -797,7 +810,6 @@ describe.skipIf(!KEYS_ON_DISK)(
       return json;
     };
     const service = (as = 'ada'): VaultService => ({
-      keys: () => http(`/api/accounts/${ACCOUNT_ID}/vault-keys`, undefined, as),
       deploy: (tx) => http(`/api/accounts/${ACCOUNT_ID}/vaults`, { method: 'POST', body: { tx } }, as),
       handover: (vault, tx) =>
         http(`/api/accounts/${ACCOUNT_ID}/vaults/${vault}/handover`, { method: 'POST', body: { tx } }, as),
@@ -901,7 +913,7 @@ describe.skipIf(!KEYS_ON_DISK)(
         opening: founderOpening,
         founding: hex(leafOfDevice(founder))
       });
-    const signers = async () => [{ id: 'ada', wrappingPublicKey: wrapping.publicKey }];
+    const signers = async () => [{ id: me.signerId, wrappingPublicKey: wrapping.publicKey }];
     /** The founding signer's three, as their keyring hands them to the page. */
     const material = () => ({
       signingSecret: hex(founder.secretKey),
@@ -929,7 +941,7 @@ describe.skipIf(!KEYS_ON_DISK)(
       service: service(),
       builder: builder(),
       me,
-      myRecordsKey: recordsReaderOf(me.companyKey).publicKey,
+      myRecordsKey: recordsKeypairFrom(me.companyKey).publicKey,
       signers,
       records: records(),
       material: material(),
@@ -950,23 +962,15 @@ describe.skipIf(!KEYS_ON_DISK)(
           const vaultAddress = readVaultAddress(v);
           if (vaultAddress === null) throw new Error(`not a vault's address: ${v}`);
           return {
-            ...seatsInAccountState(chain.held(company).serialize()),
-            vault: vaultInState(vaultAddress, chain.held(v).serialize())
+            ...seatsInAccountState(
+              chain.held(company).serialize(),
+              await accountFieldsIn(chain.held(company).serialize())
+            ),
+            vault: await vaultInState(vaultAddress, chain.held(v).serialize())
           };
         },
         roster: async () =>
-          rosterVaultKeys(openAccount((await keptNow.at(ACCOUNT_ID).read((r) => r.getAccount()))!, viewingKey)),
-        /* Each reader's seat's opening, from the company's directory as this device believes it. */
-        directory: directoryBelievedOver({
-          viewingKey,
-          api: apiAs(),
-          accountId: ACCOUNT_ID,
-          label: label,
-          account: company,
-          accountState: () => chain.contract(company),
-          deployed: () => deployed,
-          roster: async () => openAccount((await keptNow.at(ACCOUNT_ID).read((r) => r.getAccount()))!, viewingKey)
-        })
+          rosterVaultKeys(openAccount((await keptNow.at(ACCOUNT_ID).read((r) => r.getAccount()))!, viewingKey))
       }
     });
     const giveKeys = async () =>
@@ -982,7 +986,7 @@ describe.skipIf(!KEYS_ON_DISK)(
           'ada',
           {
             committeeKey: committeeKeyFor(identityFromWords(words), label),
-            recordsKey: recordsReaderOf(me.companyKey).publicKey,
+            recordsKey: recordsKeypairFrom(me.companyKey).publicKey,
             ...((st) => ({ recordsKeyStatement: st.signature as Hex, recordsKeySeat: st.seat as Hex }))(
               signRecordsKey(
                 identityFromWords(words),
@@ -1004,7 +1008,7 @@ describe.skipIf(!KEYS_ON_DISK)(
             L.Transaction.deserialize('signature', 'pre-proof', b, raw)
         }
       };
-      const read = readWhatThePageAsks(asProven, ask.transaction, ask.vault);
+      const read = readWhatThePageAsks(asProven, ask.transaction, ask.vault, company);
       shown.push(read.leaves);
       /* What the wallet's coins and proofs would be is not run here: it is bound, and nothing is added. */
       /* Paid for with the stand-in wallet's own private coin, as a wallet does, then bound. */
@@ -1071,25 +1075,21 @@ describe.skipIf(!KEYS_ON_DISK)(
       );
       const startedLedger = vaultLedgerOf(chain.held(vault));
       /* RED WHEN: the press ends with a vault that does not take money: no secret, or a sealed copy missing. */
-      expect(startingLedgerFrom(startedLedger, vaultModule.pureCircuits.copiesWrittenKey()).started).toBe(true);
+      expect(startingLedgerFrom(startedLedger).started).toBe(true);
       /* RED WHEN: the secret set is not the one the company's records hold, or the founding signer's copy does not open from their words. */
-      const filed = (await import('../../src/midnight/company-nonce-secret.js')).openNonceSecrets(
-        (await serverStores.get('nonce-secret')!.get(vault))!,
-        vault,
-        recordsKeypairFrom(me.companyKey)
-      );
+      const filed = openNonceSecrets((await serverStores.get('nonce-secret')!.get(vault))!, vault, founderSeat);
       expect(hex(startedLedger.nonceCommitment)).toBe(
         hex(
           vaultModule.pureCircuits.secretCommitmentOf(Buffer.from(vault, 'hex'), Buffer.from(filed.secrets[0]!, 'hex'))
         )
       );
-      const fromWords = recordsKeypairFrom(releasedCompanyKey(words, label, company));
-      const onChainCopy = secretCopyOnTheChain(
-        startedLedger.secretCopies,
-        (c, r, place, part) => vaultModule.pureCircuits.copyKeyOf(c, r, place, part),
-        { commitment: hex(startedLedger.nonceCommitment), reader: fromWords.publicKey, count: 1n }
-      );
-      expect(openSecretCopy({ vault, parts: onChainCopy!, reader: fromWords })).toBe(filed.secrets[0]);
+      /* The founding seat's copy, found by its leaf and opened with the key its own words derive for it. */
+      const onChainCopy = copyOnTheChain(startedLedger, vaultModule.pureCircuits, {
+        commitment: hex(startedLedger.nonceCommitment) as Hex,
+        reader: me.signerId as Hex
+      });
+      const fromWords = ownCopyOpenerFor(identityFromWords(words), label, FOUNDING_SEAT, me.signerId as Hex)!;
+      expect(fromWords(vault as Hex, onChainCopy!)).toBe(filed.secrets[0]);
       /* RED WHEN: either of the vault's two proposals is on the chain with no record behind it, or a record is not one
        * the proposals reader believes from the founding seat. */
       const listed = listedHere(
@@ -1161,27 +1161,37 @@ describe.skipIf(!KEYS_ON_DISK)(
         account: readAccountAddress(company)!,
         onChain: walletReads,
         me,
-        myRecordsKey: recordsReaderOf(me.companyKey).publicKey,
+        myRecordsKey: recordsKeypairFrom(me.companyKey).publicKey,
         signers,
         records: records()
       };
 
       /* ---- the pool and the nonce secret, filed signed through the mounted route ---- */
-      await openCompanyVaultPool(poolDoors, vault, async () => {
-        /* nothing is told the page here */
-      });
+      await openCompanyVaultPool(
+        poolDoors,
+        vault,
+        async () => {
+          /* nothing is told the page here */
+        },
+        async () => [readerOf(founderSeat)]
+      );
       expect(await serverStores.get('pool')!.get(vault)).not.toBeNull();
       expect(await serverStores.get('nonce-secret')!.get(vault)).not.toBeNull();
-      await openCompanyVaultPool(poolDoors, vault, async () => {
-        /* nothing is told the page here */
-      });
+      await openCompanyVaultPool(
+        poolDoors,
+        vault,
+        async () => {
+          /* nothing is told the page here */
+        },
+        async () => [readerOf(founderSeat)]
+      );
       expect((await serverStores.get('pool')!.versions(vault)).length).toBe(1);
       /* A filing signed with a key its filer did not give is refused, whoever sends it. */
       const stranger = newSigningKeypair();
       await expect(
         new SealedNotePool(
           records(stranger.secret)('pool'),
-          { signerId: 'ada', wrappingSecret: wrapping.secret },
+          { signerId: me.signerId, wrappingSecret: wrapping.secret },
           signers
         ).save(vault, { notes: [] }, { vault, version: 1 })
       ).rejects.toThrow(/403|not filed|could not be/);
@@ -1224,7 +1234,11 @@ describe.skipIf(!KEYS_ON_DISK)(
         createHash('sha256').update(chain.applied[depositAt]!.hash.slice('unproven:'.length)).digest('hex')
       );
       expect(deposited.notYetSpendable).toBeUndefined();
-      const pool = new SealedNotePool(records()('pool'), { signerId: 'ada', wrappingSecret: wrapping.secret }, signers);
+      const pool = new SealedNotePool(
+        records()('pool'),
+        { signerId: me.signerId, wrappingSecret: wrapping.secret },
+        signers
+      );
       const loaded = await pool.load(vault);
       expect(loaded.notes).toEqual([deposited.note]);
       expect(notes[0]).toBe(
@@ -1262,9 +1276,17 @@ describe.skipIf(!KEYS_ON_DISK)(
       await expect(
         builder().deposit({
           vault: built.vault,
+          account: company,
           coin: { nonce: 'd2'.repeat(32), token: TOKEN_HEX, value: '7' },
-          state: base64FromBytes(chain.held(built.vault).serialize()),
-          parameters: base64FromBytes(chain.state.parameters.serialize())
+          sender: '1',
+          reference: '',
+          chain: {
+            blockHash: 'b1'.repeat(32),
+            vaultState: base64FromBytes(chain.held(built.vault).serialize()),
+            zswapState: base64FromBytes(chain.state.zswap.serialize()),
+            parameters: base64FromBytes(chain.state.parameters.serialize()),
+            accountState: base64FromBytes(chain.held(company).serialize())
+          }
         })
       ).rejects.toThrow(/takes no money yet/);
       expect([...vaultLedgerOf(chain.held(built.vault)).notes]).toHaveLength(0);

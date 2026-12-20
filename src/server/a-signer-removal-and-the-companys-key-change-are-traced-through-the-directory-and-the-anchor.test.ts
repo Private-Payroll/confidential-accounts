@@ -1,16 +1,21 @@
 import { changeThresholdOnDevice } from 'vaults-web-shared/company-change-on-device.js';
-import { CompanyKeyBeingChanged, companyKeyHere, rotateTheCompanyKeyHere } from 'vaults-web-shared/company-key-here.js';
+import { CompanyKeyBeingChanged, companyKeyHere, CompanyKeyNotHeld } from 'vaults-web-shared/company-key-here.js';
+import { rotateTheCompanyKeyHere } from 'vaults-web-shared/company-key-sealed.js';
 import { installErrorSink, type SinkPost, type SinkWindow } from 'vaults-web-shared/error-sink.js';
+import { pastItsBoundaryHere, RAISE_NOT_CHECKED } from 'vaults-web-shared/record-refused-here.js';
 import { anchorTheRecordsHere } from 'vaults-web-shared/records-anchored-here.js';
+import { recordsHeldHere } from 'vaults-web-shared/records-held-here.js';
 import { seatsLeavingHere } from 'vaults-web-shared/seats-leaving-here.js';
 import { removeSignerOnDevice } from 'vaults-web-shared/signer-removed-on-device.js';
-import { judgeIn } from 'vaults-web-shared/vault-page-doors.js';
+import { type DirectoryHere, judgeIn } from 'vaults-web-shared/vault-page-doors.js';
 import { describe, expect, it, vi } from 'vitest';
 
+import { payoutSeedOfPayKey } from '../core/company-key.js';
 import { fromHex, type Hex } from '../core/crypto.js';
 import { purposeKey, PURPOSES } from '../core/sealed-records.js';
 import { recordsKeypairFrom } from '../midnight/company-nonce-secret.js';
 import type { ManifestEntryBody } from '../midnight/record-manifest.js';
+import { headStepOf, treeHeaderReadable } from '../midnight/record-tree.js';
 import type { RecordsAsked } from '../midnight/records-held.js';
 import { assertCompanyRecordKind, COMPANY_RECORD_KINDS } from '../midnight/sealed-record-wire.js';
 import { companyRecordKey, FILING_REFUSAL } from '../midnight/seat-directory.js';
@@ -106,9 +111,9 @@ describe("A SIGNER REMOVED AND THE COMPANY'S KEY CHANGED, TRACED FROM THE SIGNER
       'anchored',
       'chain propose',
       'chain approve',
+      `chain removeSignerAndSetThreshold removing ${CY.seat}`,
       'directory 4 retire',
       'anchored',
-      `chain removeSignerAndSetThreshold removing ${CY.seat}`,
       'directory 5 rotate',
       'anchored'
     ]);
@@ -153,7 +158,7 @@ describe("A SIGNER REMOVED AND THE COMPANY'S KEY CHANGED, TRACED FROM THE SIGNER
       theirs.keyAt(1);
       expect.unreachable();
     } catch (e) {
-      expect(String(e)).toMatch(/holds no key of the company at epoch 1/u);
+      expect(e).toBeInstanceOf(CompanyKeyNotHeld);
       said.push(sayOf(e));
     }
     const again = await rotateTheCompanyKeyHere({
@@ -169,6 +174,9 @@ describe("A SIGNER REMOVED AND THE COMPANY'S KEY CHANGED, TRACED FROM THE SIGNER
     /* Every kind of record the signer who left files after the change: the service refuses to enter it, and a device that was handed it anyway refuses it. */
     const filer = CY.statement.signingKey as Hex;
     const here = await directoryOf(BO)(EVERY_KIND);
+    /* Bo's device checks the records from the latest head, which the removal's raise came before: it walks back to the raise's head. */
+    expect(here.records.checkedFrom?.by).toBe('latest');
+    expect(here.records.leftUnchecked).toBeUndefined();
     const handedOver: ManifestEntryBody[] = [];
     for (const kind of COMPANY_RECORD_KINDS) {
       const entry = await aRecordFiledBy(CY, `late_${kind}`, kind);
@@ -215,10 +223,8 @@ describe("A SIGNER REMOVED AND THE COMPANY'S KEY CHANGED, TRACED FROM THE SIGNER
       /* RED WHEN: a signer who stays does not hold the new key, or cannot lead back from it to the key the company began with. */
       expect([keys.epoch, keys.newest, keys.notSealing], s.person).toEqual([1, 1, null]);
       expect(keys.keyAt(0), s.person).toBe(KEY);
-      expect(
-        keys.seeds.map((x) => x.epoch),
-        s.person
-      ).toEqual([1]);
+      expect(keys.payKey, s.person).not.toBeNull();
+      expect(keys.payKeys.size, s.person).toBe(2);
       expect(await seatsLeavingHere(deviceOf(s), keys)).toEqual(new Set());
     }
     expect(staying.get('ada')!.key).toBe(staying.get('bo')!.key);
@@ -278,7 +284,9 @@ describe("A SIGNER REMOVED AND THE COMPANY'S KEY CHANGED, TRACED FROM THE SIGNER
       secrets.set(`the company's key at epoch ${e}`, k);
       for (const p of PURPOSES) secrets.set(`the ${p} key made from the key at epoch ${e}`, purposeKey(k, CO, p));
     }
-    for (const x of keys.seeds) secrets.set(`the payout seed at epoch ${x.epoch}`, String(x.seed));
+    expect([keys.epoch, keys.payKey === null]).toEqual([1, false]);
+    secrets.set('the pay key at epoch 1', keys.payKey!);
+    secrets.set('the payout seed at epoch 1', payoutSeedOfPayKey(keys.payKey!));
     for (const s of [ADA, BO, CY]) {
       const w = walletOf(s);
       secrets.set(`${s.person}'s wallet key`, w.companyKey);
@@ -340,6 +348,41 @@ describe("A SIGNER REMOVED AND THE COMPANY'S KEY CHANGED, TRACED FROM THE SIGNER
     window.console.error(`boom ${keys.key}`);
     expect(posted.flatMap((p) => p.entries.map((e) => e.message)).join('')).not.toContain(keys.key);
     expect(posted.length).toBe(1);
+  });
+
+  it("A DEVICE WHOSE SERVICE KEEPS NO HEADER AT THE HEAD CY'S REMOVAL WAS RAISED OVER BELIEVES NONE OF CY'S RECORDS AND SAYS SO, AND ITS READ IS NOT REFUSED", async () => {
+    const honest = anchorDoorsOf(BO);
+    const raised = (await honest.onChain()).removals[CY.seat]!.at(-1)!.head.toLowerCase();
+    const withholding: typeof honest = {
+      ...honest,
+      tree: {
+        ...honest.tree,
+        headersAfter: async (c, seq, limit) => {
+          const page = await honest.tree.headersAfter(c, seq, limit);
+          const headers = page.headers.filter(treeHeaderReadable);
+          const made = (await honest.builder.anchorHeads({ after: headers.map(headStepOf) })).after;
+          return { ...page, headers: headers.filter((_, i) => String(made[i]).toLowerCase() !== raised) };
+        }
+      }
+    };
+    const cy = CY.statement.signingKey.toLowerCase() as Hex;
+    const directory = await directoryOf(BO)();
+    const cysVersions = (records: DirectoryHere['records']) =>
+      [...records.history].flatMap(([key, versions]) =>
+        key.startsWith('company:')
+          ? versions
+              .filter((v) => v.filedBy.toLowerCase() === cy)
+              .map((v) => pastItsBoundaryHere({ ...directory, records }, cy, key.slice('company:'.length), v.version))
+          : []
+      );
+    const kept = (await recordsHeldHere(honest, EVERY_POLICY)).records;
+    expect(cysVersions(kept)).toEqual([null]);
+
+    const read = (await recordsHeldHere(withholding, EVERY_POLICY)).records;
+    /* RED WHEN: a device that cannot walk back to the raise's head refuses the whole read, guesses a boundary, or believes the leaver's records without one. */
+    expect([read.checkedFrom?.by, read.stopped]).toEqual(['latest', null]);
+    expect([...(read.leftUnchecked ?? [])]).toEqual([cy]);
+    expect(cysVersions(read)).toEqual([RAISE_NOT_CHECKED]);
   });
 
   it("THE SCAN FINDS A KEY IN HEX, IN BASE64 AND IN AN ORDER'S TEXT", () => {

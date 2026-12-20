@@ -2,7 +2,7 @@ import type express from 'express';
 import { z } from 'zod';
 
 import { NothingWasSent } from '../core/jobs.js';
-import { raiseByOf, raiseMayStillLandAt } from '../core/proposal-filing.js';
+import { raiseByOf, type RaiseKind, raiseMayStillLandAt } from '../core/proposal-filing.js';
 import { CANNOT_ASK_THE_CHAIN, chainHoldsIt, RAISE_ON_ITS_WAY, standingOf } from '../core/proposal-standing.js';
 import type { SealedProposal } from '../core/types.js';
 import { messageOf } from '../core/what-was-thrown.js';
@@ -16,6 +16,9 @@ import {
   type RelaySteps,
   TX
 } from './proposal-relay-steps.js';
+
+/* This service cannot open a proposal to see its kind, so it waits as long as the longest raise may land. */
+const UNOPENED: RaiseKind = 'governance';
 
 /** Mounts the route a proposal is withdrawn through, by the call a device proved or, once the chain's time is past its deadline, with none. */
 export function withdrawalRoutes(router: express.Router, deps: ProposalRelayDeps, steps: RelaySteps): void {
@@ -48,7 +51,7 @@ export function withdrawalRoutes(router: express.Router, deps: ProposalRelayDeps
       : 'If it was sent, withdraw it once the chain shows it';
     let raiseByMs: number;
     try {
-      raiseByMs = Number(raiseByOf(p.createdAt)) * 1000;
+      raiseByMs = Number(raiseByOf(p.createdAt, UNOPENED)) * 1000;
     } catch (e) {
       throw new Error(`${mayStillArrive}. ${messageOf(e)}, so it is not withdrawn here. ${sendItAgain}`, { cause: e });
     }
@@ -66,7 +69,7 @@ export function withdrawalRoutes(router: express.Router, deps: ProposalRelayDeps
           'it is not withdrawn here. Try again in a minute'
       );
     }
-    if (raiseMayStillLandAt(raiseByOf(p.createdAt), chainNow))
+    if (raiseMayStillLandAt(raiseByOf(p.createdAt, UNOPENED), chainNow))
       throw new Error(`${mayStillArrive} until ${until}, by the chain's time. ${sendItAgain}, or after that time`);
     const read = await deps.closedOnChain(company, p.chainId).catch((): ClosedOnChain => 'unknown');
     if (read === 'unknown') {

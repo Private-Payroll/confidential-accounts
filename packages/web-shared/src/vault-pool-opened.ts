@@ -1,25 +1,20 @@
 import type { Hex } from '../../../src/core/crypto.js';
 import {
-  type NonceSecretReader,
   keepsEveryEpochOf,
+  type NonceSecretOpener,
+  type NonceSecretReader,
   openNonceSecrets,
-  recordsKeypairFrom,
   refileNonceSecret
 } from '../../../src/midnight/company-nonce-secret.js';
-import type { PoolDoors, VaultChainView } from './vault-doors.js';
 import { SealedNotePool, type SealedPool } from '../../../src/midnight/vault-pool.js';
-import type { VaultBuilderClient } from './vault-worker-client.js';
-import { VaultStartOwed } from './vault-start-stops.js';
 import { fileTheChainsSecretAsTheNewest, startVaultNonceSecretOnThisDevice } from './deposit-on-device.js';
+import { nonceSecretOpenerOf } from './own-copy-opened.js';
+import type { PoolDoors, VaultChainView } from './vault-doors.js';
 import { theVaultReadForItsStart } from './vault-read-here.js';
+import { VaultStartOwed } from './vault-start-stops.js';
+import type { VaultBuilderClient } from './vault-worker-client.js';
 
-/**
- * **THE CHAIN WINS** (`fileTheChainsSecretAsTheNewest`), over the vault's state
- * as one block showed it: the records' newest nonce secret is made the one the
- * vault's own commitment names. What follows still checks the secret it
- * builds from against that commitment, so a vault no filed version names is
- * refused there.
- */
+/** Makes the records' newest nonce secret the one the vault's commitment names; a vault no filed version names is refused later. */
 export async function theChainWins(
   doors: PoolDoors & { readonly builder: Pick<VaultBuilderClient, 'secretIsTheVaults'> },
   vault: Hex,
@@ -33,11 +28,7 @@ export async function theChainWins(
   });
 }
 
-/**
- * **THE SECRET A RUN IS READ WITH**: the secret it sets, the readers it is sealed to, the commitment it replaces (absent
- * for a first secret) and the secrets this device holds for the vault, among which the chain names the one a
- * replacement carries (`earlier`). A secret read back from the company's records is one, for a first secret.
- */
+/** The secret a run sets, its readers, the commitment it replaces (absent for a first secret) and the earlier secrets held. */
 export interface RunSecret {
   readonly secret: Hex;
   readonly readers: readonly Hex[];
@@ -64,7 +55,7 @@ export const openedHere = (
   filed: SealedPool,
   madeHere: boolean
 ): SecretReadBack => {
-  const opened = openNonceSecrets(filed, vault, recordsKeypairFrom(doors.me.companyKey));
+  const opened = openNonceSecrets(filed, vault, nonceSecretOpenerOf(doors.me));
   return {
     secret: opened.secrets[opened.secrets.length - 1]! as Hex,
     readers: [...opened.readers] as Hex[],
@@ -74,13 +65,7 @@ export const openedHere = (
   };
 };
 
-/**
- * **THE VAULT'S NONCE SECRET, READ BACK FROM THE COMPANY'S RECORDS ROUTE AND
- * OPENED HERE WITH THIS SIGNER'S OWN RECORDS KEY.** Whoever keeps the records
- * can file a secret of their own wrapped to every signer, so a caller uses what
- * this returns only once the chain vouches for it: the vault's own commitment,
- * or an open run of its signers made from it.
- */
+/** Reads the nonce secret back from the records and opens it with this signer's key; use it only once the chain vouches for it. */
 export async function readTheSecretBack(
   doors: Pick<PoolDoors, 'me' | 'records' | 'secretKeptHere'>,
   vault: Hex
@@ -99,27 +84,7 @@ export async function readTheSecretBack(
     : read;
 }
 
-/**
- * **THE VAULT'S NOTE POOL AND NONCE SECRET, FILED THROUGH THE COMPANY'S RECORDS
- * ROUTE**. Only for a vault pinned to the company's account, as this device
- * reads it, that the chain has never paid into. Each half is skipped when it is already filed, so it can be run again.
- * A secret made here is handed back as made here, opened from the record this
- * device made; one already filed is read back and handed back as that.
- * `beforeFiling` is handed the keys a new nonce secret would be wrapped to,
- * before anything is wrapped, and stops the filing by throwing; there is no
- * filing without it. `removals` reads the account's count of removals, before
- * the readers are checked, and a new secret's record carries it; without it the
- * record carries 0, which is behind once any signer has been removed.
- * `readersNow` is who the company's directory believes now (`readersNow`, from
- * `readersIn`), never the service's word: a new secret is wrapped to those keys
- * and no others, and to this device alone without it; a kept record is filed
- * again over another only while every reader it is wrapped to is one it names.
- */
-/*
- * **WHAT THE CHAIN SHOWS OF A VAULT'S SECRET, BEFORE ANY IS MADE OR FILED.** A vault's nonce commitment is zero until
- * its first secret is set; once it is not, a fresh secret could never be the vault's, and the only one worth filing is
- * one the chain shows (`secretIsTheVaults`). A read that carries no commitment says nothing either way.
- */
+/** A nonzero nonce commitment means a fresh secret could never be the vault's; a read without one says nothing. */
 const theChainHoldsASecret = (view: VaultChainView): boolean =>
   typeof view.nonceCommitment === 'string' && /[1-9a-f]/iu.test(view.nonceCommitment);
 
@@ -142,22 +107,19 @@ const theChainsOrNot = async (
 /** The newest secret a sealed record of this vault's secret opens to here, or none when it does not open. */
 const newestSecretIn = (doors: Pick<PoolDoors, 'me'>, vault: Hex, rec: SealedPool | null): Hex | null => {
   if (rec === null) return null;
+  const opener = nonceSecretOpenerOf(doors.me);
   try {
-    return openedHere(doors, vault, rec, false).secret;
+    const opened = openNonceSecrets(rec, vault, opener);
+    return opened.secrets[opened.secrets.length - 1]! as Hex;
   } catch {
     /* A record that does not open here names no secret: it is then neither filed again nor compared. */
     return null;
   }
 };
 
-/**
- * Whether a kept record is behind the one filed: fewer secrets, or an earlier secret that differs
- * (`keepsEveryEpochOf`). Filing it again would drop a secret change the records already hold, so it is never filed
- * over that one; only the newest secret may differ. A filed record that does not open here is weighed as before: the
- * kept one, which the chain shows, is filed over it.
- */
+/** Whether filing the kept record would drop a secret change the records hold: only the newest secret may differ. */
 const behindTheFiled = (doors: Pick<PoolDoors, 'me'>, vault: Hex, kept: SealedPool, filed: SealedPool): boolean => {
-  const opener = recordsKeypairFrom(doors.me.companyKey);
+  const opener = nonceSecretOpenerOf(doors.me);
   const k = openNonceSecrets(kept, vault, opener);
   let f: ReturnType<typeof openNonceSecrets>;
   try {
@@ -169,19 +131,14 @@ const behindTheFiled = (doors: Pick<PoolDoors, 'me'>, vault: Hex, kept: SealedPo
   return !keepsEveryEpochOf(k, f);
 };
 
-/** Whether every reader of a kept record is still one the directory believes now: never filed again to one who left. */
+/** Whether every reader of a kept record is still a seat the account holds now: never filed again to one who left. */
 const everyReaderStays = async (
   readers: readonly Hex[],
-  readersNow?: () => Promise<readonly Hex[]>
+  readersNow: () => Promise<readonly NonceSecretReader[]>
 ): Promise<boolean> => {
-  if (readersNow === undefined) return true;
-  const now = (await readersNow()).map((k) => k.toLowerCase());
+  const now = (await readersNow()).map((r) => r.seat.toLowerCase());
   return readers.every((k) => now.includes(k.toLowerCase()));
 };
-
-/** Who a new secret is sealed to beside this device: the keys the directory believes now, lower-cased; none without them. */
-const readersToSealTo = async (readersNow?: () => Promise<readonly Hex[]>): Promise<readonly Hex[]> =>
-  (readersNow === undefined ? [] : await readersNow()).map((k) => k.toLowerCase() as Hex);
 
 /**
  * A kept record as it is filed after the newest the records list: as it is when it was made as that next version (the
@@ -191,21 +148,25 @@ const keptAsNext = async (
   store: ReturnType<PoolDoors['records']>,
   vault: Hex,
   rec: SealedPool,
-  by: Uint8Array
+  by: NonceSecretOpener
 ): Promise<SealedPool> => {
   const all = await store.versions(vault);
   const next = (all.length === 0 ? 0 : all[all.length - 1]!.version) + 1;
-  const own = openNonceSecrets(rec, vault, recordsKeypairFrom(by)).version;
-  return own === next ? rec : refileNonceSecret(rec, vault, recordsKeypairFrom(by), Math.max(next, own + 1));
+  const own = openNonceSecrets(rec, vault, by).version;
+  return own === next ? rec : refileNonceSecret(rec, vault, by, Math.max(next, own + 1));
 };
 
+/**
+ * Files the vault's note pool and nonce secret, each only if not already filed; `beforeFiling` may stop it by throwing.
+ * A new secret is sealed to the seats `readersNow` reads from the wallet, and carries the account's `removals` count.
+ */
 export async function openCompanyVaultPool(
   doors: PoolDoors,
   vault: Hex,
   beforeFiling: (readers: readonly Hex[]) => Promise<void>,
+  readersNow: () => Promise<readonly NonceSecretReader[]>,
   chainsSecret?: (secret: Hex, state: string) => Promise<boolean>,
-  removals?: () => Promise<number>,
-  readersNow?: () => Promise<readonly Hex[]>
+  removals?: () => Promise<number>
 ): Promise<SecretReadBack> {
   doors.progress?.('opening the pool');
   const { view, refusal } = await theVaultReadForItsStart(doors, vault);
@@ -236,8 +197,8 @@ export async function openCompanyVaultPool(
   }
   const keptHere = keptIsTheChains || (secretOwed && !chainHolds) ? kept : null;
   const counted = secretOwed && keptHere === null && removals !== undefined ? await removals() : 0;
-  const readers = secretOwed && keptHere === null ? await readersToSealTo(readersNow) : [];
-  if (secretOwed && keptHere === null) await beforeFiling(readers);
+  const readers = secretOwed && keptHere === null ? await readersNow() : [];
+  if (secretOwed && keptHere === null) await beforeFiling(readers.map((r) => r.seat));
   if ((await doors.records('pool').get(vault)) === null) {
     if ((view.notes ?? []).length > 0 || everCreated.size > 0) {
       throw new Error(
@@ -256,15 +217,12 @@ export async function openCompanyVaultPool(
       !behindTheFiled(doors, vault, keptHere, filedNow) &&
       (await everyReaderStays(opened.readers, readersNow))
     ) {
-      await store.put(vault, await keptAsNext(store, vault, keptHere, doors.me.companyKey));
+      await store.put(vault, await keptAsNext(store, vault, keptHere, nonceSecretOpenerOf(doors.me)));
     }
     return opened;
   }
   if (secretOwed) {
-    const others: NonceSecretReader[] = readers
-      .filter((k) => k.toLowerCase() !== doors.myRecordsKey.toLowerCase())
-      .map((publicKey) => ({ publicKey }));
-    const made = await startVaultNonceSecretOnThisDevice(vault, doors.me, others, doors.records, everCreated, counted);
+    const made = await startVaultNonceSecretOnThisDevice(vault, readers, doors.records, everCreated, counted);
     return openedHere(doors, vault, made, true);
   }
   doors.progress?.('reading the secret back');

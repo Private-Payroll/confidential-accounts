@@ -1,4 +1,4 @@
-import { Intent, Transaction } from '@midnightntwrk/ledger-v9';
+import { type Bindingish, Intent, type Proofish, type SignatureEnabled, Transaction } from '@midnightntwrk/ledger-v9';
 import { describe, expect, it } from 'vitest';
 
 import { NothingWasSent, saysNothingWasSent } from '../core/jobs.js';
@@ -7,23 +7,31 @@ import { refusedAtTheDoor } from '../midnight/fee-payer-stand-ins.test-support.j
 import type { FeeSponsor } from '../midnight/ledger.js';
 import { feeAnswerCodeOf, FeeNotPaid, NetworkRefused, WalletFeeSponsor } from '../midnight/sponsor.js';
 import { aLaneThrough, aWalletTheFeePayerDrives } from '../server/company-vaults.test-support.js';
+import { callsIn } from './a-transaction-the-ledger-built.test-support.js';
 import { vaultTransactionReader } from './chain.js';
 import { readFinishedTransaction, readProvenTransaction } from './proven-submission.js';
 
 /* `ChainLedger.sendVault`: a transaction a device built for a vault, paid for by the fee payer alone, in the one lane. */
 
-interface Tx {
-  bound: boolean;
-  hash: string;
-  log: string[];
-}
+const VAULT = 'cc'.repeat(32);
+const aStart = () => callsIn([[VAULT, 'start']]);
+
+/** Whether the fee payer was handed a bound transaction; a pre-binding one does not read as bound. */
+const isBound = (tx: Transaction<SignatureEnabled, Proofish, Bindingish>): boolean => {
+  try {
+    Transaction.deserialize('signature', 'pre-proof', 'binding', tx.serialize());
+    return true;
+  } catch {
+    return false; /* its bytes carry the pre-binding marker */
+  }
+};
 
 const setUp = (payer: Partial<FeeSponsor> = {}) => {
   const log: string[] = [];
   const sponsor: FeeSponsor = {
-    addFeeAndFinalise: async (tx: Tx) => {
-      log.push(`fee bound=${tx.bound}`);
-      return { ...tx, transactionHash: () => tx.hash };
+    addFeeAndFinalise: async (tx: Transaction<SignatureEnabled, Proofish, Bindingish>) => {
+      log.push(`fee bound=${isBound(tx)}`);
+      return { transactionHash: () => 'h1' };
     },
     submit: async () => {
       log.push('submit');
@@ -47,13 +55,7 @@ const setUp = (payer: Partial<FeeSponsor> = {}) => {
       return Promise.reject(new Error('the company side was asked'));
     }
   });
-  const unbound = (): Tx & { bind(): Tx } => ({
-    bound: false,
-    hash: 'h1',
-    log,
-    bind: () => ({ bound: true, hash: 'h1', log })
-  });
-  return { ledger, log, unbound };
+  return { ledger, log, unbound: aStart };
 };
 
 describe('A VAULT TRANSACTION A DEVICE SENT', () => {
@@ -95,7 +97,7 @@ describe('A VAULT TRANSACTION A DEVICE SENT', () => {
       'finished-by-the-depositor',
       new Uint8Array([1]),
       () => null,
-      async () => ({ bound: true, hash: 'h2', log })
+      async () => aStart().bind()
     );
     expect(log).toEqual(['paying for acc_1', 'fee bound=true', 'submit']);
     expect(log).not.toContain('THE COMPANY SIDE WAS ASKED');
@@ -453,11 +455,7 @@ describe('A VAULT TRANSACTION A DEVICE SENT', () => {
       'finished-by-the-depositor',
       new Uint8Array([1]),
       () => null,
-      async () => ({
-        transactionHash: () => {
-          throw new Error('unproven');
-        }
-      })
+      async () => aStart().bind()
     );
     expect(sent.transactionHash).toBeNull();
   });
@@ -474,7 +472,7 @@ describe('A VAULT TRANSACTION A DEVICE SENT', () => {
         () => null,
         async () => {
           read = true;
-          return null;
+          return aStart();
         }
       )
       .catch((err) => err);

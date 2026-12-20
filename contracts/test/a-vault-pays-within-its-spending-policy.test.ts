@@ -24,6 +24,7 @@ import * as accountModule from '../managed/contract/index.js';
 import { pureCircuits as vaultCircuits } from '../managed-vault/contract/index.js';
 import type { PolicyOpening } from '../src/witnesses.js';
 import {
+  A_RETIREMENT,
   AccountSimulator,
   type Change,
   change,
@@ -37,6 +38,26 @@ import {
 } from './simulator.js';
 import { Transcript } from './transcript.js';
 
+/** The account's history reader, as a device holds it. */
+const HISTORY_READER = {
+  accountPure: pureCircuits,
+  accountLedger: (data: unknown) => {
+    if (!(data instanceof runtime.StateValue || data instanceof runtime.ChargedState)) {
+      throw new Error('the account state read is not a ledger state');
+    }
+    return accountModule.ledger(data);
+  },
+  runtimeState: runtime.ContractState
+};
+/** A transaction reader over the simulator's unproven calls. */
+const PRE_PROOF = {
+  ledger: {
+    Transaction: {
+      deserialize: (s: L.Signaturish['instance'], _p: string, b: L.Bindingish['instance'], tx: Uint8Array) =>
+        L.Transaction.deserialize(s, 'pre-proof', b, tx)
+    }
+  }
+};
 const A = privateStateFor(1);
 const B = privateStateFor(2);
 const C = privateStateFor(3);
@@ -72,8 +93,10 @@ const assetKeyOf = (asset: Uint8Array) => pureCircuits.assetKeyOf(asset, A.asset
 const policyKeyOf = (vault: Uint8Array, asset: Uint8Array) => pureCircuits.policyKeyOf(vault, assetKeyOf(asset));
 const periodKeyOf = (vault: Uint8Array, asset: Uint8Array, policy: PolicyOpening, period = 0n) =>
   pureCircuits.periodKeyOf(policyKeyOf(vault, asset), pureCircuits.policyCommitmentOf(policy), period);
-const periodTotalOf = (policy: PolicyOpening, total: bigint, period = 0n) =>
-  pureCircuits.periodTotalOf(total, pureCircuits.periodBlindingOf(policy.blinding, period));
+/** The blinding the chain writes a total under: the company's newest pay key, the policy's key and the period. */
+const totalBlindingOf = (period = 0n, vault: Uint8Array = PAYROLL, asset: Uint8Array = TEST_TOKEN_BYTES) =>
+  pureCircuits.totalBlindingOf(A.payKeys!['0']!, policyKeyOf(vault, asset), period);
+const periodTotalOf = (total: bigint, period = 0n) => pureCircuits.periodTotalOf(total, totalBlindingOf(period));
 
 const live = async (devices = [A, B, C], threshold = 2n) => {
   const sim = await AccountSimulator.liveAccount(devices, threshold);
@@ -197,10 +220,18 @@ const clear = (
     asset?: Uint8Array;
     retry?: RetryOfALeg;
     taken?: bigint;
+    /** The blinding the device opens the stored total with; the one the chain wrote it under unless named. */
+    blinding?: Uint8Array;
   } = {}
 ) => {
   const { period = 0n, spent = 0n, device = A, policy = POLICY } = opts;
-  const state = { ...sim.applying(device, run.c), policy, periodSpent: spent, legTaken: opts.taken ?? 0n };
+  const state = {
+    ...sim.applying(device, run.c),
+    policy,
+    periodSpent: spent,
+    legTaken: opts.taken ?? 0n,
+    totalBlinding: opts.blinding ?? totalBlindingOf(period, run.vault, opts.asset ?? TEST_TOKEN_BYTES)
+  };
   if (opts.asset) state.assetId = opts.asset;
   return sim.as(state).clearRun({
     proposal: run.id,
@@ -259,9 +290,8 @@ const retryOf = (leg: Run): RetryOfALeg => ({
   legTotal: leg.tree.total
 });
 
-/** What a leg's retries have taken, as the chain commits it under the leg's period's blinding. */
-const legTakenOf = (policy: PolicyOpening, total: bigint, period = 0n) =>
-  pureCircuits.legTakenOf(total, pureCircuits.periodBlindingOf(policy.blinding, period));
+/** What a leg's retries have taken, as the chain commits it under its period's total blinding. */
+const legTakenOf = (total: bigint, period = 0n) => pureCircuits.legTakenOf(total, totalBlindingOf(period));
 
 /** Where the chain keeps what a leg's retries have taken: under the record that the leg was charged. */
 const legChargedKeyOf = (leg: Run, policy = POLICY, period = 0n) =>
@@ -479,6 +509,18 @@ describe("setPolicy: a vault's policy for one token, under governance and the po
     expect(pureCircuits.bandApprovals(bands, 50_000n)).toBe(4n);
     expect(pureCircuits.bandApprovals(bands, 10_000n)).toBe(3n);
   });
+
+  it('a total fits a band up to the highest ceiling, and one above it fits none', () => {
+    const bands = [
+      { ceiling: 1_000n, approvals: 1n },
+      { ceiling: 100_000n, approvals: 4n },
+      { ceiling: 5_000n, approvals: 2n },
+      { ceiling: 10_000n, approvals: 3n }
+    ];
+    /* RED WHEN fitsABand reads only the last band, or answers a total above every band as fitting. */
+    expect(pureCircuits.fitsABand(bands, 100_000n)).toBe(true);
+    expect(pureCircuits.fitsABand(bands, 100_001n)).toBe(false);
+  });
 });
 
 describe('clearRun: an approved run charged to its period once, inside its window', () => {
@@ -492,47 +534,79 @@ describe('clearRun: an approved run charged to its period once, inside its windo
     const run = await raise(sim, PAYROLL, [600n, 400n], 20, { required: 2n });
     await clear(sim, run);
     /* RED WHEN the period's total is stored under another key, blinding or amount. */
-    expect(sim.roleEntry(periodKeyOf(PAYROLL, TEST_TOKEN_BYTES, POLICY))).toEqual(periodTotalOf(POLICY, 1_000n));
-    /* RED WHEN clearing stops writing the cleared mark over the run's change. */
-    expect(sim.openChange(run.id)).toEqual(pureCircuits.clearedMark());
+    expect(sim.roleEntry(periodKeyOf(PAYROLL, TEST_TOKEN_BYTES, POLICY))).toEqual(periodTotalOf(1_000n));
+    /* RED WHEN clearing stops marking the run charged. */
+    expect(sim.runHoldOf(run.id)?.charged).toBe(true);
     /* RED WHEN the account's own state, read as a device reads its history, does not show the charged run vouching for what it was raised over. */
     const held = sim.contractStateForCall;
     if (!(held instanceof runtime.ContractState)) throw new Error('the simulator holds no contract state');
     const state = held.serialize();
     expect(
-      vouchingRunsIn(
-        {
-          accountPure: pureCircuits,
-          accountLedger: (data: unknown) => {
-            if (!(data instanceof runtime.StateValue || data instanceof runtime.ChargedState)) {
-              throw new Error('the account state read is not a ledger state');
-            }
-            return accountModule.ledger(data);
-          },
-          runtimeState: runtime.ContractState
-        },
-        [{ state, block: { height: 1, at: 1 } }]
-      ).map((v) => v.chainId)
+      vouchingRunsIn(HISTORY_READER, [{ state, block: { height: 1, at: 1 } }], String(sim.address)).map(
+        (v) => v.chainId
+      )
     ).toEqual([toHex(run.id)]);
     /* RED WHEN a run can be charged twice. */
     await expect(clear(sim, run, { spent: 1_000n })).rejects.toThrow(/already been charged to its period/);
+  });
+
+  /** The state the run was last seen open in, then the step of the payment that closed it. */
+  const closedByItsPayment = async (on: AccountSimulator, run: Run) => {
+    const stateNow = () => {
+      const held = on.contractStateForCall;
+      if (!(held instanceof runtime.ContractState)) throw new Error('the simulator holds no contract state');
+      return held.serialize();
+    };
+    const open = { state: stateNow(), block: { height: 1, at: 1 } };
+    await pay(on, run, 0);
+    expect(on.isOpen(run.id)).toBe(false);
+    const closing = {
+      state: stateNow(),
+      block: { height: 2, at: 2 },
+      entryPoint: 'recordPaymentFromVault',
+      succeeded: true,
+      raw: transactionOfCalls([{ call: on.lastCall, entryPoint: 'recordPaymentFromVault' }])
+    };
+    return { open, closing };
+  };
+  const vouchingFor = (on: AccountSimulator, steps: Parameters<typeof vouchingRunsIn>[1]) =>
+    vouchingRunsIn({ ...HISTORY_READER, ledger: PRE_PROOF.ledger }, steps, String(on.address));
+
+  it('A RUN CLOSED BY ITS LAST PAYMENT VOUCHES, READ FROM THE CALL THAT CLOSED IT', async () => {
+    const run = await raise(sim, PAYROLL, [600n], 26, { required: 2n });
+    await clear(sim, run);
+    const { open, closing } = await closedByItsPayment(sim, run);
+    /* RED WHEN a run closed at its last payment, which no later state shows paid, is not read from the call that closed it. */
+    expect(vouchingFor(sim, [open, closing])).toEqual([{ chainId: toHex(run.id), height: 2, at: 2 }]);
+    /* RED WHEN the call is believed without having succeeded. */
+    expect(vouchingFor(sim, [{ ...closing, succeeded: false }])).toEqual([]);
+  });
+
+  it("A RUN ON A VAULT WHOSE BAR IS BELOW THE ACCOUNT'S THRESHOLD, CLOSED BY ITS ONE PAYMENT AT THAT BAR, VOUCHES FOR NOTHING", async () => {
+    const low = await AccountSimulator.liveAccount([A, B, C], 3n);
+    low.at(NOW);
+    await low.adoptVault(PAYROLL, [A, B, C]);
+    await (await setPolicyOn(low, PAYROLL, POLICY, 528, TEST_TOKEN_BYTES, [A, B, C])).apply();
+    const c = change(0n, 527);
+    const bar = pureCircuits.setVaultThresholdPayload(PAYROLL, 2n);
+    await low.as(low.applying(A, c)).propose(bar);
+    const bid = low.proposalId(bar, c.salt);
+    for (const d of [B, C]) await low.as(d).approve(bid);
+    await low.as(low.applying(A, c)).setVaultThreshold(PAYROLL, 2n, bid);
+    const run = await raise(low, PAYROLL, [600n], 27, { required: 2n, approvers: [A, B] });
+    await clear(low, run);
+    const { open, closing } = await closedByItsPayment(low, run);
+    /* RED WHEN a run closed by its payment vouches below the account's threshold, which an open run never does. */
+    expect(vouchingFor(low, [open, closing])).toEqual([]);
   });
 
   it('CHARGING A RUN WRITES OVER ITS OPEN ENTRY AND RAISES NOTHING, AS ITS TRANSACTION READS', async () => {
     const run = await raise(sim, PAYROLL, [600n], 21, { required: 2n });
     await clear(sim, run);
     const raw = transactionOfCalls([{ call: sim.lastCall, entryPoint: 'clearRun' }]);
-    const unproven = {
-      ledger: {
-        Transaction: {
-          deserialize: (s: L.Signaturish['instance'], _p: string, b: L.Bindingish['instance'], tx: Uint8Array) =>
-            L.Transaction.deserialize(s, 'pre-proof', b, tx)
-        }
-      }
-    };
     /* RED WHEN the cleared mark written over the run's open entry is read as raising it, so the charge could be named as the run's raise. */
     expect(
-      callsOnTheAccountIn(unproven, raw, sim.address).map((c) => [c.entryPoint, [...c.opened], [...c.closed]])
+      callsOnTheAccountIn(PRE_PROOF, raw, sim.address).map((c) => [c.entryPoint, [...c.opened], [...c.closed]])
     ).toEqual([['clearRun', [], []]]);
   });
 
@@ -551,7 +625,7 @@ describe('clearRun: an approved run charged to its period once, inside its windo
     await sim.as(A).cancel(early.id);
     const late = await raise(sim, PAYROLL, [100n], 23, { from: OPENS - 7_200n, until: OPENS - 3_600n });
     /* RED WHEN clearRun charges a run whose window has closed. */
-    await expect(clear(sim, late)).rejects.toThrow(/payment window for this run has closed/);
+    await expect(clear(sim, late)).rejects.toThrow(/the window for this run has closed/);
     expect(sim.roleEntry(periodKeyOf(PAYROLL, TEST_TOKEN_BYTES, POLICY))).toBeUndefined();
   });
 
@@ -571,7 +645,7 @@ describe('clearRun: an approved run charged to its period once, inside its windo
     const run = await raise(sim, PAYROLL, [500n], 25, { asset: OTHER_TEST_TOKEN_BYTES });
     /* RED WHEN clearRun stops requiring a policy for the run's own token. */
     await expect(clear(sim, run)).rejects.toThrow(/no spending policy for the currency this run pays in/);
-    /* RED WHEN the receipt step pays a vault under a policy without a charge. */
+    /* RED WHEN `recordPaymentFromVault` pays a vault under a policy without a charge. */
     await expect(pay(sim, run, 0)).rejects.toThrow(/charge this run to its period, then pay it/);
   });
 
@@ -614,7 +688,7 @@ describe('clearRun: an approved run charged to its period once, inside its windo
     const third = await raise(sim, PAYROLL, [500n], 34);
     /* Another signer opens the same total: its blinding comes from the policy and the period. */
     await clear(sim, third, { spent: 1_000n, device: B });
-    expect(sim.roleEntry(periodKeyOf(PAYROLL, TEST_TOKEN_BYTES, POLICY))).toEqual(periodTotalOf(POLICY, 1_500n));
+    expect(sim.roleEntry(periodKeyOf(PAYROLL, TEST_TOKEN_BYTES, POLICY))).toEqual(periodTotalOf(1_500n));
   });
 
   /* A token's private notes and public balance are one token to the ledger, so a run in either form is charged to the
@@ -655,7 +729,7 @@ describe('clearRun: an approved run charged to its period once, inside its windo
     /* RED WHEN a public run is not charged at all, or not on the token's one entry: 500 more takes it to the limit, exactly. */
     const withinIt = await raise(sim, PAYROLL, [500n], 44, { payments: publicly(500n, 708) });
     await clear(sim, withinIt, { spent: 1_000n });
-    expect(sim.roleEntry(periodKeyOf(PAYROLL, TEST_TOKEN_BYTES, POLICY))).toEqual(periodTotalOf(POLICY, 1_500n));
+    expect(sim.roleEntry(periodKeyOf(PAYROLL, TEST_TOKEN_BYTES, POLICY))).toEqual(periodTotalOf(1_500n));
     /* And with the limit reached, a private run of the token is refused too. */
     const onePrivately = await raise(sim, PAYROLL, [1n], 45, { payments: privately(1n, 710) });
     await expect(clear(sim, onePrivately, { spent: 1_500n })).rejects.toThrow(/past its limit for the period/);
@@ -678,8 +752,8 @@ describe('clearRun: an approved run charged to its period once, inside its windo
     const retry = await raiseAgain(sim, run, 38);
     /* RED WHEN the charge stops being kept per tree and period: the retry would take the period to 2,000. */
     await clear(sim, retry, { spent: 1_000n });
-    expect(sim.roleEntry(periodKeyOf(PAYROLL, TEST_TOKEN_BYTES, POLICY))).toEqual(periodTotalOf(POLICY, 1_000n));
-    expect(sim.openChange(retry.id)).toEqual(pureCircuits.clearedMark());
+    expect(sim.roleEntry(periodKeyOf(PAYROLL, TEST_TOKEN_BYTES, POLICY))).toEqual(periodTotalOf(1_000n));
+    expect(sim.runHoldOf(retry.id)?.charged).toBe(true);
     /* The payee the first round paid is not paid again through the retry; the other is. */
     await expect(pay(sim, retry, 0)).rejects.toThrow(/already been made/);
     await pay(sim, retry, 1);
@@ -696,15 +770,15 @@ describe('clearRun: an approved run charged to its period once, inside its windo
     const retry = await raiseRetry(sim, run, [run.payments[1]!], [400n], 41);
     /* The leg's charge already counted them: the period stays at 1,000. RED WHEN clearRun charges a retry whose leg was charged. */
     await clear(sim, retry, { spent: 1_000n, retry: retryOf(run) });
-    expect(sim.roleEntry(periodKeyOf(PAYROLL, TEST_TOKEN_BYTES, POLICY))).toEqual(periodTotalOf(POLICY, 1_000n));
+    expect(sim.roleEntry(periodKeyOf(PAYROLL, TEST_TOKEN_BYTES, POLICY))).toEqual(periodTotalOf(1_000n));
     /* What the leg's retries have taken is kept under the leg's charge, in the leg's period's blinding. RED WHEN a free retry stops counting against its leg. */
-    expect(sim.roleEntry(legChargedKeyOf(run))).toEqual(legTakenOf(POLICY, 400n));
-    expect(sim.openChange(retry.id)).toEqual(pureCircuits.clearedMark());
+    expect(sim.roleEntry(legChargedKeyOf(run))).toEqual(legTakenOf(400n));
+    expect(sim.runHoldOf(retry.id)?.charged).toBe(true);
     /* A free retry's own tree is not marked charged, so a device counting the period does not count it. RED WHEN a free retry is marked charged by its own root. */
     expect(
       sim.roleEntry(pureCircuits.chargedKeyOf(periodKeyOf(PAYROLL, TEST_TOKEN_BYTES, POLICY), fromHex(retry.tree.root)))
     ).toBeUndefined();
-    /* The payee the run already paid is not in the retry's tree at all. RED WHEN the receipt step stops walking the payee's path to the root. */
+    /* The payee the run already paid is not in the retry's tree at all. RED WHEN `recordPaymentFromVault` stops walking the payee's path to the root. */
     await expect(
       pay(sim, retry, 0, { details: fromHex(run.payments[0]!.details), nonce: fromHex(run.payments[0]!.nonce) })
     ).rejects.toThrow(/that payee is not in the approved run/);
@@ -734,8 +808,8 @@ describe('clearRun: an approved run charged to its period once, inside its windo
     /* Up to the leg's total is free: 600 and 400 make 1,000. */
     const third = await raiseRetry(sim, run, [run.payments[1]!], [400n], 49);
     await clear(sim, third, { spent: 1_000n, retry: retryOf(run), taken: 600n });
-    expect(sim.roleEntry(legChargedKeyOf(run))).toEqual(legTakenOf(POLICY, 1_000n));
-    expect(sim.roleEntry(periodKeyOf(PAYROLL, TEST_TOKEN_BYTES, POLICY))).toEqual(periodTotalOf(POLICY, 1_000n));
+    expect(sim.roleEntry(legChargedKeyOf(run))).toEqual(legTakenOf(1_000n));
+    expect(sim.roleEntry(periodKeyOf(PAYROLL, TEST_TOKEN_BYTES, POLICY))).toEqual(periodTotalOf(1_000n));
     /* The two totals are 1,000 each under one blinding, and do not show as equal. RED WHEN a leg's retries are committed under the period total's tag. */
     expect(sim.roleEntry(legChargedKeyOf(run))).not.toEqual(
       sim.roleEntry(periodKeyOf(PAYROLL, TEST_TOKEN_BYTES, POLICY))
@@ -772,7 +846,7 @@ describe('clearRun: an approved run charged to its period once, inside its windo
     await (await setPolicyOn(sim, PAYROLL, next, 512, TEST_TOKEN_BYTES, [A, B, C])).apply();
     /* Its whole total goes to the period under the new policy. RED WHEN a leg's charge under an earlier policy still makes its retries free. */
     await clear(sim, retry, { policy: next, retry: retryOf(run) });
-    expect(sim.roleEntry(periodKeyOf(PAYROLL, TEST_TOKEN_BYTES, next))).toEqual(periodTotalOf(next, 400n));
+    expect(sim.roleEntry(periodKeyOf(PAYROLL, TEST_TOKEN_BYTES, next))).toEqual(periodTotalOf(400n));
     /* Its own tree is marked charged in that period, so a device counting the period finds it. RED WHEN a retry charged whole is not marked by its own root. */
     expect(
       sim.roleEntry(pureCircuits.chargedKeyOf(periodKeyOf(PAYROLL, TEST_TOKEN_BYTES, next), fromHex(retry.tree.root)))
@@ -788,7 +862,7 @@ describe('clearRun: an approved run charged to its period once, inside its windo
     const retry = await raiseRetry(sim, run, [run.payments[1]!], [400n], 57, run, later);
     /* RED WHEN a retry is free against its leg's charge in a period other than its own: period 1 would stay empty. */
     await clear(sim, retry, { period: 1n, retry: retryOf(run) });
-    expect(sim.roleEntry(periodKeyOf(PAYROLL, TEST_TOKEN_BYTES, POLICY, 1n))).toEqual(periodTotalOf(POLICY, 400n, 1n));
+    expect(sim.roleEntry(periodKeyOf(PAYROLL, TEST_TOKEN_BYTES, POLICY, 1n))).toEqual(periodTotalOf(400n, 1n));
     /* The leg's own period keeps nothing for it. RED WHEN the retry is counted against its leg in the leg's period. */
     expect(sim.roleEntry(legChargedKeyOf(run))).toEqual(pureCircuits.chargedMark());
   });
@@ -837,7 +911,7 @@ describe('clearRun: an approved run charged to its period once, inside its windo
     await expect(clear(sim, random, { spent: 1_000n })).rejects.toThrow(/was not raised as a retry of that leg/);
     /* Charged as it was raised, the retry is free. RED WHEN clearRun charges a retry whose leg was charged. */
     await clear(sim, retry, { spent: 1_000n, retry: retryOf(run) });
-    expect(sim.roleEntry(periodKeyOf(PAYROLL, TEST_TOKEN_BYTES, POLICY))).toEqual(periodTotalOf(POLICY, 1_000n));
+    expect(sim.roleEntry(periodKeyOf(PAYROLL, TEST_TOKEN_BYTES, POLICY))).toEqual(periodTotalOf(1_000n));
   });
 
   it("A NEW POLICY STARTS THE PERIOD AFRESH, because the period's key includes the policy", async () => {
@@ -849,8 +923,8 @@ describe('clearRun: an approved run charged to its period once, inside its windo
     const again = await raise(sim, PAYROLL, [1_000n], 41);
     /* RED WHEN the period's key stops including the policy's commitment: the old total would be read. */
     await clear(sim, again, { policy: next });
-    expect(sim.roleEntry(periodKeyOf(PAYROLL, TEST_TOKEN_BYTES, next))).toEqual(periodTotalOf(next, 1_000n));
-    expect(sim.roleEntry(periodKeyOf(PAYROLL, TEST_TOKEN_BYTES, POLICY))).toEqual(periodTotalOf(POLICY, 1_000n));
+    expect(sim.roleEntry(periodKeyOf(PAYROLL, TEST_TOKEN_BYTES, next))).toEqual(periodTotalOf(1_000n));
+    expect(sim.roleEntry(periodKeyOf(PAYROLL, TEST_TOKEN_BYTES, POLICY))).toEqual(periodTotalOf(1_000n));
   });
 
   it('REFUSES ARGUMENTS THAT DO NOT REBUILD THE RUN: a cheap tree cannot clear a big run', async () => {
@@ -875,7 +949,7 @@ describe('clearRun: an approved run charged to its period once, inside its windo
       })
     ).rejects.toThrow(/that is not this run, or you were not given it/);
     expect(sim.roleEntry(periodKeyOf(PAYROLL, TEST_TOKEN_BYTES, POLICY))).toBeUndefined();
-    expect(sim.openChange(run.id)).not.toEqual(pureCircuits.clearedMark());
+    expect(sim.runHoldOf(run.id)?.charged).toBe(false);
   });
 
   it('A LATER PERIOD IS ITS OWN: a window in period 0 is refused for period 1, and period 1 is charged apart', async () => {
@@ -891,14 +965,10 @@ describe('clearRun: an approved run charged to its period once, inside its windo
     });
     /* RED WHEN the period's key leaves out the period: period 0's total would be read here. */
     await clear(sim, later, { period: 1n });
-    expect(sim.roleEntry(periodKeyOf(PAYROLL, TEST_TOKEN_BYTES, POLICY, 1n))).toEqual(
-      periodTotalOf(POLICY, 1_000n, 1n)
-    );
+    expect(sim.roleEntry(periodKeyOf(PAYROLL, TEST_TOKEN_BYTES, POLICY, 1n))).toEqual(periodTotalOf(1_000n, 1n));
     /* RED WHEN the period's blinding leaves out the period. */
-    expect(sim.roleEntry(periodKeyOf(PAYROLL, TEST_TOKEN_BYTES, POLICY, 1n))).not.toEqual(
-      periodTotalOf(POLICY, 1_000n, 0n)
-    );
-    expect(sim.roleEntry(periodKeyOf(PAYROLL, TEST_TOKEN_BYTES, POLICY))).toEqual(periodTotalOf(POLICY, 1_000n));
+    expect(sim.roleEntry(periodKeyOf(PAYROLL, TEST_TOKEN_BYTES, POLICY, 1n))).not.toEqual(periodTotalOf(1_000n, 0n));
+    expect(sim.roleEntry(periodKeyOf(PAYROLL, TEST_TOKEN_BYTES, POLICY))).toEqual(periodTotalOf(1_000n));
   });
 
   it("refuses an opening that is not the vault's policy", async () => {
@@ -906,7 +976,7 @@ describe('clearRun: an approved run charged to its period once, inside its windo
     /* RED WHEN clearRun stops checking the opening against the stored commitment. */
     await expect(
       clear(sim, run, { policy: { ...POLICY, terms: { ...POLICY.terms, periodLimit: 10n ** 12n } } })
-    ).rejects.toThrow(/not this vault's current policy for this currency/);
+    ).rejects.toThrow(/does not hold that policy as the chain names it/);
   });
 });
 
@@ -983,7 +1053,7 @@ describe("the receipt step with a policy: only a cleared run of the vault's own,
     await expect(pay(sim, run, 0)).rejects.toThrow(/not enough approvals yet/);
     await sim.as(sim.applying(C, run.c)).approve(run.id);
     /* RED WHEN `required` stops being part of the run's identity: a payment claiming less would be accepted. */
-    await expect(pay(sim, run, 0, { required: 2n })).rejects.toThrow(/that is not this proposal/);
+    await expect(pay(sim, run, 0, { required: 2n })).rejects.toThrow(/that is not this run, or you were not given it/);
     await pay(sim, run, 0);
     expect(paidLeaf(sim, run, 0)).toBe(true);
   });
@@ -1027,7 +1097,7 @@ describe("a policy's highest band is a bar for changing who is seated, and a cha
     /* RED WHEN setPolicy stops raising the bar to its highest band. */
     expect(bar()).toBe(3n);
     /* A and B, at the account threshold of two, re-seat C's leaf as one they hold: it would give them the band of three. */
-    const { id, c } = await raiseGov(pureCircuits.reseatPayload(sim.leafOf(C), sim.leafOf(E)), 702);
+    const { id, c } = await raiseGov(pureCircuits.reseatPayload(sim.leafOf(C), sim.leafOf(E), A_RETIREMENT), 702);
     const apply = () => sim.as(sim.applying(A, c)).reseatSigner(sim.leafOf(C), sim.leafOf(E), id);
     await expect(apply()).rejects.toThrow(/needs as many approvals as a policy change needs/);
     await sim.as(C).approve(id);
@@ -1064,7 +1134,7 @@ describe("a policy's highest band is a bar for changing who is seated, and a cha
     expect(bar()).toBe(3n);
     const lower = await raiseGov(pureCircuits.setThresholdPayload(2n), 722, [A, B, C]);
     await sim.as(sim.applying(A, lower.c)).setThreshold(2n, lower.id);
-    const { id, c } = await raiseGov(pureCircuits.reseatPayload(sim.leafOf(C), sim.leafOf(E)), 723);
+    const { id, c } = await raiseGov(pureCircuits.reseatPayload(sim.leafOf(C), sim.leafOf(E), A_RETIREMENT), 723);
     await expect(sim.as(sim.applying(A, c)).reseatSigner(sim.leafOf(C), sim.leafOf(E), id)).rejects.toThrow(
       /needs as many approvals as a policy change needs/
     );
@@ -1093,7 +1163,7 @@ describe("a policy's highest band is a bar for changing who is seated, and a cha
     /* RED WHEN setPolicy stops checking the opening against the commitment approved. */
     await expect(
       sim.as({ ...sim.applying(A, c), policy: withMost(1n, 3, 918) }).setPolicy(PAYROLL, set.commitment, set.id)
-    ).rejects.toThrow(/this device does not hold the policy the signers approved/);
+    ).rejects.toThrow(/does not hold that policy as the chain names it/);
   });
 
   it('NO REMOVAL LEAVES FEWER SIGNERS THAN THE HIGHEST BAND', async () => {
@@ -1125,13 +1195,13 @@ describe("a policy's highest band is a bar for changing who is seated, and a cha
     expect(sim.roleEntry(periodKeyOf(PAYROLL, TEST_TOKEN_BYTES, POLICY))).toBeUndefined();
     /* Its window passes, it closes, and the same tree is raised again in a later window of the same period. */
     sim.at(Number(CLOSES) + 3_600);
-    await sim.closeExpiredRun(run.id);
+    await sim.closeDeadProposal(run.id);
     const from = CLOSES + 3_000n;
     const again = await raise(sim, PAYROLL, [1_000n], 72, { from, until: from + 7_200n, payments: run.payments });
     /* RED WHEN the close is not awaited: the raise reads the run still open and its write undoes the close. */
     expect(sim.isOpen(run.id)).toBe(false);
     await clear(sim, again);
-    expect(sim.roleEntry(periodKeyOf(PAYROLL, TEST_TOKEN_BYTES, POLICY))).toEqual(periodTotalOf(POLICY, 1_000n));
+    expect(sim.roleEntry(periodKeyOf(PAYROLL, TEST_TOKEN_BYTES, POLICY))).toEqual(periodTotalOf(1_000n));
   });
 });
 
@@ -1196,9 +1266,8 @@ describe('what setting a policy and charging a run publish', () => {
       'the vault': PAYROLL,
       "the policy's key": policyKeyOf(PAYROLL, TEST_TOKEN_BYTES),
       "the period's key": periodKey,
-      "the period's new total, committed": periodTotalOf(PRIVATE_POLICY, TOTAL),
-      'the record that this tree was charged': pureCircuits.chargedKeyOf(periodKey, fromHex(run.tree.root)),
-      'the cleared mark': pureCircuits.clearedMark()
+      "the period's new total, committed": periodTotalOf(TOTAL),
+      'the record that this tree was charged': pureCircuits.chargedKeyOf(periodKey, fromHex(run.tree.root))
     });
     /* RED WHEN the run's total, its tree, its salt, its token or the policy's terms reach the transcript. */
     t.assertAbsent({
@@ -1211,5 +1280,59 @@ describe('what setting a policy and charging a run publish', () => {
       'the period limit': PRIVATE_POLICY.terms.periodLimit,
       "the payee's leaf": fromHex(run.tree.leaves[0]!)
     });
+  });
+});
+
+describe("a policy's periods, the company's one asset blinding, the newest pay key and the brake", () => {
+  it('REFUSES a policy whose periods last no time, which would strand every run on its vault', async () => {
+    const sim = await live();
+    const none = { ...POLICY, terms: { ...POLICY.terms, periodLength: 0n } };
+    /* RED WHEN setPolicy accepts a period of zero seconds. */
+    await expect((await setPolicyOn(sim, PAYROLL, none, 601)).apply()).rejects.toThrow(
+      /a policy's periods must last at least one second/
+    );
+    expect(sim.roleEntry(policyKeyOf(PAYROLL, TEST_TOKEN_BYTES))).toBeUndefined();
+  });
+
+  it("REFUSES a device whose pay key does not open the company's first, so each currency has one policy per vault", async () => {
+    const sim = await live();
+    const c = change(0n, 602);
+    const commitment = pureCircuits.policyCommitmentOf(POLICY);
+    const otherKey = bytes(602);
+    const otherAssetKey = pureCircuits.assetKeyOf(TEST_TOKEN_BYTES, pureCircuits.assetBlindingOf(otherKey));
+    const payload = pureCircuits.setPolicyPayload(PAYROLL, otherAssetKey, commitment);
+    await sim.as(sim.applying(A, c)).propose(payload);
+    const id = sim.proposalId(payload, c.salt);
+    await sim.as(B).approve(id);
+    /* RED WHEN setPolicy takes the asset blinding from the device: a second key for one currency would split its limit. */
+    await expect(
+      sim.as({ ...sim.applying(A, c), policy: POLICY, payKeys: { '0': otherKey } }).setPolicy(PAYROLL, commitment, id)
+    ).rejects.toThrow(/this device does not hold the company's pay key/);
+    await (await setPolicyOn(sim, PAYROLL, POLICY, 603)).apply();
+    /* RED WHEN the policy is kept under any asset key but the one derived from the company's first pay key. */
+    expect(sim.roleEntry(policyKeyOf(PAYROLL, TEST_TOKEN_BYTES))).toEqual(commitment);
+  });
+
+  it('writes every total under the newest pay key, whatever blinding the device hands in', async () => {
+    const sim = await live();
+    await (await setPolicyOn(sim, PAYROLL, POLICY, 604)).apply();
+    const run = await raise(sim, PAYROLL, [1_000n], 605);
+    await clear(sim, run, { blinding: bytes(77) });
+    /* RED WHEN a charge writes its total under the blinding a device supplies: a caller could freeze the vault's charges. */
+    expect(sim.roleEntry(periodKeyOf(PAYROLL, TEST_TOKEN_BYTES, POLICY))).toEqual(periodTotalOf(1_000n));
+  });
+
+  it('UNDER THE BRAKE a charged run pays, and a run not yet charged is neither charged nor paid', async () => {
+    const sim = await live();
+    await (await setPolicyOn(sim, PAYROLL, POLICY, 606)).apply();
+    const charged = await raise(sim, PAYROLL, [500n], 607);
+    await clear(sim, charged);
+    const waiting = await raise(sim, PAYROLL, [400n], 608);
+    await sim.as(A).pullBrake(PAYROLL, BigInt(NOW) + 3_600n);
+    /* RED WHEN a payment of a run already charged reads the brake as pausing it. */
+    await pay(sim, charged, 0);
+    expect(paidLeaf(sim, charged, 0)).toBe(true);
+    /* RED WHEN clearRun stops reading the brake: a paused run could be charged and then pass as charged. */
+    await expect(clear(sim, waiting, { spent: 500n })).rejects.toThrow(/the brake is on/);
   });
 });

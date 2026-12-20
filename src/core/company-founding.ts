@@ -1,41 +1,23 @@
-/**
- * **A COMPANY MADE ON ITS FOUNDING SIGNER'S OWN DEVICE.**
- *
- * On a chain, every secret a company has at its start is made here, on the
- * device of the person founding it, and none of them is sent at creation: the
- * viewing key the company's records are sealed under, the account's asset
- * blinding, its first payout seed and its pay-record key. The founding
- * signer's own seat is made beside them, from keys made on the same device.
- * What leaves at creation is:
- *
- *   - the seat's two public halves and its leaf;
- *   - the company's record sealed under the viewing key, with that key wrapped
- *     to the seat's own wrapping key, so only that seat can open it;
- *   - the company's first state, sealed under the same viewing key and signed
- *     by the founding seat as a company record, which is the only copy kept.
- *
- * The viewing key and the state's secrets are made, used to seal, and dropped
- * here. The seat's own secrets are the caller's to keep, durably, before
- * anything is sent. The service reads no viewing key from any request, so it
- * opens nothing sealed here: each signer's device opens it with its own copy.
- *
- * **A COMPANY IS FOUNDED WITH ITS FOUNDING SIGNER ONLY.** Every other signer
- * joins later, their seat made on their own device.
- *
- * Pure apart from its randomness, and loads no WebAssembly: the page and the
- * service both import it, the page to make a company and the service to know
- * the shape of what it is sent.
- */
+/* A company made on its founding signer's own device: every secret is made, sealed and dropped here. Loads no
+ * WebAssembly, so the page and the service can both import it. */
 import type { CompanyLabel } from 'midnight-identity/profile/company-label';
-import { newSymmetricKey, signingPublicKeyOf, wrapKey, type Hex } from './crypto.js';
+
+import type { SealedCompanyRecord } from '../midnight/sealed-record-wire.js';
+import { companyKeyOfPayKey } from './company-key.js';
+import { type Hex, signingPublicKeyOf, wrapKey } from './crypto.js';
 import {
-  GENESIS_KEY_EPOCH, companyAtItsFounding, newAccountId, newSignerId, newStateBlinding, sealAccount, sealState,
-  seatAtFounding,
+  companyAtItsFounding,
+  GENESIS_KEY_EPOCH,
+  newAccountId,
+  newSignerId,
+  newStateBlinding,
+  sealAccount,
+  sealState,
+  seatAtFounding
 } from './founding-parts.js';
 import { signedFoundingState } from './founding-state.js';
 import { signedFoundingRoster } from './roster-record.js';
-import type { SealedCompanyRecord } from '../midnight/sealed-record-wire.js';
-import type { SealedAccount } from './types.js';
+import type { SealedAccount, StateBlinding } from './types.js';
 
 /** The founding signer's seat, as its two public halves and the leaf the account seats. */
 export interface FoundingSeat {
@@ -63,14 +45,17 @@ export interface CompanyFounded {
    * viewing key and signed by the founding seat as the company's state record.
    */
   readonly state: SealedCompanyRecord;
+  /** What the company's account is constructed with, made from that first state. */
+  readonly start: AccountStartCommitments;
 }
 
-/**
- * **MAKES A COMPANY HERE, AROUND A SEAT MADE HERE.** `seat` is the founding
- * signer's own seat: the public halves of keys this device made and the leaf
- * worked out from them. Every secret of the company is made inside this call,
- * sealed, and dropped.
- */
+/** The commitment a company's account is constructed with, made from its first pay key. */
+export interface AccountStartCommitments {
+  readonly payKeyCommitment: Hex;
+}
+
+/** Makes a company around the founding signer's own seat, whose public halves and leaf `seat` names; every secret
+ * of the company but its first pay key is made inside this call, sealed and dropped. */
 export function foundTheCompanyHere(input: {
   readonly name: string;
   readonly signer: { readonly name: string };
@@ -80,19 +65,27 @@ export function foundTheCompanyHere(input: {
   readonly seat: { readonly signingPublicKey: Hex; readonly wrappingPublicKey: Hex; readonly leaf: Hex };
   /** The seat's signing secret, which signs the first state here and is not kept by anything this returns. */
   readonly signingSecret: Hex;
+  /** The company's first pay key, which its founder can make again from their identity and the company's label. */
+  readonly firstPayKey: Hex;
+  /** The asset blinding the account derives from the first pay key, as the compiled contract makes it. */
+  readonly assetBlindingOf: (firstPayKey: Hex) => Hex;
+  /** The account's starting commitment of the first state's pay key, as the compiled contract makes it. */
+  readonly startOf: (blinding: StateBlinding) => AccountStartCommitments;
   readonly now?: () => Date;
 }): CompanyFounded {
   if (signingPublicKeyOf(input.signingSecret).toLowerCase() !== input.seat.signingPublicKey.toLowerCase()) {
-    throw new Error('the seat\'s signing key is not the one its secret makes, so the company\'s first state could not be '
-      + 'signed for it. Nothing was made.');
+    throw new Error(
+      "the seat's signing key is not the one its secret makes, so the company's first state could not be " +
+        'signed for it. Nothing was made.'
+    );
   }
   const seat: FoundingSeat = {
     signerId: newSignerId(),
     signingPublicKey: input.seat.signingPublicKey.toLowerCase(),
     wrappingPublicKey: input.seat.wrappingPublicKey.toLowerCase(),
-    leaf: input.seat.leaf.toLowerCase(),
+    leaf: input.seat.leaf.toLowerCase()
   };
-  const viewingKey = newSymmetricKey();
+  const viewingKey = companyKeyOfPayKey(input.firstPayKey);
   const signer = seatAtFounding(seat.signerId, { ...input.signer, userId: input.userId }, seat);
   const account = companyAtItsFounding({
     id: newAccountId(),
@@ -100,16 +93,30 @@ export function foundTheCompanyHere(input: {
     signers: [signer],
     threshold: 1,
     wrappedKeys: [{ signerId: seat.signerId, ...wrapKey(viewingKey, seat.wrappingPublicKey) }],
-    createdAt: (input.now?.() ?? new Date()).toISOString(),
+    createdAt: (input.now?.() ?? new Date()).toISOString()
   });
   /* The signers are the roster record and nothing else: the sealed account is sent without them. */
-  const { sealedRoster: _theRosterRecord, ...sealed } = sealAccount({ ...account, companyLabel: input.label }, viewingKey, []);
+  const { sealedRoster: _theRosterRecord, ...sealed } = sealAccount(
+    { ...account, companyLabel: input.label },
+    viewingKey,
+    []
+  );
+  const blinding = newStateBlinding(input.assetBlindingOf, input.firstPayKey);
   return {
     seat,
     account: sealed,
-    roster: signedFoundingRoster(account.id, { name: account.name, signers: account.signers }, viewingKey, input.signingSecret),
+    roster: signedFoundingRoster(
+      account.id,
+      { name: account.name, signers: account.signers },
+      viewingKey,
+      input.signingSecret
+    ),
     state: signedFoundingState(
-      account.id, sealState({ entries: [] }, newStateBlinding(), viewingKey, GENESIS_KEY_EPOCH), input.signingSecret),
+      account.id,
+      sealState({ entries: [] }, blinding, viewingKey, GENESIS_KEY_EPOCH),
+      input.signingSecret
+    ),
+    start: input.startOf(blinding)
   };
 }
 
@@ -135,7 +142,7 @@ export const COMPANY_CREATION_STATES = [
   /** The account carries this build's circuits and is committed to the pay-record key. */
   'finished',
   /** The chain could not be asked. */
-  'unknown',
+  'unknown'
 ] as const;
 
 export type CompanyCreationState = (typeof COMPANY_CREATION_STATES)[number];

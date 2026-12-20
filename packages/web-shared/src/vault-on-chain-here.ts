@@ -6,7 +6,6 @@ import { sha256 } from '@noble/hashes/sha2.js';
 
 import type { Hex } from '../../../src/core/crypto.js';
 import { decodedState } from '../../../src/midnight/decoded-state.js';
-import { outputsMadeFor, vaultOutputHistoryFrom } from '../../../src/midnight/deposit-nonce.js';
 import {
   HISTORIES_AT_ONCE,
   indexerVaultHistories,
@@ -23,8 +22,10 @@ import {
   type VaultTransactions
 } from '../../../src/midnight/note-index.js';
 import { publicHoldingsOf } from '../../../src/midnight/public-balance.js';
-import { circuitsNotThisBuilds, startingLedgerFrom } from '../../../src/midnight/vault-circuits.js';
+import { accountCircuitsIn, circuitsNotThisBuilds, startingLedgerFrom } from '../../../src/midnight/vault-circuits.js';
 import { assertVaultLedgerIsThisBuilds } from '../../../src/midnight/vault-ledger-shape.js';
+import { outputsMadeFor, vaultOutputHistoryFrom } from '../../../src/midnight/vault-output-history.js';
+import { toBase64 } from './base64-bytes.js';
 import { inParts } from './company-view-batch.js';
 import {
   type AccountAtOneBlock,
@@ -35,7 +36,6 @@ import {
   type BlockReader,
   payoutChainOf,
   type PayoutChainOnTheWire,
-  toBase64,
   type VaultAtOneBlock
 } from './one-block-read.js';
 import { type IndexerEndpoints, publicDataProviderFor, refuseEndpointsThatCannotWork } from './public-data.js';
@@ -178,7 +178,6 @@ type VaultLedgerRead = Parameters<typeof startingLedgerFrom>[0] & {
 interface VaultReadDeps {
   readonly vault: {
     ledger(data: unknown): VaultLedgerRead;
-    pureCircuits: { copiesWrittenKey(): Uint8Array };
     readonly expectedVk?: Readonly<Record<string, string>>;
   };
   readonly accountExpectedVk?: Readonly<Record<string, string>>;
@@ -214,7 +213,7 @@ async function vaultReadFrom(
   let retired = false;
   let account: string | null = null;
   try {
-    const start = startingLedgerFrom(ledger, d.vault.pureCircuits.copiesWrittenKey());
+    const start = startingLedgerFrom(ledger);
     started = start.started;
     retired = start.retired;
     account = String(start.account).toLowerCase();
@@ -271,12 +270,14 @@ function accountCircuitsFrom(
       circuit: null
     };
   }
+  const state = d.runtimeState.deserialize(served.serialize());
   return circuitsNotThisBuilds(
-    d.runtimeState.deserialize(served.serialize()),
+    state,
     d.accountExpectedVk,
     sha256,
     `${NO_MONEY}, because the company's account it pays out on is not the one this app was built for`,
-    "the account's"
+    "the account's",
+    accountCircuitsIn(state)
   );
 }
 

@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 
+import { CompactError } from '@midnight-ntwrk/compact-runtime';
 import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import { type ActIntent, intentShapeOf, routeOf } from 'midnight-identity/profile/request';
@@ -9,6 +10,7 @@ import type { RoundOnChain } from '../../../../packages/web-shared/src/account-c
 import type * as OneOffHereModule from '../../../../packages/web-shared/src/one-off-here.js';
 import type * as OneOffRaisedHereModule from '../../../../packages/web-shared/src/one-off-raised-here.js';
 import type * as ProposalApprovedOnDeviceModule from '../../../../packages/web-shared/src/proposal-approved-on-device.js';
+import { NOT_ENOUGH_APPROVALS } from '../../../../packages/web-shared/src/proposal-approved-on-device.js';
 import type * as RunChargedHereModule from '../../../../packages/web-shared/src/run-charged-here.js';
 import type * as SpendingPolicyReadHereModule from '../../../../packages/web-shared/src/spending-policy-read-here.js';
 import type * as VaultPayPrivatelyAndMergeModule from '../../../../packages/web-shared/src/vault-pay-privately-and-merge.js';
@@ -151,11 +153,13 @@ vi.mock('../../../../packages/web-shared/src/spending-policy-read-here.js', asyn
   spendingPolicyHere: (...a: PolicyAsked) => t.policy!(...a)
 }));
 
-const { oneOffPaymentAction, oneOffAskedOf, payDoorsFor } = await import('./one-off-payment.js');
+const { oneOffPaymentAction } = await import('./one-off-payment.js');
+const { oneOffAskedOf } = await import('./one-off-payment-asked.js');
+const { payDoorsFor } = await import('./one-off-payment-doors.js');
 const { companyRecordsFor, pureCircuits } = await import('./company-records-in-the-wallet.js');
 const { OneOffRefused } = await import('../../../../src/midnight/one-off-kind.js');
 const op = await import('../../../../packages/web-shared/src/vault-payment-in-flight.js');
-const { LegNotRaisedHere } = await import('../../../../packages/web-shared/src/run-raised-here.js');
+const { LegNotRaisedHere } = await import('../../../../packages/web-shared/src/leg-raise-doors.js');
 const { ApprovalNotOwed } = await import('../../../../packages/web-shared/src/proposal-approved-on-device.js');
 const { approveProposalAction } = await import('./approve-proposal.js');
 /* No removal is carried out in these tests: the hook that changes the vault secrets after one is never reached. */
@@ -277,9 +281,12 @@ const reachOf = ({
       chain: aChainServing({
         indexer: { indexerUri: 'https://indexer.wallet.example', indexerWsUri: 'wss://indexer.wallet.example' },
         callState: async () => ({ blockHash: 'b'.repeat(64), accountState: 'AS', parameters: 'PP' }),
-        payments: async (_a, _l, entries) => ({
-          payKeyCommitment: null,
+        payments: async () => (entries: readonly string[]) => ({
+          payKeyCommitments: [],
+          payKeyLinks: [],
+          payKeyWraps: [],
           held: [],
+          heldBefore: [],
           openRounds: [],
           entries: entries.length
         }),
@@ -515,7 +522,7 @@ describe('above one approval it stops after the proposal', () => {
 
   it('is carried out as far as the account itself allows: its refusal of the charge for want of approvals stops it, never a guess', async () => {
     t.charge = async () => {
-      throw new Error('the chain refused the charge: not enough approvals yet. Nothing was sent.');
+      throw new Error('the charge was not built', { cause: new CompactError(NOT_ENOUGH_APPROVALS) });
     };
     const { told } = await run(action());
     /* RED WHEN: a charge the account refuses for want of approvals is told as a failure, or is followed by a payment. */
@@ -1052,7 +1059,7 @@ describe('a step that is not reached says so, and no stop after a send reads as 
     };
     t.charge = async (doors) => {
       await doors.charge?.('prp_abcdefghijkl', { tx: 'AAAA', filer: 'ff' }).catch(() => undefined);
-      throw new Error('the chain refused it: not enough approvals yet');
+      throw new Error('the charge was not built', { cause: new CompactError(NOT_ENOUGH_APPROVALS) });
     };
     /* RED WHEN: a charge handed to the page is told as awaiting approvals, as if nothing was sent. */
     expect((await stopAt(3)).key).toBe('act.one-off-payment.why.charge-may-be-sent');
@@ -1067,7 +1074,7 @@ describe('a step that is not reached says so, and no stop after a send reads as 
     t.approve = async () => ({});
     chainSays.now = [OPEN(1, 1)];
     t.payPrivately = async () => {
-      throw new Error('the chain refused it: not enough approvals yet');
+      throw new Error('the payment was not built', { cause: new CompactError(NOT_ENOUGH_APPROVALS) });
     };
     const short = await stopAt(4);
     /* RED WHEN: a payment the account refuses for want of approvals, with nothing handed over, is told as failed. */

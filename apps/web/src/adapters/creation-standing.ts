@@ -3,8 +3,8 @@ import {
   companyBeingCreated,
   companyBeingCreatedLabel,
   companyCreationStanding,
-  keptCreationShowsItsKeyCommitted,
-  walletShowsPayKeyCommitted
+  keptCreationShowsItsFoundingSealed,
+  walletShowsFoundingSealed
 } from 'vaults-web-shared/company-creation.js';
 import { sourceOnPage, whereOnTheChainIn } from 'vaults-web-shared/company-view-on-page.js';
 import { canOpenCompanies, type CompanyCreationState, currentUser } from 'vaults-web-shared/keyring.js';
@@ -15,7 +15,7 @@ import { ACCOUNT_ORIGIN } from './session.js';
 
 /*
  * Where a company's creation stands, for every screen: the service's read only leads, and a company is finished only
- * when the person's wallet, reading the account itself, shows its pay-record key committed.
+ * when the person's wallet, reading the account itself, shows the founding seat's sealed copy of its pay-record key.
  */
 
 /** The mark a company carries in a list. Only this one exists: a company without it is shown as every other. */
@@ -60,7 +60,7 @@ export interface CompanyCreation {
   awaitingSecondPress: boolean;
   /** This browser holds the company's creation at all, whatever it waits for. */
   kept: boolean;
-  /** The service says finished and the wallet's own read of the account shows the pay-record key committed. */
+  /** The service says finished and the wallet's own read of the account shows the founding seat's sealed copy of the pay-record key. */
   confirmedFinished: boolean;
   /** The mark the company carries in a list, or null for none. */
   mark: CreationMark | null;
@@ -99,14 +99,14 @@ export function creationChanged(companyId: string | null): void {
   if (companyId !== null) readsForThisSignIn().delete(companyId);
 }
 
-/** True only when the wallet's own read shows the pay-record key committed on the company's account (the kept one for a kept creation); null when the wallet could not be asked. */
-async function walletShowsTheKeyCommitted(companyId: string): Promise<boolean | null> {
+/** True only when the wallet's own read shows the founding seat sealed on the company's account (the kept one for a kept creation); null when the wallet could not be asked. */
+async function walletShowsTheFoundingSealed(companyId: string): Promise<boolean | null> {
   try {
-    if (companyBeingCreated(companyId)) return await keptCreationShowsItsKeyCommitted(companyId, ACCOUNT_ORIGIN);
+    if (companyBeingCreated(companyId)) return await keptCreationShowsItsFoundingSealed(companyId, ACCOUNT_ORIGIN);
     /* A company with no view yet: its account read alone, through the page's one transport. */
     const where = whereOnTheChainIn(await sourceOnPage(companyId).account());
     if (where === null) return null;
-    return await walletShowsPayKeyCommitted(ACCOUNT_ORIGIN, where.company, where.account);
+    return await walletShowsFoundingSealed(ACCOUNT_ORIGIN, where.company, where.account);
   } catch {
     return null;
   }
@@ -122,8 +122,8 @@ async function readOnce(companyId: string): Promise<Read | Unread> {
   if (standing !== 'finished') return { standing, confirmed: false, settled: true };
   /* With the saved keys shut a kept creation cannot be seen, so nothing is confirmed on the service's pair; read again once they are open. */
   if (!canOpenCompanies()) return { standing, confirmed: false, settled: false };
-  const committed = await walletShowsTheKeyCommitted(companyId);
-  return { standing, confirmed: committed === true, settled: committed !== null };
+  const sealed = await walletShowsTheFoundingSealed(companyId);
+  return { standing, confirmed: sealed === true, settled: sealed !== null };
 }
 
 function readOf(companyId: string): Promise<Read | Unread> {

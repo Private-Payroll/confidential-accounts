@@ -1,6 +1,7 @@
 /** A run's vouching read from an account or proposals list the service served as something else stops by name, filing nothing. */
 import { describe, expect, it } from 'vitest';
 
+import { payKeyCircuitsHere } from '../../../src/midnight/pay-key-commitment.js';
 import { aSealedAccount } from '../../../src/testing/a-sealed-account-of-members.js';
 import { holdersAdopting } from '../../../src/testing/account-holders-adopting.js';
 import { accountAddressFrom } from '../../../src/testing/branded-ids.js';
@@ -25,6 +26,7 @@ const neverRead = (what: string) => async (): Promise<never> => {
 const judgesServing = (served: { readonly account: unknown; readonly proposals: unknown }) => {
   const called: string[] = [];
   const judges = companyJudges({
+    payKeyCircuits: payKeyCircuitsHere,
     view: (companyId) =>
       companyViewFor<HoldersOnPage>(
         serviceSource(

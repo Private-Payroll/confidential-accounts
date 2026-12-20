@@ -2,7 +2,15 @@
 
 import type { PayrollRound } from '../../../src/core/account.js';
 import { keyOf, type KeysHeld } from '../../../src/core/company-key.js';
-import { fromHex, type Hex, parseCanonical, type Sealed, toHex, unseal } from '../../../src/core/crypto.js';
+import {
+  fromHex,
+  type Hex,
+  HEX64 as HEX64_LOWER,
+  parseCanonical,
+  type Sealed,
+  toHex,
+  unseal
+} from '../../../src/core/crypto.js';
 import { payrollRoundOf } from '../../../src/core/retry-cover.js';
 import { openRecord } from '../../../src/core/sealed-records.js';
 import type { SealedProposal } from '../../../src/core/types.js';
@@ -24,7 +32,6 @@ export interface RoundIdentity {
   readonly proposalIdOf: (payload: Uint8Array, vault: Uint8Array, salt: Uint8Array) => Uint8Array;
 }
 
-const HEX64_LOWER = /^[0-9a-f]{64}$/u;
 const WHOLE = /^(0|[1-9][0-9]*)$/u;
 
 /**

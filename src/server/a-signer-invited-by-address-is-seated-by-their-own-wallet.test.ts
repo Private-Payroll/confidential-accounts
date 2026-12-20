@@ -44,7 +44,7 @@ import {
   tokenOfLink,
   type VendorOffer
 } from '../core/invitation.js';
-import { addressesInvitedIn } from '../core/proposal-filing.js';
+import { addressesInvitedIn, GOVERNANCE_LIFE_SECONDS } from '../core/proposal-filing.js';
 import { inboxPublicKey, sealToInbox } from '../core/sealed-records.js';
 import { proveSeatKeys } from '../core/seat-invite-proof.js';
 import { seatBlinding } from '../core/seat-opening.js';
@@ -783,21 +783,33 @@ describe('A SIGNER INVITED BY ADDRESS IS SEATED BY THEIR OWN WALLET, AND BELIEVE
     await expect(
       addressSeatedOrInvitedRefusal(reads(at(raiseByMs)), CO, KEY, inviteAddressOf, ivysKey)
     ).resolves.toBeNull();
-    /* RED WHEN: a deadline further off than one raise window and ten minutes of a filer's clock running ahead holds the
-       address, so a seat writing a record with a clock ahead of the chain keeps that address from being invited for as long as it likes. */
+    /* RED WHEN: a deadline further off than a governance proposal's life holds the address, so a filer's clock running
+       ahead keeps that address from being invited for as long as it likes. */
     await expect(
-      addressSeatedOrInvitedRefusal(reads(at(raiseByMs - 87_000_000 - 1)), CO, KEY, inviteAddressOf, ivysKey)
+      addressSeatedOrInvitedRefusal(
+        reads(at(raiseByMs - GOVERNANCE_LIFE_SECONDS * 1000 - 1)),
+        CO,
+        KEY,
+        inviteAddressOf,
+        ivysKey
+      )
     ).resolves.toBeNull();
     /* RED WHEN: a record filed a moment ago by a clock a few minutes ahead of the newest block holds nothing, so the address is invited twice. */
     await expect(
-      addressSeatedOrInvitedRefusal(reads(at(raiseByMs - 87_000_000)), CO, KEY, inviteAddressOf, ivysKey)
+      addressSeatedOrInvitedRefusal(
+        reads(at(raiseByMs - GOVERNANCE_LIFE_SECONDS * 1000)),
+        CO,
+        KEY,
+        inviteAddressOf,
+        ivysKey
+      )
     ).resolves.toMatch(/written down but is not on the network yet, and it may still reach the network until/u);
     /* RED WHEN: a record filed by a seat that no longer sits holds the address, so a removed seat's refiling keeps it from ever being invited. */
     const allRetired = {
       ...reads(at(raiseByMs - 1)),
       directory: async (...a: Parameters<typeof notYetOnTheChain.directory>) => {
         const here = await notYetOnTheChain.directory(...a);
-        return { ...here, dir: { ...here.dir, seats: here.dir.seats.map((x) => ({ ...x, retired: { 0: 1 } })) } };
+        return { ...here, dir: { ...here.dir, seats: here.dir.seats.map((x) => ({ ...x, retired: true as const })) } };
       }
     };
     await expect(addressSeatedOrInvitedRefusal(allRetired, CO, KEY, inviteAddressOf, ivysKey)).resolves.toBeNull();

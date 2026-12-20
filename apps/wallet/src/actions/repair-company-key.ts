@@ -1,27 +1,25 @@
 /**
- * **THE COMPANY'S KEY REPAIRED FROM THE WALLET.** When a signer's copy of the company's newest key does not open, a
- * signer whose copy does repairs it: a new key made from the newest one this seat holds, wrapped to every signer who
- * stays, the payout seed kept (`rotateTheCompanyKeyHere` with `repair`). The repair is refused by the shared code for a
- * seat that does not hold the newest key, whose role files no proposal, or while a change of the key or a removal is
- * still being carried out; each refusal is said here with what clears it. Its facts come from the company's directory
- * and anchors as this wallet believes them and from the chain through this wallet's own reads. The act ends with the
- * upkeep, which wraps the company's read grants again to the new key, so readers keep their access.
+ * Repairs the company's key from the wallet: a new key made from the newest one this seat holds, wrapped to every
+ * signer who stays. The upkeep then wraps the read grants to it, so readers keep their access.
  */
 import type { ActIntent } from 'midnight-identity/profile/request';
-import { rotateTheCompanyKeyHere } from '../../../../packages/web-shared/src/company-key-here.js';
+
+import { rotateTheCompanyKeyHere } from '../../../../packages/web-shared/src/company-key-sealed.js';
 import type { VaultBuilderClient } from '../../../../packages/web-shared/src/vault-worker-client.js';
-import { companyReachFor, keptReach, type CompanyChain, type CompanyReach } from './company-reach.js';
+import { messageOf } from '../../../../src/core/what-was-thrown.js';
+import { type CompanyChain, type CompanyReach, companyReachFor, keptReach } from './company-reach.js';
 import {
-  codeOfError,
-  StepRefused,
   type ActionDefinition,
   type ActionStep,
+  codeOfError,
   type ShownLine,
   type StepContext,
+  StepRefused,
   type Words
 } from './definition.js';
 import { ActionStopped } from './run.js';
-import { rotationDoorsIn, UPKEEP_CHECK, upkeepShown, upkeepSteps } from './upkeep.js';
+import { UPKEEP_CHECK, upkeepShown, upkeepSteps } from './upkeep.js';
+import { rotationDoorsIn } from './upkeep-rotation-doors.js';
 
 /** Where the act reads the chain and the company; the wallet's own, or a test's. */
 export interface RepairCompanyKeyReach {
@@ -34,15 +32,13 @@ const why = (key: string, values?: Readonly<Record<string, string | number>>): W
   key: `act.repair-company-key.why.${key}`,
   ...(values === undefined ? {} : { values })
 });
-const said = (e: unknown): string => String((e as Error)?.message ?? e);
 
 /** The shared code's answers that mean nothing was changed by this seat, each refused in this act's words. */
 const DECLINED: ReadonlySet<string> = new Set(['not-rotated', 'waits', 'not-this-seat', 'not-needed']);
 
 /**
- * **REPAIR THE COMPANY'S KEY**: confirmed by the person, then asked of the shared code as a repair between the upkeep's
- * two steps. A change of the key filed during this act's own upkeep is the repair already, and nothing more is filed.
- * Tells `state` (`rotated`, `filed-not-anchored` or `rotated-elsewhere`) and the new key's `epoch`.
+ * Confirmed by the person, then asked of the shared code as a repair between the upkeep's two steps; a change of the
+ * key filed during that upkeep is the repair already. Tells `state` and the new key's `epoch`.
  */
 export function repairCompanyKeyAction(reach: RepairCompanyKeyReach): ActionDefinition {
   return Object.freeze({
@@ -82,7 +78,7 @@ export function repairCompanyKeyAction(reach: RepairCompanyKeyReach): ActionDefi
             rotated = await rotateTheCompanyKeyHere(await rotationDoorsIn(r), { repair: true });
           } catch (e) {
             if (e instanceof ActionStopped) throw e;
-            throw new StepRefused(why('not-repaired', { says: said(e) }), codeOfError(e));
+            throw new StepRefused(why('not-repaired', { says: messageOf(e) }), codeOfError(e));
           }
           if (DECLINED.has(rotated.state))
             throw new StepRefused(why(rotated.state, { says: 'why' in rotated ? rotated.why : '' }));

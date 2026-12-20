@@ -1,7 +1,7 @@
 import type { Identity } from 'midnight-identity/keys/derivation';
 import type { ActIntentName } from 'midnight-identity/profile/request';
 
-import { treeKeptHere } from '../../../../packages/web-shared/src/tree-kept-here.js';
+import { treeKeptHere } from '../../../../packages/web-shared/src/tree-kept-in-the-browser.js';
 import { liveConstruction } from '../chain/account-as-constructed.js';
 import { type AccountBuilding, accountBuilding } from '../chain/account-builder-client.js';
 import { liveBalanceDoors } from '../chain/balance-doors.js';
@@ -9,7 +9,7 @@ import { liveCreationChain } from '../chain/creation-chain.js';
 import { landedOnTheChain } from '../chain/pending.js';
 import { builtAccountKeys, builtVerifierKeys } from '../chain/this-builds-account-keys.js';
 import { walletVaultBuilder } from '../chain/vault-builder-client.js';
-import { labelInAccountState, liveCompanyChain } from '../chain/view-doors.js';
+import { labelReader, liveCompanyChain } from '../chain/view-doors.js';
 import { INDEXER_HTTP_URL, INDEXER_WS_URL, NETWORK } from '../config.js';
 import { addSignerByCodeAction } from './add-signer-by-code.js';
 import { admitPersonAction } from './admit-person.js';
@@ -45,7 +45,7 @@ import { seatInvitedAction } from './seat-invited.js';
 import { setPolicyAction } from './set-policy.js';
 import { setRecoveryWindowAction } from './set-recovery-window.js';
 import { takeReissueAction } from './take-reissue.js';
-import { rotationDoorsIn } from './upkeep.js';
+import { rotationDoorsIn } from './upkeep-rotation-doors.js';
 import type { VaultDoorsReach } from './vault-doors-here.js';
 import { vaultSecretsKeptFor } from './vault-secret-kept.js';
 import { toldOf, vaultSecretsChangedHere } from './vault-secrets-changed-here.js';
@@ -191,7 +191,7 @@ export const ACTIONS: Readonly<Record<ActIntentName, ActionDefinition>> = Object
       built: builtAccountKeys,
       verifiers: builtVerifierKeys,
       network: NETWORK,
-      labelIn: labelInAccountState,
+      labelIn: labelReader,
       pause,
       now: () => Date.now(),
       timeToLive: async (tx) => {
@@ -217,8 +217,8 @@ export const ACTIONS: Readonly<Record<ActIntentName, ActionDefinition>> = Object
       network: NETWORK,
       accountBuilder: entryBuilding,
       commitments: async () => (await import('../../../../src/midnight/commitments.js')).MidnightCommitments,
-      payKeyWrapKeyOf: async () =>
-        (await import('../../../../contracts/managed/contract/index.js')).pureCircuits.payKeyWrapKeyOf
+      retiredSeatKeyOf: async () =>
+        (await import('../../../../contracts/managed/contract/index.js')).pureCircuits.retiredSeatKeyOf
     })
   ),
   invite: inviteAction(given('invite', INVITING)),

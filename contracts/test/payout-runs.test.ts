@@ -1,32 +1,24 @@
-/**
- * A payroll run, paid one payee at a time.
- *
- * The design chosen: signers approve ONE proposal covering a whole run, and
- * the vault pays each person by proving that person belongs to it. Five
- * employees cost five payments; two hundred cost two hundred.
- *
- * The one to read first is "reading one payment off the chain does not let you
- * claim the next payee". That is the attack this design creates and then
- * closes, and it is why a leaf commits to a per-payee secret rather than simply
- * to the payment.
- */
-import { describe, it, expect, beforeEach } from 'vitest';
+/** A payroll run, paid one payee at a time: signers approve one proposal for the whole run, and the vault pays each
+ * person by proving they belong to it. Read "reading one payment off the chain" first. */
+import { beforeEach, describe, expect, it } from 'vitest';
+
+import { fromHex, toHex } from '../../src/core/crypto.js';
+import { type buildPayoutTree, type PayoutLeafInput, payoutLeafOf } from '../../src/midnight/payout-tree.js';
+import { pureCircuits } from '../managed/contract/index.js';
 import {
   AccountSimulator,
-  privateStateFor,
-  change,
   type Change,
+  change,
+  invitePayloadFor,
   payoutTreeOf,
+  privateStateFor,
   rootOfTestLeaves,
-  sumArgsOf,
-  invitePayloadFor
+  sumArgsOf
 } from './simulator.js';
-import { pureCircuits } from '../managed/contract/index.js';
-import { buildPayoutTree, payoutLeafOf, type PayoutLeafInput } from '../../src/midnight/payout-tree.js';
-import { toHex, fromHex } from '../../src/core/crypto.js';
 
 const A = privateStateFor(1);
 const B = privateStateFor(2);
+const OUTSIDER = privateStateFor(9);
 
 const bytes = (n: number) => new Uint8Array(32).fill(n);
 const hex = (b: Uint8Array) => Buffer.from(b).toString('hex');
@@ -38,28 +30,15 @@ const TREASURY = new Uint8Array(32).fill(0xb2);
 const govChange = (seed: number): Change => change(0n, seed);
 const carrying = (sim: AccountSimulator, d: ReturnType<typeof privateStateFor>, c: Change) => sim.applying(d, c);
 
-/**
- * A run of `n` payees.
- *
- * The details are opaque bytes here on purpose: the account cannot tell a payee
- * from a hash, and neither can this test. What the vault puts inside them is
- * the vault's business and is tested against the vault.
- */
+/** A run of `n` payees. The details are opaque bytes: the account cannot tell a payee from a hash, and nor can this test. */
 const runOf = (n: number, seed = 0): PayoutLeafInput[] =>
   Array.from({ length: n }, (_, i) => ({
     details: toHex(bytes(seed + i + 1)),
     nonce: toHex(bytes(seed + i + 101))
   }));
 
-/*
- * A FIXED CLOCK, AND EVERY TEST RUNS ON IT.
- *
- * A run's payments assert they fall inside an approved window, so these tests
- * have to control the time rather than inherit it. Seconds since the Unix
- * epoch, matching `secondsSinceEpoch` in the runtime — milliseconds here would
- * put every test tens of thousands of years past every window and each assert
- * would pass for the wrong reason.
- */
+/* A fixed clock, in seconds since the Unix epoch as the runtime's `secondsSinceEpoch`: a run's payments must fall
+ * inside its approved window. */
 const NOW = 1_800_000_000;
 const OPENS = BigInt(NOW - 3_600);
 const CLOSES = BigInt(NOW + 3_600);
@@ -123,7 +102,7 @@ describe('a run is paid one payee at a time', () => {
     sim = await liveAccount();
   });
 
-  it('THE HEADLINE: a five-payee run takes five payments, and nothing ends it but time', async () => {
+  it('THE HEADLINE: a five-payee run takes five payments, and the fifth closes it', async () => {
     const c = govChange(11);
     const payments = runOf(5);
     const run = await approvedRun(sim, PAYROLL, payments, c);
@@ -133,45 +112,27 @@ describe('a run is paid one payee at a time', () => {
       await sim.as(carrying(sim, A, c)).recordPaymentFromVault(claimFor(run, payments, PAYROLL, c, i));
     }
 
-    /*
-     * THE PROPOSAL IS STILL OPEN, AND THAT IS THE CHANGE.
-     *
-     * It used to close on the fifth payment, by decrementing a per-run counter
-     * — which is a read-modify-write of one map entry done by every payment of
-     * the run, so the second payment in a block was rejected and payroll
-     * serialised. There is no counter now. A run stops being payable when its
-     * window shuts, and whether it FINISHED is derived from the payments, not
-     * asserted by the chain.
-     */
-    expect(sim.isOpen(run.id)).toBe(true);
-    expect(sim.runWindow(run.id)).toEqual({ from: OPENS, until: CLOSES });
-
-    // Every payment is on chain, which is where "who is still outstanding" is read.
+    /* RED WHEN a run stays open after its last payment, or a payment before the last closes it. */
+    expect(sim.isOpen(run.id)).toBe(false);
+    expect(sim.runWindow(run.id)).toBeUndefined();
+    expect(sim.ledger.uses.member(run.id)).toBe(false);
+    /* RED WHEN the close leaves the run in the set of runs that began paying. */
+    expect(sim.ledger.paying.member(run.id)).toBe(false);
     for (const leaf of run.tree.leaves) {
       expect(sim.ledger.movements.member(pureCircuits.paidMovementOf(fromHex(leaf)))).toBe(true);
     }
-
-    // And the row is swept once the window has passed — by anyone, signer or not.
+    /* RED WHEN a closed run can be closed again. */
     await expect(
       sim
-        .at(NOW)
+        .at(Number(CLOSES))
         .as(carrying(sim, A, c))
-        .closeExpiredRun(run.id)
-    ).rejects.toThrow(/window for this run has not closed yet/i);
-    await sim
-      .at(Number(CLOSES))
-      .as(carrying(sim, A, c))
-      .closeExpiredRun(run.id);
-    expect(sim.isOpen(run.id)).toBe(false);
-    expect(sim.runWindow(run.id)).toBeUndefined();
+        .closeDeadProposal(run.id)
+    ).rejects.toThrow(/there is no open proposal with that id/);
     sim.at(NOW);
   });
 
   it('a payment before the window opens is refused, and works once it does', async () => {
-    /*
-     * This is what makes a scheduled payroll possible: six months approved in
-     * one sitting, and month four cannot be paid in month one.
-     */
+    /* Six months approved in one sitting, and month four cannot be paid in month one. */
     const c = govChange(31);
     const payments = runOf(1);
     const future = { from: BigInt(NOW + 86_400), until: BigInt(NOW + 172_800) };
@@ -189,10 +150,7 @@ describe('a run is paid one payee at a time', () => {
   });
 
   it('a payment after the window closes is refused, and the unpaid are stranded', async () => {
-    /*
-     * The honest cost of the window, tested rather than described. Three of
-     * four paid, the window shuts, and the last one needs a new proposal.
-     */
+    /* Three of four paid, the window shuts, and the last payee needs a new proposal. */
     const c = govChange(32);
     const payments = runOf(4);
     const run = await approvedRun(sim, PAYROLL, payments, c);
@@ -210,15 +168,18 @@ describe('a run is paid one payee at a time', () => {
     for (let i = 0; i < 3; i++) {
       expect(sim.ledger.movements.member(pureCircuits.paidMovementOf(fromHex(run.tree.leaves[i])))).toBe(true);
     }
+    /* RED WHEN an unfinished run can be swept before its window closes, or not by anyone once it has. */
+    await expect(sim.at(Number(CLOSES) - 1).closeDeadProposal(run.id)).rejects.toThrow(
+      /this run can still be paid: its payment window is open and enough signers remain to approve it/
+    );
+    await sim.at(Number(CLOSES)).as(OUTSIDER).closeDeadProposal(run.id);
+    expect(sim.isOpen(run.id)).toBe(false);
+    expect(sim.runWindow(run.id)).toBeUndefined();
     sim.at(NOW);
   });
 
   it('A RETRY RUN CAN PAY A STRAGGLER WHILE THE ORIGINAL IS STILL OPEN, AND CANNOT DOUBLE-PAY', async () => {
-    /*
-     * The reason a payment's record is its leaf rather than the leaf and the
-     * proposal together. Without this, the same person exists twice — once
-     * under each run — and both can settle.
-     */
+    /* A payment is recorded by its leaf alone, so the same person in two runs cannot be paid under each. */
     const c = govChange(33);
     const payments = runOf(4);
     const run = await approvedRun(sim, PAYROLL, payments, c);
@@ -253,8 +214,8 @@ describe('a run is paid one payee at a time', () => {
     const run = await approvedRun(sim, PAYROLL, payments, c);
 
     await sim.as(carrying(sim, A, c)).recordPaymentFromVault(claimFor(run, payments, PAYROLL, c, 0));
-    // Open until its window shuts, exactly like a run of five hundred.
-    expect(sim.isOpen(run.id)).toBe(true);
+    // Closed by its one payment, exactly like the last payment of a run of five hundred.
+    expect(sim.isOpen(run.id)).toBe(false);
   });
 
   it('the same payee cannot be paid twice from one run', async () => {
@@ -273,11 +234,7 @@ describe('a run is paid one payee at a time', () => {
   });
 
   it('RETRYING A HALF-FINISHED RUN IS SAFE, which a status report depends on', async () => {
-    /*
-     * The operator's laptop closes after two of four payments. Somebody resumes
-     * from another device and, not knowing where it got to, retries all four.
-     * The two already paid are refused; the two outstanding go through.
-     */
+    /* Resumed on another device after two of four payments, all four are retried: the two paid are refused, the rest go. */
     const c = govChange(14);
     const payments = runOf(4);
     const run = await approvedRun(sim, PAYROLL, payments, c);
@@ -295,7 +252,7 @@ describe('a run is paid one payee at a time', () => {
       }
     }
     expect(outcomes).toEqual(['refused', 'refused', 'paid', 'paid']);
-    expect(sim.isOpen(run.id)).toBe(true);
+    expect(sim.isOpen(run.id)).toBe(false);
   });
 
   it('a payee who is not in the run cannot be paid from it', async () => {
@@ -318,12 +275,8 @@ describe('a run is paid one payee at a time', () => {
   });
 
   it('a started run cannot be cancelled, so nobody strands the unpaid', async () => {
-    /*
-     * A signer cancelling a half-paid run leaves the remaining payees unable
-     * to be paid from it — no money lost, and a payroll that half happened. The
-     * boundary is the WINDOW OPENING rather than the approval threshold, so a
-     * run approved for next month stays changeable.
-     */
+    /* A run can be cancelled until its window opens, not once payments may start, so no run is left half paid by a
+     * cancel; a run approved for next month stays changeable. */
     const c = govChange(35);
     const payments = runOf(3);
     const run = await approvedRun(sim, PAYROLL, payments, c);
@@ -337,10 +290,7 @@ describe('a run is paid one payee at a time', () => {
   });
 
   it('a run whose window has NOT opened can still be cancelled, which is what makes a schedule changeable', async () => {
-    /*
-     * Six months approved in one sitting; two people leave; month four has to be
-     * stoppable right up to the moment it could start paying.
-     */
+    /* Six months approved in one sitting, two people leave: month four must be stoppable until it could start paying. */
     const c = govChange(36);
     const payments = runOf(3);
     const future = { from: BigInt(NOW + 86_400), until: BigInt(NOW + 172_800) };
@@ -351,44 +301,27 @@ describe('a run is paid one payee at a time', () => {
     expect(sim.runWindow(run.id)).toBeUndefined();
   });
 
-  it('A GOVERNANCE PROPOSAL IS NOT A RUN AND NO STRANGER MAY SWEEP IT', async () => {
-    /*
-     * THIS IS THE PROPERTY THE MERGE OF `runStart` AND `runEnd` TURNS ON.
-     * Nothing tested it before that merge, which is exactly why it is here:
-     * the guard was an absence in a field that no longer exists on its own,
-     * and an untested absence is one refactor away from being a number.
-     *
-     * `closeExpiredRun` is DELIBERATELY PERMISSIONLESS — the only circuit in the
-     * contract any stranger may call — and what makes that safe is that a
-     * governance proposal has NO ROW in `runWindow` at all, so
-     * `runWindow.member(id)` refuses it. Written instead as a sentinel
-     * `closesAt == 0`, `blockTimeGte(0)` is ALWAYS TRUE, and any stranger could
-     * close a signer removal sitting one approval short, at one transaction
-     * each. Governance proposals are the only way an account's signers are ever
-     * amended, so an account that could lose them at a stranger's whim is an
-     * account whose signer set can never be changed.
-     */
+  it('A GOVERNANCE PROPOSAL IS SWEPT BY NOBODY BEFORE ITS DEADLINE, AND BY ANYONE AFTER', async () => {
     const c = govChange(41);
     const payload = pureCircuits.setThresholdPayload(2n);
-    await sim.as(carrying(sim, A, c)).propose(payload);
+    const deadline = BigInt(NOW + 86_400);
+    await sim.as(carrying(sim, A, c)).propose(payload, undefined, deadline);
     const id = sim.proposalId(payload, c.salt);
-
-    // It is open, and it has no window — which is the whole of the guard.
     expect(sim.isOpen(id)).toBe(true);
     expect(sim.runWindow(id)).toBeUndefined();
 
-    // Now, and long after any run's window could have closed. Neither is a run.
-    await expect(sim.as(carrying(sim, A, c)).closeExpiredRun(id)).rejects.toThrow(/that is not a run/i);
-    await expect(
-      sim
-        .at(NOW + 10_000_000)
-        .as(carrying(sim, A, c))
-        .closeExpiredRun(id)
-    ).rejects.toThrow(/that is not a run/i);
-    sim.at(NOW);
-
-    // Still there to be approved, which is the thing that had to survive.
+    /* RED WHEN a governance proposal can be swept while it can still be carried out. */
+    for (const at of [NOW, Number(deadline) - 1]) {
+      await expect(sim.at(at).as(OUTSIDER).closeDeadProposal(id)).rejects.toThrow(
+        /that change can still be carried out; until its time passes only the signer who raised it can withdraw it/
+      );
+    }
     expect(sim.isOpen(id)).toBe(true);
+    /* RED WHEN an expired governance proposal stays open for want of its raiser. */
+    await sim.at(Number(deadline)).as(OUTSIDER).closeDeadProposal(id);
+    expect(sim.isOpen(id)).toBe(false);
+    expect(sim.ledger.approvals.member(id)).toBe(false);
+    sim.at(NOW);
   });
 
   it('refuses a run whose window ends before it opens', async () => {
@@ -471,16 +404,8 @@ describe('what a watcher learns from one payment', () => {
   });
 
   it('THE ATTACK: reading one payment off the chain does not let you claim the next payee', async () => {
-    /*
-     * Everything the first payment discloses is public: the proposal id, the
-     * root, the payee count, the salt, that payee's details and nonce, and the
-     * merkle path. **A path's level-0 sibling IS the neighbouring leaf's hash**,
-     * so a watcher genuinely holds payee 1's LEAF once payee 0 has been paid.
-     *
-     * If quoting a leaf were enough, they could mark the rest of the payroll
-     * paid and the account could not refuse them, because a contract cannot see
-     * its caller. This plays exactly that and expects a refusal.
-     */
+    /* The first payment discloses its path, whose level-0 sibling is payee 1's leaf: a watcher holds that leaf, so
+     * quoting a leaf must not be enough to claim it. */
     const c = govChange(21);
     const payments = runOf(2);
     const run = await approvedRun(sim, PAYROLL, payments, c);
@@ -491,11 +416,7 @@ describe('what a watcher learns from one payment', () => {
     const leafTheyCanSee = payoutLeafOf(payments[1]);
     expect(run.tree.leaves[1]).toBe(leafTheyCanSee);
 
-    /*
-     * And what they cannot do with it. They know the leaf; they do not know the
-     * (details, nonce) pair behind it, so every claim they can construct is a
-     * claim for a leaf that is not in the run.
-     */
+    /* Without the (details, nonce) behind the leaf, every claim a watcher can build names a leaf not in the run. */
     await expect(
       sim.as(carrying(sim, A, c)).recordPaymentFromVault({
         ...claimFor(run, payments, PAYROLL, c, 1),
@@ -506,7 +427,7 @@ describe('what a watcher learns from one payment', () => {
 
     // The real payee is still payable, which is the point: no denial of service.
     await sim.as(carrying(sim, A, c)).recordPaymentFromVault(claimFor(run, payments, PAYROLL, c, 1));
-    expect(sim.isOpen(run.id)).toBe(true);
+    expect(sim.isOpen(run.id)).toBe(false);
   });
 
   it('the right details with the wrong nonce is not a claim', async () => {
@@ -543,12 +464,7 @@ describe('what a watcher learns from one payment', () => {
   });
 
   it('the payee COUNT cannot be swapped either, so a run cannot be misreported', async () => {
-    /*
-     * The count is inside the payload the proposal id is computed from. Nothing
-     * counts down against it any more, but it is still what tells a
-     * client how many leaves a run has — so a run approved at one size and
-     * reported at another would be a dashboard lying about who is owed.
-     */
+    /* The payee count is in the payload the id is made from, so a run cannot be reported at another size than approved. */
     const c = govChange(24);
     const payments = runOf(4);
     const run = await approvedRun(sim, PAYROLL, payments, c);
@@ -577,21 +493,14 @@ describe('what a watcher learns from one payment', () => {
 
 describe('the tree the client builds', () => {
   it('agrees with the contract about what a leaf is', () => {
-    /*
-     * The client builds the tree the signers approve; the contract recomputes
-     * each leaf when it is claimed. Two derivations of one rule is the oldest
-     * failure here, so this pins that there is only one.
-     */
+    /* The client builds the tree the signers approve and the contract recomputes each leaf when claimed: one derivation. */
     const p = runOf(1, 300)[0];
     expect(payoutLeafOf(p)).toBe(hex(pureCircuits.payoutLeaf(fromHex(p.details), fromHex(p.nonce))));
   });
 
   it('refuses a run where two payees share a leaf, which is a reused nonce', () => {
-    /*
-     * The account cannot tell two identical leaves apart — from where it
-     * stands they are the same payment — so it refuses the second as a replay
-     * and one person is silently unpayable. Caught before anybody signs.
-     */
+    /* Two identical leaves are one payment to the account, so the second would be refused as a replay and one person never
+     * paid: refused before anybody signs. */
     const p = runOf(1, 500)[0];
     expect(() => payoutTreeOf([p, p])).toThrow(/same leaf|nonce has been reused/i);
   });
@@ -616,47 +525,8 @@ describe('the tree the client builds', () => {
   });
 });
 
-/**
- * THE SECOND ROUTE TO A RUN'S PROPOSAL ID, AND THE ONE LINE THAT
- * CLOSES IT.**
- *
- * ── THE FAILURE, WHICH IS THE HALF-PAID RUN REACHED FROM A NEW DIRECTION ─
- *
- * `propose` has two branches. The RUN branch builds the payload itself from the
- * parts and writes a `runWindow` row. The GOVERNANCE branch takes an opaque
- * payload hash and a vault VERBATIM and writes no window.
- *
- * `runPayload` is an EXPORTED PURE circuit, so any caller can evaluate it off
- * chain, and both branches take their salt from the same `proposalSalt()`
- * witness. So a signer calling the governance branch with
- * `payloadHash = runPayload(root, payees, opensAt, closesAt, 0n)` and a real vault
- * produced an id **bit-identical** to the run branch's, with the same
- * `openProposals` and `approvalCounts` rows — **and no window row at all.**
- *
- * `recordPayment` did not notice and paid: it recomputes the id the same way
- * and reads the run's bounds from its own arguments, not from the ledger.
- * `cancel` did notice and **failed open**: its guard is
- * `runWindow.member(id) ? blockTimeLt(…) : true`, so a missing row cancels
- * unconditionally. Sixty payees paid, the proposal cancelled, **the remaining
- * forty never payable from it** — the half-paid run exactly, available again
- * to any single signer.
- *
- * ── WHAT PINS IT, AND WHAT THIS BLOCK IS FOR ─────────────────────────────
- *
- * One assert in the governance branch:
- * `assert(disclose(vault) == noVault(), "a change to the company cannot name a
- * vault")`. **A mutation deletes it and the first test below must go red** —
- * that is the whole reason this block exists, and without it the line that
- * closes a live money-path hole would be pinned by nothing at all.
- *
- * The other three are not decoration. A refusal that refused everything would
- * satisfy the first test and break the product, so the second proves the
- * governance branch still works at `noVault()`; the third proves the run branch
- * is untouched; and the fourth is the mechanism itself — the difference in
- * `runWindow` that `cancel` and `closeExpiredRun` both read — asserted rather
- * than described, so a future change that gives governance a window row breaks
- * a test instead of a guarantee.
- */
+/** A run's id raised through the governance branch would carry no window row, so `cancel` could strand its unpaid
+ * payees: the governance branch refuses any vault. RED WHEN that assert goes. */
 describe('a run cannot be raised through the governance branch', () => {
   let sim: AccountSimulator;
   beforeEach(async () => {
@@ -672,21 +542,14 @@ describe('a run cannot be raised through the governance branch', () => {
   };
 
   it('THE SECOND ROUTE TO A RUN ID: a governance proposal that names a vault is refused', async () => {
-    /*
-     * **THIS IS THE MUTATION TARGET'S TEST.** Delete the assert and this call
-     * resolves — the id lands, `recordPayment` will pay against it, and
-     * `cancel` will strand whoever is left.
-     *
-     * The payload is a REAL run's, built the same way `approvedRun` builds one,
-     * because the attack is not "an odd value in the vault slot" — it is a run
-     * arriving through the branch that writes no window.
-     */
+    /* RED WHEN the governance branch's vault assert is deleted: a real run's payload, raised through governance with a
+     * vault, lands with no window row. */
     const { payload } = runPayloadFor(runOf(3, 40));
     const c = govChange(140);
     await expect(sim.as(carrying(sim, A, c)).propose(payload, PAYROLL)).rejects.toThrow(
       /a change to the company cannot name a vault/
     );
-    expect(sim.ledger.openProposals.size()).toBe(0n);
+    expect(sim.ledger.proposals.size()).toBe(0n);
   });
 
   it('and it is refused for ANY vault, not only the one a run would name', async () => {
@@ -697,21 +560,18 @@ describe('a run cannot be raised through the governance branch', () => {
     await expect(sim.as(carrying(sim, A, c)).propose(payload, TREASURY)).rejects.toThrow(
       /a change to the company cannot name a vault/
     );
-    expect(sim.ledger.openProposals.size()).toBe(0n);
+    expect(sim.ledger.proposals.size()).toBe(0n);
   });
 
   it('THE POSITIVE CONTROL: governance still works, and still gets no window row', async () => {
-    /*
-     * A refusal that refused every governance proposal would satisfy the two
-     * tests above and take every signer change and threshold change with it.
-     * The assertion is on the LEDGER rather than on the call not throwing.
-     */
+    /* A refusal of every governance proposal would satisfy the tests above, so this reads the ledger: governance still
+     * works at `noVault()`. */
     const c = govChange(142);
     const payload = invitePayloadFor(privateStateFor(7));
     await sim.as(carrying(sim, A, c)).propose(payload);
     const id = sim.proposalId(payload, c.salt);
     expect(sim.isOpen(id)).toBe(true);
-    /* The absence `cancel` and `closeExpiredRun` both read, asserted. */
+    /* The absence `cancel` and `closeDeadProposal` both read, asserted. */
     expect(sim.runWindow(id)).toBeUndefined();
   });
 
@@ -724,25 +584,8 @@ describe('a run cannot be raised through the governance branch', () => {
   });
 });
 
-/**
- * **A RUN NAMES THE VAULT THAT WILL PAY IT.** The mirror of the block above:
- * that one made the governance branch refuse a vault, and this makes the run
- * branch refuse the ABSENCE of one.
- *
- * **WHAT THE ASSERT IS FOR.** A run raised at `noVault()` is well formed in every
- * other respect — it takes its `openProposals`, `approvalCounts` and `runWindow`
- * rows, it collects approvals and it costs a fee — **and no vault can ever pay
- * it**, because both of `Vault.compact`'s payout paths hand `recordPayment`
- * `disclose(kernel.self().bytes)` (`:599`, `:772`) and `noVault()` is the hash of
- * a domain string no address can equal.
- *
- * **THIS IS NOT THE STRANDED-RUN FAILURE AND THE BLOCK SAYS SO SO THAT NOBODY
- * READS IT AS ONE.** That one is raised through the GOVERNANCE branch, which
- * writes no window; a run refused here has one, so it is cancellable and
- * sweepable. What this costs is a burnt fee and a wasted approval round. What
- * it is worth is that three TypeScript sites refused this sequence and NOTHING
- * on chain did.
- */
+/** A run names the vault that will pay it: a run raised at `noVault()` would collect approvals and a fee and no vault
+ * could ever pay it, since a vault hands its own address. */
 describe('a run cannot be raised at the no-vault sentinel', () => {
   let sim: AccountSimulator;
   beforeEach(async () => {
@@ -752,11 +595,7 @@ describe('a run cannot be raised at the no-vault sentinel', () => {
   const NO_VAULT = pureCircuits.noVault();
 
   it('A RUN NAMES A VAULT: a run raised at the no-vault sentinel is refused', async () => {
-    /*
-     * **THIS IS THE MUTATION TARGET'S TEST.** Delete the assert and this call
-     * resolves — the run lands, signers approve it, the fee is paid, and it is
-     * discovered on payday by a vault that cannot recompute its id.
-     */
+    /* RED WHEN the run branch's no-vault assert is deleted: the run lands and is found on payday unpayable. */
     const tree = payoutTreeOf(runOf(3, 70));
     const c = govChange(150);
     await expect(
@@ -768,7 +607,7 @@ describe('a run cannot be raised at the no-vault sentinel', () => {
         vault: NO_VAULT
       })
     ).rejects.toThrow(/this proposal must name the vault it is for/);
-    expect(sim.ledger.openProposals.size()).toBe(0n);
+    expect(sim.ledger.proposals.size()).toBe(0n);
     expect(
       sim.runWindow(
         sim.proposalId(pureCircuits.runPayload(fromHex(tree.root), tree.payees, OPENS, CLOSES, 0n), c.salt, NO_VAULT)
@@ -777,13 +616,7 @@ describe('a run cannot be raised at the no-vault sentinel', () => {
   });
 
   it('and the harness default is the same call: an OMITTED vault is refused too', async () => {
-    /*
-     * `contracts/test/simulator.ts:659` defaults an omitted vault to
-     * `NO_VAULT`. No caller in this repository omits one, so that line is a
-     * path to exactly the proposal above that has never been walked. It is
-     * walked here, because a default nothing exercises is a default nothing
-     * notices changing.
-     */
+    /* The simulator's `proposeRun` defaults an omitted vault to `NO_VAULT`; no caller omits one, so that path is walked here. */
     const tree = payoutTreeOf(runOf(2, 80));
     const c = govChange(151);
     await expect(
@@ -794,15 +627,11 @@ describe('a run cannot be raised at the no-vault sentinel', () => {
         until: CLOSES
       })
     ).rejects.toThrow(/this proposal must name the vault it is for/);
-    expect(sim.ledger.openProposals.size()).toBe(0n);
+    expect(sim.ledger.proposals.size()).toBe(0n);
   });
 
   it('THE POSITIVE CONTROL: a run that names a real vault still lands, and still writes its window', async () => {
-    /*
-     * An assert that refused EVERY run would satisfy both cases above and take
-     * the whole payout path with it. The assertion is on the LEDGER rather than
-     * on the call not throwing.
-     */
+    /* An assert refusing every run would satisfy both cases above, so this reads the ledger: a run with a vault lands. */
     const c = govChange(152);
     const run = await approvedRun(sim, PAYROLL, runOf(3, 90), c);
     expect(sim.isOpen(run.id)).toBe(true);
@@ -810,11 +639,7 @@ describe('a run cannot be raised at the no-vault sentinel', () => {
   });
 
   it('THE OTHER POSITIVE CONTROL: the governance branch still takes noVault(), which is the whole point of the mirror', async () => {
-    /*
-     * The two asserts are opposite comparisons against the same constant in the
-     * two branches of one circuit. A reader who muddles them breaks governance
-     * rather than runs, and nothing else in this file would go red.
-     */
+    /* The two asserts are opposite comparisons against one constant in one circuit: muddling them breaks governance. */
     const c = govChange(153);
     const payload = invitePayloadFor(privateStateFor(11));
     await sim.as(carrying(sim, A, c)).propose(payload);
@@ -824,72 +649,16 @@ describe('a run cannot be raised at the no-vault sentinel', () => {
   });
 });
 
-/**
- * **THE ROOT THAT COMES BACK THIRTY-ONE BYTES.**
- *
- * ── THE DEFECT ───────────────────────────────────────────────────────────
- *
- * `rehash().root()` hands back a FIELD ELEMENT and the runtime encodes one
- * MINIMALLY. A root whose top byte is zero — **about one run in 256** — arrived
- * thirty-one bytes long, and both places in `payout-tree.ts` that turned that
- * value into bytes took it as it came. A mutation run hit it, because a
- * fixture had just been added that produced one for the first time.
- *
- * ── AND IT IS LOUD, WHICH IS NOT HOW IT WAS FIRST DESCRIBED ──────────────
- *
- * **IT WAS FIRST DESCRIBED AS HAVING A QUIET HALF** in which a short root
- * reaches `recordPayment`'s `merkleTreePathRoot(path) == root` and is silently
- * read as *"that payee is not in the approved run"*. **It cannot reach it.**
- * Every generated binding checks the length before the circuit runs —
- * `recordPayment`'s at `contracts/managed/contract/index.js:610` — so the run
- * cannot be raised and could not be claimed if it were. The last test below
- * pins that, and the *quiet half* is a state this system cannot reach.
- *
- * ── SO WHAT IS THIS BLOCK ACTUALLY GUARDING ──────────────────────────────
- *
- * **THE OBVIOUS-LOOKING FIX.** A root padded at the FRONT is thirty-two bytes:
- * every binding accepts it, `proposeRun` writes it, the signers approve it, and
- * **then every payee of a perfectly good run is refused — after the approvals
- * were collected and the fees paid.** That failure is silent where the one the
- * row described is not, and **no assertion about length or agreement reaches
- * it**: only paying a run on chain does. That is why the two chain tests below
- * are not decoration.
- *
- * ── AND WHY THE INPUTS ARE WRITTEN OUT ───────────────────────────────────
- *
- * Every fixture in this repository is deterministic, and none had produced a
- * zero top byte until `runOf(3, 50)` was added. **A one-in-256 defect over a
- * fixed corpus is invisible until the corpus moves** — so this block does not
- * lean on a corpus. Its inputs are written out by value and it ASSERTS the
- * properties it depends on, because a fixture that quietly stops having one is
- * a test that quietly stops testing.
- */
+/** A run whose root's top byte is zero, about one in 256, raises and pays like any other. Its inputs are written out
+ * by value and their property asserted, since no fixed corpus produces one reliably. */
 describe('a run whose root has a zero top byte', () => {
   let sim: AccountSimulator;
   beforeEach(async () => {
     sim = await liveAccount();
   });
 
-  /**
-   * **PINNED BY VALUE, AND HERE IS HOW IT WAS FOUND**, so the next person can
-   * do it again. Three-payee runs were enumerated whose details and nonces are
-   * a counter written big-endian into the last four bytes of thirty-two —
-   * `details = n, n+1, n+2` and `nonce = n+1e6, n+2e6, n+3e6` — over
-   * `n = 0…3999`, and collected every `n` whose root came back sixty-two hex
-   * characters instead of sixty-four. The first was `n = 114`.
-   *
-   * **ENUMERATED AGAIN WHEN THE ROOT BECAME A SUM TREE'S**, over the same family
-   * at `payoutTreeOf`'s amounts and token, collecting every `n` whose root's
-   * last byte is zero. The first was `n = 121`. **ENUMERATED A THIRD TIME WHEN
-   * AN ASSET BECAME ITS LEDGER TOKEN**, at the fixture token `payoutTreeOf`
-   * now defaults to: **the first was `n = 6`, and these are its six values
-   * written out.** The root is now the contract's `sumRootOf`, typed
-   * `Bytes<32>`, so it cannot come back short; what this block still guards is
-   * that a root whose top byte is zero raises and pays like any other.
-   *
-   * `runOf` is deliberately not called: a fixture somebody can edit is a
-   * fixture that can lose the one property this block exists for, silently.
-   */
+  /** Found by enumerating three-payee runs with details n, n+1, n+2 and nonces n+1e6, n+2e6, n+3e6 (big-endian in the
+   * last four bytes) at `payoutTreeOf`'s amounts and token: the first with a zero top byte was n = 6. */
   const ZERO_TOP_BYTE: PayoutLeafInput[] = [
     {
       details: '0000000000000000000000000000000000000000000000000000000000000006',
@@ -905,12 +674,8 @@ describe('a run whose root has a zero top byte', () => {
     }
   ];
 
-  /**
-   * **THE CONTROL, AND IT IS THE SAME FAMILY AT `n = 7`**: a value that
-   * enumeration examined and did NOT collect. It is here because a fix that
-   * padded only when short and mangled every other root would satisfy every
-   * assertion about the case above it.
-   */
+  /** The control, the same family at n = 7: a fix that padded short roots and mangled every other would pass the case
+   * above and fail here. */
   const ORDINARY: PayoutLeafInput[] = [
     {
       details: '0000000000000000000000000000000000000000000000000000000000000007',
@@ -928,27 +693,15 @@ describe('a run whose root has a zero top byte', () => {
 
   it('THE DEFECT: the root is thirty-two bytes, and the input still has a zero top byte', () => {
     const tree = payoutTreeOf(ZERO_TOP_BYTE);
-    /*
-     * The second assertion is the guard on the first. `endsWith('00')` IS the
-     * zero-top-byte property under a little-endian encoding, so an edit that
-     * costs this fixture its property turns this test red rather than turning
-     * it into a second copy of the ordinary case below.
-     */
+    /* The second assertion guards the first: `endsWith('00')` is the zero-top-byte property in little-endian, so an
+     * edit that loses it turns this red. */
     expect(tree.root).toHaveLength(64);
     expect(tree.root.endsWith('00')).toBe(true);
   });
 
   it('AND AT THE OTHER SITE: rootOfLeaves pads it the same way, byte for byte', () => {
-    /*
-     * `rootOfLeaves` starts from the hashes and exists to prove a status view
-     * describes the run it thinks it does.
-     *
-     * **THE LENGTH ASSERTION IS THE ONE THAT FAILS, NOT THE EQUALITY**, and
-     * they are adjacent for that reason. Under the defect BOTH sites computed
-     * short and agreed with each other perfectly — that agreement is what let
-     * it live. Dropping the length line as redundant would leave a tautology
-     * behind.
-     */
+    /* `rootOfLeaves` starts from the hashes, to prove a status view describes its run: the length is checked beside
+     * the equality, since two short roots agree with each other. */
     const tree = payoutTreeOf(ZERO_TOP_BYTE);
     expect(rootOfTestLeaves(tree.leaves)).toHaveLength(64);
     expect(rootOfTestLeaves(tree.leaves)).toBe(tree.root);
@@ -963,15 +716,8 @@ describe('a run whose root has a zero top byte', () => {
   });
 
   it('THE END THE PADDING GOES ON: the run raises AND every payee is paid from it', async () => {
-    /*
-     * **THE ASSERTION THAT COULD NOT BE MADE IN THE CLIENT ALONE, and the only
-     * one here that catches a front-padded root.** Raising the run exercises
-     * the length the bindings check. PAYING exercises what no length check
-     * reaches: `recordPayment` recomputes `merkleTreePathRoot(path)` and
-     * compares it against the root the proposal was approved for, so thirty-two
-     * bytes of the WRONG value gets this far and is refused for every payee of
-     * a run that is otherwise perfectly good.
-     */
+    /* Paying the run, not only raising it: `recordPaymentFromVault` recomputes the root from the path, so a front-padded root
+     * would raise and then refuse every payee. */
     const c = govChange(150);
     const run = await approvedRun(sim, PAYROLL, ZERO_TOP_BYTE, c);
     expect(run.tree.root).toHaveLength(64);
@@ -987,12 +733,7 @@ describe('a run whose root has a zero top byte', () => {
   });
 
   it('THE CONTROL GOES TO THE CHAIN TOO, so this block does not lean on the rest of the file', async () => {
-    /*
-     * Without this, a change that mangled full-length roots while leaving short
-     * ones alone would be caught only by the `runOf`-built runs elsewhere in
-     * this file — which is exactly the corpus coupling the preamble above
-     * argues against.
-     */
+    /* The ordinary root on chain too, so a change mangling full-length roots is caught here. */
     const c = govChange(152);
     const run = await approvedRun(sim, PAYROLL, ORDINARY, c);
     expect(run.tree.root.endsWith('00')).toBe(false);
@@ -1005,17 +746,8 @@ describe('a run whose root has a zero top byte', () => {
   });
 
   it('THE CORRECTION: a short root is refused at BOTH doors, so no quiet path ever existed', async () => {
-    /*
-     * **THIS PINS A CLAIM THAT WAS FIRST RECORDED WRONG.** The defect was
-     * written up as one where a thirty-one-byte root reaches
-     * `merkleTreePathRoot(path) == root` and is silently misread. Every
-     * generated binding checks the length first — so `runPayload` refuses, and
-     * `recordPayment` refuses in the same way rather than paying attention to
-     * the merkle comparison at all.
-     *
-     * The run is raised with the CORRECT root and only the claim is shortened,
-     * so what is under test is the door and not the proposal.
-     */
+    /* A short root never reaches the circuit: every generated binding checks the length first, so `runPayload` and
+     * `recordPaymentFromVault` both refuse it. */
     const c = govChange(151);
     const run = await approvedRun(sim, PAYROLL, ZERO_TOP_BYTE, c);
     const short = fromHex(run.tree.root).slice(0, 31);
@@ -1027,5 +759,100 @@ describe('a run whose root has a zero top byte', () => {
         .as(carrying(sim, A, c))
         .recordPaymentFromVault({ ...claimFor(run, ZERO_TOP_BYTE, PAYROLL, c, 0), root: short })
     ).rejects.toThrow(/Bytes<32>/);
+  });
+});
+
+describe('a proposal opens within its limits and closes once', () => {
+  let sim: AccountSimulator;
+  beforeEach(async () => {
+    sim = await liveAccount();
+    await sim.adoptVault(PAYROLL, [A, B]);
+  });
+  const LIFE = Number(pureCircuits.governanceLife());
+  const CAP = Number(pureCircuits.runWindowCap());
+  const raiseRun = (c: Change, payees: number, until: bigint) => {
+    const tree = payoutTreeOf(runOf(Math.max(payees, 1)));
+    return sim
+      .as(carrying(sim, A, c))
+      .proposeRun({ root: fromHex(tree.root), payees: BigInt(payees), from: OPENS, until, vault: PAYROLL });
+  };
+
+  it('a change to the company is raised to be decided within its life, and not carried out after its deadline', async () => {
+    const payload = pureCircuits.setThresholdPayload(1n);
+    /* RED WHEN a governance raise may set a deadline past its life from the chain's time. */
+    await expect(
+      sim.as(carrying(sim, A, govChange(51))).propose(payload, undefined, BigInt(NOW + LIFE + 1))
+    ).rejects.toThrow(/a change to the company must be decided within 7 days of being raised/);
+    const c = govChange(52);
+    const deadline = BigInt(NOW + LIFE);
+    await sim.as(carrying(sim, A, c)).propose(payload, undefined, deadline);
+    const id = sim.proposalId(payload, c.salt);
+    await sim.as(carrying(sim, B, c)).approve(id);
+    /* RED WHEN an approved governance proposal is carried out at or after its deadline. */
+    await expect(
+      sim
+        .at(Number(deadline))
+        .as(carrying(sim, A, c))
+        .setThreshold(1n, id)
+    ).rejects.toThrow(/the time to carry out this change has passed/);
+    await sim
+      .at(Number(deadline) - 1)
+      .as(carrying(sim, A, c))
+      .setThreshold(1n, id);
+    expect(sim.ledger.threshold).toBe(1n);
+    sim.at(NOW);
+  });
+
+  it("a run's window closes within its cap of the chain's time at the raise, and a run pays somebody", async () => {
+    /* RED WHEN a run may be raised with a window closing past the cap. */
+    await expect(raiseRun(govChange(53), 2, BigInt(NOW + CAP + 1))).rejects.toThrow(
+      /a run's payment window must close within 28 days of when it is raised/
+    );
+    await raiseRun(govChange(54), 2, BigInt(NOW + CAP));
+    /* RED WHEN a run of nobody may be raised. */
+    await expect(raiseRun(govChange(55), 0, CLOSES)).rejects.toThrow(
+      /this proposal names nobody to pay and nothing to set up/
+    );
+  });
+
+  it('the open runs are counted once each way: raised, then withdrawn, swept or paid out', async () => {
+    const start = sim.ledger.openRuns;
+    const cancelled = await approvedRun(sim, PAYROLL, runOf(2), govChange(56), {
+      from: BigInt(NOW + 86_400),
+      until: BigInt(NOW + 172_800)
+    });
+    const swept = await approvedRun(sim, PAYROLL, runOf(2, 10), govChange(57));
+    const c = govChange(58);
+    const paid = await approvedRun(sim, PAYROLL, runOf(1, 20), c);
+    await sim.as(carrying(sim, A, govChange(59))).propose(pureCircuits.setThresholdPayload(1n));
+    /* RED WHEN a governance proposal is counted as a run, or a run is not. */
+    expect(sim.ledger.openRuns).toBe(start + 3n);
+    await sim.as(carrying(sim, A, govChange(56))).cancel(cancelled.id);
+    /* One of its two payees paid first, so the sweep closes a run that began paying. */
+    await sim
+      .as(carrying(sim, A, govChange(57)))
+      .recordPaymentFromVault(claimFor(swept, runOf(2, 10), PAYROLL, govChange(57), 0));
+    expect(sim.ledger.paying.member(swept.id)).toBe(true);
+    await sim.at(Number(CLOSES)).closeDeadProposal(swept.id);
+    sim.at(NOW);
+    await sim.as(carrying(sim, A, c)).recordPaymentFromVault(claimFor(paid, runOf(1, 20), PAYROLL, c, 0));
+    /* RED WHEN a close leaves the count behind, or lowers it twice. */
+    expect(sim.ledger.openRuns).toBe(start);
+    for (const run of [cancelled, swept, paid]) {
+      expect([
+        sim.ledger.proposals.member(run.id),
+        sim.ledger.proposalState.member(run.id),
+        sim.ledger.approvals.member(run.id),
+        sim.ledger.approvalCounts.member(run.id),
+        sim.ledger.uses.member(run.id),
+        sim.ledger.paying.member(run.id)
+      ]).toEqual([false, false, false, false, false, false]);
+    }
+    /* RED WHEN a closed run can be closed a second time. */
+    await expect(sim.at(Number(CLOSES)).closeDeadProposal(swept.id)).rejects.toThrow(
+      /there is no open proposal with that id/
+    );
+    sim.at(NOW);
+    expect(sim.ledger.openRuns).toBe(start);
   });
 });

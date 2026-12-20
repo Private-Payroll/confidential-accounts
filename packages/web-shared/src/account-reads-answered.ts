@@ -1,8 +1,10 @@
-/**
- * **WHAT THE COMPANY ACCOUNT'S OWN FUNCTIONS SAY, WORKED OUT IN THE VAULT WORKER**: its company-wide value and
- * policy bar key, a spending policy's keys, a proposal's identity, a period's total, the anchor heads and seat
- * openings, and where a run's charge and the last recovery stand in a state the page handed in.
- */
+/** The vault worker's answers worked out by the company account's own functions, over a state the page handed in. */
+import { fromHex, type Hex, HEX64, toHex } from '../../../src/core/crypto.js';
+import { messageOf } from '../../../src/core/what-was-thrown.js';
+import { payKeyWrapsIn } from '../../../src/midnight/pay-key-wraps.js';
+import { sealingKeyOf } from '../../../src/midnight/vault-start.js';
+import { fromBase64 } from './base64-bytes.js';
+import { bytesOf, hexOf } from './governance-payload.js';
 import {
   anchorHeadsAfter,
   anchorTagIn,
@@ -12,8 +14,7 @@ import {
   spendingPolicyKeysOf,
   vouchedRunIdentityOf
 } from './governed-call-builder.js';
-import { periodTotalOf, runChargeStandingOf } from './run-charge-builder.js';
-import { fromBase64 } from './base64-bytes.js';
+import { runChargeStandingOf } from './run-charge-builder.js';
 import type { VaultBuilderDeps } from './vault-builder.js';
 import type { SpendingPolicyKeysAsked, SpendingPolicyKeysMade, VaultAnswer, VaultAsk } from './vault-worker-client.js';
 import type { WorkerDeps } from './vault-worker-deps.js';
@@ -23,8 +24,15 @@ const keysMadeOf = (d: WorkerDeps, pair: SpendingPolicyKeysAsked): SpendingPolic
   try {
     return { keys: spendingPolicyKeysOf(d, pair) };
   } catch (e) {
-    return { refused: String((e as Error)?.message ?? e) };
+    return { refused: messageOf(e) };
   }
+};
+
+/** Thirty-two bytes of a pay-key ask, or refused by name. */
+const payKeyBytesOf = (name: string, value: string): Uint8Array => {
+  if (!HEX64.test(value))
+    throw new Error(`the ${name} asked about is not thirty-two bytes, so nothing was worked out.`);
+  return fromHex(value as Hex);
 };
 
 /** The asks the account's own functions answer; any other ask is answered elsewhere, so this gives undefined. */
@@ -35,28 +43,43 @@ export const accountReadsAnswered = async (
 ): Promise<VaultAnswer | undefined> => {
   switch (ask.ask) {
     case 'company-wide': {
-      const v = (d.accountPure as unknown as { companyWide(): Uint8Array }).companyWide();
-      return {
-        id: ask.id,
-        ok: true,
-        ask: 'company-wide',
-        value: Array.from(v, (b) => b.toString(16).padStart(2, '0')).join('')
-      };
+      return { id: ask.id, ok: true, ask: 'company-wide', value: hexOf(d.accountPure.companyWide()) };
     }
     case 'policy-bar-key': {
-      const { policyBarKey } = d.accountPure as unknown as { policyBarKey?: () => Uint8Array };
+      const { policyBarKey } = d.accountPure;
       if (typeof policyBarKey !== 'function') {
         throw new Error(
           "this device was not given the account's function for the key its policy bar is kept under, so nothing was read."
         );
       }
-      const v = policyBarKey();
-      return {
-        id: ask.id,
-        ok: true,
-        ask: 'policy-bar-key',
-        value: Array.from(v, (b) => b.toString(16).padStart(2, '0')).join('')
-      };
+      return { id: ask.id, ok: true, ask: 'policy-bar-key', value: hexOf(policyBarKey()) };
+    }
+    case 'retired-seat-keys': {
+      const { retiredSeatKeyOf } = d.accountPure;
+      if (typeof retiredSeatKeyOf !== 'function') {
+        throw new Error(
+          "this device was not given the account's function for where it records a seat's retirement, so nothing was read."
+        );
+      }
+      const keys = ask.seats.map((seat) => hexOf(retiredSeatKeyOf(bytesOf('seat', seat))));
+      return { id: ask.id, ok: true, ask: 'retired-seat-keys', keys };
+    }
+    case 'sealing-keys': {
+      const account = d.accountLedger(d.runtimeState.deserialize(fromBase64(ask.accountState)).data);
+      const keys = ask.seats.map((seat) => sealingKeyOf(account, seat));
+      return { id: ask.id, ok: true, ask: 'sealing-keys', keys: keys.map((k) => (k === null ? null : toHex(k))) };
+    }
+    case 'pay-key-wraps': {
+      const account = d.accountLedger(d.runtimeState.deserialize(fromBase64(ask.accountState)).data);
+      return { id: ask.id, ok: true, ask: 'pay-key-wraps', wraps: payKeyWrapsIn(account) };
+    }
+    case 'pay-key-commitment': {
+      const value = hexOf(d.accountPure.payKeyCommitmentOf(payKeyBytesOf('pay key', ask.key)));
+      return { id: ask.id, ok: true, ask: 'pay-key-commitment', value };
+    }
+    case 'pay-key-linked-from': {
+      const earlier = d.accountPure.earlierSecretOf(payKeyBytesOf('link', ask.link), payKeyBytesOf('pay key', ask.key));
+      return { id: ask.id, ok: true, ask: 'pay-key-linked-from', value: hexOf(earlier) };
     }
     case 'spending-policy-keys':
       return { id: ask.id, ok: true, ask: 'spending-policy-keys', keys: ask.pairs.map((pair) => keysMadeOf(d, pair)) };
@@ -64,13 +87,6 @@ export const accountReadsAnswered = async (
       return { id: ask.id, ok: true, ask: 'proposal-identity', identity: identityOfAChange(d, ask.change, ask.salt) };
     case 'vouched-run-identity':
       return { id: ask.id, ok: true, ask: 'vouched-run-identity', chainId: vouchedRunIdentityOf(d, ask.run) };
-    case 'period-total':
-      return {
-        id: ask.id,
-        ok: true,
-        ask: 'period-total',
-        spent: periodTotalOf(d, { accountState: fromBase64(ask.accountState), ask: ask.total }).toString()
-      };
     case 'anchor-heads':
       return {
         id: ask.id,

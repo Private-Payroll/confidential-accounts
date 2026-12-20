@@ -6,12 +6,10 @@ import type { DirectoryEntryStatement } from 'midnight-identity/profile/records-
 
 import type { Payee } from '../midnight/payee-address.js';
 import type { PaymentFacts } from '../midnight/payout-tree.js';
-import type { PayoutSeed, PayRecord } from '../midnight/run-keys.js';
+import type { PayRecord } from '../midnight/run-keys.js';
 import type { SkipRegister } from '../midnight/run-skips.js';
-import type { Hex, Sealed } from './crypto.js';
-
-export type { PayoutSeed };
 import type { AssetId, LedgerForm } from './assets.js';
+import type { Hex, Sealed } from './crypto.js';
 import type { InvitationKind } from './invitation.js';
 import type { AddressSource } from './ledger.js';
 import type { WiringName } from './provenance.js';
@@ -191,13 +189,8 @@ export interface StateBlinding {
    */
   assetBlinding: Hex;
   /**
-   * The secrets each run's per-payee nonces and blindings come from, one per key epoch, readable by every signer.
-   * A rotation appends and keeps the old ones, so a run raised under an old seed can still be finished.
-   */
-  payoutSeeds: PayoutSeed[];
-  /**
-   * The key every payment's nonce is derived from, with who is paid and for which month; the account refuses a second.
-   * Never regenerated, not even by a rotation: a new key would give a month already paid a new nonce.
+   * The company's first pay key (epoch 0), which epoch 0's nonces and payout seed come from.
+   * Each later epoch's key is on the chain; a month paid under one key is found under it at every approval and payment.
    */
   payRecordKey?: Hex;
 }
@@ -276,13 +269,6 @@ export interface Proposal {
   txRef?: string;
 }
 
-/** One seat's signature over a removal's retirement, for the directory version it names. */
-export interface RetirementSignature {
-  signedFor: number;
-  publicKey: Hex;
-  signature: Hex;
-}
-
 /**
  * A proposal as the server holds it: who, what and how much are sealed, since the chain hides who approved.
  * Readable: the routing ids, the status, the digest, the chain id and the public txRef.
@@ -310,8 +296,6 @@ export interface SealedProposal {
   pays?: Hex;
   /** kind, summary, sealedPayload, proposedBy, approvals[], blockedReason. */
   sealed: Sealed;
-  /** Each approving seat's signature over a removal's retirement, stored as handed in; every device checks them itself. */
-  retirementSignatures?: RetirementSignature[];
   /** Which ledger wrote this record, written once; absent means not known, never read as a chain's. */
   wiring?: WiringName | null;
 }
@@ -470,6 +454,8 @@ export interface Employee {
    * A signer's device finds a person's slip by it to seal their receipt. Absent on a run drawn before it was kept.
    */
   slip?: number | null;
+  /** The digest of this person's payslip, which their payment's blinding is folded with; absent when they get none. */
+  payslipDigest?: Hex;
   /** What actually moves for this person on this run, and in what. */
   asset: AssetId;
   amount: bigint;
@@ -554,10 +540,10 @@ export interface RunPayout {
   /** The identifier the leg's per-payee secrets came from, stored so a changed composing rule cannot strand an approved run. */
   runId: string;
   /**
-   * The generation of the payout seed this leg was raised under.
-   * A rebuild with the current generation instead makes every payment of an approved run refused, naming no cause.
+   * The chain epoch of the pay key this leg was raised under, which its payout seed and nonces come from.
+   * A rebuild under any other epoch's key makes every payment of an approved run refused, naming no cause.
    */
-  epoch: number;
+  payKeyEpoch: number;
   /**
    * The company's account address when this leg was raised, where its payments are recorded and its receipts point.
    * Kept per leg as a company can move between legs; absent on legs raised before receipts, whose receipts name no payment.
@@ -614,8 +600,8 @@ export interface Proposal {
 }
 
 /**
- * Another attempt at paying some of a leg's people, kept on the leg it retries and built from the leg's own secrets.
- * Each person's leaf is the one they had, so whichever attempt pays them first is the only one that can.
+ * Another attempt at paying some of a leg's people, kept on the leg it retries, under the newest pay key when raised.
+ * Under the leg's key each leaf is the one they had; under a newer one, approvals read every epoch's payments first.
  */
 interface RunRetry {
   /**
@@ -634,6 +620,10 @@ interface RunRetry {
   vault: Hex;
   /** The approvals the attempt's own total needs under its vault's policy, bound into its identity. Absent is zero. */
   required?: bigint;
+  /** The chain epoch of the pay key this attempt was raised under: the leg's, or a newer one after a rotation. */
+  payKeyEpoch: number;
+  /** This attempt's own leaves, in its tree's order: the leg's for these people under the leg's key, new ones under a newer key. */
+  leaves: Hex[];
   /** The proposal this attempt was raised as; absent between writing it down and the raise returning. */
   proposalId?: string;
   proposedBy: string;
@@ -698,6 +688,8 @@ export interface AccountOpeningRecord {
   /** The founding signer's seat, as sixty-four lower-case hex characters. */
   foundingLeaf: string;
   companyLabel: string;
+  /** The account's constructor commitment, as the founding device made it from the company's first pay key. */
+  payKeyCommitment: string;
 }
 
 /**
@@ -712,11 +704,12 @@ export interface AccountDeploy {
   foundingKey: { tag: string; value: string };
   /** The deploy, proven, as base64; empty once the account is finished and only its digest is kept. */
   deploy: string;
-  /** The second step, the insert of the rest of the account's circuits, signed by that key, as base64; empty once finished. */
-  insert: string;
+  /** Each later step, an insert of the account's remaining circuits signed by that key, as base64, in step order; empty
+   * once finished. */
+  inserts: string[];
   /** The sha256 of the deploy's base64 text, as hex, kept in place of the bytes once the account is finished. */
   deployDigest?: string;
-  /** The sha256 of the second step's base64 text, as hex, kept in place of the bytes once the account is finished. */
-  insertDigest?: string;
+  /** The sha256 of each later step's base64 text, as hex, kept in place of the bytes once the account is finished. */
+  insertDigests?: string[];
   recordedAt: string;
 }

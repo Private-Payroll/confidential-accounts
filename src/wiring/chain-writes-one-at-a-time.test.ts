@@ -1,18 +1,20 @@
-/**
- * **WRITES OVER ONE FEE PAYER RUN ONE AT A TIME.**
- *
- * The fee payer keeps whose transaction it is paying for, and what it expected
- * to pay, on itself. Two writes at once would share both, and the fee record
- * for the first would name the second company: wrong rather than absent, and
- * not recoverable from a shielded transaction afterwards.
- */
-import { describe, it, expect } from 'vitest';
-import { ChainLedger } from './chain.js';
-import { WalletFeeSponsor, type SponsorWallet } from '../midnight/sponsor.js';
+/** Writes over one fee payer run one at a time: the fee payer keeps whose transaction it pays for on itself, so two at
+ * once would file the first company's fee against the second, wrongly and beyond recovery from a shielded transaction. */
+import { NETWORK } from 'midnight-identity/network';
+import { describe, expect, it } from 'vitest';
+
+import type { AccountOpening } from '../core/ledger.js';
+import { sponsorWalletStandIn } from '../midnight/fee-payer-stand-ins.test-support.js';
+import type { FeeSponsor } from '../midnight/ledger.js';
+import { WalletFeeSponsor } from '../midnight/sponsor.js';
 import type { SponsoredFee } from '../midnight/sponsored-fees.js';
+import { aLedgerUnderneath } from '../testing/a-ledger-underneath-answering-only-what-a-test-hands-it.js';
+import { theCompiledAccount } from '../testing/account-providers-a-test-hands.js';
+import { ChainLedger, type LedgerUnderneath } from './chain.js';
 import type { Deployment } from './deployment.js';
 import type { WriteCapability } from './write-capability.js';
-import { NETWORK } from 'midnight-identity/network';
+
+const COMPILED = await theCompiledAccount();
 
 const DEPLOYMENT: Deployment = {
   network: NETWORK,
@@ -24,84 +26,93 @@ const DEPLOYMENT: Deployment = {
   sealedStateRoot: '/nowhere/.midnight/sealed',
   privateStateId: `confidential-accounts-${NETWORK}`,
   zkConfigPath: '/nowhere/contracts/managed',
-  vaultZkConfigPath: '/nowhere/contracts/managed-vault',
+  vaultZkConfigPath: '/nowhere/contracts/managed-vault'
 };
 
-const capabilityWith = (sponsor: WriteCapability['sponsor']): WriteCapability => ({
-  maintenanceAuthority: { kind: 'unmaintainable' } as never,
-  compiled: { it: 'is here' },
+const capabilityWith = (sponsor: FeeSponsor): WriteCapability => ({
+  maintenanceAuthority: { kind: 'unmaintainable' },
+  compiled: COMPILED,
   customer: {
     coinPublicKey: () => 'not-a-secret: a test literal',
     encryptionPublicKey: () => 'not-a-secret: a test literal',
-    balanceOwnLegs: async (tx: unknown) => tx,
-    release: async () => {},
-  } as WriteCapability['customer'],
+    balanceOwnLegs: async (tx) => tx,
+    release: async () => undefined
+  },
   sponsor,
-  storagePassword: async () => 'not-a-secret: a test literal',
+  storagePassword: async () => 'not-a-secret: a test literal'
 });
+
+const OPENING: AccountOpening = {
+  signerLeaves: [],
+  threshold: 1,
+  assetBlinding: '00',
+  sealedState: { keyEpoch: 0, sealed: { iv: '', tag: '', body: '' } }
+};
 
 /** A promise and the function that settles it, so a test decides when a write finishes. */
 const gate = () => {
   let open!: () => void;
   let fail!: (e: Error) => void;
-  const p = new Promise<void>((res, rej) => { open = res; fail = rej; });
+  const p = new Promise<void>((res, rej) => {
+    open = res;
+    fail = rej;
+  });
   return { p, open, fail };
 };
-const tick = () => new Promise(r => setTimeout(r, 5));
+const tick = () => new Promise((r) => setTimeout(r, 5));
 
-const namingSponsor = (named: string[]) => ({
-  addFeeAndFinalise: async (tx: unknown) => tx,
+const namingSponsor = (named: string[]): FeeSponsor => ({
+  addFeeAndFinalise: async (tx) => tx,
   submit: async () => ({ ref: 'tx', at: '' }),
-  release: async () => {},
-  payingFor: (id: string) => { named.push(id); },
-  capacity: async () => ({ dust: 0n, night: 0n }),
-}) as unknown as WriteCapability['sponsor'];
+  release: async () => undefined,
+  payingFor: (id) => {
+    named.push(id);
+  },
+  capacity: async () => ({ dust: 0n, night: 0n })
+});
+
+/** A ledger underneath whose opening of `a` waits on `first`, recording each account it reaches. */
+const holdingTheFirst = (first: Promise<void>, reached: string[] = []): LedgerUnderneath =>
+  aLedgerUnderneath({
+    open: async (id) => {
+      reached.push(id);
+      if (id === 'a') await first;
+      return { ref: id, at: '' };
+    }
+  });
 
 describe('writes over one fee payer wait their turn', () => {
-  /*
-   * RED WHEN: `write` calls `go()` directly instead of waiting behind the lane
-   * - the second company is named, and its ledger call starts, while the first
-   * write is still running.
-   */
+  /** RED WHEN: `write` calls `go()` directly instead of waiting behind the lane. */
   it('the second write is not named or started until the first has settled', async () => {
     const named: string[] = [];
     const reached: string[] = [];
     const first = gate();
-    const inner: any = {
-      open: async (id: string) => { reached.push(id); if (id === 'a') await first.p; return { ref: id }; },
-    };
-    const ledger = new ChainLedger(inner, DEPLOYMENT, capabilityWith(namingSponsor(named)));
+    const ledger = new ChainLedger(holdingTheFirst(first.p, reached), DEPLOYMENT, capabilityWith(namingSponsor(named)));
 
-    const a = ledger.open('a', {} as never);
-    const b = ledger.open('b', {} as never);
+    const a = ledger.open('a', OPENING);
+    const b = ledger.open('b', OPENING);
     await tick();
     expect(reached, 'the second write reached the ledger while the first was running').toEqual(['a']);
     expect(named, 'the second company was named while the first was being paid for').toEqual(['a']);
 
     first.open();
-    await expect(a).resolves.toEqual({ ref: 'a' });
-    await expect(b).resolves.toEqual({ ref: 'b' });
+    await expect(a).resolves.toEqual({ ref: 'a', at: '' });
+    await expect(b).resolves.toEqual({ ref: 'b', at: '' });
     expect(reached).toEqual(['a', 'b']);
     expect(named).toEqual(['a', 'b']);
   });
 
-  /*
-   * RED WHEN: the lane is kept on the ledger object rather than keyed on the
-   * fee payer - two ledgers over one wallet then run at once.
-   */
+  /** RED WHEN: the lane is kept on the ledger object rather than keyed on the fee payer. */
   it('two ledgers over the same fee payer queue behind each other', async () => {
-    const named: string[] = [];
     const reached: string[] = [];
     const first = gate();
-    const inner: any = {
-      open: async (id: string) => { reached.push(id); if (id === 'a') await first.p; return { ref: id }; },
-    };
-    const capability = capabilityWith(namingSponsor(named));
+    const inner = holdingTheFirst(first.p, reached);
+    const capability = capabilityWith(namingSponsor([]));
     const one = new ChainLedger(inner, DEPLOYMENT, capability);
     const two = new ChainLedger(inner, DEPLOYMENT, capability);
 
-    const a = one.open('a', {} as never);
-    const b = two.open('b', {} as never);
+    const a = one.open('a', OPENING);
+    const b = two.open('b', OPENING);
     await tick();
     expect(reached, 'a second ledger over the same wallet did not wait').toEqual(['a']);
     first.open();
@@ -109,65 +120,57 @@ describe('writes over one fee payer wait their turn', () => {
     expect(reached).toEqual(['a', 'b']);
   });
 
-  /*
-   * RED WHEN: the lane stores the write's own promise, so a failed write
-   * rejects every write queued behind it with somebody else's error.
-   */
+  /** RED WHEN: the lane stores the write's own promise, so a failed write rejects those behind it with its error. */
   it('a write that fails lets the next one go, and keeps its own error', async () => {
     const named: string[] = [];
     const first = gate();
-    const inner: any = {
-      open: async (id: string) => { if (id === 'a') await first.p; return { ref: id }; },
-    };
-    const ledger = new ChainLedger(inner, DEPLOYMENT, capabilityWith(namingSponsor(named)));
+    const ledger = new ChainLedger(holdingTheFirst(first.p), DEPLOYMENT, capabilityWith(namingSponsor(named)));
 
-    const a = ledger.open('a', {} as never);
-    const b = ledger.open('b', {} as never);
+    const a = ledger.open('a', OPENING);
+    const b = ledger.open('b', OPENING);
     first.fail(new Error('the proof server went away'));
     await expect(a).rejects.toThrow('the proof server went away');
-    await expect(b).resolves.toEqual({ ref: 'b' });
+    await expect(b).resolves.toEqual({ ref: 'b', at: '' });
     expect(named).toEqual(['a', 'b']);
   });
 
-  /*
-   * **THE PROPERTY THE QUEUE IS FOR, WITH THE REAL FEE PAYER.** Two companies
-   * created at once, each write balancing, pausing, and submitting; the record
-   * of what was paid must name the company each payment was for.
-   *
-   * RED WHEN: the queue is removed. The second write names its company while
-   * the first is between balancing and submitting, and the first payment is
-   * recorded against the second company.
-   */
+  /** RED WHEN: the queue is removed, and the first payment is recorded against the second company. */
   it('two companies created at once are each recorded against their own payment', async () => {
     const records: SponsoredFee[] = [];
     let n = 0;
-    const wallet: SponsorWallet = {
-      handleOf: (tx: unknown) => tx as never, ledgerTransactionOf: (tx: unknown) => tx,
+    const wallet = sponsorWalletStandIn({
+      handleOf: (tx: unknown) => tx,
+      ledgerTransactionOf: (tx: unknown) => tx,
       estimateFee: async () => 100n,
       balanceFinalizedTransaction: async (tx: unknown) => ({ recipe: tx }),
       /* Declares no DUST spent, and still reads as the id it was balanced for. */
-      finalizeRecipe: async (r: any) => ({ intents: new Map(), toString: () => String(r.recipe) }),
+      finalizeRecipe: async (r: { recipe: unknown }) => ({ intents: new Map(), toString: () => String(r.recipe) }),
       submitTransaction: async (tx: unknown) => `ref-${String(tx)}`,
-      revert: async () => {},
+      revert: async () => undefined,
       paidFee: async (ref: string) => (ref === 'ref-a' ? 90n : 80n),
       balances: async () => ({ dust: 0n, night: 0n }),
-    } as unknown as SponsorWallet;
-    const sponsor = new WalletFeeSponsor(wallet, { perTransaction: 1_000n }, undefined, { record: (e) => { records.push(e); } });
+      lifecycle: async () => []
+    });
+    const sponsor = new WalletFeeSponsor(wallet, { perTransaction: 1_000n }, undefined, {
+      record: (e) => {
+        records.push(e);
+      }
+    });
 
-    const inner: any = {
-      open: async (id: string) => {
+    const inner = aLedgerUnderneath({
+      open: async (id) => {
         const finalised = await sponsor.addFeeAndFinalise(id, new Date(Date.now() + 60_000));
         n++;
         await tick();
         await tick();
         return sponsor.submit(finalised);
-      },
-    };
-    const ledger = new ChainLedger(inner, DEPLOYMENT, capabilityWith(sponsor as never));
-    await Promise.all([ledger.open('a', {} as never), ledger.open('b', {} as never)]);
+      }
+    });
+    const ledger = new ChainLedger(inner, DEPLOYMENT, capabilityWith(sponsor));
+    await Promise.all([ledger.open('a', OPENING), ledger.open('b', OPENING)]);
 
     expect(n).toBe(2);
-    const byRef = Object.fromEntries(records.map(r => [r.ref, r]));
+    const byRef = Object.fromEntries(records.map((r) => [r.ref, r]));
     expect(byRef['ref-a']?.company, 'the first payment was filed against another company').toBe('a');
     expect(byRef['ref-b']?.company).toBe('b');
     expect(String(byRef['ref-a']?.actual)).toBe('90');

@@ -8,11 +8,11 @@ import {
   type CompanyView,
   companyViewFor,
   type HeldReader,
-  ViewEnded,
   type ViewHeld,
   viewHeldOver
 } from 'vaults-web-shared/company-view.js';
 import { heldReaderOver, judgeReadsOf } from 'vaults-web-shared/company-view-judges.js';
+import { ViewEnded } from 'vaults-web-shared/company-view-probe.js';
 import { FiledNotEntered, recordsEnteredFor } from 'vaults-web-shared/record-entered-here.js';
 import { type AnchorDoors, anchorTheRecordsHere } from 'vaults-web-shared/records-anchored-here.js';
 import { manifestServiceOf, serviceSource, treeServiceOf } from 'vaults-web-shared/records-source.js';
@@ -20,10 +20,10 @@ import { type TreeKept, treeKeptInMemory } from 'vaults-web-shared/tree-kept-her
 import { directoryWithItsRecordsHere } from 'vaults-web-shared/vault-page-doors.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { type Hex, sign } from '../core/crypto.js';
+import { type Hex } from '../core/crypto.js';
 import { manifestPaths } from '../midnight/record-manifest.js';
 import { treeBatchOf, type TreeHeader } from '../midnight/record-tree.js';
-import { directoryChangeMessage, type QuorumChange } from '../midnight/seat-directory.js';
+import { type RetireChange } from '../midnight/seat-directory.js';
 import { aWorkerAnswering } from '../testing/a-worker-that-answers-only-what-a-test-hands-it.js';
 import { anchorCallOf } from '../testing/an-anchor-call-as-a-test-chain-reads-it.js';
 import { throughAView } from '../testing/anchor-doors-through-a-view.js';
@@ -297,17 +297,13 @@ describe("AN ANCHOR HANDED THE STEP'S VIEW", () => {
     const held = viewHeldOver(() => viewFor(ADA));
     const first = held.current();
     const version = (await readCompany((reads) => reads.directoryFilingsOf())).length + 1;
-    const change: QuorumChange = {
+    /* Bo's retirement, whose removal the chain never carried: the service refuses it. */
+    const change: RetireChange = {
       kind: 'retire',
       seat: BO.seat,
-      filedUpTo: {},
-      threshold: 1,
-      signatures: []
+      threshold: 1
     };
-    /* Signed by Bo's key over another version: the service refuses it. */
-    const signature = sign(directoryChangeMessage(CO, version + 7, change), BO.signingSecret);
-    const signed: QuorumChange = { ...change, signatures: [{ publicKey: BO.statement.signingKey as Hex, signature }] };
-    await expect(directoryChangeFiledHere(doorsThrough(ADA, held), signed, version)).rejects.toThrow();
+    await expect(directoryChangeFiledHere(doorsThrough(ADA, held), change, version)).rejects.toThrow();
     /* RED WHEN: the filing goes around the view, or a refused write leaves the view answering from what it kept. */
     expect(sent.filter((r) => r.startsWith('write '))).toEqual([`write PUT /api/accounts/${CO}/directory/${version}`]);
     expect(first.ended).toMatch(/refused/u);

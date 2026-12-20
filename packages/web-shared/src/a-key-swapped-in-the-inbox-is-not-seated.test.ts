@@ -950,6 +950,7 @@ describe('A SEAT THE CHAIN HOLDS BEFORE ITS SIGNER IS ADMITTED', () => {
     },
     anchored: filed.reads.anchored,
     leaves: filed.reads.leaves,
+    retiredOnChain: filed.reads.retiredOnChain,
     proposalIdentity: filed.reads.proposalIdentity,
     invitedSeats: filed.reads.invitedSeats
   };
@@ -1125,6 +1126,7 @@ describe("A PERSON WAITING FOR A SEAT, ACROSS A CHANGE OF THE COMPANY'S KEY", ()
     },
     anchored: filed.reads.anchored,
     leaves: filed.reads.leaves,
+    retiredOnChain: filed.reads.retiredOnChain,
     proposalIdentity: filed.reads.proposalIdentity,
     invitedSeats: filed.reads.invitedSeats
   };

@@ -1,12 +1,9 @@
 /**
- * **WHAT THE COMPANY'S VIEW READS OUTSIDE THE COMPANY'S SERVICE**, counted like the service's reads: who holds the
- * company on the chain (through the person's own wallet or the indexer it names), the anchors the account's history
- * shows, the reads of the company on the chain this device makes itself, the heads the builder works out, the device's
- * own stores, and how the directory is believed over the view. The page and the wallet each hand their own in; the
- * view reads each at most once until a write changes it, the check before a write reads who holds the company once
- * more, fresh, and a send is watched on the anchors read fresh.
+ * What the company's view reads outside the company's service, which the page and the wallet each hand in: the chain,
+ * the account's anchors, the builder's heads, the device's own stores and how the directory is believed.
  */
 import type { AccountRoleEntry } from 'midnight-identity/profile/records-key';
+
 import type { CompanyView } from './company-view.js';
 import type { AnchorsOnChain } from './governed-call-builder.js';
 import type { RecordSource } from './records-source.js';
@@ -17,7 +14,7 @@ import type { VaultBuilderClient } from './vault-worker-client.js';
 /** The reads of the company on the chain a device may answer from its own doors (`ViewDoors.chain`). */
 export type OwnChainReads = Pick<
   RecordSource,
-  'callState' | 'vaultChain' | 'payoutState' | 'authority' | 'committeeChange' | 'vaultKeys'
+  'callState' | 'vaultChain' | 'payoutState' | 'authority' | 'committeeChange'
 >;
 
 /** The doors a view is given. `H` is how this device reads who holds the company. */
@@ -27,7 +24,8 @@ export interface ViewDoors<H> {
   /** Every head the account's history shows, and who holds the account now. */
   readonly onChain: () => Promise<AnchorsOnChain>;
   /** The builder's reads: the head each step leaves, and, where the opener gives it, the company's vaults on the chain. */
-  readonly builder: Pick<VaultBuilderClient, 'anchorHeads'> & Partial<Pick<VaultBuilderClient, 'vaultsOnChain'>>;
+  readonly builder: Pick<VaultBuilderClient, 'anchorHeads'> &
+    Partial<Pick<VaultBuilderClient, 'vaultsOnChain' | 'retiredSeatKeys'>>;
   /**
    * The device's own stores - the heads it checked, the headers it signed or checked last, the directory changes it
    * keeps - shared by every read and anchor through the view; absent, the view keeps them in memory while it lives.
@@ -38,9 +36,8 @@ export interface ViewDoors<H> {
   /** The account's roles asked, as the chain holds them now; absent, the view reads no roles. */
   readonly roles?: (asked: readonly string[]) => Promise<RolesRead>;
   /**
-   * The reads of the company on the chain this device makes itself, answered by its own doors and never by the
-   * service: the account's call state, a vault and its payouts, who holds the account, a committee change owed and the
-   * vaults' keys. Absent, the view asks its source for them.
+   * The reads of the company on the chain this device makes through its own doors, never the service's; absent, the
+   * view asks its source for them.
    */
   readonly chain?: OwnChainReads;
   /**
@@ -58,9 +55,7 @@ export interface RolesRead {
 }
 
 /** How many times a view went through each of its doors and asked each of the source's asks. */
-export interface ViewCounts {
-  readonly [ask: string]: number;
-}
+export type ViewCounts = Readonly<Record<string, number>>;
 
 /** A tally kept by one view. */
 export class Tally {
@@ -119,7 +114,8 @@ export const countedDoors = <H>(
         : {
             vaultsOnChain: (ask: Parameters<VaultBuilderClient['vaultsOnChain']>[0]) =>
               doors.builder.vaultsOnChain!(ask)
-          })
+          }),
+      ...(doors.builder.retiredSeatKeys === undefined ? {} : { retiredSeatKeys: doors.builder.retiredSeatKeys })
     },
     roles: (asked: readonly string[]): Promise<RolesRead> => {
       if (doors.roles === undefined)

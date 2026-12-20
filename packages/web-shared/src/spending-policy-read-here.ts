@@ -1,44 +1,40 @@
-/*
- * A VAULT'S SPENDING POLICY AS A SIGNER'S DEVICE READS IT: the policy records the company's store serves, each version
- * believed only as filed by a seat this device believes and sealed only to seats it believes, the contract's own keys
- * for a policy, and where a vault's policy and a run under it stand. Reading imports nothing that raises or approves a change.
- */
+/** A signer's device reads a vault's spending policy here, believing a version only as a seat it believes filed it and sealed it to seats it believes. */
+import { MOST_ROLES_ASKED } from 'midnight-identity/profile/request';
+
+import type { PolicyOpening } from '../../../contracts/src/witnesses.js';
+import { type AssetId, assetIdHex } from '../../../src/core/assets.js';
 import { type KeysHeld } from '../../../src/core/company-key.js';
-import { assetIdHex, type AssetId } from '../../../src/core/assets.js';
 import { canonical, type Hex } from '../../../src/core/crypto.js';
+import type { BandInForce } from '../../../src/core/vault-approvers.js';
+import { messageOf } from '../../../src/core/what-was-thrown.js';
+import { isReaderId } from '../../../src/midnight/grants-record.js';
+import { companyRecordEntry, recordKeyOf } from '../../../src/midnight/record-manifest.js';
+import { type SealedCompanyRecord, verifiedCompanyFiler } from '../../../src/midnight/sealed-record-wire.js';
+import { companyRecordKey, notOnTheChainNow } from '../../../src/midnight/seat-directory.js';
 import {
   openSpendingPolicy,
   periodOf,
-  policyOpeningFor,
   PolicyNotOpenedHere,
-  SPENDING_POLICY_KIND,
+  policyOpeningFor,
   type PolicyOpeningOnTheWire,
+  SPENDING_POLICY_KIND,
   type SpendingPolicySecrets
 } from '../../../src/midnight/spending-policy-record.js';
-import { verifiedCompanyFiler, type SealedCompanyRecord } from '../../../src/midnight/sealed-record-wire.js';
-import { isReaderId } from '../../../src/midnight/grants-record.js';
 import type { PoolSigner } from '../../../src/midnight/vault-pool.js';
-import { companyRecordKey, notOnTheChainNow } from '../../../src/midnight/seat-directory.js';
-import { companyRecordEntry, recordKeyOf } from '../../../src/midnight/record-manifest.js';
-import type { PolicyOpening } from '../../../contracts/src/witnesses.js';
 import type { SpendingPolicyKeys } from './governed-call-builder.js';
+import { assetBlindingHere, type CompanyRecordsHere } from './run-rebuilt-here.js';
+import {
+  type DirectoryHere,
+  judgeIn,
+  kindAsked,
+  namedHere,
+  readersIn,
+  readersOf,
+  sealedToARetiredSeat
+} from './vault-page-doors.js';
 import type { VaultBuilderClient } from './vault-worker-client.js';
-import { MOST_ROLES_ASKED } from 'midnight-identity/profile/request';
-import { judgeIn, readersIn, readersOf, sealedToARetiredSeat, type DirectoryHere } from './vault-page-doors.js';
-import { signedStateHere, type CompanyRecordsHere } from './run-rebuilt-here.js';
 
-/**
- * **A VAULT'S SPENDING POLICIES, AS THIS DEVICE READS AND FILES THEM.** Every
- * version the company's store serves under one policy's key, each believed
- * only as `versionsHere` judges it against the directory this
- * device believes; filing a new version, signed by this device's seat; this
- * signer's own seat and wrapping secret, which open it; the contract's own keys
- * for a policy, made in the worker; and what the company's account holds under
- * given keys, read by the person's own wallet (`chainReadThroughTheWallet`) -
- * never an answer the company's service made. Who a version is sealed to is
- * the seats this device believes (`readersIn`) and the readers the read grants
- * in force give `policy` (`grantReaders`, `policyReadersIn`).
- */
+/** A vault's spending policies as this device reads and files them: the store's versions, this seat's secrets, the contract's keys, and the chain read through the wallet. */
 export interface SpendingPoliciesHere {
   readonly versions: (id: string) => Promise<readonly SealedCompanyRecord[]>;
   readonly file: (rec: SealedCompanyRecord) => Promise<void>;
@@ -93,9 +89,9 @@ export const policiesOf = (records: CompanyRecordsHere): SpendingPoliciesHere =>
   return records.spendingPolicies;
 };
 
-/** The account's blinding a currency's key is made with, from the state the founding seat signed. */
-export const blindingHere = async (doors: SpendingPolicyDoors): Promise<string> =>
-  (await signedStateHere(doors.records, doors.accountId, doors.viewingKey)).assetBlinding;
+/** The account's blinding a currency's key is made with, from its first pay key. */
+const blindingHere = async (doors: SpendingPolicyDoors): Promise<string> =>
+  assetBlindingHere(doors.records, doors.accountId, doors.viewingKey);
 
 /** The contract's own keys for this vault and currency, with `opening` the commitment it makes, and with `total` too the approvals its band needs. */
 export const keysHere = async (
@@ -113,21 +109,25 @@ export const keysHere = async (
     ...(opening === undefined || total === undefined ? {} : { total: total.toString() })
   });
 
-/**
- * **THE VERSIONS OF ONE POLICY'S RECORD THIS DEVICE BELIEVES**, from what the
- * company's store serves: each filed for this company under this key, its
- * filing signed by a seat the directory this device believes says may file a
- * spending policy at that version, and sealed only to seats that directory
- * holds an entry for and to readers of a read grant (`isReaderId`): a version
- * sealed to a reader whose grant was taken away since stays believed, so a
- * taking-away never shuts a policy in force out of reach. Two more rules keep a policy out of the wrong hands and
- * in the right ones: a version is sealed to no seat already retired before the
- * batch that anchored it (`sealedToARetiredSeat`), so a signer who left reads
- * no policy set after they left; and a version is sealed to every reader of the
- * believed version before it who stays (`leavesOutAStayingReader`), so no
- * filing can shut a staying signer out. Any other version is passed over,
- * never opened.
- */
+/** Whether a version leaves out a staying reader of the version before it, judged from the directory and the chain alone so every device agrees. */
+const leavesOutAStayingReader = (
+  here: DirectoryHere,
+  before: SealedCompanyRecord | undefined,
+  rec: SealedCompanyRecord
+): boolean => {
+  if (before === undefined) return false;
+  const readers = readersOf(rec);
+  const earlier = readersOf(before);
+  return here.dir.seats.some(
+    (x) =>
+      earlier.has(x.seat.toLowerCase()) &&
+      x.retired === null &&
+      notOnTheChainNow(x, here.holders) === null &&
+      !readers.has(x.seat.toLowerCase())
+  );
+};
+
+/** The versions of one policy's record this device believes: signed by a seat that may file it, sealed to believed seats and to every staying reader of the version before. */
 export async function believedVersions(
   doors: SpendingPolicyDoors,
   id: string
@@ -141,13 +141,7 @@ interface VersionsRead {
   readonly believed: readonly SealedCompanyRecord[];
 }
 
-/**
- * The versions of one policy's record as `believedVersions` reads them, with
- * `judged` too: every version whose filing and readers pass, before the two
- * rules about who left and who stays. What the chain holds may be opened by a
- * judged version no device believes; `sealPoliciesToNewSignersHere` seals its
- * opening again to the signers who stay, so that is never the end.
- */
+/** The versions `believedVersions` reads, with `judged` too: those whose filing and readers pass, before the rules about who left and who stays. */
 async function versionsHere(doors: SpendingPolicyDoors, id: string): Promise<VersionsRead> {
   const policies = policiesOf(doors.records);
   const [served, here] = await Promise.all([
@@ -184,32 +178,6 @@ async function versionsHere(doors: SpendingPolicyDoors, id: string): Promise<Ver
   return { judged: passed, believed };
 }
 
-/**
- * Whether a version leaves out a reader of the believed version before it who
- * stays: a seat the directory has not retired and the chain holds. Judged from
- * the directory and the chain alone, never from the roster this device
- * opened, which can lag, so a version is believed or not the same way on every
- * device and at every read. The first version is judged by the other rules
- * alone. A signer seated since may be left out here; they are sealed in by
- * `sealPoliciesToNewSignersHere`.
- */
-const leavesOutAStayingReader = (
-  here: DirectoryHere,
-  before: SealedCompanyRecord | undefined,
-  rec: SealedCompanyRecord
-): boolean => {
-  if (before === undefined) return false;
-  const readers = readersOf(rec);
-  const earlier = readersOf(before);
-  return here.dir.seats.some(
-    (x) =>
-      earlier.has(x.seat.toLowerCase()) &&
-      x.retired === null &&
-      notOnTheChainNow(x, here.holders) === null &&
-      !readers.has(x.seat.toLowerCase())
-  );
-};
-
 /** The seats this device believes now, each to the records key its own entry names: who a new version is sealed to. */
 export const believedSigners = async (doors: SpendingPolicyDoors): Promise<readonly PoolSigner[]> => [
   ...(await readersIn(doors.records.directory).signers()),
@@ -233,11 +201,7 @@ export interface OpeningAsked {
   readonly opening: PolicyOpeningOnTheWire;
 }
 
-/**
- * The contract's keys for each of `asked`, with the commitment its opening makes, in one ask of the worker for all of
- * them (`keysOfEach`), each answered on its own, in the order given; without `keysOfEach`, each is asked through `keys`,
- * one ask each. Nothing is asked when none is.
- */
+/** The contract's keys and commitment for each of `asked`, in one ask of the worker (`keysOfEach`) where it has one, else one ask each. */
 const keysOfEachOpening = async (
   doors: SpendingPolicyDoors,
   asked: readonly OpeningAsked[]
@@ -258,61 +222,6 @@ const commitmentMade = (m: PromiseSettledResult<SpendingPolicyKeys> | undefined)
   return commitment as Hex;
 };
 
-/**
- * What an opening of one of `versions` commits to, for `policyOpeningFor`: the commitments of every version that opens
- * here for this vault and currency, made in one ask of the worker (`keysOfEachOpening`) the first time one is wanted,
- * and none asked when none is. A version whose keys could not be made is refused when it is looked up.
- */
-export const commitmentsWhenWanted = (
-  doors: SpendingPolicyDoors,
-  versions: readonly SealedCompanyRecord[],
-  vault: string,
-  asset: Hex
-): ((opening: PolicyOpeningOnTheWire) => Promise<Hex>) => {
-  const commitments = async (): Promise<(opening: PolicyOpeningOnTheWire) => Hex> => {
-    const openings = versionsOpened('', { judged: [], believed: versions }, policiesOf(doors.records).me, false, {
-      vault,
-      asset
-    }).map((v) => v.secrets.opening);
-    const made = await keysOfEachOpening(
-      doors,
-      openings.map((opening) => ({ vault, asset, opening }))
-    );
-    const byOpening = new Map(openings.map((o, i) => [canonical(o), made[i]] as const));
-    return (opening) => commitmentMade(byOpening.get(canonical(opening)));
-  };
-  let made: Promise<(opening: PolicyOpeningOnTheWire) => Hex> | null = null;
-  return async (opening) => (await (made ??= commitments()))(opening);
-};
-
-/**
- * What the company's account holds under each of `keys`, read through the person's own wallet (`onChain`) as many at
- * once as it answers (`MOST_ROLES_ASKED`). A part that fails leaves its keys out, and each of them is then asked alone,
- * so one key the chain cannot answer stops no other. Each key, lower-cased, is answered on its own: what the chain
- * holds under it, or why that could not be read.
- */
-const heldOnTheChain = async (
-  doors: SpendingPolicyDoors,
-  keys: readonly string[]
-): Promise<ReadonlyMap<string, PromiseSettledResult<string | null>>> => {
-  const policies = policiesOf(doors.records);
-  const asked = [...new Map(keys.map((k) => [k.toLowerCase(), k] as const)).values()];
-  const parts: string[][] = [];
-  for (let i = 0; i < asked.length; i += MOST_ROLES_ASKED) parts.push(asked.slice(i, i + MOST_ROLES_ASKED));
-  const held = new Map<string, PromiseSettledResult<string | null>>();
-  for (const part of await Promise.allSettled(parts.map((keysOfPart) => policies.onChain(keysOfPart)))) {
-    /* A part that failed is not taken: each of its keys is asked alone below. */
-    if (part.status === 'fulfilled')
-      for (const [k, v] of part.value) held.set(k.toLowerCase(), { status: 'fulfilled', value: v });
-  }
-  const alone = asked.filter((k) => !held.has(k.toLowerCase()));
-  const answered = await Promise.allSettled(
-    alone.map(async (k) => (await policies.onChain([k])).get(k.toLowerCase()) ?? null)
-  );
-  for (const [i, k] of alone.entries()) held.set(k.toLowerCase(), answered[i]!);
-  return held;
-};
-
 /** One version of a policy that opens on this device, with what it opens to. */
 interface VersionOpened {
   readonly id: string;
@@ -327,12 +236,7 @@ interface PolicyOf {
   readonly asset: Hex;
 }
 
-/*
- * The versions of one policy this device opens, in the order the one in force is looked for among them: the believed
- * versions, newest first; then, with `judged`, those judged and not believed, which no device reads until they are
- * sealed again. A version not sealed to this seat is passed over: another may be. Given `of`, a version that opens to
- * another vault or currency is passed over too, before its keys are asked, as `policyOpeningFor` passes it over.
- */
+/** The versions of one policy this device opens, in the order the one in force is looked for: believed, newest first, then the judged. */
 const versionsOpened = (
   id: string,
   read: VersionsRead,
@@ -360,11 +264,53 @@ const versionsOpened = (
   });
 };
 
-/*
- * The version of policy `id` in force: the first of its versions opened here, in `versionsOpened`'s order, whose keys
- * name this policy and whose opening makes the commitment the chain holds. Keys the worker could not make for a version
- * stop the policy with why, as they always have.
- */
+/** What an opening of one of `versions` commits to, made in one ask of the worker the first time one is wanted. */
+export const commitmentsWhenWanted = (
+  doors: SpendingPolicyDoors,
+  versions: readonly SealedCompanyRecord[],
+  vault: string,
+  asset: Hex
+): ((opening: PolicyOpeningOnTheWire) => Promise<Hex>) => {
+  const commitments = async (): Promise<(opening: PolicyOpeningOnTheWire) => Hex> => {
+    const openings = versionsOpened('', { judged: [], believed: versions }, policiesOf(doors.records).me, false, {
+      vault,
+      asset
+    }).map((v) => v.secrets.opening);
+    const made = await keysOfEachOpening(
+      doors,
+      openings.map((opening) => ({ vault, asset, opening }))
+    );
+    const byOpening = new Map(openings.map((o, i) => [canonical(o), made[i]] as const));
+    return (opening) => commitmentMade(byOpening.get(canonical(opening)));
+  };
+  let made: Promise<(opening: PolicyOpeningOnTheWire) => Hex> | null = null;
+  return async (opening) => (await (made ??= commitments()))(opening);
+};
+
+/** What the account holds under each of `keys`, read through the wallet in parts; a part that fails is asked key by key, so one stops no other. */
+const heldOnTheChain = async (
+  doors: SpendingPolicyDoors,
+  keys: readonly string[]
+): Promise<ReadonlyMap<string, PromiseSettledResult<string | null>>> => {
+  const policies = policiesOf(doors.records);
+  const asked = [...new Map(keys.map((k) => [k.toLowerCase(), k] as const)).values()];
+  const parts: string[][] = [];
+  for (let i = 0; i < asked.length; i += MOST_ROLES_ASKED) parts.push(asked.slice(i, i + MOST_ROLES_ASKED));
+  const held = new Map<string, PromiseSettledResult<string | null>>();
+  for (const part of await Promise.allSettled(parts.map((keysOfPart) => policies.onChain(keysOfPart)))) {
+    /* A part that failed is not taken: each of its keys is asked alone below. */
+    if (part.status === 'fulfilled')
+      for (const [k, v] of part.value) held.set(k.toLowerCase(), { status: 'fulfilled', value: v });
+  }
+  const alone = asked.filter((k) => !held.has(k.toLowerCase()));
+  const answered = await Promise.allSettled(
+    alone.map(async (k) => (await policies.onChain([k])).get(k.toLowerCase()) ?? null)
+  );
+  for (const [i, k] of alone.entries()) held.set(k.toLowerCase(), answered[i]!);
+  return held;
+};
+
+/** The version of policy `id` in force: the first opened here whose keys name it and whose opening makes the chain's commitment. */
 const inForceAmong = (
   id: string,
   onChain: string,
@@ -394,11 +340,7 @@ interface PolicyHeld {
   readonly commitmentOf: (opening: PolicyOpeningOnTheWire) => Hex;
 }
 
-/**
- * Where one policy stands, as `policiesInForceHere` read it: in force, with the version whose opening makes the
- * commitment the chain holds; opened by none, when the chain holds a commitment no version this device opens makes;
- * not held, when the chain holds no commitment for it, so no version of it is in force; or refused, with why.
- */
+/** Where one policy stands: in force, opened by none, not held, or refused with why. */
 type PolicyInForce = { readonly id: string } & (
   | ({ readonly state: 'in-force'; readonly version: VersionOpened } & PolicyHeld)
   | ({ readonly state: 'opened-by-none' } & PolicyHeld)
@@ -406,19 +348,28 @@ type PolicyInForce = { readonly id: string } & (
   | { readonly state: 'refused'; readonly why: unknown }
 );
 
-/**
- * **THE VERSION IN FORCE OF EACH SPENDING POLICY, READ ON THIS DEVICE**: the one place it is found, for the bands a
- * change counts (`bandsInForceHere`), the policies sealed again to the signers who stay (`sealPoliciesToNewSignersHere`)
- * and every vault and currency's policy read (`spendingPoliciesHere`). What the chain holds under each policy's key is
- * read through the person's own wallet (`heldOnTheChain`, unless `held` carries it already); every policy it holds a
- * commitment for has its record declared at once and its versions read together (`versionsHere`), so the company's view
- * asks for all of them at once; the contract's keys of every version that opens here (`versionsOpened`, with `judged`
- * and, for a policy in `of`, only its vault and currency) are made in one ask of the worker (`keysOfEachOpening`); and
- * the version in force is the first whose keys name the policy and whose opening makes the chain's commitment
- * (`inForceAmong`). What is read is the same however many policies the company holds. Each policy is answered on its
- * own, in the order given: one the chain, the store or the worker cannot answer is refused with why and stops no other;
- * when the one ask of the worker fails, every policy the chain holds a commitment for is refused with it.
- */
+/* One policy's answer from what `policiesInForceHere` read, in the order each read is needed; throws why it is refused. */
+const policyAnswered = (
+  id: string,
+  onChain: PromiseSettledResult<string | null>,
+  read: PromiseSettledResult<VersionsRead | null>,
+  opened: readonly VersionOpened[],
+  made: { readonly l: readonly PromiseSettledResult<SpendingPolicyKeys>[] } | { readonly e: unknown }
+): PolicyInForce => {
+  if (onChain.status === 'rejected') throw onChain.reason;
+  if (onChain.value === null) return { id, state: 'not-held' };
+  if (read.status === 'rejected') throw read.reason;
+  if ('e' in made) throw made.e;
+  const commitmentOf = (opening: PolicyOpeningOnTheWire): Hex =>
+    commitmentMade(made.l[opened.findIndex((v) => v.id === id && canonical(v.secrets.opening) === canonical(opening))]);
+  const policyHeld = { commitment: onChain.value, versions: read.value!, commitmentOf };
+  const found = inForceAmong(id, onChain.value, opened, made.l);
+  return found === null
+    ? { id, state: 'opened-by-none', ...policyHeld }
+    : { id, state: 'in-force', version: found, ...policyHeld };
+};
+
+/** The version in force of each spending policy, each answered on its own and found in one ask of the worker however many policies there are. */
 export async function policiesInForceHere(
   doors: SpendingPolicyDoors,
   ids: readonly string[],
@@ -474,32 +425,7 @@ export async function policiesInForceHere(
   });
 }
 
-/* One policy's answer from what `policiesInForceHere` read, in the order each read is needed; throws why it is refused. */
-const policyAnswered = (
-  id: string,
-  onChain: PromiseSettledResult<string | null>,
-  read: PromiseSettledResult<VersionsRead | null>,
-  opened: readonly VersionOpened[],
-  made: { readonly l: readonly PromiseSettledResult<SpendingPolicyKeys>[] } | { readonly e: unknown }
-): PolicyInForce => {
-  if (onChain.status === 'rejected') throw onChain.reason;
-  if (onChain.value === null) return { id, state: 'not-held' };
-  if (read.status === 'rejected') throw read.reason;
-  if ('e' in made) throw made.e;
-  const commitmentOf = (opening: PolicyOpeningOnTheWire): Hex =>
-    commitmentMade(made.l[opened.findIndex((v) => v.id === id && canonical(v.secrets.opening) === canonical(opening))]);
-  const policyHeld = { commitment: onChain.value, versions: read.value!, commitmentOf };
-  const found = inForceAmong(id, onChain.value, opened, made.l);
-  return found === null
-    ? { id, state: 'opened-by-none', ...policyHeld }
-    : { id, state: 'in-force', version: found, ...policyHeld };
-};
-
-/**
- * **A VAULT'S SPENDING POLICY FOR ONE CURRENCY, AS THE CHAIN HOLDS IT, OPENED
- * HERE.** The one place a policy is read on a device: the raise check, the
- * charge before a payment, and every page that shows a policy read it here.
- */
+/** A vault's spending policy for one currency as the chain holds it, opened here: the one place a policy is read on a device. */
 export async function spendingPolicyHere(
   doors: SpendingPolicyDoors,
   input: PolicyPair
@@ -546,11 +472,7 @@ const committedFor = (
   return { keys: m.value, under: committedUnder(m.value, values) };
 };
 
-/**
- * Where a pair stands whose policy the chain holds a commitment for, from that policy's answer: set, under the version
- * in force; refused with why; and when no version this device opens makes the commitment, refused in
- * `policyOpeningFor`'s words, over the same versions and the commitments already made, asking nothing more.
- */
+/** Where a pair stands whose policy the chain holds a commitment for: set under the version in force, or refused with why. */
 async function standingOf(
   doors: SpendingPolicyDoors,
   pair: PolicyPair,
@@ -586,14 +508,7 @@ async function standingOf(
   };
 }
 
-/**
- * **EVERY PAIR'S SPENDING POLICY, READ TOGETHER**: the keys of every pair are made in one ask of the worker
- * (`keysOfEach`); what the chain holds under all of them is read through the person's own wallet (`heldOnTheChain`);
- * and the version in force of every policy the chain holds a commitment for is found together (`policiesInForceHere`),
- * each only among the versions that open to its own vault and currency. Each pair is answered on its own, in the order
- * given: a pair whose keys, entries on the chain or opening could not be read is refused with why, never another; when
- * the one ask of the worker for the openings fails, every pair with a policy set is refused with it.
- */
+/** Every pair's spending policy read together, each answered on its own; a failed ask of the worker refuses every pair with a policy set. */
 export async function spendingPoliciesHere(
   doors: SpendingPolicyDoors,
   pairs: readonly PolicyPair[],
@@ -638,11 +553,7 @@ export type PolicyForARun =
   | { readonly state: 'unread'; readonly why: string }
   | { readonly state: 'none' }
   | { readonly state: 'not-for-this-currency' }
-  /**
-   * The vault's policy for the run's currency: the period the run's whole
-   * window lies in (null when it lies in none), the approvals its band needs
-   * (null when its total is above every band), and the limit per period.
-   */
+  /** The vault's policy for the run's currency: its period, the approvals its band needs and the limit per period. */
   | {
       readonly state: 'set';
       readonly version: number;
@@ -651,12 +562,7 @@ export type PolicyForARun =
       readonly periodLimit: bigint;
     };
 
-/**
- * **WHERE A RUN STANDS UNDER ITS VAULT'S SPENDING POLICY**, read here the one
- * way a policy is read (`spendingPolicyHere`), with the approvals its band
- * needs worked out by the contract's own function. Never throws: what could
- * not be read is `unread`, with why.
- */
+/** Where a run stands under its vault's spending policy; never throws, what could not be read is `unread` with why. */
 export async function policyForARunHere(
   doors: SpendingPolicyDoors,
   run: {
@@ -683,9 +589,45 @@ export async function policyForARunHere(
   } catch (e) {
     return {
       state: 'unread',
-      why: String((e as Error)?.message ?? e)
+      why: messageOf(e)
         .replace(/\s*Nothing was built or sent\.\s*$/u, '')
         .replace(/\.?\s*$/u, '')
     };
   }
+}
+
+/** The terms of a policy, as a person sets them: four bands, a limit per period, and the periods. */
+export type PolicyTermsOnTheWire = PolicyOpeningOnTheWire['terms'];
+
+/** The most approvals any band of `terms` asks for: what the account raises its stored policy bar to once the policy is carried out. */
+export const highestBandOf = (terms: PolicyTermsOnTheWire): number =>
+  Math.max(...terms.bands.map((b) => Number(b.approvals)));
+
+/** The highest band of every policy in force this device opens; with `strict`, a policy no version opens is refused instead of left out. */
+export async function bandsInForceHere(
+  here: SpendingPolicyDoors,
+  o: { readonly strict?: boolean } = {}
+): Promise<readonly BandInForce[]> {
+  const ids = namedHere(
+    await here.records.directory(kindAsked('company', SPENDING_POLICY_KIND)),
+    'company',
+    SPENDING_POLICY_KIND
+  );
+  const out: BandInForce[] = [];
+  for (const policy of await policiesInForceHere(here, ids, { judged: false })) {
+    if (policy.state === 'refused') throw policy.why;
+    if (policy.state === 'in-force')
+      out.push({
+        vault: policy.version.secrets.vault.toLowerCase(),
+        band: highestBandOf(policy.version.secrets.opening.terms)
+      });
+    else if (policy.state === 'opened-by-none' && o.strict === true) {
+      throw new PolicyNotOpenedHere(
+        "This device cannot open a spending policy one of the company's vaults holds now, so it cannot " +
+          "count who approves that vault's runs at its bands once this change is carried out. A signer who may set spending " +
+          'policies and can read it re-seals it from their own device; then try again.'
+      );
+    }
+  }
+  return out;
 }

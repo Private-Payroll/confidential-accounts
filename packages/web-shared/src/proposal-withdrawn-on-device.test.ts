@@ -19,6 +19,7 @@ import { type WithdrawalStop, withdrawOnDevice } from './proposal-withdrawn-on-d
 import type * as RetryRaisedHere from './retry-raised-here.js';
 import type * as RoundOpenedHere from './round-opened-here.js';
 import type * as RunRaisedHere from './run-raised-here.js';
+import { VaultAskFailed } from './vault-ask-failed.js';
 
 vi.mock('./material-made-here.js', async (importOriginal) =>
   (await import('./made-here-stood-in.test-support.js')).madeAsStoodIn(await importOriginal<typeof MaterialMadeHere>())
@@ -203,7 +204,7 @@ describe('WITHDRAWING A PROPOSAL FROM THIS DEVICE', () => {
       signingKey: 'a5'.repeat(32),
       wrappingKey: 'a6'.repeat(32),
       role: null,
-      retired: { at: 1 }
+      retired: true
     };
     const read = {
       ...d.doors,
@@ -330,7 +331,9 @@ describe('WITHDRAWING A PROPOSAL FROM THIS DEVICE', () => {
   });
 
   it("a run the chain would still take a withdrawal of, refused by this device's own build on its clock, is told as that clock being ahead", async () => {
-    const STARTED = new Error(
+    const STARTED = new VaultAskFailed(
+      'governed-call',
+      'answered',
       'this withdrawal could not be built on this device: that run has already started; it can no longer be cancelled. Nothing was proved or sent.'
     );
     const d = aDevice({

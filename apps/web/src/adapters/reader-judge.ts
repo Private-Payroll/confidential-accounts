@@ -1,23 +1,20 @@
-import { treeKeptHere } from 'vaults-web-shared/tree-kept-here.js';
 import { companyJudges } from 'vaults-web-shared/company-judges.js';
+import { payKeyCircuitsOf } from 'vaults-web-shared/company-key-here.js';
 import type { JudgeView } from 'vaults-web-shared/company-view-judges.js';
 import { indexerOnPage, openOnPage, type PageDoors } from 'vaults-web-shared/company-view-on-page.js';
-import { readerDirectoryFor } from 'vaults-web-shared/reader-directory-here.js';
-import type { DirectoryRead } from 'vaults-web-shared/vault-page-doors.js';
 import type { PurposeWrapsHeld } from 'vaults-web-shared/purpose-wraps.js';
+import { readerDirectoryFor } from 'vaults-web-shared/reader-directory-here.js';
+import { treeKeptHere } from 'vaults-web-shared/tree-kept-in-the-browser.js';
+import type { DirectoryRead } from 'vaults-web-shared/vault-page-doors.js';
+
+import { FAULT, Fault } from '../faults.js';
+import { onlyItsOwn } from './filing-judge.js';
 import type { ReaderLink } from './reader-records.js';
-import { Fault, FAULT } from '../faults.js';
 import { ACCOUNT_ORIGIN } from './session.js';
 import { theVaultBuilder } from './vault-builder.js';
-import { onlyItsOwn } from './filing-judge.js';
 
-/*
- * WHO A READER'S PAGE BELIEVES FILED A COMPANY'S RECORDS. A reader holds no seat and no company key: it reads with
- * the purpose keys its wallet released, and the service answers it only for the kinds its grant names. Each opening
- * of the reader's page reads the company through one view of it (company-view-on-page.ts), which asks the reader's
- * own wallet who holds the account once for the opening; the directory is believed with the purpose keys, and its
- * records are proven with no anchor checkpoint kept on this device.
- */
+// Who a reader's page believes filed a company's records: read with the purpose keys its wallet released, through one
+// view per opening, with no anchor checkpoint kept on this device.
 
 /** One company as one opening of the reader's page reads it. */
 export type ReaderView = JudgeView;
@@ -36,6 +33,7 @@ export const readerJudgesOf = (view: ReaderView) =>
     view: onlyItsOwn(view),
     indexer: () => indexerOnPage(view),
     builder: () => theVaultBuilder(),
+    payKeyCircuits: payKeyCircuitsOf(() => theVaultBuilder()),
     keysFor: () => null,
     servedKeyFor: readerHoldsNoSeat,
     released: () => null,
@@ -54,6 +52,7 @@ export const readerDirectoryIn = (view: ReaderView, link: ReaderLink, held: Purp
     label: link.label,
     account: link.account,
     leaves: judges.leavesFor(link.account),
+    retiredOnChain: judges.retiredOnChainFor(view.company, link.label, link.account),
     anchored: judges.anchoredForAReader(view.company, link.label, link.account),
     invitedSeats: judges.invitedSeatsFor(link.label, link.account),
     proposalIdentity: judges.identityHere

@@ -1,7 +1,8 @@
+import { ecMulGenerator } from '@midnight-ntwrk/compact-runtime';
+
 /**
- * The values a compiled contract takes and returns, written as JSON and read back: bytes as `0x` and their hex,
- * numbers as their digits and `n`, booleans, lists and records as themselves. Also the fixed inputs a derivation
- * is run on, made from each argument's compiled type, so the same type always gets the same value in each set.
+ * The values a compiled contract takes and returns, written as JSON and read back, and the fixed inputs a derivation is run on,
+ * made from each argument's compiled type so the same type always gets the same value in each set.
  */
 
 /** A type as a compiled contract's `contract-info.json` describes it, its largest values kept as digits. */
@@ -10,6 +11,9 @@ export type CompiledType =
   | { readonly 'type-name': 'Uint'; readonly maxval: string }
   | { readonly 'type-name': 'Field' }
   | { readonly 'type-name': 'Boolean' }
+  | { readonly 'type-name': 'Enum'; readonly name: string; readonly elements: readonly string[] }
+  | { readonly 'type-name': 'JubjubScalar' }
+  | { readonly 'type-name': 'JubjubPoint' }
   | { readonly 'type-name': 'Vector'; readonly length: number; readonly type: CompiledType }
   | {
       readonly 'type-name': 'Struct';
@@ -18,7 +22,7 @@ export type CompiledType =
     };
 
 /** A value as the record writes it. */
-export type JsonValue = string | boolean | readonly JsonValue[] | { readonly [k: string]: JsonValue };
+export type JsonValue = string | number | boolean | readonly JsonValue[] | { readonly [k: string]: JsonValue };
 
 const hexOf = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
 
@@ -26,7 +30,7 @@ const hexOf = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).pad
 export function toJson(value: unknown): JsonValue {
   if (value instanceof Uint8Array) return `0x${hexOf(value)}`;
   if (typeof value === 'bigint') return `${value}n`;
-  if (typeof value === 'boolean') return value;
+  if (typeof value === 'boolean' || typeof value === 'number') return value;
   if (Array.isArray(value)) return value.map(toJson);
   if (value !== null && typeof value === 'object')
     return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, toJson(v)]));
@@ -35,7 +39,7 @@ export function toJson(value: unknown): JsonValue {
 
 /** Reads a value back as the compiled contract takes it. */
 export function fromJson(value: JsonValue): unknown {
-  if (typeof value === 'boolean') return value;
+  if (typeof value === 'boolean' || typeof value === 'number') return value;
   if (typeof value === 'string') {
     if (/^0x(?:[0-9a-f]{2})*$/u.test(value))
       return Uint8Array.from(value.slice(2).match(/../gu) ?? [], (x) => Number.parseInt(x, 16));
@@ -47,10 +51,8 @@ export function fromJson(value: JsonValue): unknown {
 }
 
 /**
- * The two fixed input sets every derivation is run on. The first: numbers small and falling from the first argument
- * to the last, flags by the seed, and bytes ending in a zero byte, so thirty-two of them read as a field element stay
- * inside the field. The second reaches the other side of each branch and range: every flag flipped, every number at
- * zero or at its largest value in turn, and bytes whose last byte is not zero.
+ * The two fixed input sets: the first has small falling numbers, flags by the seed and bytes ending in zero (so 32 of them stay inside
+ * the field); the second flips every flag, puts numbers at zero or their largest in turn, and ends bytes in a non-zero byte.
  */
 export const INPUT_SETS = [1, 2] as const;
 export type InputSet = (typeof INPUT_SETS)[number];
@@ -70,6 +72,12 @@ export function fixedValueOf(type: CompiledType, seed: number, set: InputSet): u
       return set === 1 ? BigInt(seed) * 1_000_003n : BigInt(seed) * 7_919n + 1n;
     case 'Boolean':
       return (seed % 2 === 1) === (set === 1);
+    case 'Enum':
+      return (seed + set) % type.elements.length;
+    case 'JubjubScalar':
+      return set === 1 ? BigInt(seed) : BigInt(seed) * 7_919n + 1n;
+    case 'JubjubPoint':
+      return ecMulGenerator(set === 1 ? BigInt(seed) : BigInt(seed) * 7_919n + 1n);
     case 'Vector':
       return Array.from({ length: type.length }, (_, i) => fixedValueOf(type.type, seed * 7 + i + 1, set));
     case 'Struct':

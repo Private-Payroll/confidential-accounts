@@ -4,6 +4,7 @@ import type * as Keyring from 'vaults-web-shared/keyring.js';
 import type * as ServiceTransport from 'vaults-web-shared/service-transport.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+const LABEL = `co_${'c1'.repeat(32)}`;
 /*
  * A company's creation state, read in one place: what the service says, what this tab keeps and what the person's
  * wallet reads from the network are each set by the test, with the shared keyring stood in for at its functions.
@@ -15,9 +16,8 @@ const kr = vi.hoisted(() => ({
   /** What a failed read throws when set, and a read that is never answered when `standingNever`. */
   standingError: null as Error | null,
   standingNever: false,
-  sealed: { companyLabel: 'label-c1', contractAddress: 'ab'.repeat(32) } as Record<string, unknown>,
-  committed: 'cd'.repeat(32) as string | null,
-  payments: true,
+  sealed: { companyLabel: `co_${'c1'.repeat(32)}`, contractAddress: 'ab'.repeat(32) } as Record<string, unknown>,
+  foundingSealed: true,
   holdersFail: false,
   being: null as string | null,
   second: false,
@@ -25,7 +25,7 @@ const kr = vi.hoisted(() => ({
   holders: [] as unknown[],
   standings: [] as string[],
   open: true,
-  keptCommitted: true as boolean | null,
+  keptSealed: true as boolean | null,
   keptAsked: [] as unknown[],
   labelAsked: [] as (string | null)[],
   label: null as string | null
@@ -57,19 +57,19 @@ vi.mock('vaults-web-shared/company-creation.js', async (real) => {
       if (kr.standingFails) throw kr.standingError ?? new Error('the service did not answer');
       return { account: null, state: kr.standing };
     },
-    walletShowsPayKeyCommitted: async (origin: string, company: string, account: string) => {
+    walletShowsFoundingSealed: async (origin: string, company: string, account: string) => {
       kr.holders.push({ origin, ask: { company, account } });
       if (kr.holdersFail) throw new Error('the wallet did not answer');
-      return kr.payments && kr.committed !== null;
+      return kr.foundingSealed;
     },
     companyBeingCreatedLabel: (id: string) => {
       kr.labelAsked.push(id);
       return kr.label;
     },
-    keptCreationShowsItsKeyCommitted: async (id: string, origin: string) => {
+    keptCreationShowsItsFoundingSealed: async (id: string, origin: string) => {
       kr.keptAsked.push({ id, origin });
       if (kr.holdersFail) throw new Error('the wallet did not answer');
-      return kr.keptCommitted;
+      return kr.keptSealed;
     },
     companyBeingCreated: (id: string) => kr.being === id,
     companyAwaitingItsSecondPress: (id: string) =>
@@ -90,9 +90,8 @@ beforeEach(() => {
     standingFails: false,
     standingError: null,
     standingNever: false,
-    sealed: { companyLabel: 'label-c1', contractAddress: 'ab'.repeat(32) },
-    committed: 'cd'.repeat(32),
-    payments: true,
+    sealed: { companyLabel: LABEL, contractAddress: 'ab'.repeat(32) },
+    foundingSealed: true,
     holdersFail: false,
     being: null,
     second: false,
@@ -100,7 +99,7 @@ beforeEach(() => {
     holders: [],
     standings: [],
     open: true,
-    keptCommitted: true,
+    keptSealed: true,
     keptAsked: [],
     label: null,
     labelAsked: []
@@ -111,9 +110,9 @@ afterEach(() => {
 });
 
 describe('a company is confirmed finished only by the wallet', () => {
-  /* RED WHEN: a company the service calls finished is taken as finished without the wallet's read showing the pay-record
-   * key committed, or the wallet is asked about another company or account, or without asking for that key's entry. */
-  it("confirms a finished company when the wallet shows its pay-record key committed, asking about that company's own account", async () => {
+  /* RED WHEN: a company the service calls finished is taken as finished without the wallet's read showing the founding
+   * seat sealed, or the wallet is asked about another company or account. */
+  it("confirms a finished company when the wallet shows its founding seat sealed, asking about that company's own account", async () => {
     const { creationOf } = await load();
     const c = await creationOf('c-1');
     expect(c).toEqual({
@@ -128,22 +127,15 @@ describe('a company is confirmed finished only by the wallet', () => {
     expect(kr.holders).toEqual([
       {
         origin: 'http://wallet.localhost:5180',
-        ask: { company: 'label-c1', account: 'ab'.repeat(32) }
+        ask: { company: LABEL, account: 'ab'.repeat(32) }
       }
     ]);
   });
 
-  /* RED WHEN: a company whose pay-record key the wallet does not show committed is taken as finished because the service says so. */
-  it('does not confirm a company the service calls finished while the wallet shows no pay-record key committed', async () => {
+  /* RED WHEN: a company whose founding seat the wallet does not show sealed is taken as finished because the service says so. */
+  it('does not confirm a company the service calls finished while the wallet shows its founding seat not sealed', async () => {
     const { creationOf } = await load();
-    kr.committed = null;
-    expect((await creationOf('c-1')).confirmedFinished).toBe(false);
-  });
-
-  /* RED WHEN: an answer from the wallet that carries no payment facts is taken as the key being committed. */
-  it("does not confirm a company when the wallet's answer holds no payment facts", async () => {
-    const { creationOf } = await load();
-    kr.payments = false;
+    kr.foundingSealed = false;
     expect((await creationOf('c-1')).confirmedFinished).toBe(false);
   });
 
@@ -157,7 +149,7 @@ describe('a company is confirmed finished only by the wallet', () => {
     expect(kr.holders).toEqual([]);
   });
 
-  /* RED WHEN: a wallet that could not be asked is taken as the key being committed, or leaves the company marked, or is
+  /* RED WHEN: a wallet that could not be asked is taken as the founding seat sealed, or leaves the company marked, or is
    * remembered so the company is never asked about again. */
   it('leaves a company unconfirmed and unmarked when the wallet cannot be asked, and asks again next time', async () => {
     const { creationOf } = await load();
@@ -178,7 +170,7 @@ describe('a company is confirmed finished only by the wallet', () => {
   /* RED WHEN: a company the service cannot name an account for is asked about at the wallet with an account made up. */
   it('leaves a company unconfirmed when the service holds no account address for it', async () => {
     const { creationOf } = await load();
-    kr.sealed = { companyLabel: 'label-c1', contractAddress: null };
+    kr.sealed = { companyLabel: LABEL, contractAddress: null };
     expect((await creationOf('c-1')).confirmedFinished).toBe(false);
     expect(kr.holders).toEqual([]);
   });
@@ -192,15 +184,15 @@ describe("a company this tab keeps is confirmed by what this tab kept, never by 
   it('asks the keyring about the kept creation and reads no pair from the service', async () => {
     const { creationOf } = await load();
     kr.being = 'c-1';
-    kr.keptCommitted = false;
+    kr.keptSealed = false;
     expect(await creationOf('c-1')).toMatchObject({ kept: true, standing: 'finished', confirmedFinished: false });
     expect(kr.keptAsked).toEqual([{ id: 'c-1', origin: 'http://wallet.localhost:5180' }]);
     expect(kr.asked).toEqual([]);
     expect(kr.holders).toEqual([]);
   });
 
-  /* RED WHEN: a kept creation the wallet shows committed is not confirmed. */
-  it('confirms a kept creation when the kept account shows the key committed', async () => {
+  /* RED WHEN: a kept creation the wallet shows sealed is not confirmed. */
+  it('confirms a kept creation when the kept account shows the founding seat sealed', async () => {
     const { creationOf } = await load();
     kr.being = 'c-1';
     expect((await creationOf('c-1')).confirmedFinished).toBe(true);

@@ -10,7 +10,7 @@ import { whyNotInstallable } from 'midnight-identity/profile/request';
 import { z } from 'zod';
 
 import type { KeptSuperAdminChange } from '../core/committee-kept.js';
-import type { Hex } from '../core/crypto.js';
+import { type Hex, HEX64 } from '../core/crypto.js';
 import { type PostgresStore, versionOf } from '../db/postgres-store.js';
 import type { CompanyWriteScopeOf } from '../db/scopes.js';
 import { bare as fold } from '../midnight/account-deploy.js';
@@ -36,7 +36,6 @@ export interface SuperAdminChangesDeps {
   readonly signatureCheck?: () => Promise<SignatureCheck>;
 }
 
-const HEX64 = /^[0-9a-f]{64}$/u;
 const KEY = z.object({ tag: z.literal('schnorr'), value: z.string().regex(HEX64) }).strict();
 const SIGNATURE = z.string().regex(/^[0-9a-f]{128}$/u);
 const COMMITTEE = z.object({ committee: z.array(KEY).min(1).max(64), threshold: z.number().int() }).strict();

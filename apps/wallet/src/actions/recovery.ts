@@ -1,77 +1,62 @@
-/**
- * **A RECOVERY OF THE COMPANY'S RECORDS, RAISED, APPROVED AND CARRIED OUT FROM
- * THE PERSON'S OWN WALLET, WITH NOTHING ASKED OF THE COMPANY'S SERVICE.**
- *
- * The recovery itself is `raiseRecoveryHere`, `approveRecoveryHere` and
- * `carryOutRecoveryHere`. This file runs them in one window under one passkey:
- * the company, this seat and who holds the account are read from the chain at
- * the indexer this wallet names; where the company's records stand is read
- * from the heads this device kept and the chain; and every call goes straight
- * to the chain from the person's own wallet, which pays its fee in DUST
- * (`sentFromTheOwnWallet`). The two choices that asks of the person - going on
- * without the service, and paying the fee - are lines in the window the passkey
- * approves. A recovery opens from its file, handed in parts, and its standing
- * is read from the chain, never from a list.
- *
- * What it refuses: a call that is not the one call the step makes, to the
- * company's account; any coin moved, by the call or by what the wallet adds to
- * pay for it; and anything the recovery's own checks refuse. Nothing here asks
- * the page to call the service or to relay anything.
- */
+/** A recovery of the company's records, raised, approved and carried out from the person's own wallet alone. */
 import type { Identity } from 'midnight-identity/keys/derivation';
-import type { ActIntent } from 'midnight-identity/profile/request';
-import { readAccountAddress, type AccountAddress, type CompanyLabel } from 'midnight-identity/profile/company-label';
+import { type AccountAddress, type CompanyLabel, readAccountAddress } from 'midnight-identity/profile/company-label';
 import type { AccountHoldersRead } from 'midnight-identity/profile/records-key';
-import type { Hex } from '../../../../src/core/crypto.js';
-import { ApprovalNotOwed } from '../../../../packages/web-shared/src/proposal-approved-on-device.js';
+import type { ActIntent } from 'midnight-identity/profile/request';
+
+import { type ProposalFile, standingNow } from '../../../../packages/web-shared/src/governance-from-the-chain.js';
 import type { RoundOnChain, SignerMaterial } from '../../../../packages/web-shared/src/governed-call-builder.js';
-import { standingNow, type ProposalFile } from '../../../../packages/web-shared/src/governance-from-the-chain.js';
-import { companyAnchorsOnChain } from '../chain/view-doors.js';
+import { signerMaterialOf } from '../../../../packages/web-shared/src/private-state.js';
+import { ApprovalNotOwed } from '../../../../packages/web-shared/src/proposal-approved-on-device.js';
 import {
   approveRecoveryHere,
   carryOutRecoveryHere,
+  raisedHere,
   raiseRecoveryHere,
-  recoveryFileOf,
-  recoveryPartsOf,
-  RecoveryNotCarriedOut,
-  RecoveryWindowNotRead,
   type RecoveryDoors,
-  type RecoveryParts
+  RecoveryNotCarriedOut,
+  RecoveryWindowNotRead
 } from '../../../../packages/web-shared/src/records-recovered-here.js';
+import {
+  recoveryFileOf,
+  type RecoveryParts,
+  recoveryPartsOf
+} from '../../../../packages/web-shared/src/recovery-file.js';
 import type {
   CheckedHeadsStore,
   HeadersKeptStore,
   RecoveryWindowsKeptStore
 } from '../../../../packages/web-shared/src/tree-kept-here.js';
 import type { VaultBuilderClient } from '../../../../packages/web-shared/src/vault-worker-client.js';
+import { type Hex, HEX64 } from '../../../../src/core/crypto.js';
+import { messageOf } from '../../../../src/core/what-was-thrown.js';
 import {
   FeeRefused,
-  sentFromTheOwnWallet,
   type Handed,
-  type OwnWalletDoors
+  type OwnWalletDoors,
+  sentFromTheOwnWallet
 } from '../chain/sent-straight-to-the-chain.js';
+import { companyAnchorsOnChain } from '../chain/view-doors.js';
 import type { CompanyChain } from './company-reach.js';
+import { companyReachHead, seatOfThePin } from './company-reach-head.js';
 import {
-  codeOfError,
-  StepRefused,
   type ActionDefinition,
   type ActionStep,
+  codeOfError,
   type Held,
   type ShownLine,
   type StepContext,
+  StepRefused,
   type Words
 } from './definition.js';
 import { ActionStopped } from './run.js';
-import { companyReachHead, seatOfThePin } from './company-reach-head.js';
 
 export {
   moreThanTheFeeRefusal,
-  notOneCallRefusal,
-  ownWalletFrom,
   type OwnWalletDoors,
-  type OwnWalletFacade
+  type OwnWalletFacade,
+  ownWalletFrom
 } from '../chain/sent-straight-to-the-chain.js';
-import { signerMaterialOf } from '../../../../packages/web-shared/src/private-state.js';
 
 /** What a recovery asks of this wallet: the chain, its builder, the heads it kept, and the person's own wallet to pay. */
 export interface RecoveryReach {
@@ -100,21 +85,14 @@ interface ChainOnlyReach {
   readonly chain: CompanyChain;
 }
 
-const HEX64 = /^[0-9a-f]{64}$/u;
-
 const why = (key: string, values?: Readonly<Record<string, string | number>>): Words => ({
   key: `act.recovery.why.${key}`,
   ...(values === undefined ? {} : { values })
 });
-const said = (e: unknown): string => String((e as Error)?.message ?? e).replace(/\.\s*$/u, '');
+const said = (e: unknown): string => messageOf(e).replace(/\.\s*$/u, '');
 
-/**
- * **THE COMPANY AND THIS SEAT, FROM THE CHAIN AND THE SAVED KEYS ONLY**: the
- * label is pinned to the page's account (`companyReachHead`), the seat the saved
- * keys hold for the company is one this wallet's words make for it, and the
- * account holds it on the chain now. Refused, with words, otherwise. Nothing is
- * asked of the service.
- */
+/** The company and this seat, from the chain and the saved keys only: the label pinned to the page's account, the
+ * seat one this wallet's words make and the account holds now; refused, with words, otherwise. */
 async function chainOnlyReachFor(ctx: StepContext, reach: RecoveryReach): Promise<ChainOnlyReach> {
   const refuse = (key: string): never => {
     throw new StepRefused(why(key));
@@ -155,7 +133,17 @@ interface Recovering {
 }
 
 /** The fields a recovery's file is handed in; `proposal` is its identity on the chain. */
-const FILE_FIELDS = ['proposal', 'salt', 'latest', 'lastRecovery', 'resumesFrom', 'root', 'seq'] as const;
+export const FILE_FIELDS = [
+  'proposal',
+  'salt',
+  'latest',
+  'lastRecovery',
+  'batch',
+  'resumesFrom',
+  'root',
+  'seq',
+  'raisedAt'
+] as const;
 const DIGITS = /^(?:0|[1-9][0-9]{0,15})$/u;
 
 /** A recovery's file made again from the parts the page handed in, or null when a part is missing or not one. */
@@ -163,9 +151,10 @@ const fileFrom = (intent: ActIntent): ProposalFile | null => {
   const f = intent.fields;
   if (FILE_FIELDS.some((k) => f[k] === undefined || f[k] === '')) return null;
   if (
-    !['proposal', 'salt', 'lastRecovery', 'resumesFrom', 'root'].every((k) => HEX64.test(f[k]!)) ||
+    !['proposal', 'salt', 'lastRecovery', 'batch', 'resumesFrom', 'root'].every((k) => HEX64.test(f[k]!)) ||
     !DIGITS.test(f['seq']!) ||
-    !DIGITS.test(f['latest']!)
+    !DIGITS.test(f['latest']!) ||
+    !DIGITS.test(f['raisedAt']!)
   )
     return null;
   return recoveryFileOf({
@@ -175,15 +164,14 @@ const fileFrom = (intent: ActIntent): ProposalFile | null => {
     salt: f['salt']!,
     latest: f['latest']!,
     lastRecovery: f['lastRecovery']!,
-    resumesFrom: { seq: Number(f['seq']), head: f['resumesFrom']!, root: f['root']! }
+    batch: f['batch']!,
+    resumesFrom: { seq: Number(f['seq']), head: f['resumesFrom']!, root: f['root']! },
+    raisedAt: f['raisedAt']!
   });
 };
 
-/**
- * A step that sends one call: the recovery's doors over this wallet, the call held to `circuit`, and the outcome of
- * the send. The call always goes straight to the chain from the person's own wallet (`sentFromTheOwnWallet`), and
- * the action is told when it leaves, so a stop after it says it may be on the chain.
- */
+/** The recovery's doors for one call held to `circuit`, sent straight to the chain from the person's own wallet; the
+ * action is told when it leaves, so a stop after it says it may be on the chain. */
 function doorsFor(
   ctx: StepContext,
   r: ChainOnlyReach,
@@ -223,6 +211,7 @@ function doorsFor(
               }
             );
           } finally {
+            /* The send's outcome stands whatever stopping the wallet answers. */
             await own.stop?.().catch(() => undefined);
           }
         },
@@ -256,9 +245,11 @@ const partsTold = (file: ProposalFile): Record<string, string | number> => {
     salt: p.salt,
     latest: p.latest,
     lastRecovery: p.lastRecovery,
+    batch: p.batch,
     resumesFrom: p.resumesFrom.head,
     root: p.resumesFrom.root,
-    seq: p.resumesFrom.seq
+    seq: p.resumesFrom.seq,
+    raisedAt: p.raisedAt
   };
 };
 
@@ -270,16 +261,14 @@ const seatStep = (reach: RecoveryReach, here: Recovering, title: Words): ActionS
   }
 });
 
-/**
- * **CARRIES THE RECOVERY OUT WHEN THE CHAIN COUNTS ITS APPROVALS, OR SAYS IT
- * WAITS**: where it stands is read from the chain; a recovery the chain does
- * not hold open is refused, and one short of its approvals sends nothing.
- */
+/** Carries the recovery out once the chain counts its approvals, or says it waits; one the chain does not hold open,
+ * outrun or expired is refused before anything is built. After an approval, only the raising seat carries it out. */
 const carryStep = (
   reach: RecoveryReach,
   here: Recovering,
   title: Words,
-  told: () => Record<string, string | number>
+  told: () => Record<string, string | number>,
+  afterApproval = false
 ): ActionStep => ({
   title,
   run: async (ctx) => {
@@ -291,12 +280,17 @@ const carryStep = (
     const round = await standingNow(doors, file.chainId);
     if (round.held === 'never') throw new StepRefused(why('not-raised'));
     if (round.held !== 'open') throw new StepRefused(why('closed'));
-    /* The account refuses any change raised before the latest removal: carried out now, it would only spend a fee. */
+    /* The account refuses a change raised before the latest removal, or past its deadline: either would only spend a fee. */
     if (round.outrun === true) throw new StepRefused(why('outrun'));
+    if (round.expired === true) throw new StepRefused(why('expired'));
     const needed = neededFor(round, await r.holders());
     const count = { approvals: round.approvals, needed, ...told() };
     if (round.approvals < needed) {
       ctx.tell({ state: 'waiting-for-approvals', ...count });
+      return;
+    }
+    if (afterApproval && !(await raisedHere(doors, file))) {
+      ctx.tell(count);
       return;
     }
     try {
@@ -342,14 +336,8 @@ const RECOVERY_CHECKS: readonly Words[] = Object.freeze([
   { key: 'act.recovery.check.fee-only' }
 ]);
 
-/**
- * **HOW MANY BATCHES THE RECOVERY GIVES UP, READ BEFORE THE PASSKEY**: the
- * anchors the chain holds after the batch it resumes from - for a raise, the
- * last one this wallet checked - read at the indexer this wallet names. Every
- * one of them is one this wallet has not checked; whether another signer's
- * device could is not known here. Said as unread when it cannot be read; the
- * steps read it all again before anything is sent.
- */
+/** How many batches the recovery gives up, read before the passkey: the anchors the chain holds after the one it
+ * resumes from, none of them checked here; said as unread when they cannot be read. */
 async function givenUpShown(reach: RecoveryReach | undefined, intent: ActIntent): Promise<ShownLine> {
   const unread: ShownLine = { key: 'act.recovery.shown.given-up-unread', from: 'wallet' };
   const account = readAccountAddress(intent.fields['account']);
@@ -390,13 +378,8 @@ const checkOf = (intent: ActIntent, held: Pick<Held, 'account'>): Words | null =
   return null;
 };
 
-/**
- * **THE RECOVERY ACTION: RAISE ONE, OR CARRY ONE OUT FROM ITS FILE.** A raise
- * resumes from the last head this device checked and is to be carried out
- * before `latest` (seconds); it is carried out in the same window when the
- * chain already counts its approvals. The outcome is where the chain says it
- * stands, and the parts of its file.
- */
+/** The recovery action: raise one, resuming from the last head this device checked and carried out before `latest`
+ * (seconds), or carry one out from its file; the outcome is where the chain says it stands, and its file's parts. */
 export function recoveryAction(reach: RecoveryReach): ActionDefinition {
   return Object.freeze({
     headline: 'act.recovery.headline',
@@ -444,13 +427,8 @@ export function recoveryAction(reach: RecoveryReach): ActionDefinition {
   } satisfies ActionDefinition);
 }
 
-/**
- * **THE RECOVERY KIND OF THE ONE APPROVAL**: the file the page hands in parts,
- * approved from this seat - unless the chain already counts its approval -
- * and carried out in the same window when the chain then counts every approval
- * it needs. It runs on the chain and the person's own wallet only, with none
- * of the company's records steps.
- */
+/** The recovery kind of the one approval: the file the page hands in parts, approved from this seat unless already
+ * counted, and carried out in the same window by the raising seat once the chain counts every approval it needs. */
 export function recoveryKind(reach: RecoveryReach | undefined) {
   return Object.freeze({
     chainOnly: true as const,
@@ -484,6 +462,7 @@ export function recoveryKind(reach: RecoveryReach | undefined) {
           const round = await standingNow(doors, here.file.chainId);
           /* An approval of a recovery a removal outran can never be carried out: it would only spend a fee. */
           if (round.held === 'open' && round.outrun === true) throw new StepRefused(why('outrun'));
+          if (round.held === 'open' && round.expired === true) throw new StepRefused(why('expired'));
           if (round.held === 'open' && round.approvals >= neededFor(round, await here.r!.holders())) return;
           try {
             await approveRecoveryHere(doors, here.file, { withoutTheService: true });
@@ -495,7 +474,7 @@ export function recoveryKind(reach: RecoveryReach | undefined) {
       return [
         seatStep(reach, here, { key: 'act.recovery.step.seat' }),
         approve,
-        carryStep(reach, here, { key: 'act.recovery.step.carry' }, () => ({}))
+        carryStep(reach, here, { key: 'act.recovery.step.carry' }, () => ({}), true)
       ];
     }
   });

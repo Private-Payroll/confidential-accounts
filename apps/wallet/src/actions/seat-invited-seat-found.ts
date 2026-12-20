@@ -7,7 +7,6 @@ import type { SeatOpening } from '../../../../src/core/seat-opening.js';
 import type { RightsRecord } from '../../../../src/core/seat-rights.js';
 import { storedSignerLeaf } from '../../../../src/core/signer-leaf.js';
 import type { StepContext } from './definition.js';
-import { ActionStopped } from './run.js';
 import { fieldOf, refuse } from './seat-invited-reach.js';
 
 /** The most seats one wallet looks through for one company before it gives up finding a free one. */
@@ -62,19 +61,6 @@ export const leafTheChainLeft = (
     C
   ).toLowerCase();
   return onChain.has(leaf) ? null : leaf;
-};
-
-/**
- * The company's directory as served, for a seat the chain already removed; refused, never read as empty, when it cannot
- * be read. It can only make this wallet set aside saved keys that sign for nothing on the chain, or refuse.
- */
-export const directoryServed = async (ctx: StepContext, company: string): Promise<readonly unknown[]> => {
-  try {
-    return await ctx.invitations.filings(company);
-  } catch (e) {
-    if (e instanceof ActionStopped) throw e;
-    return refuse('directory-not-read');
-  }
 };
 
 /** The words for an invitation the service says is closed, by the reason it gives: none of them is cured by trying again. */

@@ -1,20 +1,18 @@
-import { describe, expect, it } from 'vitest';
 import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
-import type { SealedKeyring } from 'midnight-identity/profile/unlock';
-import type { ActEnded, ActingChannel, KeptOver, Relayed } from 'midnight-identity/profile/channel';
+import type { ActEnded, KeptOver, Relayed } from 'midnight-identity/profile/channel';
 import type { ActRequest } from 'midnight-identity/profile/request';
-import { toHex, unseal } from '../../../../src/core/crypto.js';
-import { sealKeyring, withNewSeat } from '../../../../packages/web-shared/src/keyring-blob.js';
-import type { KeyringMark, KeyringMarks } from '../keyring/held-keyring.js';
-import { runAction } from './run.js';
-import type { ActionDefinition, ActionStep, Held } from './definition.js';
-import { keyringSealKeyFor } from '../keyring/seal-key.js';
+import type { SealedKeyring } from 'midnight-identity/profile/unlock';
+import { describe, expect, it } from 'vitest';
 
-/*
- * **AN ACTION KEEPS THE SAVED KEYS IT CHANGES BEFORE IT HANDS OVER WHAT NEEDS THEM.** A step opens the person's saved
- * keys from the sealed copy the page handed in, changes them, and has the page keep them, in turn with the
- * transactions; saved keys the wallet refuses, or the page does not keep, stop the action at that step.
- */
+import { sealKeyring, withNewSeat } from '../../../../packages/web-shared/src/keyring-blob.js';
+import { toHex, unseal } from '../../../../src/core/crypto.js';
+import type { KeyringMark, KeyringMarks } from '../keyring/held-keyring.js';
+import { keyringSealKeyFor } from '../keyring/seal-key.js';
+import { anActingChannel, endedInto } from './a-company-reach.test-support.js';
+import type { ActionDefinition, ActionStep, Held } from './definition.js';
+import { runAction } from './run.js';
+
+/* An action keeps the saved keys it changes before it hands over what needs them, and stops where they are refused or not kept. */
 
 const START = Date.now();
 const secret = newSecret();
@@ -38,7 +36,7 @@ const request = (count: number | null): ActRequest => ({
   nonce: 'n1',
   expiresAt: START + 20 * 60_000,
   hearsProgress: true,
-  intent: { name: 'move-between-vaults' as never, fields: {} },
+  intent: { name: 'set-recovery-window', fields: {} },
   person: 'usr_a',
   keyring: { sealed: count === null ? null : sealKeyring({ accounts: {}, counter: count - 1 }, KEY).sealed, version: 5 }
 });
@@ -59,25 +57,24 @@ const marks = (start?: number): KeyringMarks & { count(p: string): number | unde
 /** A page that keeps or refuses saved keys and relays every transaction, recording the order it was handed them. */
 const aPage = (keeps: (n: number) => KeptOver) => {
   const order: string[] = [];
-  const kept: Array<{ sealed: SealedKeyring; ifVersion: number }> = [];
+  const kept: { sealed: SealedKeyring; ifVersion: number }[] = [];
   const ended: ActEnded[] = [];
   let k = 0;
-  const channel = {
-    step: () => true,
-    relay: async (_at: unknown, tx: string): Promise<Relayed> => {
+  const channel = anActingChannel({
+    call: async () => {
+      throw new Error("this test's page is never asked for a call");
+    },
+    relay: async (_at, tx): Promise<Relayed> => {
       order.push(`relay ${tx}`);
       return 'relayed';
     },
-    keep: async (_at: unknown, sealed: SealedKeyring, ifVersion: number): Promise<KeptOver> => {
+    keep: async (_at, sealed, ifVersion): Promise<KeptOver> => {
       order.push('keep');
       kept.push({ sealed, ifVersion });
       return keeps((k += 1));
     },
-    answer: (a: unknown) => {
-      ended.push(a as ActEnded);
-      return true;
-    }
-  } as unknown as ActingChannel;
+    answer: endedInto(ended)
+  });
   return { channel, order, kept, ended };
 };
 
@@ -171,6 +168,30 @@ describe('an action keeps the saved keys it changes', () => {
     /* RED WHEN: an older copy handed in by the page is opened, changed and handed back as the newest. */
     expect(end.ended).toMatchObject({ ended: 'stopped', why: 'older-keys', step: 1 });
     expect(page.order).toEqual([]);
+  });
+
+  it('runs an action that writes nothing to the saved keys on an older copy, and tells the page they are read only', async () => {
+    const page = aPage(() => ({ of: 'kept', version: 6 }));
+    const end = await runAction({
+      definition: actionOf([
+        {
+          title: { key: 'x' },
+          run: async (c) => {
+            c.keyring!.open();
+            await c.relay('AAAA');
+          }
+        }
+      ]),
+      request: request(2),
+      channel: page.channel,
+      held,
+      stop: new AbortController().signal,
+      marks: marks(4)
+    });
+    /* RED WHEN: an older copy stops an action that saves nothing, or its end does not say the keys are read only. */
+    expect(end.ended).toMatchObject({ ended: 'done' });
+    expect(page.order).toEqual(['relay AAAA']);
+    expect(page.ended.at(-1)?.keys?.readOnly).toBe(true);
   });
 
   it('a step of an ask that carried no saved keys has none to open', async () => {

@@ -1,15 +1,10 @@
-/**
- * **A CHANGE TO THE COMPANY RAISED THROUGH `proposeCompanyChange` OPENS THE PROPOSAL `propose` OPENS FOR IT.**
- *
- * The circuit takes a payload and a deadline and nothing about a run. It opens the same proposal id `propose` gives
- * the payload with no vault, writes no run window, stores a fixed mark where a run stores its change, counts the
- * raiser's approval, and writes the same hold: the account's threshold, the raiser's withdraw key and the removals
- * so far. What it opens is then approved, withdrawn and carried out by the circuits that already exist.
- */
-import { describe, it, expect } from 'vitest';
-import { AccountSimulator, privateStateFor, change, removalPayloadFor } from './simulator.js';
-import { pureCircuits } from '../managed/contract/index.js';
+/** A change to the company raised through `proposeCompanyChange` opens the same proposal `propose` opens for it, with
+ * no run window, its raiser's approval counted and the same hold written. */
+import { describe, expect, it } from 'vitest';
+
 import { toHex } from '../../src/core/crypto.js';
+import { pureCircuits } from '../managed/contract/index.js';
+import { AccountSimulator, change, privateStateFor, removalPayloadFor } from './simulator.js';
 
 const A = privateStateFor(1);
 const B = privateStateFor(2);
@@ -36,9 +31,7 @@ describe('the company-change mark', () => {
   it("RED WHEN: the mark stored beside a company change equals a value a circuit reads as a run's state, or zero", () => {
     const mark = toHex(pureCircuits.companyChangeMark());
     for (const other of [
-      pureCircuits.clearedMark(),
       pureCircuits.chargedMark(),
-      pureCircuits.paidFromMark(),
       pureCircuits.releasedMark(),
       pureCircuits.policyOnMark(),
       new Uint8Array(32)
@@ -55,7 +48,8 @@ describe('a change to the company raised through its own circuit', () => {
     expect(sim.isOpen(id)).toBe(true);
     expect(sim.isOpen(sim.proposalId(LOWER_TO_ONE, c.salt, pureCircuits.allVaults()))).toBe(false);
     expect(sim.runWindow(id)).toBeUndefined();
-    expect(toHex(sim.ledger.openProposals.lookup(id))).toBe(toHex(pureCircuits.companyChangeMark()));
+    expect(sim.ledger.proposals.lookup(id).window).toEqual({ opensAt: 0n, closesAt: 0n });
+    expect(toHex(sim.openChange(id)!)).toBe(toHex(pureCircuits.companyChangeMark()));
   });
 
   it("RED WHEN: the raiser's approval is not counted, or the raiser can approve again", async () => {

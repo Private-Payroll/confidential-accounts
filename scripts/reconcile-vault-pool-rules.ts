@@ -1,44 +1,23 @@
 /**
- * **THE RULES OF THE REBUILD DOOR, SEPARATED FROM IT SO THEY CAN BE PINNED.**
- *
- * The door that rebuilds a vault's note pool from the chain may not be run by a
- * session, so every decision it makes lives here instead, as functions with no
- * screen, no file system and no network in them. **A door whose logic is inside
- * the door is a door nothing can measure**, and the two worst defects ever found
- * in a door in this project both lived in the half that was outside the typecheck
- * and outside the test glob, where nothing but text matching reached.
- *
- * ------------------------------------------------------------------------
- * **WHAT THE DOOR IS FOR.** A payment, a deposit and a repair all write one note
- * pool. When a write is lost -- a process stopped between the transaction and the
- * write, or a version filed by somebody else first on every attempt -- the money
- * is on chain and the pool does not name it. The pool is the only thing that can
- * say what a note IS, because the chain publishes commitments and a commitment
- * discloses nothing. So the pool has to be rebuilt from the chain's own note set
- * and every version this pool has ever been written at.
- *
- * **THE ONE RULE THAT OUTRANKS THE REST HERE: NEVER WRITE AN EMPTY POOL OVER A
- * VAULT THE CHAIN SAYS HOLDS MONEY.** An empty pool reads as a vault with nothing
- * in it, everywhere afterwards, and it is indistinguishable from the truth. A
- * rebuild that could not explain anything is this machine's ignorance, not a
- * treasury of zero, and the two must never be written down as the same thing.
+ * The rules of the vault-pool rebuild, kept free of screens, files and the network so every decision can be tested.
+ * Never write an empty pool over a vault the chain says holds money: an empty pool reads as a vault with nothing in it.
  */
-import type {
-  PoolRecovery,
-  NoteDescribedTwice,
-  SettledByTheChain,
-  RecordOfANote
-} from '../src/midnight/vault-recovery.js';
-import { nameTheRecord } from '../src/midnight/vault-recovery.js';
-import { theTransactionTheseEventsAreFrom } from '../src/midnight/note-index.js';
-import type { Note } from '../src/midnight/vault-notes.js';
-import type { CreatingTransactionFound } from '../src/midnight/note-index.js';
+
 import type { Hex } from '../src/core/crypto.js';
-import { fromHex, toHex } from '../src/core/crypto.js';
-import { x25519 } from '@noble/curves/ed25519.js';
-import type { SealedPool } from '../src/midnight/vault-pool.js';
-import { openNonceSecrets } from '../src/midnight/company-nonce-secret.js';
+import { toHex } from '../src/core/crypto.js';
+import { type NonceSecretOpener, openNonceSecrets } from '../src/midnight/company-nonce-secret.js';
+import type { CreatingTransactionFound } from '../src/midnight/note-index.js';
+import { theTransactionTheseEventsAreFrom } from '../src/midnight/note-index.js';
 import type { VaultNonceSecrets } from '../src/midnight/vault-coin-nonces.js';
+import type { Note } from '../src/midnight/vault-notes.js';
+import type { SealedPool } from '../src/midnight/vault-pool.js';
+import {
+  nameTheRecord,
+  type NoteDescribedTwice,
+  type RecordOfANote,
+  type SettledByTheChain
+} from '../src/midnight/vault-pool-reconciled.js';
+import type { PoolRecovery } from '../src/midnight/vault-recovery.js';
 
 /** What the door may do, having looked at what the rebuild came back with. */
 export type RebuildDecision =
@@ -50,28 +29,8 @@ export type RebuildDecision =
   | { do: 'refuse'; why: string };
 
 /**
- * **A REBUILD ADDS NOTES BACK BY DEFAULT AND TAKES NONE AWAY, AND THAT DEFAULT
- * WAS PAID FOR BY AN AUDIT OF THIS ROUND'S OWN WORK.**
- *
- * The first version of this door wrote whatever the rebuild came back with, which
- * meant dropping every note the chain does not hold. The auditor found the
- * sequence that makes: a payment settles on chain and has not yet written its
- * change note; the door reads the chain, sees the spent note gone, and files a
- * pool without it; the payment then cannot find the note it spent, refuses -- and
- * that refusal is not a lost race, so nothing retries it. **The change note is
- * then in no version of the pool and never will be.** The door was a third
- * whole-pool writer with nothing but a paragraph between it and that.
- *
- * **SO THE TWO HALVES OF A REBUILD ARE SEPARATED, BECAUSE THEY HAVE OPPOSITE
- * RISKS.** Adding a note the chain holds can strand nothing: a pool with an extra
- * note in it is a pool a payment can still work from. Removing one can, because
- * the note being removed may be the note a payment in flight is about to write
- * its change against. **Adding is the recovery; removing is a convenience** --
- * what it buys is that a later payment does not pay two fees to be refused by the
- * circuit, and that is a refusal rather than a loss.
- *
- * So removing is opt-in, and the door says out loud that it is only safe when
- * nothing is paying out of the vault.
+ * A rebuild adds back the notes the chain holds and removes none unless asked: removing a note can strand the change
+ * a payment in flight is about to write against it, so dropping stale notes is opt-in and safe only with no payment running.
  */
 export const decideWhetherToWrite = (input: {
   recovery: PoolRecovery;
@@ -91,26 +50,12 @@ export const decideWhetherToWrite = (input: {
   settlementsToRecord?: number;
 }): RebuildDecision => {
   const r = input.recovery;
-  /*
-   * **WHAT WOULD ACTUALLY BE WRITTEN**, which is what every judgement below is
-   * about. Additively that is the newest version plus what was recovered; with
-   * dropping it is exactly what the chain holds and this machine can name.
-   */
+  // What would be written: additively the newest version plus what was recovered; when dropping, exactly what the
+  // chain holds and this machine can name.
   const wouldHold = input.alsoDropStaleNotes ? r.held.length : input.notesTheNewestVersionClaims + r.recovered.length;
 
-  /*
-   * **THE REFUSAL THAT OUTRANKS THE REST, AND IT IS KEYED ON WHAT WOULD BE
-   * WRITTEN RATHER THAN ON WHAT WAS UNEXPLAINED.** The first version asked only
-   * whether the chain held notes the rebuild could not explain -- so a chain read
-   * that answered ZERO notes left nothing unexplained, the refusal did not fire,
-   * and the door wrote an empty pool over a funded vault. That is `C268` -- a
-   * partial decode reads as an empty vault -- reaching the one door written to
-   * survive it.
-   *
-   * An empty pool is a CLAIM that this vault has no money, and afterwards nothing
-   * can tell that claim from the truth: every balance, every affordability check
-   * and every screen agrees.
-   */
+  // Keyed on what would be written, not on what was unexplained: a chain read that answered no notes leaves nothing
+  // unexplained, and an empty pool over a funded vault can never be told from the truth afterwards.
   if (wouldHold === 0 && (input.notesTheNewestVersionClaims > 0 || r.unexplained.length > 0)) {
     return {
       do: 'refuse',
@@ -137,19 +82,9 @@ export const decideWhetherToWrite = (input: {
     };
   }
   const drops = input.alsoDropStaleNotes ? r.stale.length : 0;
-  /*
-   * **A NOTE GAINING ITS CREATING TRANSACTION IS A REASON TO WRITE ON ITS OWN.**
-   * Without it the note is held and cannot be spent; with it a payment can read
-   * its place in the tree. A rebuild that established one and then said
-   * *nothing needed writing* would throw away the one read that made it spendable.
-   */
+  // A note gaining its creating transaction is a reason to write: without it the note is held but cannot be spent.
   const records = input.transactionsEstablished ?? 0;
-  /*
-   * **A SETTLEMENT NOT YET WRITTEN DOWN IS A REASON TO WRITE ON ITS OWN.** The
-   * chain can say which description of a nonce is the coin only while it holds
-   * the coin. Once the coin is spent the answer is gone unless a version holds
-   * it, so a rebuild that worked it out and wrote nothing would lose it.
-   */
+  // A settlement not yet written down is a reason to write: once the coin is spent the chain can no longer answer it.
   const settlements = input.settlementsToRecord ?? 0;
   if (r.recovered.length === 0 && drops === 0 && records === 0 && settlements === 0) {
     return {
@@ -192,44 +127,12 @@ export const decideWhetherToWrite = (input: {
   };
 };
 
-/*
- * **THE REFUSAL OF A RETIRED VAULT USED TO LIVE HERE, AND IT HAD TO MOVE.**
- *
- * It was written for this door and only this door called it, while nine other
- * doors turned a name into the same kind of vault and asked nothing. A rule that
- * one caller remembers is a rule the next caller will not.
- *
- * It is now `theVault` in `src/midnight/vault-record.ts`, inside the lookup that
- * turns a name into an entry -- the one act every door performs, because an
- * address exists in the record and nowhere else. **This door's own reason for
- * refusing hardest is at its call site**, where it belongs: reading the wrong
- * field gives a note set against which every note held is stale and every
- * commitment unexplained, and this door's whole purpose is to write the pool
- * that follows from that comparison.
- */
-
-/**
- * **REMOVING A SIGNER'S ACCESS BY WRITING THE POOL, WHICH THIS DOOR WOULD DO
- * SILENTLY.** The refusal is `assertNoSignerWouldLoseAccess` in
- * `src/midnight/vault-pool.ts`, where every writer of the pool and of the
- * journals asks it, and it is re-exported here for the doors that import it
- * from this file.
- */
+/** Refuses a pool write that would remove a signer's access; re-exported for the doors that import it from here. */
 export { assertNoSignerWouldLoseAccess } from '../src/midnight/vault-pool.js';
 
 /**
- * **A REBUILD IS BUILT ON ONE READ OF THE CHAIN, AND A REBUILD IS NOT A DELTA.**
- *
- * Every other writer of this pool records a difference -- one note added, one
- * spent and its change kept -- and a difference can be applied again to a pool
- * that has moved. **This one replaces the whole record**, so if another writer
- * files a version while the chain is being read, re-applying is not available:
- * there is no correct merge of two disagreeing beliefs about which notes exist,
- * and the union invents notes the chain never had while the intersection drops
- * ones it does.
- *
- * So a rebuild that finds the pool has moved says so and asks to be run again,
- * which costs one chain read and is always correct.
+ * A rebuild replaces the whole pool from one chain read, and two disagreeing beliefs about which notes exist have no
+ * correct merge, so a pool that moved during the read is refused with a request to run again.
  */
 export const assertThePoolHasNotMovedSinceTheRebuild = (rebuiltFrom: number, storedNow: number): void => {
   if (rebuiltFrom === storedNow) return;
@@ -243,9 +146,7 @@ export const assertThePoolHasNotMovedSinceTheRebuild = (rebuiltFrom: number, sto
   );
 };
 
-/* ------------------------------------------------------------------ *
- * what is written, and whether a payment can spend it
- * ------------------------------------------------------------------ */
+// What is written, and whether a payment can spend it.
 
 /** A note the rebuild writes that a payment cannot spend yet, and why. */
 export interface NotYetSpendable {
@@ -259,11 +160,7 @@ export interface NotYetSpendable {
   readonly candidates: readonly string[];
 }
 
-/**
- * **THE SETTLEMENTS THIS RUN WORKED OUT THAT NO FILED VERSION WRITES DOWN YET.**
- * Only an answer the chain gave in this run counts: one read back from an
- * earlier version is already written.
- */
+/** The settlements this run's chain answers worked out that no filed version writes down yet. */
 export const settlementsNotYetRecorded = (
   settled: readonly SettledByTheChain[],
   versions: readonly { readonly settled?: readonly SettledByTheChain[] }[]
@@ -283,11 +180,23 @@ export const settlementsNotYetRecorded = (
   );
 
 /**
- * **THE CREATING TRANSACTION A FILED VERSION RECORDS FOR THIS NOTE, NEWEST
- * VERSION FIRST.** The newest, because a repair that corrected a wrong hash
- * filed a newer version than the one it corrected; and not only the newest
- * holding the note, because a version written without the hash - which every
- * rebuild before this one wrote - must not hide the one an older version kept.
+ * A recorded value counts only in the shape a spend can read; any other would write a note that reads as spendable and
+ * is refused at the spend, after its fees, so it is treated as not recorded and the chain is asked.
+ */
+const isAHash = (value: Hex | undefined): boolean => {
+  if (value === undefined) return false;
+  try {
+    theTransactionTheseEventsAreFrom([], { hash: value });
+    return true;
+  } catch {
+    // Not a transaction hash a spend can read, so it counts as not recorded.
+    return false;
+  }
+};
+
+/**
+ * The creating transaction a filed version records for this note, newest version first, so a corrected hash wins and a
+ * version written without one never hides the one an older version kept.
  */
 const recordedCreatingTransaction = (
   versions: readonly { version: number; notes: readonly Note[] }[],
@@ -302,61 +211,18 @@ const recordedCreatingTransaction = (
   return undefined;
 };
 
-/**
- * **A RECORDED VALUE COUNTS ONLY IF IT HAS THE SHAPE A SPEND CAN READ.** A
- * version filed before that shape was enforced can carry something that is not
- * a transaction hash, and keeping it would write a note that reads as spendable
- * and is refused at the spend, after its fees. Such a value is treated as not
- * recorded, so the chain is asked. The shape is the product's one statement of
- * it, not a second one written here.
- */
-const isAHash = (value: Hex | undefined): boolean => {
-  if (value === undefined) return false;
-  try {
-    theTransactionTheseEventsAreFrom([], { hash: value });
-    return true;
-  } catch {
-    return false;
-  }
-};
-
-/**
- * **THE NOTES THE CHAIN HOLDS THAT NO FILED VERSION RECORDS A CREATING
- * TRANSACTION FOR** - which is every note a rebuild recovers from a journal,
- * because a journal is written before the transaction exists. These are what
- * the chain is asked about before anything is written.
- */
+/** The notes the chain holds that no filed version records a creating transaction for: what the chain is asked about. */
 export const notesNeedingATransaction = (input: {
   versions: readonly { version: number; notes: readonly Note[] }[];
   held: PoolRecovery['held'];
-}): Array<{ nonce: Hex; token: Hex; value: bigint }> =>
+}): { nonce: Hex; token: Hex; value: bigint }[] =>
   input.held
     .filter((n) => recordedCreatingTransaction(input.versions, n) === undefined)
     .map((n) => ({ nonce: n.nonce, token: n.token, value: n.value }));
 
 /**
- * **WHAT A REBUILD WRITES, NOTE BY NOTE, AND WHICH OF IT A PAYMENT CANNOT SPEND.**
- *
- * Additively: every note the newest version claims, plus every note the chain
- * holds. With `alsoDropStaleNotes`: the notes the chain holds, and nothing else.
- *
- * **EACH NOTE CARRIES FOUR FIELDS AND NO OTHER.** The coin, and the transaction
- * that created it. Never an index - a spend reads that from the chain when it
- * spends - and never whatever else a record happened to be carrying.
- *
- * **THE TRANSACTION COMES FROM A FILED VERSION FIRST, AND FROM THE CHAIN SECOND.**
- * This used to be the defect: the notes the chain holds were written over the
- * newest version's by nonce, taken from whichever version had filed the note
- * FIRST - so a note whose transaction was recorded later by the repair lost it
- * again at the next rebuild, and a note whose wrong hash had been corrected got
- * the wrong one back. Now a version's record is kept, and what the chain
- * established in this run (`found`) fills only what no version records.
- *
- * **A NOTE THE CHAIN HOLDS AND NOTHING NAMES THE TRANSACTION OF IS STILL
- * WRITTEN**, and listed in `notYetSpendable` with its reason. Leaving it out would
- * put the money back to being unnameable; writing it is a note the payment path
- * refuses before its money moves, and says why. The door says so for each one,
- * so the record does not read as ordinary money to the person who wrote it.
+ * What a rebuild writes, note by note: each note's coin and creating transaction, a filed version's transaction before
+ * the chain's; a held note nothing names the transaction of is still written and listed in `notYetSpendable`.
  */
 export const whatTheRebuildWrites = (input: {
   versions: readonly { version: number; notes: readonly Note[] }[];
@@ -370,12 +236,8 @@ export const whatTheRebuildWrites = (input: {
   }
   const newest = [...input.versions].sort((a, b) => b.version - a.version)[0]!;
   const fromTheChain = new Map(input.found.map((f) => [f.nonce as string, f]));
-  /*
-   * **THE CHAIN WAS ASKED ABOUT A COIN, NOT ABOUT A NONCE.** Its answer is keyed
-   * by nonce, so it is applied only to the coin the chain holds under that nonce:
-   * a version that describes the same nonce differently must never be handed the
-   * transaction that created a different coin.
-   */
+  // The chain was asked about a coin, not a nonce: its answer goes only to the coin it holds under that nonce, never to
+  // a version describing the same nonce differently.
   const coinKey = (n: { nonce: string; token: string; value: bigint }) => `${n.nonce}:${n.token}:${n.value}`;
   const asTheChainHoldsIt = new Set(input.held.map(coinKey));
 
@@ -396,14 +258,8 @@ export const whatTheRebuildWrites = (input: {
   const onChain = new Set<string>();
   for (const n of input.held) {
     onChain.add(n.nonce);
-    /*
-     * **A NOTE IN BOTH IS WRITTEN ONCE, AS THE CHAIN HOLDS IT.** Usually the two
-     * are the same coin. When the newest version describes the nonce differently
-     * from the coin the chain holds, the chain has settled it (`settled` in the
-     * rebuild) and the version's description is not money: writing it would keep
-     * a note every payment that chose it is refused for, and writing both would
-     * put two notes under one nonce. So the chain's coin replaces it.
-     */
+    // A note in both is written once, as the chain holds it: a version describing the nonce differently is not money,
+    // and writing both would put two notes under one nonce.
     const already = byNonce.get(n.nonce);
     if (already && already.token === n.token && already.value === n.value) continue;
     byNonce.set(n.nonce, written(n));
@@ -431,65 +287,8 @@ export const whatTheRebuildWrites = (input: {
   return { notes: [...byNonce.values()], notYetSpendable, established };
 };
 
-/**
- * **WHAT THE OPERATOR IS TOLD, AND WHY UNEXPLAINED MONEY IS NAMED LOUDEST.**
- *
- * `describeRecovery` in `vault-recovery.ts` gives one line for a log. This is the
- * screen, and it exists because the four numbers have four different consequences
- * and a person reading one list will act on all of them the same way.
- *
- * The address is never among these lines. `C236`: a vault's address pasted into a
- * wallet destroys the money sent to it, and a screen is where somebody copies
- * from.
- */
-export const linesForAnOperator = (
-  r: PoolRecovery,
-  /** Notes that would be written and that a payment cannot spend yet. */
-  notYetSpendable: readonly NotYetSpendable[] = [],
-  /** Nonces records here describe more than one way, and what the chain said of each. */
-  settled: readonly SettledByTheChain[] = []
-): string[] => {
-  const lines = [
-    `notes the chain holds and this machine can name        ${r.held.length}`,
-    `of those, notes the pool had lost                      ${r.recovered.length}`,
-    `notes the pool claimed and the chain does not hold     ${r.stale.length}`,
-    `notes the chain holds that nothing here explains       ${r.unexplained.length}`,
-    ...(settled.length > 0 ? [`notes described two ways, settled by the chain         ${settled.length}`] : []),
-    ...((r.unnamedWithoutTheSecret?.length ?? 0) > 0
-      ? [`calls whose new coins were not named, for want of the secret  ${r.unnamedWithoutTheSecret!.length}`]
-      : [])
-  ];
-  /*
-   * **EVERY LIST IS BOUNDED THE SAME WAY, AND THIS ONE WAS NOT.** `recovered` was
-   * printed in full while `stale` and `unexplained` were cut at eight -- so a
-   * rebuild that got a hundred notes back would scroll the four counts off the top
-   * of the window, and the four counts are where the answer is. Found by an
-   * auditor who noticed the test's own fixture left this list empty, so the one
-   * unbounded list was the one nothing exercised. `C188`'s shape: a guard on some
-   * of N.
-   */
-  const bounded = <T>(all: readonly T[], show: (one: T) => string): string[] => [
-    ...all.slice(0, 8).map(show),
-    ...(all.length > 8 ? [`    … and ${all.length - 8} more`] : [])
-  ];
-  const aNote = (n: { nonce: string; value: bigint }) => `    ${n.nonce.slice(0, 16)}…   ${n.value.toLocaleString()}`;
-
-  /*
-   * **"THEY CAN BE SPENT AGAIN" IS SAID ONLY OF NOTES IT IS TRUE OF.** It used to
-   * be said of every recovered note, and a recovered note records no creating
-   * transaction unless one was found, so the sentence was false for exactly the
-   * notes this door exists to bring back.
-   */
-  /*
-   * **A NOTE THE CHAIN SETTLED IS SHOWN ONCE, IN ITS OWN SECTION.** A version
-   * that described it wrongly makes the chain's coin look *lost* and the
-   * version's look *stale*, and neither word is what happened. A nonce the
-   * chain holds NONE of the descriptions of is different: an additive rebuild
-   * still writes the newest version's entry for it, exactly as it writes any
-   * other note the chain does not hold, so it stays in the stale list too,
-   * where what resolves it is said.
-   */
-  const settledNonces = new Set<string>(settled.filter((x) => x.chainHolds !== undefined).map((x) => x.nonce));
+/** Lines for the notes the chain settled, where records here describe one nonce more than one way. */
+const settledSection = (lines: string[], settled: readonly SettledByTheChain[]): void => {
   if (settled.length > 0) {
     lines.push('', 'RECORDS HERE DESCRIBE THESE NOTES MORE THAN ONE WAY, AND THE CHAIN SAID WHICH IS MONEY.');
     lines.push('A nonce is one coin. A description is money only if the vault\x27s note set holds its');
@@ -515,12 +314,14 @@ export const linesForAnOperator = (
     }
     if (settled.length > 8) lines.push(`    … and ${settled.length - 8} more`);
   }
-  const stuck = new Set(notYetSpendable.map((n) => n.nonce));
-  const spendable = r.recovered.filter((n) => !stuck.has(n.nonce) && !settledNonces.has(n.nonce));
-  if (spendable.length > 0) {
-    lines.push('', 'THE POOL HAD LOST THESE AND THE CHAIN STILL HOLDS THEM. They can be spent again:');
-    lines.push(...bounded(spendable, aNote));
-  }
+};
+
+/** Lines for the notes the vault holds on the chain that a payment cannot spend yet. */
+const notYetSpendableSection = (
+  lines: string[],
+  notYetSpendable: readonly NotYetSpendable[],
+  aNote: (n: { nonce: string; value: bigint }) => string
+): void => {
   if (notYetSpendable.length > 0) {
     lines.push('', 'THESE ARE THE VAULT\x27S AND ON CHAIN, AND A PAYMENT CANNOT SPEND THEM YET.');
     lines.push('A payment reads a note\x27s place in the chain from the transaction that created it,');
@@ -529,11 +330,7 @@ export const linesForAnOperator = (
     lines.push('it: run this rebuild again once the reason below is gone, or name the transaction');
     lines.push('that created the note to the repair that records it. Under each note is every');
     lines.push('transaction that could be that one, whole, so it can be copied.');
-    /*
-     * **THE WHOLE HASH, ON ITS OWN LINE.** The reason shortens every hash to keep
-     * a sentence readable, and the repair takes a whole one; a remedy that names
-     * a transaction the screen never prints is a remedy nobody can act on.
-     */
+    // The whole hash on its own line: the reason shortens hashes, and the repair takes a whole one.
     for (const n of notYetSpendable.slice(0, 8)) {
       lines.push(`${aNote(n)}   ${n.why.slice(0, 300)}`);
       if (n.candidates.length === 0) {
@@ -544,6 +341,47 @@ export const linesForAnOperator = (
     }
     if (notYetSpendable.length > 8) lines.push(`    … and ${notYetSpendable.length - 8} more`);
   }
+};
+
+/**
+ * What the operator is told: each count has its own consequence, so each list is said apart, unexplained money loudest.
+ * The vault's address is never printed, because an address pasted into a wallet destroys the money sent to it.
+ */
+export const linesForAnOperator = (
+  r: PoolRecovery,
+  /** Notes that would be written and that a payment cannot spend yet. */
+  notYetSpendable: readonly NotYetSpendable[] = [],
+  /** Nonces records here describe more than one way, and what the chain said of each. */
+  settled: readonly SettledByTheChain[] = []
+): string[] => {
+  const lines = [
+    `notes the chain holds and this machine can name        ${r.held.length}`,
+    `of those, notes the pool had lost                      ${r.recovered.length}`,
+    `notes the pool claimed and the chain does not hold     ${r.stale.length}`,
+    `notes the chain holds that nothing here explains       ${r.unexplained.length}`,
+    ...(settled.length > 0 ? [`notes described two ways, settled by the chain         ${settled.length}`] : []),
+    ...((r.unnamedWithoutTheSecret?.length ?? 0) > 0
+      ? [`calls whose new coins were not named, for want of the secret  ${r.unnamedWithoutTheSecret!.length}`]
+      : [])
+  ];
+  // Every list is cut at eight, so the four counts stay on screen.
+  const bounded = <T>(all: readonly T[], show: (one: T) => string): string[] => [
+    ...all.slice(0, 8).map(show),
+    ...(all.length > 8 ? [`    … and ${all.length - 8} more`] : [])
+  ];
+  const aNote = (n: { nonce: string; value: bigint }) => `    ${n.nonce.slice(0, 16)}…   ${n.value.toLocaleString()}`;
+
+  // A settled note is shown once, in its own section; a nonce the chain holds none of the descriptions of stays in
+  // the stale list too, because an additive rebuild still writes it.
+  const settledNonces = new Set<string>(settled.filter((x) => x.chainHolds !== undefined).map((x) => x.nonce));
+  settledSection(lines, settled);
+  const stuck = new Set(notYetSpendable.map((n) => n.nonce));
+  const spendable = r.recovered.filter((n) => !stuck.has(n.nonce) && !settledNonces.has(n.nonce));
+  if (spendable.length > 0) {
+    lines.push('', 'THE POOL HAD LOST THESE AND THE CHAIN STILL HOLDS THEM. They can be spent again:');
+    lines.push(...bounded(spendable, aNote));
+  }
+  notYetSpendableSection(lines, notYetSpendable, aNote);
   if (r.stale.some((n) => !settledNonces.has(n.nonce))) {
     lines.push('', 'THE POOL CLAIMED THESE AND THE CHAIN DOES NOT HOLD THEM. They are spent, or the');
     lines.push('call that would have created them never landed. Left in, every payment that chose');
@@ -555,12 +393,8 @@ export const linesForAnOperator = (
       )
     );
   }
-  /*
-   * **A CALL WHOSE NEW COINS WERE NOT NAMED IS SAID, NOT LEFT OUT.** A payment's
-   * change and a split's pieces take their nonces from the vault's nonce secret,
-   * so a rebuild run without it names none of them, and the money they hold would
-   * otherwise read as notes nothing explains.
-   */
+  // Coins a payment or split made take their nonces from the vault's nonce secret, so without it they are said here
+  // rather than read as money nothing explains.
   if ((r.unnamedWithoutTheSecret?.length ?? 0) > 0) {
     lines.push(
       '',
@@ -586,19 +420,12 @@ export const linesForAnOperator = (
   return lines;
 };
 
-/**
- * **WHERE, ON THIS MACHINE, EACH RECORD A CONTRADICTION NAMES IS.**
- *
- * The refusal names a record the way the rebuild knows it - *version 2 of the
- * pool*, *the payment journal* - and a person acts on a file. So the door prints
- * the file beside each name, from the same functions that chose the file names.
- */
+/** Where on this machine each record a contradiction names is, so the person can act on the file. */
 export const whereTheRecordsAre = (
   refused: NoteDescribedTwice,
   files: {
     /** `vaultPoolVersionFile(poolFile, version)`, relative to the tree. */
     poolVersion: (version: number) => string;
-    depositJournal: string;
     paymentJournal: string;
   }
 ): string[] =>
@@ -607,30 +434,21 @@ export const whereTheRecordsAre = (
       d.record.kind === 'pool version'
         ? files.poolVersion(d.record.version)
         : d.record.kind === 'company records'
-          ? 'the amounts the company recorded depositing and paying, with its deposit key'
-          : `${d.record.kind === 'deposit journal' ? files.depositJournal : files.paymentJournal}` +
-            ' and its numbered versions';
+          ? "the vault's deposit records on the chain, and the amounts the company paid"
+          : `${files.paymentJournal} and its numbered versions`;
     return `${nameTheRecord(d.record)}${d.onChain ? ' (the chain holds this one)' : ''}: ${where}`;
   });
 
 /**
- * **THE VAULT'S NONCE SECRETS FOR A REBUILD, FROM THE COMPANY'S NONCE-SECRET
- * RECORD, OR A REFUSAL THAT NAMES THE RECORD.**
- *
- * The change a payment left and the pieces a split kept take their nonces from
- * the vault's nonce secret, so a rebuild without it names none of them. The
- * record is opened as the payment door opens it, with the key of the signer this
- * machine holds, and every secret it holds is handed back, oldest first, with the
- * commitment the vault holds now. A vault whose commitment is zero has never had
- * a secret set, so it has made no coin under one and nothing is needed; any other
- * vault without the record is refused by name rather than rebuilt naming nothing.
+ * The vault's nonce secrets for a rebuild, opened from the company's nonce-secret record with this machine's seat's copy.
+ * A vault whose commitment is zero never had a secret and needs none; any other without the record is refused by name.
  */
 export const nonceSecretsForTheRebuild = (input: {
   readonly sealed: SealedPool | null;
   /** Where the record is looked for, as a person would find it. */
   readonly where: string;
   readonly vault: string;
-  readonly signer: { readonly wrappingSecret: Hex };
+  readonly signer: NonceSecretOpener;
   /** The vault's nonce commitment as the chain holds it, hex. */
   readonly commitment: Hex;
 }): VaultNonceSecrets | null => {
@@ -644,17 +462,10 @@ export const nonceSecretsForTheRebuild = (input: {
         'Put the company\x27s nonce-secret record for this vault there and run this again.'
     );
   }
-  const opened = openNonceSecrets(input.sealed, input.vault, {
-    secret: input.signer.wrappingSecret,
-    publicKey: toHex(x25519.getPublicKey(fromHex(input.signer.wrappingSecret)))
-  });
+  const opened = openNonceSecrets(input.sealed, input.vault, input.signer);
   return { secrets: [...opened.secrets] as Hex[], commitment: commitment as Hex };
 };
 
-/**
- * **THE VAULT'S SPLIT JOURNAL AS THE CHAIN HOLDS IT**, masked amount by the
- * spent note's nullifier, both as hex. Read whole: a journal not read is not a
- * vault that never split.
- */
+/** The vault's split journal as the chain holds it, read whole: a journal not read is not a vault that never split. */
 export const splitJournalFromTheChain = (journal: Iterable<[Uint8Array, Uint8Array]>): Map<Hex, Hex> =>
   new Map([...journal].map(([k, v]) => [toHex(k) as Hex, toHex(v) as Hex]));

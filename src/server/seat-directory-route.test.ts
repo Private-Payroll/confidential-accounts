@@ -25,16 +25,14 @@ import { type DirectoryBelieved, directoryJudge } from 'vaults-web-shared/vault-
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { StoredLabelUnreadable } from '../core/company-address.js';
-import { keyCheckOf, sealedPrevious, sealedSeed, wrapsFor } from '../core/company-key.js';
+import { keyCheckOf, sealedPrevious } from '../core/company-key.js';
 import {
   type Hex,
   newSigningKeypair,
   newSymmetricKey,
   newWrappingKeypair,
-  randomBytes,
   seal,
   sign,
-  toHex,
   wrapKey
 } from '../core/crypto.js';
 import { invitationIdOf, newInvitationToken } from '../core/invitation.js';
@@ -46,7 +44,9 @@ import type { SealedAccount } from '../core/types.js';
 import { CompanyReadsAt } from '../db/company-at.js';
 import { partVersionsOf, type PostgresStore } from '../db/postgres-store.js';
 import type { PostgresCompanyRecords } from '../db/vault-records.js';
+import { believedDirectory } from '../midnight/directory-replayed.js';
 import { companyRecordEntry } from '../midnight/record-manifest.js';
+import { retirementDigestOf } from '../midnight/retirement-digest.js';
 import {
   type SealedCompanyRecord,
   signCompanyFiling,
@@ -55,7 +55,6 @@ import {
 } from '../midnight/sealed-record-wire.js';
 import {
   asAMember,
-  believedDirectory,
   type ChainHolders,
   companyRecordKey,
   directoryChangeMessage,
@@ -64,14 +63,17 @@ import {
   type DirectoryFiling,
   FILING_REFUSAL,
   proofsOpenedWith,
-  type QuorumChange,
+  type RetireChange,
+  type RetiredOnChain,
   type RotateChange
 } from '../midnight/seat-directory.js';
+import { copiesOf } from '../midnight/seat-directory.test-support.js';
 import { aSealedAccount } from '../testing/a-sealed-account-of-members.js';
 import { aServiceMethodOf } from '../testing/a-service-method.js';
 import { bodyField, bodyList } from '../testing/answer-body.js';
 import { accountAddressFrom, companyLabelFrom } from '../testing/branded-ids.js';
 import { leafOfTheContract, leavesOfTheContract, seatOpenedFor } from '../testing/directory-seats.js';
+import { noRetirementOnChain } from '../testing/directory-seats.js';
 import { aDatabaseForThisFile } from '../testing/fresh-store.js';
 import {
   invitedAsRaised,
@@ -224,12 +226,28 @@ const filedHere = async (directory: DirectoryBelieved) =>
 let chain: ChainHolders | null = null;
 /** Whether the server's read of the chain fails, as an indexer that is down does. */
 let chainDown = false;
-/** The server's read of the chain: of the seats asked about, those the test has seated. */
-const chainRead: DirectoryChainRead = async (_id, seats) => {
+/** The digest each company's account recorded for a seat's retirement as it carried the seat's removal, by company and seat. */
+const recorded = new Map<string, string>();
+const onChainOf =
+  (company: string): RetiredOnChain =>
+  (seat) =>
+    recorded.get(`${company}:${seat}`) ?? null;
+/** `filing`'s retirement, its seat's removal carried by the chain. */
+const carried = (filing: DirectoryFiling & { change: RetireChange }): DirectoryFiling => {
+  const { seat, statement, threshold } = filing.change;
+  recorded.set(`${filing.company}:${seat}`, retirementDigestOf(filing.company, seat, { statement, threshold }));
+  return filing;
+};
+/** The server's read of the chain: of the seats asked about, those the test has seated, and what it recorded for each. */
+const chainRead: DirectoryChainRead = async (id, seats) => {
   if (chainDown) throw new Error('indexer down');
   return chain === null
     ? null
-    : { ...chain, seats: { ...chain.seats, seats: chain.seats.seats.filter((s) => seats.includes(s)) } };
+    : {
+        ...chain,
+        seats: { ...chain.seats, seats: chain.seats.seats.filter((s) => seats.includes(s)) },
+        retiredOnChain: (seat) => (seats.includes(seat) ? onChainOf(id)(seat) : null)
+      };
 };
 
 beforeAll(async () => {
@@ -387,6 +405,7 @@ describe('THE SEAT DIRECTORY ROUTE', () => {
       proofsOpenedWith(SQUAT, [VIEWING]),
       leafOfTheContract,
       ADA.seat,
+      onChainOf(SQUAT),
       invitedLeafOfTheTestChain,
       proposalMadeByHere
     );
@@ -438,77 +457,50 @@ describe('THE SEAT DIRECTORY ROUTE', () => {
     expect((await sendAs('quill')(`/api/accounts/${OTHER}/directory`, { method: 'GET' })).status).toBe(404);
   });
 
-  it("THE SERVER FILES A CHANGE AT THE CHAIN'S THRESHOLD WITHOUT COUNTING ITS SIGNERS; A MEMBER'S DEVICE BELIEVES IT ONLY WHEN ENOUGH SEATS SIGNED", async () => {
-    chain = seated([ADA, BO], 2);
-    const change = (version: number, signers: Seat[], threshold = 2): DirectoryFiling => {
-      const unsigned: QuorumChange = {
-        kind: 'retire',
-        seat: BO.seat,
-        filedUpTo: {},
-        threshold,
-        signatures: []
-      };
-      const message = directoryChangeMessage(CO, version, unsigned);
-      return {
-        company: CO,
-        version,
-        change: {
-          ...unsigned,
-          signatures: signers.map((s) => ({
-            publicKey: s.signing.publicKey,
-            signature: sign(message, s.signing.secret)
-          }))
-        }
-      };
-    };
-    /* RED WHEN: the threshold a change names is taken in place of the chain's. */
-    expect((await file('ada', change(3, [ADA], 1))).body).toMatchObject({ refused: 'threshold-not-the-chains' });
-    /* RED WHEN: the server counts a quorum: one seat's change where the chain requires two is refused there. */
-    expect((await file('ada', change(3, [ADA]))).status).toBe(201);
-    const member = asAMember(
-      proofsOpenedWith(CO, [VIEWING]),
-      leafOfTheContract,
-      ADA.seat,
-      invitedLeafOfTheTestChain,
-      proposalMadeByHere
-    );
-    const now = { approvals: 2, seatBar: 2, seats: [ADA.seat, BO.seat], committee: [ADA.committeeKey] };
-    /* RED WHEN: a member's device believes one seat's change where the chain requires two. */
-    expect(
-      believedDirectory(CO, await filingsOf(), LABEL, ADDRESS, member, now).seats.find((s) => s.seat === BO.seat)!
-        .retired
-    ).toBeNull();
+  it("THE SERVER FILES A RETIREMENT ONLY AS ITS OWN READ OF THE CHAIN RECORDS IT; A MEMBER'S DEVICE BELIEVES IT THE SAME WAY", async () => {
+    /* The carry took Bo's leaf off the account before any retirement of it is filed. */
+    chain = seated([ADA], 2);
+    const change = (version: number, threshold = 2) => ({
+      company: CO,
+      version,
+      change: { kind: 'retire', seat: BO.seat, threshold } as const
+    });
+    /* RED WHEN: the server files a retirement its own read of the chain records no carried removal for. */
+    expect((await file('ada', change(3))).body).toMatchObject({ refused: 'retirement-not-carried' });
+    expect((await file('ada', carried(change(3)))).status).toBe(201);
+    const member = (onChain: RetiredOnChain) =>
+      asAMember(
+        proofsOpenedWith(CO, [VIEWING]),
+        leafOfTheContract,
+        ADA.seat,
+        onChain,
+        invitedLeafOfTheTestChain,
+        proposalMadeByHere
+      );
+    const now = { approvals: 2, seatBar: 2, seats: [ADA.seat], committee: [ADA.committeeKey] };
+    const retiredHere = async (onChain: RetiredOnChain) =>
+      believedDirectory(CO, await filingsOf(), LABEL, ADDRESS, member(onChain), now).seats.find(
+        (s) => s.seat === BO.seat
+      )!.retired;
+    expect(await retiredHere(onChainOf(CO))).toBe(true);
+    /* RED WHEN: a member's device believes a retirement its own read of the chain does not record. */
+    const another = retirementDigestOf(CO, BO.seat, { threshold: 3 });
+    expect(await retiredHere(() => another)).toBeNull();
   });
 
-  it('THE SERVER FILES A RETIREMENT ONLY AT LEAST AT THE SEAT BAR ITS OWN READ OF THE CHAIN GIVES, ABOVE THE THRESHOLD WHERE A POLICY BAR IS STORED', async () => {
+  it("THE SERVER FILES A RETIREMENT ITS READ OF THE CHAIN RECORDS BELOW THE SEAT BAR: ITS THRESHOLD IS THE APPROVING DEVICES' TO JUDGE", async () => {
     /* One approval is the account's threshold; the policy bar it stores makes a change of who is seated need two. */
-    chain = seated([ADA, BO], 1, 2);
+    chain = seated([ADA], 1, 2);
     const version = (await filingsOf()).length + 1;
     /* Bo retired again, which no device believes twice: nothing a later case reads changes. */
-    const retirement2 = (threshold: number, signers: Seat[]): DirectoryFiling => {
-      const unsigned: QuorumChange = {
-        kind: 'retire',
-        seat: BO.seat,
-        filedUpTo: {},
-        threshold,
-        signatures: []
-      };
-      const message = directoryChangeMessage(CO, version, unsigned);
-      return {
+    const retirement2 = (threshold: number) =>
+      carried({
         company: CO,
         version,
-        change: {
-          ...unsigned,
-          signatures: signers.map((s) => ({
-            publicKey: s.signing.publicKey,
-            signature: sign(message, s.signing.secret)
-          }))
-        }
-      };
-    };
-    /* RED WHEN: the server files a retirement signed at the account's threshold, below the seat bar its own read of the chain gives. */
-    expect((await file('ada', retirement2(1, [ADA]))).body).toMatchObject({ refused: 'threshold-not-the-chains' });
-    expect((await file('ada', retirement2(2, [ADA, BO]))).status).toBe(201);
+        change: { kind: 'retire', seat: BO.seat, threshold }
+      });
+    /* RED WHEN: the server refuses a carried retirement at the account's threshold, below the seat bar, so the removal never finishes. */
+    expect((await file('ada', retirement2(1))).status).toBe(201);
   });
 
   it('THE SERVER FILES A RETIREMENT WITH NO STATEMENT, OR WITH ONE IN ITS SHAPE FOR THE LEAVING SEAT, AND JUDGES NOT WHOSE WALLET SIGNED IT', async () => {
@@ -517,26 +509,18 @@ describe('THE SEAT DIRECTORY ROUTE', () => {
     const NONE_HELD = 'acc_leaver_none';
     await keptNow.account(accountOf(LEAVER, ['ada', 'bo'], 0, `co_${'e5'.repeat(32)}`));
     await keptNow.account(accountOf(NONE_HELD, ['ada', 'bo'], 0, `co_${'e4'.repeat(32)}`));
-    chain = seated([ADA, BO], 1);
-    const retirement = (statement: RecordsKeyStatement | undefined, company = LEAVER): DirectoryFiling => {
-      const unsigned: QuorumChange = {
-        kind: 'retire',
-        seat: BO.seat,
-        filedUpTo: {},
-        threshold: 1,
-        ...(statement === undefined ? {} : { statement }),
-        signatures: []
-      };
-      const message = directoryChangeMessage(company, 1, unsigned);
-      return {
+    chain = seated([ADA], 1);
+    const retirement = (statement: RecordsKeyStatement | undefined, company = LEAVER): DirectoryFiling =>
+      carried({
         company,
         version: 1,
         change: {
-          ...unsigned,
-          signatures: [{ publicKey: ADA.signing.publicKey, signature: sign(message, ADA.signing.secret) }]
+          kind: 'retire',
+          seat: BO.seat,
+          threshold: 1,
+          ...(statement === undefined ? {} : { statement })
         }
-      };
-    };
+      });
     const signedBy = (n: number, seat: string) =>
       signRecordsKey(
         identityFromSecret(new Uint8Array(32).fill(n)),
@@ -582,21 +566,16 @@ describe('THE SEAT DIRECTORY ROUTE', () => {
     const key = newSymmetricKey();
     /* An epoch and a retirement no device would believe: the server judges neither. */
     const rotate = (by: Seat[], over: object = {}, signedFor = 3): DirectoryFiling => {
-      const unsigned: RotateChange = {
+      const unsigned: Omit<RotateChange, 'signatures'> = {
         kind: 'rotate',
         epoch: 7,
         keyCheck: keyCheckOf(ROT, 7, key),
         after: 1,
-        wraps: wrapsFor(
-          key,
-          [ADA, BO].map((s) => ({ seat: s.seat, wrappingKey: s.statement.wrappingKey as Hex }))
-        ),
+        wraps: copiesOf(key, [ADA, BO]),
         previous: sealedPrevious(key, VIEWING),
-        seed: { epoch: 7, sealed: sealedSeed(key, toHex(randomBytes(32))) },
+        previousPayKey: VIEWING,
         waiting: [],
-        ...over,
-        // @ts-expect-error a change of key is made before any seat has signed it
-        signatures: []
+        ...over
       };
       const message = directoryChangeMessage(ROT, signedFor, unsigned);
       return {
@@ -623,9 +602,6 @@ describe('THE SEAT DIRECTORY ROUTE', () => {
     const kept = await file('bo', rotate([BO]));
     expect(kept.status).toBe(201);
     expect((await filingsOf(ROT)).map((f) => f.change.kind)).toEqual(['claim', 'claim', 'rotate']);
-    /* RED WHEN: a change of key is filed again under the signatures of an earlier version. */
-    const again = { ...rotate([ADA]), version: 4, signedAt: 3 };
-    expect((await file('ada', again)).body).toMatchObject({ refused: 'not-a-change' });
   });
 });
 
@@ -738,6 +714,7 @@ describe("A COMPANY'S OWN RECORDS, FILED BY ITS SEATS", () => {
       filings: async () => await filingsOf(),
       anchored: filedHere,
       leaves: leavesOfTheContract,
+      retiredOnChain: noRetirementOnChain,
       proposalIdentity: proposalIdentityOfTheContract,
       invitedSeats: invitedSeatsOfTheTestChain
     });
@@ -760,6 +737,7 @@ describe("A COMPANY'S OWN RECORDS, FILED BY ITS SEATS", () => {
       filings: async () => await filingsOf(),
       anchored: filedHere,
       leaves: leavesOfTheContract,
+      retiredOnChain: noRetirementOnChain,
       proposalIdentity: proposalIdentityOfTheContract,
       invitedSeats: invitedSeatsOfTheTestChain
     });
@@ -787,6 +765,7 @@ describe("A COMPANY'S OWN RECORDS, FILED BY ITS SEATS", () => {
       filings: async () => await filingsOf(),
       anchored: filedHere,
       leaves: leavesOfTheContract,
+      retiredOnChain: noRetirementOnChain,
       proposalIdentity: proposalIdentityOfTheContract,
       invitedSeats: invitedSeatsOfTheTestChain
     });
@@ -838,6 +817,7 @@ describe("A COMPANY'S OWN RECORDS, FILED BY ITS SEATS", () => {
       filings: async () => await filingsOf(),
       anchored: filedHere,
       leaves: leavesOfTheContract,
+      retiredOnChain: noRetirementOnChain,
       proposalIdentity: proposalIdentityOfTheContract,
       invitedSeats: invitedSeatsOfTheTestChain
     });
@@ -900,6 +880,7 @@ describe('THE SERVER BELIEVES THE DIRECTORY A DEVICE BELIEVES, AGAINST THE CHAIN
       /* The version as the seat filed it, entered by that seat: what is asked is only who may file it. */
       anchored: async (directory) => heldFiledBy(CO, [signed], [seat.signing.secret], undefined, directory),
       leaves: leavesOfTheContract,
+      retiredOnChain: noRetirementOnChain,
       proposalIdentity: proposalIdentityOfTheContract,
       invitedSeats: invitedSeatsOfTheTestChain
     })();
@@ -954,6 +935,7 @@ describe('THE SERVER BELIEVES THE DIRECTORY A DEVICE BELIEVES, AGAINST THE CHAIN
       }),
       anchored: async (directory) => heldFiledBy(CO, [signed], [seat.signing.secret], undefined, directory),
       leaves: leavesOfTheContract,
+      retiredOnChain: noRetirementOnChain,
       proposalIdentity: proposalIdentityOfTheContract,
       invitedSeats: invitedSeatsOfTheTestChain
     });

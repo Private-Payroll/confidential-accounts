@@ -1,12 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-/*
- * SIGNING IN, WHO IS SIGNED IN, AND SIGNING OUT, THROUGH THE ADAPTER, WITH
- * THE SHARED CODE THAT TALKS TO THE PERSON'S ACCOUNT RUNNING AS IT IS. The
- * account's frame and the service are stood in for; the conversation between
- * them is the shared code's own.
- */
+import { accountAddressFrom, companyLabelFrom } from '../../../../src/testing/branded-ids.js';
+import { aListedCompany } from './listed-company.test-support.js';
+
+/* Signing in, who is signed in, and signing out through the adapter, with the shared code that talks to the account running as it is; the account's frame and the service are stood in for. */
 const warm = vi.hoisted(() => ({ calls: 0, throws: false }));
 vi.mock('./proving-warmed.js', () => ({
   warmTheProving: () => {
@@ -68,7 +66,7 @@ beforeEach(() => {
       calls.push({
         path,
         method: init.method ?? 'GET',
-        headers: { ...(init.headers as Record<string, string>) },
+        headers: Object.fromEntries(new Headers(init.headers)),
         body: init.body === undefined ? undefined : JSON.parse(String(init.body))
       });
       const a = answers[path];
@@ -86,11 +84,7 @@ const CHALLENGE = { handle: 'h-1', nonce: 'n-1', expiresAt: new Date(Date.now() 
 const SIGNED = { payload: { schema: 'x' }, signature: 's' };
 
 describe('signing in', () => {
-  /*
-   * RED WHEN: the service is not handed back exactly the challenge's handle and
-   * nonce and the account's answer, the person is not read from its answer, or
-   * a later request is not sent as the person this tab was prepared for.
-   */
+  /* RED WHEN: the service is not handed back exactly the challenge's handle and nonce and the account's answer, or a later request is not sent as the person this tab was prepared for. */
   it('signs in with the account and prepares the tab for that person', async () => {
     const m = await load();
     answers['/api/auth/wallet/challenge'] = reply(200, CHALLENGE);
@@ -118,11 +112,7 @@ describe('signing in', () => {
     expect(calls[0]!.headers['x-signed-in-as']).toBeUndefined();
   });
 
-  /*
-   * RED WHEN: an answer from another origin, or from a window that is not the
-   * account's frame at the account's origin, is taken as the account's; the
-   * page must go on waiting.
-   */
+  /* RED WHEN: an answer from another origin, or from a window that is not the account's frame, is taken as the account's; the page must go on waiting. */
   it("takes an answer only from the account's frame, at the account's address", async () => {
     const m = await load();
     answers['/api/auth/wallet/challenge'] = reply(200, CHALLENGE);
@@ -134,7 +124,7 @@ describe('signing in', () => {
     fromTheAccount({ schema: READY });
     fromTheAccount(SIGNED, 'http://elsewhere.localhost:1');
     const stranger = new MessageEvent('message', { data: SIGNED, origin: ACCOUNT });
-    Object.defineProperty(stranger, 'source', { value: { postMessage: () => {} } });
+    Object.defineProperty(stranger, 'source', { value: { postMessage: () => undefined } });
     window.dispatchEvent(stranger);
     await settle();
     expect(calls.length).toBe(1);
@@ -142,11 +132,7 @@ describe('signing in', () => {
     expect((await signing).of).toBe(m.OF.signedIn);
   });
 
-  /*
-   * RED WHEN: a refusal hands on the shared code's own words, or the service's,
-   * instead of one of the reasons a screen says in its own; or the account is
-   * left on screen after the sign-in ended.
-   */
+  /* RED WHEN: a refusal hands on the shared code's or the service's own words instead of a reason a screen says, or the account stays on screen after the sign-in ended. */
   it("hands on a reason, never the shared code's or the service's words, and puts the account away", async () => {
     const m = await load();
     answers['/api/auth/wallet/challenge'] = reply(200, CHALLENGE);
@@ -242,7 +228,7 @@ describe('signing in', () => {
     });
     expect(m.accountFrame.shown()).toBe(false);
     delete answers['/api/auth/wallet/challenge'];
-    expect((await m.signIn({ name: 'n', purpose: 'p' })) as { why?: string }).toMatchObject({
+    expect(await m.signIn({ name: 'n', purpose: 'p' })).toMatchObject({
       why: m.REFUSAL.unreachable
     });
     calls = [];
@@ -255,12 +241,7 @@ describe('signing in', () => {
     expect(calls).toEqual([]);
   });
 
-  /*
-   * RED WHEN: the account is shown before the challenge has come back, so an
-   * account that says it is listening as soon as it loads says so before
-   * anything listens, and the sign-in waits out its deadline. The account here
-   * says so the moment its frame is pointed at it.
-   */
+  /* RED WHEN: the account is shown before the challenge has come back, so the sign-in waits out its deadline; the account here says it is listening the moment its frame is pointed at it. */
   it('listens before the account can say it is listening', async () => {
     const m = await load();
     m.accountFrame.mount({
@@ -298,11 +279,7 @@ describe('signing in', () => {
 });
 
 describe('who is signed in', () => {
-  /*
-   * RED WHEN: nobody signed in, the service out of reach, and companies that
-   * cannot be listed together are not told apart; or a company is read for
-   * more than the chain publishes of it (the list carries no approvals: the figure is the wallet's), or a row that is not one is kept.
-   */
+  /* RED WHEN: nobody signed in, the service out of reach and companies that cannot be listed are not told apart, a company is read for more than the chain publishes, or a row that is not one is kept. */
   it('tells nobody, out of reach and records kept apart from a person, and reads each company for what may be shown', async () => {
     const m = await load();
     answers['/api/me'] = reply(401, { error: 'not signed in' });
@@ -310,7 +287,7 @@ describe('who is signed in', () => {
     answers['/api/me'] = reply(409, { error: 'x', code: 'records-from-more-than-one-ledger' });
     expect(await m.whoIsSignedIn()).toEqual({ of: m.OF.recordsApart });
     delete answers['/api/me'];
-    expect(await m.whoIsSignedIn(async () => {})).toEqual({ of: m.OF.unreachable });
+    expect(await m.whoIsSignedIn(async () => undefined)).toEqual({ of: m.OF.unreachable });
     answers['/api/me'] = reply(200, {
       user: { id: 'u1', email: null, name: 'Priya' },
       accounts: [
@@ -377,7 +354,7 @@ describe('a service that could not check the sign-in', () => {
     expect(waited).toEqual([600, 1500, 4000]);
     expect(await stillKept()).toEqual(kept);
     delete answers['/api/me'];
-    expect(await m.whoIsSignedIn(async () => {})).toEqual({ of: m.OF.unreachable });
+    expect(await m.whoIsSignedIn(async () => undefined)).toEqual({ of: m.OF.unreachable });
     expect(await stillKept()).toEqual(kept);
   });
 
@@ -386,7 +363,7 @@ describe('a service that could not check the sign-in', () => {
     const { keepSignIn } = await import('./kept-sign-in.js');
     keepSignIn(window.sessionStorage, kept);
     answers['/api/me'] = reply(401, { error: 'not signed in' });
-    expect(await m.whoIsSignedIn(async () => {})).toEqual({ of: m.OF.nobody });
+    expect(await m.whoIsSignedIn(async () => undefined)).toEqual({ of: m.OF.nobody });
     expect(await stillKept()).toBeNull();
   });
 });
@@ -427,9 +404,17 @@ describe('signing out', () => {
   });
 });
 
+const isQuietAsk = (m: unknown): m is { nonce: string; kind: string } =>
+  typeof m === 'object' &&
+  m !== null &&
+  'nonce' in m &&
+  typeof m.nonce === 'string' &&
+  'kind' in m &&
+  typeof m.kind === 'string';
+
 describe('signing out while reads of the service are in flight', () => {
   const inFlight = () => {
-    const held: { release: () => void } = { release: () => {} };
+    const held: { release: () => void } = { release: () => undefined };
     const answer = () =>
       new Promise<Response>((r) => {
         held.release = () => {
@@ -439,11 +424,7 @@ describe('signing out while reads of the service are in flight', () => {
     return { held, answer };
   };
 
-  /*
-   * RED WHEN: the sign-out is posted while a read of the service is still unanswered (the read then comes
-   * back on a sign-in just ended, a 401), or it is not posted once the read has answered, or the person lookup
-   * that is out is not waited for.
-   */
+  /* RED WHEN: the sign-out is posted while a read of the service is unanswered, or not posted once it has answered, or the person lookup that is out is not waited for. */
   it('posts the sign-out only once the read in flight has answered, then ends it as ever', async () => {
     const m = await load();
     const { held, answer } = inFlight();
@@ -483,12 +464,12 @@ describe('signing out while reads of the service are in flight', () => {
   /* RED WHEN: a read that never answers holds the sign-out for longer than 5 seconds, or the sign-out is skipped. */
   it('goes ahead after 5 seconds if the read has still not answered, and never skips the sign-out', async () => {
     const m = await load();
-    answers['/api/never'] = () => new Promise<Response>(() => {});
+    answers['/api/never'] = () => new Promise<Response>(() => undefined);
     answers['/api/auth/logout'] = reply(200, { ok: true });
     const k = await import('vaults-web-shared/service-transport.js');
     vi.useFakeTimers();
     try {
-      void k.api('/api/never').catch(() => {});
+      void k.api('/api/never').catch(() => undefined);
       await vi.advanceTimersByTimeAsync(0);
       const out = m.signOut();
       await vi.advanceTimersByTimeAsync(4_999);
@@ -503,12 +484,7 @@ describe('signing out while reads of the service are in flight', () => {
 });
 
 describe('the shared keyring is told who signed in', () => {
-  /*
-   * RED WHEN: the service's answer to the sign-in is not handed to the keyring,
-   * or is handed without its address, so the keyring cannot ask the account
-   * for the key a person's first keys are saved under; or an answer it will not
-   * take leaves it holding an earlier person.
-   */
+  /* RED WHEN: the sign-in's answer is not handed to the keyring with its address, or an answer it will not take leaves it holding an earlier person. */
   it('hands the keyring the answer to the sign-in, address and all', async () => {
     const m = await load();
     const keyring = await import('vaults-web-shared/keyring.js');
@@ -577,12 +553,7 @@ describe('the address a sign-in was for, across a reload of the tab', () => {
     expect((await signing).of).toBe(m.OF.signedIn);
   }
 
-  /*
-   * RED WHEN: the address the sign-in was for is not kept in the tab, is kept
-   * for a person other than the one signed in, or is not handed back to the
-   * keyring when a reloaded tab picks the sign-in up; so a person creating
-   * their first company after a reload must sign in again.
-   */
+  /* RED WHEN: the sign-in's address is not kept in the tab for the person signed in and handed back to the keyring on reload, so a first company after a reload needs a new sign-in. */
   it('is kept at the sign-in and handed back to the keyring after a reload', async () => {
     await signInAs(await load(), {
       user: { id: 'u1', email: null, name: 'Priya' },
@@ -634,11 +605,7 @@ describe('the address a sign-in was for, across a reload of the tab', () => {
 });
 
 describe('who holds a company, asked of the account with nothing shown', () => {
-  /*
-   * RED WHEN: a holders ask shows the person's account, says the page is waiting
-   * on it, goes through the frame a person reads other asks in, or leaves its own
-   * frame behind once answered.
-   */
+  /* RED WHEN: a holders ask shows the person's account, says the page is waiting on it, goes through the frame other asks use, or leaves its own frame behind once answered. */
   it('asks in a hidden frame of its own, shows nothing and says nothing is waiting, and takes the frame away', async () => {
     const m = await load();
     const keyring = await import('vaults-web-shared/keyring.js');
@@ -648,14 +615,19 @@ describe('who holds a company, asked of the account with nothing shown', () => {
     const stop = m.onWaiting((w) => seen.push(w));
     const company = 'co_1f2e3d4c5b6a79880a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f6071';
     const account = 'dbe119a304f8e7ea882353435c1d536cf2faf4298236a9aae77670e750af65c8';
-    const asking = walletAsks.holdersFromTheWallet(ACCOUNT, { company: company as never, account: account as never });
-    const frame = document.querySelector('iframe') as HTMLIFrameElement;
-    expect(frame).not.toBeNull();
+    const asking = walletAsks.holdersFromTheWallet(ACCOUNT, {
+      company: companyLabelFrom(company),
+      account: accountAddressFrom(account)
+    });
+    const frame = document.querySelector<HTMLIFrameElement>('iframe');
+    if (frame === null) throw new Error('no frame');
     expect(frame.hidden).toBe(true);
-    const quietPosted: Array<{ nonce: string; kind: string }> = [];
-    (frame.contentWindow as unknown as { postMessage: (m: unknown) => void }).postMessage = (msg) => {
-      quietPosted.push(msg as never);
-    };
+    const quietPosted: { nonce: string; kind: string }[] = [];
+    Object.defineProperty(frame.contentWindow, 'postMessage', {
+      value: (msg: unknown) => {
+        if (isQuietAsk(msg)) quietPosted.push(msg);
+      }
+    });
     const fromTheQuietFrame = (data: unknown) => {
       const e = new MessageEvent('message', { data, origin: ACCOUNT });
       Object.defineProperty(e, 'source', { value: frame.contentWindow });
@@ -766,11 +738,7 @@ describe('the proving files, fetched quietly once somebody is signed in', () => 
 });
 
 describe("the names of a person's companies, read as a page loads", () => {
-  /*
-   * RED WHEN: the names are read with the open that may ask the wallet, so a company that changed its key opens the wallet's
-   * window when the landing loads; or a company whose key the wallet has not released is told as unreadable, or left with no
-   * word, so the person is offered nothing to open it with.
-   */
+  /* RED WHEN: names are read with the open that may ask the wallet, or a company whose key is not released is told as unreadable or left with no word. */
   it('opens each company without asking the wallet, and says one whose key is not released as not opened yet', async () => {
     const asked = { quietly: [] as string[], withTheWallet: 0 };
     vi.resetModules();
@@ -792,7 +760,7 @@ describe("the names of a person's companies, read as a page loads", () => {
           asked.withTheWallet += 1;
           return null;
         },
-        openedQuietly: async (_view: unknown, row: { id: string }) => {
+        openedFromRow: async (_view: unknown, row: { id: string }) => {
           asked.quietly.push(row.id);
           if (row.id === 'c_changed') throw Object.assign(new Error('not opened'), { name: 'CompanyKeyNotOpened' });
           return { id: row.id, name: 'Acme' };
@@ -803,7 +771,7 @@ describe("the names of a person's companies, read as a page loads", () => {
       const m = await load();
       answers['/api/me'] = reply(200, {
         user: { id: 'u1', name: 'Priya' },
-        accounts: [{ id: 'c_plain' }, { id: 'c_changed' }]
+        accounts: [aListedCompany('c_plain'), aListedCompany('c_changed')]
       });
       await m.whoIsSignedIn();
       const names = await m.companyNamesFor('u1');
@@ -811,6 +779,58 @@ describe("the names of a person's companies, read as a page loads", () => {
       expect(names.get('c_plain')).toBe('Acme');
       expect(names.get('c_changed')).toBeUndefined();
       expect(names.whyNot.get('c_changed')).toBe('not-opened-yet');
+    } finally {
+      vi.doUnmock('./keyring-person.js');
+      vi.doUnmock('./filing-judge.js');
+    }
+  });
+
+  /*
+   * RED WHEN: a company whose saved seat the wallet could not read is told as not set up here, or a part kept unread, or
+   * a copy the wallet only reads, is not named for the person.
+   */
+  it('says a company whose seat did not read as kept unread, and names every other unread part and a read-only copy', async () => {
+    vi.resetModules();
+    vi.doMock('./keyring-person.js', () => ({ keyringFor: async () => true }));
+    vi.doMock('./filing-judge.js', async () => {
+      const { ACT_REFUSAL, refusalOf } = await import('./refusals.js');
+      return {
+        ACT_REFUSAL,
+        refusalOf,
+        readThroughAViewOf: (company: string, read: (view: unknown) => Promise<unknown>) =>
+          read({ company, holders: async () => null }),
+        openedFromRow: async (_view: unknown, row: { id: string }) =>
+          row.id === 'c_broken' ? null : { id: row.id, name: 'Acme' }
+      };
+    });
+    try {
+      const m = await load();
+      const keyring = await import('vaults-web-shared/keyring.js');
+      answers['/api/me'] = reply(200, {
+        user: { id: 'u1', name: 'Priya' },
+        accounts: [aListedCompany('c_plain'), aListedCompany('c_broken')]
+      });
+      await m.whoIsSignedIn();
+      keyring.takeTheRead(
+        {
+          seats: {},
+          viewing: {},
+          metadata: { counter: 3 },
+          holder: 'a5'.repeat(32),
+          resealed: null,
+          unread: [
+            { part: 'accounts', name: 'c_broken' },
+            { part: 'pins', name: 'c_plain' }
+          ],
+          readOnly: true
+        },
+        true,
+        3
+      );
+      const names = await m.companyNamesFor('u1');
+      expect(names.get('c_plain')).toBe('Acme');
+      expect(names.whyNot.get('c_broken')).toBe('seat-kept-unread');
+      expect(names.kept).toEqual({ unread: [{ part: 'pins', name: 'c_plain', seat: false }], readOnly: true });
     } finally {
       vi.doUnmock('./keyring-person.js');
       vi.doUnmock('./filing-judge.js');

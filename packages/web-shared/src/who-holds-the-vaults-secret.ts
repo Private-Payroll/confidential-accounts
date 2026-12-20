@@ -1,38 +1,66 @@
-/**
- * **WHETHER THE SECRET A VAULT TAKES DEPOSITS UNDER MUST CHANGE.** The one answer both the rotation after a removal and
- * the deposit gate rest on, and it rests on the chain alone: the account's removal count now, against its count before
- * the block that set the vault's secret (`removalsWhenTheSecretWasSet`). A removal counted since means a signer who left
- * may hold the secret, on every device alike, whatever any record says. A version of the vault's record can only add
- * work: one good for fewer removals than the chain has counted is filed again with the chain's count.
- */
-import type { Hex } from '../../../src/core/crypto.js';
-import { secretBehindTheChain, type OpenedNonceSecrets } from '../../../src/midnight/company-nonce-secret.js';
+/** Whether the secret a vault takes deposits under must change: what the chain alone says (a removal since it was set,
+ * a seat with a sealing key and no copy of it), and what the device's opened record adds. */
+import { type Hex, HEX64 } from '../../../src/core/crypto.js';
+import { type OpenedNonceSecrets, secretBehindTheChain } from '../../../src/midnight/company-nonce-secret.js';
 import type { VaultBuilderClient } from './vault-worker-client.js';
 
 const lower = (x: string): Hex => String(x).toLowerCase() as Hex;
 
-/** Why the vault's secret may not be used as it is: a removal since it was set, or its record behind the chain's count. */
-type SecretMustChange = { readonly why: 'removed-since-it-was-set' } | { readonly why: 'behind-the-chain' };
+/** Why the chain alone says the vault's secret must change: a removal since it was set, or a seat with a sealing key
+ * that holds no copy of it on the chain. */
+export const OWED_ON_THE_CHAIN = { removed: 'removed-since-it-was-set', uncopied: 'a-seat-holds-no-copy' } as const;
 
-/**
- * **WHY THE VAULT'S SECRET MUST CHANGE BEFORE IT IS USED AGAIN, OR NULL WHEN IT NEED NOT.** A new secret when the chain
- * has counted a removal since the secret was set (`set`, read only once the chain has counted any); otherwise a re-file
- * when the newest version is good for fewer removals than the chain has counted. Trusts the chain's counts only.
- */
-export async function secretMustChange(input: {
-  readonly opened: Pick<OpenedNonceSecrets, 'removals'>;
+/** One of the reasons the chain alone gives. */
+export type OwedOnTheChain = (typeof OWED_ON_THE_CHAIN)[keyof typeof OWED_ON_THE_CHAIN];
+
+/** Why the vault's secret may not be used as it is: a reason the chain gives, or its record behind the chain's count. */
+type SecretMustChange = { readonly why: OwedOnTheChain } | { readonly why: 'behind-the-chain' };
+
+interface ChainRead {
   readonly chainRemovals: number;
   readonly set: () => Promise<number>;
-}): Promise<SecretMustChange | null> {
-  if (await removedSinceSet(input.chainRemovals, input.set)) return { why: 'removed-since-it-was-set' };
-  return secretBehindTheChain(input.opened, input.chainRemovals) ? { why: 'behind-the-chain' } : null;
+  readonly uncopied: () => Promise<readonly string[]>;
+}
+
+const owedGiven = async (
+  removed: boolean,
+  uncopied: ChainRead['uncopied']
+): Promise<{ readonly why: OwedOnTheChain } | null> => {
+  if (removed) return { why: OWED_ON_THE_CHAIN.removed };
+  return (await uncopied()).length > 0 ? { why: OWED_ON_THE_CHAIN.uncopied } : null;
+};
+
+/** Why the chain alone says the vault's secret must change, or null; a reader who opens no record judges by this. */
+export async function secretOwedOnTheChain(input: ChainRead): Promise<{ readonly why: OwedOnTheChain } | null> {
+  return owedGiven(await removedSinceSet(input.chainRemovals, input.set), input.uncopied);
+}
+
+/** Why the vault's secret must change before it is used again, or null: after a removal, behind the chain's count, or
+ * for a seat with a sealing key and no copy on the chain (`uncopied`, read last). */
+export async function secretMustChange(
+  input: ChainRead & { readonly opened: Pick<OpenedNonceSecrets, 'removals'> }
+): Promise<SecretMustChange | null> {
+  const removed = await removedSinceSet(input.chainRemovals, input.set);
+  if (!removed && secretBehindTheChain(input.opened, input.chainRemovals)) return { why: 'behind-the-chain' };
+  return owedGiven(removed, input.uncopied);
 }
 
 /**
- * **WHETHER THE CHAIN HAS COUNTED A REMOVAL SINCE THE VAULT'S SECRET WAS SET**, so a signer who left may hold it and the
- * vault owes a new secret. The one compare the wallet's rotation and the page's showing of an owed change both make, on
- * the chain's counts alone. `set` is read only once the chain has counted any removal, since it asks the chain's history.
+ * The readers the chain holds no copy of the vault's current secret for, in their order.
+ * @param copyOf the vault worker's read of one reader's copy at `state`
  */
+export async function seatsWithNoCopyOnTheChain(
+  copyOf: NonNullable<VaultBuilderClient['ownChainCopy']>,
+  vault: Hex,
+  state: string,
+  readers: readonly Hex[]
+): Promise<readonly Hex[]> {
+  const copies = await Promise.all(readers.map((reader) => copyOf({ vault, state, reader, of: 'copies-written' })));
+  return readers.filter((_, i) => copies[i]!.parts === null);
+}
+
+/** Whether the chain has counted a removal since the vault's secret was set, so a signer who left may hold it; `set`
+ * is read only once the chain has counted any, since it asks the chain's history. */
 export async function removedSinceSet(chainRemovals: number, set: () => Promise<number>): Promise<boolean> {
   return chainRemovals > 0 && chainRemovals > (await set());
 }
@@ -40,12 +68,8 @@ export async function removedSinceSet(chainRemovals: number, set: () => Promise<
 /** The account's removal count before each vault's secret was set, by indexer, vault and commitment: it never changes. */
 const setPoints = new Map<string, number>();
 
-/**
- * **THE ACCOUNT'S REMOVAL COUNT BEFORE THE CHAIN SET THE VAULT'S SECRET `commitment`**, asked of this device's worker
- * from the chain's history at the indexer the person's own wallet names, once per secret; a refusal is never kept, so
- * the next read asks again. Refuses on a page whose worker cannot read it, with no indexer named, or for a vault the
- * chain names no secret for.
- */
+/** The account's removal count before the chain set the vault's secret `commitment`, read by this device's worker at
+ * the wallet's indexer once per secret; a refusal is never kept. */
 export async function whenTheSecretWasSetHere(
   doors: {
     readonly builder: Pick<VaultBuilderClient, 'secretSetAt'>;
@@ -59,7 +83,7 @@ export async function whenTheSecretWasSetHere(
     throw new Error(
       "this page cannot read when the vault's secret was set on the chain. Reload it to get the current version."
     );
-  if (!/^[0-9a-f]{64}$/u.test(lower(commitment)) || /^0+$/u.test(commitment))
+  if (!HEX64.test(lower(commitment)) || /^0+$/u.test(commitment))
     throw new Error("the chain names no secret for this vault, so nothing was done. Start the vault's secret first.");
   const indexer = await doors.indexer();
   if (indexer === null)

@@ -45,7 +45,7 @@ import type { PendingSignerPayload, Signer } from '../core/types.js';
 import { signVaultKeys, vaultKeyIndexOf } from '../core/vault-keys.js';
 import { companyRecordEntry } from '../midnight/record-manifest.js';
 import { signCompanyFiling, toCompanyWire } from '../midnight/sealed-record-wire.js';
-import { directoryChangeMessage, directoryEntryMade, type QuorumChange } from '../midnight/seat-directory.js';
+import { directoryEntryMade, type RetireChange } from '../midnight/seat-directory.js';
 import { acmeAccountOf } from '../testing/acme-account-of-signers.js';
 import { anchorCallOf } from '../testing/an-anchor-call-as-a-test-chain-reads-it.js';
 import { throughAView } from '../testing/anchor-doors-through-a-view.js';
@@ -61,6 +61,7 @@ import {
   ADDRESS,
   apiAs,
   BO,
+  carriedOnTheChain,
   chains,
   CO,
   keptNow,
@@ -468,23 +469,12 @@ describe('A SEAT THE CHAIN HOLDS THAT THE ROSTER DOES NOT NAME IS WAITED FOR ONL
       BO.seat
     );
     const version = (await keptNow.at(CO).read((r) => r.directoryFilingsOf())).length + 1;
-    const unsigned: QuorumChange = {
+    const change = carriedOnTheChain<RetireChange>(CO, {
       kind: 'retire',
       seat: BO.seat,
-      filedUpTo: {},
       threshold: 1,
-      statement: { recordsKey: statement.recordsKey, seat: statement.seat, signature: statement.signature },
-      signatures: []
-    };
-    const change: QuorumChange = {
-      ...unsigned,
-      signatures: [
-        {
-          publicKey: ADA.statement.signingKey as Hex,
-          signature: sign(directoryChangeMessage(CO, version, unsigned), ADA.signingSecret as Hex)
-        }
-      ]
-    };
+      statement: { recordsKey: statement.recordsKey, seat: statement.seat, signature: statement.signature }
+    });
     expect(await keptNow.at(CO).write((ops) => ops.fileDirectory({ company: CO, version, change }))).toBe(true);
     /*
      * RED WHEN: a person the chain already seated, whose inviter's seat was retired before they were admitted, is no

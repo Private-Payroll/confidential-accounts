@@ -7,9 +7,10 @@ import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import { identityFromWords } from 'midnight-identity';
 import { READY_PING } from 'midnight-identity/profile/channel';
 import type { CompanyLabel } from 'midnight-identity/profile/company-label';
+import { keyringReleaseFor } from 'midnight-identity/profile/keyring-answer';
 import type { Ask, KeyringRequest, UnlockRequest } from 'midnight-identity/profile/request';
 import { parseAsk } from 'midnight-identity/profile/request';
-import { keyringReleaseFor, releaseFor, unlockKeyFor } from 'midnight-identity/profile/unlock';
+import { releaseFor, unlockKeyFor } from 'midnight-identity/profile/unlock';
 import type { Openable, WalletWindow } from 'vaults-web-shared/wallet-sign-in.js';
 import {
   askWalletForKeys,
@@ -28,7 +29,7 @@ import { freshDatabase } from '../testing/fresh-store.js';
 import { aPersonSignedIn } from '../testing/scopes-through-their-checks.js';
 import { AccountService, CompanyLabelTaken, NotACompanyLabel, openAccount, sealAccount } from './account.js';
 import { companyForSession, NoCompanyAddress, StoredLabelUnreadable } from './company-address.js';
-import { seal, toHex, unseal } from './crypto.js';
+import { HEX64, seal, toHex, unseal } from './crypto.js';
 import { SimulatedCommitments, SimulatedLedger } from './ledger.js';
 import {
   KEYRING_AND_COMPANY_PURPOSE,
@@ -327,7 +328,7 @@ describe('the company comes from the signed-in person, never from the request', 
 
     // The ledger's own address, compared through `.value`, not merely something shaped like one.
     expect(made.account.contractAddress).toBe((await ledger.address(made.account.id))?.value);
-    expect(made.account.contractAddress).toMatch(/^[0-9a-f]{64}$/);
+    expect(made.account.contractAddress).toMatch(HEX64);
     /* RED WHEN: the sign-in names the company by anything but the label it was created with. */
     expect(await companyForSession(store, made.scope)).toEqual({
       label: ACME,
@@ -486,6 +487,7 @@ describe('§3 — THE KEY IS IN NO LOG, NO URL AND NO STORED FIELD', () => {
     for (const file of [
       '../../packages/web-shared/src/wallet-unlock.ts',
       '../../packages/web-shared/src/keyring.ts',
+      '../../packages/web-shared/src/saved-keys-served.ts',
       './wallet-unlock.ts',
       '../../packages/web-shared/src/company-creation.ts',
       '../../packages/web-shared/src/wallet-asks.ts',
@@ -509,7 +511,7 @@ describe('§3 — THE KEY IS IN NO LOG, NO URL AND NO STORED FIELD', () => {
   });
 
   it('and the key is not put in the URL, because the URL is built from an account id', () => {
-    const keyring = sourceOf('../../packages/web-shared/src/keyring.ts');
+    const keyring = sourceOf('../../packages/web-shared/src/saved-keys-served.ts');
     const asks = sourceOf('../../packages/web-shared/src/person-asks.ts');
     // The one request the unlock path adds, asked by the account id alone, with no body.
     expect(keyring).toContain('await personOnPage.companyNamed(accountId)');

@@ -1,70 +1,67 @@
-import { describe, expect, it } from 'vitest';
 import { x25519 } from '@noble/curves/ed25519.js';
+import type { SeatOpening } from 'midnight-identity/profile/records-key';
+import { describe, expect, it } from 'vitest';
+
 import { fromHex, randomBytes, seal, signingPublicKeyOf, toHex, unseal, wrapKey } from '../../../src/core/crypto.js';
+import { MADE_ON_THE_DEVICE } from '../../../src/core/founding-request.js';
 import { inboxPublicKey } from '../../../src/core/sealed-records.js';
 import {
   counterOf,
   creationIn,
+  type Keyring,
   KeyringDidNotOpen,
+  KeyringNotSealed,
   metadataFrom,
   metadataOf,
   openKeyring,
+  type OwedDirectoryEntry,
+  type PendingSeat,
   sealKeyring,
   seatsOf,
-  tidiedWith,
+  type ServedKeys,
   servedKeysOpenedFrom,
+  tidiedWith,
+  unreadNamesOf,
   withCreation,
   withNewSeat,
   withoutCreation,
   withPaidBy,
   withPayeeJoinKept,
   withPendingSeat,
-  type Keyring,
-  type PendingSeat,
-  type SavedCreation,
-  type ServedKeys
+  withPin
 } from './keyring-blob.js';
+import { aCreation, LABEL, labelOf } from './saved-entries.test-support.js';
 
-/*
- * **SAVED KEYS COUNT THEIR OWN WRITES, INSIDE THE SEAL.** The service can hand back an older copy and its version
- * is outside the seal, so the count a reader trusts is the one sealed with the keys. And the parts of the keys that
- * open nothing can be listed without a single secret beside them.
- */
+/* Saved keys count their own writes inside the seal, since the service can hand back an older copy, and are read seat
+ * by seat; the parts that open nothing can be listed without a secret beside them. */
 
 const KEY = toHex(randomBytes(32));
 const OTHER = toHex(randomBytes(32));
 const HEX = (b: string) => b.repeat(32);
 
+const openingOf = (b: string): SeatOpening => ({
+  publicKey: HEX(b),
+  scope: HEX(b),
+  blinding: HEX(b),
+  walletKey: { tag: 'schnorr', value: HEX(b) },
+  salt: HEX(b)
+});
 const aSeat = () => ({
   signerId: 'sig_1',
   signingSecret: HEX('11'),
   wrappingSecret: HEX('22'),
   blinding: HEX('33'),
   scope: HEX('44'),
-  opening: { secret: HEX('55') } as never
+  opening: openingOf('55')
 });
-const aCreation = (accountId: string): SavedCreation => ({
-  accountId,
+const anOwedEntry = (): OwedDirectoryEntry => ({
   person: 'usr_a',
-  label: `co_${'a'.repeat(64)}` as never,
-  foundingKey: { tag: 'schnorr', value: HEX('ab') },
-  request: {
-    name: 'Acme Ltd',
-    signers: [{ name: 'Priya', role: 'admin' }],
-    threshold: 1,
-    companyLabel: `co_${'a'.repeat(64)}` as never,
-    foundingKey: { tag: 'schnorr', value: HEX('ab') },
-    founding: {
-      seat: { signerId: 'sig_1', signingPublicKey: HEX('61'), wrappingPublicKey: HEX('62'), leaf: HEX('63') },
-      account: { id: accountId } as never,
-      roster: { kind: 'roster' } as never,
-      state: { kind: 'state' } as never
-    }
+  company: LABEL,
+  signed: {
+    committeeKey: { tag: 'schnorr', value: HEX('81') },
+    entry: { account: 'acc_A', signingKey: HEX('0b'), wrappingKey: HEX('0c'), seat: HEX('0d'), signature: HEX('0e') }
   },
-  made: true,
-  deploy: null,
-  signed: null,
-  recorded: false
+  opening: openingOf('82')
 });
 const aKeyring = (): Keyring => ({
   accounts: { acc_A: aSeat() },
@@ -80,15 +77,11 @@ const aKeyring = (): Keyring => ({
   },
   paidBy: [`co_${'b'.repeat(64)}`],
   creations: { acc_A: aCreation('acc_A') },
-  directoryEntriesOwed: {
-    acc_A: {
-      person: 'usr_a',
-      company: `co_${'a'.repeat(64)}` as never,
-      signed: { committeeKey: { tag: 'schnorr', value: HEX('81') }, entry: { account: 'acc_A' } as never },
-      opening: { secret: HEX('82') } as never
-    }
-  }
+  directoryEntriesOwed: { acc_A: anOwedEntry() }
 });
+/** Saved keys sealed from `value` as written, then opened, as a wallet reads them. */
+const openedWhole = (value: unknown) => openKeyring(seal(JSON.stringify(value), KEY), KEY);
+const openedFrom = (value: unknown): Keyring => openedWhole(value).keyring;
 
 /** Every key at any depth of a value. */
 const keysIn = (v: unknown): string[] => {
@@ -102,11 +95,11 @@ describe('saved keys count their writes inside the seal', () => {
     const first = sealKeyring(aKeyring(), KEY);
     /* RED WHEN: a write carries no count, or not one more than the keys it was made from. */
     expect(first.written.counter).toBe(1);
-    const opened = openKeyring(first.sealed, KEY);
+    const opened = openKeyring(first.sealed, KEY).keyring;
     expect(counterOf(opened)).toBe(1);
     expect(opened.accounts).toEqual(aKeyring().accounts);
     const second = sealKeyring({ ...opened, paidBy: [] }, KEY);
-    expect(counterOf(openKeyring(second.sealed, KEY))).toBe(2);
+    expect(counterOf(openKeyring(second.sealed, KEY).keyring)).toBe(2);
     /* RED WHEN: the count is kept outside the sealed text, where the service could change it. */
     expect(JSON.parse(unseal(second.sealed, KEY)).counter).toBe(2);
   });
@@ -114,28 +107,180 @@ describe('saved keys count their writes inside the seal', () => {
   it('saved keys written before writes were counted read as count 0, and their first write is 1', () => {
     const older = seal(JSON.stringify({ accounts: {} }), KEY);
     /* RED WHEN: keys with no count are refused, or read as anything but 0. */
-    expect(counterOf(openKeyring(older, KEY))).toBe(0);
-    expect(sealKeyring(openKeyring(older, KEY), KEY).written.counter).toBe(1);
+    expect(counterOf(openKeyring(older, KEY).keyring)).toBe(0);
+    expect(sealKeyring(openKeyring(older, KEY).keyring, KEY).written.counter).toBe(1);
   });
 
   it('a count that is not a whole number from 0, keys another key sealed, and text that is not a keyring are refused', () => {
     /* RED WHEN: a guessed count lets an older copy pass for a newer one. */
     for (const counter of [-1, 1.5, '3', null]) {
-      expect(() => openKeyring(seal(JSON.stringify({ accounts: {}, counter }), KEY), KEY), String(counter)).toThrow(
-        KeyringDidNotOpen
-      );
+      expect(
+        () => openKeyring(seal(JSON.stringify({ accounts: {}, counter }), KEY), KEY).keyring,
+        String(counter)
+      ).toThrow(KeyringDidNotOpen);
     }
     /* RED WHEN: keys sealed under another person's or another wallet's key are read. */
-    expect(() => openKeyring(seal(JSON.stringify({ accounts: {} }), OTHER), KEY)).toThrow(KeyringDidNotOpen);
+    expect(() => openKeyring(seal(JSON.stringify({ accounts: {} }), OTHER), KEY).keyring).toThrow(KeyringDidNotOpen);
     for (const text of ['[]', '"x"', '{"accounts":[]}', '{}']) {
-      expect(() => openKeyring(seal(text, KEY), KEY), text).toThrow(KeyringDidNotOpen);
+      expect(() => openKeyring(seal(text, KEY), KEY).keyring, text).toThrow(KeyringDidNotOpen);
     }
   });
 
   it('what devices once believed of a roster is not written again', () => {
-    const { written } = sealKeyring({ ...aKeyring(), rostersBelieved: {} } as Keyring, KEY);
+    const withOld = { ...aKeyring(), rostersBelieved: {} };
+    const { written } = sealKeyring(withOld, KEY);
     /* RED WHEN: a field no longer kept is sealed into the saved keys again. */
     expect(written).not.toHaveProperty('rostersBelieved');
+  });
+});
+
+describe('saved keys are read seat by seat as they open', () => {
+  const malformed: readonly (readonly [string, unknown])[] = [
+    ['not a record', 'sig_2'],
+    ['a seat with no signing secret', { ...aSeat(), signingSecret: undefined }],
+    ['a signer id that is not text', { ...aSeat(), signerId: 7 }],
+    [
+      'rights that are not flags',
+      { ...aSeat(), rights: { mayRaise: 'yes', mayApprove: true, mayHold: true, everyVault: true, vaults: [] } }
+    ],
+    [
+      'an inviter with no statement',
+      { ...aSeat(), invitedBy: { committeeKey: { tag: 'schnorr', value: HEX('81') }, opening: openingOf('82') } }
+    ],
+    [
+      'an invitation naming no role',
+      {
+        ...aSeat(),
+        invited: {
+          terms: { company: 'acc_B', invitation: HEX('0f'), person: 'usr_b', name: 'Ravi', role: 'boss' },
+          signedBy: HEX('14'),
+          signature: HEX('15')
+        }
+      }
+    ],
+    ['an opening with no wallet key', { ...aSeat(), opening: { ...openingOf('55'), walletKey: undefined } }],
+    ['a seat number that is text', { ...aSeat(), seat: '2' }],
+    ['a registry mark written as text', { ...aSeat(), registry: { leaf: HEX('63'), written: 'yes' } }]
+  ];
+
+  it.each(malformed)('opens every other seat, and keeps saved keys holding %s unread and named', (_shape, seat) => {
+    const { keyring, unread } = openedWhole({ accounts: { acc_A: aSeat(), acc_B: seat } });
+    /* RED WHEN: one malformed seat keeps every other company's seat from opening, or is opened as if it read. */
+    expect(keyring.accounts).toEqual({ acc_A: aSeat() });
+    expect(unreadNamesOf(unread)).toEqual([{ part: 'accounts', name: 'acc_B' }]);
+    /* RED WHEN: a later write drops or rewrites the entry that did not read. */
+    const again = sealKeyring(withPaidBy(keyring, LABEL), KEY, unread);
+    expect(JSON.parse(unseal(again.sealed, KEY)).accounts.acc_B).toEqual(JSON.parse(JSON.stringify(seat)));
+  });
+
+  it('opens a whole seat field for field, every part it may carry kept, and a seat saved with no scope as it is', () => {
+    const invited = {
+      terms: {
+        company: 'acc_A',
+        invitation: HEX('0f'),
+        person: 'usr_a',
+        name: 'Priya',
+        role: 'admin',
+        vaults: [HEX('c1')],
+        leaf: HEX('10'),
+        invite: { address: HEX('c2'), salt: HEX('c3'), scope: HEX('c4'), threshold: '2' },
+        proposal: HEX('c5'),
+        replaces: { invitation: HEX('11'), signedBy: HEX('12'), signature: HEX('13') }
+      },
+      signedBy: HEX('14'),
+      signature: HEX('15')
+    };
+    const seat = {
+      ...aSeat(),
+      rights: { mayRaise: true, mayApprove: true, mayHold: false, everyVault: false, vaults: [HEX('c1')] },
+      invitedBy: {
+        committeeKey: { tag: 'schnorr', value: HEX('81') },
+        statement: anOwedEntry().signed.entry,
+        opening: openingOf('82')
+      },
+      invited,
+      seat: 2,
+      registry: { leaf: HEX('63'), written: true, sent: { index: 4, at: 'now' } }
+    };
+    const { scope: _none, ...older } = aSeat();
+    /* RED WHEN: opening drops or changes any part of a seat, or refuses one saved before seats carried a scope. */
+    expect(openedFrom({ accounts: { acc_A: seat, acc_B: older } }).accounts).toEqual({ acc_A: seat, acc_B: older });
+  });
+});
+
+describe('what of saved keys does not read is kept as it was', () => {
+  const PARTS = [
+    'accounts',
+    'pendingSeats',
+    'formerSeats',
+    'creations',
+    'creationsSetAside',
+    'directoryEntriesOwed',
+    'seatInvitationsKept',
+    'roleChangesKept',
+    'payeeJoinsKept',
+    'pins'
+  ] as const;
+  const withOneBrokenEach = (): Record<string, unknown> => ({
+    ...aKeyring(),
+    ...Object.fromEntries(PARTS.map((part) => [part, { ...(aKeyring()[part] ?? {}), broken: 'not one' }])),
+    paidBy: 'not a list',
+    laterField: { kept: true }
+  });
+
+  it('opens every entry that reads in every part, and names each one that does not', () => {
+    const { keyring, unread } = openedWhole(withOneBrokenEach());
+    /* RED WHEN: an entry of any part that does not read is opened, dropped unnamed, or stops the rest opening. */
+    expect(keyring.accounts).toEqual(aKeyring().accounts);
+    expect(keyring.creations).toEqual(aKeyring().creations);
+    expect(keyring.directoryEntriesOwed).toEqual(aKeyring().directoryEntriesOwed);
+    const byPart = (a: { part: string }, b: { part: string }) => a.part.localeCompare(b.part);
+    expect([...unreadNamesOf(unread)].sort(byPart)).toEqual(
+      [
+        ...PARTS.map((part) => ({ part, name: 'broken' })),
+        { part: 'paidBy', name: null },
+        { part: 'laterField', name: null }
+      ].sort(byPart)
+    );
+  });
+
+  it('writes every part that did not read back exactly as it was, through every later write', () => {
+    const first = openedWhole(withOneBrokenEach());
+    const written = sealKeyring(withNewSeat(first.keyring, 'acc_C', aSeat()), KEY, first.unread);
+    const second = openKeyring(written.sealed, KEY);
+    const again = JSON.parse(unseal(sealKeyring(second.keyring, KEY, second.unread).sealed, KEY));
+    /* RED WHEN: a write drops, rewrites or moves any entry or part that did not read. */
+    for (const part of PARTS) expect(again[part].broken, part).toBe('not one');
+    expect(again.paidBy).toBe('not a list');
+    expect(again.laterField).toEqual({ kept: true });
+    expect(second.keyring.accounts.acc_C).toEqual(aSeat());
+  });
+
+  it('refuses, by name and sealing nothing, a write over an entry kept unread', () => {
+    const { keyring, unread } = openedWhole({ accounts: { acc_A: aSeat(), acc_B: 'not one' } });
+    /* RED WHEN: a new seat is written over the entry that did not read, losing it. */
+    expect(() => sealKeyring(withNewSeat(keyring, 'acc_B', aSeat()), KEY, unread)).toThrow(KeyringNotSealed);
+    expect(() => sealKeyring(withNewSeat(keyring, 'acc_B', aSeat()), KEY, unread)).toThrow(/accounts acc_B/u);
+  });
+
+  it('lets a pin made again take the place of a pin that did not read, and only then drops it', () => {
+    const account = '6d'.repeat(32);
+    const { keyring, unread } = openedWhole({ accounts: { acc_A: aSeat() }, pins: { [LABEL]: 'not one' } });
+    /* RED WHEN: a company whose pin did not read can never be pinned again, locking its person out of it. */
+    const pinned = sealKeyring(withPin(keyring, LABEL, account, 'restored', 'now'), KEY, unread);
+    expect(JSON.parse(unseal(pinned.sealed, KEY)).pins[LABEL]).toMatchObject({ account, from: 'restored' });
+    expect(unreadNamesOf(pinned.unread)).toEqual([]);
+    /* RED WHEN: a write that pins nothing drops the pin that did not read. */
+    const other = sealKeyring(withPaidBy(keyring, LABEL), KEY, unread);
+    expect(JSON.parse(unseal(other.sealed, KEY)).pins[LABEL]).toBe('not one');
+    expect(unreadNamesOf(other.unread)).toEqual([{ part: 'pins', name: LABEL }]);
+  });
+
+  it('refuses, by name and sealing nothing, a write holding an entry that would not read back', () => {
+    const notACount = { ...aSeat(), seat: Number.NaN };
+    /* RED WHEN: an entry that would not open as written is sealed, to be found unread at the next open. */
+    expect(() => sealKeyring(withNewSeat(aKeyring(), 'acc_B', notACount), KEY)).toThrow(KeyringNotSealed);
+    expect(() => sealKeyring(withNewSeat(aKeyring(), 'acc_B', notACount), KEY)).toThrow(/accounts acc_B/u);
   });
 });
 
@@ -181,7 +326,8 @@ describe('the parts of saved keys that open nothing', () => {
 
   it('a field added to a creation later stays out until it is listed as one that may be shown', () => {
     const k = aKeyring();
-    const withMore = { ...k, creations: { acc_A: { ...aCreation('acc_A'), seatSecret: HEX('99') } as SavedCreation } };
+    const more = { ...aCreation('acc_A'), seatSecret: HEX('99') };
+    const withMore = { ...k, creations: { acc_A: more } };
     /* RED WHEN: what may be shown is made by removing what may not, so a new field is shown unread. */
     expect(JSON.stringify(metadataOf(withMore))).not.toContain(HEX('99'));
   });
@@ -194,60 +340,14 @@ describe('the parts of saved keys that open nothing', () => {
       if (typeof v !== 'object' || v === null) return v;
       return { ...Object.fromEntries(Object.entries(v).map(([key, x]) => [key, withExtra(x)])), extra: EXTRA };
     };
-    const sealed = { iv: HEX('01').slice(0, 24), tag: '', body: HEX('02') };
-    const record = (kind: string) => ({
-      company: 'acc_A',
-      kind,
-      id: `${kind}_1`,
-      version: 1,
-      keyEpoch: 0,
-      sealed,
-      wrapped: [{ signerId: 'sig_1', wrapped: { ...sealed, ephemeral: HEX('03') } }],
-      facts: { status: 'active' },
-      filedBy: { publicKey: HEX('05'), signature: HEX('06') }
-    });
     const creation = {
       ...aCreation('acc_A'),
-      request: {
-        ...aCreation('acc_A').request,
-        founding: {
-          seat: { signerId: 'sig_1', signingPublicKey: HEX('61'), wrappingPublicKey: HEX('62'), leaf: HEX('63') },
-          account: {
-            id: 'acc_A',
-            createdAt: 'now',
-            keyEpoch: 0,
-            signerCount: 1,
-            memberUserIds: ['usr_a'],
-            pendingSigners: [
-              { id: 'ps_1', userId: null, createdAt: 'now', sealed: { ...sealed, ephemeral: HEX('07') } }
-            ],
-            wrappedKeys: [{ ...sealed, signerId: 'sig_1', ephemeral: HEX('08') }],
-            inboxPublicKey: HEX('09'),
-            sealedRoster: sealed,
-            sealedPolicy: sealed,
-            contractAddress: null,
-            companyLabel: null
-          },
-          roster: record('roster'),
-          state: record('state')
-        }
-      },
       deploy: { account: HEX('c0'), tx: 'REVQ', insert: [{ circuit: 'payout', key: 'S0VZ' }], builtAt: 1 },
-      signed: { tx: 'U0lH', signature: { tag: 'schnorr', value: HEX('0a') }, builtAt: 2 }
+      signed: [{ tx: 'U0lH', signature: { tag: 'schnorr', value: HEX('0a') }, builtAt: 2 }]
     };
+    const { opening: _held, ...shown } = anOwedEntry();
     const owed = {
-      person: 'usr_a',
-      company: `co_${'a'.repeat(64)}`,
-      signed: {
-        committeeKey: { tag: 'schnorr', value: HEX('81') },
-        entry: {
-          account: 'acc_A',
-          signingKey: HEX('0b'),
-          wrappingKey: HEX('0c'),
-          seat: HEX('0d'),
-          signature: HEX('0e')
-        }
-      },
+      ...shown,
       invited: {
         terms: {
           company: 'acc_A',
@@ -262,19 +362,46 @@ describe('the parts of saved keys that open nothing', () => {
         signature: HEX('15')
       }
     };
-    const k = {
-      accounts: {},
-      creations: { acc_A: withExtra(creation) },
-      directoryEntriesOwed: { acc_A: withExtra(owed) }
-    } as unknown as Keyring;
-    const meta = metadataOf(k);
-    /* RED WHEN: a field inside a creation's account, roster, state, deploy or second step, or inside an owed entry's
-     * signed entry or invitation, reaches what a page may list unread. */
+    const meta = metadataOf(
+      openedFrom({
+        accounts: {},
+        creations: { acc_A: withExtra(creation) },
+        directoryEntriesOwed: { acc_A: withExtra(owed) }
+      })
+    );
+    /* RED WHEN: a field inside a creation or an owed entry, at any depth, reaches what a page may list unread. */
     expect(JSON.stringify(meta)).not.toContain(EXTRA);
     expect(keysIn(meta)).not.toContain('extra');
     /* RED WHEN: filtering drops what a page lists and acts on. */
     expect(meta.creations['acc_A']).toEqual(creation);
     expect(meta.directoryEntriesOwed['acc_A']).toEqual(owed);
+  });
+});
+
+describe('a malformed entry of what a page may list', () => {
+  it('is left out of what a page lists, beside the entries that read, and the saved keys still open', () => {
+    const { start: _gone, ...noStart } = aCreation('acc_B').request.founding;
+    const broken = { ...aCreation('acc_B'), request: { ...aCreation('acc_B').request, founding: noStart } };
+    const k = openedFrom({
+      accounts: { acc_A: aSeat() },
+      creations: { acc_A: aCreation('acc_A'), acc_B: broken },
+      directoryEntriesOwed: { acc_A: anOwedEntry(), acc_B: { ...anOwedEntry(), company: 'acc_B' } }
+    });
+    /* RED WHEN: a creation or an owed entry missing a part, or with a part of the wrong kind, reaches a page. */
+    expect(Object.keys(metadataOf(k).creations)).toEqual(['acc_A']);
+    expect(Object.keys(metadataOf(k).directoryEntriesOwed)).toEqual(['acc_A']);
+    const again = metadataFrom({ ...metadataOf(k), creations: { ...metadataOf(k).creations, acc_B: broken } });
+    expect(Object.keys(again.creations)).toEqual(['acc_A']);
+  });
+
+  it("reads a creation's request by the rules the service makes a company by, and leaves out one it would refuse", () => {
+    const request = aCreation('acc_B').request;
+    const founding = { ...request.founding, start: { payKeyCommitment: 'not a commitment' } };
+    const refused = { ...aCreation('acc_B'), request: { ...request, founding } };
+    expect(MADE_ON_THE_DEVICE.safeParse(aCreation('acc_A').request).success).toBe(true);
+    const k = openedFrom({ accounts: {}, creations: { acc_A: aCreation('acc_A'), acc_B: refused } });
+    /* RED WHEN: the device keeps a request by a looser shape of its own than the one the service checks. */
+    expect(Object.keys(metadataOf(k).creations)).toEqual(['acc_A']);
   });
 });
 
@@ -294,7 +421,7 @@ describe('what an action changes in saved keys', () => {
   it('keeps a seat before its leaf is published under its signing public key, again without change, and never over another', () => {
     const pending: PendingSeat = {
       accountId: 'acc_C',
-      signingPublicKey: signingPublicKeyOf(HEX('11')).toUpperCase() as never,
+      signingPublicKey: signingPublicKeyOf(HEX('11')).toUpperCase(),
       signingSecret: HEX('11'),
       wrappingSecret: HEX('22'),
       blinding: HEX('33'),
@@ -312,17 +439,17 @@ describe('what an action changes in saved keys', () => {
   });
 
   it('lists a company that pays this person once, beside every company listed before, and lists nothing that is not a company', () => {
-    const A = `co_${'a'.repeat(64)}`;
-    const B = `co_${'b'.repeat(64)}`;
+    const A = labelOf(`co_${'a'.repeat(64)}`);
+    const B = labelOf(`co_${'b'.repeat(64)}`);
     const k: Keyring = { accounts: {}, paidBy: [A, 'kept as it was'] };
-    const listed = withPaidBy(k, B as never);
+    const listed = withPaidBy(k, B);
     /* RED WHEN: listing a company drops or reorders one listed before. */
     expect(listed.paidBy).toEqual([A, 'kept as it was', B]);
     /* RED WHEN: a company already listed is listed twice, or listing it again writes new saved keys. */
-    expect(withPaidBy(listed, B as never)).toBe(listed);
-    expect(withPaidBy({ accounts: {} }, A as never).paidBy).toEqual([A]);
+    expect(withPaidBy(listed, B)).toBe(listed);
+    expect(withPaidBy({ accounts: {} }, A).paidBy).toEqual([A]);
     /* RED WHEN: something that is not a company's label is listed as a company that pays you. */
-    expect(() => withPaidBy(k, 'acc_1' as never)).toThrow(/not a company/u);
+    expect(() => Reflect.apply(withPaidBy, undefined, [k, 'acc_1'])).toThrow(/not a company/u);
   });
 
   it('keeps a join as a payee under its invitation, again without change, never over another, and never for the page', () => {
@@ -386,7 +513,7 @@ describe('WHAT A WALLET READS FROM SAVED KEYS FOR A PAGE HOLDS NO SECRET', () =>
       ...aKeyring(),
       creations: {
         acc_A: aCreation('acc_A'),
-        acc_S: { ...aCreation('acc_S'), signed: { tx: 'x', signature: { tag: 'schnorr', value: HEX('aa') } } }
+        acc_S: { ...aCreation('acc_S'), signed: [{ tx: 'x', signature: { tag: 'schnorr', value: HEX('aa') } }] }
       }
     };
     /* RED WHEN: a creation with nothing signed for it is not dropped as asked. */

@@ -70,9 +70,12 @@ vi.mock('./vault-doors-here.js', async (real) => ({
   ...(await real<typeof VaultDoorsHereModule>()),
   vaultDoorsFor: () => ({ startedOn: 'the vault doors' })
 }));
+vi.mock('./upkeep-rotation-doors.js', async (real) => ({
+  ...(await real<object>()),
+  rotationDoorsIn: async () => ({ leaving: t.leaving, admitted: t.admitted })
+}));
 vi.mock('./upkeep.js', async (real) => ({
   ...(await real<typeof UpkeepModule>()),
-  rotationDoorsIn: async () => ({ leaving: t.leaving, admitted: t.admitted }),
   upkeepSteps: () => ({
     first: {
       title: { key: 'act.upkeep.step.first' },

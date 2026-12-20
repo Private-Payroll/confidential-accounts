@@ -1,239 +1,17 @@
 /**
- * READING A COMPILED ARTIFACT WITHOUT WRITING A JAVASCRIPT PARSER.
- *
- * Everything a description of these contracts needs — which circuit reads which
- * ledger field, which writes it, what it asserts, which witness it consumes,
- * which contract it calls — is in `contracts/managed{,-vault}/contract/index.js`.
- * None of it is in a data structure; all of it is in the shape of emitted code.
- *
- * THE FIRST DRAFT OF THIS FILE MATCHED METHOD BODIES WITH A BRACE COUNTER OVER
- * THE FILE TEXT AND THAT IS THE WRONG INSTRUMENT. The artifact is a valid ES
- * module and node already contains a correct parser for it, so this imports the
- * module and reads `Function.prototype.toString()` off each method. The engine
- * decides where a method begins and ends; this file never does. A brace counter
- * is a second parser that agrees with the first until the day it does not, and
- * the day it does not it emits a document that is confidently wrong.
- *
- * NOTHING IS EXTRACTED FROM AN IDENTIFIER IN THAT TEXT, AND THAT IS A RULE
- * RATHER THAN A HABIT. `Function.prototype.toString()` returns what the loader
- * has, not what the file says: `vitest`'s module runner rewrites namespace
- * imports, so `__compactRuntime.assert(` and `__compactContractsImport_Acct`
- * both come back different there than under `tsx`. Both were read as
- * identifiers once and both produced a generator and a gate that disagreed
- * about the same artifact — once emptying the ASSERTS column, once renaming
- * every cross-contract callee. String literals, property names (`this.witnesses.X`,
- * `this._helper_0`) and punctuation survive every loader; module-scope bindings
- * do not. Where a name is needed, it comes from `compiler/contract-info.json`.
- *
- * AND WHAT KEEPS THAT HONEST IS THAT NOTHING HERE READS A MODULE-SCOPE NAME.
- * A dependence on loader-specific text would show up as a name this scanner
- * cannot find, rather than as a wrong answer it can still produce.
- *
- * WHAT IS STILL SCANNED BY HAND, AND WHY THAT IS AFFORDABLE. Inside one method
- * body the interesting things are argument lists — `queryLedgerState(...)`,
- * `assert(...)`, `crossContractCall(...)`. Those are found by a STRING-AWARE
- * balanced-paren scan, which is a much smaller claim than "I can find a method".
- * String-aware is not decoration: `contracts/managed-vault/contract/index.js`
- * carries the literal
- * `'contract Acct[recordPayment(Bytes<32>, ...): Bytes<32>, retireVault(...)]'`
- * as a type-error message, and a naive paren counter closes on its parens and
- * takes the rest of the method with it.
- *
- * WHAT THIS FILE REFUSES TO GUESS. Three things, each of which would otherwise
- * be a number nobody measured:
- *
- *   - THE FIELD-INDEX DESCRIPTOR IS NOT HARDCODED. It is `_descriptor_21` in
- *     the account and `_descriptor_26` in the vault; in the vault
- *     `_descriptor_21` is an `Either`. A generator that hardcoded the account's
- *     number would read the vault's edges off the wrong constant and emit a
- *     plausible table. It is found by its constructor,
- *     `CompactTypeUnsignedInteger(255n, 1)`, and if there is not exactly one
- *     such descriptor this refuses.
- *   - EVERY DECODED FIELD INDEX IS CHECKED against the field table, and the
- *     field table itself is cross-checked between two independent statements of
- *     it — `compiler/contract-info.json`'s `ledger[].index`, which the compiler
- *     wrote, and the `ledger()` accessor functions in `contract/index.js`, which
- *     the compiler also wrote but from a different pass. They agree today. If
- *     they ever disagree this refuses rather than picking one.
- *   - `disclose()` IS NOT IN THE ARTIFACT AT ALL — zero occurrences in either
- *     `index.js`, against 68 real sites in `ConfidentialAccount.compact` and 48
- *     in `Vault.compact`. It is a compile-time marker and the compiler erases
- *     it. So the DISCLOSES column is SOURCE-derived, it is labelled as such
- *     wherever it is rendered, and it is read by `scripts/disclose-scan.ts`
- *     rather than here. What makes that safe rather than sloppy is
- *     `scripts/artifact-freshness.ts`, wired as a `globalSetup` entry: the
- *     suite refuses to run when a `.compact` is newer than the artifact built
- *     from it, so the two columns cannot describe different revisions.
+ * Reads each compiled contract's fields, circuits, asserts, witnesses and calls off its emitted methods' own text.
+ * Nothing is read from a module-scope identifier, because that text depends on the loader; names come from contract-info.json.
  */
-import { readFileSync, statSync, readdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+
+import { fieldAt, type FieldPath, fieldPathsOf } from '../packages/web-shared/src/ledger-field-paths.js';
+import { messageOf } from '../src/core/what-was-thrown.js';
 import { CONTRACT_TABLE } from './contract-sources.mjs';
+import { callSpansFlat, spanEnd, topLevelStrings } from './string-aware-scan.js';
 
-/* ------------------------------------------------------ string-aware scan --- */
-
-/**
- * The index just past the `)` that closes the `(` at `open`, skipping over
- * string literals, template literals and comments. Returns -1 if unbalanced.
- *
- * It handles `'`, `"` and `` ` `` because the generated code uses all three,
- * and `//` and doc comments because a comment containing a bracket is a comment
- * this would otherwise count.
- */
-export function spanEnd(text: string, open: number): number {
-  const OPEN: Record<string, string> = { '(': ')', '[': ']', '{': '}' };
-  const close = OPEN[text[open]];
-  if (close === undefined) throw new Error(`spanEnd: index ${open} is not an opening bracket`);
-  const stack: string[] = [close];
-  let i = open + 1;
-  while (i < text.length) {
-    const c = text[i];
-    if (c === '\\') {
-      i += 2;
-      continue;
-    }
-    if (c === "'" || c === '"' || c === '`') {
-      const quote = c;
-      i += 1;
-      while (i < text.length && text[i] !== quote) i += text[i] === '\\' ? 2 : 1;
-      i += 1;
-      continue;
-    }
-    if (c === '/' && text[i + 1] === '/') {
-      while (i < text.length && text[i] !== '\n') i += 1;
-      continue;
-    }
-    if (c === '/' && text[i + 1] === '*') {
-      const e = text.indexOf('*/', i + 2);
-      i = e === -1 ? text.length : e + 2;
-      continue;
-    }
-    if (c === '(' || c === '[' || c === '{') {
-      stack.push(OPEN[c]);
-      i += 1;
-      continue;
-    }
-    if (c === ')' || c === ']' || c === '}') {
-      if (stack[stack.length - 1] !== c) return -1;
-      stack.pop();
-      i += 1;
-      if (stack.length === 0) return i;
-      continue;
-    }
-    i += 1;
-  }
-  return -1;
-}
-
-/**
- * Every `name(` … `)` argument span in `text`, in source order.
- *
- * THE NEEDLES ARE WRITTEN WITHOUT THE NAMESPACE PREFIX, and that is not
- * cosmetic. The bodies come from `Function.prototype.toString()`, and the text
- * it returns depends on who loaded the module: under `tsx` it is the file on
- * disk, `__compactRuntime.assert(...)`; under `vitest`, whose module runner
- * rewrites a namespace import, the same call comes back through a different
- * identifier. A needle of `__compactRuntime.assert` therefore found every
- * assert in the generator and NONE of them in the test — the same artifact
- * read two ways, with the ASSERTS column silently empty in one of them.
- *
- * Matching `.assert` instead is prefix-agnostic and still anchored: the guard
- * below rejects a match preceded by an identifier character, so `typeAssert(`
- * cannot match. `readContract` additionally refuses a contract from which it
- * extracted no asserts at all, so a future rename cannot empty the column
- * quietly.
- */
-export function callSpans(text: string, name: string): { start: number; end: number; args: string }[] {
-  const out: { start: number; end: number; args: string }[] = [];
-  const needle = name + '(';
-  let from = 0;
-  for (;;) {
-    const at = text.indexOf(needle, from);
-    if (at === -1) return out;
-    // A call, not a longer identifier ending in `name`. A needle that already
-    // begins with `.` carries its own anchor — `.assert` cannot be the tail of
-    // `typeAssert` — and applying the guard to it would reject every real
-    // match, because the character before the dot is the namespace's last
-    // letter. That is what the zero-assert refusal below caught.
-    const before = at === 0 ? '' : text[at - 1];
-    if (!name.startsWith('.') && /[A-Za-z0-9_$]/.test(before)) {
-      from = at + 1;
-      continue;
-    }
-    const open = at + needle.length - 1;
-    const end = spanEnd(text, open);
-    if (end === -1) throw new Error(`callSpans: unbalanced ${name}( at ${at}`);
-    out.push({ start: at, end, args: text.slice(open + 1, end - 1) });
-    // ADVANCE BY ONE, NOT TO THE END OF THE SPAN. Skipping to `end` finds only
-    // the OUTERMOST occurrences, so a call nested inside another of the same
-    // name is never returned at all — a dropped edge rather than a wrong one,
-    // and dropped edges are the ones nothing disagrees with. Its own test
-    // caught this: `q(a, q(b, c), d)` yielded one span, not two.
-    from = at + 1;
-  }
-}
-
-/**
- * The same, but with any span of `name(...)` nested INSIDE another one blanked
- * out of the outer one's text. `contracts/managed-vault/contract/index.js`
- * reads the callee address with a `queryLedgerState` nested inside the argument
- * list of a `crossContractCall`, and one nested inside another
- * `queryLedgerState` would otherwise donate its field index to its parent.
- * Blanking keeps offsets — and therefore any later slicing — honest.
- */
-export function callSpansFlat(text: string, name: string): string[] {
-  const spans = callSpans(text, name);
-  return spans.map((s) => {
-    let body = s.args;
-    const inner = spans.filter((o) => o.start > s.start && o.end <= s.end);
-    for (const o of inner) {
-      const rel = o.start - (s.start + name.length + 1);
-      if (rel < 0 || rel >= body.length) continue;
-      const len = o.end - o.start;
-      body = body.slice(0, rel) + ' '.repeat(len) + body.slice(rel + len);
-    }
-    return body;
-  });
-}
-
-/** String literals that are DIRECT arguments of a call whose argument text is `args`. */
-export function topLevelStrings(args: string): string[] {
-  const out: string[] = [];
-  let depth = 0;
-  let i = 0;
-  while (i < args.length) {
-    const c = args[i];
-    if (c === '(' || c === '[' || c === '{') {
-      depth += 1;
-      i += 1;
-      continue;
-    }
-    if (c === ')' || c === ']' || c === '}') {
-      depth -= 1;
-      i += 1;
-      continue;
-    }
-    if (c === "'" || c === '"') {
-      const quote = c;
-      let j = i + 1;
-      let value = '';
-      while (j < args.length && args[j] !== quote) {
-        if (args[j] === '\\') {
-          value += args[j + 1];
-          j += 2;
-          continue;
-        }
-        value += args[j];
-        j += 1;
-      }
-      if (depth === 0) out.push(value);
-      i = j + 1;
-      continue;
-    }
-    i += 1;
-  }
-  return out;
-}
+export { callSpans, callSpansFlat, spanEnd, topLevelStrings } from './string-aware-scan.js';
 
 /* ------------------------------------------------------------- the model --- */
 
@@ -281,25 +59,8 @@ export type KeyFact =
 export type ContractModel = {
   readonly label: string;
   /**
-   * THE CONSTRUCTOR IS A WRITER AND IT IS NOT A CIRCUIT.
-   *
-   * `contract-info.json` has no entry for it and its emitted method is
-   * `initialState`, which does not match `_<name>_<n>` — so a scan over circuit
-   * bodies alone reports that `Vault.account` HAS NO WRITER. It is written, at
-   * `contracts/src/Vault.compact`'s constructor, through the exact
-   * `{ push: <index> } … { ins: … }` shape `classifyQuery` already recognises.
-   *
-   * WHY THAT MATTERS: the vault cannot be redirected only because it declares
-   * no circuit that writes `account`; no assert, guard or keyword says so. An empty `writers` cell in a generated
-   * table is that same absence restated by a machine, in the artefact a layout
-   * decision is taken from, and a record or `Map` value in Compact is written
-   * whole — so merging `account` into a record hands every writer of that
-   * record a writer for the contract reference every payout settles against.
-   *
-   * So it is extracted, and it is kept SEPARATE from the circuits rather than
-   * folded in with them: the constructor writes every field once because it
-   * initialises them, and a column that mixed that in with the real writers
-   * would say all twelve account fields have nine writers and mean nothing.
+   * The constructor's writes, kept apart from the circuits': it writes every field once to initialise it, and it is
+   * the only writer of a field no circuit writes, such as the vault's `account`.
    */
   readonly ctor: CircuitModel | null;
   readonly source: string;
@@ -325,12 +86,7 @@ export type ArtifactSpec = {
   readonly managed: string;
 };
 
-/**
- * EVERY CONTRACT IN THE TABLE (`CONTRACT_TABLE` in scripts/contract-sources.mjs), each by its type's
- * name, its main file and its compiled folder, so a contract added there is scanned with no second list.
- * `scripts/artifact-freshness.ts` learned this the expensive way: a guard that knows about some contracts
- * is a guard the others walk past.
- */
+/** Every contract in `CONTRACT_TABLE`, by its type's name, main file and compiled folder, so no second list exists. */
 export const ARTIFACTS: readonly ArtifactSpec[] = Object.values(CONTRACT_TABLE).map((c) => ({
   label: c.name,
   source: c.source,
@@ -354,84 +110,90 @@ export function indexDescriptor(moduleText: string): string {
   return found[0][1];
 }
 
+/** A global matcher for every step `desc` encodes, read as `Nn`. */
+const stepsRe = (desc: string): RegExp =>
+  new RegExp(desc.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\.toValue\\((\\d+)n\\)', 'g');
+
 /**
- * Field indices as the `ledger()` accessors state them, which is a SECOND
- * statement of what `compiler/contract-info.json` says. Read from the accessor
- * bodies: the first `<indexDescriptor>.toValue(Nn)` in each top-level key.
+ * Each field's path as its `ledger()` accessor reads it: the steps of the first `idx` in its member, a second
+ * statement of what `compiler/contract-info.json` says.
  */
-export function indicesFromLedgerFn(moduleText: string, desc: string): Map<string, number> {
+export function pathsFromLedgerFn(moduleText: string, desc: string): Map<string, readonly number[]> {
   const at = moduleText.indexOf('export function ledger(');
   if (at === -1) throw new Error('artifact-scan: no `export function ledger(` in the artifact.');
   const bodyOpen = moduleText.indexOf('{', at);
   const body = moduleText.slice(bodyOpen, spanEnd(moduleText, bodyOpen));
-  const ret = body.indexOf('return {');
-  const obj = body.slice(ret + 'return '.length);
+  const obj = body.slice(body.indexOf('return {') + 'return '.length);
   const objBody = obj.slice(1, spanEnd(obj, 0) - 1);
 
-  const out = new Map<string, number>();
-  // Top-level keys of the returned object: `name: {`, `get name()` or `name,`.
-  let i = 0;
-  let depth = 0;
-  let keyStart = 0;
-  const escapeRe = new RegExp(desc.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\.toValue\\((\\d+)n\\)');
-  while (i < objBody.length) {
+  const out = new Map<string, readonly number[]>();
+  const take = (member: string) => {
+    const name = /^\s*(?:get\s+)?([A-Za-z_$][A-Za-z0-9_$]*)/.exec(member)?.[1];
+    const idx = member.indexOf('idx:');
+    const open = idx === -1 ? -1 : member.indexOf('[', member.indexOf('path:', idx));
+    if (name === undefined || open === -1) return;
+    out.set(
+      name,
+      [...member.slice(open, spanEnd(member, open)).matchAll(stepsRe(desc))].map((m) => Number(m[1]))
+    );
+  };
+  // Top-level members of the returned object, each `name: {`, `get name() {` or `name,`, split at commas outside brackets.
+  let start = 0;
+  for (let i = 0; i < objBody.length;) {
     const c = objBody[i];
-    if (c === "'" || c === '"' || c === '`') {
-      const q = c;
+    if (c === '(' || c === '[' || c === '{') i = spanEnd(objBody, i);
+    else if (c === ',') {
+      take(objBody.slice(start, i));
       i += 1;
-      while (i < objBody.length && objBody[i] !== q) i += objBody[i] === '\\' ? 2 : 1;
-      i += 1;
-      continue;
-    }
-    if (c === '(' || c === '[' || c === '{') {
-      if (depth === 0) {
-        const head = objBody.slice(keyStart, i);
-        const m = /([A-Za-z_$][A-Za-z0-9_$]*)\s*:?\s*$/.exec(head.replace(/\bget\s+/, ''));
-        const end = spanEnd(objBody, i);
-        const hit = escapeRe.exec(objBody.slice(i, end));
-        if (m && hit) out.set(m[1], Number(hit[1]));
-        i = end;
-        keyStart = i;
-        continue;
-      }
-      depth += 1;
-      i += 1;
-      continue;
-    }
-    if (c === ')' || c === ']' || c === '}') {
-      depth -= 1;
-      i += 1;
-      continue;
-    }
-    if (c === ',' && depth === 0) {
-      keyStart = i + 1;
-    }
-    i += 1;
+      start = i;
+    } else i += 1;
   }
+  take(objBody.slice(start));
   return out;
 }
 
+const leadsTo = (path: readonly number[], steps: readonly number[]): boolean =>
+  steps.length <= path.length && steps.every((s, i) => s === path[i]);
+
+/* Two fields at one path, or one inside another's, would leave a step list naming whichever comes first. */
+const pathsShared = (stated: readonly FieldPath[]): string[] =>
+  stated.flatMap((a, i) =>
+    stated
+      .slice(i + 1)
+      .filter((b) => leadsTo(a.path, b.path) || leadsTo(b.path, a.path))
+      .map((b) => `${a.name} [${a.path.join(', ')}] and ${b.name} [${b.path.join(', ')}] share a path`)
+  );
+
+/** Each field the two tables place differently or only one states, and each pair sharing a path, as one line. */
+export function fieldTablesDisagree(stated: readonly FieldPath[], moduleText: string, desc: string): string[] {
+  const read = pathsFromLedgerFn(moduleText, desc);
+  const named = new Set(stated.map((f) => f.name));
+  const moved = stated.flatMap((f) => {
+    const seen = read.get(f.name);
+    return seen !== undefined && seen.length === f.path.length && seen.every((s, i) => s === f.path[i])
+      ? []
+      : [
+          `${f.name}: contract-info says [${f.path.join(', ')}], ledger() reads ${seen ? `[${seen.join(', ')}]` : 'nothing'}`
+        ];
+  });
+  const unstated = [...read].flatMap(([name, seen]) =>
+    named.has(name) ? [] : [`${name}: ledger() reads [${seen.join(', ')}], contract-info states no such field`]
+  );
+  return [...moved, ...unstated, ...pathsShared(stated)];
+}
+
 /**
- * Verifier keys as they are on disk, or the reason there are none.
- *
- * NOT RENDERED INTO ANY GENERATED DOCUMENT, AND THAT IS THE POINT OF THE
- * `measured` FLAG SURVIVING HERE. What a document may say has to be a function
- * of what this repository contains, and these keys are made by a separate build
- * that most copies of it have never run. So the facts stay available to anything
- * that wants to ask -- a size gate, a deploy check -- and no document quotes
- * them.
+ * Verifier keys as they are on disk, or the reason there are none. No generated document quotes them, because a
+ * separate build makes them and most copies of this repository have never run it.
  */
 function readKeys(root: string, spec: ArtifactSpec, circuitNames: readonly string[]): Map<string, KeyFact> {
   const dir = join(root, spec.managed, 'keys');
   const out = new Map<string, KeyFact>();
-  let names: string[] = [];
+  let names: string[];
   try {
     names = readdirSync(dir).filter((n) => n.endsWith('.verifier'));
   } catch {
-    // NOT an error and NOT a blank. An ordinary compile skips the proving
-    // backend and leaves no `keys/` at all, which is the state on almost every
-    // machine. A number nobody measured is a refusal, so the fact says which
-    // measurement was not taken rather than reporting a zero.
+    // An ordinary compile leaves no `keys/`, so the fact names the measurement not taken instead of a zero.
     for (const c of circuitNames) {
       out.set(c, { measured: false, why: `${spec.managed}/keys is not on disk` });
     }
@@ -449,10 +211,40 @@ function readKeys(root: string, spec: ArtifactSpec, circuitNames: readonly strin
   return out;
 }
 
+/** What `compiler/contract-info.json` states, as far as this reader uses it. */
+type ContractInfo = {
+  readonly 'compiler-version': string;
+  readonly 'language-version': string;
+  readonly 'runtime-version': string;
+  readonly circuits: readonly {
+    readonly name: string;
+    readonly pure: boolean;
+    readonly arguments?: readonly { readonly name: string; readonly type?: unknown }[];
+    readonly 'result-type'?: unknown;
+  }[];
+  readonly witnesses: readonly { readonly name: string }[];
+  readonly contracts?: readonly { readonly name: string; readonly circuits: readonly { readonly name: string }[] }[];
+  readonly ledger: readonly { readonly name: string; readonly storage: string; readonly exported: boolean }[];
+};
+
+const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
+const everyIs = <T>(v: unknown, is: (x: unknown) => x is T): v is readonly T[] => Array.isArray(v) && v.every(is);
+const isNamed = (x: unknown): x is { readonly name: string } => isRecord(x) && typeof x.name === 'string';
+const isCircuit = (x: unknown): x is ContractInfo['circuits'][number] =>
+  isRecord(x) &&
+  typeof x.name === 'string' &&
+  typeof x.pure === 'boolean' &&
+  (x.arguments === undefined || everyIs(x.arguments, isNamed));
+const isField = (x: unknown): x is ContractInfo['ledger'][number] =>
+  isRecord(x) && typeof x.name === 'string' && typeof x.storage === 'string' && typeof x.exported === 'boolean';
+const isCallee = (x: unknown): x is NonNullable<ContractInfo['contracts']>[number] =>
+  isRecord(x) && typeof x.name === 'string' && everyIs(x.circuits, isNamed);
+
 /** `Bytes<32>`, `Uint<0..N>`, `struct X<…>` — as `contract-info.json` states it. */
 export function typeText(t: unknown): string {
   if (t === null || t === undefined) return '?';
-  const o = t as Record<string, unknown>;
+  const o: Readonly<Record<string, unknown>> = isRecord(t) ? t : {};
   const n = o['type-name'];
   if (n === 'Bytes') return `Bytes<${String(o.length)}>`;
   if (n === 'Uint') return `Uint<0..${String(o.maxval)}>`;
@@ -461,9 +253,7 @@ export function typeText(t: unknown): string {
   if (n === 'Vector') return `Vector<${String(o.length)}, ${typeText(o.type)}>`;
   if (n === 'Struct') return `struct ${String(o.name)}`;
   if (n === 'Tuple')
-    return ((o.types as unknown[]) ?? []).length === 0
-      ? '[]'
-      : `[${((o.types as unknown[]) ?? []).map(typeText).join(', ')}]`;
+    return Array.isArray(o.types) && o.types.length > 0 ? `[${o.types.map(typeText).join(', ')}]` : '[]';
   if (n === 'Opaque') return `Opaque<${String(o.name)}>`;
   if (n === 'Enum') return `enum ${String(o.name)}`;
   return String(n ?? JSON.stringify(t));
@@ -482,29 +272,16 @@ type Method = {
   readonly circuit?: string;
   readonly text: string;
   readonly callsMethods: readonly string[];
-  readonly readsFields: readonly number[];
-  readonly writesFields: readonly number[];
+  readonly readsFields: readonly string[];
+  readonly writesFields: readonly string[];
   readonly assertMessages: readonly string[];
   readonly crossCalls: readonly { contract: string; circuit: string }[];
   readonly kernelUses: readonly { slot: number | null; kind: 'reads' | 'writes' }[];
 };
 
 /**
- * CLASSIFYING `_X_N`, IN THIS ORDER, FIRST MATCH WINNING.
- *
- * The artifact's private methods are four disjoint kinds under one naming
- * convention, and no shape-based rule separates them: `_slotOf_0(path_0)` is a
- * circuit body that takes no context, `_requireSigner_0(context,
- * partialProofData)` has the exact impure-circuit signature and is not a
- * circuit, and `_receiveShielded_0` is stdlib that looks like `_deposit_0`.
- *
- * So the rule is not a shape. A method that calls `this.witnesses.X(` IS the
- * wrapper for `X`; otherwise a method whose name strips to a circuit named by
- * `compiler/contract-info.json` IS that circuit's body; everything else is an
- * internal subroutine or a compiler intrinsic, which this traverses THROUGH but
- * never emits a row for. The two name sets cannot collide — neither contract
- * has a witness and a circuit of the same name — so the first two steps are
- * exclusive rather than merely ordered.
+ * Classifies `_X_N`, first match winning: a method calling `this.witnesses.X(` is X's wrapper, one whose name strips to
+ * a circuit contract-info.json names is that circuit's body, anything else is internal and is walked through only.
  */
 function classify(
   name: string,
@@ -519,39 +296,11 @@ function classify(
 }
 
 /**
- * WHICH STATE AN OP ARRAY IS ADDRESSING — AND THIS IS THE ONE THAT NEARLY
- * PRODUCED A FALSE TABLE ABOUT THE MONEY PATH.
- *
- * A `queryLedgerState` op array does NOT always address this contract's ledger.
- * The first op selects the root, and there are two roots:
- *
- *   - THE CONTRACT'S OWN STATE, which is on top of the stack. `{ dup: { n: 0 } }`
- *     to read it; a leading `idx` or a leading push of the FIELD INDEX to write it.
- *   - THE KERNEL CONTEXT, reached by digging past the top of the stack —
- *     `{ dup: { n: 2 } }`, `{ dup: { n: 3 } }` — or by swapping it in,
- *     `{ swap: { n: 0 } }`. Block time, `kernel.self()`, and every Zswap effect
- *     live there.
- *
- * THE SLOT NUMBERS OVERLAP, WHICH IS WHY THIS CANNOT BE LEFT TO A RANGE CHECK.
- * `_sendShielded_0` — reached from `Vault.payout` — writes kernel slots 0, 1
- * and 2 through `{ swap: { n: 0 } }`, and the vault's own fields 0, 1 and 2 are
- * `account`, `notes` and `unshieldedTokens`. A scan that took the first decoded
- * index as a field would report `payout` WRITING the vault's `account` field —
- * the contract reference it settles against — and a reader grouping circuits
- * by writer reads exactly this table. In the account contract the same trap
- * is quieter and just as wrong: `_approvalNullifier_0` reads `kernel.self()` at
- * slot 0 and `_blockTimeLt_0` reads block time at slot 2, which would have been
- * read as `signers` and `openProposals`.
- *
- * SO THE SHAPES ARE A WHITELIST AND AN UNKNOWN SHAPE IS A REFUSAL. Four shapes
- * are recognised, every one of them observed in the artifacts on disk. A fifth
- * — a compiler change, a new stdlib operation — stops the generator with the
- * op array printed, rather than being folded into whichever bucket the code
- * happened to fall through to. A classifier with a default branch is a
- * classifier that cannot report that it did not know.
+ * Which state an op array addresses: this contract's ledger or the kernel context, whose slot numbers overlap the
+ * fields'. Only the four observed shapes are recognised; any other is refused with the op array printed.
  */
 export type QueryKind =
-  | { root: 'contract'; kind: 'reads' | 'writes'; index: number }
+  | { root: 'contract'; kind: 'reads' | 'writes'; steps: readonly number[] }
   | { root: 'kernel'; kind: 'reads' | 'writes'; slot: number | null };
 
 export function classifyQuery(args: string, desc: string): QueryKind {
@@ -580,28 +329,12 @@ export function classifyQuery(args: string, desc: string): QueryKind {
     i = end;
   }
 
-  /*
-   * THE STACK MODEL, WHICH IS WHAT MAKES THIS ARITHMETIC RATHER THAN A GUESS.
-   *
-   * The array runs against a stack with this contract's state on top. A `push`
-   * of a plain VALUE does not change which state is which; it puts one more
-   * item above it. So after `p` such pushes the contract's own state is at
-   * depth `p`, and `{ dup: { n: p } }` is the op that selects it.
-   *
-   * Every contract read in both artifacts is `p = 0`, `dup n = 0`. Every kernel
-   * access sits two deeper than the contract state at the same `p`: `dup n = 2`
-   * with no push (`_blockTimeLt_0`, `_approvalNullifier_0` reading
-   * `kernel.self()`), `dup n = 3` after one push (`_unshieldedBalanceGt_0`),
-   * and `swap n = 0` for the Zswap effect writes in `_sendShielded_0` and
-   * `_sendUnshielded_0`.
-   *
-   * ONLY `dup n = p` IS CLAIMED AS THIS CONTRACT'S LEDGER. Everything else that
-   * digs or swaps is recorded as being outside it, which is the conservative
-   * direction: the cost of getting it wrong the other way is a WRITER attributed
-   * to a field the circuit never touches, in the table a reader groups by.
-   */
+  // After `p` value pushes this contract's state sits at depth `p`, so only `dup n = p` is its ledger; every other
+  // dig or swap is recorded as outside it, so a writer is never attributed to a field the circuit never touches.
   let pushed = 0;
-  for (const op of ops) {
+  const stepsFrom = (k: number): number[] =>
+    [...ops.slice(k).join(' ').matchAll(stepsRe(desc))].map((m) => Number(m[1]));
+  for (const [k, op] of ops.entries()) {
     if (/^\{ push: /.test(op) && !indexRe.test(op)) {
       pushed += 1;
       continue;
@@ -610,21 +343,18 @@ export function classifyQuery(args: string, desc: string): QueryKind {
     const dug = /^\{ (dup|swap): \{ n: (\d+) \}/.exec(op);
     if (dug) {
       if (dug[1] === 'dup' && Number(dug[2]) === pushed) {
-        const hit = indexRe.exec(args);
-        if (hit) return { root: 'contract', kind: writes ? 'writes' : 'reads', index: Number(hit[1]) };
+        const steps = stepsFrom(k);
+        if (steps.length > 0) return { root: 'contract', kind: writes ? 'writes' : 'reads', steps };
         break;
       }
       const slot = indexRe.exec(args);
       return { root: 'kernel', kind: writes ? 'writes' : 'reads', slot: slot ? Number(slot[1]) : null };
     }
 
-    // A leading `idx` into the field, or a push OF THE FIELD INDEX: both are
-    // writes to the state already on top, and both carry the index descriptor.
-    // The second half of that is load-bearing — `_unshieldedBalanceGt_0` also
-    // leads with a push, of an AMOUNT through a different descriptor.
+    // A leading `idx`, or a push of the field index through the index descriptor, writes the state already on top;
+    // a push of anything else, such as an amount, does not.
     if ((/^\{ idx: /.test(op) || /^\{ push: /.test(op)) && indexRe.test(op)) {
-      const hit = indexRe.exec(op);
-      if (hit) return { root: 'contract', kind: writes ? 'writes' : 'reads', index: Number(hit[1]) };
+      return { root: 'contract', kind: writes ? 'writes' : 'reads', steps: stepsFrom(k) };
     }
     break;
   }
@@ -645,93 +375,83 @@ export type KernelUse = Use & {
 };
 
 /**
- * The ledger fields and kernel slots one method touches.
- *
- * `ins` DECIDES READ FROM WRITE AND NOT THE ABSENCE OF `idx`, because a map
- * write carries both: it walks into the field and then inserts. Reading that as
- * a read is how a WRITER goes missing from the table of writers.
+ * The ledger fields and kernel slots one method touches; `ins` decides a write, because a map write also walks in
+ * with `idx`.
  */
 export function queriesIn(
   text: string,
   desc: string,
-  fieldCount: number,
+  paths: readonly FieldPath[],
   where: string
 ): {
-  reads: number[];
-  writes: number[];
+  reads: string[];
+  writes: string[];
   kernel: { slot: number | null; kind: 'reads' | 'writes' }[];
 } {
-  const reads: number[] = [];
-  const writes: number[] = [];
+  const reads: string[] = [];
+  const writes: string[] = [];
   const kernel: { slot: number | null; kind: 'reads' | 'writes' }[] = [];
   for (const args of callSpansFlat(text, 'queryLedgerState')) {
     let q: QueryKind;
     try {
       q = classifyQuery(args, desc);
     } catch (e) {
-      throw new Error(`${where}: ${String((e as Error).message)}`);
+      throw new Error(`${where}: ${messageOf(e)}`, { cause: e });
     }
     if (q.root === 'kernel') {
       kernel.push({ slot: q.slot, kind: q.kind });
       continue;
     }
-    if (!Number.isInteger(q.index) || q.index < 0 || q.index >= fieldCount) {
-      throw new Error(
-        `artifact-scan: ${where} addresses ledger field ${q.index}, and this contract has ${fieldCount} fields. ` +
-          'Either the field-index descriptor was decoded wrongly or the state has been reshaped. ' +
-          'Nothing was emitted.'
-      );
-    }
-    (q.kind === 'writes' ? writes : reads).push(q.index);
+    (q.kind === 'writes' ? writes : reads).push(fieldReadAt(paths, q.steps, where).name);
   }
   return { reads, writes, kernel };
 }
 
-/** Read both compiled artifacts and both sources into a model of each. */
-export async function readContract(root: string, spec: ArtifactSpec): Promise<ContractModel> {
-  const infoPath = join(root, spec.managed, 'compiler', 'contract-info.json');
-  const artifactPath = join(root, spec.managed, 'contract', 'index.js');
-  /*
-   * `maxval` IS BIGGER THAN A JAVASCRIPT NUMBER AND `JSON.parse` SILENTLY
-   * ROUNDS IT. `contract-info.json` writes `18446744073709551615` and
-   * `340282366920938463463374607431768211455`; parsed as numbers they come back
-   * as `18446744073709552000` and `3.402823669209385e+38`, and a signature
-   * rendered from those is a number no instrument read off anything. So the integer literals are turned
-   * into strings BEFORE parsing and carried as the exact digits the compiler
-   * wrote.
-   */
-  const infoText = readFileSync(infoPath, 'utf8').replace(/("maxval"\s*:\s*)(\d+)/g, '$1"$2"');
-  const info = JSON.parse(infoText) as {
-    'compiler-version': string;
-    'language-version': string;
-    'runtime-version': string;
-    circuits: {
-      name: string;
-      pure: boolean;
-      proof: boolean;
-      arguments?: { name: string; type: unknown }[];
-      'result-type'?: unknown;
-    }[];
-    witnesses: { name: string }[];
-    contracts: { name: string; circuits: { name: string }[] }[];
-    ledger: { name: string; index: number | number[]; storage: string; exported: boolean }[];
-  };
-
-  const moduleText = readFileSync(artifactPath, 'utf8');
-  const desc = indexDescriptor(moduleText);
-
-  // TWO INDEPENDENT STATEMENTS OF THE FIELD TABLE, COMPARED. `contract-info.json`
-  // is one compiler pass and the `ledger()` accessors are another. They agree
-  // today; a generator that read only one would never find out when they stop.
-  const declared = new Map(info.ledger.map((f) => [f.name, f.index]));
-  const accessors = indicesFromLedgerFn(moduleText, desc);
-  const disagreements: string[] = [];
-  for (const [name, idx] of declared) {
-    const seen = accessors.get(name);
-    if (seen === undefined) continue; // a Cell read through a getter with no query
-    if (typeof idx !== 'number' || idx !== seen)
-      disagreements.push(`${name}: contract-info says ${JSON.stringify(idx)}, ledger() reads ${seen}`);
+/** The field the steps of one access lead to, refused when they lead to none or stop short of a whole path. */
+export function fieldReadAt(paths: readonly FieldPath[], steps: readonly number[], where: string): FieldPath {
+  let field: FieldPath | undefined;
+  try {
+    field = fieldAt(paths, steps);
+  } catch (e) {
+    throw new Error(`artifact-scan: ${where}: ${messageOf(e)}. Nothing was emitted.`, { cause: e });
   }
+  if (field !== undefined) return field;
+  throw new Error(
+    `artifact-scan: ${where} reads steps [${steps.join(', ')}], which stop short of any field. Nothing was emitted.`
+  );
+}
+
+/** `compiler/contract-info.json`, refused unless it has every part this reader uses, in the types it uses them. */
+function readContractInfo(text: string, label: string): ContractInfo {
+  const v: unknown = JSON.parse(text);
+  if (
+    isRecord(v) &&
+    typeof v['compiler-version'] === 'string' &&
+    typeof v['language-version'] === 'string' &&
+    typeof v['runtime-version'] === 'string' &&
+    everyIs(v.circuits, isCircuit) &&
+    everyIs(v.witnesses, isNamed) &&
+    (v.contracts === undefined || everyIs(v.contracts, isCallee)) &&
+    everyIs(v.ledger, isField)
+  ) {
+    return {
+      'compiler-version': v['compiler-version'],
+      'language-version': v['language-version'],
+      'runtime-version': v['runtime-version'],
+      circuits: v.circuits,
+      witnesses: v.witnesses,
+      ...(everyIs(v.contracts, isCallee) ? { contracts: v.contracts } : {}),
+      ledger: v.ledger
+    };
+  }
+  throw new Error(
+    `artifact-scan: ${label}'s compiler/contract-info.json is not in the shape this reader knows, so nothing was emitted.`
+  );
+}
+
+/** Refuses when contract-info.json and the ledger() accessors state the field table differently. */
+function fieldTablesAgree(spec: ArtifactSpec, paths: readonly FieldPath[], moduleText: string, desc: string): void {
+  const disagreements = fieldTablesDisagree(paths, moduleText, desc);
   if (disagreements.length > 0) {
     throw new Error(
       `artifact-scan: ${spec.label}'s two statements of the ledger field table disagree:\n  ` +
@@ -739,49 +459,75 @@ export async function readContract(root: string, spec: ArtifactSpec): Promise<Co
         '\nEvery edge is decoded through this table, so nothing was emitted.'
     );
   }
+}
+
+/** Refuses a read that found no assert or no field access: an extraction failure, never a contract without them. */
+function extractionFound(spec: ArtifactSpec, circuits0: CircuitModel[]): void {
+  // A contract with no assert extracted is an extraction failure, not a contract without guards.
+  const totalAsserts = circuits0.reduce((n, c) => n + c.asserts.length, 0);
+  if (totalAsserts === 0) {
+    throw new Error(
+      `artifact-scan: ${spec.label} yielded ZERO asserts across ${circuits0.length} circuits. ` +
+        'A contract with no guards at all is not what this is; the assert extraction has stopped matching. Nothing was emitted.'
+    );
+  }
+
+  // No field access extracted is an extraction failure too: if a loader rewrote the index descriptor's name, every
+  // read would classify as a kernel access and the reads and writes would come back empty instead of failing.
+  const totalFields = circuits0.reduce((n, c) => n + c.reads.length + c.writes.length, 0);
+  if (totalFields === 0) {
+    throw new Error(
+      `artifact-scan: ${spec.label} yielded ZERO ledger reads and writes across ${circuits0.length} circuits. ` +
+        'A contract that touches no state is not what this is; the field-index descriptor has stopped matching. Nothing was emitted.'
+    );
+  }
+}
+
+/** Read both compiled artifacts and both sources into a model of each. */
+export async function readContract(root: string, spec: ArtifactSpec): Promise<ContractModel> {
+  const infoPath = join(root, spec.managed, 'compiler', 'contract-info.json');
+  const artifactPath = join(root, spec.managed, 'contract', 'index.js');
+  // `maxval` exceeds a JavaScript number and `JSON.parse` rounds it, so integer literals become strings first and
+  // keep the exact digits the compiler wrote.
+  const infoText = readFileSync(infoPath, 'utf8').replace(/("maxval"\s*:\s*)(\d+)/g, '$1"$2"');
+  const info = readContractInfo(infoText, spec.label);
+
+  const moduleText = readFileSync(artifactPath, 'utf8');
+  const desc = indexDescriptor(moduleText);
+
+  // The field table as contract-info.json and as the `ledger()` accessors state it, from two compiler passes, compared.
+  const paths = fieldPathsOf(info);
+  fieldTablesAgree(spec, paths, moduleText, desc);
 
   const circuitNames = new Set(info.circuits.map((c) => c.name));
-  const mod = (await import(artifactPath)) as { Contract: { prototype: Record<string, unknown> } };
-  const proto = mod.Contract.prototype;
+  const mod: unknown = await import(artifactPath);
+  if (!isRecord(mod) || typeof mod.Contract !== 'function') {
+    throw new Error(
+      `artifact-scan: ${spec.label}'s contract/index.js exports no Contract class, so nothing was emitted.`
+    );
+  }
+  const proto: object = mod.Contract.prototype;
+  const initialState: unknown = Reflect.get(proto, 'initialState');
 
   const methods = new Map<string, Method>();
-  // `initialState` IS INCLUDED DELIBERATELY. It is the constructor's emitted
-  // body and it does not match `_<name>_<n>`; leaving it out is how the
-  // constructor's writes went missing.
+  // `initialState` is the constructor's body and does not match `_<name>_<n>`, so it is named here.
   for (const name of Object.getOwnPropertyNames(proto)) {
     if (!/^_.+_\d+$/.test(name) && name !== 'initialState') continue;
-    const fn = proto[name];
+    const fn: unknown = Reflect.get(proto, name);
     if (typeof fn !== 'function') continue;
-    const text = (fn as { toString(): string }).toString();
+    const text = fn.toString();
     const k =
       name === 'initialState'
         ? { kind: 'circuit' as MethodKind, circuit: 'constructor' }
         : classify(name, text, circuitNames);
-    const { reads, writes, kernel } = queriesIn(text, desc, info.ledger.length, `${spec.label}.${name}`);
+    const { reads, writes, kernel } = queriesIn(text, desc, paths, `${spec.label}.${name}`);
     const crossCalls = callSpansFlat(text, 'crossContractCall').map((args) => {
-      /*
-       * THE CALLEE'S CIRCUIT COMES FROM A STRING LITERAL AND ITS CONTRACT COMES
-       * FROM `contract-info.json` — NEITHER FROM AN IDENTIFIER IN THIS TEXT.
-       *
-       * The first version read the contract's name out of the
-       * `__compactContractsImport_Acct` argument, and that identifier does not
-       * survive every module loader: under `tsx` it is the text on disk, under
-       * `vitest`, whose runner rewrites a namespace import, it is something
-       * else. One loader produced `Acct.recordPayment` and the other
-       * `UNKNOWN.recordPayment` — the same artifact, two answers, and no way
-       * to make either of them right.
-       * The same fault in the assert needle would empty a whole column.
-       *
-       * SO THE RULE, AND IT IS WHY THIS COMMENT IS LONG: nothing is extracted
-       * from an IDENTIFIER in `toString()` text. String literals, property
-       * names and punctuation survive every loader; a module-scope binding does
-       * not. `contract-info.json`'s `contracts[]` carries the declaration —
-       * `contract Acct { recordPayment, retireVault }` — as data.
-       */
+      // The callee's contract comes from contract-info.json's `contracts[]`, never from an identifier in this text,
+      // which differs between module loaders.
       /* The callee's circuit is the string literal in the `calleeCircuitId` property of the options object the
        * compiled call hands the runtime, or the call's first string argument where it is passed positionally. */
       const circuit = topLevelStrings(args)[0] ?? /\bcalleeCircuitId\s*:\s*'([^'\\]+)'/.exec(args)?.[1] ?? '';
-      const declaring = (info.contracts ?? []).find((k) => k.circuits.some((c) => c.name === circuit));
+      const declaring = (info.contracts ?? []).find((contract) => contract.circuits.some((c) => c.name === circuit));
       if (circuit === '' || !declaring) {
         throw new Error(
           `artifact-scan: ${spec.label}.${name} makes a cross-contract call to "${circuit || '(no circuit name found)'}" and ` +
@@ -808,22 +554,14 @@ export async function readContract(root: string, spec: ArtifactSpec): Promise<Co
     });
   }
 
-  const fields = info.ledger.map((f) => ({ name: f.name, index: f.index, storage: f.storage, exported: f.exported }));
-  const byIndex = new Map<number, string>(
-    fields.filter((f) => typeof f.index === 'number').map((f) => [f.index as number, f.name])
-  );
+  const fields = info.ledger.map((f, i): LedgerField => {
+    const { path } = paths[i]!;
+    return { name: f.name, index: path.length === 1 ? path[0]! : path, storage: f.storage, exported: f.exported };
+  });
 
   /**
-   * THE CLOSURE, AND IT IS NOT OPTIONAL. Not one of the account's ten provable
-   * circuits reads `localSecretKey` itself: all three signer witnesses and a
-   * `signerPath` are read inside `_requireSigner_0`, which seven circuits call,
-   * and `signerPath` is reached again through `_takeVacatedSlot_0` from
-   * `_seatInvited_0`. A direct-only scan reports that no circuit on this
-   * contract checks who is calling it.
-   *
-   * `via` is carried rather than flattened because "approve writes `approvals`"
-   * and "approve writes `approvals` through `closeProposal`" are different
-   * facts to a reader deciding what to group by writer.
+   * Every field, assert, witness and call a circuit reaches through the methods it calls, each with the `via` path,
+   * because the signer checks live in a helper several circuits call.
    */
   const walk = (start: string) => {
     const reads: FieldUse[] = [];
@@ -840,20 +578,15 @@ export async function readContract(root: string, spec: ArtifactSpec): Promise<Co
       const m = methods.get(name);
       if (!m) return;
       if (m.kind === 'witness' && m.witness) witnesses.push({ witness: m.witness, via });
-      for (const n of m.readsFields) reads.push({ field: byIndex.get(n) ?? `#${n}`, via });
-      for (const n of m.writesFields) writes.push({ field: byIndex.get(n) ?? `#${n}`, via });
+      for (const field of m.readsFields) reads.push({ field, via });
+      for (const field of m.writesFields) writes.push({ field, via });
       for (const msg of m.assertMessages) asserts.push({ message: msg, via });
       for (const c of m.crossCalls) calls.push({ ...c, via });
       for (const k of m.kernelUses) kernel.push({ ...k, through: name, via });
       for (const next of m.callsMethods) {
         const target = methods.get(next);
-        // A CIRCUIT CALLING A CIRCUIT IS AN EDGE IN ITS OWN RIGHT, not merely a
-        // route to a ledger field. `Vault.payout` calls `payoutDetails`,
-        // `heldCommitmentOf` and `noteBlindingOf`; `recordPayment` calls
-        // `proposalIdOf`, `runPayload`, `payoutLeaf` and `paidMovementOf`.
-        // Every one of those is pure and touches no field, so a graph built only
-        // out of ledger access answers "nothing depends on payoutLeaf" — which
-        // is the same answer as "safe to change".
+        // A circuit calling a circuit is an edge of its own: pure circuits touch no field, and a graph of ledger access
+        // alone would say nothing depends on them.
         if (
           target &&
           target.kind === 'circuit' &&
@@ -914,27 +647,9 @@ export async function readContract(root: string, spec: ArtifactSpec): Promise<Co
   });
 
   const ctorArgs = (() => {
-    /*
-     * THE CONSTRUCTOR'S SIGNATURE COMES OUT OF ITS OWN TYPE CHECKS.
-     *
-     * `contract-info.json` has NO constructor entry, so the source of truth
-     * every circuit signature uses is silent here. The emitted body is
-     * `initialState(...args_0)` with the arguments destructured, so the
-     * parameter list is not in the function head either.
-     *
-     * What IS in the artifact is a `typeError` call per argument, carrying the
-     * argument's name and its Compact type as the compiler wrote them:
-     *   typeError('Contract state constructor', 'argument 1 (…)',
-     *             'ConfidentialAccount.compact line NNN char 1',
-     *             'Bytes<32>', foundingLeaf_0)
-     * The worked example carries no line number: an illustration does not
-     * need one, and this file has no way to keep one true.
-     * That is read here rather than invented. If a compiler stops emitting
-     * them the signature comes back empty — which is visibly missing rather
-     * than quietly wrong.
-     */
-    const text =
-      typeof proto.initialState === 'function' ? (proto.initialState as { toString(): string }).toString() : '';
+    // contract-info.json has no constructor entry, so its signature is read from the `typeError` call the compiler
+    // emits per argument, which carries the argument's name and Compact type; none found leaves it visibly empty.
+    const text = typeof initialState === 'function' ? initialState.toString() : '';
     const args: string[] = [];
     for (const m of text.matchAll(
       /typeError\(\s*'Contract state constructor',\s*'argument \d+[^']*',\s*'[^']*',\s*'([^']*)',\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\)/g
@@ -944,44 +659,7 @@ export async function readContract(root: string, spec: ArtifactSpec): Promise<Co
     return args.join(', ');
   })();
 
-  /*
-   * A CONTRACT FROM WHICH NO ASSERT WAS EXTRACTED IS AN EXTRACTION FAILURE, not
-   * a contract without guards. Both contracts here carry dozens; the ASSERTS
-   * column is a MEASUREMENT rather than a list, because
-   * a money circuit with a low count beside a sibling with a higher one is a
-   * question worth asking on sight — and a column that silently read zero
-   * everywhere would answer that question wrongly and confidently.
-   */
-  const totalAsserts = circuits0.reduce((n, c) => n + c.asserts.length, 0);
-  if (totalAsserts === 0) {
-    throw new Error(
-      `artifact-scan: ${spec.label} yielded ZERO asserts across ${circuits0.length} circuits. ` +
-        'A contract with no guards at all is not what this is; the assert extraction has stopped matching. Nothing was emitted.'
-    );
-  }
-
-  /*
-   * A CONTRACT FROM WHICH NO FIELD ACCESS WAS EXTRACTED IS AN EXTRACTION
-   * FAILURE TOO, and this guard exists because the ONE remaining place this
-   * file reads an identifier out of `toString()` text fails in that direction.
-   *
-   * `desc` — `_descriptor_21` on the account, `_descriptor_26` on the vault —
-   * is a module-scope binding name, read from the file on disk and then matched
-   * against method text. It is safe today, and proven so: the render is
-   * byte-identical under `tsx` and under vitest's module runner. But if a loader
-   * ever rewrote it, `indexRe` would stop matching, `classifyQuery`'s push
-   * counter would miscount, and every contract read would classify as a KERNEL
-   * access — leaving the READS and WRITES columns EMPTY rather than throwing.
-   * That is the same silent shape the assert guard below was written for, and
-   * nothing else here catches it.
-   */
-  const totalFields = circuits0.reduce((n, c) => n + c.reads.length + c.writes.length, 0);
-  if (totalFields === 0) {
-    throw new Error(
-      `artifact-scan: ${spec.label} yielded ZERO ledger reads and writes across ${circuits0.length} circuits. ` +
-        'A contract that touches no state is not what this is; the field-index descriptor has stopped matching. Nothing was emitted.'
-    );
-  }
+  extractionFound(spec, circuits0);
 
   return {
     label: spec.label,
@@ -994,7 +672,7 @@ export async function readContract(root: string, spec: ArtifactSpec): Promise<Co
     circuits: circuits0,
     witnessNames: info.witnesses.map((w) => w.name),
     ctor:
-      typeof proto.initialState === 'function'
+      typeof initialState === 'function'
         ? build('constructor', 'initialState', false, `constructor(${ctorArgs})`)
         : null,
     keys: readKeys(

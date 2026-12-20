@@ -2,10 +2,11 @@
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import { describe, expect, it } from 'vitest';
 
+import { NO_RETIREMENT } from '../midnight/retirement-digest.js';
 import { editAccount, everyRowOf, type Harness, harness, THREE_SIGNERS } from '../testing/an-account-harness.js';
 import { type CreatedAccount, openAccount } from './account.js';
 import { NO_ASSET } from './assets.js';
-import { commit, type Hex, newProposalSalt } from './crypto.js';
+import { commit, type Hex, newBlinding } from './crypto.js';
 import { SimulatedCommitments } from './ledger.js';
 
 /** A company's signers and policy, opened with its key from what the store holds. */
@@ -27,7 +28,7 @@ describe('removing a signer', () => {
     const account = await openedIn(h, c);
     const leaver = account.signers.find((s) => s.id === c.secrets[leaving]!.signerId)!;
     const by = { signerId: account.signers[0]!.id, leaf: account.signers[0]!.leafCommitment! };
-    await h.ledger.removeSigner(c.account.id, leaver.leafCommitment!, p.chainId, by);
+    await h.ledger.removeSigner(c.account.id, leaver.leafCommitment!, NO_RETIREMENT, p.chainId, by);
     const left = await editAccount(h, c.scope, c.viewingKey, (a) => {
       a.signers = a.signers.filter((s) => s.id !== leaver.id);
     });
@@ -44,8 +45,8 @@ describe('removing a signer', () => {
     const before = new Set((await h.ledger.status(c.account.id))!.openProposals.map((p) => p.id));
     await h.ledger.propose(
       c.account.id,
-      SimulatedCommitments.signerRemovePayload(ref(leaving).leaf, 0),
-      { asset: NO_ASSET, amount: 0n, batchDigest: commit('', ''), salt: newProposalSalt() },
+      SimulatedCommitments.signerRemovePayload(ref(leaving).leaf, 0, NO_RETIREMENT),
+      { asset: NO_ASSET, amount: 0n, batchDigest: commit('', ''), salt: newBlinding() },
       ref(0),
       SimulatedCommitments.noVault()
     );

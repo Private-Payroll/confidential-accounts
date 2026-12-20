@@ -2,7 +2,8 @@
  * A reader the signers grant at the seat bar reads what its role names, and nothing sealed after its grant is taken away; she holds no seat, so she approves and invites nothing.
  * Over real HTTP with the company's records and directory as the service keeps them, on the stand-in chain and worker of the signers-change support.
  */
-import { companyKeyHere, rotateTheCompanyKeyHere } from 'vaults-web-shared/company-key-here.js';
+import { companyKeyHere } from 'vaults-web-shared/company-key-here.js';
+import { rotateTheCompanyKeyHere } from 'vaults-web-shared/company-key-sealed.js';
 import { grantsChangeFiledHere, grantsWrappedAgainHere } from 'vaults-web-shared/grants-filed-here.js';
 import { keysByPurpose } from 'vaults-web-shared/keys-by-purpose.js';
 import { grantsHere, revokedAtHere } from 'vaults-web-shared/purpose-wraps.js';
@@ -93,9 +94,7 @@ describe('A READ GRANT GIVEN AND TAKEN AWAY BY THE SIGNERS AT THE SEAT BAR', () 
     expect(here.dir.seats.some((x) => x.wrappingKey.toLowerCase() === RHEA.recipient)).toBe(false);
     expect(seatsOnTheChain()).toHaveLength(3);
     /* RED WHEN: a reader may file a proposal or invite: no entry of the directory files for her key, and her role invites nobody. */
-    expect(filingRefusalOf(here.dir, here.holders, RHEA.recipient, 'proposal', 'company:proposal:x', 1)).toBe(
-      'no-entry'
-    );
+    expect(filingRefusalOf(here.dir, here.holders, RHEA.recipient, 'proposal', 'company:proposal:x')).toBe('no-entry');
     expect(mayInvite({ role: 'limited' })).toBe(false);
 
     /* The vault's spending policy, sealed to the seats before the grant, does not open for Rhea; Ada's device seals it again to her. */
@@ -226,7 +225,7 @@ describe('A READ GRANT GIVEN AND TAKEN AWAY BY THE SIGNERS AT THE SEAT BAR', () 
     ).toMatchObject({ state: 'rotated', epoch: 1 });
     const repair = (await keptNow.at(CO).read((r) => r.directoryFilingsOf())).at(-1)!.change;
     if (repair.kind !== 'rotate') throw new Error('the last filing is not a change of key');
-    expect([repair.kind, repair.repairs, repair.seed]).toEqual(['rotate', 0, undefined]);
+    expect([repair.kind, repair.repairs]).toEqual(['rotate', 0]);
     /* RED WHEN: a reader is wrapped the company key: the repair goes to the seats alone. */
     expect(repair.wraps.map((w) => w.seat).sort()).toEqual([ADA.seat, BO.seat, CY.seat].sort());
     const ada = await keysOf(ADA);

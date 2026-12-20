@@ -4,18 +4,14 @@ vi.mock('./act-intents.js', () => ({
   ACT_INTENTS: Object.freeze({ 'move-between-vaults': { fields: { vault: 'vault' } } })
 }));
 
-import { ACT_ENDED_SCHEMA } from './channel.js';
 import { readActEnded } from './act-channel.js';
-import { RequestError, parseAsk, type KeyringRequest } from './request.js';
-import { KEYRING_RELEASE_SCHEMA, readKeyringRelease } from './unlock.js';
+import { SEALED_SECRET_BYTES } from './ask-handed-in.js';
+import { ACT_ENDED_SCHEMA } from './channel.js';
+import { companyLabelOf, readAccountAddress } from './company-label.js';
+import { type ActRequest, type KeyringRequest, parseAsk, RequestError } from './request.js';
+import { KEYRING_RELEASE_SCHEMA, readKeyringRelease, readKeysRead } from './unlock.js';
 
-/*
- * **A KEYRING ASK HANDS THE PERSON'S SAVED KEYS IN, SEALED, AND THE WALLET READS THEM ITSELF.** The page holds the
- * sealed copy the service gave it and never the key; the ask carries it with each listed company's viewing key wrapped
- * to its seats and the creation changes the page asks for, each in a closed shape, so nothing the page names reaches
- * the wallet as a field it does not read. An action's end answer says what the saved keys hold that is not secret, and
- * never a copy: one viewing key at most, the action's own company's, which its ask handed in served as a keyring ask's.
- */
+/* A keyring ask hands the saved keys in sealed for the wallet to read; an action's end answer never carries a copy. */
 
 const NOW = 1_755_000_000_000;
 const PAGE = 'https://app.payroll.example';
@@ -47,6 +43,16 @@ const keyringAsk = (over: Record<string, unknown> = {}): Record<string, unknown>
   tidy: [{ record: 'acc_bbbbbbbbbbbb', what: 'aside' }],
   ...over
 });
+const keyringAskRead = (raw: unknown): KeyringRequest => {
+  const ask = parseAsk(raw, PAGE, NOW);
+  if (ask.kind !== 'keyring') throw new Error('this ask was read as another kind than a keyring ask');
+  return ask;
+};
+const actAskRead = (raw: unknown): ActRequest => {
+  const ask = parseAsk(raw, PAGE, NOW);
+  if (ask.kind !== 'act') throw new Error('this ask was read as another kind than an act ask');
+  return ask;
+};
 const refusal = (raw: unknown): string => {
   try {
     parseAsk(raw, PAGE, NOW);
@@ -59,7 +65,7 @@ const refusal = (raw: unknown): string => {
 
 describe('A KEYRING ASK HANDS THE SAVED KEYS IN, FOR THE WALLET TO READ', () => {
   it('carries the saved keys, the served keys and the asked changes for a company that exists, as given', () => {
-    const k = parseAsk(keyringAsk(), PAGE, NOW) as KeyringRequest;
+    const k = keyringAskRead(keyringAsk());
     /* RED WHEN: an ask that is not starting a company is refused for handing the saved keys in, so the page must open them. */
     expect(k.keyring).toEqual({ sealed: SEALED, version: 3 });
     expect(k.served).toEqual([SERVED]);
@@ -93,7 +99,15 @@ describe("AN ACTION'S END ANSWER SAYS WHAT THE SAVED KEYS HOLD THAT IS NOT SECRE
     unconfirmed: 0,
     ...(keys === undefined ? {} : { keys })
   });
-  const KEYS = { seats: {}, viewing: {}, metadata: { counter: 2 }, holder: 'a5'.repeat(32), resealed: null };
+  const KEYS = {
+    seats: {},
+    viewing: {},
+    metadata: { counter: 2 },
+    holder: 'a5'.repeat(32),
+    resealed: null,
+    unread: [],
+    readOnly: false
+  };
 
   it('carries the seats and metadata, one viewing key at most, and never a copy', () => {
     expect(readActEnded(ended(KEYS), { nonce: 'n1', intent: 'move-between-vaults' })?.keys).toEqual(KEYS);
@@ -143,7 +157,7 @@ describe("AN ACTION ASK HANDS IN ITS OWN COMPANY'S SERVED KEYS, AND NO MORE", ()
 
   it("reads one company's served keys with the saved keys, as a keyring ask reads them", () => {
     /* RED WHEN: the act ask cannot carry its own company's served keys, so its end answer can give no viewing key. */
-    expect((parseAsk(actAsk(), PAGE, NOW) as { served?: unknown }).served).toEqual([SERVED]);
+    expect(actAskRead(actAsk()).served).toEqual([SERVED]);
   });
 
   it("refuses more than one company's, any with no saved keys, and any outside the shape", () => {
@@ -156,15 +170,12 @@ describe("AN ACTION ASK HANDS IN ITS OWN COMPANY'S SERVED KEYS, AND NO MORE", ()
 });
 
 describe('A COMPANY NAMED BESIDE OPENING THE SAVED KEYS', () => {
-  const LABEL = `co_${'3d'.repeat(32)}`;
-  const ACCOUNT = 'c0'.repeat(32);
+  const LABEL = companyLabelOf(new Uint8Array(32).fill(0x3d));
+  const ACCOUNT = readAccountAddress('c0'.repeat(32));
+  if (ACCOUNT === null) throw new Error('the account of this test is not an account address');
 
   it('is read only with the company, its account and the saved keys, and only as yes', () => {
-    const k = parseAsk(
-      keyringAsk({ company: LABEL, account: ACCOUNT, companyIfOnChain: true }),
-      PAGE,
-      NOW
-    ) as KeyringRequest;
+    const k = keyringAskRead(keyringAsk({ company: LABEL, account: ACCOUNT, companyIfOnChain: true }));
     /* RED WHEN: the wallet does not read that the company was named beside opening the saved keys, so a failed check blocks them. */
     expect([k.company, k.account, k.companyIfOnChain]).toEqual([LABEL, ACCOUNT, true]);
     const {
@@ -203,8 +214,8 @@ describe('A COMPANY NAMED BESIDE OPENING THE SAVED KEYS', () => {
           expectingNonce: 'n1',
           person: 'usr_a',
           signedInAs: null,
-          forCompany: LABEL as never,
-          forAccount: ACCOUNT as never,
+          forCompany: LABEL,
+          forAccount: ACCOUNT,
           companyIfOnChain: true
         }
       );
@@ -232,10 +243,100 @@ describe('A COMPANY NAMED BESIDE OPENING THE SAVED KEYS', () => {
           expectingNonce: 'n1',
           person: 'usr_a',
           signedInAs: null,
-          forCompany: LABEL as never,
-          forAccount: ACCOUNT as never
+          forCompany: LABEL,
+          forAccount: ACCOUNT
         }
       )
     ).toMatchObject({ ok: false, code: 'company-mismatch' });
+  });
+});
+
+describe("A KEYRING ASK HANDS IN ITS SEAT'S SEALED COPIES, AND THE READ CARRIES ONLY THEIR SECRETS", () => {
+  const LABEL = companyLabelOf(new Uint8Array(32).fill(0x3e));
+  const VAULT = 'ab'.repeat(32);
+  const CELLS = ['01'.padEnd(64, '7'), ...Array.from({ length: 36 }, () => '00'.repeat(32))];
+  const COPY = { vault: VAULT, reader: 'c1'.repeat(32), parts: CELLS };
+
+  it("reads a named company's copies whole, and refuses one of another length or format tag before any opening", () => {
+    /* RED WHEN: the wallet does not read the copies the page handed in, so it has nothing to open. */
+    expect(keyringAskRead(keyringAsk({ company: LABEL, copies: [COPY] })).copies).toEqual([COPY]);
+    /* RED WHEN: a copy of the wrong length, another format tag, a second copy of one vault, or a stray field is read. */
+    expect([
+      refusal(keyringAsk({ company: LABEL, copies: [{ ...COPY, parts: CELLS.slice(0, 36) }] })),
+      refusal(keyringAsk({ company: LABEL, copies: [{ ...COPY, parts: ['02'.padEnd(64, '7'), ...CELLS.slice(1)] }] })),
+      refusal(keyringAsk({ company: LABEL, copies: [COPY, COPY] })),
+      refusal(keyringAsk({ company: LABEL, copies: [{ ...COPY, sealingSecret: '05'.repeat(32) }] }))
+    ]).toEqual(['malformed-field', 'malformed-field', 'malformed-field', 'malformed-field']);
+    /* RED WHEN: copies are read with no company to pick the seat, or with no saved keys. */
+    const { keyring: _gone, served: _s, tidy: _t, ...noKeys } = keyringAsk({ company: LABEL, copies: [COPY] });
+    expect([refusal(keyringAsk({ copies: [COPY] })), refusal(noKeys)]).toEqual(['malformed-field', 'malformed-field']);
+  });
+
+  it("reads a release's opened copies as vault to secret, and nothing of another shape", () => {
+    const read = (copies: unknown) =>
+      readKeysRead({
+        seats: {},
+        viewing: {},
+        metadata: {},
+        holder: 'aa'.repeat(32),
+        resealed: null,
+        unread: [],
+        readOnly: false,
+        copies
+      });
+    /* RED WHEN: the page's read drops the secrets the wallet opened. */
+    expect(read({ [VAULT]: '5e'.repeat(32) })?.copies).toEqual({ [VAULT]: '5e'.repeat(32) });
+    /* RED WHEN: a secret of the wrong length, or one not under a vault's address, is taken in. */
+    expect([read({ [VAULT]: '5e'.repeat(31) }), read({ acc_a: '5e'.repeat(32) })]).toEqual([null, null]);
+  });
+});
+
+describe("A KEYRING ASK HANDS IN ITS SEAT'S SEALED_PAY_KEY PAY-KEY COPIES, AND THE READ CARRIES ONLY THEIR KEYS", () => {
+  const LABEL = companyLabelOf(new Uint8Array(32).fill(0x3f));
+  const ACCOUNT = readAccountAddress('c2'.repeat(32));
+  if (ACCOUNT === null) throw new Error('the account of this test is not an account address');
+  const SEALED_PAY_KEY = '01'.padEnd(2 * SEALED_SECRET_BYTES, '7');
+  const COPY = { seat: 'c1'.repeat(32), sealed: SEALED_PAY_KEY };
+
+  it("reads a company's pay-key copies whole, and refuses one of another length or format tag before any opening", () => {
+    /* RED WHEN: the wallet does not read the pay-key copies the page handed in, so it has nothing to open. */
+    expect(keyringAskRead(keyringAsk({ company: LABEL, account: ACCOUNT, payKeyCopies: [COPY] })).payKeyCopies).toEqual(
+      [COPY]
+    );
+    const asked = (copy: unknown) => refusal(keyringAsk({ company: LABEL, account: ACCOUNT, payKeyCopies: [copy] }));
+    /* RED WHEN: a copy of the wrong length, another format tag, the same copy twice, or a stray field is read. */
+    expect([
+      asked({ ...COPY, sealed: SEALED_PAY_KEY.slice(2) }),
+      asked({ ...COPY, sealed: `02${SEALED_PAY_KEY.slice(2)}` }),
+      refusal(keyringAsk({ company: LABEL, account: ACCOUNT, payKeyCopies: [COPY, COPY] })),
+      asked({ ...COPY, vault: 'ab'.repeat(32) })
+    ]).toEqual(['malformed-field', 'malformed-field', 'malformed-field', 'malformed-field']);
+    /* RED WHEN: pay-key copies are read with no account to open them at, or with no saved keys. */
+    const { keyring: _gone, ...noKeys } = keyringAsk({ company: LABEL, account: ACCOUNT, payKeyCopies: [COPY] });
+    expect([refusal(keyringAsk({ company: LABEL, payKeyCopies: [COPY] })), refusal(noKeys)]).toEqual([
+      'malformed-field',
+      'malformed-field'
+    ]);
+  });
+
+  it("reads a release's opened pay keys as copy to key, and nothing of another shape", () => {
+    const read = (payKeys: unknown) =>
+      readKeysRead({
+        seats: {},
+        viewing: {},
+        metadata: {},
+        holder: 'aa'.repeat(32),
+        resealed: null,
+        unread: [],
+        readOnly: false,
+        payKeys
+      });
+    /* RED WHEN: the page's read drops the pay keys the wallet opened. */
+    expect(read({ [SEALED_PAY_KEY]: '5e'.repeat(32) })?.payKeys).toEqual({ [SEALED_PAY_KEY]: '5e'.repeat(32) });
+    /* RED WHEN: a key of the wrong length, or one not under a sealed copy, is taken in. */
+    expect([read({ [SEALED_PAY_KEY]: '5e'.repeat(31) }), read({ ['ab'.repeat(32)]: '5e'.repeat(32) })]).toEqual([
+      null,
+      null
+    ]);
   });
 });

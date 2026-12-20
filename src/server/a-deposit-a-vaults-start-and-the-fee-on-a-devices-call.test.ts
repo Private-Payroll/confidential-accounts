@@ -5,6 +5,7 @@ import { ANOTHER_REQUEST_HOLDS_IT } from '../core/another-request-holds-it.js';
 import { NothingWasSent } from '../core/jobs.js';
 import { FeeNotPaid, NetworkRefused, WalletFeeSponsor } from '../midnight/sponsor.js';
 import { theMembersScope } from '../testing/scopes-through-their-checks.js';
+import { type Call, callsIn, noIntent, type Unproven } from '../wiring/a-transaction-the-ledger-built.test-support.js';
 import {
   aLaneThrough,
   anAccountNotBornHeld,
@@ -51,7 +52,7 @@ describe('WHO HOLDS A CONTRACT IS NOT ASKED BEFORE MONEY GOES IN; HOW IT WAS CRE
           address: hex(0xc0),
           foundingKey: key(1),
           deploy: '',
-          insert: '',
+          inserts: [],
           recordedAt: ''
         })
       )
@@ -63,7 +64,7 @@ describe('WHO HOLDS A CONTRACT IS NOT ASKED BEFORE MONEY GOES IN; HOW IT WAS CRE
           address: hex(0xc9),
           foundingKey: key(1),
           deploy: '',
-          insert: '',
+          inserts: [],
           recordedAt: ''
         })
       )
@@ -105,7 +106,7 @@ describe('WHO HOLDS A CONTRACT IS NOT ASKED BEFORE MONEY GOES IN; HOW IT WAS CRE
           address: hex(0xc9),
           foundingKey: key(1),
           deploy: '',
-          insert: '',
+          inserts: [],
           recordedAt: ''
         })
       );
@@ -154,7 +155,7 @@ describe("A PUBLIC DEPOSIT'S ROUTE", () => {
   describe('ON AN ACCOUNT THE RECORD DOES NOT HOLD AS BORN HELD', () => {
     anAccountNotBornHeld(w);
     it('IS SENT ONLY THROUGH THE ONE GATE ONCE THE ACCOUNT IS RECORDED BORN HELD, WHOEVER HOLDS THE VAULT, AND READ AS A PUBLIC DEPOSIT FROM THE TRANSACTION ALONE', async () => {
-      const checks: ((tx: unknown) => unknown)[] = [];
+      const checks: ((tx: Unproven) => unknown)[] = [];
       w.sendVault = async (_a, what, _arrival, _bytes, check) => {
         w.sent.push(what);
         checks.push(check);
@@ -178,7 +179,7 @@ describe("A PUBLIC DEPOSIT'S ROUTE", () => {
           address: hex(0xc0),
           foundingKey: key(1),
           deploy: 'ZA==',
-          insert: 'aQ==',
+          inserts: ['aQ=='],
           recordedAt: 'then'
         })
       );
@@ -186,7 +187,7 @@ describe("A PUBLIC DEPOSIT'S ROUTE", () => {
       expect(await publicDeposit()).toMatchObject({ status: 200, body: { txRef: 'r', transactionHash: 'h' } });
       expect(w.sent).toEqual(['a public deposit into a vault']);
       /* RED WHEN: the route takes a public deposit only when the page names its token and amount, or sends with any reader but the public deposit's. */
-      expect(await checks[0]!({})).toMatch(/^this is not this company's public deposit into this vault/);
+      expect(await checks[0]!(noIntent())).toMatch(/^this is not this company's public deposit into this vault/);
     });
   });
 
@@ -221,9 +222,8 @@ describe("A PUBLIC DEPOSIT'S ROUTE", () => {
 
 describe("A VAULT'S START", () => {
   /* One call, as the ledger names its parts, to `address`'s `circuit`. */
-  const oneCall = (address: string, ...circuits: string[]) => ({
-    intents: new Map([[1, { actions: circuits.map((c) => ({ address, entryPoint: new TextEncoder().encode(c) })) }]])
-  });
+  const oneCall = (address: string, ...circuits: string[]) =>
+    callsIn(circuits.map((c) => [address, new TextEncoder().encode(c)] as const));
   const START = Buffer.from([0xcc]).toString('base64');
   const at = (route: string) => `/api/accounts/acc_1/vaults/${VAULT}/start/${route}`;
   const checked = () => {
@@ -329,9 +329,10 @@ describe("A VAULT'S START", () => {
 
   it('SETS A FIRST SECRET ONLY WHILE THE VAULT HOLDS NONE, AND WRITES A COPY ONLY WHILE ONE IS STILL OWED', async () => {
     await heldVault();
-    const started: { intents: Map<number, { actions: unknown[] }> } = oneCall(hex(0xc0), 'approveVaultChange');
-    w.startShape = started;
-    started.intents.get(1)!.actions.push({ address: VAULT, entryPoint: 'setNonceSecret' });
+    w.startShape = callsIn([
+      [hex(0xc0), new TextEncoder().encode('approveVaultChange')],
+      [VAULT, 'setNonceSecret']
+    ]);
     w.secretNow = '5e'.repeat(32);
     /* RED WHEN: a first secret is sent for a vault that holds one already. */
     expect((await w.call(at('secret'), 'ada', 'POST', { tx: START })).body.error).toMatch(/already holds a secret/);
@@ -424,19 +425,7 @@ describe("A VAULT'S START", () => {
 
 describe("ONLY THE FEE, ADDED TO A DEVICE'S CALL AND HANDED BACK", () => {
   /* One call to `circuit` on `address`, moving nothing, as the reader hands it to the route. */
-  const oneCall = (address: string, circuit: string, more: unknown[] = []) => ({
-    intents: new Map([
-      [
-        1,
-        {
-          actions: [{ address, entryPoint: circuit }, ...more],
-          guaranteedUnshieldedOffer: undefined,
-          fallibleUnshieldedOffer: undefined,
-          dustActions: undefined
-        }
-      ]
-    ])
-  });
+  const oneCall = (address: string, circuit: string, ...more: Call[]) => callsIn([[address, circuit], ...more]);
   const CALL = Buffer.from([0xee]).toString('base64');
 
   /* RED WHEN: the route stops handing the paid call back, or submits it. */
@@ -491,7 +480,7 @@ describe("ONLY THE FEE, ADDED TO A DEVICE'S CALL AND HANDED BACK", () => {
         circuit: 'approve'
       })
     ).toMatchObject({ status: 422, body: { nothingWasSent: true } });
-    w.accountCallShape = oneCall(hex(0xc0), 'approve', [{ address: hex(0xc0), entryPoint: 'propose' }]);
+    w.accountCallShape = oneCall(hex(0xc0), 'approve', [hex(0xc0), 'propose']);
     expect(
       await w.call('/api/accounts/acc_1/fee', 'ada', 'POST', {
         tx: CALL,
@@ -580,19 +569,7 @@ describe("A CALL HANDED BACK WITH ITS FEE HOLDS ITS COMPANY'S AND ITS MEMBER'S T
   const CALL = Buffer.from([0xee]).toString('base64');
   const approve = { tx: CALL, kind: 'account-call', contract: hex(0xc0), circuit: 'approve' };
   beforeEach(() => {
-    w.accountCallShape = {
-      intents: new Map([
-        [
-          1,
-          {
-            actions: [{ address: hex(0xc0), entryPoint: 'approve' }],
-            guaranteedUnshieldedOffer: undefined,
-            fallibleUnshieldedOffer: undefined,
-            dustActions: undefined
-          }
-        ]
-      ])
-    };
+    w.accountCallShape = callsIn([[hex(0xc0), 'approve']]);
   });
 
   /* RED WHEN: a company or a member holds more than one handed-back call at once, or saying done does not free the turn. */
@@ -643,21 +620,9 @@ describe("A CALL HANDED BACK WITH ITS FEE HOLDS ITS COMPANY'S AND ITS MEMBER'S T
 
   /* RED WHEN: a refused fee leaves its company's turn held. */
   it("a call refused before any fee holds nobody's turn", async () => {
-    w.accountCallShape = { intents: new Map([[1, { actions: [{ address: hex(0xc0), entryPoint: 'propose' }] }]]) };
+    w.accountCallShape = callsIn([[hex(0xc0), 'propose']]);
     expect((await w.call('/api/accounts/acc_1/fee', 'ada', 'POST', approve)).status).toBe(422);
-    w.accountCallShape = {
-      intents: new Map([
-        [
-          1,
-          {
-            actions: [{ address: hex(0xc0), entryPoint: 'approve' }],
-            guaranteedUnshieldedOffer: undefined,
-            fallibleUnshieldedOffer: undefined,
-            dustActions: undefined
-          }
-        ]
-      ])
-    };
+    w.accountCallShape = callsIn([[hex(0xc0), 'approve']]);
     expect((await w.call('/api/accounts/acc_1/fee', 'ada', 'POST', approve)).status).toBe(200);
   });
 });
@@ -677,7 +642,7 @@ describe("A VAULT'S START IS PAID FOR ON ITS FEE ALONE ONLY WHEN ITS OWN ROUTE W
       bornHeld: true
     });
     w.startedNow = false;
-    w.startShape = { intents: new Map([[1, { actions: [] }]]) };
+    w.startShape = callsIn([]);
   };
   const secret = { tx: START, kind: 'vault-secret', contract: VAULT, circuit: 'setNonceSecret' };
   const copy = { tx: START, kind: 'vault-copy', contract: VAULT, circuit: 'writeSecretCopy' };
@@ -719,30 +684,23 @@ describe("A VAULT'S START IS PAID FOR ON ITS FEE ALONE ONLY WHEN ITS OWN ROUTE W
   it("a vault's retire is paid for on its fee alone only as this vault's retire asking this company's account", async () => {
     await heldVault();
     const retire = { tx: START, kind: 'vault-retire', contract: VAULT, circuit: 'retire' };
-    const calls = (vault: string) => ({
-      intents: new Map([
-        [
-          1,
-          {
-            actions: [
-              [vault, 'retire'],
-              [hex(0xc0), 'retireVault']
-            ].map(([address, c]) => ({ address, entryPoint: new TextEncoder().encode(c) }))
-          }
-        ]
-      ])
-    });
+    const named = (c: string) => new TextEncoder().encode(c);
+    const calls = (vault: string) =>
+      callsIn([
+        [vault, named('retire')],
+        [hex(0xc0), named('vaultGovernance')]
+      ]);
     /* RED WHEN: another vault's retire is paid for under this vault's route, so a vault is retired that nobody here asked for. */
     w.startShape = calls(hex(0xc3));
     expect([(await w.call('/api/accounts/acc_1/fee', 'ada', 'POST', retire)).status, w.sent]).toEqual([422, []]);
-    /* RED WHEN: this vault's retire is paid for as a public token taken off its list, a kind whose call must be one forgetUnshielded alone. */
+    /* RED WHEN: this vault's retire is paid for as a sealed copy written, a kind whose call must be one writeSecretCopy alone. */
     w.startShape = calls(VAULT);
     expect([
       (
         await w.call('/api/accounts/acc_1/fee', 'ada', 'POST', {
           ...retire,
-          kind: 'vault-forget',
-          circuit: 'forgetUnshielded'
+          kind: 'vault-copy',
+          circuit: 'writeSecretCopy'
         })
       ).status,
       w.sent
@@ -791,7 +749,7 @@ describe('THE FEE PAYER ADDS THE FEE AND HANDS THE CALL BACK UNSENT', () => {
       'finished-by-the-depositor',
       new Uint8Array([1]),
       () => null,
-      async () => ({ n: 1 })
+      async () => callsIn([[hex(0xc0), 'approve']])
     );
     expect(added).toEqual({ tx: new Uint8Array([1, 2, 3]), transactionHash: 'h1' });
     expect(heard).toEqual([]);
@@ -802,7 +760,7 @@ describe('THE FEE PAYER ADDS THE FEE AND HANDS THE CALL BACK UNSENT', () => {
         'finished-by-the-depositor',
         new Uint8Array([1]),
         () => 'not this one',
-        async () => ({ n: 1 })
+        async () => callsIn([[hex(0xc0), 'approve']])
       )
     ).rejects.toMatchObject({ nothingWasSent: true, message: 'not this one' });
   });

@@ -1,87 +1,142 @@
 /**
- * **THE SERVICE PAYS THE FEE ON A PUBLIC DEPOSIT ONLY WHEN IT PUTS EXACTLY ONE
- * PUBLIC TOKEN, A POSITIVE AMOUNT OF IT, INTO THIS VAULT, PAID FROM THE
- * DEPOSITOR'S OWN PUBLIC MONEY.** Nobody tells the service the token or the
- * amount: both are read from the transaction. Each refusal is driven over a transaction's
- * shape, one part changed at a time. The same reader over what the page, the
- * wallet SDK and the ledger really build is watched in
- * `contracts/test/a-private-payment-from-the-page.test.ts`.
+ * The fee is paid on a public deposit only when it puts one public token, a positive amount, into this vault from the
+ * depositor's own money. Each refusal is driven over a transaction the ledger built, one part changed at a time.
  */
-import { describe, it, expect } from 'vitest';
-import { refusalForDeposit, refusalForPublicDeposit, type PublicDepositExpectations } from './vault-submission.js';
+import * as L from '@midnightntwrk/ledger-v9';
+import { describe, expect, it } from 'vitest';
+
+import {
+  aCoinPaid,
+  aPublicSpend,
+  type Beside,
+  type Call,
+  type CallEffects,
+  callsIn,
+  publicMoney,
+  type Unproven
+} from './a-transaction-the-ledger-built.test-support.js';
+import { type PublicDepositExpectations, refusalForDeposit, refusalForPublicDeposit } from './deposit-submission.js';
 
 const VAULT = 'ab'.repeat(32);
 const TOKEN = 'cd'.repeat(32);
 const OTHER = 'ef'.repeat(32);
-const PAYER_KEY = { tag: 'schnorr', value: '11'.repeat(32) };
-const PAYER = '22'.repeat(32);
-const STRANGER = '33'.repeat(32);
-const addressOf = (owner: unknown): string => {
-  if ((owner as { value?: unknown })?.value === PAYER_KEY.value) return PAYER;
-  throw new Error('not a key');
-};
-const EXPECT: PublicDepositExpectations = { vault: VAULT, addressOf };
+const keyOf = (n: number) => L.signatureVerifyingKey(L.signingKeyFromBip340(new Uint8Array(32).fill(n)));
+const PAYER_KEY = keyOf(1);
+const STRANGER_KEY = keyOf(2);
+const PAYER = L.addressFromKey(PAYER_KEY);
+const STRANGER = L.addressFromKey(STRANGER_KEY);
+const EXPECT: PublicDepositExpectations = { vault: VAULT, addressOf: L.addressFromKey };
 
-const effects = (over: Record<string, unknown> = {}) => ({
-  claimedNullifiers: [], claimedShieldedReceives: [], claimedShieldedSpends: [], claimedContractCalls: [],
-  shieldedMints: new Map(), unshieldedMints: new Map(), unshieldedOutputs: new Map(), claimedUnshieldedSpends: new Map(),
-  unshieldedInputs: new Map([[{ tag: 'unshielded', raw: TOKEN }, 700n]]),
-  ...over,
-});
-/** A public deposit as the wallet finishes it: its coin of 1,000 in, 300 back to itself, nothing owed but DUST. */
-const finished = (over: {
-  call?: Record<string, unknown>; intent?: Record<string, unknown>; top?: Record<string, unknown>;
-  owed?: Array<[{ tag: string; raw?: string }, bigint]>;
-} = {}) => ({
-  intents: new Map([[7, {
-    actions: [{ address: VAULT, entryPoint: 'depositUnshielded', guaranteedTranscript: { effects: effects() }, ...over.call }],
-    guaranteedUnshieldedOffer: {
-      inputs: [{ value: 1000n, owner: PAYER_KEY, type: TOKEN }],
-      outputs: [{ value: 300n, owner: PAYER, type: TOKEN }],
-    },
-    ...over.intent,
-  }]]),
-  imbalances: (segment: number) => new Map(segment === 0 ? (over.owed ?? [[{ tag: 'unshielded', raw: TOKEN }, 0n], [{ tag: 'dust' }, -5n]]) : []),
-  ...over.top,
-});
+/** The depositor's coin of 1,000 in and 300 back to itself, as the wallet finishes a deposit of 700. */
+const paidBy = (token = TOKEN, change: string = PAYER): L.UnshieldedOffer<L.SignatureEnabled> =>
+  L.UnshieldedOffer.new([aPublicSpend(1000n, PAYER_KEY, token)], [{ value: 300n, owner: change, type: token }], []);
+
+/** The vault's public deposit taking `amount` of `token`, with what else its transcripts carry. */
+const depositing = (amount = 700n, token = TOKEN, effects: CallEffects = {}): Call => [
+  VAULT,
+  'depositUnshielded',
+  { ...effects, guaranteed: { unshieldedInputs: publicMoney(amount, token), ...effects.guaranteed } }
+];
+
+/** A public deposit as the wallet finishes it: nothing owed but DUST. */
+const finished = (beside: Beside = {}, call: Call = depositing()): Unproven =>
+  callsIn([call], { guaranteedUnshieldedOffer: paidBy(), ...beside });
 
 describe('A PUBLIC DEPOSIT, AS THE SERVICE READS IT', () => {
   it('TAKES EXACTLY ONE PUBLIC DEPOSIT OF ONE TOKEN INTO THIS VAULT, PAID BY THE DEPOSITOR, OWING ONLY DUST, WITHOUT BEING TOLD THE TOKEN OR THE AMOUNT', () => {
     /* RED WHEN: the service needs the page to name the token and the amount before it sends a public deposit. */
     expect(refusalForPublicDeposit(finished(), EXPECT)).toBeNull();
-    const ofAnother = finished({ call: { guaranteedTranscript: { effects: effects({ unshieldedInputs: new Map([[{ tag: 'unshielded', raw: OTHER }, 5n]]) }) } } });
+    const ofAnother = callsIn([depositing(700n, OTHER)], { guaranteedUnshieldedOffer: paidBy(OTHER) });
     expect(refusalForPublicDeposit(ofAnother, EXPECT)).toBeNull();
     /* And the private deposit's reader never takes it. */
-    expect(refusalForDeposit(finished(), { vault: VAULT })).toMatch(/moves public money as well/);
+    expect(refusalForDeposit(finished(), { vault: VAULT, account: 'c0'.repeat(32) })).toMatch(
+      /moves public money as well/
+    );
   });
 
   it('REFUSES EVERYTHING ELSE, SAYING NOTHING WAS SENT', () => {
-    const cases: Array<[string, unknown, PublicDepositExpectations, RegExp]> = [
-      ['another vault named', finished(), { ...EXPECT, vault: 'ee'.repeat(32) }, /must call this vault's public deposit and nothing else/],
-      ['the private deposit called', finished({ call: { entryPoint: 'deposit' } }), EXPECT, /must call this vault's public deposit/],
-      ['two calls', { ...finished(), intents: new Map([[7, { ...finished().intents.get(7)!, actions: [finished().intents.get(7)!.actions[0], finished().intents.get(7)!.actions[0]] }]]) }, EXPECT, /must call this vault's public deposit and nothing else/],
-      ['two sets of actions', { ...finished(), intents: new Map([[7, finished().intents.get(7)!], [8, finished().intents.get(7)!]]) }, EXPECT, /exactly one set of actions/],
-      ['a deploy', finished({ call: { entryPoint: undefined } }), EXPECT, /must call this vault's public deposit/],
-      ['the call pays money out', finished({ call: { guaranteedTranscript: { effects: effects({ unshieldedOutputs: new Map([[{ tag: 'unshielded', raw: TOKEN }, 1n]]) }) } } }), EXPECT, /asks for more than public money going into the vault/],
-      ['the call takes a coin', finished({ call: { guaranteedTranscript: { effects: effects({ claimedShieldedReceives: ['c'] }) } } }), EXPECT, /asks for more than public money/],
-      ['the call mints', finished({ call: { guaranteedTranscript: { effects: effects({ unshieldedMints: new Map([['d', 1n]]) }) } } }), EXPECT, /asks for more than public money/],
-      ['the call claims a public coin to someone', finished({ call: { guaranteedTranscript: { effects: effects({ claimedUnshieldedSpends: new Map([[['t', 'a'], 1n]]) }) } } }), EXPECT, /asks for more than public money/],
-      ['the call asks for two tokens', finished({ call: { guaranteedTranscript: { effects: effects({ unshieldedInputs: new Map([[{ tag: 'unshielded', raw: TOKEN }, 700n], [{ tag: 'unshielded', raw: OTHER }, 1n]]) }) } } }), EXPECT, /exactly one public token, a positive amount of it/],
-      ['an amount of nothing', finished({ call: { guaranteedTranscript: { effects: effects({ unshieldedInputs: new Map([[{ tag: 'unshielded', raw: TOKEN }, 0n]]) }) } } }), EXPECT, /exactly one public token, a positive amount of it/],
-      ['no token at all', finished({ call: { guaranteedTranscript: { effects: effects({ unshieldedInputs: new Map() }) } } }), EXPECT, /exactly one public token, a positive amount of it/],
-      ['split over both parts', finished({ call: { fallibleTranscript: { effects: effects({ unshieldedInputs: new Map([[{ tag: 'unshielded', raw: TOKEN }, 1n]]) }) } } }), EXPECT, /split across two parts/],
-      ['no transcript', finished({ call: { guaranteedTranscript: undefined } }), EXPECT, /could not be read/],
-      ['unreadable effects', finished({ call: { guaranteedTranscript: { effects: { ...effects(), unshieldedInputs: [] } } } }), EXPECT, /could not be read/],
-      ['a private coin as well', finished({ top: { guaranteedOffer: { inputs: [], outputs: [1], transients: [] } } }), EXPECT, /moves private money as well/],
-      ['a private coin in a fallible part', finished({ top: { fallibleOffer: new Map([[1, { inputs: [], outputs: [1], transients: [] }]]) } }), EXPECT, /moves private money as well/],
-      ['owing in the intent\'s own part', finished({ top: { imbalances: (s: number) => new Map(s === 7 ? [[{ tag: 'unshielded', raw: TOKEN }, -1n]] : []) } }), EXPECT, /does not balance in its own money/],
-      ['a fee paid elsewhere', finished({ intent: { dustActions: { spends: [1], registrations: [] } } }), EXPECT, /already pays a network fee/],
-      ['nobody pays for it', finished({ intent: { guaranteedUnshieldedOffer: undefined }, owed: [[{ tag: 'unshielded', raw: TOKEN }, -700n]] }), EXPECT, /nobody's public money pays for it/],
-      ['change to a stranger', finished({ intent: { guaranteedUnshieldedOffer: { inputs: [{ value: 1000n, owner: PAYER_KEY, type: TOKEN }], outputs: [{ value: 300n, owner: STRANGER, type: TOKEN }] } } }), EXPECT, /pays public money to someone other than the vault/],
-      ['an input nobody can name', finished({ intent: { guaranteedUnshieldedOffer: { inputs: [{ value: 1000n, owner: { value: 'x' }, type: TOKEN }], outputs: [] } } }), EXPECT, /could not be read/],
-      ['it does not balance', finished({ owed: [[{ tag: 'unshielded', raw: TOKEN }, -1n]] }), EXPECT, /does not balance in its own money/],
-      ['it owes private money', finished({ owed: [[{ tag: 'shielded', raw: TOKEN }, -1n]] }), EXPECT, /does not balance in its own money/],
-      ['its sums cannot be read', finished({ top: { imbalances: undefined } }), EXPECT, /could not be read/],
+    const asksMore = /asks for more than public money/;
+    const oneToken = /exactly one public token, a positive amount of it/;
+    const withEffects = (guaranteed: Partial<L.Effects>) => finished({}, depositing(700n, TOKEN, { guaranteed }));
+    const cases: [string, Unproven, PublicDepositExpectations, RegExp][] = [
+      [
+        'another vault named',
+        finished(),
+        { ...EXPECT, vault: 'ee'.repeat(32) },
+        /must call this vault's public deposit and nothing else/
+      ],
+      ['the private deposit called', finished({}, [VAULT, 'deposit']), EXPECT, /must call this vault's public deposit/],
+      [
+        'two calls',
+        callsIn([depositing(350n), depositing(350n)], { guaranteedUnshieldedOffer: paidBy() }),
+        EXPECT,
+        /must call this vault's public deposit and nothing else/
+      ],
+      ['two sets of actions', finished({ secondIntent: true }), EXPECT, /exactly one set of actions/],
+      [
+        'a deploy',
+        callsIn([], { guaranteedUnshieldedOffer: paidBy(), deploy: true }),
+        EXPECT,
+        /must call this vault's public deposit/
+      ],
+      ['the call pays money out', withEffects({ unshieldedOutputs: publicMoney(1n, TOKEN) }), EXPECT, asksMore],
+      ['the call takes a coin', withEffects({ claimedShieldedReceives: ['cc'.repeat(32)] }), EXPECT, asksMore],
+      ['the call mints', withEffects({ unshieldedMints: new Map([['dd'.repeat(32), 1n]]) }), EXPECT, asksMore],
+      [
+        'the call claims a public coin to someone',
+        withEffects({
+          claimedUnshieldedSpends: new Map([
+            [
+              [
+                { tag: 'unshielded', raw: TOKEN },
+                { tag: 'user', address: PAYER }
+              ],
+              1n
+            ]
+          ])
+        }),
+        EXPECT,
+        asksMore
+      ],
+      [
+        'the call asks for two tokens',
+        withEffects({ unshieldedInputs: new Map([...publicMoney(700n, TOKEN), ...publicMoney(1n, OTHER)]) }),
+        EXPECT,
+        oneToken
+      ],
+      ['an amount of nothing', finished({}, depositing(0n)), EXPECT, oneToken],
+      ['no token at all', withEffects({ unshieldedInputs: new Map() }), EXPECT, oneToken],
+      [
+        'split over both parts',
+        finished({}, depositing(699n, TOKEN, { fallible: { unshieldedInputs: publicMoney(1n, TOKEN) } })),
+        EXPECT,
+        /split across two parts/
+      ],
+      ['no transcript', finished({}, [VAULT, 'depositUnshielded', { guaranteed: null }]), EXPECT, /could not be read/],
+      ['a private coin as well', finished({ guaranteedOffer: aCoinPaid(1n) }), EXPECT, /moves private money as well/],
+      [
+        'a private coin in a fallible part',
+        finished({ fallibleOffer: aCoinPaid(1n, undefined, 1) }),
+        EXPECT,
+        /moves private money as well/
+      ],
+      [
+        "owing in the intent's own part",
+        finished({
+          fallibleUnshieldedOffer: L.UnshieldedOffer.new([], [{ value: 1n, owner: PAYER, type: TOKEN }], [])
+        }),
+        EXPECT,
+        /does not balance in its own money/
+      ],
+      ['a fee paid elsewhere', finished({ dustRegistered: true }), EXPECT, /already pays a network fee/],
+      ['nobody pays for it', callsIn([depositing()]), EXPECT, /nobody's public money pays for it/],
+      [
+        'change to a stranger',
+        finished({ guaranteedUnshieldedOffer: paidBy(TOKEN, STRANGER) }),
+        EXPECT,
+        /pays public money to someone other than the vault/
+      ],
+      ['it does not balance', finished({}, depositing(701n)), EXPECT, /does not balance in its own money/]
     ];
     for (const [why, tx, expect_, says] of cases) {
       const refusal = refusalForPublicDeposit(tx, expect_);

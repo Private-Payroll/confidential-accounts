@@ -3,7 +3,7 @@ import { nanoid } from 'nanoid';
 import type { GovernedThroughTheRecords } from 'vaults-web-shared/company-change-on-device.js';
 
 import { assetIdBytes, NO_ASSET } from '../core/assets.js';
-import { commit, type Hex, newProposalSalt } from '../core/crypto.js';
+import { commit, type Hex, newBlinding } from '../core/crypto.js';
 import {
   type GovernancePayloadBody,
   newProposalId,
@@ -25,7 +25,8 @@ const KIND_OF: Readonly<Record<GovernedThroughTheRecords['kind'], GovernanceKind
   threshold: 'set-threshold',
   'vault-threshold': 'set-vault-threshold',
   'spending-policy': 'set-spending-policy',
-  'policy-bar': 'set-policy-bar'
+  'policy-bar': 'set-policy-bar',
+  'pay-key': 'pay-key'
 };
 
 /** A governance proposal written down: its name at the service, its identity on the chain, the salt sealed in it and its change. */
@@ -56,7 +57,7 @@ export const aGovernanceProposalWrittenDownHere = async (
     readonly id?: string;
   }
 ): Promise<GovernanceWrittenDown> => {
-  const salt = r.salt ?? newProposalSalt();
+  const salt = r.salt ?? newBlinding();
   const identity = await governanceIdentityOfTheContract(r.change, salt);
   const change = { asset: NO_ASSET, amount: 0n, batchDigest: commit('', ''), salt };
   const unsigned = {

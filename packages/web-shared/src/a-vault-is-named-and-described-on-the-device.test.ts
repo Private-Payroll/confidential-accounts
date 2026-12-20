@@ -1,35 +1,37 @@
-/**
- * **A VAULT'S NAME AND DESCRIPTION, AS EVERY SIGNER'S DEVICE READS AND FILES
- * THEM**: through the one check every company record is read through. The
- * service here is a store of filed versions that a test can make withhold,
- * roll back or change; the company's records are a double of what the anchor
- * holds - the directory, its change of the key, and the batch that anchored
- * each version (as `a-record-sealed-under-an-older-key-is-refused.test.ts`).
- */
-import { describe, it, expect } from 'vitest';
-import { newSigningKeypair, type Hex } from '../../../src/core/crypto.js';
+/* A vault's name and description are read and filed through the one check every company record is read through. */
+import { describe, expect, it } from 'vitest';
+
 import type { CompanyKeys } from '../../../src/core/company-key.js';
-import { companyRecordEntry, recordKeyOf, type ManifestEntryBody } from '../../../src/midnight/record-manifest.js';
-import { emptyDirectory, type Directory, type DirectorySeat } from '../../../src/midnight/seat-directory.js';
+import { type Hex, newSigningKeypair } from '../../../src/core/crypto.js';
 import type { Role } from '../../../src/core/types.js';
-import {
-  signCompanyFiling,
-  toCompanyWire,
-  type SealedCompanyRecord
-} from '../../../src/midnight/sealed-record-wire.js';
-import { sealVaultInfo } from '../../../src/midnight/vault-info-record.js';
-import { judgeIn, type DirectoryHere } from './vault-page-doors.js';
-import { HttpCompanyRecordStore } from './http-sealed-pool-store.js';
 import { carriedEntryRefusal } from '../../../src/midnight/carried-entry.js';
-import { vaultInfoHere, VaultInfoRefused, type VaultInfoDoors, type VaultInfoRead } from './vault-info-here.js';
-import { fileVaultInfoHere, VaultInfoChanged, VaultInfoNotFiled } from './vault-info-filed-here.js';
-import { storeReachOver } from '../../../src/testing/writes-over-a-send.js';
+import {
+  companyRecordEntry,
+  type ManifestEntry,
+  type ManifestEntryBody,
+  recordKeyOf
+} from '../../../src/midnight/record-manifest.js';
+import type { HeldVersion } from '../../../src/midnight/records-held.js';
+import {
+  fromCompanyWire,
+  type SealedCompanyRecord,
+  signCompanyFiling,
+  toCompanyWire
+} from '../../../src/midnight/sealed-record-wire.js';
+import type { DirectorySeat } from '../../../src/midnight/seat-directory.js';
+import { sealVaultInfo } from '../../../src/midnight/vault-info-record.js';
 import { readRoutesOverSend } from '../../../src/testing/service-routes-in-memory.js';
+import { storeReachOver } from '../../../src/testing/writes-over-a-send.js';
+import { aDirectoryAfterTheKeyChanged } from './a-company-after-a-key-change.test-support.js';
+import { HttpCompanyRecordStore } from './http-sealed-pool-store.js';
+import { fileVaultInfoHere, VaultInfoChanged, VaultInfoNotFiled } from './vault-info-filed-here.js';
+import { type VaultInfoDoors, vaultInfoHere, type VaultInfoRead, VaultInfoRefused } from './vault-info-here.js';
+import { type DirectoryHere, judgeIn } from './vault-page-doors.js';
 
 const ACC = 'acc_vault_info';
-const VAULT = 'ab'.repeat(32) as Hex;
-const KEY0 = '40'.repeat(32) as Hex;
-const KEY1 = '41'.repeat(32) as Hex;
+const VAULT = 'ab'.repeat(32);
+const KEY0 = '40'.repeat(32);
+const KEY1 = '41'.repeat(32);
 const ADA = newSigningKeypair();
 const BO = newSigningKeypair();
 const CY = newSigningKeypair();
@@ -37,7 +39,7 @@ const seat = (n: string, k: { publicKey: Hex }, role: Role | null): DirectorySea
   seat: n.repeat(32),
   person: n,
   signingKey: k.publicKey,
-  wrappingKey: 'b1'.repeat(32) as Hex,
+  wrappingKey: 'b1'.repeat(32),
   role,
   retired: null
 });
@@ -53,59 +55,35 @@ const keysAt = (epoch: 0 | 1): CompanyKeys => ({
   sealing: () => ({ key: epoch === 0 ? KEY0 : KEY1, epoch })
 });
 
-/**
- * A company of Ada (an admin), Bo (an approver) and Cy (seated later, an admin). The service keeps every version
- * filed; `anchored` maps a version to the batch that anchored it, every other version entered waits to be anchored;
- * `rotatedIn` is the batch that anchored the change of the company's key, if it changed.
- */
+/* A company of Ada (admin), Bo (approver) and Cy (seated later, admin); `anchored` maps a version to its batch. */
 const aCompany = (o: { rotatedIn?: number } = {}) => {
   const served: SealedCompanyRecord[] = [];
   const entered: ManifestEntryBody[] = [];
   const anchored = new Map<number, number>();
   let serve: (versions: SealedCompanyRecord[]) => SealedCompanyRecord | null = (v) => v[v.length - 1] ?? null;
-  const dir: Directory = {
-    ...emptyDirectory(ACC),
-    version: 3,
-    seats: [seat('a1', ADA, 'admin'), seat('b1', BO, 'approver'), seat('c1', CY, 'admin')],
-    ...(o.rotatedIn === undefined
-      ? {}
-      : { rotations: [{ version: 3, epoch: 1, keyCheck: 'cc'.repeat(32) as Hex, after: 2 }] })
-  };
-  const here = (): DirectoryHere => {
-    const history = new Map<string, unknown[]>();
-    const waiting: unknown[] = [];
+  const seats = [seat('a1', ADA, 'admin'), seat('b1', BO, 'approver'), seat('c1', CY, 'admin')];
+  const here = (): Promise<DirectoryHere> => {
+    const history = new Map<string, HeldVersion[]>();
+    const waiting: ManifestEntry[] = [];
     for (const e of entered) {
       const rec = served.find((r) => r.version === e.version)!;
       const filedBy = rec.filedBy!.publicKey.toLowerCase();
       const batch = anchored.get(e.version);
-      if (batch === undefined) waiting.push({ ...e, filedBy: { publicKey: filedBy } });
+      if (batch === undefined) waiting.push({ ...e, filedBy: { publicKey: filedBy, signature: '00'.repeat(64) } });
       else
         history.set(KEY, [
           ...(history.get(KEY) ?? []),
           { version: e.version, digest: e.digest, filedBy, batch, dirVersion: 3 }
         ]);
     }
-    return {
-      dir,
-      holders: { seats: dir.seats.map((x) => x.seat), approvals: 1, seatBar: 1 } as never,
-      leafOf: () => null,
-      another: new Set(),
-      at: () => null,
-      records: {
-        head: '00'.repeat(32),
-        reached: {} as never,
-        stopped: null,
-        asked: { records: new Set([KEY]), kinds: new Set() },
-        history,
-        notYetAnchored: waiting as never,
-        directory: new Map(
-          [1, 2, 3].map((v) => [
-            v,
-            { digest: v.toString(16).padStart(64, '0'), batch: v === 3 ? (o.rotatedIn ?? 0) : 0, held: {} as never }
-          ])
-        )
-      }
-    } as unknown as DirectoryHere;
+    return aDirectoryAfterTheKeyChanged({
+      company: ACC,
+      seats,
+      rotatedIn: o.rotatedIn ?? null,
+      asked: { records: new Set([KEY]), kinds: new Set() },
+      history,
+      waiting
+    });
   };
   const send = async (path: string, init: { method: string; body?: string }) => {
     /* Every version, as a store reads a version told taken back. */
@@ -115,8 +93,8 @@ const aCompany = (o: { rotatedIn?: number } = {}) => {
       const rec = serve([...served]);
       return { status: 200, body: { kind: 'vault-info', id: VAULT, filed: rec === null ? null : toCompanyWire(rec) } };
     }
-    const wire = JSON.parse(init.body!);
-    const rec = JSON.parse(wire.body) as SealedCompanyRecord;
+    const wire: { digest: string } = JSON.parse(init.body!);
+    const rec = fromCompanyWire(wire, { company: ACC, kind: 'vault-info', id: VAULT }).sealed;
     if (rec.version !== served.length + 1) return { status: 409, body: { refused: 'version-already-filed' } };
     served.push(rec);
     return { status: 201, body: { filed: true, version: rec.version, digest: wire.digest } };
@@ -129,9 +107,9 @@ const aCompany = (o: { rotatedIn?: number } = {}) => {
     accountId: ACC,
     companyKeys: keys,
     signingSecret: who.secret,
-    directory: async () => here(),
+    directory: here,
     records: ((store) => ({
-      get: (k: never, i: string) => store.get(k, i),
+      get: (k, i) => store.get(k, i),
       put: (r: SealedCompanyRecord) => store.put(r),
       served: async () => serve([...served])
     }))(
@@ -139,12 +117,13 @@ const aCompany = (o: { rotatedIn?: number } = {}) => {
         ACC,
         storeReachOver(readRoutesOverSend(send, { directory: 'empty', newest: 'none-entered' }), ACC),
         who.secret,
-        async () => judgeIn(here())
+        async () => judgeIn(await here())
       )
     ),
     entered: {
       enter: async (filed) => {
-        for (const f of filed as ManifestEntryBody[]) {
+        for (const f of filed) {
+          if ('run' in f) continue;
           log.push(`entered ${f.version}`);
           if (!entered.some((e) => e.version === f.version)) entered.push(f);
         }
@@ -286,7 +265,7 @@ describe("A VAULT'S NAME AND DESCRIPTION, ON A SIGNER'S DEVICE", () => {
     /* RED WHEN: a version sealed under the key from before the change, entered after it, is believed: a leaver could read it. */
     expect(await vaultInfoHere(co.doorsOf(CY), VAULT)).toMatchObject({
       state: 'unread',
-      why: expect.stringMatching(/sealed under the company's key at epoch 0/u)
+      why: expect.stringMatching(/sealed under a key of the company older than the one in force/u)
     });
     /* RED WHEN: a new version is filed under any key but the one in force. */
     await fileVaultInfoHere(co.doorsOf(ADA), { vault: VAULT, name: 'After', description: '', over: 2 });
@@ -302,7 +281,8 @@ describe("A VAULT'S NAME AND DESCRIPTION, ON A SIGNER'S DEVICE", () => {
     ]);
     /* RED WHEN: both are filed, or the second writes over the first. */
     expect([a.status, c.status].sort()).toEqual(['fulfilled', 'rejected']);
-    expect(((a.status === 'rejected' ? a : c) as PromiseRejectedResult).reason).toBeInstanceOf(VaultInfoChanged);
+    const lost = a.status === 'rejected' ? a : c;
+    expect(lost.status === 'rejected' && lost.reason).toBeInstanceOf(VaultInfoChanged);
     expect(co.served).toHaveLength(1);
     /* RED WHEN: an edit made over a version that is no longer the newest is filed over it. */
     await expect(

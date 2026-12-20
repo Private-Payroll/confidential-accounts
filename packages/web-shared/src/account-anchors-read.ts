@@ -4,11 +4,13 @@
  */
 import { authorityIn } from 'midnight-identity/profile/contract-authority';
 
-import { CREATION_STEPS } from '../../../src/midnight/deferral.js';
+import type { Ledger } from '../../../contracts/managed/contract/index.js';
+import { LATER_STEP_CIRCUITS } from '../../../src/midnight/deferral.js';
 import { HEX64 } from '../../../src/midnight/directory-change-shape.js';
 import type { BatchHolders } from '../../../src/midnight/record-manifest.js';
 import type { CommitteeKey } from '../../../src/midnight/seat-directory.js';
 import type { VouchingRun } from './account-calls-read.js';
+import type { RemovalOnChain } from './account-rounds-read.js';
 import { bytesOf, hexOf } from './governance-payload.js';
 import { type GovernedCallDeps, ZERO_32 } from './governed-call-builder.js';
 
@@ -137,26 +139,42 @@ export function batchHoldersIn(
   return { approvals: Number(view.threshold), signerRoot: rootHexOf(root.field), signers };
 }
 
+/** The head an account's roles hold under the anchor's own `key`: thirty-two zero bytes before the first anchor. */
+export const anchorHeadOf = (roles: Pick<Ledger['signerRoles'], 'member' | 'lookup'>, key: Uint8Array): string =>
+  roles.member(key) ? hexOf(roles.lookup(key)) : hexOf(ZERO_32);
+
 /**
  * The head a state holds under the anchor's own key (thirty-two zero bytes before the first anchor) and the tag of the
  * seat that moved it there, null before the first.
  */
-const headInState = (
+export const headInState = (
   deps: Pick<GovernedCallDeps, 'accountPure' | 'accountLedger' | 'runtimeState'>,
   accountState: Uint8Array
 ): { readonly head: string; readonly tag: string | null } => {
   const P = anchorPure(deps);
   if (deps.accountLedger === undefined) throw new AnchorNotBuilt("this device was not given the account's reader");
-  const view = deps.accountLedger(deps.runtimeState.deserialize(accountState).data) as {
-    signerRoles: { member(key: Uint8Array): boolean; lookup(key: Uint8Array): Uint8Array };
-  };
+  const view = deps.accountLedger(deps.runtimeState.deserialize(accountState).data);
   const key = P.anchorKey();
   const seat = P.anchorSeatKey();
   return {
-    head: view.signerRoles.member(key) ? hexOf(view.signerRoles.lookup(key)) : hexOf(ZERO_32),
+    head: anchorHeadOf(view.signerRoles, key),
     tag: view.signerRoles.member(seat) ? hexOf(view.signerRoles.lookup(seat)) : null
   };
 };
+
+/** The head a state holds under the anchor's own key, as a raise passes it: thirty-two zero bytes before the first. */
+export function anchorHeadIn(
+  deps: Pick<GovernedCallDeps, 'accountPure' | 'accountLedger' | 'runtimeState'>,
+  accountState: Uint8Array
+): string {
+  const key = deps.accountPure.anchorKey;
+  if (deps.accountLedger === undefined || typeof key !== 'function') {
+    throw new Error(
+      "this device was not given the account's reader for its record anchor, so nothing was raised. Reload the page"
+    );
+  }
+  return anchorHeadOf(deps.accountLedger(deps.runtimeState.deserialize(accountState).data).signerRoles, key());
+}
 
 /**
  * The head the latest recovery carried out wrote, as one state holds it (hex; zero bytes before any): a recovery names
@@ -270,6 +288,8 @@ export interface AnchorsOnChain {
   readonly deployed: AccountDeployed | null;
   /** Every payroll run whose approvals vouch for the head its raiser sealed (`vouchingRunsIn`), oldest first. */
   readonly vouching: readonly VouchingRun[];
+  /** Every removal the account carried, by the seat it removed, oldest first (`removalsOnChainIn`). */
+  readonly removals: Readonly<Record<string, readonly RemovalOnChain[]>>;
 }
 
 /**
@@ -282,7 +302,7 @@ export interface AccountDeployed {
   readonly threshold: number;
   /** How many updates the maintenance committee had made by then: zero for the deploy's own state. */
   readonly updates: number;
-  readonly ranSecondStep: boolean;
+  readonly ranALaterStep: boolean;
 }
 
 /**
@@ -304,16 +324,16 @@ export function accountDeployedIn(
   const state = deps.runtimeState.deserialize(first.state);
   const authority = authorityIn(state);
   if ('why' in authority) throw new Error(`how the company's account was deployed cannot be read: ${authority.why}`);
-  const second = new Set<string>(CREATION_STEPS.second);
-  const ranSecondStep = state
+  const later = new Set<string>(LATER_STEP_CIRCUITS);
+  const ranALaterStep = state
     .operations()
-    .some((op) => second.has(typeof op === 'string' ? op : new TextDecoder().decode(op)));
+    .some((op) => later.has(typeof op === 'string' ? op : new TextDecoder().decode(op)));
   return {
     seats: held.seats.map((s) => String(s).toLowerCase()),
     committee: held.committee.map((k) => ({ tag: String(k.tag), value: String(k.value).toLowerCase() })),
     threshold: Number(held.threshold),
     updates: Number(authority.counter),
-    ranSecondStep
+    ranALaterStep
   };
 }
 
@@ -365,9 +385,3 @@ export function anchorsLandedIn(
   }
   return landed;
 }
-
-/**
- * Where the account's map of open proposals sits among the fields of its public state: the slot the compiled account's
- * own reader of `openProposals` reads, which a test asks of that reader for every slot.
- */
-export const OPEN_PROPOSALS_FIELD = 2;

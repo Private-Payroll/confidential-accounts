@@ -123,7 +123,8 @@ export function chainCallRoutes(router: express.Router, deps: ProposalRelayDeps,
             'setThreshold',
             'setVaultThreshold',
             'setPolicy',
-            'setPolicyBar'
+            'setPolicyBar',
+            'rotateCompanyKeys'
           ]),
           filer: FILER
         })

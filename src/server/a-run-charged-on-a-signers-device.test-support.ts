@@ -56,9 +56,6 @@ export const chargingOn = (
         spent: '0'
       };
     },
-    periodTotal: async () => {
-      throw new Error('no period total is read in this test');
-    },
     runCharged: async (input: { proposal: string }) =>
       chargedOnChain.has(String(input.proposal).toLowerCase()) ? 'charged' : 'open'
   },

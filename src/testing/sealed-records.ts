@@ -42,6 +42,13 @@ export const aProposalHeader = (
   keyEpoch: 0
 });
 
+/** A proposal as the service serves it: its header and a sealed body no key here opens. */
+export const aServedProposal = (accountId: string, id: string, over: Partial<SealedProposal> = {}): SealedProposal => ({
+  ...aProposalHeader(accountId, id, `chain_${id}`),
+  sealed: { iv: 'aa', tag: 'bb', body: 'cc' },
+  ...over
+});
+
 /** One proposal, sealed as the company stores it, for the company named. */
 export function sealedProposalFor(accountId: string, viewingKey: Hex, r: ARecord): SealedProposal {
   const change = {

@@ -1,24 +1,11 @@
-/**
- * **THE CHECK BEFORE A VIEW WRITES OR SENDS: DID ANOTHER SIGNER CHANGE THE COMPANY SINCE IT WAS READ?** A view reads
- * once and keeps what it read, so a change another signer makes meanwhile would go unseen: a record sealed to a seat
- * just removed, a payment into a vault no longer adopted, a run drawn from a person since changed. Before every batch
- * of writes, and before every send that goes straight to the chain, the view reads again and compares with what it
- * read: the newest version of the company's directory, who holds the company on the chain (its seats, approvals and
- * adopted vaults), the newest version entered of the read grants and of every record the view served, and the facts
- * of every answer with no version it served that a write is built from (records-source.ts `servedFactsOf`). Anything
- * moved: the step stops before anything is written or sent, and says so.
- *
- * Another seat filing an ordinary record moves none of them unless the view served that record. The view's own writes
- * move the baseline by exactly what the service took for them (`acknowledged`), so a change by someone else landing at
- * the same moment is never taken as the view's own.
- */
-import { recordKeyOf, type ManifestEntry } from '../../../src/midnight/record-manifest.js';
+/** The check before a view writes or sends: whether another signer changed the company since the view read it. */
+import { GRANTS_RECORD } from '../../../src/midnight/grants-record.js';
+import { type ManifestEntry, recordKeyOf } from '../../../src/midnight/record-manifest.js';
 import type { RecordName } from '../../../src/midnight/record-tree.js';
 import type { DirectoryFiling } from '../../../src/midnight/seat-directory.js';
-import { GRANTS_RECORD } from '../../../src/midnight/grants-record.js';
 import { inParts } from './company-view-batch.js';
+import { type RecordSource, type RecordWrite, type ServedFact, servedFactsOf } from './records-source.js';
 import { LANDED_EVERY_MS, LANDED_WITHIN_MS } from './watched-on-the-chain.js';
-import { servedFactsOf, type RecordSource, type RecordWrite, type ServedFact } from './records-source.js';
 
 /** What the person is told when the check finds the company changed: the step sent nothing, and is run again. */
 export const ANOTHER_SIGNER_CHANGED =
@@ -27,10 +14,7 @@ export const ANOTHER_SIGNER_CHANGED =
 /** Why a view the check found changed was ended: a step that sees its view ended for this stops, whatever caught the refusal. */
 export const ENDED_BY_ANOTHER_SIGNER = 'another signer changed the company';
 
-/**
- * What the check compares of who holds the company: its seats, the approvals it needs, the vaults it has adopted, its
- * maintenance committee and that committee's threshold, each vault's own threshold and the bar a spending policy needs.
- */
+/** What the check compares of who holds the company: seats, approvals, adopted vaults, the committee and every bar. */
 export interface HoldersStanding {
   readonly seats: readonly string[];
   readonly approvals: number;
@@ -43,11 +27,7 @@ export interface HoldersStanding {
 
 const asSet = (items: readonly string[]): readonly string[] => [...new Set(items.map((x) => x.toLowerCase()))].sort();
 
-/**
- * Who holds the company, written so two reads compare equal exactly when nothing `HoldersStanding` names moved: the one
- * rule every view checks by, whoever reads the holders for it. The order a read lists seats, vaults or committee keys
- * in, and the case of their hex, move nothing.
- */
+/** Who holds the company, written so two reads compare equal exactly when nothing it names moved, in any order or case. */
 export const holdersStandingOf = (held: HoldersStanding): string =>
   JSON.stringify([
     asSet(held.seats),
@@ -81,10 +61,14 @@ export class CompanyChangedMeanwhile extends Error {
   }
 }
 
-/**
- * A record's name and nothing else: a served entry also carries its digest and more, which the service's ask for the
- * newest versions refuses beside a name.
- */
+/** The view has ended (a write refused or not known, a reload, a sign-out, another company): nothing more is read from it. */
+export class ViewEnded extends Error {
+  constructor(readonly why: string) {
+    super(`this read of the company has ended (${why}), so nothing more is read or written through it. Open it again.`);
+  }
+}
+
+/** A record's name alone: the service's ask for the newest versions refuses a served entry's other fields beside it. */
 const nameOnly = (name: RecordName): RecordName => ({ store: name.store, kind: name.kind, id: name.id });
 
 /** The company's read grants, which every check asks about whether or not the view served them. */
@@ -98,10 +82,7 @@ export const GRANTS_NAME: RecordName = Object.freeze({
 export const directoryVersionOf = (filings: readonly DirectoryFiling[]): number =>
   filings.reduce((n, f) => Math.max(n, f.version), 0);
 
-/**
- * What the view read, as the check compares it. The view takes the directory's version, who holds the company and the
- * read grants' newest version before it answers its first read (`company-view.ts`), so every check has all three.
- */
+/** What the view read, as the check compares it: the directory's version, who holds the company and the read grants'. */
 export class Baseline {
   directory: number | null = null;
   holders: string | null = null;
@@ -111,10 +92,7 @@ export class Baseline {
   /** The facts of each answer with no version the view served (`servedFactsOf`), by the key the view keeps it under. */
   private readonly facts = new Map<string, string>();
 
-  /**
-   * The same reading, for a view opened again after its own side's send: what was read before the send is still what
-   * the next check compares against, so a change by another signer meanwhile is never taken in as the new reading.
-   */
+  /** The same reading for a view opened again after its own send, so another signer's change meanwhile is never taken in. */
   copy(): Baseline {
     const next = new Baseline();
     next.directory = this.directory;
@@ -125,10 +103,7 @@ export class Baseline {
     return next;
   }
 
-  /**
-   * Moves who holds the company by this side's own send, declared by the step that sent it: `to` is what the next check
-   * compares with, and the reading before it is kept while the chain's indexer may not show the send yet.
-   */
+  /** Moves who holds the company by this side's own send, keeping the reading before it while the indexer may lag. */
   moveHolders(to: string): void {
     if (this.holders === to) return;
     this.lagging = this.holders;
@@ -142,9 +117,8 @@ export class Baseline {
   }
 
   /**
-   * A record a step before this one read at `version`, as what that step made is filed by this one: the next check
-   * compares with the lower of that version and what this view served of it, so a change since either read stops the
-   * write, and a read before can only make the check stricter, never pass a change this view's own read would stop.
+   * A record an earlier step read at `version`: the check compares with the lower of that and what this view served, so a
+   * read before can only make the check stricter.
    */
   readBefore(name: RecordName, version: number): void {
     const key = recordKeyOf(name);
@@ -181,13 +155,8 @@ export class Baseline {
   }
 
   /**
-   * Moves the baseline by one of the view's own writes, and only by a step it alone can account for: a directory
-   * filing at exactly the next version; an entry of a record the view served, entered alone or, when this seat filed it
-   * (`filer`, its filing key), carried by a header this device files again, at exactly the next version of it, the
-   * versions of one write taken in ascending order; and an entry of the directory at any version up to the one the view
-   * read, since a version passed over is never entered and the directory's own version is checked from its filings. No
-   * other write moves it, a proven call or another seat's entry a header carries among them. Any other version that
-   * jumps is not taken as the view's own, so the next check stops on it.
+   * Moves the baseline by one of the view's own writes, only by a step it alone accounts for, each at exactly the next
+   * version; any other version that jumps is not taken as the view's own, so the next check stops on it.
    */
   acknowledged(w: RecordWrite, filer: string | null = null): void {
     if (w.to === 'directory' && this.directory !== null && w.filing.version === this.directory + 1)
@@ -215,10 +184,8 @@ interface ProbeReads<H extends HoldersStanding> {
 const paused = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
 
 /**
- * Who holds the company now. While a fresh read still shows it as it was before this side's own send moved it, the
- * chain's indexer has not shown that send yet: it is read again, as often and as long as a call sent is waited for on
- * the chain (`watched-on-the-chain.ts`), until it shows the move. Still not shown after that, the read stands, and the
- * check stops on it; shown, the reading before the send is no longer taken for the indexer's lag.
+ * Who holds the company now, read again while it still shows the reading before this side's own send, for as long as a
+ * call sent is waited for on the chain; still not shown after that, the read stands and the check stops on it.
  */
 async function holdersCaughtUp<H extends HoldersStanding>(
   reads: ProbeReads<H>,
@@ -260,11 +227,7 @@ const factMoved = (key: string): string =>
         ? `what ${key.slice(HANDOVER.length)} handed over`
         : `what the vendor ${key.slice(VENDOR_HANDOVER.length)} handed over`;
 
-/**
- * The facts of every answer with no version served, read again from the source itself and never from an answer the
- * view keeps: the account and the invitations in one ask each, the handovers in asks of `READ_AT_ONCE`, and nothing
- * for what was not served.
- */
+/** The facts of every answer with no version served, read again from the source itself, never from a kept answer. */
 async function factsNow(
   source: RecordSource,
   served: readonly (readonly [string, string])[]
@@ -305,13 +268,8 @@ const readNow = <H extends HoldersStanding>(
   ]);
 
 /**
- * Reads again the directory, who holds the company, the newest version of every record served and the facts of every
- * answer with no version served: three requests, one more for each `READ_AT_ONCE` records past the first part, and
- * one for the account, one for the invitations and one for each `READ_AT_ONCE` handovers, only when each was served.
- * It refuses with `CompanyChangedMeanwhile` when any of them moved since `base` was taken (who holds the company
- * waited for while the indexer does not show this side's own send yet, `holdersCaughtUp`, and the rest read again
- * after any such wait, so a change made while it waited is seen); otherwise it answers who holds the company as it
- * read it.
+ * Reads again everything the baseline holds and refuses with `CompanyChangedMeanwhile` when any of it moved since `base`
+ * was taken; otherwise answers who holds the company as it read it.
  */
 export async function probe<H extends HoldersStanding>(reads: ProbeReads<H>, base: Baseline): Promise<H> {
   if (base.directory === null || base.holders === null)

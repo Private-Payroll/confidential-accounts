@@ -5,7 +5,6 @@ import { answerPayslipAsk, type PayslipReaderDeps } from 'vaults-web-shared/pays
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { toHex } from '../../src/core/crypto.js';
-import { paidMovementsIn, UndecodedLedgerField } from '../../src/midnight/ledger.js';
 import { anAccountLedger } from '../../src/testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
 import { ledger as readLedger } from '../managed/contract/index.js';
 
@@ -84,12 +83,5 @@ describe("a payment made by a retry reads as paid on its payee's page", () => {
         )
       ).recorded
     ).toEqual([false]);
-  });
-
-  it('A PAYMENT SET THAT DID NOT DECODE REFUSES, RATHER THAN READING AS NOBODY PAID', () => {
-    /* RED WHEN a missing set is repaired into an empty one. */
-    expect(() => paidMovementsIn({})).toThrow(UndecodedLedgerField);
-    expect(() => paidMovementsIn({ movements: 7 })).toThrow(UndecodedLedgerField);
-    expect(paidMovementsIn({ movements: [new Uint8Array(32).fill(0xab)] })).toEqual(['ab'.repeat(32)]);
   });
 });

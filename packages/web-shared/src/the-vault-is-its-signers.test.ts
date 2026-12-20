@@ -9,23 +9,16 @@ import {
 } from 'midnight-identity/profile/records-key';
 import { describe, expect, it } from 'vitest';
 
-import { type Hex, newSigningKeypair, newWrappingKeypair, sign } from '../../../src/core/crypto.js';
+import { type Hex, newSigningKeypair, newWrappingKeypair } from '../../../src/core/crypto.js';
 import { invitationIdOf, newInvitationToken } from '../../../src/core/invitation.js';
 import type { SeatOpening } from '../../../src/core/seat-opening.js';
 import {
   openNonceSecrets,
-  recordsKeypairFrom,
   startNonceSecret,
   startNonceSecretAgain
 } from '../../../src/midnight/company-nonce-secret.js';
 import { assertWireRecord, toWire, type WireRecord } from '../../../src/midnight/sealed-record-wire.js';
-import {
-  type DirectoryChange,
-  directoryChangeMessage,
-  directoryEntryMade,
-  type DirectoryFiling,
-  vaultRecordKey
-} from '../../../src/midnight/seat-directory.js';
+import { directoryEntryMade, type DirectoryFiling } from '../../../src/midnight/seat-directory.js';
 import { attemptsFromJournalVersions, PaymentJournalInStore } from '../../../src/midnight/vault-journal.js';
 import type { Note } from '../../../src/midnight/vault-notes.js';
 import {
@@ -35,8 +28,10 @@ import {
   sealPool,
   VaultRecordPassedOverAbove
 } from '../../../src/midnight/vault-pool.js';
+import { type ASeat, aSeat, readerOf } from '../../../src/testing/a-seat-that-opens-its-own-copy.js';
 import { accountAddressFrom, companyLabelFrom } from '../../../src/testing/branded-ids.js';
 import { leavesOfTheContract, seatOpenedFor } from '../../../src/testing/directory-seats.js';
+import { retirementsOnChain } from '../../../src/testing/directory-seats.js';
 import {
   invitedAsRaised,
   invitedSeatsOfTheTestChain,
@@ -115,6 +110,8 @@ interface Signer {
   committeeKey: { tag: string; value: string };
   companyKey: Uint8Array;
   opening: SeatOpening;
+  /** The seat's sealing key, and the opener of its own copies only its wallet holds. */
+  own: ASeat;
 }
 const signerOf = (person: string, n: number): Signer => {
   const identity = identityFromSecret(new Uint8Array(32).fill(n));
@@ -122,7 +119,7 @@ const signerOf = (person: string, n: number): Signer => {
   const committeeKey = committeeKeyFor(identity, LABEL) as { tag: string; value: string };
   /* The seat as a seating device makes it: its leaf commits to this wallet key, and its opening shows that. */
   const { seat, opening } = seatOpenedFor(committeeKey, n);
-  return { person, seat, signing: newSigningKeypair(), committeeKey, companyKey, opening };
+  return { person, seat, signing: newSigningKeypair(), committeeKey, companyKey, opening, own: aSeat(n, seat) };
 };
 const ADA = signerOf('ada', 1);
 const BO = signerOf('bo', 2);
@@ -205,6 +202,20 @@ const everySeatAttested: Attested[] = [attestedBy(ADA, 1), attestedBy(BO, 2)];
 const booksOf = new WeakMap<Map<WireRecord, MemorySealedPoolStore>, ReturnType<typeof aCompanysRecords>>();
 const bookOf = (kept: Map<WireRecord, MemorySealedPoolStore>) =>
   booksOf.get(kept) ?? booksOf.set(kept, aCompanysRecords(CO)).get(kept)!;
+/** The company's records founded with Ada's and Bo's entries anchored, so a filing anchored later is judged by them. */
+const foundedBookOf = (kept: Map<WireRecord, MemorySealedPoolStore>) =>
+  booksOf
+    .set(
+      kept,
+      aCompanysRecords(CO, {
+        seat: ADA.seat,
+        signingSecret: ADA.signing.secret,
+        records: [],
+        directory: filings,
+        account: { approvals: 1, seatBar: 1, seats: [ADA.seat, BO.seat] }
+      })
+    )
+    .get(kept)!;
 const deviceOf = (
   who: Signer,
   kept: Map<WireRecord, MemorySealedPoolStore>,
@@ -232,6 +243,11 @@ const deviceOf = (
         attested: async () => attested,
         anchored: bookOf(kept).anchored,
         leaves: leavesOfTheContract,
+        /* The chain carried the removal of every seat a retirement served here names. */
+        retiredOnChain: retirementsOnChain(
+          CO,
+          served.flatMap((f) => (f.change.kind === 'retire' ? [f.change] : []))
+        ),
         proposalIdentity: proposalIdentityOfTheContract,
         invitedSeats: invitedSeatsOfTheTestChain,
         holders: async () => {
@@ -241,9 +257,9 @@ const deviceOf = (
       })
     );
 };
-const recordsReader = (s: Signer) => ({ publicKey: recordsKeypairFrom(s.companyKey).publicKey });
+const recordsReader = (s: Signer) => readerOf(s.own);
 const newestSecret = (rec: SealedPool, s: Signer) => {
-  const o = openNonceSecrets(rec, VAULT, recordsKeypairFrom(s.companyKey));
+  const o = openNonceSecrets(rec, VAULT, s.own);
   return o.secrets[o.secrets.length - 1]!;
 };
 
@@ -354,56 +370,47 @@ describe('A SEAT WHOSE DIRECTORY ENTRY NAMES ANOTHER KEY THAN ITS WALLET ATTESTE
   });
 });
 
-describe("A RETIREMENT THE SERVER STORED BELOW THE ACCOUNT'S THRESHOLD NOW DOES NOT KEEP A LEAVER'S FILINGS BELIEVED", () => {
-  it("a leaver's pool, inside a boundary one seat signed at a threshold of one where the account needs two, is refused", async () => {
-    const unsigned: Extract<DirectoryChange, { kind: 'retire' }> = {
-      kind: 'retire',
-      seat: BO.seat,
-      filedUpTo: { [vaultRecordKey(VAULT, 'pool')]: 99 },
-      statement: attestedBy(BO, 2).statement,
-      threshold: 1,
-      signatures: []
-    };
-    const message = directoryChangeMessage(CO, 3, unsigned);
+describe("A RETIREMENT IS BELIEVED ON THE CHAIN'S MARK, WHATEVER THE ACCOUNT'S THRESHOLD NOW", () => {
+  it("a leaver's pool filed after their removal was raised is passed over for the one they anchored, though the retirement names one approval where the account needs two", async () => {
     const retire: DirectoryFiling = {
       company: CO,
       version: 3,
       change: {
-        ...unsigned,
-        signatures: [{ publicKey: ADA.signing.publicKey, signature: sign(message, ADA.signing.secret) }]
+        kind: 'retire',
+        seat: BO.seat,
+        statement: attestedBy(BO, 2).statement,
+        threshold: 1
       }
     };
     const kept = new Map<WireRecord, MemorySealedPoolStore>();
+    const book = foundedBookOf(kept);
     const wrapping = newWrappingKeypair();
     const signers = async () => [{ id: 'ada', wrappingPublicKey: wrapping.publicKey }];
-    await new SealedNotePool(
-      deviceOf(BO, kept, () => seatsNow(ADA, BO), { n: 0 })('pool'),
-      { signerId: 'ada', wrappingSecret: wrapping.secret },
-      signers
-    ).create(VAULT, { notes: [] });
+    const bosRecords = deviceOf(BO, kept, () => seatsNow(ADA, BO), { n: 0 });
+    await new SealedNotePool(bosRecords('pool'), { signerId: 'ada', wrappingSecret: wrapping.secret }, signers).create(
+      VAULT,
+      { notes: [] }
+    );
+    book.anchorTheFiled(BO.signing.secret);
+    book.removalRaisedNow(BO.seat, 1);
+    await bosRecords('pool').put(VAULT, sealPool(VAULT, { notes: [] }, await signers(), 2, 'pool'));
     const leftAtTwo = (): AccountHoldersRead => ({ ...seatsNow(ADA), approvals: 2, seatBar: 2 });
     const read = new SealedNotePool(
       deviceOf(ADA, kept, leftAtTwo, { n: 0 }, everySeatAttested, [...filings, retire])('pool'),
       { signerId: 'ada', wrappingSecret: wrapping.secret },
       signers
     );
-    /* RED WHEN: the device takes the threshold a stored change names instead of the one the wallet read off the account now. */
-    await expect(read.load(VAULT)).rejects.toThrow(/no longer holds/);
-    /* The control: at the threshold the change was signed under, the boundary holds and the version is read. */
-    const atOne = new SealedNotePool(
-      deviceOf(ADA, kept, () => seatsNow(ADA), { n: 0 }, everySeatAttested, [...filings, retire])('pool'),
-      { signerId: 'ada', wrappingSecret: wrapping.secret },
-      signers
-    );
-    expect((await atOne.load(VAULT)).notes).toEqual([]);
+    /* RED WHEN: a retirement the chain marked is refused for a threshold below the one the account needs now. */
+    expect((await read.load(VAULT)).readAt.version).toBe(1);
   });
 });
 
 describe("THE CHAIN WINS: THE RECORDS' NEWEST SECRET IS MADE THE ONE THE VAULT'S COMMITMENT NAMES", () => {
   const me = (s: Signer) => ({
-    signerId: s.person,
+    signerId: s.seat,
     wrappingSecret: newWrappingKeypair().secret,
-    companyKey: s.companyKey
+    companyKey: s.companyKey,
+    ownCopy: s.own.open
   });
 
   it("A LEAVER'S VERSION THE CHAIN VOUCHES FOR IS FILED AGAIN BY A SEATED DEVICE, AND THEN READ", async () => {
@@ -488,39 +495,30 @@ describe('A PAYMENT THE LEAVING SIGNER CARRIES OUT AFTER THEIR REMOVAL IS RAISED
     value
   });
   const [spent, change, other, made, dep] = [note(1, 100n), note(2, 60n), note(3, 30n), note(4, 5n), note(5, 7n)];
-  /** Bo's retirement, signed by Ada, keeping version 1 of the vault's pool: the boundary his removal's raise signed. */
-  const retire = (): DirectoryFiling => {
-    const unsigned: Extract<DirectoryChange, { kind: 'retire' }> = {
+  /** Bo's retirement: what he anchored by his removal's raise, version 1 of the vault's pool, is kept. */
+  const retire = (): DirectoryFiling => ({
+    company: CO,
+    version: 3,
+    change: {
       kind: 'retire',
       seat: BO.seat,
-      filedUpTo: { [vaultRecordKey(VAULT, 'pool')]: 1 },
       statement: attestedBy(BO, 2).statement,
-      threshold: 1,
-      signatures: []
-    };
-    return {
-      company: CO,
-      version: 3,
-      change: {
-        ...unsigned,
-        signatures: [
-          {
-            publicKey: ADA.signing.publicKey,
-            signature: sign(directoryChangeMessage(CO, 3, unsigned), ADA.signing.secret)
-          }
-        ]
-      }
-    };
-  };
+      threshold: 1
+    }
+  });
   /** One vault whose pool Bo files before his removal and whose later filings (`after`, `pays`, `deposits`) Ada's device reads with Bo retired. */
   const aVault = async (first: Note[], after: Note[] | null, pays: boolean, deposits?: Note[]) => {
     const kept = new Map<WireRecord, MemorySealedPoolStore>();
+    const book = foundedBookOf(kept);
     const wrapping = newWrappingKeypair();
     const signers = async () => [{ id: 'ada', wrappingPublicKey: wrapping.publicKey }];
     const as = { signerId: 'ada', wrappingSecret: wrapping.secret };
     const opener = { id: 'ada', wrappingSecret: wrapping.secret };
     const bosRecords = deviceOf(BO, kept, () => seatsNow(ADA, BO), { n: 0 });
     await new SealedNotePool(bosRecords('pool'), as, signers).create(VAULT, { notes: first });
+    /* His first pool is anchored, and his removal is raised over that head; everything after is filed after the raise. */
+    book.anchorTheFiled(BO.signing.secret);
+    book.removalRaisedNow(BO.seat, 1);
     if (pays) {
       await new PaymentJournalInStore(bosRecords('payment-journal'), VAULT, opener, signers).record(VAULT, {
         spent,
@@ -543,6 +541,25 @@ describe('A PAYMENT THE LEAVING SIGNER CARRIES OUT AFTER THEIR REMOVAL IS RAISED
   const heldIn = (chain: readonly Note[]) => async (n: Note) =>
     chain.some((c) => c.nonce === n.nonce && c.value === n.value);
 
+  it('A POOL THE LEAVER ANCHORED AFTER THE RAISE IS PASSED OVER ONCE THE CHAIN CARRIED THE REMOVAL, BEFORE ANY DEVICE READS THE RETIREMENT', async () => {
+    const kept = new Map<WireRecord, MemorySealedPoolStore>();
+    const book = foundedBookOf(kept);
+    const wrapping = newWrappingKeypair();
+    const signers = async () => [{ id: 'ada', wrappingPublicKey: wrapping.publicKey }];
+    const as = { signerId: 'ada', wrappingSecret: wrapping.secret };
+    const bosRecords = deviceOf(BO, kept, () => seatsNow(ADA, BO), { n: 0 });
+    await new SealedNotePool(bosRecords('pool'), as, signers).create(VAULT, { notes: [spent] });
+    book.anchorTheFiled(BO.signing.secret);
+    book.removalRaisedNow(BO.seat, 1);
+    await bosRecords('pool').put(VAULT, sealPool(VAULT, { notes: [change] }, await signers(), 2, 'pool'));
+    book.anchorTheFiled(BO.signing.secret);
+    const read = await new SealedNotePool(deviceOf(ADA, kept, () => seatsNow(ADA), { n: 0 })('pool'), as, signers).load(
+      VAULT
+    );
+    /* RED WHEN: a version the leaver anchored after the raise is believed until the directory holds the retirement. */
+    expect([read.readAt.version, read.notes]).toEqual([1, [spent]]);
+  });
+
   it("ONCE THEY ARE RETIRED, A STAYING SIGNER'S DEVICE READS THE VAULT AS THE CHAIN HOLDS IT: THE CHANGE KEPT, THE SPENT NOTE GONE, THE NEXT POOL FILED UNDER ITS OWN SEAT, AND THE JOURNAL KEEPING THE LEAVER'S LANDED LINE", async () => {
     const { kept, signers, as, opener, adas } = await aVault([spent], [change], true);
     /* RED WHEN: the journal line the leaver wrote after the raise is skipped without a word. */
@@ -552,12 +569,8 @@ describe('A PAYMENT THE LEAVING SIGNER CARRIES OUT AFTER THEIR REMOVAL IS RAISED
       passedOver: 1
     });
     /* RED WHEN: a rebuild's caller is not told a journal version was passed over and not read. */
-    const read = attemptsFromJournalVersions({
-      deposits: [],
-      payments: await adas('payment-journal').versions(VAULT),
-      opener
-    });
-    expect([read.versionsRead.payments, read.passedOver.payments]).toEqual([0, 1]);
+    const read = attemptsFromJournalVersions({ payments: await adas('payment-journal').versions(VAULT), opener });
+    expect([read.versionsRead, read.passedOver]).toEqual([0, 1]);
     /* RED WHEN: the pool the leaver wrote after the raise stops a staying device reading the version below it. */
     const below = await new SealedNotePool(adas('pool'), as, signers).load(VAULT);
     expect([below.readAt.version, below.notes]).toEqual([1, [spent]]);

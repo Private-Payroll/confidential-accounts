@@ -1,50 +1,32 @@
-import { useEffect, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
-import type { HoldersRequest } from 'midnight-identity/profile/request';
 import type { Channel } from 'midnight-identity/profile/channel';
-import { RecordsKeyRefused, holdersAnswerFor, type AccountHolders } from 'midnight-identity/profile/records-key';
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
-import { deployFromIndexerAt, fromIndexerAt, holdersOnChain, type HoldersOnChain } from '../chain/view-doors.js';
-import { INDEXER_HTTP_URL, INDEXER_WS_URL } from '../config.js';
+import { type AccountHolders, holdersAnswerFor, RecordsKeyRefused } from 'midnight-identity/profile/records-key';
+import type { HoldersRequest } from 'midnight-identity/profile/request';
+import type { ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
+
+import { deployFromIndexerAt, fromIndexerAt, type HoldersOnChain, holdersOnChain } from '../chain/view-doors.js';
 import { StatusAlert } from '../components/status.js';
+import { INDEXER_HTTP_URL, INDEXER_WS_URL } from '../config.js';
 import type { Consent } from '../framing.js';
 
-/**
- * THE WALLET ANSWERING WHO HOLDS A COMPANY'S ACCOUNT, WITH NO PRESS.
- *
- * A page about to believe a record the company's server hands it asks who
- * holds the account now: the committee and its threshold, the account's own
- * approval threshold, the seats it holds and the vaults it has adopted. A page
- * about to approve a payroll run also asks which of the run's payments the
- * account already records, and the commitment it holds to its pay-record key,
- * and what the account holds under entries of its map of roles: whether a
- * vault is under a spending policy, and the policy's commitment.
- * **Everything in the answer is public on the chain and nothing is
- * signed**, so this wallet reads it over its own connection to the network and
- * answers as soon as the read is in, without asking the person to press
- * anything - and without being shown or unlocked: a locked wallet, or one in
- * a frame the person cannot see, answers it the same. What it hands back is
- * what this wallet read, never what the page or its server said.
- *
- * It answers only an ask whose framing passes the same checks as every other
- * (`consent`), and only when the account carries the company's label.
- */
+/* Everything a holders answer carries is public on the chain and nothing is signed, so it is answered as soon as this
+ * wallet's own read is in, with no press, locked or unseen; never from what the page or its server said. */
 
 /** How this screen reads the account. Replaceable so a test can answer. */
 export type HoldersReader = (
   account: AccountAddress,
   label: CompanyLabel,
-  movements?: readonly string[],
   roles?: readonly string[]
 ) => Promise<HoldersOnChain>;
 
-export const liveHoldersReader: HoldersReader = (account, label, movements, roles) =>
+export const liveHoldersReader: HoldersReader = (account, label, roles) =>
   holdersOnChain(
     account,
     label,
     fromIndexerAt(INDEXER_HTTP_URL),
     deployFromIndexerAt(INDEXER_HTTP_URL),
-    movements,
+    undefined,
     roles
   );
 
@@ -82,7 +64,7 @@ export function AnswerHolders({
     if (!allowed || channel === null || settled.current === request) return undefined;
     let alive = true;
     void (async () => {
-      const read = await readHolders(request.account, request.company, request.movements, request.roles);
+      const read = await readHolders(request.account, request.company, request.roles);
       if (!alive) return;
       if (read.of !== 'read') {
         settled.current = request;
@@ -97,7 +79,7 @@ export function AnswerHolders({
             request,
             read.holders as AccountHolders,
             now(),
-            read.payments,
+            request.foundingSealed === undefined ? undefined : read.foundingSealed,
             THIS_WALLETS_INDEXER,
             read.roles
           )

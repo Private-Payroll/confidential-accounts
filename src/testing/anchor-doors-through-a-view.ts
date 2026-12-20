@@ -1,28 +1,30 @@
 /**
- * **A TEST'S ANCHOR DOORS, GIVEN THE STEP'S VIEW AS THE WALLET GIVES IT.** The
- * view is the device's own (`companyViewFor`), over a source that is the very
- * services, directory, chain and stores the test stands in: what a test makes
- * those do (a header lost, an entry dropped, a page short, a forged founding
- * record) is what the view reads and writes, and every check the view makes
- * before a write runs. The company's standing on the chain is held still here:
- * a test that moves it does so through `holders`.
+ * **A TEST'S ANCHOR DOORS, GIVEN THE STEP'S VIEW AS THE WALLET GIVES IT.** The view is the device's own over the test's
+ * stand-in services, so every check it makes before a write runs; the company's standing is held still unless `holders` moves it.
  */
+import { companyViewFor, type HeldReader, viewHeldOver } from 'vaults-web-shared/company-view.js';
 import type { HoldersStanding } from 'vaults-web-shared/company-view-probe.js';
-import { companyViewFor, viewHeldOver, type HeldReader } from 'vaults-web-shared/company-view.js';
 import type { AnchorDoors } from 'vaults-web-shared/records-anchored-here.js';
 import { recordsHeldHere } from 'vaults-web-shared/records-held-here.js';
 import type { CompanyRecordAsked, RecordSource, RecordWrite } from 'vaults-web-shared/records-source.js';
 import type { TreeKept } from 'vaults-web-shared/tree-kept-here.js';
+
 import { FOUNDING_KEY_EPOCH, stateRecordId } from '../core/founding-state.js';
 import { ROSTER_ID } from '../core/roster-record.js';
-import { toCompanyWire, type SealedCompanyRecord } from '../midnight/sealed-record-wire.js';
+import { type SealedCompanyRecord, toCompanyWire } from '../midnight/sealed-record-wire.js';
 
 /** A test's anchor doors before the step's view is opened over them. */
 export type AnchorDoorsBare = Omit<AnchorDoors, 'view'>;
 
 /** Who holds the company, as a test that does not move it reads it: the same at every check. */
 const HELD_STILL: HoldersStanding = Object.freeze({
-  seats: [], approvals: 1, adoptedVaults: [], threshold: 1, committee: [], vaultThresholds: [], policyBar: null,
+  seats: [],
+  approvals: 1,
+  adoptedVaults: [],
+  threshold: 1,
+  committee: [],
+  vaultThresholds: [],
+  policyBar: null
 });
 
 const notStoodIn = (what: string) => async (): Promise<never> => {
@@ -31,8 +33,13 @@ const notStoodIn = (what: string) => async (): Promise<never> => {
 
 /* The founding versions of the state and the roster, as the service answers an ask for every version of each. */
 const foundingAsked = (asked: readonly CompanyRecordAsked[]): boolean =>
-  asked.length === 2 && asked[0]!.kind === 'state' && asked[0]!.id === stateRecordId(FOUNDING_KEY_EPOCH) && asked[0]!.every === true
-  && asked[1]!.kind === 'roster' && asked[1]!.id === ROSTER_ID && asked[1]!.every === true;
+  asked.length === 2 &&
+  asked[0]!.kind === 'state' &&
+  asked[0]!.id === stateRecordId(FOUNDING_KEY_EPOCH) &&
+  asked[0]!.every === true &&
+  asked[1]!.kind === 'roster' &&
+  asked[1]!.id === ROSTER_ID &&
+  asked[1]!.every === true;
 
 const versionsOf = (rec: SealedCompanyRecord | null) => ({ versions: rec === null ? [] : [toCompanyWire(rec)] });
 
@@ -58,33 +65,58 @@ const sourceOf = (doors: AnchorDoorsBare): RecordSource => {
       const { state, roster } = await doors.service.foundingRecords(co);
       return [versionsOf(state), versionsOf(roster)];
     },
-    list: async (kind) => (kind === 'proposals' ? doors.service.sealedProposals(co) : notStoodIn(`the list of ${kind}`)()),
+    list: async (kind) =>
+      kind === 'proposals' ? doors.service.sealedProposals(co) : notStoodIn(`the list of ${kind}`)(),
     write,
-    account: notStoodIn('the account'), vaultRecords: notStoodIn('a vault record'), handovers: notStoodIn('a handover'),
-    vendorHandovers: notStoodIn('a vendor handover'), standing: notStoodIn('a standing'), callState: notStoodIn('the call state'),
-    vaultChain: notStoodIn('a vault on the chain'), payoutState: notStoodIn('a payout'), authority: notStoodIn('the authority'),
-    committeeChange: notStoodIn('a committee change'), vaultKeys: notStoodIn('the vault keys'),
+    account: notStoodIn('the account'),
+    vaultRecords: notStoodIn('a vault record'),
+    handovers: notStoodIn('a handover'),
+    vendorHandovers: notStoodIn('a vendor handover'),
+    standing: notStoodIn('a standing'),
+    callState: notStoodIn('the call state'),
+    vaultChain: notStoodIn('a vault on the chain'),
+    payoutState: notStoodIn('a payout'),
+    authority: notStoodIn('the authority'),
+    committeeChange: notStoodIn('a committee change')
   };
 };
 
 /** The stores the test's doors keep, as the view hands them back. */
 const storesOf = (doors: AnchorDoorsBare): Partial<TreeKept> => ({
   ...(doors.headers === undefined ? {} : { headers: doors.headers }),
-  ...(doors.checked === undefined ? {} : { checked: doors.checked }),
-  ...(doors.changes === undefined ? {} : { changes: doors.changes }),
+  ...(doors.checked === undefined ? {} : { checked: doors.checked })
 });
 
 /** `doors` with the step's view over them; `holders`, who holds the company at each check (still, unless given). */
 export const throughAView = (
-  doors: AnchorDoorsBare, holders: () => Promise<HoldersStanding> = async () => HELD_STILL,
+  doors: AnchorDoorsBare,
+  holders: () => Promise<HoldersStanding> = async () => HELD_STILL
 ): AnchorDoors => {
   /* Held, read as the device reads it with no judges of its own: the test's doors, through the view's tree and stores. */
-  const held: HeldReader = (view, asked) => recordsHeldHere({
-    ...doors, ...view.stores, tree: view.tree, manifest: view.manifest, onChain: () => view.doors.onChain(), directory: () => view.directory(),
-  }, asked);
-  const open = (from?: Parameters<typeof companyViewFor>[3]) => companyViewFor(sourceOf(doors), {
-    holders, onChain: doors.onChain, builder: { anchorHeads: (ask) => doors.builder.anchorHeads(ask) },
-    kept: () => storesOf(doors), directory: () => doors.directory(),
-  }, held, from);
+  const held: HeldReader = (view, asked) =>
+    recordsHeldHere(
+      {
+        ...doors,
+        ...view.stores,
+        tree: view.tree,
+        manifest: view.manifest,
+        onChain: () => view.doors.onChain(),
+        directory: () => view.directory()
+      },
+      asked
+    );
+  const open = (from?: Parameters<typeof companyViewFor>[3]) =>
+    companyViewFor(
+      sourceOf(doors),
+      {
+        holders,
+        onChain: doors.onChain,
+        builder: { anchorHeads: (ask) => doors.builder.anchorHeads(ask) },
+        kept: () => storesOf(doors),
+        directory: () => doors.directory()
+      },
+      held,
+      from
+    );
   return { ...doors, view: viewHeldOver(open) };
 };

@@ -1,20 +1,16 @@
-/**
- * **A DEVICE A RECOVERY MOVED BACK KEEPS THE HEADS OF THE CHAIN'S LINE, IN SEQ ORDER.**
- *
- * A device that checked batches the quorum later gave up follows the recovery back to an earlier head. What it keeps
- * then, in memory and in the browser's own database, holds the heads below the recovery's seq and then the recovery's
- * head, so a head is read at the seq of the batch that left it, and the batch a directory version was anchored with is
- * counted from the anchor the recovery made. A write from a read that never checked the kept latest head never sets it
- * back. The one to read first is "KEEPS THE HEADS BELOW THE RECOVERY'S SEQ".
- */
-import { describe, expect, it } from 'vitest';
+// A device a recovery moved back keeps the heads of the chain's line in seq order, in memory and in the browser's
+// database, and a write from a read that never checked the kept head never sets it back.
 import { IDBFactory } from 'fake-indexeddb';
+import { describe, expect, it } from 'vitest';
+
 import type { Hex } from '../../../src/core/crypto.js';
 import type { CheckedHead } from '../../../src/midnight/record-tree.js';
+import { anchorDoorsServing } from './company-view.test-support.js';
 import type { AnchorLanded } from './governed-call-builder.js';
 import { headsHere } from './held-heads-here.js';
 import { keptAfter } from './records-as-anchored.js';
-import { checkedHeadsInMemory, treeKeptHere, type CheckedHeads, type CheckedHeadsStore } from './tree-kept-here.js';
+import { type CheckedHeads, checkedHeadsInMemory, type CheckedHeadsStore } from './tree-kept-here.js';
+import { treeKeptHere } from './tree-kept-in-the-browser.js';
 
 const CO = 'acct_moved_back';
 const headOf = (seq: number): Hex => `b${seq.toString(16).padStart(63, '0')}` as Hex;
@@ -29,7 +25,7 @@ const LANDED: readonly AnchorLanded[] = [...[0, 1, 2, 3].map((s) => headOf(s)), 
   height: i + 1,
   at: 1_000 * (i + 1)
 }));
-const nothingAsked = { accountId: CO, tree: {}, builder: {} } as unknown as Parameters<typeof headsHere>[0];
+const nothingAsked = anchorDoorsServing({ accountId: CO });
 
 /** What a device keeps after checking the batches up to `last`, each kept as the held read keeps it. */
 const checkedUpTo = (last: number, from: CheckedHeads | null = null): CheckedHeads => {

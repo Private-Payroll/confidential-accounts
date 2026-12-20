@@ -1,13 +1,9 @@
 /**
- * The providers midnight-js builds, proves, balances and submits a transaction through, on the service's side.
- *
- * The company's wallet balances the shielded and unshielded legs of a transaction and signs; the fee payer the
- * service runs then adds the DUST, pays the fee and submits. The wallet and submit providers serve the ledger 9 era
- * only and say so (the proof server's provider also serves an earlier one), so midnight-js, which checks every provider
- * in the set, refuses an operation of any other era before it proves anything. The network a
- * transaction is built for, and how long it may wait to land, come from the one network record and the one intent
- * lifetime; nothing here holds a second copy of either.
- */
+ * The providers Midnight.js builds, proves, balances and submits an account's transactions through, on the service's side.
+ * The company's wallet balances its own legs and signs; the fee payer adds the DUST, pays the fee and submits.
+ */ import type { ContractModuleProvider } from '@midnight-ntwrk/compact-runtime';
+import type { ProvableCircuitId } from '@midnightntwrk/compact-js/effect/Contract';
+import type { Ledger9ContractProviders } from '@midnightntwrk/midnight-js-contracts';
 import {
   createLedger9MidnightProvider,
   createLedger9WalletProvider,
@@ -15,13 +11,16 @@ import {
   type MidnightConfig as TransactionSettings,
   type MidnightProvider,
   type MidnightProviders,
-  type WalletProvider,
+  type WalletProvider
 } from '@midnightntwrk/midnight-js-types';
-import type { ContractModuleProvider } from '@midnight-ntwrk/compact-runtime';
 import { bytesToHex } from '@noble/hashes/utils.js';
+
+import type { AccountPrivateState } from '../../contracts/src/witnesses.js';
 import { networkRecord } from '../core/networks.js';
+import type { AccountContract } from './compiled-account.js';
 import { INTENT_LIFETIME_MS } from './intent-lifetime.js';
-import type { MidnightConfig, FeeSponsor } from './ledger.js';
+import type { FeeSponsor, MidnightConfig } from './ledger.js';
+import { entryPointsAtFrom, remoteProverOfNoSecret } from './remote-prover.js';
 
 /**
  * What midnight-js stamps on every transaction it builds: the network, named by its record's key, and the intent
@@ -29,7 +28,7 @@ import type { MidnightConfig, FeeSponsor } from './ledger.js';
  */
 export const transactionSettingsFor = (network: string): TransactionSettings => ({
   networkId: networkRecord(network).id,
-  ttlSeconds: INTENT_LIFETIME_MS / 1000,
+  ttlSeconds: INTENT_LIFETIME_MS / 1000
 });
 
 /**
@@ -39,8 +38,10 @@ export const transactionSettingsFor = (network: string): TransactionSettings => 
 export const networkIdOf = (providers: { config?: { networkId?: string } }): string => {
   const id = providers.config?.networkId;
   if (typeof id !== 'string' || id === '') {
-    throw new Error('these providers name no network, so no transaction can be built with them. '
-      + 'Build them with midnightProviders, which takes the network from its record.');
+    throw new Error(
+      'these providers name no network, so no transaction can be built with them. ' +
+        'Build them with midnightProviders, which takes the network from its record.'
+    );
   }
   return id;
 };
@@ -59,37 +60,18 @@ export interface CustomerWallet {
   coinPublicKey(): string;
   encryptionPublicKey(): string;
   /**
-   * Balances the shielded and unshielded legs only, and signs. Handed the proven transaction as the ledger 9
-   * `Transaction` object; answers with the finalised transaction, which the fee payer reads from its bytes.
-   *
-   * Must NOT balance DUST. The fee payer does that, and the token kinds must not overlap: balancing a kind the other
-   * party already balanced spends twice and the node refuses it.
+   * Balances and signs the shielded and unshielded legs of the proven ledger 9 `Transaction`, never DUST:
+   * the fee payer balances that, and a kind balanced twice is spent twice and refused by the node.
    */
   balanceOwnLegs(tx: Serializable, ttl: Date): Promise<Serializable>;
-  /**
-   * Gives back the coins the company's own balance booked when no submission took them. Required, because the coins
-   * are the company's: without it a booking that was never submitted stays marked in flight on a device the service
-   * does not operate, until that wallet is resynced. Takes whatever `balanceOwnLegs` answered.
-   */
+  /** Gives back what `balanceOwnLegs` booked when no submission took it, or the company's coins stay in flight. */
   release(booking: unknown): Promise<void>;
 }
 
 /**
- * A balance and a submission sharing one record of what is booked.
- *
- * Balancing books coins and only submitting spends them, and midnight-js calls the two at different times. Anything
- * that ends an operation in between (a proof that fails, an expiry, a caller giving up) leaves the booking standing,
- * and nothing in the wallets releases a transaction that was never submitted. So the two share a record, and the
- * operation's owner calls `releaseUnspent` in a `finally`.
- *
- * There are two records because there are two wallets: the company books its own legs, the fee payer books the fee,
- * and a release reaches only the wallet that made the booking.
- *
- * One operation at a time per bundle: the callbacks carry nothing to tell one operation from another, so the
- * company's record is cleared whole on submission. Two operations driven through ONE bundle at once would have the
- * first one's submission forget the second one's booking; the answer is a bundle per operation.
- */
-export interface SponsoredProviders {
+ * A balance and a submission sharing one record of what each wallet booked, so the operation's owner can release it.
+ * One operation at a time per set: the callbacks cannot tell two operations apart. See docs for the booking model.
+ */ export interface SponsoredProviders {
   walletProvider: WalletProvider;
   midnightProvider: MidnightProvider;
   /**
@@ -101,9 +83,11 @@ export interface SponsoredProviders {
 
 const ledger9 = () => import('@midnightntwrk/ledger-v9');
 
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
+
 /** The bytes of a transaction a wallet answered with, refused by name when the answer is not a transaction. */
 const bytesOf = (answer: unknown, who: string): Uint8Array => {
-  const serialize = (answer as { serialize?: unknown } | null)?.serialize;
+  const serialize: unknown = isRecord(answer) ? answer.serialize : undefined;
   if (typeof serialize !== 'function') {
     throw new Error(`${who} answered with something that is not a transaction, so nothing was submitted.`);
   }
@@ -129,21 +113,19 @@ export const sponsoredProviders = (customer: CustomerWallet, sponsor: FeeSponsor
       const deadline = ttl ?? new Date(Date.now() + INTENT_LIFETIME_MS);
       const { Transaction } = await ledger9();
       const ownLegsBalanced = await customer.balanceOwnLegs(tx.deserialize({ v9: Transaction }), deadline);
-      /*
-       * From here the company's coins are booked. A throw inside `balanceOwnLegs` is that method's own to release;
-       * a throw after it is covered by this record.
-       */
+      // Booked from here: a throw inside `balanceOwnLegs` is its own to release, a throw after it this record's.
       ownBookings.add(ownLegsBalanced);
       let finalised: unknown;
       try {
         finalised = await sponsor.addFeeAndFinalise(ownLegsBalanced, deadline);
       } catch (e) {
-        /*
-         * The fee payer has released its own booking inside its own method; this releases the company's. A release
-         * that also fails is not reported in place of the failure that caused it, which names what happened.
-         */
+        // The fee payer released its own booking; this releases the company's, keeping the first failure as the one thrown.
         ownBookings.delete(ownLegsBalanced);
-        try { await customer.release(ownLegsBalanced); } catch { /* the fee payer's failure is the one rethrown */ }
+        try {
+          await customer.release(ownLegsBalanced);
+        } catch {
+          /* the fee payer's failure is the one rethrown */
+        }
         throw e;
       }
       /* Recorded after the call returns: a throw inside it is the fee payer's own to release. */
@@ -152,29 +134,25 @@ export const sponsoredProviders = (customer: CustomerWallet, sponsor: FeeSponsor
         bytes = bytesOf(finalised, 'the fee payer');
       } catch (e) {
         /* An answer that cannot be submitted still booked the fee; the company's booking stays in its record. */
-        try { await sponsor.release(finalised); } catch { /* the refusal of the answer is the failure rethrown */ }
+        try {
+          await sponsor.release(finalised);
+        } catch {
+          /* the refusal of the answer is the failure rethrown */
+        }
         throw e;
       }
       outstanding.set(bytesToHex(bytes), finalised);
       return bytes;
-    },
+    }
   });
 
   const midnightProvider = createLedger9MidnightProvider(async (tx) => {
     const key = bytesToHex(tx.serialize());
     const booked = outstanding.get(key);
-    /*
-     * Forgotten BEFORE the submission: from here the fee payer's own `submit` owns this booking, including its
-     * release if the submission throws. Forgetting it afterwards would leave two layers each releasing the same coins,
-     * against a transaction the node may already have accepted.
-     */
+    // Forgotten before the submission: from here the fee payer's `submit` owns the booking and its release.
     outstanding.delete(key);
-    /*
-     * The company's bookings go too, because the submitted transaction carries its legs and spends them. On a
-     * submission that throws they are forgotten, not released: a throw is no proof the transaction did not land, and
-     * releasing after a landing clears the pending entry the company's wallet would repair itself from. What it costs
-     * is a company whose coins stay marked in flight until its wallet resyncs.
-     */
+    // Forgotten, never released, even when the submission throws: a throw is no proof it did not land, and a release
+    // after a landing clears the pending entry the company's wallet repairs itself from.
     ownBookings.clear();
     const ref = await sponsor.submit(booked ?? tx);
     return ref.ref;
@@ -185,29 +163,29 @@ export const sponsoredProviders = (customer: CustomerWallet, sponsor: FeeSponsor
     midnightProvider,
 
     async releaseUnspent() {
-      /*
-       * Each booking on its own, and only what was released is forgotten: a release that is refused stays in the
-       * record, the only place a later attempt can find it. Not rethrown, because this runs on a path that has
-       * usually already failed and that failure is the one naming what happened. The fee payer's first, then the
-       * company's: the outer booking let go before the inner one.
-       */
+      // Only what was released is forgotten, so a refused release can be tried again; not rethrown, since this runs
+      // on a path that already failed. The fee payer's booking goes first, being the outer one.
       let released = 0;
       for (const [key, booking] of [...outstanding]) {
         try {
           await sponsor.release(booking);
           outstanding.delete(key);
           released += 1;
-        } catch { /* kept in the record for a later attempt, for the reason above */ }
+        } catch {
+          /* kept in the record for a later attempt, for the reason above */
+        }
       }
       for (const booking of [...ownBookings]) {
         try {
           await customer.release(booking);
           ownBookings.delete(booking);
           released += 1;
-        } catch { /* kept in the record for a later attempt; these are the company's coins */ }
+        } catch {
+          /* kept in the record for a later attempt; these are the company's coins */
+        }
       }
       return released;
-    },
+    }
   };
 };
 
@@ -217,6 +195,8 @@ export interface ContractProviderBundle {
   config: Pick<MidnightConfig, 'networkId' | 'proverUrl' | 'indexerUrl' | 'indexerWsUrl'>;
   /** Where the compiled contract's circuits and keys live. */
   artifactsPath: string;
+  /** The SHA-256 of the release's manifest for those artefacts; when set, artefacts certified by any other manifest are refused. */
+  expectedManifestHash?: string;
   /** Names the store the private state of this account is kept in. */
   privateStateId: string;
   /** Encrypts the private state store at rest. */
@@ -226,6 +206,9 @@ export interface ContractProviderBundle {
    * account (`accountModuleFor`), and an account's carries none, because no account circuit calls another contract.
    */
   contractModules?: ContractModuleProvider;
+
+  /** Declares the prover at `config.proverUrl` this machine's own, so it may prove a call carrying its secrets. */
+  proverIsThisMachine?: true;
 }
 
 export interface ProviderBundle extends ContractProviderBundle {
@@ -234,69 +217,64 @@ export interface ProviderBundle extends ContractProviderBundle {
   sponsor: FeeSponsor;
 }
 
+/** The account contract's provider set, as Midnight.js types it for the account's circuits and private state. */
+export type AccountProviders = Ledger9ContractProviders<AccountContract>;
+
 /** A provider set without the two members that balance and submit, which depend on who pays. */
-export type ContractProviders = Omit<MidnightProviders, 'walletProvider' | 'midnightProvider'>;
+export type ContractProviders = Omit<AccountProviders, 'walletProvider' | 'midnightProvider'>;
 
 /** The provider set, with the release of whatever an abandoned operation left booked. */
-export type ServiceProviders = MidnightProviders & Pick<SponsoredProviders, 'releaseUnspent'>;
+export type ServiceProviders = AccountProviders & Pick<SponsoredProviders, 'releaseUnspent'>;
 
-/**
- * The indexer's public data provider at `indexer`, in the form 5.0.0 prefers (its options object; the positional form
- * is deprecated and kept only for backward compatibility). Every provider set reads the chain through this, and so
- * does anything that only reads a contract's public state.
- */
+/** The indexer's public data provider at `indexer`, through its options object; every provider set reads the chain here. */
 export async function publicDataProviderAt(
-  indexer: Pick<MidnightConfig, 'indexerUrl' | 'indexerWsUrl'>,
+  indexer: Pick<MidnightConfig, 'indexerUrl' | 'indexerWsUrl'>
 ): Promise<MidnightProviders['publicDataProvider']> {
   const { indexerPublicDataProvider } = await import('@midnightntwrk/midnight-js-indexer-public-data-provider');
   return indexerPublicDataProvider({ queryURL: indexer.indexerUrl, subscriptionURL: indexer.indexerWsUrl });
 }
 
 /**
- * Builds the members of a provider set that do not depend on who pays: the transaction settings, the circuits'
- * keys, the proof server, the private state store and the indexer. Imported dynamically, so loading this module
- * (and checking its types) needs no node, no indexer and no proof server.
+ * Builds the members of a provider set that do not depend on who pays.
+ * Imported when called, so loading this module needs no node, indexer or proof server.
  */
 export async function contractProviders(b: ContractProviderBundle): Promise<ContractProviders> {
-  const [
-    { NodeZkConfigProvider },
-    { httpClientProofProvider },
-    { levelPrivateStateProvider },
-    publicDataProvider,
-  ] = await Promise.all([
-    import('@midnightntwrk/midnight-js-node-zk-config-provider'),
-    import('@midnightntwrk/midnight-js-http-client-proof-provider'),
-    import('@midnightntwrk/midnight-js-level-private-state-provider'),
-    publicDataProviderAt(b.config),
-  ]);
+  const [{ NodeZkConfigProvider }, { httpClientProofProvider }, { levelPrivateStateProvider }, publicDataProvider] =
+    await Promise.all([
+      import('@midnightntwrk/midnight-js-node-zk-config-provider'),
+      import('@midnightntwrk/midnight-js-http-client-proof-provider'),
+      import('@midnightntwrk/midnight-js-level-private-state-provider'),
+      publicDataProviderAt(b.config)
+    ]);
 
-  const zkConfigProvider = new NodeZkConfigProvider(b.artifactsPath);
+  const zkConfigProvider = new NodeZkConfigProvider<ProvableCircuitId<AccountContract>>(b.artifactsPath, {
+    expectedManifestHash: b.expectedManifestHash
+  });
 
+  const prover = httpClientProofProvider({ url: b.config.proverUrl, zkConfigProvider });
   return {
     config: transactionSettingsFor(b.config.networkId),
     zkConfigProvider,
-    proofProvider: httpClientProofProvider({ url: b.config.proverUrl, zkConfigProvider }),
+    proofProvider:
+      b.proverIsThisMachine === true ? prover : remoteProverOfNoSecret(prover, entryPointsAtFrom(publicDataProvider)),
     /* The signer's own private state stays on this machine; nothing in it is sent. */
-    privateStateProvider: levelPrivateStateProvider({
+    privateStateProvider: levelPrivateStateProvider<string, AccountPrivateState>({
       accountId: b.privateStateId,
       privateStateStoreName: b.privateStateId,
-      privateStoragePasswordProvider: b.storagePassword,
+      privateStoragePasswordProvider: b.storagePassword
     }),
     publicDataProvider,
-    ...(b.contractModules === undefined ? {} : { contractModuleProvider: b.contractModules }),
+    ...(b.contractModules === undefined ? {} : { contractModuleProvider: b.contractModules })
   };
 }
 
-/**
- * Builds the service's provider set: the company's wallet balances its own legs and the fee payer adds the fee and
- * submits.
- */
+/** Builds the service's provider set: the company's wallet balances its own legs, the fee payer adds the fee and submits. */
 export async function midnightProviders(b: ProviderBundle): Promise<ServiceProviders> {
   const pair = sponsoredProviders(b.customer, b.sponsor);
   return {
     ...(await contractProviders(b)),
     walletProvider: pair.walletProvider,
     midnightProvider: pair.midnightProvider,
-    releaseUnspent: pair.releaseUnspent,
+    releaseUnspent: pair.releaseUnspent
   };
 }

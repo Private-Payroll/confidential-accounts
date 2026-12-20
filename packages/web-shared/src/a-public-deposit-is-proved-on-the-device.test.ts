@@ -1,59 +1,42 @@
-/**
- * **A PUBLIC DEPOSIT IS PROVED FOR REAL ON THE DEVICE, THROUGH THE WORKER THE PAGE STARTS, ON ONE THREAD AND ON TWO.**
- *
- * The worker's own entry (`startVaultWorker`) runs over the origin's own artefact routes, with the vault's real
- * compiled contract and the real proving keys and public parameters, and the page asks it for a public deposit
- * (`depositUnshielded`, which needs one small proof; the vault's `retire` is small too, but the public deposit is the page's own path). The proof is real: the
- * prover checks what it makes against the verifier key it is handed. Nothing is sent anywhere. The vault is a fresh
- * deploy given a started state, because a vault fresh from its deploy is not yet started.
- *
- * Facts come from the compiled contract and its keys on disk, never from the service: the served files are checked
- * by the device against this build's own digests, so a key the service alters by one byte must be refused by name
- * before anything is proved or kept.
- *
- * **WHAT THIS DOES NOT SHOW**: that the chain accepts the proof (the ledger this repository installs verifies no
- * contract proof, and the last tests here pin exactly that), the wallet's balancing of the deposit, or any chain.
- *
- * Needs every verifier key on disk (`npm run compact:vault -- --full` builds them), the `depositUnshielded` proving
- * key and circuit, and the public parameters for size 9, whose digest is Midnight's published one
- * (`npx tsx scripts/fetch-proving-parameters.ts` fetches and checks them). Where the checks have built the keys
- * (`KEYS_MUST_BE_BUILT`), a missing input is a failure and never a stand-down. The transaction
- * checked here is the page's own unproven deposit, which holds one proof; the person's wallet adds its own later.
- */
-import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+/** A public deposit is proved for real on the device, through the worker the page starts, on one thread and on two; the
+ * served keys are checked against this build's digests and nothing is sent anywhere. */
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
+import type { Server } from 'node:http';
 import { join } from 'node:path';
 import { Worker as ThreadWorker } from 'node:worker_threads';
-import type { AddressInfo } from 'node:net';
-import type { Server } from 'node:http';
-import express from 'express';
-import { IDBFactory } from 'fake-indexeddb';
-import * as L from '@midnightntwrk/ledger-v9';
+
 import * as runtime from '@midnight-ntwrk/compact-runtime';
 import { CompiledContract } from '@midnightntwrk/compact-js';
+import * as L from '@midnightntwrk/ledger-v9';
 import * as contracts from '@midnightntwrk/midnight-js-contracts';
-import { contractCallsOf } from './contract-call-built.js';
-import { transactionSettingsFor } from '../../../src/midnight/providers.js';
-import { accountModuleFor } from '../../../src/midnight/contract-modules.js';
 import { NodeZkConfigProvider } from '@midnightntwrk/midnight-js-node-zk-config-provider';
 import * as midnightTypes from '@midnightntwrk/midnight-js-types';
 import { createLedger9ProofProvider, LedgerTransaction } from '@midnightntwrk/midnight-js-types';
+import express from 'express';
+import { IDBFactory } from 'fake-indexeddb';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+
 import * as vaultModule from '../../../contracts/managed-vault/contract/index.js';
+import { keysOnDisk, provingKeysHere } from '../../../contracts/test/keys-on-disk.js';
+import { accountModuleFor } from '../../../src/midnight/contract-modules.js';
+import { transactionSettingsFor } from '../../../src/midnight/providers.js';
+import { fileKeyMaterialSource, wasmProofProvider } from '../../../src/midnight/wasm-proving.js';
+import { publishedByMidnight } from '../../../src/server/proving-parameters.js';
+import { vaultArtefactPlaces, vaultArtefactRoutes } from '../../../src/server/vault-artefacts.js';
+import { aVaultStartedAs } from '../../../src/testing/a-vault-started-here.js';
+import { contractCallsOf } from './contract-call-built.js';
+import { whyNotTheDepositBuilt } from './deposit-as-built.js';
 import {
   buildPublicDeposit,
   buildVaultDeploy,
   readTransaction,
-  whyNotOnlyThisPublicDeposit,
-  type VaultBuilderDeps
+  type VaultBuilderDeps,
+  whyNotOnlyThisPublicDeposit
 } from './vault-builder.js';
-import { whyNotTheDepositBuilt } from './vault-private-deposit.js';
+import { type ProofWorkerLike, provingOnWorkers } from './vault-proof-workers.js';
+import type { VaultAsk } from './vault-worker-client.js';
 import { startVaultWorker } from './vault-worker-entry.js';
-import { provingOnWorkers } from './vault-proof-workers.js';
-import { vaultArtefactPlaces, vaultArtefactRoutes } from '../../../src/server/vault-artefacts.js';
-import { publishedByMidnight } from '../../../src/server/proving-parameters.js';
-import { fileKeyMaterialSource, wasmProofProvider } from '../../../src/midnight/wasm-proving.js';
-import { keysOnDisk } from '../../../contracts/test/keys-on-disk.js';
 
 const ROOT = join(import.meta.dirname, '..', '..', '..');
 const PLACES = vaultArtefactPlaces(ROOT, process.env);
@@ -72,10 +55,12 @@ const FILES = {
   ir: `zkir/${CIRCUIT}.bzkir`
 } as const;
 
-/** Why the real prover cannot run here, or null. Checks the files the one circuit needs and the published digest of its parameters. */
-const whyNotHere = (): string | null => {
-  const keys = keysOnDisk();
-  if (!keys.ok) return keys.why;
+const KEYS_ON_DISK = provingKeysHere();
+if (!KEYS_ON_DISK)
+  console.log(`  NOT CHECKED HERE: a public deposit was not proved on the device, because ${keysOnDisk().why}`);
+
+/** What a keyed run lacks to prove for real, or null: the files the one circuit needs and its parameters as published. */
+const missingHere = (): string | null => {
   for (const file of Object.values(FILES)) if (!existsSync(placeOf(file))) return `${placeOf(file)} is missing`;
   const params = join(PLACES.params, PARAMETERS);
   if (!existsSync(params)) return `${params} is missing`;
@@ -83,23 +68,25 @@ const whyNotHere = (): string | null => {
     return `${params} is not the file Midnight publishes`;
   return null;
 };
-const WHY_NOT = whyNotHere();
-const CAN_PROVE_HERE = WHY_NOT === null;
-if (WHY_NOT !== null)
-  console.log(`  NOT CHECKED HERE: a public deposit was not proved on the device, because ${WHY_NOT}`);
+
+/** What a proof thread tells the page, as the page's own proving code hears it. */
+type ToldByAThread = ProofWorkerLike['addEventListener'] extends {
+  (type: 'message', listener: infer Heard): void;
+  (type: 'error', listener: never): void;
+}
+  ? Heard
+  : never;
 
 /** The same thread the page spawns, run as a node thread. It counts what it was built for and what it was told. */
-const threads: Array<{ readonly told: Array<{ op?: string }> }> = [];
-class ThreadOnNode {
+const threads: { readonly told: { op?: string }[] }[] = [];
+class ThreadOnNode implements ProofWorkerLike {
   private readonly worker: ThreadWorker;
-  readonly told: Array<{ op?: string }> = [];
+  readonly told: { op?: string }[] = [];
   constructor(_url: unknown, _options?: unknown) {
     threads.push(this);
     const entry = JSON.stringify(`file://${join(ROOT, 'packages/web-shared/src/vault-proof-worker-entry.ts')}`);
-    // The entry talks to a worker scope; a node thread has `parentPort`. The scope is the thread's own global with
-    // the two worker calls on top, so it carries everything else a browser's worker scope has, and `crypto`, which
-    // the proving code reads its randomness from, is set on it directly: node's own reads only off the global. The entry is TypeScript importing by `.js` names, as the page's
-    // bundler serves it, so the thread loads it through the repository's TypeScript loader first.
+    // A worker scope over the thread's own global, `crypto` set on it because the prover reads randomness there; the
+    // entry is TypeScript, so the thread registers the repository's TypeScript loader before importing it.
     this.worker = new ThreadWorker(
       `const { parentPort } = require('node:worker_threads');
 require(require.resolve('tsx/esm/api', { paths: [${JSON.stringify(ROOT)}] })).register();
@@ -114,8 +101,11 @@ import(${entry});`,
     this.told.push(message);
     this.worker.postMessage(message);
   }
-  addEventListener(type: string, listener: (e: unknown) => void): void {
-    if (type === 'message') this.worker.on('message', (data) => listener({ data }));
+  addEventListener(
+    ...[type, listener]: ['message', ToldByAThread] | ['error', (event: { message?: string }) => void]
+  ): void {
+    if (type === 'message')
+      this.worker.on('message', (data: Parameters<ToldByAThread>[0]['data']) => listener({ data }));
     else this.worker.on('error', (e: Error) => listener({ message: e.message }));
   }
   terminate(): void {
@@ -134,11 +124,15 @@ type Posted = {
   ask?: string;
 };
 
-describe.skipIf(!CAN_PROVE_HERE)(
-  'A PUBLIC DEPOSIT IS PROVED FOR REAL ON THE DEVICE [needs contracts/managed-vault/keys and the bls_midnight_2p9 public parameter file; `npm run compact` then `npm run compact:vault -- --full` build the keys, `npx tsx scripts/fetch-proving-parameters.ts` fetches the file]',
+describe.skipIf(!KEYS_ON_DISK)(
+  'A PUBLIC DEPOSIT IS PROVED FOR REAL ON THE DEVICE [needs contracts/managed-vault/keys and the bls_midnight_2p9 public parameter file; `npm run compact` then `npm run compact:vault -- --full` build the keys, `npx tsx scripts/fetch-proving-parameters.ts --every-compiled-circuit` fetches the file]',
   () => {
+    beforeAll(() => {
+      const missing = missingHere();
+      if (missing !== null) throw new Error(`a public deposit cannot be proved on the device: ${missing}`);
+    });
     const zk = new NodeZkConfigProvider(PLACES.compiled);
-    const compiled = CompiledContract.make('Vault', (vaultModule as any).Contract).pipe(
+    const compiled = CompiledContract.make('Vault', vaultModule.Contract).pipe(
       CompiledContract.withWitnesses({
         noteToSpend: () => {
           throw new Error('a deposit spends no note');
@@ -146,12 +140,12 @@ describe.skipIf(!CAN_PROVE_HERE)(
         nonceSecret: () => {
           throw new Error('a deposit spends no note');
         }
-      } as never)
+      })
     );
-    const baseDeps = (): Omit<VaultBuilderDeps, 'prove'> =>
+    const baseDeps = () =>
       ({
         ledger: L,
-        runtimeState: (runtime as any).ContractState,
+        runtimeState: runtime.ContractState,
         compiled,
         zkConfig: zk,
         network: NET,
@@ -163,11 +157,11 @@ describe.skipIf(!CAN_PROVE_HERE)(
           settingsFor: transactionSettingsFor,
           accountModuleFor
         })
-      }) as never;
+      }) satisfies Omit<VaultBuilderDeps, 'prove'>;
     const parameters = L.LedgerParameters.initialParameters().serialize();
 
     let vault: string;
-    let deployTx: any;
+    let deployTx: L.Transaction<L.SignatureEnabled, L.PreProof, L.PreBinding>;
     let startedState: Uint8Array;
     let server: Server;
     let port: number;
@@ -175,40 +169,16 @@ describe.skipIf(!CAN_PROVE_HERE)(
     let tamper: ((path: string) => Uint8Array | null) | null = null;
 
     beforeAll(async () => {
-      const built = await buildVaultDeploy({ ...baseDeps(), prove: async (tx: any) => tx } as VaultBuilderDeps, {
-        account: ACCOUNT
-      });
+      const built = await buildVaultDeploy({ ...baseDeps(), prove: async (tx) => tx }, { account: ACCOUNT });
       vault = built.vault;
       deployTx = L.Transaction.deserialize('signature', 'pre-proof', 'pre-binding', built.proven);
-      const deployed: any = L.ContractState.deserialize(
-        deployTx.intents.values().next().value.actions[0].initialState.serialize()
-      );
-      const fields = deployed.data.state.asArray();
-      const held = (vaultModule as any).pureCircuits.secretCommitmentOf(
+      const held = vaultModule.pureCircuits.secretCommitmentOf(
         Buffer.from(vault, 'hex'),
         Buffer.from('51'.repeat(31) + '00', 'hex')
       );
-      const bytes32 = new (runtime as any).CompactTypeBytes(32);
-      const aligned = (b: Uint8Array) => ({ value: bytes32.toValue(b), alignment: bytes32.alignment() });
-      let next = (L as any).StateValue.newArray();
-      fields.forEach((f: unknown, i: number) => {
-        next = next.arrayPush(
-          i === 5
-            ? (L as any).StateValue.newCell({ value: [held], alignment: fields[5].asCell().alignment })
-            : i === 7
-              ? (L as any).StateValue.newMap(
-                  fields[7]
-                    .asMap()
-                    .insert(
-                      aligned((vaultModule as any).pureCircuits.copiesWrittenKey()),
-                      (L as any).StateValue.newCell(aligned(held))
-                    )
-                )
-              : f
-        );
-      });
-      deployed.data = new (L as any).ChargedState(next);
-      startedState = deployed.serialize();
+      const deploy = [...(deployTx.intents?.values() ?? [])][0]?.actions[0];
+      if (!(deploy instanceof L.ContractDeploy)) throw new Error('the vault deploy carries no deploy');
+      startedState = await aVaultStartedAs(deploy.initialState.serialize(), held);
 
       const app = express();
       app.use((req, res, nxt) => {
@@ -224,7 +194,9 @@ describe.skipIf(!CAN_PROVE_HERE)(
       server = await new Promise<Server>((resolve) => {
         const s = app.listen(0, '127.0.0.1', () => resolve(s));
       });
-      port = (server.address() as AddressInfo).port;
+      const address = server.address();
+      if (address === null || typeof address === 'string') throw new Error('the artefact server listens on no port');
+      port = address.port;
     }, 60_000);
     afterAll(async () => {
       await new Promise((r) => server.close(r));
@@ -243,17 +215,17 @@ describe.skipIf(!CAN_PROVE_HERE)(
     const ask = async (how: { threads: boolean; state?: Uint8Array }) => {
       const posted: Posted[] = [];
       const idb = new IDBFactory();
-      let listener: ((e: { data: unknown }) => void) | undefined;
-      const scope: any = {
+      let listener: ((e: { readonly data: VaultAsk }) => void) | undefined;
+      const scope = {
         indexedDB: idb,
         crypto: globalThis.crypto,
         console,
         navigator: { hardwareConcurrency: 2 },
-        fetch: (url: string, init?: unknown) => fetch(`http://127.0.0.1:${port}${url}`, init as never),
+        fetch: (url: string, init?: RequestInit) => fetch(`http://127.0.0.1:${port}${url}`, init),
         postMessage: (m: Posted) => {
           posted.push(m);
         },
-        addEventListener: (_type: string, l: (e: { data: unknown }) => void) => {
+        addEventListener: (_type: 'message', l: (e: { readonly data: VaultAsk }) => void) => {
           listener = l;
         },
         ...(how.threads ? { Worker: ThreadOnNode } : {})
@@ -303,39 +275,45 @@ describe.skipIf(!CAN_PROVE_HERE)(
         };
       });
 
-    const proven = (b64: string | undefined) =>
-      L.Transaction.deserialize('signature', 'proof', 'pre-binding', Buffer.from(b64!, 'base64')) as any;
-    const callOf = (tx: any) => [...tx.intents.values()].flatMap((i: any) => i.actions);
-    const proofBytesOf = (tx: any): Uint8Array => callOf(tx)[0].proof.serialize();
+    type Proved = L.Transaction<L.SignatureEnabled, L.Proof, L.PreBinding>;
+    const provedFrom = (bytes: Uint8Array): Proved =>
+      L.Transaction.deserialize<L.SignatureEnabled, L.Proof, L.PreBinding>('signature', 'proof', 'pre-binding', bytes);
+    const proven = (b64: string | undefined): Proved => provedFrom(Buffer.from(b64!, 'base64'));
+    const actionsOf = (tx: Proved) => [...(tx.intents?.values() ?? [])].flatMap((i) => i.actions);
+    const firstCallOf = (tx: Proved): L.ContractCall<L.Proof> => {
+      const call = actionsOf(tx)[0];
+      if (!(call instanceof L.ContractCall)) throw new Error('the transaction opens with no contract call');
+      return call;
+    };
+    const proofBytesOf = (tx: Proved): Uint8Array => firstCallOf(tx).proof.serialize();
 
     /** What a proved public deposit must be: one call to the vault's public deposit, a real proof, no offer, the token and amount asked. */
     const expectAPublicDeposit = (b64: string | undefined) => {
       const tx = proven(b64);
-      const calls = callOf(tx);
-      expect(tx.intents.size, 'one intent').toBe(1);
+      const calls = actionsOf(tx);
+      expect(tx.intents?.size, 'one intent').toBe(1);
       expect(calls, 'one call').toHaveLength(1);
-      const entry = calls[0].entryPoint;
-      expect(entry instanceof Uint8Array ? new TextDecoder().decode(entry) : String(entry)).toBe(CIRCUIT);
-      expect(String(calls[0].address).toLowerCase()).toBe(vault);
+      const call = firstCallOf(tx);
+      const entry = call.entryPoint;
+      expect(entry instanceof Uint8Array ? new TextDecoder().decode(entry) : entry).toBe(CIRCUIT);
+      expect(call.address.toLowerCase()).toBe(vault);
       expect(tx.guaranteedOffer, 'no private money moves').toBeUndefined();
       expect(tx.fallibleOffer, 'no private money moves').toBeUndefined();
-      for (const intent of tx.intents.values()) {
+      for (const intent of tx.intents?.values() ?? []) {
         expect(intent.dustActions, "the page's deposit carries no fee proof of its own").toBeUndefined();
         expect(intent.guaranteedUnshieldedOffer, "the page's deposit moves no public money of its own").toBeUndefined();
       }
       expect(proofBytesOf(tx).length, 'a proof is there').toBeGreaterThan(1000);
       expect(whyNotOnlyThisPublicDeposit(tx.eraseProofs(), { vault, token: TOKEN, amount: AMOUNT })).toBeNull();
       /* RED WHEN: the page's reader of a proved deposit, or its check of what the wallet hands back, refuses the real deposit it built. */
-      const read = readTransaction({ ledger: L } as never, Buffer.from(b64!, 'base64'));
+      const read = readTransaction({ ledger: L }, Buffer.from(b64!, 'base64'));
       expect(read?.publicTakes, 'the real deposit takes in the token and amount').toEqual([
         { address: vault, entryPoint: CIRCUIT, colour: TOKEN.toLowerCase(), amount: AMOUNT.toString() }
       ]);
-      expect(
-        whyNotTheDepositBuilt(read, read, { vault: vault as never, token: TOKEN as never, amount: AMOUNT })
-      ).toBeNull();
-      expect(
-        whyNotTheDepositBuilt(read, read, { vault: vault as never, token: TOKEN as never, amount: AMOUNT + 1n })
-      ).toMatch(/exactly this token and amount/);
+      expect(whyNotTheDepositBuilt(read, read, { vault, token: TOKEN, amount: AMOUNT })).toBeNull();
+      expect(whyNotTheDepositBuilt(read, read, { vault, token: TOKEN, amount: AMOUNT + 1n })).toMatch(
+        /exactly this token and amount/
+      );
       return tx;
     };
 
@@ -348,7 +326,8 @@ describe.skipIf(!CAN_PROVE_HERE)(
 
     /** The deposit's three files and its parameters, each kept under the digest this build knows it by. */
     const expectKeptUnderThisBuildsDigests = async (idb: IDBFactory) => {
-      const vk = (vaultModule as any).expectedVk[CIRCUIT] as string;
+      const vk = vaultModule.expectedVk[CIRCUIT];
+      if (vk === undefined) throw new Error(`this build carries no digest for ${CIRCUIT}`);
       const kept = await filedIn(idb);
       expect(
         kept,
@@ -414,23 +393,27 @@ describe.skipIf(!CAN_PROVE_HERE)(
       await buildPublicDeposit(
         {
           ...baseDeps(),
-          prove: async (tx: any) => {
+          prove: async (tx) => {
             bytes = tx.serialize();
             return { serialize: () => new Uint8Array(1) };
           }
-        } as VaultBuilderDeps,
+        },
         { vault, token: TOKEN, amount: AMOUNT, state, parameters }
       );
       return bytes!;
     };
     const fresh = (bytes: Uint8Array) =>
-      L.Transaction.deserialize('signature', 'pre-proof', 'pre-binding', bytes) as any;
+      L.Transaction.deserialize<L.SignatureEnabled, L.PreProof, L.PreBinding>(
+        'signature',
+        'pre-proof',
+        'pre-binding',
+        bytes
+      );
     /* A proof provider takes the sealed handle of an unproven transaction and answers the sealed handle of the proven one. */
     const sealed = (bytes: Uint8Array) => LedgerTransaction.seal('v9', 'Unproven', fresh(bytes));
-    const opened = (handle: { deserialize(as: { v9: typeof L.Transaction }): unknown }) =>
-      handle.deserialize({ v9: L.Transaction }) as any;
+    const opened = (handle: LedgerTransaction<'Unbound'>) => handle.deserialize({ v9: L.Transaction });
     const material = () => fileKeyMaterialSource(PLACES.compiled, PLACES.params);
-    const spawnNodeThread = () => new ThreadOnNode(undefined) as never;
+    const spawnNodeThread = (): ProofWorkerLike => new ThreadOnNode(undefined);
 
     it('the same unproven deposit proves to the same transaction on one thread and on two', async () => {
       const unproven = await unprovenDeposit();
@@ -444,7 +427,7 @@ describe.skipIf(!CAN_PROVE_HERE)(
         ['one thread', oneThread],
         ['two threads', twoThreads]
       ] as const) {
-        const again = L.Transaction.deserialize('signature', 'proof', 'pre-binding', tx.serialize()) as any;
+        const again = provedFrom(tx.serialize());
         expect(
           Buffer.from(again.eraseProofs().serialize()).equals(erased),
           `RED WHEN: ${how} proves a different transaction from the one it was handed`
@@ -511,12 +494,7 @@ describe.skipIf(!CAN_PROVE_HERE)(
         })
       );
       const bytes = Buffer.from(run.answer!.tx!, 'base64');
-      const checks = (b: Uint8Array) =>
-        (L.Transaction.deserialize('signature', 'proof', 'pre-binding', b) as any).wellFormed(
-          ledger,
-          strictness,
-          new Date()
-        );
+      const checks = (b: Uint8Array) => provedFrom(b).wellFormed(ledger, strictness, new Date());
       expect(() => checks(bytes), 'the honest deposit is well formed against its deployed vault').not.toThrow();
       const proof = proofBytesOf(proven(run.answer!.tx));
       const piece = (from: number) => bytes.indexOf(Buffer.from(proof.subarray(from, from + 32)));
@@ -581,14 +559,14 @@ describe.skipIf(!CAN_PROVE_HERE)(
 
     describe("a vault whose deposit circuit is not this build's is refused before anything is fetched for the proof", () => {
       const otherCircuit = async () => {
-        const state: any = L.ContractState.deserialize(startedState);
+        const state = L.ContractState.deserialize(startedState);
         const operation = new L.ContractOperation();
         operation.verifierKey = Uint8Array.from(readFileSync(placeOf('keys/payoutUnshielded.verifier')));
         state.setOperation(CIRCUIT, operation);
-        return state.serialize() as Uint8Array;
+        return state.serialize();
       };
       for (const onThreads of [false, true]) {
-        it(`${onThreads ? 'a second thread' : "the page's thread"} refuses a vault whose deposit circuit is not this build\'s`, async () => {
+        it(`${onThreads ? 'a second thread' : "the page's thread"} refuses a vault whose deposit circuit is not this build's`, async () => {
           const run = await ask({ threads: onThreads, state: await otherCircuit() });
           expect(run.answer?.ok, "RED WHEN: a deposit is proved for a vault whose circuit is not this build's").toBe(
             false
@@ -607,24 +585,6 @@ describe.skipIf(!CAN_PROVE_HERE)(
           expect(run.threads.flatMap((t) => t.told.map((m) => m.op))).not.toContain('prove');
         }, 120_000);
       }
-    });
-  }
-);
-
-/*
- * **WHERE THE CHECKS HAVE BUILT THE KEYS, THE REAL PROVER MUST RUN.** The deposit above stands down, and passes, when
- * a key or the size 9 parameter file is missing, so a job that failed to put either in place would pass with nothing
- * proved. The job that builds the keys sets KEYS_MUST_BE_BUILT, and there a stand-down is a failure naming what is
- * missing.
- */
-const KEYS_MUST_BE_BUILT = (process.env.KEYS_MUST_BE_BUILT ?? '') !== '';
-
-describe.skipIf(!KEYS_MUST_BE_BUILT)(
-  'where the checks built the keys, a public deposit is proved for real [needs KEYS_MUST_BE_BUILT, which the job that builds the keys sets; the bls_midnight_2p9 public parameter file comes from `npx tsx scripts/fetch-proving-parameters.ts`]',
-  () => {
-    /* RED WHEN: the keys or the size 9 parameter file are missing or not the published ones, which would stand the real prover down green. */
-    it('the keys and the size 9 public parameter file are in place', () => {
-      expect(WHY_NOT, `the real prover cannot run here: ${WHY_NOT}`).toBeNull();
     });
   }
 );

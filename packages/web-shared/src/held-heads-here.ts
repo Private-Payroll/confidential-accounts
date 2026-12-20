@@ -1,23 +1,20 @@
 /**
- * **WHAT THE ANCHORED HISTORY SAYS AT EACH BATCH, READ ON THIS DEVICE**: the
- * head each batch left, the seats each header's holders name, and the
- * company's directory as anchored, version by version. One read of the
- * company's records (`recordsHeldHere`) builds each once and asks it as it
- * checks.
+ * What the anchored history says at each batch, read on this device: the head each batch left, the seats each
+ * header's holders name, and the company's directory as anchored.
  */
 import type { Hex } from '../../../src/core/crypto.js';
-import { EMPTY_HEAD, type BatchHolders } from '../../../src/midnight/record-manifest.js';
+import { type BatchHolders, EMPTY_HEAD } from '../../../src/midnight/record-manifest.js';
 import {
   HEADERS_AT_ONCE,
   headStepOf,
+  isTreeLeaf,
   leafHashOf,
   provenRefusal,
-  treeHeaderReadable,
-  treeLeafRefusal,
   type TreeHeader,
+  treeHeaderReadable,
   type TreeLeaf
 } from '../../../src/midnight/record-tree.js';
-import { DIRECTORY, directoryVersionsOf, type DirectoryVersionHeld } from '../../../src/midnight/records-held.js';
+import { DIRECTORY, type DirectoryVersionHeld, directoryVersionsOf } from '../../../src/midnight/records-held.js';
 import type { AccountHeld } from '../../../src/midnight/seat-directory.js';
 import type { AnchorLanded } from './governed-call-builder.js';
 import type { AnchorDoors } from './records-anchored-here.js';
@@ -44,7 +41,7 @@ export const NOT_PROVEN =
 /** The older leaves a service gave, by their hash. */
 export const olderOf = (given: readonly unknown[]): ((hash: Hex) => TreeLeaf | undefined) => {
   const by = new Map<Hex, TreeLeaf>();
-  for (const l of given) if (treeLeafRefusal(l) === null) by.set(leafHashOf(l as TreeLeaf), l as TreeLeaf);
+  for (const l of given) if (isTreeLeaf(l)) by.set(leafHashOf(l), l);
   return (hash) => by.get(hash);
 };
 
@@ -97,12 +94,34 @@ const nextPageRead = async (
   if (read.upTo >= base) read.ended = true;
 };
 
+/** How many pages of headers a device reads looking for the header at a head, before it gives that head up. */
+const START_PAGES_AT_MOST = 16;
+
 /**
- * Follows the headers read from batch `b` on: at `b` every header, after it only those whose previous head is one made
- * at the seq before. The first seq where a made head is one the history shows, or the one this device started from,
- * sets the head of every batch from `b` to there, and gives the run of heads set, tied to that head; null when a head
- * on the way was not made, so the run is not whole and is not kept. 'more' when the headers read so far end before
- * that, and 'none' when no header follows on.
+ * The header whose head is `head` among those kept after `after`, believed only as the account's own functions make
+ * `head` from it, so it is the one the chain took. Null when none of the pages read holds it.
+ */
+export const headerAtHead = async (
+  doors: Pick<HeldDoors, 'accountId' | 'tree' | 'builder'>,
+  head: Hex,
+  after: number
+): Promise<TreeHeader | null> => {
+  let seq = Math.max(-1, after);
+  for (let pages = 0; pages < START_PAGES_AT_MOST; pages += 1) {
+    const page = await doors.tree.headersAfter(doors.accountId, seq, HEADERS_AT_ONCE);
+    const given = (page.headers ?? []).filter((h): h is TreeHeader => treeHeaderReadable(h) && h.seq > seq);
+    if (given.length === 0) return null;
+    const a = await doors.builder.anchorHeads({ after: given.map(headStepOf) });
+    const i = given.findIndex((_, k) => String(a?.after?.[k] ?? '').toLowerCase() === head);
+    if (i >= 0) return given[i]!;
+    seq = Math.max(...given.map((h) => h.seq));
+  }
+  return null;
+};
+
+/**
+ * Follows the headers from batch `b` to the first head the history shows, setting each batch's head on the way.
+ * Gives the run tied to that head; null when a head on the way was not made, 'more' when the headers read end first.
  */
 const chainFrom = (
   b: number,
@@ -141,9 +160,8 @@ const chainFrom = (
 };
 
 /**
- * The runs of heads before the start this device kept that it still believes: a run tied to a head the account's
- * history shows now, or to the head this device started from or one it checked after it, or to a head a run it still
- * believes holds. A run tied to anything else is not believed, and the batches it holds are read again.
+ * The kept runs of heads this device still believes: those tied to a head the history shows now, one it checked,
+ * or one a believed run holds. The batches of any other run are read again.
  */
 const keptRunsStillTied = (
   kept: readonly HeadsBeforeStart[],
@@ -195,17 +213,7 @@ export const headsHere = (
     }
     return null;
   };
-  /*
-   * **THE HEAD EACH BATCH BEFORE THIS DEVICE'S START LEFT**, for a directory
-   * version one of them anchored: the committee after its block is read from the
-   * account's history at that head. A header is taken only as the account's own
-   * functions make a head the history shows from it, or the one this device
-   * started from, through the headers after it. The headers from the lowest batch
-   * asked are read in one pass, by page, with the heads of each page's headers
-   * made in one call, until every batch asked is found or can be found no further.
-   * A batch a kept run still believed holds is set from that run, from the batch to
-   * the run's end, as the walk from it sets them, and its headers are not read.
-   */
+  /** Sets the head of each batch asked, from a kept run or by reading the headers after it page by page. */
   const headsBefore = async (batches: readonly number[]): Promise<void> => {
     const asked = [...new Set(batches)].filter((b) => b < base && !headsBySeq.has(b)).sort((x, y) => x - y);
     for (const b of asked) {
@@ -226,36 +234,33 @@ export const headsHere = (
       await nextPageRead(doors, read, base);
     }
   };
+  const seqOfHead = (h: string): number | null => {
+    const asked = h.toLowerCase();
+    if (asked === EMPTY_HEAD) return -1;
+    for (const [seq, checked] of headsBySeq) if (checked === asked) return seq;
+    return null;
+  };
+  /** Ties each head asked to the batch that left it, walking back from this device's start as for any batch before it. */
+  const headsBackTo = async (asked: readonly string[]): Promise<void> => {
+    const batches: number[] = [];
+    for (const h of asked.map((x) => x.toLowerCase() as Hex)) {
+      const at = landed.findIndex((l) => l.head.toLowerCase() === h);
+      if (at < 0 || seqOfHead(h) !== null) continue;
+      const header = await headerAtHead(doors, h, at - 1);
+      if (header !== null) batches.push(header.seq);
+    }
+    await headsBefore(batches);
+  };
   return {
     base,
     headsBySeq,
     landedFrom,
     headsBefore,
+    headsBackTo,
     /** What the device keeps of the heads before its start after this read: null when this read found none to add. */
     beforeToKeep: (): readonly HeadsBeforeStart[] | null =>
       found.length === 0 ? null : [...keptRuns, ...found].slice(-BEFORE_KEPT),
-    seqOfHead: (h: string) => {
-      const asked = h.toLowerCase();
-      if (asked === EMPTY_HEAD) return -1;
-      for (const [seq, checked] of headsBySeq) if (checked === asked) return seq;
-      return null;
-    },
-    newestLandedBy: (cutoff: number) => {
-      let at = -1;
-      for (let i = landed.length - 1; i >= 0 && at < 0; i -= 1) {
-        const t = landed[i]!.at;
-        if (Number.isSafeInteger(t) && t > 0 && t <= cutoff) at = i;
-      }
-      if (at < 0) return 'none';
-      const wanted = landed[at]!.head.toLowerCase();
-      for (const [seq, checked] of headsBySeq) if (checked === wanted) return { seq };
-      /*
-       * Not checked here. This device checked every head from where it started (`base`) to the one it reached, so a head
-       * that landed before the start is older than any head a raise it can judge names; any other is past its check.
-       */
-      const started = landedFrom(base);
-      return started !== null && at < landed.indexOf(started) ? 'none' : 'unread';
-    }
+    seqOfHead
   };
 };
 
@@ -279,16 +284,16 @@ export const directoryAsAnchoredHere = (
    * call checked, and the seat bar of the state the block that call landed in left. A bar that was not read is refused.
    */
   const accountHeldOf = (d: Pick<DirectoryVersionHeld, 'held' | 'batch'>): AccountHeld | null => {
-    const seats = seatsByHeld.get(heldKey(d.held));
+    const named = seatsByHeld.get(heldKey(d.held));
     const landedIn = landedFrom(d.batch);
-    if (seats === undefined || seats === null || landedIn === null) return null;
+    if (named === undefined || named === null || landedIn === null) return null;
     if (!Number.isSafeInteger(landedIn.seatBar) || landedIn.seatBar < 1) {
       throw new AnchorNotMade(
         "this device could not read the approvals a change of who is seated needed as the company's records " +
           'were anchored. Reload the page'
       );
     }
-    return { approvals: d.held.approvals, seats, seatBar: landedIn.seatBar };
+    return { approvals: d.held.approvals, seats: named, seatBar: landedIn.seatBar };
   };
   const directoryOfLeaf = async (root: Hex): Promise<void> => {
     const given = await doors.tree.proofs(company, { root, records: [DIRECTORY], kinds: [] });

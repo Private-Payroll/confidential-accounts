@@ -7,7 +7,7 @@ import { pureCircuits } from '../../../contracts/managed/contract/index.js';
 import { type Hex, newSigningKeypair } from '../../../src/core/crypto.js';
 import type { BatchHolders } from '../../../src/midnight/record-manifest.js';
 import { type ManifestEntryBody, signManifestEntry } from '../../../src/midnight/record-manifest.js';
-import { nextTreeHeader, signTreeHeader, type TreeHeader } from '../../../src/midnight/record-tree.js';
+import { nextTreeHeader, signTreeHeader, treeBatchOf, type TreeHeader } from '../../../src/midnight/record-tree.js';
 import { RECOVERY_WINDOW_RANGE, RECOVERY_WINDOW_WHEN_NONE } from '../../../src/midnight/recovery-window-record.js';
 import {
   accountStateReader,
@@ -38,11 +38,10 @@ import {
   type OwnStanding,
   raiseRecoveryHere,
   type RecoveryDoors,
-  recoveryFileOf,
   RecoveryNotCarriedOut,
-  recoveryPartsOf,
   recoveryRefusal
 } from './records-recovered-here.js';
+import { recoveryFileOf, recoveryPartsOf } from './recovery-file.js';
 import { keepRecoveryWindowHere } from './recovery-window-here.js';
 import { type TreeKept, treeKeptInMemory } from './tree-kept-here.js';
 import type { VaultBuilderClient } from './vault-worker-client.js';
@@ -299,6 +298,8 @@ const aDevice = (
 
 /** The full check of a device that has read the records from the first header. */
 const readTo = async (d: ReturnType<typeof aDevice>) => d.doors.read!();
+/** The headers a device keeps at batch 1: the recovery's, from the moment it raised it. */
+const keptAt1 = async (d: ReturnType<typeof aDevice>) => (await d.kept.headers.at(COMPANY, 1)).map((k) => k.header);
 
 describe("A RECOVERY ON THE SIGNERS' OWN DEVICES", () => {
   it('A HEADER NOBODY KEPT: THE QUORUM RECOVERS PAST IT FROM A FILE AND THE CHAIN, AND EVERY DEVICE THEN READS TO THE HEAD', async () => {
@@ -319,15 +320,25 @@ describe("A RECOVERY ON THE SIGNERS' OWN DEVICES", () => {
     const { file } = await raiseRecoveryHere(a.doors, { latest: LATEST });
     /* RED WHEN: the recovery resumes from anything but the last header the raiser checked, or names another head than its file's. */
     expect(file.resumesFrom).toEqual({ seq: 0, head: c.checkedAt(0).head, root: c.checkedAt(0).root });
+    const [raised] = await keptAt1(a);
+    /* RED WHEN: the raiser keeps no recovery header at the raise, or one under another salt, head or time than the raise's. */
+    expect(raised).toMatchObject({
+      kind: 'recovery',
+      seq: 1,
+      salt: file.salt,
+      previous: 'ee'.repeat(32),
+      at: NOW.toISOString()
+    });
     /*
-     * RED WHEN: the recovery's change does not carry the last time it may be carried out, or names anything but
-     * thirty-two zero bytes as the latest recovery on an account that has carried none out: the approvals bind both.
+     * RED WHEN: the recovery's change does not carry the last time, names anything but thirty-two zero bytes as the
+     * latest recovery on an account that has carried none out, or another batch than the raiser's header: approvals bind all three.
      */
     expect(file.change).toEqual({
       kind: 'recover-anchor',
       resumesFrom: c.checkedAt(0).head,
       latest: LATEST_SECONDS,
-      lastRecovery: '00'.repeat(32)
+      lastRecovery: '00'.repeat(32),
+      batch: treeBatchOf(raised!)
     });
     /* Handed over as a file: what B's device reads is the text A saved. */
     const handed = proposalFileRead(proposalFileText(file));
@@ -337,11 +348,13 @@ describe("A RECOVERY ON THE SIGNERS' OWN DEVICES", () => {
     await expect(carryOutRecoveryHere(a.doors, handed)).rejects.toThrow(
       /recovery of the company's records was not carried out: not enough approvals yet\. Nothing was built or sent/u
     );
-    expect(await a.kept.headers.at(COMPANY, 1)).toEqual([]);
+    expect(await keptAt1(a)).toEqual([raised]);
     await approveRecoveryHere(b.doors, handed);
     expect(chain.proposals.get(file.chainId)?.approvals).toBe(2);
 
     const done = await carryOutRecoveryHere(a.doors, handed);
+    /* RED WHEN: the carrier makes a header of its own in place of the one it kept at the raise, which the approvals bind. */
+    expect(done.header).toEqual(raised);
     /* RED WHEN: the recovery's header is an anchor's, resumes from another header, or is not filed before the call is sent. */
     expect(done.header).toMatchObject({
       kind: 'recovery',
@@ -633,12 +646,12 @@ describe("A RECOVERY ON THE SIGNERS' OWN DEVICES", () => {
     );
     a.at(NOW);
     a.at(LATEST);
-    /* RED WHEN: a device carries out a recovery past its last time: its header would be kept and filed for a call the chain refuses. */
+    /* RED WHEN: a device carries out a recovery past its last time: its header would be filed for a call the chain refuses. */
     await expect(carryOutRecoveryHere(a.doors, file)).rejects.toThrow(
       /so carrying it out now cannot carry it out.*raise it again, with a later time/su
     );
     expect(chain.sent).toEqual(['propose', 'approve']);
-    expect(await a.kept.headers.at(COMPANY, 1)).toEqual([]);
+    expect(await keptAt1(a)).toHaveLength(1);
     /* A device whose clock is behind the chain's builds and sends it; the chain refuses it, and the head stays. */
     a.at(NOW);
     chain.time.now = Number(LATEST_SECONDS);
@@ -705,10 +718,12 @@ describe("A RECOVERY ON THE SIGNERS' OWN DEVICES", () => {
       seq: reached.seq - 1,
       seconds: RECOVERY_WINDOW_RANGE.shortest
     });
+    /* RED WHEN: the longest window is not the account's 7-day governance life less the devices' 600-second clock margin. */
+    expect(RECOVERY_WINDOW_RANGE.longest).toBe(604_200);
     const longest = RECOVERY_WINDOW_RANGE.longest * 1000;
-    /* RED WHEN: a device with no window kept for the batch refuses a wait the company may have chosen, or allows one past the range. */
+    /* RED WHEN: a device with no window kept for the batch refuses a wait the company may have chosen, or allows one past the cap. */
     await expect(raiseRecoveryHere(a.doors, { latest: new Date(NOW.getTime() + longest + 1000) })).rejects.toThrow(
-      /at most 30 days from now/u
+      /at most 7 days from now, the company's recovery window\. Nothing was sent/u
     );
     await raiseRecoveryHere(a.doors, { latest: new Date(NOW.getTime() + longest) });
     expect(chain.sent).toEqual(['propose']);
@@ -865,6 +880,7 @@ describe("A RECOVERY ON THE SIGNERS' OWN DEVICES", () => {
     const b = aDevice(c, chain, B);
     await readTo(b);
     const { file } = await raiseRecoveryHere(a.doors, { latest: LATEST });
+    const raised = await keptAt1(a);
     await approveRecoveryHere(b.doors, file);
     const before = [...chain.sent];
     for (const f of [
@@ -874,14 +890,14 @@ describe("A RECOVERY ON THE SIGNERS' OWN DEVICES", () => {
       /* RED WHEN: the carrying out does not make the file's identity again from its change and salt before building, so a file that names another proposal reaches the call builder. */
       await expect(carryOutRecoveryHere(a.doors, f as ProposalFile)).rejects.toThrow(/make another proposal/u);
       expect(chain.sent).toEqual(before);
-      expect(await a.kept.headers.at(COMPANY, 1)).toEqual([]);
+      expect(await keptAt1(a)).toEqual(raised);
     }
     /* And from its own file it is carried out. */
     await carryOutRecoveryHere(a.doors, file);
     expect(chain.sent.at(-1)).toBe('recoverAnchor');
   });
 
-  it('A CARRYING OUT ANOTHER ANCHOR BEATS WRITES NOTHING AND LEAVES THE RECOVERY OPEN; THE DEVICE SAYS SO, AND IT IS CARRIED OUT AGAIN', async () => {
+  it('A CARRYING OUT ANOTHER ANCHOR BEATS WRITES NOTHING; THE DEVICE SAYS SO, AND THE RECOVERY, ITS HEAD MOVED, IS VOID', async () => {
     const c = await aCompany();
     const chain = aChain(c);
     c.landed.push({
@@ -920,21 +936,23 @@ describe("A RECOVERY ON THE SIGNERS' OWN DEVICES", () => {
     );
     expect(said).toBeInstanceOf(RecoveryNotCarriedOut);
     expect(said instanceof Error ? said.message : String(said)).toMatch(
-      /another anchor of the company's records got there first, so this carrying out wrote nothing and its fee was paid\. The recovery is still open: carry it out again before 2026-10-12T00:00:00\.000Z/u
+      /another anchor of the company's records got there first, so this carrying out wrote nothing and its fee was paid\. The head the recovery was raised on has moved, so it is void: raise it again and have it approved/u
     );
     expect(chain.sent.at(-1)).toBe('recoverAnchor');
     /* RED WHEN: a beaten carrying out offers the person's own wallet - the chain already took it. */
     expect(a.asked).not.toContain('the person chose their own wallet');
     expect(chain.proposals.get(file.chainId)?.held).toBe('open');
     expect(c.landed[c.landed.length - 1]!.head).toBe('e1'.repeat(32));
-    /* Carried out again, from the head the chain holds now, within its window: it lands. */
-    const done = await carryOutRecoveryHere(a.doors, file);
-    expect(done.head).toBe(c.landed[c.landed.length - 1]!.head);
-    expect(done.placement).toBe('fallible');
-    expect(chain.proposals.get(file.chainId)?.held).toBe('closed');
+    const sent = [...chain.sent];
+    /* RED WHEN: a recovery is carried out after the chain's head moved past the one its raiser's header follows: the account refuses it after its fee. */
+    await expect(carryOutRecoveryHere(a.doors, file)).rejects.toThrow(
+      /anchored again after this recovery was raised.*Nothing was built or sent\. Raise the recovery again/su
+    );
+    expect(chain.sent).toEqual(sent);
+    expect(chain.proposals.get(file.chainId)?.held).toBe('open');
   });
 
-  it('TWO DEVICES CARRY OUT ONE RECOVERY AT ONCE: THE ONE THE CHAIN TOOK SECOND IS TOLD ANOTHER CARRIED IT OUT, AND BELIEVES NOTHING OF ITS OWN', async () => {
+  it('ONLY THE SEAT THAT RAISED A RECOVERY CARRIES IT OUT, FROM ANY OF ITS DEVICES: ANOTHER SEAT IS REFUSED BEFORE ANYTHING IS BUILT, KEPT OR SENT', async () => {
     const c = await aCompany();
     const chain = aChain(c);
     c.landed.push({
@@ -949,30 +967,95 @@ describe("A RECOVERY ON THE SIGNERS' OWN DEVICES", () => {
     await readTo(b);
     const { file } = await raiseRecoveryHere(a.doors, { latest: LATEST });
     await approveRecoveryHere(b.doors, file);
-    /* B's carrying out lands between A's device building its own and the chain taking it. */
-    let bDone: Awaited<ReturnType<typeof carryOutRecoveryHere>> | undefined;
-    let taken!: () => void;
-    const bothTaken = new Promise<void>((r) => {
-      taken = r;
+    const sent = [...chain.sent];
+    /* RED WHEN: a seat that did not raise the recovery makes a header of its own and carries it out under another batch. */
+    await expect(carryOutRecoveryHere(b.doors, file)).rejects.toThrow(
+      /this seat did not raise this recovery.*Nothing was built or sent/su
+    );
+    expect(chain.sent).toEqual(sent);
+    expect(await keptAt1(b)).toEqual([]);
+    const a2 = aDevice(c, chain, A);
+    await readTo(a2);
+    /* RED WHEN: another device of the raising seat cannot make the header again from the file and the chain. */
+    const done = await carryOutRecoveryHere(a2.doors, file);
+    expect(treeBatchOf(done.header)).toBe(recoveryPartsOf(file).batch);
+    expect(done.head).toBe(c.landed[c.landed.length - 1]!.head);
+  });
+
+  it('A RAISE WHOSE HEADER THIS DEVICE COULD NOT KEEP IS REFUSED, AND NOTHING IS SENT', async () => {
+    const c = await aCompany();
+    const chain = aChain(c);
+    c.landed.push({
+      head: 'ee'.repeat(32),
+      seatBar: seatBarOf(HELD.approvals, null),
+      tag: tagInATest(C.secret),
+      height: c.landed.length + 1,
+      at: 0
     });
-    const raced = {
+    const a = aDevice(c, chain, A);
+    const lost = { ...a.doors, headers: { ...a.kept.headers, signed: async () => undefined } };
+    /* RED WHEN: a raise is sent though its header was not kept, which the device finds only when carrying it out. */
+    await expect(raiseRecoveryHere(lost, { latest: LATEST })).rejects.toThrow(
+      /could not keep the recovery's header.*Nothing was sent/su
+    );
+    expect(chain.sent).toEqual([]);
+  });
+
+  it('A RECOVERY RAISED BEFORE WHO HOLDS THE ACCOUNT CHANGED IS NOT CARRIED OUT: THE DEVICE SAYS TO RAISE IT AGAIN', async () => {
+    const c = await aCompany();
+    const chain = aChain(c);
+    c.landed.push({
+      head: 'ee'.repeat(32),
+      seatBar: seatBarOf(HELD.approvals, null),
+      tag: tagInATest(C.secret),
+      height: c.landed.length + 1,
+      at: 0
+    });
+    const a = aDevice(c, chain, A);
+    const b = aDevice(c, chain, B);
+    await readTo(b);
+    const { file } = await raiseRecoveryHere(a.doors, { latest: LATEST });
+    await approveRecoveryHere(b.doors, file);
+    const sent = [...chain.sent];
+    /* A signer seated since the raise: the head has not moved, but the account now needs three. */
+    const reseated = { ...a.doors, onChain: async () => ({ ...(await c.onChain()), now: { ...HELD, approvals: 3 } }) };
+    /* RED WHEN: a recovery whose bound holders are no longer the account's is built and sent, to be refused after its fee. */
+    await expect(carryOutRecoveryHere(reseated, file)).rejects.toThrow(
+      /who holds the account changed after this recovery was raised.*Nothing was built or sent\. Do not carry it out again: raise the recovery again/su
+    );
+    expect(chain.sent).toEqual(sent);
+  });
+
+  it('A RECOVERY CLOSED ON THE CHAIN WHILE ITS CARRYING OUT IS ON ITS WAY IS TOLD AS CLOSED, AND NOTHING OF IT IS BELIEVED', async () => {
+    const c = await aCompany();
+    const chain = aChain(c);
+    c.landed.push({
+      head: 'ee'.repeat(32),
+      seatBar: seatBarOf(HELD.approvals, null),
+      tag: tagInATest(C.secret),
+      height: c.landed.length + 1,
+      at: 0
+    });
+    const a = aDevice(c, chain, A);
+    const b = aDevice(c, chain, B);
+    await readTo(b);
+    const { file } = await raiseRecoveryHere(a.doors, { latest: LATEST });
+    await approveRecoveryHere(b.doors, file);
+    const head = c.landed[c.landed.length - 1]!.head;
+    const closed = {
       ...a.doors,
       send: {
         ...a.doors.send,
-        service: async (tx: string) => {
-          bDone = await carryOutRecoveryHere(b.doors, file);
-          chain.takes(tx);
-          taken();
+        service: async () => {
+          chain.proposals.get(file.chainId)!.held = 'closed';
         }
-      },
-      /* A's device reads the chain again only once the chain has taken both. */
-      watch: { ...a.doors.watch, sleep: () => bothTaken }
+      }
     };
-    /* RED WHEN: a device believes its own carrying out landed when another's did, and hands back a head the chain never held. */
-    await expect(carryOutRecoveryHere(raced, file)).rejects.toThrow(
-      /the chain no longer holds this recovery open, and the head this device sent is not on it: another signer's device carried it out first/u
+    /* RED WHEN: a device believes its own carrying out landed when the chain closed the recovery, and hands back a head the chain never held. */
+    await expect(carryOutRecoveryHere(closed, file)).rejects.toThrow(
+      /the chain no longer holds this recovery open, and the head this device sent is not on it: it was withdrawn or closed/u
     );
-    expect(c.landed[c.landed.length - 1]!.head).toBe(bDone!.head);
+    expect(c.landed[c.landed.length - 1]!.head).toBe(head);
     expect(a.asked).not.toContain('the person chose their own wallet');
   });
 
@@ -1081,11 +1164,11 @@ describe("A RECOVERY ON THE SIGNERS' OWN DEVICES", () => {
     await readTo(b);
     const { file } = await raiseRecoveryHere(a.doors, { latest: LATEST });
     await approveRecoveryHere(b.doors, file);
-    /* RED WHEN: the device judges the approvals by a rule of its own - the threshold - and keeps and files a header for a call the account refuses. */
+    /* RED WHEN: the device judges the approvals by a rule of its own - the threshold - and files a header for a call the account refuses. */
     await expect(carryOutRecoveryHere(a.doors, file)).rejects.toThrow(
       /recovery of the company's records was not carried out: not enough approvals yet\. Nothing was built or sent/u
     );
-    expect(await a.kept.headers.at(COMPANY, 1)).toEqual([]);
+    expect(await keptAt1(a)).toHaveLength(1);
     expect(a.asked).not.toContain('service kept a header');
     expect(chain.sent).toEqual(['propose', 'approve']);
   });
@@ -1189,7 +1272,7 @@ describe("A RECOVERY ON THE SIGNERS' OWN DEVICES", () => {
     expect(built).toBe(0);
     expect(chain.sent).toEqual(sent);
     expect(chain.proposals.get(two.chainId)).toMatchObject({ held: 'open', failed: [] });
-    expect(await b.kept.headers.at(COMPANY, 1)).toEqual([]);
+    expect(await keptAt1(b)).toHaveLength(1);
   });
 
   it('A RECOVERY CARRIED OUT BY ANOTHER DEVICE WHILE THIS ONE BUILDS ITS OWN IS READ OFF THE STATE ITS CALL IS BUILT ON, AND NOTHING IS BUILT OR SENT', async () => {
@@ -1210,23 +1293,23 @@ describe("A RECOVERY ON THE SIGNERS' OWN DEVICES", () => {
     /* Each raise is its raiser's approval: B approves A's, and A approves B's. */
     await approveRecoveryHere(b.doors, one);
     await approveRecoveryHere(a.doors, two);
-    /* B's device carries out the first after A's device has checked its own read and while it makes its header. */
+    /* A's device carries out the first after B's device has checked its own read and while it works out its head. */
     let once = true;
     let built = 0;
     const racing = {
-      ...a.doors,
+      ...b.doors,
       builder: {
-        ...a.doors.builder,
+        ...b.doors.builder,
         anchorHeads: async (q: Parameters<VaultBuilderClient['anchorHeads']>[0]) => {
           if (once) {
             once = false;
-            await carryOutRecoveryHere(b.doors, one);
+            await carryOutRecoveryHere(a.doors, one);
           }
-          return a.doors.builder.anchorHeads(q);
+          return b.doors.builder.anchorHeads(q);
         },
         recoverAnchor: async (i: Parameters<VaultBuilderClient['recoverAnchor']>[0]) => {
           built += 1;
-          return a.doors.builder.recoverAnchor(i);
+          return b.doors.builder.recoverAnchor(i);
         }
       }
     };
@@ -1237,7 +1320,7 @@ describe("A RECOVERY ON THE SIGNERS' OWN DEVICES", () => {
     expect(once).toBe(false);
     expect(built).toBe(0);
     expect(chain.sent.filter((x) => x === 'recoverAnchor')).toHaveLength(1);
-    expect(await a.kept.headers.at(COMPANY, 1)).toEqual([]);
+    expect(await keptAt1(b)).toHaveLength(1);
   });
 
   it("A RECOVERY'S CALL IS BUILT ON THE VERY STATE OF THE ACCOUNT ITS LATEST RECOVERY WAS LAST READ OFF", async () => {

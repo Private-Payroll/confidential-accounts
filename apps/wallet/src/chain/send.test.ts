@@ -16,6 +16,7 @@ import type { Identity } from 'midnight-identity';
 import { addressFor, identityFromWords, newSecret } from 'midnight-identity';
 import { describe, expect, it } from 'vitest';
 
+import { HEX64 } from '../../../../src/core/crypto.js';
 import { neverReached, refusedAtTheDoor } from '../../../../src/midnight/fee-payer-stand-ins.test-support.js';
 import { NETWORK } from '../config.js';
 import { carriedBy } from './carried.js';
@@ -94,7 +95,7 @@ describe('the recipient is a KIND, not a string — §4', () => {
     expect(r.kind).toBe('shielded');
     if (r.kind === 'shielded') {
       expect(r.address.bech32).toBe(shieldedBech);
-      expect(r.address.coinPublicKey).toMatch(/^[0-9a-f]{64}$/u);
+      expect(r.address.coinPublicKey).toMatch(HEX64);
     }
   });
 

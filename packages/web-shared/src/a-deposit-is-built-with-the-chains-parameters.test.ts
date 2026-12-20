@@ -11,9 +11,25 @@ import type { WorkerDeps } from './vault-worker-deps.js';
 import { answerVaultAsk } from './vault-worker-entry.js';
 
 const VAULT = 'cd'.repeat(32);
+const ACCOUNT = 'ef'.repeat(32);
 const COIN = { nonce: 'c1'.repeat(32), token: 'ab'.repeat(32), value: 5n };
 const CHAIN_PARAMETERS = new Uint8Array([9, 8, 7, 6, 5]);
 const base64 = (b: Uint8Array) => Buffer.from(b).toString('base64');
+const chainWith = (parameters: Uint8Array) => ({
+  blockHash: '99'.repeat(32),
+  vaultState: new Uint8Array([1]),
+  zswapState: new Uint8Array([2]),
+  parameters,
+  accountState: new Uint8Array([4])
+});
+const deposit = (parameters: Uint8Array) => ({
+  vault: VAULT,
+  account: ACCOUNT,
+  coin: COIN,
+  sender: 1n,
+  reference: new Uint8Array(32),
+  chain: chainWith(parameters)
+});
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -45,7 +61,7 @@ const standIns = () => {
 describe('the ledger parameters a deposit is built with', () => {
   it("ARE THE CHAIN'S, AS HANDED OVER, AND NEVER THE LEDGER'S STARTING ONES", async () => {
     const { deps, asked } = standIns();
-    await buildDeposit(deps, { vault: VAULT, coin: COIN, state: new Uint8Array([1]), parameters: CHAIN_PARAMETERS });
+    await buildDeposit(deps, deposit(CHAIN_PARAMETERS));
     /* RED WHEN: the deposit is built with `LedgerParameters.initialParameters()` - the stand-in throws. */
     expect(
       asked,
@@ -56,42 +72,51 @@ describe('the ledger parameters a deposit is built with', () => {
   it('REFUSES TO BUILD WITH NO PARAMETERS, AND BUILDS NOTHING', async () => {
     const { deps, asked } = standIns();
     /* RED WHEN: a deposit with no parameters falls back to some others instead of refusing. */
-    await expect(
-      buildDeposit(deps, { vault: VAULT, coin: COIN, state: new Uint8Array([1]), parameters: new Uint8Array(0) })
-    ).rejects.toThrow(/current ledger parameters were not handed over, so nothing was built or sent/);
-    await expect(
-      // @ts-expect-error a deposit's parameters are bytes, but an untyped caller can hand none
-      buildDeposit(deps, { vault: VAULT, coin: COIN, state: new Uint8Array([1]), parameters: undefined })
-    ).rejects.toThrow(/current ledger parameters were not handed over, so nothing was built or sent/);
+    await expect(buildDeposit(deps, deposit(new Uint8Array(0)))).rejects.toThrow(
+      /current ledger parameters were not handed over, so nothing was built or sent/
+    );
     expect(asked).toEqual([]);
   });
 
   it("REACH THE BUILDER FROM THE PAGE'S ASK, THROUGH THE WORKER, AS THE SAME BYTES", async () => {
     const { worker, asked } = standIns();
+    const wire = {
+      blockHash: '99'.repeat(32),
+      vaultState: base64(new Uint8Array([1])),
+      zswapState: base64(new Uint8Array([2])),
+      parameters: base64(CHAIN_PARAMETERS),
+      accountState: base64(new Uint8Array([4]))
+    };
     const answer = await answerVaultAsk(async () => worker, {
       id: 7,
       network: 'undeployed',
       ask: 'deposit',
       vault: VAULT,
+      account: ACCOUNT,
       coin: { nonce: COIN.nonce, token: COIN.token, value: '5' },
-      state: base64(new Uint8Array([1])),
-      parameters: base64(CHAIN_PARAMETERS)
+      sender: '1',
+      reference: '',
+      chain: wire
     });
     expect(answer).toMatchObject({ id: 7, ok: true, ask: 'deposit' });
     /* RED WHEN: the worker drops the ask's parameters or hands the builder other bytes. */
     expect(asked.map((a) => Array.from(a.parameters))).toEqual([Array.from(CHAIN_PARAMETERS)]);
-    /* An ask that names none is refused by the builder, not built with some. */
+    /* An ask that names none is refused, never built with some. */
     await expect(
-      // @ts-expect-error an ask arrives untyped on the worker's port, and this one names no parameters
       answerVaultAsk(async () => worker, {
         id: 8,
         network: 'undeployed',
         ask: 'deposit',
         vault: VAULT,
+        account: ACCOUNT,
         coin: { nonce: COIN.nonce, token: COIN.token, value: '5' },
-        state: base64(new Uint8Array([1]))
-      })
-    ).rejects.toThrow(/parameters were not handed over/);
+        sender: '1',
+        reference: '',
+        // @ts-expect-error an ask arrives untyped on the worker's port, and this one names no parameters
+        chain: { ...wire, parameters: undefined }
+      }),
+      'RED WHEN: an ask with no parameters is built with the ledger starting ones'
+    ).rejects.toThrow(/current ledger parameters were not handed over, so nothing was built or sent/);
     expect(asked).toHaveLength(1);
   });
 

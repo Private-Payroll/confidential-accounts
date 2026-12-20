@@ -1,12 +1,19 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KitProvider, languagesFrom } from 'vaults-ui';
-import { DEFAULT_PREFERENCES } from '../preferences.js';
-import { VIEWS } from '../pages.js';
+import type * as keyringModule from 'vaults-web-shared/keyring.js';
+import type * as serviceTransportModule from 'vaults-web-shared/service-transport.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type * as companyRecordsModule from '../adapters/company-records.js';
+import type * as filingJudgeModule from '../adapters/filing-judge.js';
+import type * as sessionModule from '../adapters/session.js';
 import { ENGLISH } from '../english.test-support.js';
 import { untilPageShown } from '../page-shown.test-support.js';
+import { VIEWS } from '../pages.js';
+import { DEFAULT_PREFERENCES } from '../preferences.js';
 
+const LABEL = `co_${'c1'.repeat(32)}`;
 /*
  * The panel the payroll page's New run opens: what it asks the wallet (a run to draw, naming no people and no total), what it shows of the wallet's
  * answer, and that the answer stays on screen while the company's records are read again.
@@ -26,12 +33,12 @@ const kr = vi.hoisted(() => ({
 }));
 /* The page's own judges and view, kept as one module across each load of the code under test, so a view a test opens is the one it reads. */
 vi.mock('../adapters/filing-judge.js', async (real) => ({
-  ...(await real<typeof import('../adapters/filing-judge.js')>())
+  ...(await real<typeof filingJudgeModule>())
 }));
 vi.mock('vaults-web-shared/keyring.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/keyring.js')>()),
+  ...(await real<typeof keyringModule>()),
   currentUser: () => kr.user,
-  forgetLocally: () => {},
+  forgetLocally: () => undefined,
   resumeSession: async () => null,
   actOnACompanyInTheWallet: async (
     intent: Record<string, string>,
@@ -46,19 +53,19 @@ vi.mock('vaults-web-shared/keyring.js', async (real) => ({
 }));
 vi.mock('vaults-web-shared/service-transport.js', async (real) =>
   (await import('../adapters/service-in-memory.test-support.js')).withTheView({
-    ...(await real<typeof import('vaults-web-shared/service-transport.js')>()),
-    api: async () => ({ companyLabel: 'label-1', contractAddress: 'c0'.repeat(32) })
+    ...(await real<typeof serviceTransportModule>()),
+    api: async () => ({ companyLabel: LABEL, contractAddress: 'c0'.repeat(32) })
   })
 );
 vi.mock('../adapters/company-records.js', async (real) => ({
-  ...(await real<typeof import('../adapters/company-records.js')>()),
+  ...(await real<typeof companyRecordsModule>()),
   readCompany: async () => {
     kr.reads += 1;
     return kr.company;
   }
 }));
 vi.mock('../adapters/session.js', async (real) => ({
-  ...(await real<typeof import('../adapters/session.js')>()),
+  ...(await real<typeof sessionModule>()),
   companyNamesFor: async () => new Map()
 }));
 
@@ -68,11 +75,19 @@ const { PanelProvider, RightPanel } = await import('../shell/right-panel.js');
 const { CompanyRecordsProvider } = await import('../records/company-records.js');
 
 (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
+  observe() {
+    return undefined;
+  }
+  unobserve() {
+    return undefined;
+  }
+  disconnect() {
+    return undefined;
+  }
 };
-Element.prototype.scrollIntoView ??= function scrollIntoView() {};
+Element.prototype.scrollIntoView ??= function scrollIntoView() {
+  return undefined;
+};
 Element.prototype.hasPointerCapture ??= function hasPointerCapture() {
   return false;
 };
@@ -106,7 +121,7 @@ const session = () => ({
   choose: vi.fn(),
   signOut: vi.fn(),
   mac: true,
-  companiesChanged: vi.fn(async () => {})
+  companiesChanged: vi.fn(async () => undefined)
 });
 const settle = async () => {
   await act(async () => {
@@ -117,6 +132,8 @@ const settle = async () => {
   });
 };
 const q = (s: string): HTMLElement | null => document.body.querySelector(s);
+const button = (s: string): HTMLButtonElement | null => document.body.querySelector<HTMLButtonElement>(s);
+const input = (s: string): HTMLInputElement | null => document.body.querySelector<HTMLInputElement>(s);
 const press = async (selector: string) => {
   fireEvent.click(q(selector)!);
   await settle();
@@ -180,7 +197,7 @@ describe('New run on the payroll page', () => {
   /* RED WHEN: New run stays disabled or opens nothing, or the panel asks the wallet anything before the person presses. */
   it('opens the panel from the page, and asks the wallet nothing until the person presses', async () => {
     await opened();
-    expect((q('[data-action=new-run]') as HTMLButtonElement).disabled).toBe(false);
+    expect(button('[data-action=new-run]')!.disabled).toBe(false);
     expect(q('[data-panel] [data-action=raise-run-panel]')).not.toBeNull();
     expect(q('[data-raise-run-note]')!.textContent).toBe(EN['raiseRun.walletNote']);
     expect(kr.acts).toEqual([]);
@@ -189,7 +206,7 @@ describe('New run on the payroll page', () => {
   /* RED WHEN: the wallet is asked for a run with a total, people, a run's name or a proposal (the wallet draws and shows those), more than once, or with a field the person did not choose. */
   it('asks the wallet once to draw the run, with the fields that name it and no people and no total, and keeps Draw off while it works', async () => {
     kr.steps = [{ step: 2, steps: 5 }];
-    let release = (): void => {};
+    let release = (): void => undefined;
     kr.hold = new Promise<void>((r) => {
       release = r;
     });
@@ -207,7 +224,7 @@ describe('New run on the payroll page', () => {
     expect(asked).toMatchObject({
       name: 'raise-run',
       record: 'c-1',
-      company: 'label-1',
+      company: LABEL,
       account: 'c0'.repeat(32),
       period: '2026-11',
       list: 'vendors',
@@ -222,7 +239,7 @@ describe('New run on the payroll page', () => {
     for (const named of ['run', 'payees', 'total', 'indices', 'proposal'])
       expect(asked, named).not.toHaveProperty(named);
     expect(q('[data-working]')!.textContent).toBe(words('signers.working.step', { step: 2, steps: 5 }));
-    expect((q('[data-action=raise-run]') as HTMLButtonElement).disabled).toBe(true);
+    expect(button('[data-action=raise-run]')!.disabled).toBe(true);
     release();
     await settle();
     expect(kr.acts).toHaveLength(1);
@@ -237,7 +254,7 @@ describe('New run on the payroll page', () => {
       words('raiseRun.done.counted', { approvals: 1, needed: 2 })
     );
     expect(kr.reads).toBe(2);
-    expect((q('[data-action=raise-run]') as HTMLButtonElement).disabled).toBe(true);
+    expect(button('[data-action=raise-run]')!.disabled).toBe(true);
     cleanup();
     kr.ended = { of: 'done', steps: 5, relayed: 1, outcome: { state: 'raised' } };
     await opened();
@@ -263,7 +280,7 @@ describe('New run on the payroll page', () => {
       await goodWindow();
       await press('[data-panel] [data-action=raise-run]');
       expect(q(`[data-raise-stopped=${why}]`)!.textContent, code).toContain(EN[`raiseRun.why.${why}`]);
-      expect((q('[data-action=raise-run]') as HTMLButtonElement).disabled, code).toBe(false);
+      expect(button('[data-action=raise-run]')!.disabled, code).toBe(false);
     }
     kr.ended = stopped();
     cleanup();
@@ -284,9 +301,9 @@ describe('New run on the payroll page', () => {
   /* RED WHEN: the panel starts with a window filled in, can be pressed with either end empty, in the past or out of order, asks the wallet anything then, or does not say in words what is wrong. */
   it('has no window until the person gives one, and refuses a missing, past or backwards window on the page with its words', async () => {
     await opened();
-    expect((q('[data-field=opens]') as HTMLInputElement).value).toBe('');
-    expect((q('[data-field=closes]') as HTMLInputElement).value).toBe('');
-    expect((q('[data-action=raise-run]') as HTMLButtonElement).disabled).toBe(true);
+    expect(input('[data-field=opens]')!.value).toBe('');
+    expect(input('[data-field=closes]')!.value).toBe('');
+    expect(button('[data-action=raise-run]')!.disabled).toBe(true);
     expect(q('[data-window-problem=missing]')!.textContent).toBe(EN['raiseRun.window.missing']);
     await give(local(Date.now() + 2 * DAY), '');
     expect(q('[data-window-problem=missing]')).not.toBeNull();
@@ -294,14 +311,14 @@ describe('New run on the payroll page', () => {
     expect(q('[data-window-problem=past]')!.textContent).toBe(EN['raiseRun.window.past']);
     await give(local(Date.now() + 2 * DAY), local(Date.now() + 1 * DAY));
     expect(q('[data-window-problem=order]')!.textContent).toBe(EN['raiseRun.window.order']);
-    expect((q('[data-action=raise-run]') as HTMLButtonElement).disabled).toBe(true);
+    expect(button('[data-action=raise-run]')!.disabled).toBe(true);
     await press('[data-panel] [data-action=raise-run]');
     fireEvent.submit(q('[data-action=raise-run-panel]')!);
     await settle();
     expect(kr.acts).toEqual([]);
     await goodWindow();
     expect(q('[data-window-problem]')).toBeNull();
-    expect((q('[data-action=raise-run]') as HTMLButtonElement).disabled).toBe(false);
+    expect(button('[data-action=raise-run]')!.disabled).toBe(false);
   });
 
   /* RED WHEN: a company with no vault can ask the wallet for a run. */
@@ -309,7 +326,7 @@ describe('New run on the payroll page', () => {
     kr.company = { ...records(), vaults: { of: 'read', value: [] } };
     await opened();
     expect(q('[data-raise-run-no-vault]')).not.toBeNull();
-    expect((q('[data-action=raise-run]') as HTMLButtonElement).disabled).toBe(true);
+    expect(button('[data-action=raise-run]')!.disabled).toBe(true);
     await press('[data-panel] [data-action=raise-run]');
     expect(kr.acts).toEqual([]);
   });

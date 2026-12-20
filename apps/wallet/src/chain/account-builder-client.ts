@@ -1,16 +1,7 @@
 import type { AccountBuilderAnswer, AccountBuilderAsk } from './account-builder.js';
 
-/**
- * THE WALLET'S WAY TO ITS OWN ACCOUNT BUILDER: one ask at a time to the worker
- * that builds and proves a company account's calls (`account-builder-worker.ts`),
- * each answered by its own id.
- *
- * What it trusts: the worker, which is this wallet's own code started from its
- * own origin. It hands the worker only what the action already holds, and
- * hands back only what the worker built. A worker that reports a failure is
- * answered as a thrown error carrying the worker's own words; one that never
- * answers is ended, and its asks refused, rather than waited on.
- */
+/* The wallet's way to its own account builder: one ask at a time to the worker that builds and proves a company account's calls.
+ * The worker is this wallet's own code, trusted with only what the action holds; one that reports a failure is thrown with its words, one that never answers is ended. */
 
 /** Asks of the builder, without the id the client gives each. */
 export type AskOfTheBuilder = AccountBuilderAsk extends infer A
@@ -40,19 +31,10 @@ export interface BuilderWorkerLike {
   terminate?(): void;
 }
 
-/**
- * How long the builder has to say it is listening. It loads the contract's code
- * and the ledger before it can, which takes about a second; a builder silent this
- * long never started.
- */
+/** How long the builder has to say it is listening: it loads the contract's code and the ledger first, which takes about a second. */
 export const BUILDER_STARTS_WITHIN_MS = 60_000;
 
-/**
- * How long the builder has to answer an ask that proves nothing: the account's
- * deploy, its second step, both carried again, and where the pay-record key
- * stands. Each is built in about a second; one unanswered this long never will be.
- * An ask that proves is bounded by the prover's own ceiling for each proof.
- */
+/** How long the builder has to answer an ask that proves nothing, each built in about a second; an ask that proves is bounded by the prover's own ceiling. */
 export const BUILDER_ANSWERS_WITHIN_MS = 2 * 60_000;
 
 /** The asks that prove nothing, and so are answered within `BUILDER_ANSWERS_WITHIN_MS`. */
@@ -60,21 +42,27 @@ const PROVES_NOTHING: ReadonlySet<string> = new Set([
   'account-deploy',
   'finished-creation',
   'creation-again',
-  'pay-key-standing',
+  'founding-seal-standing',
   'registry-values'
 ]);
 
 const seconds = (ms: number): number => Math.round(ms / 1000);
 
-/**
- * One builder, started once, asked in turn. An ask is posted only once the
- * builder has said it is listening: a worker drops a message that arrives while
- * its code is still loading, and the ask would then wait for an answer that never
- * comes. A builder that fails to load, fails to read what it was sent, does not
- * start, or does not answer in time ends every ask waiting on it with an error
- * that says so, and the next ask starts a new one.
- * `spawn` is replaceable so a test can answer with the builder itself.
- */
+const isAnAnswer = (data: unknown): data is AccountBuilderAnswer =>
+  typeof data === 'object' && data !== null && 'id' in data && typeof data.id === 'number' && 'ok' in data;
+
+const isAnswerTo = <A extends AskOfTheBuilder>(
+  answer: Extract<AccountBuilderAnswer, { ok: true }>,
+  ask: A
+): answer is AnswerTo<A['ask']> => answer.ask === ask.ask;
+
+const startTheWorker = (): BuilderWorkerLike =>
+  new Worker(new URL('./account-builder-worker.ts', import.meta.url), {
+    type: 'module'
+  });
+
+/** One builder, started once and asked in turn, an ask posted only once it says it is listening since a worker drops a message that arrives while it loads.
+ * A builder that fails, does not start or does not answer in time ends every ask waiting on it with an error saying so, and the next ask starts a new one; `spawn` lets a test answer. */
 export function accountBuilding(
   spawn: () => BuilderWorkerLike = startTheWorker,
   limits: { readonly startsWithinMs: number; readonly answersWithinMs: number } = {
@@ -118,37 +106,33 @@ export function accountBuilding(
       /* each ask awaits it and is told */
     });
     const self: Started = { worker, ready };
-    const fail = (why: string): void => {
-      clearTimeout(startTimer);
+    const failNow = (why: string): void => {
       notListening(new Error(why));
       giveUp(self, why);
     };
     const startTimer = setTimeout(
       () =>
-        fail(
+        failNow(
           `the wallet's account builder did not start within ${seconds(limits.startsWithinMs)} seconds, ` +
             'so nothing was built or sent. Close this window and press again.'
         ),
       limits.startsWithinMs
     );
+    const fail = (why: string): void => {
+      clearTimeout(startTimer);
+      failNow(why);
+    };
     worker.addEventListener('message', ({ data }) => {
       if (typeof data === 'object' && data !== null && (data as { kind?: unknown }).kind === 'account-builder-ready') {
         clearTimeout(startTimer);
         listening();
         return;
       }
-      const answer = data as AccountBuilderAnswer | null;
-      if (
-        typeof answer !== 'object' ||
-        answer === null ||
-        typeof (answer as { id?: unknown }).id !== 'number' ||
-        !('ok' in answer)
-      )
-        return;
-      const done = waiting.get(answer.id);
+      if (!isAnAnswer(data)) return;
+      const done = waiting.get(data.id);
       if (done === undefined) return;
-      waiting.delete(answer.id);
-      done.resolve(answer);
+      waiting.delete(data.id);
+      done.resolve(data);
     });
     worker.addEventListener('error', (event) =>
       fail(
@@ -166,7 +150,7 @@ export function accountBuilding(
     return self;
   };
 
-  return (async (ask: AskOfTheBuilder) => {
+  const building: AccountBuilding = async (ask) => {
     const id = next;
     next += 1;
     const builder = theWorker();
@@ -199,13 +183,9 @@ export function accountBuilding(
       builder.worker.postMessage({ ...ask, id });
     });
     if (!answer.ok) throw new Error(answer.error);
-    if (answer.ask !== ask.ask)
+    if (!isAnswerTo(answer, ask))
       throw new Error("the wallet's account builder answered another ask than the one it was given.");
     return answer;
-  }) as AccountBuilding;
+  };
+  return building;
 }
-
-const startTheWorker = (): BuilderWorkerLike =>
-  new Worker(new URL('./account-builder-worker.ts', import.meta.url), {
-    type: 'module'
-  }) as unknown as BuilderWorkerLike;

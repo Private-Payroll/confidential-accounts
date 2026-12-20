@@ -3,27 +3,18 @@ import { readFileSync } from 'node:fs';
 
 import { describe, expect, it, vi } from 'vitest';
 
-import type * as CompanyKey from '../../../src/core/company-key.js';
-import { keyCheckOf, openedSeed, sealedPrevious, sealedSeed, wrapsFor } from '../../../src/core/company-key.js';
-import { fromHex, type Hex, newSigningKeypair, newSymmetricKey, sign } from '../../../src/core/crypto.js';
+import { companyKeyOfPayKey, sealedPrevious } from '../../../src/core/company-key.js';
+import { type Hex, newSymmetricKey } from '../../../src/core/crypto.js';
 import { signRunFiling } from '../../../src/core/run-filing.js';
 import { inboxPublicKey, sealToInbox } from '../../../src/core/sealed-records.js';
 import { sealRecord } from '../../../src/core/sealed-records.js';
-import type { Role } from '../../../src/core/types.js';
-import { recordsKeypairFrom } from '../../../src/midnight/company-nonce-secret.js';
-import { type BatchHolders, directoryEntry } from '../../../src/midnight/record-manifest.js';
+import { newNonceSecret } from '../../../src/midnight/company-nonce-secret.js';
+import { applyFiling } from '../../../src/midnight/directory-filing-applied.js';
+import type * as OnChainSeal from '../../../src/midnight/on-chain-seal.js';
+import { payKeyCommitmentOf } from '../../../src/midnight/pay-key-commitment.js';
 import { recordKeyOf, runEntry } from '../../../src/midnight/record-manifest.js';
-import {
-  applyFiling,
-  asAMember,
-  type Directory,
-  type DirectoryChange,
-  directoryChangeMessage,
-  type DirectoryFiling,
-  type DirectorySeat,
-  emptyDirectory,
-  type RotateChange
-} from '../../../src/midnight/seat-directory.js';
+import { NO_RETIREMENT } from '../../../src/midnight/retirement-digest.js';
+import { asAMember, type DirectoryFiling, type RotateChange } from '../../../src/midnight/seat-directory.js';
 import { fileDatabase } from '../../../src/server/a-company-of-two-seats.test-support.js';
 import {
   aCompanyWhoseSignersChange,
@@ -39,337 +30,62 @@ import {
   store
 } from '../../../src/server/a-company-whose-signers-change-on-the-chain.test-support.js';
 import { recordsHereServing } from '../../../src/testing/a-device-reads-only-what-a-test-serves.js';
-import { accountAddressFrom, companyLabelFrom } from '../../../src/testing/branded-ids.js';
 import { theMembersScope } from '../../../src/testing/scopes-through-their-checks.js';
 import {
   answerDigestOf,
   CompanyKeyBeingChanged,
   companyKeyHere,
   CompanyKeyNotBelieved,
+  CompanyKeyNotHeld,
   CompanyKeyNotOpened,
-  keysInTheFilings,
   removalWaitsHere,
-  rotateTheCompanyKeyHere,
   type RotationDoors,
   type SealedAnswer
 } from './company-key-here.js';
-import type * as RunRebuilt from './run-rebuilt-here.js';
+import {
+  ACC,
+  ACCOUNT,
+  ADA,
+  aRotation,
+  aWorld,
+  BO,
+  byEpoch,
+  CY,
+  DEE,
+  deviceOn,
+  KEY0,
+  LABEL,
+  newestRotation,
+  openedBy,
+  PAY0,
+  type Person,
+  rotated,
+  rotationIn,
+  VI,
+  type World
+} from './company-key-here.test-support.js';
+import { rotateTheCompanyKeyHere } from './company-key-sealed.js';
+import { keysInTheFilings } from './company-keys-in-the-filings.js';
 import { keptRunHere } from './run-rebuilt-here.js';
 import { removeSignerOnDevice } from './signer-removed-on-device.js';
 import type { DirectoryHere } from './vault-page-doors.js';
 
-/*
- * One stand-in a case may set, passing through to the real code when unset: the copies of a new key a rotation makes
- * for each seat.
- */
-const stand = vi.hoisted(() => ({
-  wraps: null as
-    null | ((made: readonly { seat: string; wrap: unknown }[]) => readonly { seat: string; wrap: unknown }[])
-}));
-vi.mock('../../../src/core/company-key.js', async (real) => {
-  const actual = await real<typeof CompanyKey>();
+/* One stand-in a case may set, passing through to the real seal when unset: the pay key a rotation seals for a seat. */
+const stand = vi.hoisted(() => ({ sealed: null as null | ((seat: string, key: string) => string) }));
+vi.mock('../../../src/midnight/on-chain-seal.js', async (real) => {
+  const actual = await real<typeof OnChainSeal>();
   return {
     ...actual,
-    wrapsFor: (key: Hex, seats: never) => {
-      const made = actual.wrapsFor(key, seats);
-      return stand.wraps === null ? made : stand.wraps(made);
-    }
+    sealPayKeyTo: (input: Parameters<typeof actual.sealPayKeyTo>[0]) =>
+      actual.sealPayKeyTo({ ...input, key: (stand.sealed?.(input.seat, input.key) ?? input.key) as Hex })
   };
 });
 
-const ACC = 'acc_key';
 /** The company's directory as it is filed now, read in the scope its founding seat's check makes. */
 const directoryFilingsNow = async () =>
   store()
     .at(await theMembersScope(fileDatabase(), ADA_SEAT.person, CO))
     .read((r) => r.directoryFilingsOf());
-const LABEL = companyLabelFrom(`co_${'c4'.repeat(32)}`);
-const ACCOUNT = accountAddressFrom('ad'.repeat(32));
-/** The company's key at its founding: what the service serves each seat a copy of. */
-const KEY0 = newSymmetricKey();
-
-interface Person {
-  readonly name: string;
-  readonly seat: string;
-  readonly signing: { secret: Hex; publicKey: Hex };
-  readonly released: Hex;
-  readonly wrappingKey: Hex;
-  readonly role: Role;
-}
-/** A signer, with the key their wallet releases for the company and the records key it gives their seat. */
-const person = (name: string, n: number, role: Role = 'admin'): Person => {
-  const released = newSymmetricKey();
-  return {
-    name,
-    seat: n.toString(16).padStart(2, '0').repeat(32),
-    signing: newSigningKeypair(),
-    released,
-    wrappingKey: recordsKeypairFrom(fromHex(released)).publicKey,
-    role
-  };
-};
-const ADA = person('ada', 0xa1);
-const BO = person('bo', 0xb2);
-const CY = person('cy', 0xc3);
-const DEE = person('dee', 0xd4);
-const VI = person('vi', 0xe5, 'limited');
-
-/* A seat's claim as the directory files it: the person's own keys, the proof and signature blank, as nothing here checks them. */
-const claimOf = (p: Person): DirectoryChange => ({
-  kind: 'claim',
-  entry: {
-    person: p.name,
-    statement: { account: ACCOUNT, seat: p.seat, signingKey: p.signing.publicKey, wrappingKey: p.wrappingKey },
-    proof: { iv: '', tag: '', body: '' },
-    signature: ''
-  }
-});
-/* A seat's retirement as the directory files it, under no signature: nothing here judges it. */
-const retirementOf = (p: Person): DirectoryChange => ({
-  kind: 'retire',
-  seat: p.seat,
-  filedUpTo: {},
-  threshold: 1,
-  signatures: []
-});
-const ZERO = '00'.repeat(32);
-/* Who held the account as each version was anchored: one approval over no tree, as nothing here reads it. */
-const HELD_BY_NONE: BatchHolders = { approvals: 1, signerRoot: ZERO, signers: [] };
-
-const seatOf = (p: Person): DirectorySeat => ({
-  seat: p.seat,
-  person: p.name,
-  signingKey: p.signing.publicKey,
-  wrappingKey: p.wrappingKey,
-  role: p.role,
-  retired: null
-});
-
-/**
- * One company: its directory as every device here believes it, the versions the anchor holds, and the seats the chain
- * holds. `seated` are in the directory and on the chain; `onlyOnTheChain` are leaves the chain holds with no entry.
- */
-const aWorld = (
-  seated: readonly Person[],
-  o: { onlyOnTheChain?: readonly Person[]; approvals?: number; seatBar?: number } = {}
-) => {
-  let dir: Directory = { ...emptyDirectory(ACC), version: seated.length, seats: seated.map(seatOf) };
-  const filings: DirectoryFiling[] = seated.map((p, i) => ({
-    company: ACC,
-    version: i + 1,
-    change: claimOf(p)
-  }));
-  const anchoredAt = new Set(filings.map((f) => f.version));
-  const chain = new Set([...seated, ...(o.onlyOnTheChain ?? [])].map((p) => p.seat));
-  /* Every change that reached the service, as `kind version`, whether or not the directory took it. */
-  const filed: string[] = [];
-  /* The seats whose own wallet has not attested the records key their entry names, as the roster this device read shows. */
-  const unattested = new Set<string>();
-  let anchors = true;
-  const put = (f: DirectoryFiling, next: Directory) => {
-    filings.push(f);
-    dir = next;
-    if (anchors) anchoredAt.add(f.version);
-  };
-  return {
-    chain,
-    filed,
-    filings,
-    unattested,
-    get dir() {
-      return dir;
-    },
-    /** Each version filed from now on is filed and not anchored. */
-    anchorsNot: () => {
-      anchors = false;
-    },
-    /** Each version filed from now on is anchored at once again. */
-    anchorsAgain: () => {
-      anchors = true;
-    },
-    /** The company's directory and records as every device here reads them now. */
-    here: (): DirectoryHere => ({
-      dir,
-      holders: {
-        account: ACCOUNT,
-        committee: [],
-        threshold: 1,
-        seats: [...chain],
-        approvals: o.approvals ?? 1,
-        vaultThresholds: [],
-        policyBar: null,
-        seatBar: o.seatBar ?? 1,
-        adoptedVaults: [],
-        founding: seated[0]?.seat ?? ZERO,
-        foundingCommittee: []
-      },
-      another: unattested,
-      leafOf: () => {
-        throw new Error("this test's device works out no seat's leaf");
-      },
-      at: () => {
-        throw new Error("this test's device reads no earlier version of the directory");
-      },
-      records: {
-        head: ZERO,
-        reached: { seq: 0, head: ZERO, root: ZERO, dirVersion: dir.version },
-        stopped: null,
-        asked: { records: new Set(), kinds: new Set() },
-        history: new Map(),
-        notYetAnchored: [],
-        directory: new Map(
-          [...anchoredAt].map((v) => [
-            v,
-            { digest: directoryEntry(filings[v - 1]!).digest, batch: 0, held: HELD_BY_NONE }
-          ])
-        )
-      }
-    }),
-    /** `p`'s seat retired in the directory and anchored; with `off`, the chain takes its leaf off too. */
-    retire: (p: Person, off = true) => {
-      const version = dir.version + 1;
-      put(
-        { company: ACC, version, change: retirementOf(p) },
-        {
-          ...dir,
-          version,
-          seats: dir.seats.map((x) => (x.seat === p.seat ? { ...x, retired: {}, retiredAt: version } : x))
-        }
-      );
-      if (off) chain.delete(p.seat);
-    },
-    /** `p` seated on the chain and given an entry in the directory. */
-    seat: (p: Person) => {
-      const version = dir.version + 1;
-      put({ company: ACC, version, change: claimOf(p) }, { ...dir, version, seats: [...dir.seats, seatOf(p)] });
-      chain.add(p.seat);
-    },
-    /** The service's filing of a change, judged by the directory's own judge, then anchored at once unless told not to. */
-    file: async (change: RotateChange, signedFor: number) => {
-      filed.push(`${change.kind} ${signedFor}`);
-      if (signedFor !== dir.version + 1)
-        throw new Error(`the directory holds ${dir.version} versions, so version ${signedFor} is not the next`);
-      const f: DirectoryFiling = { company: ACC, version: signedFor, change };
-      put(
-        f,
-        applyFiling(dir, f, {
-          label: LABEL,
-          account: ACCOUNT,
-          chain: null,
-          judge: asAMember(
-            () => null,
-            () => null,
-            ADA.seat
-          ),
-          now: { approvals: 1, seats: [...chain], seatBar: 1 }
-        })
-      );
-      return { version: signedFor, anchor: anchors ? { anchored: 1 } : { notAnchored: 'the anchor was refused' } };
-    }
-  };
-};
-type World = ReturnType<typeof aWorld>;
-
-/**
- * `p`'s device on `w`: its wallet's released key, the copy the service serves it, the waiting answers served, who it
- * reads as under a raised removal (or why it could not read that), and the directory's filings as the service serves them.
- */
-const deviceOn = (
-  w: World,
-  p: Person,
-  o: {
-    released?: Hex | null;
-    wallet?: Hex | null;
-    served?: Hex;
-    waiting?: readonly SealedAnswer[];
-    leaving?: ReadonlySet<string> | Error;
-    filings?: (served: DirectoryFiling[]) => DirectoryFiling[];
-    admitted?: ReadonlySet<string> | Error;
-    revoked?: number | Error;
-  } = {}
-) => {
-  const asked = { wallet: 0 };
-  const doors: RotationDoors = {
-    accountId: ACC,
-    material: { signingSecret: p.signing.secret },
-    records: { directory: async () => w.here() },
-    filings: async () => (o.filings ?? ((x) => x))([...w.filings]),
-    served: async () => o.served ?? KEY0,
-    released: () => (o.released === undefined ? p.released : o.released),
-    askTheWallet: async () => {
-      asked.wallet += 1;
-      return o.wallet ?? null;
-    },
-    revoked: async () => {
-      if (o.revoked instanceof Error) throw o.revoked;
-      return o.revoked ?? null;
-    },
-    file: w.file,
-    waiting: async () => o.waiting ?? [],
-    leaving: async () => {
-      if (o.leaving instanceof Error) throw o.leaving;
-      return o.leaving ?? new Set();
-    },
-    ...(o.admitted === undefined
-      ? {}
-      : {
-          admitted: async () => {
-            if (o.admitted instanceof Error) throw o.admitted;
-            return o.admitted!;
-          }
-        })
-  };
-  return {
-    doors,
-    asked,
-    key: () => companyKeyHere(doors),
-    rotate: (leaf?: Person) => rotateTheCompanyKeyHere(doors, leaf === undefined ? {} : { leaf: leaf.seat })
-  };
-};
-
-/**
- * A change of the key filed by `by` with the key, replaced key and seed given, as a device other than these would make
- * it; with `previousUnder` or `seedUnder`, the replaced key or the seed is sealed under another key than the new one.
- */
-const aRotation = (
-  w: World,
-  by: Person,
-  o: { key: Hex; previous: Hex; seed?: Hex; previousUnder?: Hex; seedUnder?: Hex }
-) => {
-  const epoch = (w.dir.rotations?.length ?? 0) + 1;
-  const after = Math.max(...w.dir.seats.flatMap((x) => (x.retiredAt === undefined ? [] : [x.retiredAt])));
-  const unsigned = {
-    kind: 'rotate' as const,
-    epoch,
-    keyCheck: keyCheckOf(ACC, epoch, o.key),
-    after,
-    wraps: wrapsFor(
-      o.key,
-      w.dir.seats.filter((x) => x.retired === null)
-    ),
-    previous: sealedPrevious(o.previousUnder ?? o.key, o.previous),
-    seed: { epoch, sealed: sealedSeed(o.seedUnder ?? o.key, o.seed ?? newSymmetricKey()) },
-    waiting: []
-  };
-  const signedFor = w.dir.version + 1;
-  /* The message a change is signed over leaves its signatures out, so the one it is handed here is never read. */
-  const message = directoryChangeMessage(ACC, signedFor, {
-    ...unsigned,
-    signatures: [{ publicKey: by.signing.publicKey, signature: '' }]
-  });
-  return w.file(
-    { ...unsigned, signatures: [{ publicKey: by.signing.publicKey, signature: sign(message, by.signing.secret) }] },
-    signedFor
-  );
-};
-/** The change of the key a directory filing holds; the test fails if it holds another. */
-const rotationIn = (filing: DirectoryFiling): RotateChange => {
-  if (filing.change.kind !== 'rotate') throw new Error('the filing is not a change of the key');
-  return filing.change;
-};
-/** The newest change of the key in the directory's filings. */
-const newestRotation = (w: World): RotateChange =>
-  rotationIn(w.filings.filter((f) => f.change.kind === 'rotate').at(-1)!);
 
 describe("the company's key on this device", () => {
   it("a company never rotated reads its key at epoch 0 from the seat's served copy", async () => {
@@ -400,7 +116,7 @@ describe("the company's key on this device", () => {
     expect(new Set([key.keyAt(0), key.keyAt(1), key.keyAt(2)]).size).toBe(3);
     expect(key.key).toBe(key.keyAt(2));
     /* RED WHEN: a seed is not opened under its own epoch's key. */
-    expect(key.seeds.map((s) => s.epoch)).toEqual([1, 2]);
+    expect(rotated(key).map(([e]) => e)).toEqual([1, 2]);
     expect(key.sealing()).toEqual({ key: key.keyAt(2), epoch: 2 });
   });
 
@@ -417,7 +133,7 @@ describe("the company's key on this device", () => {
     /* RED WHEN: no change of the key is filed for a taking-away, so the pause never clears. */
     expect(await deviceOn(w, BO, taken).rotate()).toMatchObject({ state: 'rotated', epoch: 1 });
     const repair = rotationIn(w.filings.at(-1)!);
-    expect([repair.repairs, repair.after, repair.seed]).toEqual([0, 0, undefined]);
+    expect([repair.repairs, repair.after]).toEqual([0, 0]);
     const after = await deviceOn(w, ADA, taken).key();
     expect([after.epoch, after.notSealing]).toEqual([1, null]);
     /* RED WHEN: the pause clears though the grants could not be read, so a taking-away could be missed. */
@@ -476,7 +192,7 @@ describe("the company's key on this device", () => {
     const forged = await deviceOn(w, DEE, { served: newSymmetricKey() }).key();
     /* RED WHEN: a served copy is believed at the newest epoch unchecked. */
     expect(forged.epoch).toBe(0);
-    expect(() => forged.keyAt(1)).toThrow(/no key of the company at epoch 1/u);
+    expect(() => forged.keyAt(1)).toThrow(CompanyKeyNotHeld);
     expect(() => forged.sealing()).toThrow(CompanyKeyBeingChanged);
   });
 
@@ -626,16 +342,127 @@ describe("the company's key on this device", () => {
     expect(w.filed).toEqual([]);
   });
 
-  it('a rotation waits while the directory holds a seat that stays and the chain no longer holds', async () => {
+  it('A ROTATION OWED A RETIREMENT DOES NOT WAIT FOR A SEAT THE CHAIN REMOVED TO BE RETIRED, AND GIVES IT NO COPY', async () => {
+    const w = aWorld([ADA, BO, CY, DEE]);
+    w.retire(CY);
+    w.removedOnChain(DEE, 'de'.repeat(32));
+    /* RED WHEN: the change waits for a retirement the removed seat's leaver may never file. */
+    expect(await deviceOn(w, ADA).rotate()).toMatchObject({ state: 'rotated', epoch: 1 });
+    /* RED WHEN: a copy of the new key goes to a seat the chain removed before its retirement is anchored. */
+    expect(
+      newestRotation(w)
+        .wraps.map((x) => x.seat)
+        .sort()
+    ).toEqual([ADA.seat, BO.seat].sort());
+  });
+
+  it('A SEAT THE CHAIN REMOVED WITH NO RETIREMENT FILED OWES ONE REPAIR OF THE KEY, AND ITS LATER RETIREMENT ONE CHANGE MORE', async () => {
+    const w = aWorld([ADA, BO, CY, DEE]);
+    w.retire(CY);
+    await deviceOn(w, ADA).rotate();
+    w.removedOnChain(DEE, NO_RETIREMENT);
+    /* RED WHEN: nothing is owed for a seat the chain removed while no retirement of it is filed. */
+    expect(await deviceOn(w, BO).rotate()).toMatchObject({ state: 'rotated', epoch: 2 });
+    expect(w.dir.rotations?.at(-1)).toMatchObject({ epoch: 2, repairs: 1 });
+    /* RED WHEN: the repair gives the removed seat a copy of the key that replaces the one it held. */
+    expect(
+      newestRotation(w)
+        .wraps.map((x) => x.seat)
+        .sort()
+    ).toEqual([ADA.seat, BO.seat].sort());
+    /* RED WHEN: the same chain fact owes a repair again at every later try, once the key that left the seat out is in force. */
+    expect(await deviceOn(w, ADA).rotate()).toEqual({ state: 'not-needed' });
+    await w.file({ kind: 'retire', seat: DEE.seat, threshold: 1 }, w.dir.version + 1);
+    /* RED WHEN: the retirement filed later owes no change of its own. */
+    expect(await deviceOn(w, ADA).rotate()).toMatchObject({ state: 'rotated', epoch: 3 });
+  });
+
+  it('A SEAT THE CHAIN REMOVED BEFORE ANY CHANGE OF THE KEY, OR SEATED AFTER THE NEWEST, IS REACHED BY THE KEY IN FORCE AND OWES A REPAIR', async () => {
+    const w = aWorld([ADA, BO, CY]);
+    w.removedOnChain(CY, NO_RETIREMENT);
+    /* RED WHEN: a removed seat that holds the first key, which no change has replaced, owes nothing. */
+    expect(await deviceOn(w, ADA).rotate()).toMatchObject({ state: 'rotated', epoch: 1 });
+    expect(w.dir.rotations?.at(-1)).toMatchObject({ repairs: 0 });
+    w.seat(DEE);
+    w.removedOnChain(DEE, NO_RETIREMENT);
+    /* RED WHEN: a seat entered after the newest change, so seated under its key, is taken as never reached by it. */
+    expect(await deviceOn(w, ADA).rotate()).toMatchObject({ state: 'rotated', epoch: 2 });
+    expect(await deviceOn(w, ADA).rotate()).toEqual({ state: 'not-needed' });
+  });
+
+  it('A SEAT OFF THE CHAIN WHOSE REMOVAL THE CHAIN NEVER RECORDED HOLDS NO CHANGE OF THE KEY UP AND GETS NO COPY OF IT', async () => {
     const w = aWorld([ADA, BO, CY, DEE]);
     w.retire(CY);
     w.chain.delete(DEE.seat);
-    /* RED WHEN: a copy of the new key goes to a seat the chain removed before its retirement is anchored. */
-    expect(await deviceOn(w, ADA).rotate()).toMatchObject({
-      state: 'waits',
-      why: expect.stringMatching(/no longer holds a seat the directory has not retired/u)
-    });
-    expect(w.filed).toEqual([]);
+    /* RED WHEN: a seat off the chain with no removal recorded, so no retirement to file, holds every later change of the key off. */
+    expect(await deviceOn(w, ADA).rotate()).toMatchObject({ state: 'rotated', epoch: 1 });
+    /* RED WHEN: the person off the chain is given a copy of the new key. */
+    expect(
+      newestRotation(w)
+        .wraps.map((x) => x.seat)
+        .sort()
+    ).toEqual([ADA.seat, BO.seat].sort());
+  });
+
+  it('SEALING PAUSES WHILE A SEAT THE CHAIN REMOVED WITH NO RETIREMENT FILED HOLDS THE KEY IN FORCE, AND RESUMES ONCE THE REPAIR LEAVES IT OUT', async () => {
+    const w = aWorld([ADA, BO, CY, DEE]);
+    w.retire(CY);
+    await deviceOn(w, ADA).rotate();
+    w.removedOnChain(DEE, NO_RETIREMENT);
+    const held = await deviceOn(w, BO).key();
+    /* RED WHEN: sealing goes on under a key a seat the chain removed still holds, before the repair that leaves it out. */
+    expect(() => held.sealing()).toThrow(CompanyKeyBeingChanged);
+    expect(held.notSealing).toMatch(/being changed/u);
+    expect(await deviceOn(w, BO).rotate()).toMatchObject({ state: 'rotated', epoch: 2 });
+    /* RED WHEN: the pause outlives the repair that left the removed seat out, though no retirement is ever filed. */
+    expect((await deviceOn(w, BO).key()).sealing().epoch).toBe(2);
+  });
+
+  it('A SEAT THE CHAIN REMOVED WITH NO RETIREMENT WHILE A REPAIR GAVE IT THE KEY IN FORCE OWES A CHANGE OF THE KEY, AND SEALING PAUSES ONCE ITS EMPTY RETIREMENT IS ANCHORED', async () => {
+    const w = aWorld([ADA, BO, CY, DEE]);
+    w.retire(CY);
+    await deviceOn(w, ADA).rotate();
+    expect(await rotateTheCompanyKeyHere(deviceOn(w, ADA).doors, { repair: true })).toMatchObject({ state: 'rotated' });
+    expect(newestRotation(w).wraps.map((x) => x.seat)).toContain(DEE.seat);
+    w.removedOnChain(DEE, NO_RETIREMENT);
+    /* RED WHEN: the directory refuses the empty retirement a staying device files for that seat, so no change is owed. */
+    await w.file({ kind: 'retire', seat: DEE.seat, threshold: 1 }, w.dir.version + 1);
+    /* RED WHEN: sealing goes on under the key the removed seat holds once its retirement is anchored. */
+    expect((await deviceOn(w, BO).key()).notSealing).toMatch(/being changed/u);
+    expect(await deviceOn(w, BO).rotate()).toMatchObject({ state: 'rotated', epoch: 3 });
+    /* RED WHEN: the removed seat is given a copy of the key that replaces the one it held. */
+    expect(
+      newestRotation(w)
+        .wraps.map((x) => x.seat)
+        .sort()
+    ).toEqual([ADA.seat, BO.seat].sort());
+  });
+
+  it('A RETIREMENT UNDER NO RECORDED RETIREMENT IS REFUSED WHILE THE ACCOUNT HOLDS THE SEAT, WITH A STATEMENT, OR WITH NO HOLDERS TO JUDGE BY', async () => {
+    const w = aWorld([ADA, BO, CY]);
+    w.removedOnChain(CY, NO_RETIREMENT);
+    const empty = { kind: 'retire' as const, seat: CY.seat, threshold: 1 };
+    const refused = { code: 'retirement-not-carried' };
+    w.chain.add(CY.seat);
+    /* RED WHEN: a mark left from an earlier removal retires a seat the account holds again. */
+    await expect(w.file(empty, w.dir.version + 1)).rejects.toMatchObject({ code: 'seat-still-held' });
+    w.chain.delete(CY.seat);
+    const statement = { recordsKey: 'ab'.repeat(32), seat: CY.seat, signature: 'cd'.repeat(64) };
+    /* RED WHEN: a retirement under no recorded retirement keeps a records-key statement of the seat. */
+    await expect(w.file({ ...empty, statement }, w.dir.version + 1)).rejects.toMatchObject(refused);
+    const judge = asAMember(
+      () => null,
+      () => null,
+      ADA.seat,
+      () => NO_RETIREMENT
+    );
+    const filing = { company: ACC, version: w.dir.version + 1, change: empty };
+    /* RED WHEN: a seat is retired under no recorded retirement while nothing says who holds the account. */
+    expect(() => applyFiling(w.dir, filing, { label: LABEL, account: ACCOUNT, chain: null, judge })).toThrow(
+      /no removal the company's account carried names that retirement/u
+    );
+    await w.file(empty, w.dir.version + 1);
+    expect(w.dir.seats.find((x) => x.seat === CY.seat)!.retired).toBe(true);
   });
 
   it('two devices rotating at once leave one rotation, and the one that lost files nothing more', async () => {
@@ -674,32 +501,26 @@ describe("the company's key on this device", () => {
     expect([...keys.answered.get(0)!].sort()).toEqual([answerDigestOf(request), answerDigestOf(handover)].sort());
   });
 
-  it("the rotation's seed is new, 32 bytes, at the rotation's own epoch", async () => {
+  it("each rotation's payout seed is derived from its own pay key, at the rotation's own epoch", async () => {
     const w = aWorld([ADA, BO, CY]);
     w.retire(CY);
     await deviceOn(w, ADA).rotate();
     const change = newestRotation(w);
     const key = await deviceOn(w, BO).key();
-    const seed = openedSeed(key.key, change.seed!.sealed);
-    /* RED WHEN: the seed is missing, of another length, or at another epoch than its rotation. */
-    expect(change.seed!.epoch).toBe(change.epoch);
-    expect(seed).toMatch(/^[0-9a-f]{64}$/u);
-    expect(key.seeds).toEqual([{ epoch: 1, seed }]);
-  });
-
-  it('a rotation whose seed is one an earlier epoch had is not believed, and every key below it still opens', async () => {
-    const w = aWorld([ADA, BO, CY, DEE]);
-    w.retire(CY);
-    await deviceOn(w, ADA).rotate();
-    const k1 = await deviceOn(w, ADA).key();
-    w.retire(DEE);
-    /* The same seed sealed again, so its bytes are new and only opening it shows it is not. */
-    await aRotation(w, BO, { key: newSymmetricKey(), previous: k1.key, seed: k1.seeds[0]!.seed });
-    const ada = await deviceOn(w, ADA).key();
-    /* RED WHEN: a seed is reused across epochs and still believed, or the keys below that change are lost with it. */
-    expect([ada.epoch, ada.newest, ada.key, ada.seeds]).toEqual([1, 2, k1.key, k1.seeds]);
-    expect(() => ada.keyAt(2)).toThrow(/no key of the company at epoch 2/u);
-    expect(() => ada.sealing()).toThrow(/payout seed is one an earlier epoch had/u);
+    const payKey = openedBy(
+      BO,
+      change.wraps.find((x) => x.seat === BO.seat)!
+    )!;
+    /* RED WHEN: the seed is not the one its epoch's pay key derives, or is at another epoch than its rotation. */
+    expect(rotated(key)).toEqual([[1, payKey]]);
+    expect(byEpoch(key)).toEqual([
+      [0, PAY0],
+      [1, payKey]
+    ]);
+    /* RED WHEN: the pay keys are held by an epoch number, which a run's chain epoch could be taken for. */
+    expect(key.payKeys.get(payKeyCommitmentOf(payKey))).toBe(payKey);
+    expect(key.payKeys.get(payKeyCommitmentOf(PAY0))).toBe(PAY0);
+    expect(key.payKey).toBe(payKey);
   });
 
   it('a rotation whose key is one an earlier epoch had is not believed, and every key below it still opens', async () => {
@@ -708,11 +529,11 @@ describe("the company's key on this device", () => {
     await deviceOn(w, ADA).rotate();
     const k1 = await deviceOn(w, ADA).key();
     w.retire(DEE);
-    await aRotation(w, BO, { key: KEY0, previous: k1.key });
+    await aRotation(w, BO, { key: PAY0, previous: k1.payKey! });
     const ada = await deviceOn(w, ADA).key();
     /* RED WHEN: a rotation back to a key the leaver held is believed, so something new would be sealed under it. */
     expect([ada.epoch, ada.newest, ada.key, ada.keyAt(0)]).toEqual([1, 2, k1.key, KEY0]);
-    expect(() => ada.keyAt(2)).toThrow(/no key of the company at epoch 2/u);
+    expect(() => ada.keyAt(2)).toThrow(CompanyKeyNotHeld);
     expect(() => ada.sealing()).toThrow(/its key is one an earlier epoch had/u);
   });
 
@@ -751,9 +572,10 @@ describe("the company's key on this device", () => {
     });
     expect(declined.asked.wallet).toBe(1);
     expect(w.filed).toEqual([]);
-    const given = deviceOn(w, ADA, { released: null, wallet: ADA.released });
+    const given = deviceOn(w, ADA, { released: null, wallet: ADA });
     expect((await given.rotate()).state).toBe('rotated');
-    expect(given.asked.wallet).toBe(1);
+    /* Once for the pay key in force, once for this seat's own copy of the new one. */
+    expect(given.asked.wallet).toBe(2);
     /* After the rotation, a tab with no released key and a served copy above epoch 0 opens nothing above epoch 0. */
     const k1 = (await deviceOn(w, BO).key()).key;
     const served = deviceOn(w, BO, { released: null, wallet: null, served: k1 });
@@ -766,8 +588,8 @@ describe("the company's key on this device", () => {
     const w = aWorld([ADA, BO, CY]);
     w.retire(CY);
     expect((await deviceOn(w, ADA).rotate()).state).toBe('rotated');
-    const bo = deviceOn(w, BO, { released: null, wallet: BO.released });
-    const quiet = await companyKeyHere(bo.doors, undefined, { unreleased: 'not-opened' });
+    const bo = deviceOn(w, BO, { released: null, wallet: BO });
+    const quiet = await companyKeyHere(bo.doors, { unreleased: 'not-opened' });
     /* RED WHEN: a quiet read asks the wallet, which opens a wallet window on a page load. */
     expect(bo.asked.wallet).toBe(0);
     /* RED WHEN: a quiet read refuses whole, or does not say which epoch this seat's copy was not opened at. */
@@ -777,7 +599,7 @@ describe("the company's key on this device", () => {
     /* RED WHEN: the refusal says the wallet gave no key though a quiet read never asked it. */
     expect(() => quiet.keyAt(1)).toThrow(/has not released one on this visit/u);
     /* An epoch this seat never held a copy of keeps its own refusal. */
-    expect(() => quiet.keyAt(2)).toThrow(/no key of the company at epoch 2/u);
+    expect(() => quiet.keyAt(2)).toThrow(CompanyKeyNotHeld);
     expect(() => quiet.keyAt(2)).not.toThrow(CompanyKeyNotOpened);
     /* RED WHEN: a page that has not opened the newest key may seal under an older one, or is told it holds no copy. */
     expect(quiet.notSealing).toMatch(/newest key is not opened on this page, because your wallet has not released/u);
@@ -792,7 +614,7 @@ describe("the company's key on this device", () => {
     w.retire(CY);
     expect((await deviceOn(w, ADA).rotate()).state).toBe('rotated');
     const bo = deviceOn(w, BO);
-    const quiet = await companyKeyHere(bo.doors, undefined, { unreleased: 'not-opened' });
+    const quiet = await companyKeyHere(bo.doors, { unreleased: 'not-opened' });
     /* RED WHEN: a key the wallet already released on this visit is not used by a quiet read. */
     expect([quiet.epoch, quiet.notOpened, bo.asked.wallet]).toEqual([1, [], 0]);
     expect(quiet.keyAt(1)).toBe((await bo.key()).keyAt(1));
@@ -810,7 +632,7 @@ describe("the company's key on this device", () => {
       }
     };
     /* RED WHEN: the quiet read's only failure is not the typed "not opened yet" the page offers to open with the wallet. */
-    await expect(companyKeyHere(doors, undefined, { unreleased: 'not-opened' })).rejects.toThrow(CompanyKeyNotOpened);
+    await expect(companyKeyHere(doors, { unreleased: 'not-opened' })).rejects.toThrow(CompanyKeyNotOpened);
     expect(bo.asked.wallet).toBe(0);
   });
 
@@ -884,50 +706,50 @@ describe("the company's key on this device", () => {
     const bo = await deviceOn(w, BO, { served }).key();
     /* RED WHEN: the copy the service serves this seat holds a key the rotations do not lead back to, and the keys are believed. */
     expect([bo.epoch, bo.newest, bo.key]).toEqual([0, 1, served]);
-    expect(() => bo.keyAt(1)).toThrow(/no key of the company at epoch 1/u);
+    expect(() => bo.keyAt(1)).toThrow(CompanyKeyNotHeld);
     expect(() => bo.sealing()).toThrow(/does not match the key check of the epoch it names/u);
   });
 
-  it('a rotation whose replaced key does not match, or does not open, or whose seed does not open, is not believed, and every key below it still opens', async () => {
+  it('a rotation whose replaced key does not match or does not open, or whose pay key links elsewhere, is not believed, and every key below it still opens', async () => {
     const w = aWorld([ADA, BO, CY, DEE]);
     w.retire(CY);
     await deviceOn(w, ADA).rotate();
     const k1 = await deviceOn(w, ADA).key();
     w.retire(DEE);
-    await aRotation(w, BO, { key: newSymmetricKey(), previous: newSymmetricKey() });
+    await aRotation(w, BO, { key: newNonceSecret(), previous: newNonceSecret() });
     const ada = await deviceOn(w, ADA).key();
     /* RED WHEN: the key a rotation says it replaced is believed without its epoch's key check, or the keys below are lost. */
-    expect([ada.epoch, ada.newest, ada.key, ada.seeds]).toEqual([1, 2, k1.key, k1.seeds]);
+    expect([ada.epoch, ada.newest, ada.key, rotated(ada)]).toEqual([1, 2, k1.key, rotated(k1)]);
     expect(() => ada.sealing()).toThrow(/does not match the key check of the epoch it names/u);
-    /* The same company where the replaced key is sealed under another key, and where the seed is. */
+    /* The same company where the replaced key is sealed under another key, and where the replaced pay key is linked under one. */
     for (const [o, why] of [
-      [{ previousUnder: newSymmetricKey() }, /the key it replaces does not open under it/u],
-      [{ seedUnder: newSymmetricKey() }, /its payout seed does not open under its key/u]
+      [{ previousUnder: newNonceSecret() }, /the key it replaces does not open under it/u],
+      [{ payKeyUnder: newNonceSecret() }, /the pay key it links to is not the one the key it replaces derives from/u]
     ] as const) {
       const v = aWorld([ADA, BO, CY, DEE]);
       v.retire(CY);
       await deviceOn(v, ADA).rotate();
       const v1 = await deviceOn(v, ADA).key();
       v.retire(DEE);
-      await aRotation(v, BO, { key: newSymmetricKey(), previous: v1.key, ...o });
+      await aRotation(v, BO, { key: newNonceSecret(), previous: v1.payKey!, ...o });
       const here = await deviceOn(v, ADA).key();
-      /* RED WHEN: a change whose replaced key or seed does not open stops this seat from holding any key, or is believed. */
-      expect([here.epoch, here.newest, here.key, here.seeds]).toEqual([1, 2, v1.key, v1.seeds]);
+      /* RED WHEN: a change whose replaced key or pay key does not lead back stops this seat from holding any key, or is believed. */
+      expect([here.epoch, here.newest, here.key, rotated(here)]).toEqual([1, 2, v1.key, rotated(v1)]);
       expect(() => here.sealing()).toThrow(why);
     }
   });
 
-  it("a rotation is filed only when the wallet's key is the one this seat's entry names and this seat opens its own copy", async () => {
+  it('a rotation is filed only when this seat opens the pay key in force and its own copy of the new one', async () => {
     const w = aWorld([ADA, BO, CY]);
     w.retire(CY);
-    /* RED WHEN: a wallet's key other than the one this seat's entry names is taken, so this seat could not open the new key. */
-    expect(await deviceOn(w, ADA, { released: newSymmetricKey() }).rotate()).toMatchObject({
+    /* RED WHEN: a change is made without the pay key in force, so nothing links the new key back to it. */
+    expect(await deviceOn(w, ADA, { released: CY }).rotate()).toMatchObject({
       state: 'not-rotated',
-      why: expect.stringMatching(/not the one this seat's directory entry names/u)
+      why: expect.stringMatching(/holds no pay key of the company's key in force/u)
     });
-    /* Ada's copy of the new key is made of another key, so it opens to that one. */
-    const another = wrapsFor(newSymmetricKey(), [seatOf(ADA)])[0]!.wrap;
-    stand.wraps = (made) => made.map((x) => (x.seat === ADA.seat ? { ...x, wrap: another } : x));
+    /* Ada's copy of the new key is sealed of another key, so it opens to that one. */
+    const another = newNonceSecret();
+    stand.sealed = (seat, key) => (seat === ADA.seat ? another : key);
     try {
       /* RED WHEN: a change of the key is filed whose filer cannot open its own copy of the new key. */
       expect(await deviceOn(w, ADA).rotate()).toMatchObject({
@@ -935,25 +757,9 @@ describe("the company's key on this device", () => {
         why: expect.stringMatching(/could not open its own copy/u)
       });
     } finally {
-      stand.wraps = null;
+      stand.sealed = null;
     }
     expect(w.filed).toEqual([]);
-  });
-
-  it("a rotation whose payout seed is one the company's first state had opens no run", async () => {
-    const w = aWorld([ADA, BO, CY]);
-    w.retire(CY);
-    const seed = newSymmetricKey();
-    await aRotation(w, BO, { key: newSymmetricKey(), previous: KEY0, seed });
-    const key = await deviceOn(w, ADA).key();
-    const { seedsOfEveryEpoch } = await vi.importActual<typeof RunRebuilt>('./run-rebuilt-here.js');
-    /* RED WHEN: a rotation's seed equal to one of the first state's is taken as a seed a run may be paid from. */
-    expect(() => seedsOfEveryEpoch([{ epoch: 0, seed }], key)).toThrow(
-      /payout seed the company's first state already had/u
-    );
-    const first = { epoch: 0, seed: newSymmetricKey() };
-    /* RED WHEN: the seeds the changes of the key carried are not read after the first state's own. */
-    expect(seedsOfEveryEpoch([first], key)).toEqual([first, { epoch: 1, seed }]);
   });
 
   it("nothing in the company's key names a committee or a super admin", () => {
@@ -983,14 +789,15 @@ describe("the company's key read from the seat's public key alone", () => {
 });
 
 describe('a seat whose copy of the newest key does not open', () => {
-  /** Ada, Bo and Cy; Cy leaves; Bo's device changes the key with Ada's copy made of another key. */
+  /** Ada, Bo and Cy; Cy leaves; Bo's device changes the key with Ada's copy of the new key sealed of another key. */
   const aBadCopyForAda = async (w: World) => {
-    const another = wrapsFor(newSymmetricKey(), [seatOf(ADA)])[0]!.wrap;
-    stand.wraps = (made) => made.map((x) => (x.seat === ADA.seat ? { ...x, wrap: another } : x));
+    const another = newNonceSecret();
+    const held = new Set((await deviceOn(w, BO).key()).payKeys.values());
+    stand.sealed = (seat, key) => (seat === ADA.seat && !held.has(key as Hex) ? another : key);
     try {
       expect(await deviceOn(w, BO).rotate()).toMatchObject({ state: 'rotated' });
     } finally {
-      stand.wraps = null;
+      stand.sealed = null;
     }
   };
 
@@ -999,11 +806,13 @@ describe('a seat whose copy of the newest key does not open', () => {
     w.retire(CY);
     await aBadCopyForAda(w);
     const bo = await deviceOn(w, BO).key();
-    expect(bo.epoch).toBe(1);
+    /* RED WHEN: the seat holding the new key believes a change whose copy for another seat is not that key sealed to it. */
+    expect(bo.epoch).toBe(0);
+    expect(bo.notSealing).toMatch(/is not that key sealed to that seat/u);
     const ada = await deviceOn(w, ADA).key();
     /* RED WHEN: a seat whose copy of the newest key does not open holds no key at all, so it opens nothing sealed before. */
-    expect([ada.epoch, ada.newest, ada.keyAt(0), ada.seeds]).toEqual([0, 1, KEY0, []]);
-    expect(() => ada.keyAt(1)).toThrow(/no key of the company at epoch 1/u);
+    expect([ada.epoch, ada.newest, ada.keyAt(0), rotated(ada)]).toEqual([0, 1, KEY0, []]);
+    expect(() => ada.keyAt(1)).toThrow(CompanyKeyNotHeld);
     /* RED WHEN: a seat that does not hold the newest key may seal under an older one, which the leaver holds. */
     expect(() => ada.sealing()).toThrow(CompanyKeyBeingChanged);
     expect(ada.notSealing).toMatch(/copy of the company's newest key does not open/u);
@@ -1012,60 +821,53 @@ describe('a seat whose copy of the newest key does not open', () => {
     expect(await deviceOn(w, ADA).rotate()).toMatchObject({ state: 'not-needed' });
   });
 
-  it('is repaired on request by a seat holding the newest key, and never by a seat that does not hold it', async () => {
+  it('is repaired by no seat, as a change no device believes; one whose copy opens repairs a newest change it believes', async () => {
     const w = aWorld([ADA, BO, CY]);
     w.retire(CY);
     await aBadCopyForAda(w);
     const repair = (p: Person) => rotateTheCompanyKeyHere(deviceOn(w, p).doors, { repair: true });
-    /* RED WHEN: a seat whose own copy of the newest key does not open files a repair, under a key it cannot vouch for. */
-    expect(await repair(ADA)).toMatchObject({
-      state: 'not-rotated',
-      why: expect.stringMatching(/holds no copy of the company's newest key/u)
+    /* RED WHEN: a seat files a repair from a change whose copies it has not checked are each that key sealed to its seat. */
+    for (const p of [ADA, BO])
+      expect(await repair(p)).toMatchObject({
+        state: 'not-rotated',
+        why: expect.stringMatching(/holds no copy of the company's newest key/u)
+      });
+    const v = aWorld([ADA, BO, CY]);
+    v.retire(CY);
+    expect(await deviceOn(v, BO).rotate()).toMatchObject({ state: 'rotated', epoch: 1 });
+    /* RED WHEN: a seat holding the newest key cannot repair it when asked. */
+    expect(await rotateTheCompanyKeyHere(deviceOn(v, BO).doors, { repair: true })).toMatchObject({
+      state: 'rotated',
+      epoch: 2
     });
-    /* RED WHEN: a seat holding the newest key cannot repair it when asked, so a seat whose copy does not open stays shut out. */
-    expect(await repair(BO)).toMatchObject({ state: 'rotated', epoch: 2 });
-    const made = newestRotation(w);
-    /* A repair is a new key for every staying seat, made from the newest one, with the payout seed kept. */
-    expect([made.repairs, made.seed, made.wraps.map((x) => x.seat).sort()]).toEqual([
-      1,
-      undefined,
-      [ADA.seat, BO.seat].sort()
-    ]);
-    const ada = await deviceOn(w, ADA).key();
+    const made = newestRotation(v);
+    /* A repair is a new key for every staying seat, made from the newest one. */
+    expect([made.repairs, made.wraps.map((x) => x.seat).sort()]).toEqual([1, [ADA.seat, BO.seat].sort()]);
+    const ada = await deviceOn(v, ADA).key();
     expect([ada.epoch, ada.notSealing]).toEqual([2, null]);
     /* RED WHEN: a repair is filed with nothing asked and nothing owed. */
-    expect(await deviceOn(w, BO).rotate()).toMatchObject({ state: 'not-needed' });
+    expect(await deviceOn(v, BO).rotate()).toMatchObject({ state: 'not-needed' });
   });
 
   it("a repair asked for while a removal's change of the key is owed files nothing, and the owed change is made first", async () => {
     const w = aWorld([ADA, BO, CY]);
     w.retire(CY);
     const before = w.filings.length;
-    /* RED WHEN: a repair asked for files the change a removal owes, with a new payout seed, under the words of a repair. */
+    /* RED WHEN: a repair asked for files the change a removal owes under the words of a repair. */
     expect(await rotateTheCompanyKeyHere(deviceOn(w, BO).doors, { repair: true })).toMatchObject({
       state: 'waits',
       why: expect.stringMatching(/next action of a signer who stays makes it at its start/u)
     });
     expect(w.filings).toHaveLength(before);
-    /* The owed change itself is made by the ordinary change, with its own seed. */
+    /* The owed change itself is made by the ordinary change. */
     expect(await deviceOn(w, BO).rotate()).toMatchObject({ state: 'rotated', epoch: 1 });
-    expect(newestRotation(w).seed).toBeDefined();
+    expect(newestRotation(w).repairs).toBeUndefined();
   });
 
   it('a change of the key this device does not believe is refused without promising a change no device makes', async () => {
     const w = aWorld([ADA, BO, CY]);
     w.retire(CY);
-    const seed = newSymmetricKey();
-    await aRotation(w, BO, { key: newSymmetricKey(), previous: KEY0, seed });
-    const key = await deviceOn(w, ADA).key();
-    const { seedsOfEveryEpoch } = await vi.importActual<typeof RunRebuilt>('./run-rebuilt-here.js');
-    const said = [new CompanyKeyNotBelieved(1, 'its payout seed does not open under its key').message];
-    try {
-      seedsOfEveryEpoch([{ epoch: 0, seed }], key);
-    } catch (e) {
-      said.push(e instanceof Error ? e.message : String(e));
-    }
-    expect(said).toHaveLength(2);
+    const said = [new CompanyKeyNotBelieved(1, 'the key it replaces does not open under it').message];
     /* RED WHEN: a refusal tells the reader a signer changes or files the key again, which no device does. */
     for (const text of said) expect(text).not.toMatch(/files? the change again|changes the key again/u);
     expect(said[0]).toMatch(/Reload the page/u);
@@ -1076,6 +878,8 @@ describe('a seat whose copy of the newest key does not open', () => {
     w.retire(CY);
     await aBadCopyForAda(w);
     const k1 = await deviceOn(w, DEE).key();
+    /* RED WHEN: a seat whose own copy opens believes the change though another seat's copy in it is not the seal. */
+    expect([k1.epoch, k1.newest]).toEqual([0, 1]);
     /* Bo is retired; the chain still holds his seat. */
     w.retire(BO, false);
     /* RED WHEN: the key is changed past Bo's change while the account still holds Bo. */
@@ -1099,47 +903,45 @@ describe('a seat whose copy of the newest key does not open', () => {
     const dee = await deviceOn(w, DEE).key();
     /* RED WHEN: a staying seat does not read the new key, or cannot seal under it. */
     expect([ada.epoch, ada.newest, ada.keyAt(0), ada.sealing().epoch]).toEqual([2, 2, KEY0, 2]);
-    expect([dee.epoch, dee.key, dee.keyAt(1), dee.keyAt(0), dee.sealing().epoch]).toEqual([
-      2,
-      ada.key,
-      k1.key,
-      KEY0,
-      2
-    ]);
+    expect([dee.epoch, dee.key, dee.keyAt(0), dee.sealing().epoch]).toEqual([2, ada.key, KEY0, 2]);
     /* RED WHEN: the answers the new change found waiting are not counted against the inbox of the key it replaced. */
     expect([...ada.answered.keys()]).toEqual([0]);
     /* RED WHEN: the new seed is not held by every seat that stays. */
-    expect(ada.seeds.map((x) => x.epoch)).toEqual([2]);
-    expect(dee.seeds.map((x) => x.epoch)).toEqual([1, 2]);
-    expect(dee.seeds.at(-1)).toEqual(ada.seeds.at(-1));
+    expect(rotated(ada).map(([e]) => e)).toEqual([2]);
+    expect(rotated(dee).map(([e]) => e)).toEqual([2]);
+    expect(rotated(dee).at(-1)).toEqual(rotated(ada).at(-1));
     /* RED WHEN: the keys found before the directory is believed do not follow a change back to the older key it names. */
     const found = await keysInTheFilings(ACC, w.filings, {
       served: async () => {
         throw new Error('not served');
       },
-      released: async () => ADA.released
+      payKeyOpened: async (copy) => openedBy(ADA, copy)
     });
     expect([found.keyAt(2), found.keyAt(0)]).toEqual([ada.key, KEY0]);
     /* RED WHEN: the removed signer holds the new key. */
     const bo = await deviceOn(w, BO).key();
-    expect([bo.epoch, bo.newest]).toEqual([1, 2]);
-    expect(() => bo.keyAt(2)).toThrow(/no key of the company at epoch 2/u);
+    expect([bo.epoch, bo.newest]).toEqual([0, 2]);
+    expect(() => bo.keyAt(2)).toThrow(CompanyKeyNotHeld);
   });
 
-  it('a change not believed for its seed is put right the same way, from the key below it', async () => {
+  it('a change not believed for its pay key link is put right the same way, from the key below it', async () => {
     const w = aWorld([ADA, BO, CY, DEE]);
     w.retire(CY);
     await deviceOn(w, ADA).rotate();
     const k1 = await deviceOn(w, ADA).key();
     w.retire(DEE);
-    await aRotation(w, BO, { key: newSymmetricKey(), previous: k1.key, seedUnder: newSymmetricKey() });
+    await aRotation(w, BO, {
+      key: newNonceSecret(),
+      previous: k1.payKey!,
+      payKeyUnder: newNonceSecret()
+    });
     w.retire(BO);
     /* RED WHEN: a change no seat believes cannot be passed over once its filer is removed. */
     expect(await deviceOn(w, ADA).rotate()).toMatchObject({ state: 'rotated', epoch: 3 });
     expect(newestRotation(w)).toMatchObject({ epoch: 3, replaces: 1 });
     const ada = await deviceOn(w, ADA).key();
     expect([ada.epoch, ada.newest, ada.keyAt(1), ada.keyAt(0), ada.sealing().epoch]).toEqual([3, 3, k1.key, KEY0, 3]);
-    expect(ada.seeds.map((x) => x.epoch)).toEqual([1, 3]);
+    expect(rotated(ada).map(([e]) => e)).toEqual([1, 3]);
   });
 
   it('a seat that opened the epoch before keeps that key and its seed', async () => {
@@ -1151,33 +953,15 @@ describe('a seat whose copy of the newest key does not open', () => {
     await aBadCopyForAda(w);
     const ada = await deviceOn(w, ADA).key();
     /* RED WHEN: only the copy in the newest change of the key is tried, so the seat falls back past keys it can open. */
-    expect([ada.epoch, ada.newest, ada.key, ada.keyAt(0), ada.seeds]).toEqual([1, 2, before.key, KEY0, before.seeds]);
-    expect(ada.seeds.map((s) => s.epoch)).toEqual([1]);
+    expect([ada.epoch, ada.newest, ada.key, ada.keyAt(0), rotated(ada)]).toEqual([
+      1,
+      2,
+      before.key,
+      KEY0,
+      rotated(before)
+    ]);
+    expect(rotated(ada).map(([e]) => e)).toEqual([1]);
     expect(() => ada.sealing()).toThrow(CompanyKeyBeingChanged);
-  });
-
-  it('a seat holding the newest key and not its payout seed seals nothing', async () => {
-    const w = aWorld([ADA, BO, CY]);
-    w.retire(CY);
-    await deviceOn(w, ADA).rotate();
-    const ada = deviceOn(w, ADA);
-    /* The directory as a device would read it if the newest change of the key carried no seed it opens. */
-    const doors: RotationDoors = {
-      ...ada.doors,
-      records: {
-        directory: async () => {
-          const here = w.here();
-          return {
-            ...here,
-            dir: { ...here.dir, rotations: here.dir.rotations!.map((r) => ({ ...r, seed: undefined })) }
-          };
-        }
-      }
-    };
-    const keys = await companyKeyHere(doors);
-    expect([keys.epoch, keys.newest, keys.seeds]).toEqual([1, 1, []]);
-    /* RED WHEN: a seat without the newest seed seals, so a run would be raised under an older seed the leaver holds. */
-    expect(() => keys.sealing()).toThrow(/holds no copy of the payout seed of the company's newest key/u);
   });
 
   it("a run sealed before the change of the key is still read on that seat's device", async () => {
@@ -1206,6 +990,7 @@ describe('a seat whose copy of the newest key does not open', () => {
       return {
         ...base,
         leafOf: () => null,
+        retiredOnChain: () => null,
         another: new Set(),
         at: () => null,
         records: {
@@ -1241,16 +1026,16 @@ describe("the keys a device can reach from the directory's filings, before any i
   it("reaches every epoch from this seat's own copy, or from a served copy that matches the newest check, and never more", async () => {
     const w = aWorld([ADA, BO, CY]);
     w.retire(CY);
-    const one = newSymmetricKey();
-    await aRotation(w, BO, { key: one, previous: KEY0 });
+    const [payOne, payTwo] = [newNonceSecret(), newNonceSecret()];
+    const [one, two] = [companyKeyOfPayKey(payOne), companyKeyOfPayKey(payTwo)];
+    await aRotation(w, BO, { key: payOne, previous: PAY0 });
     w.seat(DEE);
     w.retire(DEE);
-    const two = newSymmetricKey();
-    await aRotation(w, BO, { key: two, previous: one });
-    const reach = async (served: Hex, released: Hex | null) => {
+    await aRotation(w, BO, { key: payTwo, previous: payOne });
+    const reach = async (served: Hex, released: Person | null) => {
       const found = await keysInTheFilings(ACC, w.filings, {
         served: async () => served,
-        released: async () => released
+        payKeyOpened: async (copy) => (released === null ? null : openedBy(released, copy))
       });
       return [0, 1, 2].flatMap((e) => {
         try {
@@ -1261,31 +1046,29 @@ describe("the keys a device can reach from the directory's filings, before any i
       });
     };
     /* RED WHEN: a seat's own copy in the newest change is not opened, or the keys it replaced are not walked back to epoch 0. */
-    expect(await reach(KEY0, ADA.released)).toEqual([KEY0, one, two]);
+    expect(await reach(KEY0, ADA)).toEqual([KEY0, one, two]);
     /* RED WHEN: a seat seated after the change, served the newest key, does not reach the older ones through it. */
     expect(await reach(two, null)).toEqual([KEY0, one, two]);
     /* RED WHEN: a key is reached without the wallet's key or a served copy that matches a change's check. */
     expect(await reach(KEY0, null)).toEqual([KEY0]);
     /* RED WHEN: a copy wrapped to a retired seat opens for it. */
-    expect(await reach(KEY0, CY.released)).toEqual([KEY0]);
+    expect(await reach(KEY0, CY)).toEqual([KEY0]);
   });
 
   it("takes no key from a copy that does not open to its change's key check", async () => {
     const w = aWorld([ADA, BO, CY]);
     w.retire(CY);
-    const foreign = wrapsFor(newSymmetricKey(), [seatOf(ADA)])[0]!.wrap;
-    stand.wraps = (made) => made.map((x) => (x.seat === ADA.seat ? { ...x, wrap: foreign } : x));
-    try {
-      await aRotation(w, BO, { key: newSymmetricKey(), previous: KEY0 });
-    } finally {
-      stand.wraps = null;
-    }
+    const foreign = newNonceSecret();
+    const payKey = newNonceSecret();
+    await aRotation(w, BO, { key: payKey, previous: PAY0 });
     /* RED WHEN: a key is taken from this seat's copy without checking it against the change's key check. */
     const found = await keysInTheFilings(ACC, w.filings, {
       served: async () => KEY0,
-      released: async () => ADA.released
+      payKeyOpened: async (copy) => (openedBy(ADA, copy) === payKey ? foreign : null)
     });
     expect([found.epoch, found.keyAt(0)]).toEqual([0, KEY0]);
+    /* RED WHEN: a key that failed its check is handed out, or its absence is refused as anything but a key not held. */
+    expect(() => found.keyAt(1)).toThrow(CompanyKeyNotHeld);
     /* RED WHEN: keys found before the directory is believed seal a record. */
     expect(() => found.sealing()).toThrow(CompanyKeyBeingChanged);
   });
@@ -1303,9 +1086,11 @@ describe("one removal on two staying seats' devices ends with the company's key 
     expect(carried).toMatchObject({ state: 'done', rotation: { state: 'rotated', epoch: 1 } });
     expect(seatsOnTheChain()).toEqual([ADA_SEAT.seat, BO_SEAT.seat]);
     const filing = (await directoryFilingsNow()).at(-1)!;
-    /* RED WHEN: the change of the key is filed before the leaf is off the chain, or is not anchored. */
-    expect(events.slice(-3)).toEqual([
+    /* RED WHEN: the retirement or the change of the key is filed before the leaf is off the chain, or either is not anchored. */
+    expect(events.slice(-5)).toEqual([
       `chain removeSignerAndSetThreshold removing ${CY_SEAT.seat}`,
+      `directory ${filing.version - 1} retire`,
+      'anchored',
       `directory ${filing.version} rotate`,
       'anchored'
     ]);
@@ -1324,12 +1109,12 @@ describe("one removal on two staying seats' devices ends with the company's key 
       });
     const ada = await read(ADA_SEAT);
     /* RED WHEN: the staying seat does not read epoch 1, its seed, or epoch 0's key through it. */
-    expect([ada.epoch, ada.newest, ada.keyAt(0), ada.seeds.map((s) => s.epoch)]).toEqual([1, 1, KEY, [1]]);
+    expect([ada.epoch, ada.newest, ada.keyAt(0), rotated(ada).map(([e]) => e)]).toEqual([1, 1, KEY, [1]]);
     expect(ada.sealing().epoch).toBe(1);
     const cy = await read(CY_SEAT);
     /* RED WHEN: the leaver gets a key above the epoch they held. */
     expect(cy.epoch).toBe(0);
-    expect(() => cy.keyAt(1)).toThrow(/no key of the company at epoch 1/u);
+    expect(() => cy.keyAt(1)).toThrow(CompanyKeyNotHeld);
     const versions = (await directoryFilingsNow()).length;
     const again = await removeSignerOnDevice(deviceOf(CY_SEAT, { changesTheKey: true }), remove);
     /* RED WHEN: the leaver's device changes the key once its removal is done. */

@@ -13,7 +13,6 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import type { Hex } from '../core/crypto.js';
 import { newWrappingKeypair } from '../core/crypto.js';
-import { depositNonceKeyFor } from '../midnight/deposit-nonce.js';
 import {
   attemptsFromJournalVersions,
   DepositJournalInStore,
@@ -523,14 +522,8 @@ describe('against a real database', () => {
 
     const opener = { id: 'ada', wrappingSecret: s.secret };
     const payments = new PaymentJournalInStore(kept.of('payment-journal'), v, opener, async () => s.list);
-    const deposits = new DepositJournalInStore(
-      kept.of('deposit-journal'),
-      v,
-      opener,
-      async () => s.list,
-      depositNonceKeyFor(new Uint8Array(32).fill(9), v)
-    );
-    const claimed = await deposits.claim(v, { token: GBP, value: 900n }, 1, 'now');
+    const deposits = new DepositJournalInStore(kept.of('deposit-journal'), v, opener, async () => s.list);
+    const filedLine = await deposits.file(v, { nonce: '5a'.repeat(32), token: GBP, value: 900n }, 'now');
     await payments.record(v, {
       spent: { nonce: '33'.repeat(32), token: GBP, value: 900n },
       amount: 250n,
@@ -541,13 +534,10 @@ describe('against a real database', () => {
       amount: 250n,
       attemptedAt: 'again'
     });
-    const read = attemptsFromJournalVersions({
-      deposits: await kept.of('deposit-journal').versions(v),
-      payments: await kept.of('payment-journal').versions(v),
-      opener
-    });
-    expect(read.versionsRead).toEqual({ deposits: 1, payments: 2 });
-    expect(read.deposits).toEqual([claimed.coin]);
+    const read = attemptsFromJournalVersions({ payments: await kept.of('payment-journal').versions(v), opener });
+    expect(read.versionsRead).toBe(2);
+    const lines = (await deposits.open()).attempts;
+    expect(lines.map(({ nonce, token, value }) => ({ nonce, token, value }))).toEqual([filedLine.coin]);
     expect(read.payments).toEqual([{ spent: { nonce: '33'.repeat(32), token: GBP, value: 900n }, amount: 250n }]);
   });
 });

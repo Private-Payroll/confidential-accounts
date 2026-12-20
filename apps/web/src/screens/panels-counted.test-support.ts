@@ -189,7 +189,7 @@ export const inItsScreenOn = (company: CompanyOpened): Readonly<Record<string, I
   }
 });
 
-/* The page branches the stand-ins' usual answers miss: public money beside none, a pay key not committed, a committee change
+/* The page branches the stand-ins' usual answers miss: public money beside none, a founding seat not sealed, a committee change
  * owed; each a page opened twice, the second counted, under the answers the branch needs. */
 export interface Branch {
   readonly page: PageId;
@@ -225,9 +225,9 @@ export const branchesOn = (company: CompanyOpened): Readonly<Record<string, Bran
     shows: /holds none of the tokens this app shows\..*holds none of the tokens this app shows\./u,
     differs: {}
   },
-  'the home page, with the pay key not committed': {
+  'the home page, with the founding seat not sealed': {
     page: 'home',
-    served: { payKey: 'not-committed' },
+    served: { foundingSeal: 'not-sealed' },
     shows: /3 of 5 steps done/u,
     differs: {}
   },

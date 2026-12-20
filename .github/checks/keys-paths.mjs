@@ -27,6 +27,8 @@ export const KEYS_PATHS = Object.freeze([
   'scripts/fetch-proving-parameters-rules.ts',
   'scripts/artifact-freshness.ts',
   'scripts/artifact-freshness.globalSetup.ts',
+  'scripts/artifact-scan.ts',
+  'scripts/string-aware-scan.ts',
   'scripts/identity-lib-fresh.ts',
   'scripts/identity-lib-fresh.globalSetup.ts',
   'scripts/ledger-limit.ts',
@@ -36,6 +38,7 @@ export const KEYS_PATHS = Object.freeze([
   'scripts/browser-graph.ts',
   'scripts/serve-rules.ts',
   'scripts/find-compactc.sh',
+  'scripts/run-directly.mjs',
   // the package versions and the lockfile, and what runs the tests
   'package.json',
   'package-lock.json',

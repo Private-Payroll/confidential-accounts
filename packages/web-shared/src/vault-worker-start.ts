@@ -2,7 +2,9 @@
  * secret and the vault's secret are kept here by nothing. */
 import type { ChargedState } from '@midnight-ntwrk/compact-runtime';
 
+import type { CopiesTreeCircuits } from '../../../src/midnight/sealed-copies-tree.js';
 import {
+  readersOnTheChain,
   type RoundMadeOf,
   type RoundStanding,
   type SecretRun,
@@ -12,6 +14,7 @@ import {
 } from '../../../src/midnight/vault-start.js';
 import { approvalMarkerOf } from './account-rounds-read.js';
 import { fromBase64, toBase64 } from './base64-bytes.js';
+import { payoutChainFromWire } from './one-block-read.js';
 import type { VaultBuilderDeps } from './vault-builder.js';
 import { buildSetNonceSecret, buildWriteSecretCopy, type SecretRunOnTheWire } from './vault-secret-built.js';
 import type { VaultAnswer, VaultAsk } from './vault-worker-client.js';
@@ -97,18 +100,18 @@ export const standingToWire = (s: StartStanding): StartStandingOnTheWire => {
  * the first secret run is made here too, with the contracts' own functions. */
 export function startStandingAnswered(d: WorkerDeps, ask: Asked<'start-standing'>): Answered<'start-standing'> {
   const circuits = { vault: d.vault.pureCircuits, account: d.accountPure };
+  const ledgerOf = <L>(b64: string, read: (data: ChargedState) => L): L =>
+    read(d.runtimeState.deserialize(fromBase64(b64)).data);
+  const account = ledgerOf(ask.accountState, d.accountLedger);
   const run =
     ask.secret === undefined
       ? undefined
       : secretRunOf(circuits, {
           vault: ask.vault,
           secret: ask.secret,
-          readers: ask.readers ?? [],
+          readers: readersOnTheChain(account, ask.readers ?? []),
           ...(ask.previous === undefined ? {} : { previous: ask.previous })
         });
-  const ledgerOf = <L>(b64: string, read: (data: ChargedState) => L): L =>
-    read(d.runtimeState.deserialize(fromBase64(b64)).data);
-  const account = ledgerOf(ask.accountState, d.accountLedger);
   /* This seat's approval marker, made with the account's own derivation; the signing secret stays in this worker. */
   const markerOf =
     ask.seat === undefined ? undefined : approvalMarkerOf(d, { account: ask.account, signingSecret: ask.seat });
@@ -121,7 +124,12 @@ export function startStandingAnswered(d: WorkerDeps, ask: Asked<'start-standing'
     ...(ask.window === undefined
       ? {}
       : { window: { opensAt: BigInt(ask.window.opensAt), closesAt: BigInt(ask.window.closesAt) } }),
-    ...(markerOf === undefined ? {} : { approvedHere: (id: Uint8Array) => account.approvals.member(markerOf(id)) }),
+    ...(markerOf === undefined
+      ? {}
+      : {
+          approvedHere: (id: Uint8Array) =>
+            account.approvals.member(id) && account.approvals.lookup(id).member(markerOf(id))
+        }),
     ...(ask.again === undefined ? {} : { again: ask.again })
   });
   return {
@@ -147,13 +155,7 @@ export async function setNonceSecretAnswered(
     proposal: ask.proposal,
     opensAt: ask.opensAt,
     closesAt: ask.closesAt,
-    chain: {
-      blockHash: ask.chain.blockHash,
-      vaultState: fromBase64(ask.chain.vaultState),
-      zswapState: fromBase64(ask.chain.zswapState),
-      parameters: fromBase64(ask.chain.parameters),
-      accountState: fromBase64(ask.chain.accountState)
-    }
+    chain: payoutChainFromWire(ask.chain)
   });
   return { id: ask.id, ok: true, ask: 'set-nonce-secret', tx: toBase64(built.proven) };
 }
@@ -161,9 +163,11 @@ export async function setNonceSecretAnswered(
 /** One sealed copy of the run's secret written into the vault. */
 export async function writeSecretCopyAnswered(
   withNetwork: VaultBuilderDeps,
+  circuits: CopiesTreeCircuits,
   ask: Asked<'write-secret-copy'>
 ): Promise<Answered<'write-secret-copy'>> {
   const built = await buildWriteSecretCopy(withNetwork, {
+    circuits,
     vault: ask.vault,
     run: ask.run,
     place: ask.place,

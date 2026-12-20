@@ -2,11 +2,10 @@ import type { SignatureVerifyingKey, SigningKey } from '@midnightntwrk/ledger-v9
 import { base64 } from '@scure/base';
 
 import type { Identity } from '../keys/derivation.js';
-import { committeeKeyFor, committeeSigningKeyFor } from './committee-key.js';
+import { committeeKeyFor } from './committee-key.js';
 import type { AccountAddress, CompanyLabel } from './company-label.js';
 import { readAccountAddress, readCompanyLabel } from './company-label.js';
 import {
-  buildCreationInsert,
   type CreationInsertPrimitives,
   type CreationUpdate,
   type OnChainOperation,
@@ -14,11 +13,10 @@ import {
   operationsFromContractState,
   verifierKeysMatch
 } from './contract-keys.js';
-import { usableOrigin } from './origin.js';
 import type { CommitteeKeyOnTheWire, CreationRequest } from './request.js';
 
-/** What the founding signer's wallet shows, checks and signs to finish creating a company's account: it reads the deploy
- * itself and builds the one update it signs. It loads no WebAssembly: the screen hands in the ledger's classes. */
+/** What the founding signer's wallet checks before it signs the later steps of a company's account, reading the deploy
+ * itself. It loads no WebAssembly: the caller hands in the ledger's classes. */
 
 export const CREATION_SIGNATURE_SCHEMA = 'midnight-identity/creation-signature/v1';
 
@@ -34,7 +32,7 @@ export interface CreationSignature {
   readonly at: number;
   /** This person's committee key for the company, which holds the account. */
   readonly signer: CommitteeKeyOnTheWire;
-  /** The signature over the second step, which installs the circuits named and nothing else. */
+  /** The signature over a later step, which installs the circuits named and nothing else. */
   readonly signature: { readonly tag: string; readonly value: string };
 }
 
@@ -45,10 +43,10 @@ export class CreationSignError extends Error {
   }
 }
 
-/** Digests of this build's compiled verifier keys, by circuit, in the order each step lists them. */
+/** Digests of this build's compiled verifier keys, by circuit: the deploy's, then every later step's in step order. */
 export interface ThisBuildsAccountKeys {
   readonly first: ReadonlyMap<string, Uint8Array>;
-  readonly second: ReadonlyMap<string, Uint8Array>;
+  readonly later: ReadonlyMap<string, Uint8Array>;
 }
 
 /** The ledger pieces this needs. `@midnightntwrk/ledger-v9` satisfies it. */
@@ -67,7 +65,7 @@ export interface CreationShown {
   /** The account the deploy creates, worked out from the deploy. */
   readonly account: AccountAddress;
   readonly mine: CommitteeKeyOnTheWire;
-  /** The circuits the deploy runs and the circuits the update adds, each this build's. */
+  /** The circuits the deploy runs and the circuits the later updates add, each this build's. */
   readonly deployed: readonly string[];
   readonly inserted: readonly string[];
 }
@@ -199,51 +197,13 @@ export function creationShown(
   const inserted = asked.filter((o): o is OnChainOperation => o !== null);
   if (inserted.length !== asked.length)
     refuse('A key the page asks to add is not a compiled verifier key of a version the ledger takes.');
-  keysAreThisBuilds(inserted, build.second, digest, account, 'The keys the page asks to add');
+  keysAreThisBuilds(inserted, build.later, digest, account, 'The keys the page asks to add');
   return Object.freeze({
     company: request.company,
     account,
     mine,
     deployed: Object.freeze([...build.first.keys()]),
-    inserted: Object.freeze([...build.second.keys()])
-  });
-}
-
-/**
- * **THE PRESS.** Builds the second step from what was checked and signs it.
- * The signing key is worked out here, used, and not kept or returned.
- */
-export function creationSignatureFor<K, I, U extends CreationUpdate>(
-  L: CreationLedger<K, I, U>,
-  identity: Identity,
-  request: CreationRequest,
-  at: number,
-  build: ThisBuildsAccountKeys,
-  digest: (b: Uint8Array) => Uint8Array,
-  labelIn: (serializedState: Uint8Array) => CompanyLabel | null
-): CreationSignature {
-  if (!usableOrigin(request.requester.origin)) {
-    throw new CreationSignError(`This wallet could not tell who asked. ${NOTHING}`);
-  }
-  const shown = creationShown(L, identity, request, build, digest, labelIn);
-  const keys = new Map(request.insert.map((k) => [k.circuit, base64.decode(k.key)] as [string, Uint8Array]));
-  const built = buildCreationInsert(L, {
-    address: shown.account,
-    counter: 0n,
-    onChain: shown.deployed,
-    keys,
-    steps: { first: shown.deployed, second: shown.inserted }
-  });
-  const signature = L.signData(committeeSigningKeyFor(identity, request.company), built.update.dataToSign);
-  return Object.freeze({
-    schema: CREATION_SIGNATURE_SCHEMA,
-    origin: request.requester.origin,
-    company: request.company,
-    account: shown.account,
-    nonce: request.nonce,
-    at,
-    signer: shown.mine,
-    signature: Object.freeze({ tag: signature.tag, value: signature.value })
+    inserted: Object.freeze([...build.later.keys()])
   });
 }
 

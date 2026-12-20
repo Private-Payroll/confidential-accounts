@@ -1,9 +1,15 @@
 /** The company's records as one sparse Merkle tree: each record's leaf, where it sits, and the proofs of a root. */
 import { sha256 } from '@noble/hashes/sha2.js';
-import { canonical, fromHex, toHex, utf8, type Hex } from '../core/crypto.js';
-import { batchHoldersShapeRefusal, MANIFEST_STORES, recordKeyOf, type BatchHolders, type ManifestStore } from './record-manifest.js';
 
-export const HEX64 = /^[0-9a-f]{64}$/u;
+import { canonical, fromHex, type Hex, HEX64, toHex, utf8 } from '../core/crypto.js';
+import {
+  type BatchHolders,
+  batchHoldersShapeRefusal,
+  MANIFEST_STORES,
+  type ManifestStore,
+  recordKeyOf
+} from './record-manifest.js';
+
 export const HEX128 = /^[0-9a-f]{128}$/u;
 
 /** The tree's height: one level per bit of a position. */
@@ -26,7 +32,11 @@ const LEAF_DOMAIN = 'confidential-accounts/record-tree/leaf/v1';
 export const HEADER_DOMAIN = 'confidential-accounts/record-tree/header/v1';
 
 /** A record, in any of the five stores. */
-export interface RecordName { readonly store: ManifestStore; readonly kind: string; readonly id: string }
+export interface RecordName {
+  readonly store: ManifestStore;
+  readonly kind: string;
+  readonly id: string;
+}
 
 /** The first sixteen hex digits of every position of one store and kind: the root of that kind's subtree. */
 export const kindPrefixOf = (store: ManifestStore, kind: string): Hex =>
@@ -37,12 +47,8 @@ export const treeKeyOf = (r: Pick<RecordName, 'store' | 'kind' | 'id'>): Hex =>
   kindPrefixOf(r.store, r.kind) + toHex(sha256(utf8(`${ID_DOMAIN}|${r.id}`)).slice(0, 32 - KIND_BYTES));
 
 /**
- * **ONE RECORD'S LATEST ANCHORED VERSION.** `entryId` names the entry its filer
- * signed (`entryIdOf`), `batch` the header that anchored it (its `seq`),
- * `dirVersion` the newest directory version anchored through that batch, and
- * `prior` the hash of the record's previous leaf, or `ZERO` for its first. A
- * directory version's leaf also names who held the account as that batch was
- * judged (`held`), which every version of the directory is counted against.
+ * One record's latest anchored version, with the header (`batch`) that anchored it and the hash of its `prior` leaf.
+ * A directory version's leaf also names who held the account as that batch was judged (`held`).
  */
 export interface TreeLeaf extends RecordName {
   readonly version: number;
@@ -55,29 +61,57 @@ export interface TreeLeaf extends RecordName {
   readonly held?: BatchHolders;
 }
 
-export const isWhole = (n: unknown, from: number): n is number => Number.isSafeInteger(n) && (n as number) >= from;
+export const isWhole = (n: unknown, from: number): n is number =>
+  typeof n === 'number' && Number.isSafeInteger(n) && n >= from;
 
 /** Why `value` is not a leaf in its shape, or null. Whether it is honest is the header's check. */
 export const treeLeafRefusal = (value: unknown): string | null => {
-  const l = value as Partial<TreeLeaf> | null;
-  if (l === null || typeof l !== 'object') return 'it is not a leaf';
-  if (!(MANIFEST_STORES as readonly unknown[]).includes(l.store) || typeof l.kind !== 'string' || typeof l.id !== 'string') return 'it names no record';
+  if (value === null || typeof value !== 'object') return 'it is not a leaf';
+  const l: Partial<TreeLeaf> = value;
+  if (
+    !(MANIFEST_STORES as readonly unknown[]).includes(l.store) ||
+    typeof l.kind !== 'string' ||
+    typeof l.id !== 'string'
+  )
+    return 'it names no record';
   if (!isWhole(l.version, 1)) return 'its version is not a whole number from one';
-  if (![l.digest, l.filedBy, l.entryId, l.prior].every((x) => typeof x === 'string' && HEX64.test(x))) return 'its digest, filer, entry or prior leaf is not thirty-two bytes of lower-case hex';
-  if (!isWhole(l.batch, 0) || !isWhole(l.dirVersion, 0)) return 'it does not name the batch that anchored it and the directory then';
+  if (![l.digest, l.filedBy, l.entryId, l.prior].every((x) => typeof x === 'string' && HEX64.test(x)))
+    return 'its digest, filer, entry or prior leaf is not thirty-two bytes of lower-case hex';
+  if (!isWhole(l.batch, 0) || !isWhole(l.dirVersion, 0))
+    return 'it does not name the batch that anchored it and the directory then';
   if (l.store === 'directory') return batchHoldersShapeRefusal(l.held);
-  return l.held === undefined ? null : 'only a directory version\'s leaf names who held the account';
+  return l.held === undefined ? null : "only a directory version's leaf names who held the account";
 };
 
-export const heldOf = (h: BatchHolders) => ({ approvals: h.approvals, signerRoot: h.signerRoot, signers: [...h.signers] });
+/** Whether `value` is a leaf in its shape; the header's check says whether it is honest. */
+export const isTreeLeaf = (value: unknown): value is TreeLeaf => treeLeafRefusal(value) === null;
+
+export const heldOf = (h: BatchHolders) => ({
+  approvals: h.approvals,
+  signerRoot: h.signerRoot,
+  signers: [...h.signers]
+});
 export const sameHeld = (a: BatchHolders, b: BatchHolders): boolean =>
-  a.approvals === b.approvals && a.signerRoot === b.signerRoot && a.signers.length === b.signers.length && a.signers.every((x, i) => x === b.signers[i]);
+  a.approvals === b.approvals &&
+  a.signerRoot === b.signerRoot &&
+  a.signers.length === b.signers.length &&
+  a.signers.every((x, i) => x === b.signers[i]);
 
 /** **A LEAF'S HASH**: what its position holds. Tagged apart from every inner node. */
 export const leafHashOf = (l: TreeLeaf): Hex => {
   const body = canonical({
-    domain: LEAF_DOMAIN, store: l.store, kind: l.kind, id: l.id, version: l.version, digest: l.digest, filedBy: l.filedBy,
-    entryId: l.entryId, batch: l.batch, dirVersion: l.dirVersion, prior: l.prior, ...(l.held === undefined ? {} : { held: heldOf(l.held) }),
+    domain: LEAF_DOMAIN,
+    store: l.store,
+    kind: l.kind,
+    id: l.id,
+    version: l.version,
+    digest: l.digest,
+    filedBy: l.filedBy,
+    entryId: l.entryId,
+    batch: l.batch,
+    dirVersion: l.dirVersion,
+    prior: l.prior,
+    ...(l.held === undefined ? {} : { held: heldOf(l.held) })
   });
   const b = utf8(body);
   const tagged = new Uint8Array(b.length + 1);
@@ -112,13 +146,22 @@ export const withBit = (p: Uint8Array, d: number): Uint8Array => {
 const nodeId = (depth: number, prefix: Uint8Array): string => `${depth}:${toHex(prefix)}`;
 
 /** One inner node a proof gives: its depth from the root (1 to 256), its position's first `depth` bits (the rest zero), and its hash. */
-export interface TreeSibling { readonly depth: number; readonly path: Hex; readonly hash: Hex }
+export interface TreeSibling {
+  readonly depth: number;
+  readonly path: Hex;
+  readonly hash: Hex;
+}
 
 /** **A PROOF**: every non-empty node beside the paths asked for. A node it does not give is empty. */
-export interface TreeProof { readonly siblings: readonly TreeSibling[] }
+export interface TreeProof {
+  readonly siblings: readonly TreeSibling[];
+}
 
 /** A kind asked for whole: its every leaf is given, so nothing inside its subtree is taken from the proof. */
-export interface KindAsked { readonly store: ManifestStore; readonly kind: string }
+export interface KindAsked {
+  readonly store: ManifestStore;
+  readonly kind: string;
+}
 
 /** Whether the node at `depth` with `prefix` lies inside, or on the way to, one of `kinds`' subtrees. */
 export const onAKind = (depth: number, prefix: Uint8Array, kinds: readonly Uint8Array[]): 'inside' | 'above' | null => {
@@ -132,18 +175,26 @@ export const onAKind = (depth: number, prefix: Uint8Array, kinds: readonly Uint8
 };
 
 /**
- * **THE ROOT THESE LEAVES MAKE WITH THIS PROOF**, or null when the proof is not
- * a proof (a node outside the tree, a position with bits past its depth, a node
- * given twice). `leaves` maps each position asked to its leaf's hash, `ZERO`
- * for an empty one; inside a kind asked whole, a node no leaf given falls under
- * is empty, whatever the proof says.
+ * The root these leaves make with this proof, or null when it is not a proof. `leaves` maps each position
+ * asked to its leaf's hash (`ZERO` for an empty one); inside a kind asked whole, a node no leaf falls under is empty.
  */
-export const rootFrom = (leaves: ReadonlyMap<Hex, Hex>, proof: TreeProof, kinds: readonly KindAsked[] = []): Hex | null => {
+export const rootFrom = (
+  leaves: ReadonlyMap<Hex, Hex>,
+  proof: TreeProof,
+  kinds: readonly KindAsked[] = []
+): Hex | null => {
   const given = new Map<string, Uint8Array>();
   if (!Array.isArray(proof?.siblings)) return null;
   for (const s of proof.siblings) {
-    if (!isWhole(s?.depth, 1) || s.depth > TREE_HEIGHT || typeof s.path !== 'string' || !HEX64.test(s.path)
-      || typeof s.hash !== 'string' || !HEX64.test(s.hash)) return null;
+    if (
+      !isWhole(s?.depth, 1) ||
+      s.depth > TREE_HEIGHT ||
+      typeof s.path !== 'string' ||
+      !HEX64.test(s.path) ||
+      typeof s.hash !== 'string' ||
+      !HEX64.test(s.hash)
+    )
+      return null;
     const p = fromHex(s.path);
     for (let d = s.depth; d < TREE_HEIGHT; d += 1) if (bitAt(p, d) !== 0) return null;
     const id = nodeId(s.depth, p);
@@ -180,9 +231,8 @@ export interface ProvenAsk {
 }
 
 /**
- * **WHY THESE LEAVES ARE NOT WHAT THE ROOT HOLDS FOR THE RECORDS AND KINDS
- * ASKED, OR NULL WHEN THEY ARE.** A record given no leaf is proven absent: its
- * position empty. A kind's leaves must be every record of that kind.
+ * Why these leaves are not what the root holds for the records and kinds asked, or null when they are.
+ * A record given no leaf is proven absent; a kind's leaves must be every record of that kind.
  */
 export const provenRefusal = (root: Hex, ask: ProvenAsk, proof: TreeProof): string | null => {
   const leaves = new Map<Hex, Hex>();
@@ -207,35 +257,44 @@ export const provenRefusal = (root: Hex, ask: ProvenAsk, proof: TreeProof): stri
       leaves.set(key, leafHashOf(l));
     }
   }
-  const made = rootFrom(leaves, proof, (ask.kinds ?? []).map((k) => k.kind));
+  const made = rootFrom(
+    leaves,
+    proof,
+    (ask.kinds ?? []).map((k) => k.kind)
+  );
   if (made === null) return 'the proof given is not a proof';
   return made === root ? null : 'the leaves given, with the proof given, do not make the root the anchor holds';
 };
 
 /** Why `leaves` are not every record of one kind the root holds, or null when they are. */
-export const kindListRefusal = (root: Hex, kind: KindAsked, leaves: readonly TreeLeaf[], proof: TreeProof): string | null =>
-  provenRefusal(root, { records: [], kinds: [{ kind, leaves }] }, proof);
+export const kindListRefusal = (
+  root: Hex,
+  kind: KindAsked,
+  leaves: readonly TreeLeaf[],
+  proof: TreeProof
+): string | null => provenRefusal(root, { records: [], kinds: [{ kind, leaves }] }, proof);
 
-/**
- * **THE TREE AS THE SERVICE AND THE ANCHORING DEVICE HOLD IT**: every leaf's
- * hash by position, and every non-empty node, so a proof for any records or
- * kinds is read off it.
- */
+/** The tree as the service and the anchoring device hold it: every leaf's hash by position, from which any proof is read. */
 export class SparseTree {
   private readonly leaves = new Map<Hex, Hex>();
   private nodes: Map<string, Uint8Array> | null = null;
   private top: Hex = EMPTY_ROOT;
 
-  constructor(leaves: Iterable<readonly [Hex, Hex]> = []) { for (const [k, h] of leaves) this.set(k, h); }
+  constructor(leaves: Iterable<readonly [Hex, Hex]> = []) {
+    for (const [k, h] of leaves) this.set(k, h);
+  }
 
   /** Puts a leaf's hash at a position; null or `ZERO` empties it. */
   set(key: Hex, hash: Hex | null): void {
-    if (hash === null || hash === ZERO) this.leaves.delete(key); else this.leaves.set(key, hash);
+    if (hash === null || hash === ZERO) this.leaves.delete(key);
+    else this.leaves.set(key, hash);
     this.nodes = null;
   }
 
   /** The leaf hash at a position, or `ZERO`. */
-  at(key: Hex): Hex { return this.leaves.get(key) ?? ZERO; }
+  at(key: Hex): Hex {
+    return this.leaves.get(key) ?? ZERO;
+  }
 
   /** Every position of one kind that holds a leaf. */
   keysOfKind(kind: KindAsked): Hex[] {
@@ -248,20 +307,39 @@ export class SparseTree {
     const nodes = new Map<string, Uint8Array>();
     const walk = (depth: number, prefix: Uint8Array, under: Uint8Array[]): Uint8Array => {
       if (under.length === 0) return EMPTY[TREE_HEIGHT - depth]!;
-      const h = depth === TREE_HEIGHT ? fromHex(this.leaves.get(toHex(under[0]!))!)
-        : nodeOf(
-          walk(depth + 1, prefix, under.filter((k) => bitAt(k, depth) === 0)),
-          walk(depth + 1, withBit(prefix, depth), under.filter((k) => bitAt(k, depth) === 1)),
-        );
+      const h =
+        depth === TREE_HEIGHT
+          ? fromHex(this.leaves.get(toHex(under[0]!))!)
+          : nodeOf(
+              walk(
+                depth + 1,
+                prefix,
+                under.filter((k) => bitAt(k, depth) === 0)
+              ),
+              walk(
+                depth + 1,
+                withBit(prefix, depth),
+                under.filter((k) => bitAt(k, depth) === 1)
+              )
+            );
       nodes.set(nodeId(depth, prefix), h);
       return h;
     };
-    this.top = toHex(walk(0, new Uint8Array(32), [...this.leaves.keys()].map((k) => fromHex(k))));
+    this.top = toHex(
+      walk(
+        0,
+        new Uint8Array(32),
+        [...this.leaves.keys()].map((k) => fromHex(k))
+      )
+    );
     this.nodes = nodes;
     return nodes;
   }
 
-  root(): Hex { this.built(); return this.top; }
+  root(): Hex {
+    this.built();
+    return this.top;
+  }
 
   /** **THE PROOF FOR THESE POSITIONS AND THESE KINDS WHOLE**: every non-empty node beside their paths, and none inside a kind asked. */
   proofFor(ask: { readonly keys: readonly Hex[]; readonly kinds?: readonly KindAsked[] }): TreeProof {
@@ -279,10 +357,20 @@ export class SparseTree {
       if (depth === TREE_HEIGHT) return;
       /* Inside a kind asked whole, an empty node needs nothing below it. */
       if (kind === 'inside' && under.length === 0 && !nodes.has(nodeId(depth, prefix))) return;
-      walk(depth + 1, prefix, under.filter((k) => bitAt(k, depth) === 0));
-      walk(depth + 1, withBit(prefix, depth), under.filter((k) => bitAt(k, depth) === 1));
+      walk(
+        depth + 1,
+        prefix,
+        under.filter((k) => bitAt(k, depth) === 0)
+      );
+      walk(
+        depth + 1,
+        withBit(prefix, depth),
+        under.filter((k) => bitAt(k, depth) === 1)
+      );
     };
     walk(0, new Uint8Array(32), wanted);
     return { siblings };
   }
 }
+
+export { HEX64 };

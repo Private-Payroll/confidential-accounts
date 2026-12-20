@@ -147,14 +147,13 @@ describe('a one-off payment is one act, by intent', () => {
     ] as const) {
       expect(routeOf(shape, method, path), `${method} ${path}`).not.toBeNull();
     }
-    /* RED WHEN: the payment can read the service's view of the chain, the readers' keys or the saved keys, or send anything else. */
+    /* RED WHEN: the payment can read the service's view of the chain or the saved keys, or send anything else; its upkeep
+       carries only the change of the pay key, which every seat action's upkeep may carry. */
     for (const [method, path] of [
       ['GET', '/api/accounts/acc_1/call-state'],
       ['GET', `/api/accounts/acc_1/vaults/${VAULT}/payout-state`],
-      ['GET', '/api/accounts/acc_1/vault-keys'],
       ['GET', '/api/me/keys'],
       ['POST', `/api/accounts/acc_1/vaults/${VAULT}/deposit`],
-      ['POST', '/api/accounts/acc_1/proposals/prp_abcdefghijkl/carry'],
       ['POST', '/api/accounts/acc_1/runs'],
       ['POST', `/api/accounts/acc_1/vaults/${VAULT}/merge`]
     ] as const) {

@@ -42,3 +42,24 @@ test('a comment carrying a date, a work id or a ruling is refused', () => {
   assert.deepEqual(problems('a.yml', '# prettier-ignore\n# one\n# two\n'), []);
   assert.equal(problems('.editorconfig', '; one\n; two\n; three\n').length, 1);
 });
+
+test("a contract's comments are read by TypeScript's scanner and held to the same rules", () => {
+  // RED WHEN a .compact file is passed over, a // in a contract's string is read as a comment, or a contract's block is not counted.
+  assert.ok(isChecked('contracts/src/modules/Seats.compact'));
+  assert.deepEqual(problems('a.compact', 'circuit f(): [] {\n  // one\n  // two\n  return pad(32, "a//b:");\n}\n'), []);
+  assert.equal(problems('a.compact', '// one\n// two\n// three\nexport circuit f(): [] {}\n').length, 1);
+  assert.equal(problems('a.compact', '/* one\n * two\n * three */\nledger x: Counter;\n').length, 1);
+  assert.equal(problems('a.compact', '// finding F12\nledger x: Counter;\n').length, 1);
+});
+
+test("a contract's licence header is exempt, and quotes of either kind hold no comment", () => {
+  // RED WHEN a file's opening licence block is counted, or a comment opener inside a quoted string is read as a comment.
+  const header =
+    '// Copyright Example Ltd.\n// SPDX-License-Identifier: Apache-2.0\n// Licensed under the Apache License.\n';
+  assert.deepEqual(problems('a.compact', `${header}ledger x: Counter;\n`), []);
+  assert.equal(problems('a.compact', `// the count\nledger x: Counter;\n${header}`).length, 1);
+  assert.deepEqual(
+    problems('a.compact', 'circuit f(): [] {\n  const s = "/*";\n  const t = \'a//b\';\n}\n// one\n'),
+    []
+  );
+});

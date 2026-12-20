@@ -1,78 +1,77 @@
 import { NETWORK } from 'midnight-identity/network';
 import { checkShieldedAddress, checkUnshieldedAddress } from 'midnight-identity/wallet/address-shape';
-import { assets, parseAmount, type Asset, type AssetRegistry } from '../../../../src/core/assets.js';
-import type { NetworkName } from '../../../../src/midnight/network.js';
+import { actOnACompanyInTheWallet } from 'vaults-web-shared/keyring.js';
 import {
   changeThresholdInTheWallet,
   KIND_FIELD,
   oneOffInTheWallet,
   partlySent,
   PAY_RUN_WHY,
+  payRunCountsOf,
   payRunInTheWallet,
   payRunPartlyPaid,
+  type PayRunWhy,
   payRunWhyOf,
   PROPOSAL_ACT,
-  payRunCountsOf,
   PROPOSAL_ACTED,
   PROPOSAL_WHY,
+  type ProposalAct,
   proposalActInTheWallet,
   proposalOutcomeOf,
+  type ProposalWhy,
   proposalWhyOf,
   RAISE_RUN_WHY,
   raiseRunInTheWallet,
+  type RaiseRunWhy,
   raiseRunWhyOf,
   refusedTheNumber,
   retryRunInTheWallet,
   RUN_FORM,
   RUN_LIST,
-  THRESHOLD_ENDED,
-  WINDOW_OF,
-  WINDOW_PROBLEM,
-  THRESHOLD_PROBLEM,
-  thresholdProblem,
-  type PayRunWhy,
-  type WindowProblem,
-  type ProposalAct,
-  type RaiseRunWhy,
-  type ProposalWhy,
   type RunForm,
   type RunList,
+  THRESHOLD_ENDED,
+  THRESHOLD_PROBLEM,
   type ThresholdKnown,
-  type ThresholdProblem
+  type ThresholdProblem,
+  thresholdProblem,
+  WINDOW_OF,
+  WINDOW_PROBLEM,
+  type WindowProblem
 } from 'vaults-web-shared/proposal-in-the-wallet.js';
+import type { RetryOfALeg } from 'vaults-web-shared/run-acts-in-the-wallet.js';
 import type { ActOutcome } from 'vaults-web-shared/wallet-act.js';
-import { actOnACompanyInTheWallet } from 'vaults-web-shared/keyring.js';
+
+import { type Asset, type AssetRegistry, assets, parseAmount } from '../../../../src/core/assets.js';
+import type { NetworkName } from '../../../../src/midnight/network.js';
 import { canApprove, canPay, canWithdraw, oneOffLegOf, walletKindOf } from './company-records.js';
 import { type ProposalAsks, type ProposalRow, type RunLeg } from './company-rows.js';
-import { namedBefore } from './named-before.js';
 import type { PageView } from './filing-judge.js';
-import { ACT_REFUSAL, refusalOf, type ActRefusal } from './refusals.js';
+import { namedBefore } from './named-before.js';
+import { ACT_REFUSAL, type ActRefusal, refusalOf } from './refusals.js';
 import { ACCOUNT_ORIGIN } from './session.js';
 
-/*
- * THE PROPOSALS ADAPTER'S WALLET ACTS, APPROVE, WITHDRAW, CHANGE THE APPROVALS NEEDED, PAY A RUN'S LEG, RAISE A RUN OR ITS RETRY AND
- * RAISE A ONE-OFF PAYMENT: which rows are offered each, what the wallet is asked, and what its stops come to. The wallet's names for the acts, the kinds and its refusals are the shared code's
- * (`proposal-in-the-wallet.ts`); a screen is handed codes, never words.
- */
+/* The proposals' wallet acts: which rows are offered each, what the wallet is asked and what its stops come to. The
+   names of the acts and refusals are the shared code's (`proposal-in-the-wallet.ts`); a screen is handed codes, never words. */
 export {
   canApprove,
   canPay,
   canWithdraw,
   PAY_RUN_WHY,
+  type PayRunWhy,
   PROPOSAL_ACT,
   PROPOSAL_ACTED,
-  PROPOSAL_WHY as WHY,
+  type ProposalWhy,
   RAISE_RUN_WHY,
+  type RaiseRunWhy,
   RUN_FORM,
   RUN_LIST,
-  type PayRunWhy,
-  type ProposalWhy,
-  type RaiseRunWhy,
   type RunForm,
   type RunList,
-  type WindowProblem,
+  PROPOSAL_WHY as WHY,
   WINDOW_OF,
-  WINDOW_PROBLEM
+  WINDOW_PROBLEM,
+  type WindowProblem
 };
 
 /** An act the wallet was never asked, or whose answer could not be read: the one ending every act shares, whatever else the act returns. */
@@ -175,12 +174,8 @@ export type ThresholdActed =
   | { readonly of: typeof THRESHOLD_ACTED.problem; readonly problem: ThresholdProblem; readonly most?: number }
   | { readonly of: typeof THRESHOLD_ACTED.walletRefused };
 
-/**
- * Ask the person's wallet to change the approvals the company's account needs to `wanted`, or with `vault` the approvals that
- * vault's runs need (`known.now` is then that vault's number). A number the page can see the
- * wallet would refuse is told back without opening the wallet. A raise stops for the reasons an approval does: those are
- * the ones the shared code lists for the wallet's reasons under this act's name.
- */
+/** Asks the person's wallet to change the approvals the account needs to `wanted`, or with `vault` that vault's runs need
+ * (`known.now` is then that vault's number); a number the wallet would refuse is told back without opening it. */
 export async function changeThreshold(
   personId: string,
   view: PageView,
@@ -208,12 +203,8 @@ export async function changeThreshold(
 /** The wallet's act that retires a vault. */
 const RETIRE_VAULT_ACT = 'retire-vault';
 
-/**
- * RETIRE the vault `vault` of the company `companyId`, as one action in the person's wallet, which reads the vault empty
- * on the chain first, raises the retire with this seat's approval counted, and carries it out by the vault itself once
- * the company's threshold is met. The page names the company and the vault, and reads back where the retire got to; a
- * retire stops for the reasons an approval does.
- */
+/** Retires `vault` of `companyId` in the person's wallet, which reads it empty on the chain, raises the retire with this
+ * seat's approval and carries it out once the threshold is met; it stops for the reasons an approval does. */
 export async function retireVault(
   personId: string,
   view: PageView,
@@ -267,11 +258,8 @@ export type PayRunActed =
     }
   | ActRefused;
 
-/**
- * Ask the person's wallet to pay one leg of an approved run, once. The page refuses before any wallet window what it can see the
- * wallet would refuse (no people, no total above nothing, no month, a leg keyed before a run paid one form). What it asks is
- * what the run shows; the wallet compares the people and the total with its own count of the run and pays nothing if they differ.
- */
+/** Asks the person's wallet to pay one leg of an approved run, once, as the run shows it; what the wallet would refuse is
+ * refused here first, and the wallet pays nothing unless its own count of the run's people and total agrees. */
 export async function payRun(
   personId: string,
   view: PageView,
@@ -369,12 +357,8 @@ export type RaiseRunActed =
 export const runCurrencies = (): readonly Pick<Asset, 'code' | 'symbol' | 'name'>[] =>
   assets.enabled().map((a) => ({ code: a.code, symbol: a.symbol, name: a.name }));
 
-/**
- * Asks the wallet to draw and raise a run for the month, list, vault, currency and form named, over the payment window the person gave,
- * passed on exactly. It asks the wallet nothing for a window that is missing, opens at or before `nowMs`, or closes at or before it opens.
- * The wallet draws the run and shows its people and total; the page names none of them. What comes back is the wallet's own answer: its
- * state and the approvals counted and needed where it gave them, or the reason it stopped.
- */
+/** Asks the wallet to draw and raise a run over the window the person gave, which the wallet shows the people and total of;
+ * nothing is asked for a window that is missing, opens at or before `nowMs`, or closes at or before it opens. */
 export async function raiseRun(
   personId: string,
   view: PageView,
@@ -418,29 +402,12 @@ export async function raiseRun(
   }
 }
 
-/** A retry of the people of one leg of a run the chain shows unpaid, over a window the person gave; the places are those of the leg's leaves. */
-interface RetryToRaise {
-  readonly run: string;
-  readonly period: string;
-  readonly list: RunList;
-  readonly vault: string;
-  readonly token: string;
-  readonly form: RunForm;
-  readonly indices: readonly number[];
-  readonly total: bigint;
-  readonly opensAt: bigint;
-  readonly closesAt: bigint;
-}
-
-/**
- * Asks the wallet to raise a retry of some of a run's people. The wallet checks the run, the people, the total, the vault and whether the
- * leg can still pay them, and raises on the person's Confirm. Refused here, before the wallet is asked, when it names nobody, a place twice,
- * a total below one, or a window that is not in the future and in order.
- */
+/** Asks the wallet to raise a retry of some of a run's people, which it checks and raises on the person's Confirm; refused
+ * first when it names nobody or a place twice, totals below one, or its window is not ahead and in order. */
 export async function retryRun(
   personId: string,
   view: PageView,
-  retry: RetryToRaise,
+  retry: RetryOfALeg,
   onStep?: (step: number, steps: number) => void,
   nowMs: number = Date.now()
 ): Promise<RaiseRunActed> {
@@ -553,8 +520,8 @@ export const oneOffForm = (payee: string, network: NetworkName = NETWORK as Netw
   formOfAddress(payee, network);
 
 type Wrong = { readonly field: OneOffField; readonly problem: OneOffProblem };
-type Typed = { readonly units: bigint; readonly asset: Asset } | Wrong;
-const isWrong = (t: Typed): t is Wrong => (t as Partial<Wrong>).problem !== undefined;
+type Typed = { readonly units: bigint; readonly asset: Asset; readonly problem?: undefined } | Wrong;
+const isWrong = (t: Typed): t is Wrong => t.problem !== undefined;
 
 function amountTyped(draft: OneOffDraft, registry: AssetRegistry): Typed {
   const asset = draft.token === '' ? null : registry.find(draft.token);
@@ -570,11 +537,8 @@ function amountTyped(draft: OneOffDraft, registry: AssetRegistry): Typed {
   return units >= AMOUNT_MOST ? { field: ONE_OFF_FIELD.amount, problem: ONE_OFF_PROBLEM.badAmount } : { units, asset };
 }
 
-/**
- * What stops a one-off payment before the wallet is asked, in the order the form is read, or `null` when the page has nothing against
- * it. The wallet checks the same things again and refuses what it finds; this only spares the person a window that would refuse.
- * The amount is whatever was typed in the currency's own units; the page never makes one up.
- */
+/** What stops a one-off payment before the wallet is asked, in the order the form is read, or `null`; the wallet checks the
+ * same again, so this only spares the person a window that would refuse. */
 export function oneOffProblem(
   draft: OneOffDraft,
   registry: AssetRegistry = assets,
@@ -595,12 +559,8 @@ export function oneOffProblem(
   return null;
 }
 
-/**
- * Raises a one-off payment through the wallet: once, with exactly what the person typed (the amount as whole units of the currency, the
- * address trimmed, the name only when one was typed, the vendor only when the payee was chosen from the vendor list). A payment the page
- * finds wrong is refused as not finished and the wallet is not opened (the form says what is wrong, in words, before it gets here). Whether the wallet then only raises it or also approves, charges
- * and pays it is the wallet's to decide from what the chain holds; the answer says which.
- */
+/** Raises a one-off payment through the wallet once, with exactly what the person typed; one the page finds wrong is refused
+ * as not finished without opening the wallet. Whether the wallet also approves and pays it is the wallet's to decide. */
 export async function raiseOneOff(
   personId: string,
   view: PageView,
@@ -609,8 +569,9 @@ export async function raiseOneOff(
   registry: AssetRegistry = assets,
   network: NetworkName = NETWORK as NetworkName
 ): Promise<ProposalActed> {
-  if (draft.vault === '' || oneOffProblem(draft, registry, network) !== null) return refused(ACT_REFUSAL.didNotFinish);
-  const typed = amountTyped(draft, registry) as { readonly units: bigint };
+  const typed = amountTyped(draft, registry);
+  if (draft.vault === '' || isWrong(typed) || oneOffProblem(draft, registry, network) !== null)
+    return refused(ACT_REFUSAL.didNotFinish);
   try {
     const named = await namedBefore(personId, view);
     if (typeof named === 'string') return refused(named);

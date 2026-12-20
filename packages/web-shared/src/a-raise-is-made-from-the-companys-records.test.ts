@@ -95,6 +95,7 @@ const aCompany = (o: { writtenDown: boolean }) => {
         roundIdentity: pureCircuits,
         /* Nothing made here reads what the wallet says of payments, or the company's ceilings. */
         payments: {
+          payKeyCircuits: pureCircuits,
           paidOnceOf: () => {
             throw new Error('not read here');
           },
@@ -365,6 +366,8 @@ describe('WHAT A RETRY IS BUILT FROM, MADE HERE FROM THE LEG IT RETRIES', () => 
               opensAt: 5n,
               closesAt: 6n,
               vault: payout.vault,
+              payKeyEpoch: payout.payKeyEpoch,
+              leaves: [2, 1].map((i) => payout.leaves[i]!),
               proposalId: retryId,
               proposedBy: 's',
               at: 'now'

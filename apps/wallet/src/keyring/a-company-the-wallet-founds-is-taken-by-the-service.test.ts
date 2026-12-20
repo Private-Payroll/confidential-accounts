@@ -2,8 +2,8 @@ import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import { identityFromWords } from 'midnight-identity';
 import { READY_PING } from 'midnight-identity/profile/channel';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
+import { keyringReleaseFor, withTheFounding, withTheKeysRead } from 'midnight-identity/profile/keyring-answer';
 import { type KeyringRequest, parseAsk } from 'midnight-identity/profile/request';
-import { keyringReleaseFor, withTheFounding, withTheKeysRead } from 'midnight-identity/profile/unlock';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import * as creation from '../../../../packages/web-shared/src/company-creation.js';
@@ -180,7 +180,7 @@ describe('A COMPANY CREATED FROM THE PAGE', () => {
     const kept = openKeyring(
       sealedOf(service.saved().bundle),
       savedKeysSealKey(identity, { requester: { origin: PAGE, name: 'x', rdns: 'x' }, person: PERSON.id })
-    ).creations![started.accountId]!;
+    ).keyring.creations![started.accountId]!;
     /* RED WHEN: the page sends the service a company other than the one the wallet founded and kept in the saved keys, field for field. */
     expect(service.sent).toEqual([kept.request]);
   });

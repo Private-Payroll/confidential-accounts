@@ -1,11 +1,21 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KitProvider, languagesFrom } from 'vaults-ui';
-import { DEFAULT_PREFERENCES } from '../preferences.js';
-import { VIEWS } from '../pages.js';
-import { ENGLISH } from '../english.test-support.js';
+import type * as keyringModule from 'vaults-web-shared/keyring.js';
+import type * as serviceTransportModule from 'vaults-web-shared/service-transport.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type * as companyRecordsAdapter from '../adapters/company-records.js';
+import type * as filingJudgeModule from '../adapters/filing-judge.js';
+import type * as handoverStateModule from '../adapters/handover-state.js';
+import type * as sessionModule from '../adapters/session.js';
+import type * as vaultSecretsOwedModule from '../adapters/vault-secrets-owed.js';
+import { ENGLISH } from '../english.test-support.js';
+import { VIEWS } from '../pages.js';
+import { DEFAULT_PREFERENCES } from '../preferences.js';
+import type * as recordsModule from '../records/company-records.js';
+
+const LABEL = `co_${'c1'.repeat(32)}`;
 /*
  * THE SIGNERS PAGE'S TWO PRESSES OF THE SWITCH, DRAWN over the real adapters and the real wallet wrappers, with only the call to the
  * wallet and the company's records stood in for: Remove on a seated signer, and Change vault secrets for a signer who stays.
@@ -32,12 +42,12 @@ const kr = vi.hoisted(() => ({
 }));
 /* The page's own judges and view, kept as one module across each load of the code under test, so a view a test opens is the one it reads. */
 vi.mock('../adapters/filing-judge.js', async (real) => ({
-  ...(await real<typeof import('../adapters/filing-judge.js')>())
+  ...(await real<typeof filingJudgeModule>())
 }));
 vi.mock('vaults-web-shared/keyring.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/keyring.js')>()),
+  ...(await real<typeof keyringModule>()),
   currentUser: () => kr.user,
-  forgetLocally: () => {},
+  forgetLocally: () => undefined,
   resumeSession: async () => null,
   actOnACompanyInTheWallet: async (
     intent: Record<string, string>,
@@ -52,12 +62,12 @@ vi.mock('vaults-web-shared/keyring.js', async (real) => ({
 }));
 vi.mock('vaults-web-shared/service-transport.js', async (real) =>
   (await import('../adapters/service-in-memory.test-support.js')).withTheView({
-    ...(await real<typeof import('vaults-web-shared/service-transport.js')>()),
-    api: async () => ({ companyLabel: 'label-1', contractAddress: 'c0'.repeat(32) })
+    ...(await real<typeof serviceTransportModule>()),
+    api: async () => ({ companyLabel: LABEL, contractAddress: 'c0'.repeat(32) })
   })
 );
 vi.mock('../records/company-records.js', async (real) => {
-  const actual = await real<typeof import('../records/company-records.js')>();
+  const actual = await real<typeof recordsModule>();
   const { useMemo } = await import('react');
   return {
     ...actual,
@@ -77,14 +87,14 @@ vi.mock('../records/company-records.js', async (real) => {
   };
 });
 vi.mock('../adapters/company-records.js', async (real) => ({
-  ...(await real<typeof import('../adapters/company-records.js')>()),
+  ...(await real<typeof companyRecordsAdapter>()),
   readCompany: async () => {
     kr.reads += 1;
     return kr.company;
   }
 }));
 vi.mock('../adapters/handover-state.js', async (real) => ({
-  ...(await real<typeof import('../adapters/handover-state.js')>()),
+  ...(await real<typeof handoverStateModule>()),
   readHandover: vi.fn(async () => kr.handover)
 }));
 vi.mock('../adapters/committee-change.js', () => ({
@@ -93,14 +103,15 @@ vi.mock('../adapters/committee-change.js', () => ({
     return kr.signed;
   })
 }));
-vi.mock('../adapters/vault-secrets-owed.js', () => ({
+vi.mock('../adapters/vault-secrets-owed.js', async (real) => ({
+  ...(await real<typeof vaultSecretsOwedModule>()),
   vaultSecretsOwed: async () => {
     kr.owedReads += 1;
     return kr.owed;
   }
 }));
 vi.mock('../adapters/session.js', async (real) => ({
-  ...(await real<typeof import('../adapters/session.js')>()),
+  ...(await real<typeof sessionModule>()),
   companyNamesFor: async () => new Map()
 }));
 
@@ -110,11 +121,11 @@ const { PanelProvider, RightPanel } = await import('../shell/right-panel.js');
 const { CompanyRecordsProvider } = await import('../records/company-records.js');
 
 (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
+  observe = () => undefined;
+  unobserve = () => undefined;
+  disconnect = () => undefined;
 };
-Element.prototype.scrollIntoView ??= function scrollIntoView() {};
+Element.prototype.scrollIntoView ??= () => undefined;
 Element.prototype.hasPointerCapture ??= function hasPointerCapture() {
   return false;
 };
@@ -165,7 +176,7 @@ const session = () => ({
   choose: vi.fn(),
   signOut: vi.fn(),
   mac: true,
-  companiesChanged: vi.fn(async () => {})
+  companiesChanged: vi.fn(async () => undefined)
 });
 const inPage = (node: React.ReactNode) =>
   render(
@@ -261,7 +272,7 @@ describe('Remove on a seated signer', () => {
     const reads = kr.reads;
     await press(REMOVE);
     expect(kr.acts).toEqual([
-      { name: 'remove-signer', record: 'c-1', company: 'label-1', account: 'c0'.repeat(32), leaf: LEAF(2) }
+      { name: 'remove-signer', record: 'c-1', company: LABEL, account: 'c0'.repeat(32), leaf: LEAF(2) }
     ]);
     expect(kr.reads).toBe(reads + 1);
     expect(text('[data-signer=s2] [data-acted=remove-signer]')).toBe(
@@ -307,7 +318,7 @@ describe('Remove on a seated signer', () => {
 
   /* RED WHEN: a signer being removed can be removed twice at once, or another act can be started while the wallet works. */
   it('disables every press while the wallet works', async () => {
-    let release = (): void => {};
+    let release = (): void => undefined;
     kr.hold = new Promise<void>((r) => {
       release = r;
     });
@@ -338,36 +349,14 @@ describe('where a removal got to', () => {
     expect(q('[data-signer=s2] [data-removal-rotation]')).toBeNull();
   });
 
-  /* RED WHEN: a removal that waits for the retirement or is ready to carry is told as removed. */
-  it('tells a removal waiting for the retirement, and one at its approvals not yet carried out', async () => {
-    ended({ state: 'waiting-for-the-retirement' });
-    await draw();
-    await press(REMOVE);
-    expect(text('[data-signer=s2] [data-acted=remove-signer]')).toBe(
-      en('signers.removal.retirement').replaceAll('{name}', 'Raj')
-    );
-    cleanup();
+  /* RED WHEN: a removal at its approvals and not yet carried out is told as removed. */
+  it('tells a removal at its approvals not yet carried out', async () => {
     ended({ state: 'ready-to-carry' });
     await draw();
     await press(REMOVE);
     expect(text('[data-signer=s2] [data-acted=remove-signer]')).toBe(
       en('signers.removal.ready').replace('{name}', 'Raj')
     );
-  });
-
-  /* RED WHEN: a retirement still short of signatures is told without how many it has and needs, or a count the wallet did not tell is shown. */
-  it('tells how many signatures the retirement has and needs while the removal waits on it', async () => {
-    ended({ state: 'waiting-for-the-retirement', retirementSigned: 1, retirementNeeded: 3 });
-    await draw();
-    await press(REMOVE);
-    expect(text('[data-signer=s2] [data-removal-retirement-signed]')).toBe(
-      en('signers.removal.retirementCounted').replace('{name}', 'Raj').replace('{signed}', '1').replace('{needed}', '3')
-    );
-    cleanup();
-    ended({ state: 'waiting-for-the-retirement' });
-    await draw();
-    await press(REMOVE);
-    expect(q('[data-signer=s2] [data-removal-retirement-signed]')).toBeNull();
   });
 
   /* RED WHEN: a removal with no retirement to record says part of it may have been sent, or does not say what clears it. */
@@ -597,7 +586,7 @@ describe('Change vault secrets', () => {
     const reads = kr.reads;
     await press(PRESS);
     expect(kr.acts).toEqual([
-      { name: 'rotate-vault-secrets', record: 'c-1', company: 'label-1', account: 'c0'.repeat(32) }
+      { name: 'rotate-vault-secrets', record: 'c-1', company: LABEL, account: 'c0'.repeat(32) }
     ]);
     expect(text('[data-vault-secrets] [data-vaults-count=rotated]')).toBe(
       en('signers.vaults.rotated_one').replace('{count}', '1')
@@ -676,13 +665,34 @@ describe('a vault secret change left owed, shown when the page opens', () => {
   /* RED WHEN: after a reload the page does not name a vault whose secret a signer who left can still open, or names one the read did not find owing. */
   it("names each vault the network shows set before a signer's removal, with the press that changes it", async () => {
     kr.company = withVaults();
-    kr.owed = { of: 'read', owed: [V2], unread: [] };
+    kr.owed = { of: 'read', owed: [{ vault: V2, why: 'removed-since-it-was-set' }], unread: [] };
     await draw();
     expect(kr.owedReads).toBeGreaterThan(0);
     expect(text('[data-vault-secrets] [data-vaults-owed-now]')).toBe(
       en('signers.vaults.owedNow').replace('{vaults}', 'Vault 2')
     );
     expect(q('[data-vault-secrets] [data-vaults-owed-unread]')).toBeNull();
+    expect(q('[data-vault-secrets] [data-vaults-owed-uncopied]')).toBeNull();
+  });
+
+  /* RED WHEN: a vault owed a new secret because a signer holds no copy of it on the network goes unnamed, or is told as a removal. */
+  it('names each vault a signer holds no copy of on the network in its own words, beside a removal', async () => {
+    kr.company = withVaults();
+    kr.owed = {
+      of: 'read',
+      owed: [
+        { vault: V1, why: 'a-seat-holds-no-copy' },
+        { vault: V2, why: 'removed-since-it-was-set' }
+      ],
+      unread: []
+    };
+    await draw();
+    expect(text('[data-vault-secrets] [data-vaults-owed-uncopied]')).toBe(
+      en('signers.vaults.owedUncopied').replace('{vaults}', 'Vault 1')
+    );
+    expect(text('[data-vault-secrets] [data-vaults-owed-now]')).toBe(
+      en('signers.vaults.owedNow').replace('{vaults}', 'Vault 2')
+    );
   });
 
   /* RED WHEN: a vault whose read failed is passed over in silence, or the page says no vault owes a change from a read that did not finish. */
@@ -712,7 +722,7 @@ describe('a vault secret change left owed, shown when the page opens', () => {
 
   /* RED WHEN: a vault the page's list does not name is dropped from the sentence instead of shown by its address. */
   it("shows a vault the page's list does not name by its address", async () => {
-    kr.owed = { of: 'read', owed: [V1], unread: [] };
+    kr.owed = { of: 'read', owed: [{ vault: V1, why: 'removed-since-it-was-set' }], unread: [] };
     await draw();
     expect(text('[data-vault-secrets] [data-vaults-owed-now]')).toBe(
       en('signers.vaults.owedNow').replace('{vaults}', V1)

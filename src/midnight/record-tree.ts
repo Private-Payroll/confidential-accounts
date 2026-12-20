@@ -54,6 +54,7 @@ export {
 export {
   EMPTY_ROOT,
   HEADERS_AT_ONCE,
+  isTreeLeaf,
   type KindAsked,
   kindListRefusal,
   kindPrefixOf,

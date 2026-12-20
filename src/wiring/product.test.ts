@@ -8,7 +8,7 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import type { AccountOpening, Ledger, RunProposal, SignerRef, StateChange } from '../core/ledger.js';
+import type { AccountOpening, Ledger } from '../core/ledger.js';
 import { theNetwork } from '../midnight/network.js';
 import { ContractBook } from './account-contract.js';
 import { type Deployment, deploymentRecordPath, storeDir } from './deployment.js';
@@ -143,9 +143,6 @@ describe('starting the product with nothing configured', () => {
   });
 });
 
-const BY: SignerRef = { signerId: 'a signer', leaf: '00' };
-const CHANGE: StateChange = { asset: '00'.repeat(32), amount: 1n, batchDigest: '00', salt: '00' };
-const RUN: RunProposal = { root: '00', payees: 1n, opensAt: 0n, closesAt: 1n, vault: '00' };
 const OPENING: AccountOpening = {
   signerLeaves: ['00'],
   threshold: 1,
@@ -159,14 +156,7 @@ const everyMember = (ledger: Ledger): [string, () => Promise<unknown>][] => [
   ['address', () => ledger.address('a')],
   ['status', () => ledger.status('a')],
   ['paidAmong', () => ledger.paidAmong('a', [])],
-  ['fetch', () => ledger.fetch('a', 0)],
-  ['propose', () => ledger.propose('a', '00', CHANGE, BY, '00')],
-  ['proposeRun', () => ledger.proposeRun('a', RUN, CHANGE, BY)],
-  ['approve', () => ledger.approve('a', '00', BY)],
-  ['cancel', () => ledger.cancel('a', '00', BY)],
-  ['removeSigner', () => ledger.removeSigner('a', '00', '00', BY)],
-  ['setThreshold', () => ledger.setThreshold('a', 2, '00', BY)],
-  ['setVaultThreshold', () => ledger.setVaultThreshold('a', '00', 2, '00', BY)]
+  ['fetch', () => ledger.fetch('a', 0)]
 ];
 
 describe('the set a process holds when it could not resolve one', () => {
@@ -179,7 +169,7 @@ describe('the set a process holds when it could not resolve one', () => {
     for (const [name, call] of calls) {
       await expect(call, `${name} did not refuse`).rejects.toThrow(REFUSAL);
     }
-    expect(calls).toHaveLength(12);
+    expect(calls).toHaveLength(5);
   });
 
   /* RED WHEN: a member throws out of the call, so a caller's `.catch` misses the refusal and it becomes a crash. */
@@ -188,7 +178,7 @@ describe('the set a process holds when it could not resolve one', () => {
     /* Called one at a time, so a member that throws before returning fails here and not while a list is built; one that
        answers instead of refusing fails the second assertion. */
     const calls = everyMember(ledger);
-    expect(calls, 'a member was added to the boundary and not to this list').toHaveLength(12);
+    expect(calls, 'a member was added to the boundary and not to this list').toHaveLength(5);
 
     for (const [name, call] of calls) {
       let returned: Promise<unknown> | undefined;

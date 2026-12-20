@@ -1,17 +1,21 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KitProvider, languagesFrom, publicAmount } from 'vaults-ui';
-import { DEFAULT_PREFERENCES } from '../preferences.js';
+import type * as keyringModule from 'vaults-web-shared/keyring.js';
+import type * as serviceTransportModule from 'vaults-web-shared/service-transport.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type * as companyRecordsModule from '../adapters/company-records.js';
+import type * as filingJudgeModule from '../adapters/filing-judge.js';
+import type * as sessionModule from '../adapters/session.js';
+import { ENGLISH } from '../english.test-support.js';
 import { untilPageShown } from '../page-shown.test-support.js';
 import { VIEWS } from '../pages.js';
-import { ENGLISH } from '../english.test-support.js';
+import { DEFAULT_PREFERENCES } from '../preferences.js';
 
-/*
- * THE VENDORS PAGE AND A VENDOR'S PANEL, DRAWN over the real adapters and the real wallet wrappers, with only the call to the wallet and
- * the company's records stood in for: which vendors are listed and which are left out and why, what the panel says of a vendor, and what
- * each press asks of the wallet. The clock is west of UTC, where a calendar date shown as a moment is a day early.
- */
+const LABEL = `co_${'c1'.repeat(32)}`;
+// The vendors page and a vendor's panel over the real adapters, the wallet and the records stood in; the clock is west
+// of UTC, where a calendar date shown as a moment is a day early.
 vi.hoisted(() => {
   vi.stubEnv('VITE_WALLET_ORIGIN', 'http://wallet.localhost:5180');
   process.env.TZ = 'America/Los_Angeles';
@@ -28,12 +32,12 @@ const kr = vi.hoisted(() => ({
 }));
 /* The page's own judges and view, kept as one module across each load of the code under test, so a view a test opens is the one it reads. */
 vi.mock('../adapters/filing-judge.js', async (real) => ({
-  ...(await real<typeof import('../adapters/filing-judge.js')>())
+  ...(await real<typeof filingJudgeModule>())
 }));
 vi.mock('vaults-web-shared/keyring.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/keyring.js')>()),
+  ...(await real<typeof keyringModule>()),
   currentUser: () => kr.user,
-  forgetLocally: () => {},
+  forgetLocally: () => undefined,
   resumeSession: async () => null,
   actOnACompanyInTheWallet: async (
     intent: Record<string, string>,
@@ -49,19 +53,19 @@ vi.mock('vaults-web-shared/keyring.js', async (real) => ({
 }));
 vi.mock('vaults-web-shared/service-transport.js', async (real) =>
   (await import('../adapters/service-in-memory.test-support.js')).withTheView({
-    ...(await real<typeof import('vaults-web-shared/service-transport.js')>()),
-    api: async () => ({ companyLabel: 'label-1', contractAddress: 'c0'.repeat(32) })
+    ...(await real<typeof serviceTransportModule>()),
+    api: async () => ({ companyLabel: LABEL, contractAddress: 'c0'.repeat(32) })
   })
 );
 vi.mock('../adapters/company-records.js', async (real) => ({
-  ...(await real<typeof import('../adapters/company-records.js')>()),
+  ...(await real<typeof companyRecordsModule>()),
   readCompany: async () => {
     kr.reads += 1;
     return kr.company;
   }
 }));
 vi.mock('../adapters/session.js', async (real) => ({
-  ...(await real<typeof import('../adapters/session.js')>()),
+  ...(await real<typeof sessionModule>()),
   companyNamesFor: async () => new Map()
 }));
 
@@ -71,11 +75,19 @@ const { PanelProvider, RightPanel } = await import('../shell/right-panel.js');
 const { CompanyRecordsProvider } = await import('../records/company-records.js');
 
 (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
+  observe() {
+    return undefined;
+  }
+  unobserve() {
+    return undefined;
+  }
+  disconnect() {
+    return undefined;
+  }
 };
-Element.prototype.scrollIntoView ??= function scrollIntoView() {};
+Element.prototype.scrollIntoView ??= function scrollIntoView() {
+  return undefined;
+};
 Element.prototype.hasPointerCapture ??= function hasPointerCapture() {
   return false;
 };
@@ -135,7 +147,7 @@ const session = () => ({
   choose: vi.fn(),
   signOut: vi.fn(),
   mac: true,
-  companiesChanged: vi.fn(async () => {})
+  companiesChanged: vi.fn(async () => undefined)
 });
 const settle = async () => {
   await act(async () => {
@@ -146,6 +158,8 @@ const settle = async () => {
   });
 };
 const q = (s: string): HTMLElement | null => document.body.querySelector(s);
+const button = (s: string): HTMLButtonElement | null => document.body.querySelector<HTMLButtonElement>(s);
+const input = (s: string): HTMLInputElement | null => document.body.querySelector<HTMLInputElement>(s);
 const qa = (s: string): HTMLElement[] => [...document.body.querySelectorAll<HTMLElement>(s)];
 const type = async (selector: string, value: string) => {
   fireEvent.change(q(selector)!, { target: { value } });
@@ -261,7 +275,7 @@ describe('who the Vendors page lists, and who it says it left out', () => {
   /* RED WHEN: the Invite vendor button is missing, is disabled, or opens the panel with the other kinds offered. */
   it('opens the one invite panel for a vendor from its header', async () => {
     await draw();
-    const invite = q('[data-screen=vendors] button[data-action=invite]') as HTMLButtonElement;
+    const invite = button('[data-screen=vendors] button[data-action=invite]')!;
     expect([invite.textContent, invite.disabled, invite.hasAttribute('data-soon')]).toEqual([
       en('invite.open.vendor'),
       false,
@@ -354,7 +368,7 @@ describe("what a vendor's panel says", () => {
     await open('ven_aa');
     expect(q('[data-vendor-panel] [data-not-payable]')).toBeNull();
     expect(stateOf('admit')).toBe('live');
-    expect((q('[data-part=admit] [data-action=admit-person]') as HTMLButtonElement).disabled).toBe(false);
+    expect(button('[data-part=admit] [data-action=admit-person]')!.disabled).toBe(false);
   });
 
   /* RED WHEN: the Public pill is drawn on the monthly amount of a vendor who has no payment address yet (nothing decides yet whether the payment is public), or is missing from a vendor paid publicly. */
@@ -412,7 +426,7 @@ describe('admitting a vendor from the panel', () => {
     {
       name: 'admit-person',
       record: 'c-1',
-      company: 'label-1',
+      company: LABEL,
       account: 'c0'.repeat(32),
       kind: 'vendor',
       person: 'ven_aa',
@@ -455,7 +469,7 @@ describe("changing a vendor's terms and dates from the panel", () => {
     {
       name: 'change-person',
       record: 'c-1',
-      company: 'label-1',
+      company: LABEL,
       account: 'c0'.repeat(32),
       kind: 'vendor',
       person: 'ven_aa',
@@ -485,7 +499,7 @@ describe("changing a vendor's terms and dates from the panel", () => {
   /* RED WHEN: one-off terms are sent with an amount, or the terms form starts on other terms than the vendor's now. */
   it("starts on the vendor's terms now, and asks for one-off terms with no amount", async () => {
     await draws();
-    expect((q('[data-terms=monthly]') as HTMLElement).getAttribute('data-state')).toBe('checked');
+    expect(q('[data-terms=monthly]')!.getAttribute('data-state')).toBe('checked');
     await press('[data-terms=one-off]');
     expect(q('[data-field=termsAmount]')).toBeNull();
     await press('[data-action=change-terms]');
@@ -501,7 +515,7 @@ describe("changing a vendor's terms and dates from the panel", () => {
     await type('[data-field=termsAmount]', '');
     await press('[data-action=change-terms]');
     expect(beside('a')).toBe(en('people.problem.no-amount'));
-    expect((q('[data-field=termsAmount]') as HTMLInputElement).getAttribute('aria-invalid')).toBe('true');
+    expect(input('[data-field=termsAmount]')!.getAttribute('aria-invalid')).toBe('true');
     expect(q('[data-person-problem]')).toBeNull();
     await type('[data-field=termsAmount]', '0');
     await press('[data-action=change-terms]');
@@ -548,7 +562,7 @@ describe("changing a vendor's terms and dates from the panel", () => {
   /* RED WHEN: a press while the wallet works asks the wallet a second time. */
   it('ignores a press on any form while the wallet works', async () => {
     await draws();
-    let release = (): void => {};
+    let release = (): void => undefined;
     kr.hold = new Promise<void>((r) => {
       release = r;
     });

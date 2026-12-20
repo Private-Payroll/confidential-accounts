@@ -647,7 +647,7 @@ describe('nothing resolves a vault name to a vault outside this module', () => {
     ],
     'packages/web-shared/src/committee-reads.ts': ['view?.vaults === undefined', '[...view.vaults].map(hexOf)'],
     /* `terms` and `t` are a seat invitation's terms (`SeatInvitationTerms`): `vaults` the addresses its rights name. */
-    'src/core/invitation.ts': [
+    'src/core/seat-invitation.ts': [
       '...(terms.vaults === undefined ? {} : { vaults: terms.vaults.map((v) => v.toLowerCase() as Hex) })',
       'const vaults = vaultsRefusal(t.vaults);',
       'seatScopeRefusal(t.role, t.vaults, String(t.invite.scope))'
@@ -661,7 +661,7 @@ describe('nothing resolves a vault name to a vault outside this module', () => {
       'seatRightsRecordOf(invited.role, invited.vaults)'
     ],
     /* `invited.terms` is a signed seat invitation's terms (`SeatInvitationTerms`). */
-    'src/midnight/seat-directory.ts': [
+    'src/midnight/directory-filing-applied.ts': [
       'seatScopeRefusal(invited.terms.role, invited.terms.vaults, proof.opening.scope)',
       'vaultsOfferedRefusal(inviter.rights ?? NO_VAULT_COUNTED, invited.terms.vaults)'
     ],
@@ -694,8 +694,8 @@ describe('nothing resolves a vault name to a vault outside this module', () => {
     'packages/web-shared/src/vault-operation.test-support.ts': ['Promise.all(i.vaults.map((vault) => readOnTheDevice('],
     /* `input` is the vault worker's ask for the vaults on the chain: `vaults` the addresses it reads, sent as they are. */
     'packages/web-shared/src/vault-worker-client.ts': [
-      'vaultsOnChain(input: { vaults: readonly string[];',
-      'everyVaultAnswered(input.vaults,',
+      'vaultsOnChain(input: {\n    vaults: readonly string[];',
+      'everyVaultAnswered(\n        input.vaults,',
       'vaults: [...input.vaults]'
     ],
     /* `ask` is the vault worker's ask for the vaults on the chain (`VaultsAsk`): `vaults` the addresses it reads. */
@@ -709,6 +709,13 @@ describe('nothing resolves a vault name to a vault outside this module', () => {
     ],
     /* `pages` names the pages a screen is drawn on: `'vaults'` is the name of the page that lists them. */
     'packages/web-shared/src/company-view-inventory.ts': ["pages: ['vaults']"],
+    /* `parsed` is the account contract's ledger: `vaults` the set of vault addresses the company adopted. */
+    'src/midnight/account-reads.ts': ['parsed.vaults.member(fromHex(vault))'],
+    /* The keyring's schemas for a seat invitation's terms and a seat's rights: `vaults` the addresses they name. */
+    'packages/web-shared/src/keyring-entry-readers.ts': [
+      'vaults: z.array(z.string()).optional()',
+      'vaults: z.array(z.string())'
+    ],
     /* `answers` is what a test hands an account ledger: `vaults` the account's own collection, not the vault record's map. */
     'src/testing/an-account-ledger-answering-only-what-a-test-hands-it.ts': ['...answers.vaults']
   };

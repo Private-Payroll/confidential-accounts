@@ -6,7 +6,7 @@ import { manifestServiceOf, serviceSource, treeServiceOf } from 'vaults-web-shar
 import { directoryHere } from 'vaults-web-shared/vault-page-doors.js';
 import { beforeAll, describe, expect, it } from 'vitest';
 
-import { type Hex, sign } from '../core/crypto.js';
+import { type Hex } from '../core/crypto.js';
 import { messageOf } from '../core/what-was-thrown.js';
 import {
   type BatchHolders,
@@ -17,7 +17,7 @@ import {
 } from '../midnight/record-manifest.js';
 import { treeBatchOf, type TreeHeader } from '../midnight/record-tree.js';
 import { newestAnchored, type RecordsAsked, type RecordsHeld } from '../midnight/records-held.js';
-import { directoryChangeMessage, type DirectoryFiling, type QuorumChange } from '../midnight/seat-directory.js';
+import { type DirectoryFiling, type RetireChange } from '../midnight/seat-directory.js';
 import { anchorCallOf } from '../testing/an-anchor-call-as-a-test-chain-reads-it.js';
 import { type AnchorDoorsBare, throughAView } from '../testing/anchor-doors-through-a-view.js';
 import { bodyField } from '../testing/answer-body.js';
@@ -42,6 +42,7 @@ import {
   apiAs,
   aRecordFiledBy,
   BO,
+  carriedOnTheChain,
   chains,
   CO,
   headersHeld,
@@ -128,22 +129,15 @@ beforeAll(async () => {
   }
 });
 
-/** The next directory version: `seat` retired, keeping nothing it filed, signed by `by` as a quorum of one, the account's approvals. */
+/** The next directory version: `seat` retired, keeping nothing it filed, filed by `by` once the chain carried its removal. */
 const retiredBy = async (seat: Seat, by: Seat) => {
   const version = (await readCompany((r) => r.directoryFilingsOf())).length + 1;
-  const unsigned: QuorumChange = {
+  const change: RetireChange = {
     kind: 'retire',
     seat: seat.seat,
-    filedUpTo: {},
-    threshold: 1,
-    signatures: []
+    threshold: 1
   };
-  const signature = sign(directoryChangeMessage(CO, version, unsigned), by.signingSecret);
-  const filing = {
-    company: CO,
-    version,
-    change: { ...unsigned, signatures: [{ publicKey: by.statement.signingKey as Hex, signature }] }
-  } as DirectoryFiling;
+  const filing: DirectoryFiling = { company: CO, version, change: carriedOnTheChain(CO, change) };
   const r = await sendAs(by.person)(`/api/accounts/${CO}/directory/${version}`, {
     method: 'POST',
     body: JSON.stringify(filing)
@@ -187,7 +181,7 @@ const handMade = async (s: Seat, entries: readonly ManifestEntry[], held: BatchH
 };
 
 describe('A CHANGE IS COUNTED AGAINST WHO HELD THE ACCOUNT WHEN IT WAS ANCHORED, NEVER WHO HOLDS IT NOW', () => {
-  it('A RETIREMENT SIGNED AT THE THRESHOLD, ANCHORED IN A BLOCK WHOSE STATE HOLDS A HIGHER POLICY BAR, IS NOT BELIEVED, THOUGH THE BAR FALLS AFTER', async () => {
+  it("A RETIREMENT THE CHAIN RECORDED, ANCHORED IN A BLOCK WHOSE STATE HOLDS A HIGHER POLICY BAR, IS BELIEVED: ITS THRESHOLD IS THE APPROVING DEVICES' TO JUDGE", async () => {
     heldBy([ADA, BO]);
     await retiredBy(CY, ADA);
     /* The account stores a policy bar of two before the retirement is anchored: a change of who is seated then needs two. */
@@ -196,18 +190,18 @@ describe('A CHANGE IS COUNTED AGAINST WHO HELD THE ACCOUNT WHEN IT WAS ANCHORED,
     expect(acmeChain.landed.at(-1)?.seatBar).toBe(2);
     /* The bar falls back to the threshold afterwards. */
     chains.set(CO, { ...chains.get(CO)!, seatBar: 1 });
-    /* RED WHEN: an anchored retirement is held to the threshold its batch's header names, not the seat bar of the block it landed in. */
-    expect(await retiredOf(CY)).toBeNull();
+    /* RED WHEN: an anchored retirement the chain recorded is refused for the seat bar of the block it landed in. */
+    expect(await retiredOf(CY)).toBe(true);
   });
 
-  it('A RETIREMENT SIGNED AT THE THRESHOLD AND NOT YET ANCHORED IS NOT BELIEVED WHILE THE WALLET READS A HIGHER POLICY BAR ON THE ACCOUNT', async () => {
+  it('A RETIREMENT THE CHAIN RECORDED AND NOT YET ANCHORED IS BELIEVED WHILE THE WALLET READS A HIGHER POLICY BAR ON THE ACCOUNT', async () => {
     heldBy([ADA, BO]);
     await retiredBy(DEE, ADA);
-    expect(await retiredOf(DEE)).toEqual({});
+    expect(await retiredOf(DEE)).toBe(true);
     /* The account now stores a policy bar of two, as the person's own wallet reads it. */
     chains.set(CO, { ...chains.get(CO)!, seatBar: 2 });
-    /* RED WHEN: a device judges a retirement not yet anchored against the account's threshold, as its wallet read it, below its seat bar. */
-    expect(await retiredOf(DEE)).toBeNull();
+    /* RED WHEN: a device refuses a retirement the chain recorded for the seat bar its wallet reads now. */
+    expect(await retiredOf(DEE)).toBe(true);
     chains.set(CO, { ...chains.get(CO)!, seatBar: 1 });
   });
 
@@ -223,7 +217,7 @@ describe('A CHANGE IS COUNTED AGAINST WHO HELD THE ACCOUNT WHEN IT WAS ANCHORED,
     heldBy([BO]);
     /* RED WHEN: a change first anchored at a head the history never shows is read as anchored with nobody known to hold the
      * account - left unbelieved for good, though its batch names who held the account and the call checked them. */
-    expect(await retiredOf(FAY)).toEqual({});
+    expect(await retiredOf(FAY)).toBe(true);
   });
 
   it('NO LATER HEADER NAMES AN ANCHORED VERSION AGAIN: THE CALL THAT FIRST ANCHORED IT IS WHAT IT IS COUNTED AGAINST', async () => {
@@ -249,13 +243,13 @@ describe('A CHANGE IS COUNTED AGAINST WHO HELD THE ACCOUNT WHEN IT WAS ANCHORED,
     ).toBeNull();
     expect((await heldNow(BO)).stopped).toBeNull();
     /* RED WHEN: a version is counted against who holds the account now - Ada's change, anchored before she left, is forgotten. */
-    expect(await retiredOf(FAY)).toEqual({});
+    expect(await retiredOf(FAY)).toBe(true);
   });
 
   it("A CHANGE'S SIGNER REMOVED BETWEEN AN ANCHOR'S BUILD AND ITS LANDING: THE ANCHOR IS REFUSED, ANCHORED AGAIN, AND EVERY HEADER IS CHECKED", async () => {
     heldBy([ADA, BO]);
     await anchorTheRecordsHere(throughAView(doorsOf(ADA)));
-    /* Ada retires Gus, and Bo files a record: both wait for the next anchor. */
+    /* Gus's retirement is filed, and Bo files a record: both wait for the next anchor. */
     await retiredBy(GUS, ADA);
     const bos = await aRecordFiledBy(BO, 'prp_bo_race', 'proposal');
     await BO.entered.enter([bos]);
@@ -270,8 +264,6 @@ describe('A CHANGE IS COUNTED AGAINST WHO HELD THE ACCOUNT WHEN IT WAS ANCHORED,
     const f = await heldNow(BO, asking('proposal', 'prp_bo_race'));
     /* RED WHEN: the batch lands judged against Ada's seat and is counted against the account after its block, so every device stops at that batch for good. */
     expect(f.stopped).toBeNull();
-    /* Judged again against who holds the account now: Ada's retirement of Gus, signed by a seat that left before it was anchored, is not believed. */
-    expect(await retiredOf(GUS)).toBeNull();
     expect(newestOf(f, 'company:proposal:prp_bo_race')).toEqual({ version: 1, digest: bos.digest });
   });
 
@@ -299,7 +291,7 @@ describe('A CHANGE IS COUNTED AGAINST WHO HELD THE ACCOUNT WHEN IT WAS ANCHORED,
     heldBy([ADA, BO]);
     await retiredBy(HAL, ADA);
     await anchorTheRecordsHere(throughAView(doorsOf(ADA)));
-    expect(await retiredOf(HAL)).toEqual({});
+    expect(await retiredOf(HAL)).toBe(true);
     await retiredBy(IVY, ADA);
     /* Ada's device witnesses the new directory version, as an anchoring device does. */
     const v = signManifestEntry(
@@ -347,7 +339,7 @@ describe('A CHANGE IS COUNTED AGAINST WHO HELD THE ACCOUNT WHEN IT WAS ANCHORED,
       /the company's records cannot be read past a batch this device cannot open: the service did not give .* of batch \d+ of the company's records/u
     );
     /* Served whole, the retirement is believed as anchored. */
-    expect(await retiredOf(JO)).toEqual({});
+    expect(await retiredOf(JO)).toBe(true);
   });
 
   it('THE SIGNER OF A RETIREMENT REMOVED AFTER IT WAS ANCHORED: THE RETIRED SEAT STAYS RETIRED, AND A BATCH IT ANCHORS IS DISHONEST', async () => {
@@ -355,11 +347,11 @@ describe('A CHANGE IS COUNTED AGAINST WHO HELD THE ACCOUNT WHEN IT WAS ANCHORED,
     /* Ada retires Bo, and her device anchors the change; the chain still holds Bo. */
     await retiredBy(BO, ADA);
     await anchorTheRecordsHere(throughAView(doorsOf(ADA)));
-    expect(await retiredOf(BO)).toEqual({});
+    expect(await retiredOf(BO)).toBe(true);
     /* Ada is removed from the account; Bo is still on it. */
     heldBy([BO]);
     /* RED WHEN: Ada's retirement of Bo, anchored while she held the account, is counted against the account now and forgotten. */
-    expect(await retiredOf(BO)).toEqual({});
+    expect(await retiredOf(BO)).toBe(true);
     /* Bo's device files a proposal, enters it and anchors a batch of it itself: the chain takes any signer's call. */
     const bos = await aRecordFiledBy(BO, 'prp_bo_retired_p2', 'proposal');
     await BO.entered.enter([bos]);

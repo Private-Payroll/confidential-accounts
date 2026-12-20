@@ -4,6 +4,7 @@ import { z } from 'zod';
 
 import { type AccountService, CompanyLabelTaken, NotACompanyLabel } from '../core/account.js';
 import { companyForSession, NoCompanyAddress } from '../core/company-address.js';
+import { HEX64 } from '../core/crypto.js';
 import type { IdentityService } from '../core/identity.js';
 import { saysNothingWasSent } from '../core/jobs.js';
 import type { Ledger } from '../core/ledger.js';
@@ -127,10 +128,16 @@ export function accountRoutes(app: express.Express, parts: AccountRouteParts): v
           companyLabel: z.string(),
           /* Recorded before any deploy exists, so the deploy is read against a key recorded first, never one it carries itself. */
           foundingKey: z
-            .object({ tag: z.literal('schnorr'), value: z.string().regex(/^[0-9a-f]{64}$/u) })
+            .object({ tag: z.literal('schnorr'), value: z.string().regex(HEX64) })
+            .strict()
+            .optional(),
+          /* The account's constructor commitment the deploy is read against, sent with the key it is held by. */
+          start: z
+            .object({ payKeyCommitment: z.string().regex(HEX64) })
             .strict()
             .optional()
         })
+        .refine((b) => (b.foundingKey === undefined) === (b.start === undefined))
         .parse(req.body);
       /* A company made on a device is refused by name on the simulated ledger, rather than dropped and a second one made here. */
       if (typeof req.body === 'object' && req.body !== null && 'founding' in req.body) {
@@ -150,8 +157,8 @@ export function accountRoutes(app: express.Express, parts: AccountRouteParts): v
       }
       try {
         const created = await accounts.create(body.name, signers, body.threshold, undefined, label);
-        const foundingKey = body.foundingKey;
-        if (foundingKey !== undefined) {
+        const { foundingKey, start } = body;
+        if (foundingKey !== undefined && start !== undefined) {
           /* What the account must be deployed from, recorded before the founding signer's device builds the deploy. */
           const leaf = created.account.signers[0]?.leafCommitment ?? null;
           if (
@@ -161,7 +168,8 @@ export function accountRoutes(app: express.Express, parts: AccountRouteParts): v
                 accountId: created.account.id,
                 foundingKey,
                 foundingLeaf: String(leaf).toLowerCase(),
-                companyLabel: label
+                companyLabel: label,
+                ...start
               })
             ))
           ) {

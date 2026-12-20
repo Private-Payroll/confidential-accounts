@@ -17,3 +17,10 @@ export const aSealedAccount = (
   sealedPolicy: { iv: '', tag: '', body: '' },
   ...over
 });
+
+/** The same account as the service answers a read of it: its newest roster record, null while it has none. */
+export const aServedAccount = (
+  id: string,
+  memberUserIds: string[],
+  over: Partial<SealedAccount> = {}
+): SealedAccount & { roster: null } => ({ ...aSealedAccount(id, memberUserIds, over), roster: null });

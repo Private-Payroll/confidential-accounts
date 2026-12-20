@@ -42,21 +42,17 @@ import { DIRECTORY, newestAnchored } from '../../../src/midnight/records-held.js
 import type { SealedCompanyRecord } from '../../../src/midnight/sealed-record-wire.js';
 import type { DirectoryFiling } from '../../../src/midnight/seat-directory.js';
 import { chainAfterARace, chainNowOf, freshViewAfter, heldHere, throughTheView } from './anchored-through-the-view.js';
+import type { BoundariesAtTheRaise } from './boundary-at-the-raise.js';
 import type { ViewHeld } from './company-view.js';
 import { inParts } from './company-view-batch.js';
 import type { AnchorsOnChain, VouchedRunOnTheWire } from './governed-call-builder.js';
-import { handedOver, type HandOver } from './hand-over.js';
+import { handedOver, type HandOver, refusedBeforeSending, saysNothingWasSent } from './hand-over.js';
 import type { VouchedRunHere } from './payroll-rounds-here.js';
 import type { SignerMaterial } from './private-state.js';
 import { enteredOnThisPage, letGoOfEntered, type ManifestService, type TreeService } from './record-entered-here.js';
 import { AnchorNotMade, headOn, keptAfter, type ReadHere } from './records-as-anchored.js';
-import {
-  type CheckedHeadsStore,
-  type DirectoryChangesKeptStore,
-  type HeadersKeptStore,
-  keptWith
-} from './tree-kept-here.js';
-import type { DirectoryBelieved, LeavingBoundaries } from './vault-page-doors.js';
+import { type CheckedHeadsStore, type HeadersKeptStore, keptWith } from './tree-kept-here.js';
+import type { DirectoryBelieved } from './vault-page-doors.js';
 import type { AccountCallChainOnTheWire, VaultBuilderClient } from './vault-worker-client.js';
 
 /** What anchoring the company's records asks of this device. */
@@ -86,13 +82,11 @@ export interface AnchorDoors {
    * The seats an approved removal is about and the boundary each keeps (`leavingBoundariesHere`): nothing such a seat filed past
    * its boundary is anchored or believed. Absent, no removal is known and only an anchored retirement stops a seat's filings.
    */
-  readonly leaving?: () => Promise<LeavingBoundaries>;
+  readonly leaving?: () => Promise<BoundariesAtTheRaise>;
   /** Every filing of the company's directory, as the service serves them. */
   readonly directoryFilings: () => Promise<readonly DirectoryFiling[]>;
   /** Files a change to the company's directory at the version it names; absent, this device files none. */
   readonly fileDirectory?: (filing: DirectoryFiling) => Promise<void>;
-  /** Where this device keeps the quorum's changes it filed again until a version carrying each is anchored; absent, none is kept. */
-  readonly changes?: DirectoryChangesKeptStore;
   /**
    * Every head the account's history shows, oldest first, with who holds it now, read at the person's own indexer
    * (`VaultBuilderClient.anchorsOnChain`), never from the service; none is the empty head.
@@ -413,7 +407,7 @@ async function anchorAttempt(doors: AnchorDoors, mayRetry: boolean): Promise<Att
     records.head,
     records.notYetAnchored.map((e) => ({ ...e, filer: e.filedBy.publicKey }))
   );
-  if (first !== null) throw new AnchorNotMade(first);
+  if (first !== null) throw refusedBeforeSending(new AnchorNotMade(first));
   /* Who holds the account as this device judges the batch: what the history shows now, which must be what the wallet read. */
   const judged = read.now.now;
   const wallet = new Set(read.here.holders.seats.map((x) => x.toLowerCase()));
@@ -426,9 +420,11 @@ async function anchorAttempt(doors: AnchorDoors, mayRetry: boolean): Promise<Att
       freshViewAfter(doors, "who holds the company was read otherwise by the wallet and the account's history");
       return 'raced';
     }
-    throw new AnchorNotMade(
-      "who holds the company's account, as your wallet read it, is not what the account's history at its " +
-        'indexer shows yet. Nothing was sent. Wait for your wallet to catch up, then reload the page and anchor again'
+    throw refusedBeforeSending(
+      new AnchorNotMade(
+        "who holds the company's account, as your wallet read it, is not what the account's history at its " +
+          'indexer shows yet. Nothing was sent. Wait for your wallet to catch up, then reload the page and anchor again'
+      )
     );
   }
   const made = await batchMadeHere(doors, read, judged);
@@ -472,7 +468,7 @@ async function batchMadeHere(
     records.head,
     header.changes.map((c) => ({ ...c.leaf, filer: c.leaf.filedBy }))
   );
-  if (firstBatch !== null) throw new AnchorNotMade(firstBatch);
+  if (firstBatch !== null) throw refusedBeforeSending(new AnchorNotMade(firstBatch));
   const batch = treeBatchOf(header);
   /* Kept on this device first, with what checking it needs, so a header the service loses is filed again from here. */
   const olderGiven = new Map(made.older.map((l) => [leafHashOf(l), l] as const));
@@ -545,10 +541,12 @@ async function anchorSent(
       headOn(again.landed) !== head ||
       again.now.approvals !== judged.approvals ||
       again.now.signerRoot !== judged.signerRoot;
-    if (!moved)
-      throw new AnchorNotMade(`the anchor was not sent (${messageOf(e)}). Reload the page and anchor again`, {
+    if (!moved) {
+      const notMade = new AnchorNotMade(`the anchor was not sent (${messageOf(e)}). Reload the page and anchor again`, {
         cause: e
       });
+      throw saysNothingWasSent(e) ? refusedBeforeSending(notMade) : notMade;
+    }
     return 'raced';
   }
 }
@@ -635,16 +633,20 @@ export async function treeHeaderHere(
   const records = [...new Map(entries.map((e) => [treeKeyOf(e), { store: e.store, kind: e.kind, id: e.id }])).values()];
   const given = await doors.tree.proofs(doors.accountId, { root: before.root, records, kinds: [] });
   if (given === null) {
-    throw new AnchorNotMade(
-      'the service keeps no header that makes the root this device checked last. Nothing was sent. Reload the page; ' +
-        "if it happens again, the service is withholding the company's records"
+    throw refusedBeforeSending(
+      new AnchorNotMade(
+        'the service keeps no header that makes the root this device checked last. Nothing was sent. Reload the page; ' +
+          "if it happens again, the service is withholding the company's records"
+      )
     );
   }
   const leaves = records.map((r, i) => ({ name: r, leaf: given.records[i] ?? null }));
   const why = provenRefusal(before.root, { records: leaves }, given.proof);
   if (why !== null)
-    throw new AnchorNotMade(
-      `${why}. Nothing was sent. Reload the page; if it happens again, the service is changing the company's records`
+    throw refusedBeforeSending(
+      new AnchorNotMade(
+        `${why}. Nothing was sent. Reload the page; if it happens again, the service is changing the company's records`
+      )
     );
   const older = new Map(given.older.map((l) => [leafHashOf(l), l] as const));
   const made = nextTreeHeader(

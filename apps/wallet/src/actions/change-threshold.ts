@@ -1,26 +1,11 @@
 /**
- * **THE APPROVALS NEEDED, CHANGED IN THE WALLET**: the company's own threshold, or the approvals one vault's runs need,
- * raised from the seat this wallet holds through the account's `propose`, approved by the other signers through the one
- * approval (`proposalKinds`), and carried out by the one carry step once the chain counts its bar. At a bar of one the
- * raise is carried out in the same window.
- *
- * Every fact a check rests on is read from the chain through this wallet's own indexer (the seats, the threshold, each
- * vault's own, the bars, the vaults the account holds, and every open run a removal has outrun) or from the company's
- * records this wallet opens (who may approve each vault's runs), never from the service. A change the chain would refuse
- * when it is carried out, or one that would leave a vault unable to pay, is refused before anything is built, and again
- * before every send: the raise, an approval and the carrying out.
+ * Changes the approvals the company or one vault needs, raised, approved and carried out from this wallet's seat; every
+ * check reads the chain and the records this wallet opens, never the service, and runs again before every send.
  */
-import type { ActIntent } from 'midnight-identity/profile/request';
 import { readVaultAddress } from 'midnight-identity/profile/company-label';
 import type { AccountGovernance } from 'midnight-identity/profile/records-key';
-import type { Hex } from '../../../../src/core/crypto.js';
-import {
-  thresholdCarryBar,
-  thresholdChangeRefusal,
-  type ThresholdChange
-} from '../../../../src/core/vault-approvers.js';
-import type { GovernanceOnTheWire } from '../../../../packages/web-shared/src/governed-call-builder.js';
-import { nothingWasSentBy, withCompanyKeys } from '../../../../packages/web-shared/src/governed-call-on-device.js';
+import type { ActIntent } from 'midnight-identity/profile/request';
+
 import {
   changeThresholdOnDevice,
   changeVaultThresholdOnDevice,
@@ -28,41 +13,51 @@ import {
   type GovernedOutcome,
   type ThresholdChangeSteps
 } from '../../../../packages/web-shared/src/company-change-on-device.js';
+import type { RoundChangeOnTheWire } from '../../../../packages/web-shared/src/governed-call-builder.js';
+import { nothingWasSentBy, withCompanyKeys } from '../../../../packages/web-shared/src/governed-call-on-device.js';
 import {
   ApprovalNotOwed,
   WithdrawnWhileSent
 } from '../../../../packages/web-shared/src/proposal-approved-on-device.js';
 import { openTheRoundHere } from '../../../../packages/web-shared/src/round-opened-here.js';
 import type { VaultBuilderClient } from '../../../../packages/web-shared/src/vault-worker-client.js';
+import type { Hex } from '../../../../src/core/crypto.js';
+import {
+  thresholdCarryBar,
+  type ThresholdChange,
+  thresholdChangeRefusal
+} from '../../../../src/core/vault-approvers.js';
+import { fieldOf } from '../chain/fields-read-off-unknown-values.js';
 import { approversHere, runsOutrunHere } from './approvers-here.js';
 import {
+  type CompanyChain,
+  type CompanyReach,
   companyReachFor,
   governanceDoorsFor,
-  keptReach,
-  type CompanyChain,
-  type CompanyReach
+  keptReach
 } from './company-reach.js';
-import { type Handed } from './hand-over-in-the-wallet.js';
 import {
-  codeOfError,
-  StepRefused,
   type ActionDefinition,
   type ActionStep,
+  codeOfError,
   type ShownLine,
   type StepContext,
+  StepRefused,
   type Words
 } from './definition.js';
+import { type Handed } from './hand-over-in-the-wallet.js';
+import { thresholdSet, vaultThresholdSet } from './holders-moved-here.js';
 import {
+  type ApprovalStop,
   approving,
+  type CarryOut,
   carryStep,
   onTheChain,
-  type ApprovalStop,
-  type CarryOut,
   type ProposalKind
 } from './proposal-kinds.js';
 import { ActionStopped } from './run.js';
-import { thresholdSet, vaultThresholdSet } from './holders-moved-here.js';
-import { anchorDirectoryDoorIn, UPKEEP_CHECK, upkeepShown, upkeepSteps } from './upkeep.js';
+import { UPKEEP_CHECK, upkeepShown, upkeepSteps } from './upkeep.js';
+import { anchorDirectoryDoorIn } from './upkeep-anchor-doors.js';
 
 /** What the wallet reads: the company's chain and builder, its pause, and how long it waits for the chain. */
 export interface ChangeThresholdReach {
@@ -96,7 +91,7 @@ const why = (key: string, values?: Readonly<Record<string, string | number>>): W
   key: `act.change-threshold.why.${key}`,
   ...(values === undefined ? {} : { values })
 });
-const said = (e: unknown): string => String((e as Error)?.message ?? e);
+const said = (e: unknown): string => String(fieldOf(e, 'message') ?? e);
 const WHOLE = /^[1-9][0-9]{0,8}$/u;
 
 /** The change the intent names, as the page showed it; `which` null takes a vault's when the intent names a vault. */
@@ -119,17 +114,14 @@ const countedOf = (a: Asked): ThresholdChange =>
     : { kind: 'vaultThreshold', vault: a.vault, threshold: a.threshold };
 
 /** Whether a proposal opened from the company's records changes exactly what the page showed. */
-const isAsked = (g: GovernanceOnTheWire | undefined, a: Asked): boolean => {
-  if (g === undefined || g.kind !== a.kind || String((g as { threshold?: unknown }).threshold) !== String(a.threshold))
-    return false;
-  return a.kind === 'threshold' || String((g as { vault?: unknown }).vault).toLowerCase() === a.vault;
+const isAsked = (g: RoundChangeOnTheWire | undefined, a: Asked): boolean => {
+  if (g === undefined || g.kind !== a.kind || String(fieldOf(g, 'threshold')) !== String(a.threshold)) return false;
+  return a.kind === 'threshold' || String(fieldOf(g, 'vault')).toLowerCase() === a.vault;
 };
 
 /**
- * **EVERY CHECK OF A THRESHOLD CHANGE, AS THE CHAIN AND THE COMPANY'S RECORDS STAND NOW** (`thresholdChangeRefusal`):
- * the seats, the threshold, the bars and the vaults the account holds from this wallet's read of the chain, who may
- * approve each vault's runs from the roster this wallet opens, and the signers removed since the open run they outran
- * most was raised, read from the chain. Refuses by throwing `ThresholdRefused`.
+ * Every check of a threshold change against the chain and the roster this wallet opens, as they stand now.
+ * @throws ThresholdRefused when the chain would refuse the change or it would leave a vault unable to pay.
  */
 export const refuseAThresholdChangeHere = async (r: CompanyReach, a: Asked): Promise<void> => {
   const [roster, held, wide] = await Promise.all([
@@ -217,11 +209,8 @@ const carryOutFor =
     }
   };
 
-/**
- * What carrying the change out does beyond the number shown, said in the window whatever the chain holds now, since the
- * window is shown before anything is read: a vault raised past the approvals a change of who is seated needs raises those
- * too, and a number that is every signer leaves one lost key able to stop it.
- */
+// What carrying the change out does beyond the number shown, said before anything is read: a vault's bar raised past
+// the approvals a seat change needs raises those too, and a bar of every signer lets one lost key stop the company.
 const consequencesOf = (intent: ActIntent, which: Which): ShownLine[] => {
   const values = { threshold: intent.fields['threshold'] ?? '' };
   return which === 'threshold'
@@ -234,12 +223,7 @@ const consequencesOf = (intent: ActIntent, which: Which): ShownLine[] => {
 
 const KIND_WHY: Readonly<Record<string, string>> = { closed: 'carried-out', counted: 'already-counted' };
 
-/**
- * **A THRESHOLD CHANGE AS A KIND OF THE ONE APPROVAL.** Opened from the company's records under the name the page gave
- * and approved only when it changes exactly what the page showed; checked as the change itself is before every send;
- * judged at the bar the chain carries it out at (`thresholdCarryBar`), besides what the proposal held when it was
- * raised; and carried out by the one carry step.
- */
+/** A threshold change as a kind of the one approval: approved only when it changes exactly what the page showed. */
 export function thresholdKind(
   reach: Pick<ChangeThresholdReach, 'pause' | 'waitMs' | 'everyMs'>,
   which: Which
@@ -279,7 +263,7 @@ export function thresholdKind(
       if ('key' in a) throw new StepRefused(a);
       const id = intent.fields['proposal']!;
       const doors = doorsOf(r, reach, ctx, { over: false });
-      let governance: GovernanceOnTheWire | undefined;
+      let governance: RoundChangeOnTheWire | undefined;
       let chainId: string;
       try {
         const opened = await openTheRoundHere(
@@ -293,7 +277,7 @@ export function thresholdKind(
           false,
           which === 'threshold' ? 'set-threshold' : 'set-vault-threshold'
         );
-        governance = opened.governance as GovernanceOnTheWire | undefined;
+        governance = opened.governance;
         chainId = opened.chainId;
       } catch (e) {
         if (e instanceof ActionStopped) throw e;
@@ -333,10 +317,8 @@ export function thresholdKind(
 }
 
 /**
- * **CHANGING THE APPROVALS NEEDED, IN THE WALLET**: one window and one passkey. The wallet reads the company and this
- * seat, does what the company owes first (the upkeep), checks the change and raises it (or approves the same change
- * already raised), carries it out with the one carry step when the chain counts its bar, and ends with the upkeep's
- * anchor. The page gets back where the proposal got to, its approvals and the approvals it needs, read from the chain.
+ * The threshold change in one window and one passkey: the company's upkeep first, then the change raised or approved,
+ * and carried out once the chain counts its bar; the page gets back the proposal's approvals as the chain reads them.
  */
 export function changeThresholdAction(reach: ChangeThresholdReach): ActionDefinition {
   return Object.freeze({

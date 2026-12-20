@@ -1,109 +1,18 @@
 /**
- * WHAT A TRANSACTION PUBLISHES, AS OPPOSED TO WHAT THE LEDGER ENDS UP HOLDING.
- *
- * **THE GAP THIS EXISTS TO CLOSE.** Every privacy claim this project has ever
- * checked mechanically has been checked over ledger STATE.
- * `contracts/test/signer-governance.test.ts:500` — the one guard rail written
- * for this class — counts occurrences in `JSON.stringify(sim.ledger, …)` before
- * and after an action. That is correct about the channel it reads, and it is
- * half of what a Midnight transaction publishes.
- *
- * The other half is the PUBLIC TRANSCRIPT: the sequence of on-chain-VM
- * operations a transaction carries so that a validator can replay the circuit's
- * effect on public state without the proof. **A ledger READ pushes its argument
- * into that transcript and stores nothing** — so it is invisible to a check
- * that diffs ledger state, and it passes straight through the only guard rail
- * that exists. Measured, at source, in the shipping contract:
- *
- *   `contracts/src/ConfidentialAccount.compact:1360`
- *       `return thresholds.member(vault) ? thresholds.lookup(vault) : threshold;`
- *   compiles to (`contracts/managed/contract/index.js:1617-1633`)
- *       `queryLedgerState(context, partialProofData,
- *          [ dup, idx(6n), push(cell(vault)), 'member', popeq ])`
- *
- * **`vault` goes into a `push` op, verbatim, and no ledger field moves.**
- * `transcript.test.ts` shows that op in a real cross-contract payout.
- *
- * **THIS IS NOT RESEARCH AND IT IS NOT A MOCK.** The field is already present
- * on every call this project's tests already make. `PartialProofData` declares
- * `publicTranscript: ocrt.Op<ocrt.AlignedValue>[]`
- * (`node_modules/@midnight-ntwrk/compact-runtime/dist/proof-data.d.ts:13`); the
- * runtime threads `callProofDataTrace: CallProofData[]` through every circuit
- * context (`…/dist/circuit-context.d.ts:82` and `:124`); and every generated
- * impure circuit ends with `finalizeCallProofData(context, partialProofData)`
- * (e.g. `contracts/managed/contract/index.js:323`) before returning the
- * context. Until this file, our own code touched `publicTranscript` exactly
- * once — as a hand-built EMPTY stub in an offline spike,
- * which is what asserting over an absent transcript looks like.
- *
- * ---
- *
- * **WHAT THIS INSTRUMENT DOES AND DOES NOT CLAIM — READ THIS BEFORE TRUSTING A
- * GREEN RUN.** Four CONCEPTUAL bounds are numbered below. **TWO FURTHER BOUNDS
- * ARE MECHANICAL AND ARE STATED HERE RATHER THAN NUMBERED, BECAUSE A LIST THAT
- * LOOKS COMPLETE IS READ AS COMPLETE:** this reads a SIMULATOR and not a chain,
- * so no proof is made and whether a proof reveals anything the transcript does
- * not is outside it; and it reads values only from `push`, `popeq` and `idx`
- * keys, which is every value-carrying position in the `Op` union except the
- * `addi`/`subi` immediates, and those are compile-time constants.
- *
- * **THE WRONG CONCLUSION FROM A GREEN RUN, STATED PLAINLY:** what it earns is
- * *this transaction does not publish that value, in that encoding, on the
- * ledger-query channel, in this process* — and a reader who takes it as *this
- * payment is private* has been told six things the instrument did not check.
- *
- * 1. **It reads ONE transaction's transcript.** Anything a watcher learns by
- *    counting transactions, timing them, or correlating them is outside it.
- *    The payout COUNT is exactly that shape.
- * 2. **It does not read the circuit's `input`.** `PartialProofData.input`
- *    carries every argument in the clear, and it is PRIVATE — a proof witness,
- *    not chain data. A green run here says the chain does not learn the value;
- *    it says nothing about whoever builds the transaction.
- * 3. **It does not read the Zswap offer.** Coin commitments, nullifiers and
- *    the shielded outputs a payout creates live in the Zswap local state, not
- *    in this transcript. **The amount leaving a vault as a shielded note is
- *    therefore checked here only as "the account contract does not publish it",
- *    which is a narrower sentence than "nobody can see it".**
- * 4. **PRESENCE IS NOT SOUND, AND ABSENCE IS SOUND ONLY IN ONE ENCODING.**
- *    Every value is compared as a whole encoded atom, in the one encoding
- *    `asHex` builds. A narrow needle can COLLIDE with a structural constant — a
- *    `Uint<64>` of 3 encodes as the single byte `03`, and so does the ledger
- *    field index 3 — so a reported occurrence must be read at its op before it
- *    is believed, which is why every occurrence carries its op index and kind.
- *    **And a value published in DERIVED form is invisible here and always will
- *    be: `recordPayment` does not publish a payout leaf, it publishes
- *    `paidMovementOf(leaf)` (`ConfidentialAccount.compact:1083-1086`), a
- *    domain-separated UNBLINDED hash of it — measured present in the very
- *    transcript where the leaf is measured absent.**
- *
- * **THE ENCODING IS THE WHOLE OF POINT 4, AND GETTING IT WRONG IS A SILENT
- * GREEN.** `assertPublishes` fails LOUDLY when it cannot find something;
- * `assertAbsent` fails QUIETLY, by finding nothing and reporting no leak. The
- * first version of this file built a `Bytes<32>` needle at full width, and
- * `CompactTypeBytes.toValue`
- * (`node_modules/@midnight-ntwrk/compact-runtime/dist/compact-types.js:409-414`)
- * STRIPS TRAILING ZERO BYTES on the way into the transcript. So a payee key
- * ending in `0x00` — one in 256 — was published as 31 bytes, missed by a
- * 32-byte needle, and reported ABSENT. Measured, not argued: `transcript.test.ts`
- * §6 constructs such a payee and pins it at both ends. **It is the same
- * minimal-encoding defect met on the other side of this runtime, at the same
- * odds, and every fixture in this repository is a repeated constant that can
- * never exhibit it.**
+ * What a transaction publishes in its public transcript, which a check over ledger state misses: a ledger read pushes its argument there and stores nothing.
+ * A green run means only that this transaction does not publish the value, in this encoding, on that channel; circuit inputs, the Zswap offer and cross-transaction patterns are not read.
  */
-import type { CircuitContext } from '@midnight-ntwrk/compact-runtime';
+import type { AlignedValue, CallProofData, EncodedStateValue } from '@midnight-ntwrk/compact-runtime';
+
+/** A contract whose impure circuits can be watched in place. */
+type Watched = { impureCircuits: Record<string, unknown> };
 
 /** Anything a test is willing to call a secret, in the forms tests hold them. */
 export type Secret = Uint8Array | bigint | string;
 
 /**
- * ONE READABLE FIELD, AND WHERE IN THE TRANSCRIPT IT SITS.
- *
- * `kind` is not decoration. `push` is a value the circuit put on the VM stack;
- * `popeq` is a value the LEDGER handed back and the transcript records so a
- * validator can replay without the state; `key` is a map or array index inside
- * an `idx` path. **All three are public.** They are distinguished because point
- * 4 above means a human has to be able to look at a hit and say whether it is a
- * secret or a field number.
+ * A readable field and where it sits: `push` is a value the circuit put on the VM stack, `popeq` one the ledger handed back and `key` an
+ * index in an `idx` path; all three are public, and a hit must be read at its op to tell a secret from a field number.
  */
 export type Published = {
   readonly hex: string;
@@ -122,18 +31,11 @@ export type CallTranscript = {
   readonly published: readonly Published[];
 };
 
-const hex = (u: Uint8Array | ArrayLike<number>): string => Buffer.from(u as Uint8Array).toString('hex');
+const hex = (u: ArrayLike<number>): string => Buffer.from(u).toString('hex');
 
 /**
- * A `Uint<n>` as the on-chain VM encodes it: LITTLE-ENDIAN, MINIMAL LENGTH,
- * and zero is the EMPTY string rather than a zero byte.
- *
- * Measured rather than assumed: a run window of `1799996400`/`1800003600`
- * (`0x6b49c3f0`/`0x6b49e010`) is written to `runWindow` as the pair
- * `["f0c3496b", "10e0496b"]`, and a `payees` of 3 appears as `"03"`.
- * **Getting this wrong is how an absence assertion passes for the wrong
- * reason**, so it is one function with one caller rather than spelled at each
- * site.
+ * A `Uint<n>` as the on-chain VM encodes it: little-endian, minimal length, zero as the empty string. A wrong encoding makes an
+ * absence assertion pass for the wrong reason, so it lives in one function.
  */
 export const encodeUint = (n: bigint): string => {
   if (n < 0n) throw new Error('a Uint cannot be negative');
@@ -147,16 +49,8 @@ export const encodeUint = (n: bigint): string => {
 };
 
 /**
- * A `Bytes<N>` as the on-chain VM encodes it: TRAILING ZERO BYTES STRIPPED.
- *
- * This is `CompactTypeBytes.toValue`
- * (`node_modules/@midnight-ntwrk/compact-runtime/dist/compact-types.js:409-414`)
- * and `_descriptor_0` in `contracts/managed/contract/index.js:4` is that type on
- * every 32-byte `push` the account emits — including the `push(cell(vault))` at
- * `:1617-1633` that this instrument's worked example is built on.
- *
- * **A NEEDLE BUILT AT FULL WIDTH MISSES ONE VALUE IN 256 AND REPORTS IT
- * ABSENT.** See the header's point 4.
+ * A `Bytes<N>` as the on-chain VM encodes it, with trailing zero bytes stripped (`CompactTypeBytes.toValue`): a needle at full width
+ * would miss one value in 256 and report it absent.
  */
 export const encodeBytes = (b: Uint8Array): string => {
   let end = b.length;
@@ -165,26 +59,19 @@ export const encodeBytes = (b: Uint8Array): string => {
 };
 
 /**
- * A secret in the encoding the transcript would hold it in.
- *
- * A `string` is taken as already-encoded hex and is NOT normalised — a caller
- * who has read a value off a transcript is handing back what the VM wrote.
+ * A secret in the encoding the transcript would hold it in; a `string` is taken as already-encoded hex and is not normalised.
  */
 export const asHex = (s: Secret): string =>
   typeof s === 'bigint' ? encodeUint(s) : typeof s === 'string' ? s.replace(/^0x/, '').toLowerCase() : encodeBytes(s);
 
 /** Every `Uint8Array` field of an `AlignedValue`, or nothing if it is absent. */
-const fieldsOf = (av: any): string[] => (av && Array.isArray(av.value) ? av.value.map((u: any) => hex(u)) : []);
+const fieldsOf = (av: AlignedValue | undefined): string[] =>
+  av && Array.isArray(av.value) ? av.value.map((u) => hex(u)) : [];
 
 /**
- * Every readable field inside an `EncodedStateValue`.
- *
- * A `push` does not always carry a bare cell: `map` and `array` shapes nest,
- * and a nested value is no less published for being nested. **A walker that
- * only looked at `cell` would be a check that goes green because it did not
- * look**, which is the failure mode this instrument is built against.
+ * Every readable field inside an `EncodedStateValue`: a `push` may nest `map` and `array` shapes, and a nested value is no less published.
  */
-const fromStateValue = (sv: any, into: string[]): void => {
+const fromStateValue = (sv: EncodedStateValue | undefined, into: string[]): void => {
   if (!sv || typeof sv !== 'object') return;
   switch (sv.tag) {
     case 'cell':
@@ -210,12 +97,12 @@ const fromStateValue = (sv: any, into: string[]): void => {
 };
 
 /** Flattens one `CallProofData` into ops and the fields a reader can lift out. */
-const readCall = (cpd: any): CallTranscript => {
+const readCall = (cpd: CallProofData): CallTranscript => {
   const circuitId = String(cpd.circuitId);
   const contractAddress = String(cpd.contractAddress);
   const published: Published[] = [];
   const tags: string[] = [];
-  const ops = (cpd.publicTranscript ?? []) as any[];
+  const ops = cpd.publicTranscript ?? [];
 
   ops.forEach((op, i) => {
     if (typeof op === 'string') {
@@ -227,12 +114,12 @@ const readCall = (cpd: any): CallTranscript => {
     const add = (hexes: string[], kind: Published['kind']) => {
       for (const h of hexes) published.push({ hex: h, op: i, kind, circuitId, contractAddress });
     };
-    if (tag === 'push') {
+    if ('push' in op) {
       const bag: string[] = [];
       fromStateValue(op.push?.value, bag);
       add(bag, 'push');
-    } else if (tag === 'popeq') add(fieldsOf(op.popeq?.result), 'popeq');
-    else if (tag === 'idx') {
+    } else if ('popeq' in op) add(fieldsOf(op.popeq?.result), 'popeq');
+    else if ('idx' in op) {
       const bag: string[] = [];
       for (const k of op.idx?.path ?? []) if (k?.tag === 'value') bag.push(...fieldsOf(k.value));
       add(bag, 'key');
@@ -242,26 +129,18 @@ const readCall = (cpd: any): CallTranscript => {
 };
 
 /**
- * THE INSTRUMENT.
- *
- * **IT IS THE SAME SHAPE AS THE GUARD RAIL IT EXTENDS AND NOT A REPLACEMENT FOR
- * IT.** `signer-governance.test.ts:500` reads `sim.ledger`; this reads
- * `context.callProofDataTrace`. Two channels, two instruments, and a privacy
- * claim needs both.
+ * Reads `context.callProofDataTrace`, the public channel beside the ledger state (`sim.ledger`) that `signer-governance.test.ts` reads;
+ * a privacy claim needs both.
  */
 export class Transcript {
   private constructor(readonly calls: readonly CallTranscript[]) {}
 
   /**
-   * From a context a circuit returned.
-   *
-   * The trace is in DEPTH-FIRST order, so a cross-contract payout hands back
-   * the callee's `recordPayment` first and the caller's `payout` last. Both are
-   * kept: a transaction publishes the whole tree, and a check that read only
-   * the entry circuit would miss everything the callee said.
+   * From a context a circuit returned. The trace is depth-first, so a cross-contract payout hands back the callee's `recordPaymentFromVault`
+   * first; both are kept because a transaction publishes the whole tree.
    */
-  static of(context: CircuitContext<any> | { callProofDataTrace?: unknown }): Transcript {
-    const trace = (context as any)?.callProofDataTrace;
+  static of(context: { readonly callProofDataTrace?: unknown }): Transcript {
+    const trace = context?.callProofDataTrace;
     if (!Array.isArray(trace)) {
       throw new Error(
         'no callProofDataTrace on this context — the runtime did not hand back a transcript, ' +
@@ -272,22 +151,11 @@ export class Transcript {
   }
 
   /**
-   * WATCHES A CONTRACT IN PLACE, FOR CALLERS THAT THROW THE CONTEXT AWAY.
-   *
-   * `AccountSimulator.run` keeps the three things that carry between calls and
-   * discards the rest, so a simulator call's transcript is gone by the time a
-   * test could ask for it. Rather than change the simulator — which every test
-   * file in this directory depends on — this wraps the contract instance's own
-   * `impureCircuits` table, which is a plain object the simulator dereferences
-   * on each call. **Nothing in `contracts/test/simulator.ts` is edited and
-   * nothing else in this directory changes behaviour.**
-   *
-   * `stop()` puts the originals back. Call it in a test that then wants the
-   * unwrapped object; leaving it wrapped is harmless, since the wrapper only
-   * records.
+   * Watches a contract in place for callers that throw the context away (`AccountSimulator.run` keeps only the state that carries
+   * between calls), by wrapping the contract's own `impureCircuits` table; `stop()` puts the originals back.
    */
-  static watch(contract: { impureCircuits: Record<string, any> }): Tape {
-    return new Tape(contract);
+  static watch(contract: Watched): Tape {
+    return tapeOn(contract);
   }
 
   /** Every readable field, in transcript order, across the whole call tree. */
@@ -313,10 +181,8 @@ export class Transcript {
   }
 
   /**
-   * **THE ASSERTION THIS INSTRUMENT IS FOR.** Every named value must be absent
-   * from the public transcript. The message names the value in the words the
-   * privacy priority was set in and points at the op, because a privacy failure
-   * that reports `expected 1 to be 0` teaches nobody anything.
+   * Every named value must be absent from the public transcript; the message names the value and points at its op, because
+   * `expected 1 to be 0` teaches nobody anything.
    */
   assertAbsent(secrets: Record<string, Secret>): void {
     const bad: string[] = [];
@@ -340,12 +206,8 @@ export class Transcript {
   }
 
   /**
-   * THE POSITIVE CONTROL, AND IT IS NOT OPTIONAL.
-   *
-   * An absence check over a transcript this instrument failed to read is green
-   * for the worst possible reason — a hand-built empty stub is
-   * exactly that mistake. A test that asserts
-   * something IS published proves the scan can find things at all.
+   * The positive control: an absence check over a transcript this instrument failed to read is green for the worst reason, so a test
+   * must also assert that something is published.
    */
   assertPublishes(values: Record<string, Secret>): void {
     for (const [name, value] of Object.entries(values)) {
@@ -359,7 +221,7 @@ export class Transcript {
     }
   }
 
-  /** Refuses a transcript with nothing in it. §8's first failure condition. */
+  /** Refuses a transcript with nothing in it. */
   assertNotVacuous(): void {
     if (this.calls.length === 0) throw new Error('no circuit calls were recorded');
     if (this.opCount === 0) throw new Error('the transcript is empty; there is nothing to assert over');
@@ -375,29 +237,18 @@ export class Transcript {
 
 /** A running recording of every impure circuit call made on one contract. */
 export class Tape {
-  private readonly originals = new Map<string, any>();
+  private readonly originals = new Map<string, unknown>();
   /** One entry per WATCHED call; each entry is that call's whole depth-first trace. */
-  private readonly calls: any[][] = [];
+  private readonly calls: unknown[][] = [];
 
-  constructor(private readonly contract: { impureCircuits: Record<string, any> }) {
+  constructor(private readonly contract: Watched) {
     for (const [name, fn] of Object.entries(contract.impureCircuits)) {
       if (typeof fn !== 'function') continue;
       this.originals.set(name, fn);
-      contract.impureCircuits[name] = async (...args: any[]) => {
+      contract.impureCircuits[name] = async (...args: unknown[]) => {
         const out = await fn(...args);
-        /*
-         * **THE WHOLE TRACE, NOT ITS LAST ENTRY.**
-         *
-         * `callProofDataTrace` is depth-first with the ROOT LAST
-         * (`circuit-context.d.ts:81-85`), so `t[t.length - 1]` is the entry
-         * circuit alone and every callee is dropped. An earlier version of this
-         * line did exactly that while the comment above it claimed otherwise —
-         * latent, because every `Tape` use today is single-contract, and it
-         * would have failed GREEN the first time anybody watched a vault
-         * through a payout — a guard whose written reason had stopped matching
-         * its behaviour. `transcript.test.ts` §7 requires two calls back from
-         * one watched cross-contract call.
-         */
+        // Every call of the watched trace is kept: `callProofDataTrace` is depth-first with the root last, so its last entry alone would drop
+        // every callee. `transcript.test.ts` requires two calls back from one watched cross-contract call.
         const t = out?.context?.callProofDataTrace;
         if (Array.isArray(t) && t.length > 0) this.calls.push([...t]);
         return out;
@@ -422,13 +273,15 @@ export class Tape {
   }
 
   /**
-   * The most recent WATCHED CALL, including everything it called.
-   *
-   * One watched call contributes one whole depth-first trace, so this returns
-   * that trace and not its last entry — see the note in the wrapper above.
+   * The most recent watched call with everything it called: one whole depth-first trace, not its last entry.
    */
   get last(): Transcript {
     if (this.calls.length === 0) throw new Error('no circuit call has been recorded');
     return Transcript.of({ callProofDataTrace: [...this.calls[this.calls.length - 1]!] });
   }
+}
+
+/** A tape on `contract`, declared after both classes so each is read only once it is defined. */
+function tapeOn(contract: Watched): Tape {
+  return new Tape(contract);
 }

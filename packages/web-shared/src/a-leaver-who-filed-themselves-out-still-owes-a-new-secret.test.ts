@@ -1,15 +1,10 @@
 /**
- * A SIGNER WHO FILES THE VAULT'S SECRET WRAPPED TO EVERYONE BUT THEMSELVES, THEN LEAVES, STILL HOLDS IT.
- *
- * Any seat may file a version of the vault's nonce-secret record, and what it says about who can open it and which
- * removal count it is good for is the filer's own word. Here a signer about to be removed files the same secret wrapped
- * to everyone but themselves and good for the next removal, and is then removed. The rotation and the deposit gate
- * read only the chain: a removal counted since the secret was set owes a new secret and refuses the deposit, on every
- * device, whatever a version says. The chain's reads stand in over one stand-in chain.
+ * A signer who files the vault's secret wrapped to everyone but themselves, then leaves, still owes a new secret: the
+ * rotation reads only the chain, and the deposit gate compares the chain's two counts, as the vault does.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { toHex, type Hex } from '../../../src/core/crypto.js';
-import { MemorySealedPoolStore, SealedNotePool, type SealedPool } from '../../../src/midnight/vault-pool.js';
+
+import { type Hex, toHex } from '../../../src/core/crypto.js';
 import {
   admitToNonceSecret,
   newNonceSecret,
@@ -19,10 +14,14 @@ import {
   rotateNonceSecret,
   startNonceSecret
 } from '../../../src/midnight/company-nonce-secret.js';
-import { sealSecretCopy } from '../../../src/midnight/sealed-secret-copy.js';
+import { sealSecretCopy, type SecretReader } from '../../../src/midnight/on-chain-seal.js';
 import type { WireRecord } from '../../../src/midnight/sealed-record-wire.js';
+import { MemorySealedPoolStore, type SealedPool } from '../../../src/midnight/vault-pool.js';
+import { type ASeat, aSeat, readerOf } from '../../../src/testing/a-seat-that-opens-its-own-copy.js';
+import { depositCoinOnThisDevice, VaultSecretBeingChanged } from './deposit-on-device.js';
 import type { RunKept } from './vault-doors.js';
-import { VaultSecretBeingChanged, depositCoinOnThisDevice, recordsReaderOf } from './deposit-on-device.js';
+import { standIn } from './vault-operation.test-support.js';
+import type { DirectoryHere } from './vault-page-doors.js';
 
 const chain = vi.hoisted(() => ({
   commitment: '',
@@ -30,7 +29,7 @@ const chain = vi.hoisted(() => ({
   secret: '',
   copiesTo: [] as string[],
   removals: 0,
-  stayers: [] as string[],
+  stayers: [] as SecretReader[],
   raised: [] as string[],
   /** The account's removal count when the run that set the vault's secret was raised. */
   setAt: 0
@@ -67,16 +66,25 @@ vi.mock('./vault-secret-run.js', async (orig) => ({
   }
 }));
 
-const { vaultSecretsRotatedHere } = await import('./vault-secret-rotated-here.js');
-
-const VAULT = 'ab'.repeat(32) as Hex;
-const TOKEN = 'aa'.repeat(32) as Hex;
-const keyOf = (n: number) => new Uint8Array(32).fill(0x40 + n);
+/* Each signer's seat, whose leaf is their signer id, with the opener of its own copies their wallet holds. */
+const keyOf = (n: number) => aSeat(0x40 + n);
 const ADA = keyOf(1);
 const BO = keyOf(2);
 const LEE = keyOf(3);
 const DEE = keyOf(4);
-const pk = (k: Uint8Array) => recordsKeypairFrom(k).publicKey.toLowerCase();
+
+/* Each seat's sealing key as the account holds it: every signer here published theirs. */
+vi.mock('./sealing-keys-here.js', async (orig) => ({
+  ...(await orig<object>()),
+  sealingKeysHere: async (_d: unknown, _v: string, seats: readonly string[]) =>
+    seats.map((s) => readerOf([ADA, BO, LEE, DEE].find((k) => k.seat === s.toLowerCase())!))
+}));
+
+const { vaultSecretsRotatedHere } = await import('./vault-secret-rotated-here.js');
+
+const VAULT = 'ab'.repeat(32) as Hex;
+const TOKEN = 'aa'.repeat(32) as Hex;
+const pk = (k: ASeat) => k.seat;
 
 const storesFor = () => {
   const s = new Map<WireRecord, MemorySealedPoolStore>();
@@ -84,20 +92,31 @@ const storesFor = () => {
 };
 
 /** The chain's sealed copy of the secret it holds now, for one reader, as a worker reads it. */
-const copyOnTheChain = (reader: string) => ({
-  commitment: chain.commitment,
-  parts: chain.copiesTo.includes(reader.toLowerCase())
-    ? sealSecretCopy({ vault: VAULT, secret: chain.secret as Hex, reader: reader as Hex }).map((p) => toHex(p))
-    : null
-});
+const copyOnTheChain = (reader: string) => {
+  const seat = [ADA, BO, LEE, DEE].find((k) => k.seat === reader.toLowerCase());
+  return {
+    commitment: chain.commitment,
+    parts:
+      seat !== undefined && chain.copiesTo.includes(seat.seat)
+        ? sealSecretCopy({ vault: VAULT, secret: chain.secret, reader: seat.seat, sealingKey: seat.sealingKey }).map(
+            (p) => toHex(p)
+          )
+        : null
+  };
+};
 
 /** The stand-in chain's removal count before it set the vault's secret, as a worker reads it off the chain's history. */
 const secretSet = () => chain.setAt;
 
 /** A signer's device (Ada's unless said): their records, an empty wallet, and the chain as their worker reads it. */
 const adasDevice = (records: ReturnType<typeof storesFor>, key = ADA) =>
-  ({
-    me: { signerId: 'ada', wrappingSecret: '01'.repeat(32), companyKey: key },
+  standIn<Parameters<typeof vaultSecretsRotatedHere>[0]>({
+    me: {
+      signerId: key.seat,
+      wrappingSecret: '01'.repeat(32),
+      companyKey: new Uint8Array(32).fill(1),
+      ownCopy: key.open
+    },
     account: 'ac'.repeat(32),
     indexer: async () => ({ indexerUri: 'https://indexer.example', indexerWsUri: 'wss://indexer.example' }),
     records,
@@ -109,32 +128,28 @@ const adasDevice = (records: ReturnType<typeof storesFor>, key = ADA) =>
       runsHeld: async (): Promise<RunKept[]> => []
     },
     material: { signingSecret: '11'.repeat(32) },
-    directory: async () => ({ dir: { seats: [] } }),
+    directory: async () => standIn<DirectoryHere>({ dir: { seats: [] } }),
     leaving: async () => new Set<string>(),
     builder: {
       secretSetAt: async () => secretSet(),
       secretIsTheVaults: async (i: { secret: string }) => commitmentOf(i.secret) === chain.commitment,
       ownChainCopy: async (i: { reader: string }) => copyOnTheChain(i.reader)
     }
-  }) as never;
+  });
 
 /**
  * The vault's secret set on the chain with its copies sealed to `onTheChain`, and filed for `filedTo`; then Lee, still
  * seated, files the same secret wrapped to Ada and Bo only, good for one removal more than the chain has counted.
  */
-const leeFilesHimselfOut = async (
-  records: ReturnType<typeof storesFor>,
-  onTheChain: Uint8Array[],
-  filedTo: Uint8Array[]
-) => {
+const leeFilesHimselfOut = async (records: ReturnType<typeof storesFor>, onTheChain: ASeat[], filedTo: ASeat[]) => {
   const store = records('nonce-secret');
   const first = startNonceSecret(
     VAULT,
-    onTheChain.map((k) => recordsReaderOf(k)),
+    onTheChain.map((k) => readerOf(k)),
     0
   );
   await store.put(VAULT, first);
-  const s1 = openNonceSecrets(first, VAULT, recordsKeypairFrom(ADA)).secrets[0]!;
+  const s1 = openNonceSecrets(first, VAULT, ADA).secrets[0]!;
   Object.assign(chain, {
     commitment: commitmentOf(s1),
     written: commitmentOf(s1),
@@ -147,51 +162,42 @@ const leeFilesHimselfOut = async (
       admitToNonceSecret(
         first,
         VAULT,
-        recordsKeypairFrom(ADA),
-        filedTo.filter((k) => !onTheChain.includes(k)).map((k) => recordsReaderOf(k))
+        ADA,
+        filedTo.filter((k) => !onTheChain.includes(k)).map((k) => readerOf(k))
       )
     );
   }
-  const his = refileNonceSecret(
-    (await store.get(VAULT))!,
-    VAULT,
-    recordsKeypairFrom(LEE),
-    (await store.get(VAULT))!.version + 1,
-    1
-  );
+  const his = refileNonceSecret((await store.get(VAULT))!, VAULT, LEE, (await store.get(VAULT))!.version + 1, 1);
   const out: SealedPool = { ...his, wrapped: his.wrapped.filter((w) => w.signerId !== pk(LEE)) };
   await store.put(VAULT, out);
-  Object.assign(chain, { removals: 1, stayers: [pk(ADA), pk(BO)] });
+  Object.assign(chain, { removals: 1, stayers: [readerOf(ADA), readerOf(BO)] });
   return s1;
 };
 
 const depositFrom = async (records: ReturnType<typeof storesFor>, key = ADA) => {
-  const w = recordsKeypairFrom(key);
-  const me = { signerId: 'ada', wrappingSecret: w.secret, companyKey: key };
-  const signers = async () => [{ id: 'ada', wrappingPublicKey: w.publicKey }];
-  await new SealedNotePool(records('pool'), { signerId: 'ada', wrappingSecret: me.wrappingSecret }, signers).create(
-    VAULT,
-    { notes: [] }
-  );
+  const w = recordsKeypairFrom(new Uint8Array(32).fill(1));
+  const me = {
+    signerId: key.seat,
+    wrappingSecret: w.secret,
+    companyKey: new Uint8Array(32).fill(1),
+    ownCopy: key.open
+  };
   return depositCoinOnThisDevice({
     vault: VAULT,
-    money: { token: TOKEN, value: 5n },
     me,
-    signers,
+    signers: async () => [{ id: key.seat, wrappingPublicKey: w.publicKey }],
     records,
     chain: {
-      everCreated: new Set(),
-      outputCommitmentOf: () => 'none',
-      heldNow: () => false,
-      removals: chain.removals,
-      secretIsTheVaults: (s) => commitmentOf(s) === chain.commitment,
-      secretSet: async () => secretSet()
+      coin: { nonce: 'ee'.repeat(32) as Hex, token: TOKEN, value: 5n },
+      sender: 1n,
+      secretMadeAt: secretSet(),
+      removals: chain.removals
     }
   });
 };
 
 beforeEach(() => {
-  Object.assign(chain, { removals: 0, stayers: [pk(ADA), pk(BO), pk(LEE)], raised: [], setAt: 0 });
+  Object.assign(chain, { removals: 0, stayers: [readerOf(ADA), readerOf(BO), readerOf(LEE)], raised: [], setAt: 0 });
 });
 
 describe("a signer who files the vault's secret wrapped to everyone but themselves, then leaves", () => {
@@ -233,7 +239,7 @@ describe("a signer who files the vault's secret wrapped to everyone but themselv
     const store = records('nonce-secret');
     const first = startNonceSecret(
       VAULT,
-      [ADA, BO, LEE].map((k) => recordsReaderOf(k)),
+      [ADA, BO, LEE].map((k) => readerOf(k)),
       0
     );
     await store.put(VAULT, first);
@@ -243,8 +249,8 @@ describe("a signer who files the vault's secret wrapped to everyone but themselv
       rotateNonceSecret(
         first,
         VAULT,
-        recordsKeypairFrom(LEE),
-        { remaining: [ADA, BO].map((k) => recordsReaderOf(k)), leaving: [recordsReaderOf(LEE)] },
+        LEE,
+        { remaining: [ADA, BO].map((k) => readerOf(k)), leaving: [readerOf(LEE)] },
         s2,
         1
       )
@@ -255,7 +261,7 @@ describe("a signer who files the vault's secret wrapped to everyone but themselv
       secret: s2,
       copiesTo: [pk(ADA), pk(BO), pk(LEE)]
     });
-    Object.assign(chain, { removals: 1, stayers: [pk(ADA), pk(BO)] });
+    Object.assign(chain, { removals: 1, stayers: [readerOf(ADA), readerOf(BO)] });
     const [hook] = await vaultSecretsRotatedHere(adasDevice(records), [VAULT], 'finish');
     expect(
       hook,
@@ -272,11 +278,11 @@ describe("a signer who files the vault's secret wrapped to everyone but themselv
     const store = records('nonce-secret');
     const first = startNonceSecret(
       VAULT,
-      [ADA, BO].map((k) => recordsReaderOf(k)),
+      [ADA, BO].map((k) => readerOf(k)),
       0
     );
     await store.put(VAULT, first);
-    const s1 = openNonceSecrets(first, VAULT, recordsKeypairFrom(ADA)).secrets[0]!;
+    const s1 = openNonceSecrets(first, VAULT, ADA).secrets[0]!;
     Object.assign(chain, {
       commitment: commitmentOf(s1),
       written: commitmentOf(s1),
@@ -284,13 +290,13 @@ describe("a signer who files the vault's secret wrapped to everyone but themselv
       copiesTo: [pk(ADA), pk(BO)]
     });
     /* Lee is given the secret by a record alone, then files it good for one removal more and admits Dee, leaving himself out. */
-    const given = admitToNonceSecret(first, VAULT, recordsKeypairFrom(ADA), [recordsReaderOf(LEE)]);
+    const given = admitToNonceSecret(first, VAULT, ADA, [readerOf(LEE)]);
     await store.put(VAULT, given);
-    const counted = refileNonceSecret(given, VAULT, recordsKeypairFrom(LEE), 3, 1);
+    const counted = refileNonceSecret(given, VAULT, LEE, 3, 1);
     await store.put(VAULT, counted);
-    const his = admitToNonceSecret(counted, VAULT, recordsKeypairFrom(LEE), [recordsReaderOf(DEE)]);
+    const his = admitToNonceSecret(counted, VAULT, LEE, [readerOf(DEE)]);
     await store.put(VAULT, { ...his, wrapped: his.wrapped.filter((w) => w.signerId !== pk(LEE)) });
-    Object.assign(chain, { removals: 1, stayers: [pk(ADA), pk(BO), pk(DEE)] });
+    Object.assign(chain, { removals: 1, stayers: [readerOf(ADA), readerOf(BO), readerOf(DEE)] });
     const [hook] = await vaultSecretsRotatedHere(adasDevice(records, DEE), [VAULT], 'finish');
     expect(
       hook,
@@ -307,11 +313,11 @@ describe("a signer who files the vault's secret wrapped to everyone but themselv
     const store = records('nonce-secret');
     const first = startNonceSecret(
       VAULT,
-      [ADA, BO, LEE].map((k) => recordsReaderOf(k)),
+      [ADA, BO, LEE].map((k) => readerOf(k)),
       0
     );
     await store.put(VAULT, first);
-    const s1 = openNonceSecrets(first, VAULT, recordsKeypairFrom(ADA)).secrets[0]!;
+    const s1 = openNonceSecrets(first, VAULT, ADA).secrets[0]!;
     Object.assign(chain, {
       commitment: commitmentOf(s1),
       written: commitmentOf(s1),
@@ -320,7 +326,7 @@ describe("a signer who files the vault's secret wrapped to everyone but themselv
     });
     /* One signer left before this secret's run was raised; none since. */
     Object.assign(chain, { removals: 1, setAt: 1 });
-    const bos = refileNonceSecret(first, VAULT, recordsKeypairFrom(BO), 2, 1);
+    const bos = refileNonceSecret(first, VAULT, BO, 2, 1);
     await store.put(VAULT, { ...bos, wrapped: [...bos.wrapped, { ...bos.wrapped[0]!, signerId: pk(keyOf(9)) }] });
     const [hook] = await vaultSecretsRotatedHere(adasDevice(records), [VAULT], 'finish');
     expect(
@@ -329,7 +335,7 @@ describe("a signer who files the vault's secret wrapped to everyone but themselv
     ).toMatchObject({ state: 'not-owed' });
     const made = await depositFrom(records).catch((e: Error) => e);
     expect(
-      made instanceof Error ? made.message : made.epoch,
+      made instanceof Error ? made.message : made.secretMadeAt,
       "RED WHEN: a seat's stray version stops every deposit"
     ).toBe(1);
   });
@@ -339,18 +345,18 @@ describe("a signer who files the vault's secret wrapped to everyone but themselv
     const store = records('nonce-secret');
     const first = startNonceSecret(
       VAULT,
-      [ADA, BO].map((k) => recordsReaderOf(k)),
+      [ADA, BO].map((k) => readerOf(k)),
       1
     );
     await store.put(VAULT, first);
-    const s1 = openNonceSecrets(first, VAULT, recordsKeypairFrom(ADA)).secrets[0]!;
+    const s1 = openNonceSecrets(first, VAULT, ADA).secrets[0]!;
     Object.assign(chain, {
       commitment: commitmentOf(s1),
       written: commitmentOf(s1),
       secret: s1,
       copiesTo: [pk(ADA), pk(BO)],
       removals: 1,
-      stayers: [pk(ADA), pk(BO)]
+      stayers: [readerOf(ADA), readerOf(BO)]
     });
     const [hook] = await vaultSecretsRotatedHere(adasDevice(records), [VAULT], 'finish');
     expect(

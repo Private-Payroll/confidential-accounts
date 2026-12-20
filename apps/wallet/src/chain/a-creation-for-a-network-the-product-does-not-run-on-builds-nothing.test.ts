@@ -12,6 +12,7 @@ describe("a company's creation for a network this product does not run on", () =
       network: 'nowhere',
       foundingLeaf: '00'.repeat(32),
       label: 'a company',
+      payKeyCommitment: '02'.repeat(32),
       foundingKey: { tag: 'schnorr', value: 'ab'.repeat(32) },
       verifiers: []
     });

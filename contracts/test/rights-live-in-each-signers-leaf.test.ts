@@ -1,51 +1,30 @@
 /**
- * WHAT A SIGNER MAY DO LIVES IN THEIR OWN LEAF.
- *
- * A leaf seated with `allVaults()` may do everything on every vault. Any other
- * leaf's scope is the hash of a rights record: may raise runs, may approve runs,
- * may hold runs, on every vault or on up to four named ones. Through the
- * compiled circuits:
- *
- *   - a governance proposal needs a seat and nothing more, to raise and to
- *     approve, so no set of rights can leave the company unable to change them
- *     back;
- *   - a run is raised, approved and held only by a signer whose rights allow it
- *     on the run's vault;
- *   - a held run is neither charged nor paid until its hold is released, by the
- *     signer who held it or by as many signers seated now as the run needs, never
- *     more than are seated; a run is held only once, and never once it is charged
- *     or a payment from it has landed;
- *   - changing a signer's rights is a re-seat in the same slot, and it counts as
- *     a removal;
- *   - the approvals a policy change needs are changed only at that bar, never
- *     through a vault's threshold, and no removal leaves fewer signers than it;
- *   - seating, removing and re-seating a signer need the higher of the account
- *     threshold and that bar, so signers short of it cannot seat their way to it;
- *   - naming company-wide runs in a rights record covers nothing.
- *
- * Every assertion names the change that turns it red.
+ * What a signer may do lives in their own leaf: an all-vaults leaf does everything, any other leaf's scope hashes a
+ * rights record that limits raising, approving and holding runs, through the compiled circuits.
  */
-import { describe, it, expect } from 'vitest';
-import {
-  AccountSimulator,
-  privateStateFor,
-  change,
-  type Change,
-  payoutTreeOf,
-  sumArgsOf,
-  invitePayloadFor,
-  removalPayloadFor
-} from './simulator.js';
+import { describe, expect, it } from 'vitest';
+
+import { fromHex, toHex } from '../../src/core/crypto.js';
 import { pureCircuits } from '../managed/contract/index.js';
 import {
+  type AccountPrivateState,
   ALL_VAULTS,
   NO_VAULT,
-  scopeOfRights,
   rightsRecordOf,
-  type SignerRights,
-  type AccountPrivateState
+  scopeOfRights,
+  type SignerRights
 } from '../src/witnesses.js';
-import { toHex, fromHex } from '../../src/core/crypto.js';
+import {
+  A_RETIREMENT,
+  AccountSimulator,
+  type Change,
+  change,
+  invitePayloadFor,
+  payoutTreeOf,
+  privateStateFor,
+  removalPayloadFor,
+  sumArgsOf
+} from './simulator.js';
 
 type Device = AccountPrivateState;
 
@@ -154,7 +133,7 @@ const reseat = async (
   seed: number
 ) => {
   const c = change(0n, seed);
-  const payload = pureCircuits.reseatPayload(sim.leafOf(from), sim.leafOf(to));
+  const payload = pureCircuits.reseatPayload(sim.leafOf(from), sim.leafOf(to), A_RETIREMENT);
   const id = await raiseGov(sim, by, c, payload);
   for (const a of approvers.filter((d) => d !== by)) await sim.as(a).approve(id);
   return { id, apply: () => sim.as(sim.applying(by, c)).reseatSigner(sim.leafOf(from), sim.leafOf(to), id) };
@@ -169,7 +148,7 @@ const reseatTo = async (
   seed: number
 ) => {
   const c = change(0n, seed);
-  const payload = pureCircuits.reseatPayload(sim.leafOf(from), newLeaf);
+  const payload = pureCircuits.reseatPayload(sim.leafOf(from), newLeaf, A_RETIREMENT);
   const id = await raiseGov(sim, A, c, payload);
   for (const a of approvers.filter((d) => d !== A)) await sim.as(a).approve(id);
   return () => sim.as(sim.applying(A, c)).reseatSigner(sim.leafOf(from), newLeaf, id);
@@ -182,11 +161,7 @@ describe('a governance proposal needs a seat and nothing more', () => {
     const X = withRights(11, NOTHING);
     const Y = withRights(12, NOTHING);
     const sim = await live([A, X, Y], 2n);
-    /*
-     * Both of them together re-seat X with every right. If a governance
-     * approval were gated by a right the company could never do this, and a
-     * company whose signers all lost the approve right would be frozen for good.
-     */
+    /* Both re-seat X with every right: a governance approval gated by a right could freeze a company for good. */
     const xWithEveryRight = { ...privateStateFor(11), scope: ALL_VAULTS };
     const { id, apply } = await reseat(sim, X, xWithEveryRight, Y, [X, Y], 501);
     /* RED WHEN `approve` checks the approve right whatever the proposal is: X's approval is refused. */
@@ -265,14 +240,11 @@ describe("a run is raised, approved and held only as a signer's rights allow", (
     const raiseOnly = withRights(41, { ...NOTHING, mayRaise: true, vaults: [PAYROLL] });
     const raiseAndApprove = withRights(42, { ...NOTHING, mayRaise: true, mayApprove: true, vaults: [PAYROLL] });
     const sim = await live([A, raiseOnly, raiseAndApprove], 1n);
-    const seen = new Set([...(sim.ledger.approvals as unknown as Iterable<Uint8Array>)].map(hex));
     const plain = await raiseRun(sim, raiseOnly, PAYROLL, 43);
     /* RED WHEN the raise counts its raiser without reading the approve right. */
     expect(sim.approvalsFor(plain.id)).toBe(0n);
     /* RED WHEN a raise that is not counted still burns the raiser's approval. */
-    expect([...(sim.ledger.approvals as unknown as Iterable<Uint8Array>)].map(hex).filter((n) => !seen.has(n))).toEqual(
-      []
-    );
+    expect([...sim.ledger.approvals.lookup(plain.id)].map(hex)).toEqual([]);
     /* At a threshold of one the raise alone does not carry it: the raiser may not approve. */
     await expect(plain.pay()).rejects.toThrow(/not enough approvals yet/);
     await expect(sim.as(knowing(raiseOnly, plain)).approve(plain.id)).rejects.toThrow(
@@ -322,6 +294,8 @@ describe("a run is raised, approved and held only as a signer's rights allow", (
     const gov = await raiseGov(sim, A, change(0n, 503), pureCircuits.setThresholdPayload(1n));
     /* RED WHEN `holdRun` stops refusing a proposal with no window. */
     await expect(sim.as(B).holdRun(gov)).rejects.toThrow(/only a run can be held/);
+    /* RED WHEN `releaseHold` stops refusing a proposal that is not a run. */
+    await expect(sim.as(B).releaseHold(gov)).rejects.toThrow(/that proposal is not a run/);
   });
 
   it('HOLD BY A SEAT WITH THE HOLD RIGHT: on its own vault, never on another, and never with an opening of another run', async () => {
@@ -474,8 +448,10 @@ describe("changing a signer's rights is a re-seat, and a re-seat counts as a rem
     const cReseated = withRights(3, { ...NOTHING, mayApprove: true, vaults: [PAYROLL] });
     const { apply } = await reseat(sim, C, cReseated, A, [A, B], 506);
     await apply();
-    /* RED WHEN `reseatSigner` stops calling `countRemoval`. */
+    /* RED WHEN `reseatSigner` stops counting the removal through `retireSeat`. */
     expect(sim.removals()).toBe(before + 1n);
+    /* RED WHEN `reseatSigner` stops recording the old seat's retirement digest under its leaf. */
+    expect(sim.retirementOf(sim.leafOf(C))).toEqual(A_RETIREMENT);
     expect(sim.slotOf(cReseated)).toBe(slot);
     expect(sim.ledger.signerLeaves.size()).toBe(size);
     await expect(sim.as(C).approve(pending)).rejects.toThrow(/you are not a signer on this account/);
@@ -518,6 +494,14 @@ describe("changing a signer's rights is a re-seat, and a re-seat counts as a rem
     await expect(
       sim.as(sim.applying(A, c)).reseatSigner(sim.leafOf(C), sim.leafOf(privateStateFor(10)), id)
     ).rejects.toThrow(/that proposal is not for this change of seat/);
+    const to = privateStateFor(14);
+    const r = change(0n, 523);
+    const rid = await raiseGov(sim, A, r, pureCircuits.reseatPayload(sim.leafOf(C), sim.leafOf(to), A_RETIREMENT));
+    await sim.as(B).approve(rid);
+    /* RED WHEN `reseatSigner` stops binding the old seat's retirement, so a carry names another retirement. */
+    await expect(
+      sim.as(sim.applying(A, r)).reseatSigner(sim.leafOf(C), sim.leafOf(to), rid, new Uint8Array(32).fill(0x7a))
+    ).rejects.toThrow(/that proposal is not for this change of seat/);
   });
 
   it('refuses a path for the old leaf from another tree', async () => {
@@ -525,7 +509,7 @@ describe("changing a signer's rights is a re-seat, and a re-seat counts as a rem
     const slot = sim.slotOf(C);
     const to = privateStateFor(13);
     const c = change(0n, 522);
-    const id = await raiseGov(sim, A, c, pureCircuits.reseatPayload(sim.leafOf(C), sim.leafOf(to)));
+    const id = await raiseGov(sim, A, c, pureCircuits.reseatPayload(sim.leafOf(C), sim.leafOf(to), A_RETIREMENT));
     await sim.as(B).approve(id);
     const real = sim.pathFor(C);
     const forged = {
@@ -610,7 +594,7 @@ describe('the approvals a policy change needs', () => {
       /that would leave fewer signers than a policy change needs/
     );
     const c2 = change(0n, 517);
-    const id2 = await raiseGov(sim, A, c2, pureCircuits.removeAndSetThresholdPayload(sim.leafOf(C), 1n));
+    const id2 = await raiseGov(sim, A, c2, pureCircuits.removeAndSetThresholdPayload(sim.leafOf(C), 1n, A_RETIREMENT));
     for (const d of [B, C]) await sim.as(d).approve(id2);
     /* RED WHEN a removal that sets the threshold stops comparing with the policy bar. */
     await expect(sim.as(sim.applying(A, c2)).removeSignerAndSetThreshold(sim.leafOf(C), 1n, id2)).rejects.toThrow(
@@ -621,7 +605,7 @@ describe('the approvals a policy change needs', () => {
   it('with no bar set, a removal that lowers the threshold is not refused by it', async () => {
     const sim = await live([A, B, C], 3n);
     const c = change(0n, 518);
-    const id = await raiseGov(sim, A, c, pureCircuits.removeAndSetThresholdPayload(sim.leafOf(C), 2n));
+    const id = await raiseGov(sim, A, c, pureCircuits.removeAndSetThresholdPayload(sim.leafOf(C), 2n, A_RETIREMENT));
     for (const d of [B, C]) await sim.as(d).approve(id);
     /* RED WHEN the policy-bar check runs before the new threshold is written: the old threshold, 3, is then compared. */
     await sim.as(sim.applying(A, c)).removeSignerAndSetThreshold(sim.leafOf(C), 2n, id);
@@ -682,7 +666,7 @@ describe('a change of who is seated needs the policy bar, not the threshold alon
     /* RED WHEN a removal that keeps the threshold stops calling `requireSeatBar`. */
     await expect(sim.as(sim.applying(A, c)).removeSigner(sim.leafOf(D), id)).rejects.toThrow(SEAT_BAR);
     const c2 = change(0n, 607);
-    const id2 = await raiseGov(sim, A, c2, pureCircuits.removeAndSetThresholdPayload(sim.leafOf(D), 2n));
+    const id2 = await raiseGov(sim, A, c2, pureCircuits.removeAndSetThresholdPayload(sim.leafOf(D), 2n, A_RETIREMENT));
     for (const d of [B]) await sim.as(d).approve(id2);
     /* RED WHEN a removal that sets the threshold stops calling `requireSeatBar`. */
     await expect(sim.as(sim.applying(A, c2)).removeSignerAndSetThreshold(sim.leafOf(D), 2n, id2)).rejects.toThrow(
@@ -747,15 +731,15 @@ describe('a hold never strands a run', () => {
     const sim = await live([A, B, C], 2n);
     const run = await raiseRunOfTwo(sim, 611);
     await run.pay(0);
-    /* RED WHEN the receipt step stops marking the run as paid from: C could then hold the second payee. */
-    expect(toHex(sim.runHoldOf(run.id)!.placedBy)).toBe(toHex(pureCircuits.paidFromMark()));
+    /* RED WHEN `recordPaymentFromVault` stops counting the run's use: C could then hold the second payee. */
+    expect(sim.ledger.uses.lookup(run.id).read()).toBe(1n);
     /* RED WHEN `holdRun`'s paid-from refusal goes: it is then refused for the wrong reason, as held and released. */
     await expect(sim.as(C).holdRun(run.id)).rejects.toThrow(
       /a payment or a change from that run has already been made, so it can no longer be held/
     );
-    /* RED WHEN the paid-from mark is read as a hold: the second payee would be refused. */
+    /* RED WHEN a use is read as a hold: the second payee would be refused. */
     await run.pay(1);
-    await expect(sim.as(C).releaseHold(run.id)).rejects.toThrow(/that run is not held/);
+    expect(sim.isOpen(run.id)).toBe(false);
   });
 
   it('a run held before any payment is still held, and pays once released', async () => {
@@ -788,10 +772,8 @@ describe('a hold never strands a run', () => {
 });
 
 /*
- * WHO RELEASES A HOLD, IN EVERY CASE. The holder alone, always, while seated. The others only
- * once as many agree as the run needed when it was raised, capped at the signers seated, counting
- * agreements given since the latest removal. So a run needing every signer, held by a signer who
- * stays seated, stays held until they release it or its window closes.
+ * The holder releases a hold alone while seated; the others once as many agree as the run needed, capped at the
+ * signers seated, counting agreements since the latest removal.
  */
 describe('who may release a hold, in every case', () => {
   const DEVICES = [1, 2, 3, 4, 5].map((k) => privateStateFor(k));
@@ -910,11 +892,7 @@ describe('who may release a hold, in every case', () => {
         await sim.as(o).releaseHold(run.id);
         after.push(released(sim, run.id));
       }
-      /* Released exactly when the others' agreements reach the run's bar capped at the signers
-       * seated, and not one agreement earlier; never by the others alone when the run needs every
-       * signer and its holder stays. RED WHEN the cap is dropped, when it is one below the signers
-       * seated, when a removal adds one to the agreements needed (capped or not: the run needing
-       * three of five, its holder removed), or when fewer than the bar release it. */
+      /* RED WHEN the cap is dropped or one short, a removal adds an agreement needed, or fewer than the bar release it. */
       const expected = needed <= others.length ? [...Array(needed - 1).fill(false), true] : others.map(() => false);
       expect(after).toEqual(expected);
     });

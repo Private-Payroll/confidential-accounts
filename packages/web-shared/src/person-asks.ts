@@ -18,9 +18,6 @@ export interface PersonAsks<R> {
   signIn(answer: unknown): Promise<R>;
   me(signal?: AbortSignal): Promise<R>;
   signOut(): Promise<R>;
-  sessions(): Promise<R>;
-  endSession(session: string): Promise<R>;
-  endOtherSessions(): Promise<R>;
   savedKeys(): Promise<R>;
   keepSavedKeys(kept: unknown): Promise<R>;
   companies(): Promise<R>;
@@ -40,9 +37,6 @@ export const personAsks = <R>(call: PathAsk<R>): PersonAsks<R> =>
     signIn: (answer) => call('/api/auth/wallet', posted(answer)),
     me: (signal) => call(WHO_IS_SIGNED_IN, signal === undefined ? undefined : { method: 'GET', signal }),
     signOut: () => call('/api/auth/logout', posted()),
-    sessions: () => call('/api/me/sessions'),
-    endSession: (session) => call(`/api/me/sessions/${session}/revoke`, posted()),
-    endOtherSessions: () => call('/api/me/sessions/others/revoke', posted()),
     savedKeys: () => call('/api/me/keys'),
     keepSavedKeys: (kept) => call('/api/me/keys', { method: 'PUT', body: JSON.stringify(kept) }),
     companies: () => call('/api/accounts'),

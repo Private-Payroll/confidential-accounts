@@ -30,7 +30,8 @@ import { messageOf } from '../../../src/core/what-was-thrown.js';
 import { recordsKeypairFrom } from '../../../src/midnight/company-nonce-secret.js';
 import { companyRecordEntry, signedWithItsEntry } from '../../../src/midnight/record-manifest.js';
 import { toCompanyWire } from '../../../src/midnight/sealed-record-wire.js';
-import { seatsWithAnotherRecordsKey } from '../../../src/midnight/seat-directory.js';
+import { seatsWithAnotherRecordsKey } from '../../../src/midnight/seat-records-keys.js';
+import { refusedBeforeSending } from './hand-over.js';
 import {
   filerRefusedHere,
   type RosterDoors,
@@ -201,8 +202,8 @@ export async function admitSignerHere(
   if (waitingIdTakenIn(opened.signers, input.signerId, payload.leafCommitment)) throw new WaitingIdTaken();
   const waiting = opened.signers.find((s) => s.id === input.signerId && s.status === 'pending');
   if (waiting === undefined) {
-    throw new SeatKeyNotFromTheInvitee(
-      'That person is no longer waiting for a seat. Reload the page. Nothing was sent.'
+    throw refusedBeforeSending(
+      new SeatKeyNotFromTheInvitee('That person is no longer waiting for a seat. Reload the page. Nothing was sent.')
     );
   }
   const { coinPublicKey: _notTaken, ...pending } = waiting;

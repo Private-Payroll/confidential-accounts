@@ -1,44 +1,25 @@
-/**
- * **A VAULT'S SECRET CHANGED AFTER A SIGNER IS REMOVED.** One owed function
- * (`vaultSecretOwedHere`) reads the chain first and says what a vault still
- * needs; `vaultSecretsRotatedHere` then does only that, in this order, so
- * running it twice, or after another device did part of it, does nothing new:
- *
- * 1. the sealed copies of a secret the chain holds are written, from the run's
- *    copies tree this wallet kept, when every reader of them stays;
- * 2. the secret the chain holds is filed as the vault's next epoch, carrying
- *    every earlier one (`rotateNonceSecret`), never before the chain holds it;
- * 3. a record behind the account's removal count, whose secret was set after
- *    every removal the chain has counted, is filed again carrying the count
- *    (`secretMustChange`);
- * 4. otherwise a new secret is owed: it is made here, kept in this wallet, and
- *    raised as the vault's secret run; when the approvals it needs are met on
- *    this press it is set and every copy is written in the same action.
- *
- * Step 4 raises only with `may: 'raise'`, a person's press. With `'finish'`
- * nothing is raised or approved: an approved run this wallet made is set and
- * its copies written, and a new secret still owed is answered as owed.
- */
-import { signingPublicKeyOf, type Hex } from '../../../src/core/crypto.js';
+/** Changes a vault's secret after a removal, or for a seat with no copy on the chain, doing only what the chain says is
+ * owed; raising needs `may: 'raise'`, a person's press, and `'finish'` only sets an approved run and writes its copies. */
+import { type Hex, HEX64, signingPublicKeyOf } from '../../../src/core/crypto.js';
+import { messageOf } from '../../../src/core/what-was-thrown.js';
 import {
   newNonceSecret,
+  type OpenedNonceSecrets,
   openNonceSecrets,
-  recordsKeypairFrom,
   refileNonceSecret,
-  rotateNonceSecret,
-  type OpenedNonceSecrets
+  rotateNonceSecret
 } from '../../../src/midnight/company-nonce-secret.js';
 import { mayFile } from '../../../src/midnight/seat-directory.js';
 import type { SealedPool } from '../../../src/midnight/vault-pool.js';
-import { ownCopyOpened } from '../../../src/midnight/sealed-secret-copy.js';
 import { removalWaitsHere, type RotationDoors } from './company-key-here.js';
-import type { DirectoryRead } from './vault-page-doors.js';
-import type { CreateVaultDoors, RunKept, VaultOnChainDoors } from './vault-doors.js';
+import { newestKeyReached } from './company-key-sealed.js';
+import { nonceSecretOpenerOf, ownCopyAmong } from './own-copy-opened.js';
 import { removalsOnTheChainHere } from './removals-on-the-chain.js';
+import { sealingKeysHere } from './sealing-keys-here.js';
+import type { CreateVaultDoors, RunKept, VaultOnChainDoors } from './vault-doors.js';
+import type { DirectoryRead } from './vault-page-doors.js';
+import type { RunSecret } from './vault-pool-opened.js';
 import { theVaultReadForItsStart } from './vault-read-here.js';
-import { ownChainSecret } from './vault-secret-to-spend.js';
-import { secretMustChange, whenTheSecretWasSetHere } from './who-holds-the-vaults-secret.js';
-import { NEW_SECRET_SUMMARY, heldSecretsOf, runLive } from './vault-secret-run-record.js';
 import {
   everyCopyWritten,
   raiseASecretRunHere,
@@ -46,13 +27,18 @@ import {
   secretRunApprovedHere,
   secretSetHere
 } from './vault-secret-run.js';
+import { heldSecretsOf, NEW_SECRET_SUMMARY, runLive } from './vault-secret-run-record.js';
+import { ownChainSecret } from './vault-secret-to-spend.js';
 import { approvedHere, standingNow, type StartStanding } from './vault-start-steps.js';
-import type { RunSecret } from './vault-pool-opened.js';
-
-const HEX64 = /^[0-9a-f]{64}$/u;
+import {
+  OWED_ON_THE_CHAIN,
+  seatsWithNoCopyOnTheChain,
+  secretMustChange,
+  whenTheSecretWasSetHere
+} from './who-holds-the-vaults-secret.js';
 
 /** What the rotation reads and acts through: a vault's start doors, the directory, and the removal's waits. */
-interface VaultRotationDoors extends CreateVaultDoors, Pick<RotationDoors, 'leaving' | 'admitted'> {
+interface VaultRotationDoors extends CreateVaultDoors, Pick<RotationDoors, 'leaving' | 'admitted' | 'filings'> {
   readonly directory: DirectoryRead;
 }
 
@@ -115,7 +101,7 @@ function treeOpened(doors: CreateVaultDoors, vault: Hex, kept: RunKept | null): 
   )
     return null;
   /* No copy of mine that opens is no tree to write from: the copies are then owed a new run. */
-  const secret = ownCopyOpened(doors.me.companyKey, vault, kept.copies);
+  const secret = ownCopyAmong(doors.me, vault, kept.copies);
   return secret === null
     ? null
     : { secret, readers: kept.copies.map((c) => lower(c.reader)), previous: lower(kept.previous) };
@@ -140,32 +126,25 @@ async function treeHere(doors: CreateVaultDoors, vault: Hex, commitment: Hex): P
 
 async function newestHere(doors: CreateVaultDoors, vault: Hex): Promise<Newest | null> {
   const rec = await doors.records('nonce-secret').get(vault);
-  return rec === null ? null : { rec, opened: openNonceSecrets(rec, vault, recordsKeypairFrom(doors.me.companyKey)) };
+  return rec === null ? null : { rec, opened: openNonceSecrets(rec, vault, nonceSecretOpenerOf(doors.me)) };
 }
 
 /**
- * **THE ONE OWED FUNCTION.** Nothing for a vault whose secret is not set yet (its
- * start finishes it). Otherwise, in order: copies unwritten are owed as copies
- * when this wallet kept their tree and every reader of it stays, else as a new
- * run (a reader who left can open them); a secret the chain holds and the
- * records do not is owed a filing; a secret set before a removal the chain has
- * counted is owed a new run, on every device alike (`secretMustChange`); with no
- * removal since, a record behind the account's removal count is owed a re-file
- * carrying it. Readers of a secret are everyone any kept run of it was sealed to.
- * The count is read before the readers and again after them; a count that
- * moved between the reads stops the press, so a removal is never missed.
+ * Says what a vault still needs, in order: copies, a filing, a new run, or a re-file carrying the removal count.
+ * The count is read before and after the readers, so a removal that lands between the reads stops the press.
  */
 async function vaultSecretOwedHere(doors: CreateVaultDoors, vault: Hex): Promise<SecretOwed> {
   const { view, refusal } = await theVaultReadForItsStart(doors, vault);
   if (refusal !== null) throw new Error(refusal);
   const commitment = lower(view.nonceCommitment ?? '');
   if (view.state === undefined || !HEX64.test(commitment) || /^0+$/u.test(commitment)) return { owed: 'not-started' };
-  if (doors.builder.ownChainCopy === undefined)
+  const copyOf = doors.builder.ownChainCopy;
+  if (copyOf === undefined)
     throw new Error(
       "this page cannot read the vault's sealed copies on the chain. Reload it to get the current version."
     );
   const removals = await removalsOnTheChainHere(doors, vault);
-  const readers = (await readersNow(doors, vault)).map(lower);
+  const readers = (await readersNow(doors, vault)).map((r) => lower(r.seat));
   if ((await removalsOnTheChainHere(doors, vault)) !== removals) {
     throw new Error(
       'a signer was removed while this device read who stays, so nothing was done; pressing again goes on.'
@@ -199,15 +178,23 @@ async function vaultSecretOwedHere(doors: CreateVaultDoors, vault: Hex): Promise
       secret: newest.opened.secrets[newest.opened.secrets.length - 1]!
     }));
   if (!chainsNewest) return { owed: 'file', read };
+  const state = view.state;
   const must = await secretMustChange({
     opened: newest.opened,
     chainRemovals: removals,
-    set: () => whenTheSecretWasSetHere(doors, vault, commitment)
+    set: () => whenTheSecretWasSetHere(doors, vault, commitment),
+    uncopied: () => seatsWithNoCopyOnTheChain(copyOf, vault, state, readers)
   });
   if (must === null) return { owed: 'nothing' };
-  return must.why === 'behind-the-chain'
-    ? { owed: 'count', read }
-    : { owed: 'new-run', read, why: "a signer was removed after the vault's secret was set, so they may open it" };
+  if (must.why === 'behind-the-chain') return { owed: 'count', read };
+  return {
+    owed: 'new-run',
+    read,
+    why:
+      must.why === OWED_ON_THE_CHAIN.removed
+        ? "a signer was removed after the vault's secret was set, so they may open it"
+        : "a signer with a sealing key on the company's account holds no copy of the vault's secret on the chain"
+  };
 }
 
 /** Writes every copy of the chain's secret from the kept tree. */
@@ -232,12 +219,17 @@ async function copiesWrittenHere(doors: CreateVaultDoors, vault: Hex, read: Rota
   await everyCopyWritten(doors, vault, at, at.run, run);
 }
 
-/**
- * Files the secret the chain holds as the vault's next epoch. Its readers are everyone a kept run of it was sealed to,
- * a signer who has left among them so that a new secret is then owed, and the record is good for the chain's removal
- * count only when every one of them stays; without a kept run it is wrapped to the seats that stay and keeps the
- * newest record's count.
- */
+const newestOf = (doors: CreateVaultDoors, vault: Hex, rec: SealedPool): Hex | null => {
+  const opener = nonceSecretOpenerOf(doors.me);
+  try {
+    const o = openNonceSecrets(rec, vault, opener);
+    return lower(o.secrets[o.secrets.length - 1]!);
+  } catch {
+    return null; // a kept record that does not open here holds no secret to raise or drop
+  }
+};
+
+/** Files the secret the chain holds as the next epoch, wrapped to every reader of a kept run, or only to the seats that stay without one. */
 async function chainsSecretFiledHere(doors: CreateVaultDoors, vault: Hex, read: RotationRead): Promise<string | null> {
   const own = read.tree?.secret ?? (await ownChainSecret(doors, vault, read.state, 'commitment')).secret;
   if (own === null || !(await doors.builder.secretIsTheVaults({ vault, state: read.state, secret: own }))) {
@@ -249,34 +241,22 @@ async function chainsSecretFiledHere(doors: CreateVaultDoors, vault: Hex, read: 
     read.tree !== null && allOn(read.tree.everReaders, read.readers) ? read.removals : base.opened.removals;
   await doors
     .records('nonce-secret')
-    .put(vault, nextRecordOf(doors, vault, base, read.tree?.everReaders ?? read.readers, own, removals));
+    .put(vault, await nextRecordOf(doors, vault, base, read.tree?.everReaders ?? read.readers, own, removals));
   const kept = (await doors.secretKeptHere?.held(vault)) ?? null;
   if (kept !== null && newestOf(doors, vault, kept) === lower(own)) await doors.secretKeptHere?.drop(vault);
   return null;
 }
 
-const newestOf = (doors: CreateVaultDoors, vault: Hex, rec: SealedPool): Hex | null => {
-  try {
-    const o = openNonceSecrets(rec, vault, recordsKeypairFrom(doors.me.companyKey));
-    return lower(o.secrets[o.secrets.length - 1]!);
-  } catch {
-    return null; // a kept record that does not open here holds no secret to raise or drop
-  }
-};
-
-/**
- * The new secret this wallet already keeps for the vault's next epoch, or null: one epoch past the newest filed, raised
- * in a run this wallet kept, and sealed in every such run only to signers who stay. A secret a signer who has left was
- * given in a run is never raised again: a fresh one is made in its place.
- */
+/** The new secret this wallet already keeps for the next epoch, sealed only to signers who stay; one given to a leaver is never raised. */
 async function keptNextSecret(doors: CreateVaultDoors, vault: Hex, read: RotationRead): Promise<Hex | null> {
   const base = read.newest;
   if (base === null) return null;
   const kept = (await doors.secretKeptHere?.held(vault)) ?? null;
   if (kept === null) return null;
+  const opener = nonceSecretOpenerOf(doors.me);
   let k: OpenedNonceSecrets;
   try {
-    k = openNonceSecrets(kept, vault, recordsKeypairFrom(doors.me.companyKey));
+    k = openNonceSecrets(kept, vault, opener);
   } catch {
     return null; // a kept record that does not open here is not the next epoch
   }
@@ -313,31 +293,28 @@ async function nextRecordKept(
 ): Promise<void> {
   if (doors.secretKeptHere === undefined)
     throw new Error('this wallet cannot keep a new secret, so none was made or raised.');
-  await doors.secretKeptHere.keep(vault, nextRecordOf(doors, vault, base, readers, secret, base.opened.removals));
+  await doors.secretKeptHere.keep(vault, await nextRecordOf(doors, vault, base, readers, secret, base.opened.removals));
 }
 
 /**
  * **THE VAULT'S NEXT NONCE-SECRET RECORD**: the newest one's epochs and `secret` as the next, wrapped to `readers`, every
  * reader of the newest one not among them named as leaving, good for `removals`.
  */
-function nextRecordOf(
+async function nextRecordOf(
   doors: CreateVaultDoors,
   vault: Hex,
   base: Newest,
   readers: readonly Hex[],
   secret: Hex,
   removals: number
-): SealedPool {
+): Promise<SealedPool> {
   const to = readers.map(lower);
   const leaving = base.opened.readers.map(lower).filter((k) => !to.includes(k));
   return rotateNonceSecret(
     base.rec,
     vault,
-    recordsKeypairFrom(doors.me.companyKey),
-    {
-      remaining: to.map((publicKey) => ({ publicKey })),
-      leaving: leaving.map((publicKey) => ({ publicKey }))
-    },
+    nonceSecretOpenerOf(doors.me),
+    { remaining: await sealingKeysHere(doors, vault, to, 'refuse'), leaving: leaving.map((seat) => ({ seat })) },
     secret,
     removals
   );
@@ -442,7 +419,7 @@ async function oneVaultRotatedHere(doors: CreateVaultDoors, vault: Hex, may: Rot
             refileNonceSecret(
               base.rec,
               vault,
-              recordsKeypairFrom(doors.me.companyKey),
+              nonceSecretOpenerOf(doors.me),
               base.opened.version + 1,
               owed.read.removals
             )
@@ -467,7 +444,7 @@ async function oneVaultRotatedHere(doors: CreateVaultDoors, vault: Hex, may: Rot
       why: "the vault's secret change did not settle on this press; pressing again goes on from where it stopped"
     });
   } catch (e) {
-    return out({ state: 'not-rotated', why: (e as Error)?.message ?? String(e) });
+    return out({ state: 'not-rotated', why: messageOf(e) });
   }
 }
 
@@ -479,10 +456,12 @@ async function waitsHere(
   const here = await doors.directory();
   const mine = signingPublicKeyOf(doors.material.signingSecret as Hex).toLowerCase();
   const seat = here.dir.seats.find((x) => x.signingKey.toLowerCase() === mine);
+  /* Keyed on the chain's removal, as the company key's is: a leaver's retirement, which may never be filed, holds nothing up. */
+  const reachedRemoved = (seats: readonly string[]) => newestKeyReached(doors, here, seats);
   const waited = await removalWaitsHere(
     here,
     seat,
-    leaf === undefined ? { admittedFirst: true } : { leaf, admittedFirst: true },
+    leaf === undefined ? { admittedFirst: true, reachedRemoved } : { leaf, admittedFirst: true, reachedRemoved },
     (s) =>
       mayFile(s).includes('nonce-secret') ? null : "this seat's role files no vault secret, so it does not change one",
     doors
@@ -496,24 +475,11 @@ async function waitsHere(
   return null;
 }
 
-/**
- * **THE DOORS A RETIRED VAULT'S SECRET IS CHANGED THROUGH**: the same doors, which admit each of `retired` as the
- * company's beside the vaults the account adopted (`retiredAdmitted`), for this change alone. The account approves a
- * change of a retired vault's secret as of an adopted vault's; every read, the wallet's included, is as it came.
- * `retired` is what the caller read off the account's own list of the vaults it retired.
- */
+/** The doors a retired vault's secret is changed through: each retired vault is admitted as an adopted one, for this change alone. */
 export const heldForItsSecret = <D extends VaultOnChainDoors>(doors: D, retired: readonly Hex[]): D =>
   retired.length === 0 ? doors : { ...doors, retiredAdmitted: retired.map(lower) };
 
-/**
- * **EVERY VAULT'S SECRET, CHANGED AFTER A REMOVAL**, from a staying signer's
- * device: the removal's waits first (never on the seat that is leaving, never
- * before the company's key is changed), then each vault on its own. Every vault
- * is named to the step's one read of its vaults first, so the first vault's read
- * reads them all and each later one is served from it until the step writes. A
- * vault that cannot go on says why; the others go on. Each vault in `o.retired`,
- * one the account retired, is changed through `heldForItsSecret`.
- */
+/** Changes every vault's secret after a removal from a staying signer's device; a vault that cannot go on says why and the others do. */
 export async function vaultSecretsRotatedHere(
   given: VaultRotationDoors,
   vaults: readonly Hex[],
@@ -525,7 +491,7 @@ export async function vaultSecretsRotatedHere(
   try {
     waited = await waitsHere(doors, o.leaf);
   } catch (e) {
-    waited = { state: 'waits', why: `the company's directory could not be read (${(e as Error)?.message ?? e})` };
+    waited = { state: 'waits', why: `the company's directory could not be read (${messageOf(e)})` };
   }
   if (waited !== null) return vaults.map((vault) => ({ vault, did: [], ...waited! }));
   doors.vaultsHere?.declare(vaults);

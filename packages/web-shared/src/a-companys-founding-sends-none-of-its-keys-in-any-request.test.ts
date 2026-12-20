@@ -1,28 +1,26 @@
-import { afterEach, describe, expect, it } from 'vitest';
 import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import { identityFromWords } from 'midnight-identity';
 import { READY_PING } from 'midnight-identity/profile/channel';
-import { parseAsk, type KeyringRequest } from 'midnight-identity/profile/request';
-import { openKeyring } from './keyring-blob.js';
+import { parseAsk } from 'midnight-identity/profile/request';
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { payoutSeedOfPayKey } from '../../../src/core/company-key.js';
+import { parseCanonical, type Sealed, toHex, unseal, unwrapKey } from '../../../src/core/crypto.js';
+import { purposeKey, PURPOSES } from '../../../src/core/sealed-records.js';
 import {
   foundedAsTheWalletAnswers,
   keyringAsTheWalletAnswers,
   savedKeysSealKey
 } from '../../../src/testing/a-wallet-founds-a-company.js';
-import { unwrapKey, unseal, parseCanonical, toHex } from '../../../src/core/crypto.js';
-import { purposeKey, PURPOSES } from '../../../src/core/sealed-records.js';
-import * as keyring from './keyring.js';
+import { bodyField, bodyList, bodyString } from '../../../src/testing/answer-body.js';
 import * as creation from './company-creation.js';
-import type { Openable } from './wallet-sign-in.js';
+import * as keyring from './keyring.js';
+import { openKeyring } from './keyring-blob.js';
+import type { Openable, WalletWindow } from './wallet-sign-in.js';
 
-/**
- * **A COMPANY'S FOUNDING SENDS THE SERVICE NONE OF ITS KEYS, BY VALUE.**
- *
- * The founding signer's wallet makes the company's key, its purpose keys, the seat's secrets and the company's first
- * state, and the page keeps the saved keys the wallet sealed and sends the founding on. This file sends the founding through the page's own transport (`api` in the keyring) with the fetch
- * replaced by a recorder, and reads every address, header and body that left for the plaintext of each of those
- * secrets. The service refuses a founding that carries a secret under a secret's name; this reads the values, so a key
- * sent under any other name is found too.
+/*
+ * The founding goes through the page's own transport with fetch replaced by a recorder, and every address, header and
+ * body that left is read for the plaintext of each secret, so a key sent under any other name is found too.
  */
 
 const US = 'https://payroll.example';
@@ -36,9 +34,14 @@ const A_COMPANY = { name: 'Acme Ltd', signers: [{ name: 'Priya', role: 'admin' a
 /** The wallet, answering the keyring ask with its own code, and founding a company as it does. */
 class Wallet implements Openable {
   private handler: ((event: MessageEvent) => void) | null = null;
-  private readonly tab = { postMessage: (m: unknown) => this.onAsk(m) };
-  open(): Window | null {
-    return this.tab as unknown as Window;
+  private readonly tab = {
+    postMessage: (m: unknown) => {
+      this.onAsk(m);
+    },
+    messageSource: new MessageChannel().port1
+  };
+  open(): WalletWindow | null {
+    return this.tab;
   }
   addEventListener(_t: 'message', h: (e: MessageEvent) => void): void {
     this.handler = h;
@@ -50,19 +53,23 @@ class Wallet implements Openable {
   setTimeout(): number {
     return 0;
   }
-  clearTimeout(): void {}
+  clearTimeout(): void {
+    /* nothing to clear */
+  }
   private deliver(data: unknown): void {
-    this.handler?.({ origin: WALLET, source: this.tab, data } as unknown as MessageEvent);
+    this.handler?.(new MessageEvent('message', { origin: WALLET, source: this.tab.messageSource, data }));
   }
   private onAsk(message: unknown): void {
     let answer: unknown;
     try {
       const ask = parseAsk(message, US, Date.now());
-      if (ask.kind === 'keyring' && (ask as KeyringRequest).drawLabel)
-        answer = foundedAsTheWalletAnswers(identity, ask as KeyringRequest, (a) => a === ADDRESS);
-      else if (ask.kind === 'keyring')
-        answer = keyringAsTheWalletAnswers(identity, ask as KeyringRequest, (a) => a === ADDRESS);
-      else answer = { schema: 'nothing-given' };
+      if (ask.kind !== 'keyring') answer = { schema: 'nothing-given' };
+      else {
+        const holds = (a: string) => a === ADDRESS;
+        answer = ask.drawLabel
+          ? foundedAsTheWalletAnswers(identity, ask, holds)
+          : keyringAsTheWalletAnswers(identity, ask, holds);
+      }
     } catch {
       answer = { schema: 'nothing-given' };
     }
@@ -87,24 +94,30 @@ afterEach(() => {
 const recordingService = (): Sent[] => {
   const sent: Sent[] = [];
   let saved: { bundle: unknown; version: number } = { bundle: null, version: 0 };
-  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+  globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
     const body = init?.body === undefined ? '' : String(init.body);
+    const asked: unknown = body === '' ? undefined : JSON.parse(body);
     sent.push({
       route: `${String(init?.method ?? 'GET')} ${url}`,
-      url: String(url),
+      url,
       headers: Object.fromEntries(new Headers(init?.headers).entries()),
       body
     });
-    const json = (status: number, b: unknown) => ({ ok: status < 400, status, json: async () => b }) as Response;
+    const json = (status: number, b: unknown): Response =>
+      new Response(JSON.stringify(b), { status, headers: { 'content-type': 'application/json' } });
     const route = `${String(init?.method ?? 'GET')} ${url}`.replace(/acc_[A-Za-z0-9_-]{12}/u, 'acc_X');
     switch (route) {
       case 'GET /api/me/keys':
         return json(200, { keyBundle: saved.bundle, version: saved.version });
       case 'PUT /api/me/keys':
-        saved = { bundle: JSON.parse(body).keyBundle, version: saved.version + 1 };
+        saved = { bundle: bodyField(asked, 'keyBundle'), version: saved.version + 1 };
         return json(200, { version: saved.version });
       case 'POST /api/accounts':
-        return json(201, { account: { id: JSON.parse(body).founding.account.id }, state: 'made' });
+        return json(201, {
+          account: { id: bodyString(bodyField(bodyField(asked, 'founding'), 'account'), 'id') },
+          state: 'made'
+        });
       case 'POST /api/accounts/acc_X/creation':
         return json(201, { account: ACCOUNT, state: 'deploy-sent', txRef: 'tx' });
       case 'GET /api/accounts/acc_X/call-state':
@@ -117,9 +130,16 @@ const recordingService = (): Sent[] => {
       default:
         return json(404, { error: `no route for ${route}` });
     }
-  }) as typeof fetch;
+  };
   return sent;
 };
+
+/** A sealed value as a request body carries it. */
+const sealedOf = (v: unknown): Sealed => ({
+  iv: bodyString(v, 'iv'),
+  tag: bodyString(v, 'tag'),
+  body: bodyString(v, 'body')
+});
 
 /** Each secret, by what it is, in the forms it could travel in: lowercase hex, and base64 of its bytes. */
 const formsOf = (hex: string): string[] => {
@@ -141,18 +161,22 @@ describe("A COMPANY'S FOUNDING SENDS THE SERVICE NONE OF ITS KEYS", () => {
     const sent = recordingService();
     keyring.signedInByAnotherScreen({ user: A, address: ADDRESS, created: true, session: {} });
     await creation.startCompanyHeldFromTheStart(A_COMPANY, WALLET, new Wallet(), US);
-    const made = JSON.parse(sent.find((s) => s.route === 'POST /api/accounts')!.body) as { founding: any };
-    const id = made.founding.account.id as string;
+    const founding = bodyField(JSON.parse(sent.find((s) => s.route === 'POST /api/accounts')!.body), 'founding');
+    const id = bodyString(bodyField(founding, 'account'), 'id');
     /* The seat as the saved keys the wallet sealed hold it, opened here with the wallet's key: this page never holds it. */
-    const put = JSON.parse(sent.find((s) => s.route === 'PUT /api/me/keys')!.body) as { keyBundle: never };
+    const put = JSON.parse(sent.find((s) => s.route === 'PUT /api/me/keys')!.body);
     const mine = openKeyring(
-      put.keyBundle,
-      savedKeysSealKey(identity, { requester: { origin: US, name: 'x', rdns: 'x' }, person: A.id } as never) as never
-    ).accounts[id]!;
-    const viewingKey = unwrapKey(made.founding.account.wrappedKeys[0], mine.wrappingSecret);
+      sealedOf(bodyField(put, 'keyBundle')),
+      savedKeysSealKey(identity, { requester: { origin: US, name: 'x', rdns: 'x' }, person: A.id })
+    ).keyring.accounts[id]!;
+    const wrapped = bodyList(bodyField(founding, 'account'), 'wrappedKeys')[0];
+    const viewingKey = unwrapKey(
+      { ...sealedOf(wrapped), ephemeral: bodyString(wrapped, 'ephemeral') },
+      mine.wrappingSecret
+    );
     const state = parseCanonical<{
-      blinding: { assetBlinding: string; payRecordKey: string; payoutSeeds: Array<{ seed: string }> };
-    }>(unseal(made.founding.state.sealed, viewingKey));
+      blinding: { assetBlinding: string; payRecordKey: string };
+    }>(unseal(sealedOf(bodyField(bodyField(founding, 'state'), 'sealed')), viewingKey));
 
     const secrets = new Map<string, string>([
       ['the company key', viewingKey],
@@ -163,7 +187,7 @@ describe("A COMPANY'S FOUNDING SENDS THE SERVICE NONE OF ITS KEYS", () => {
       ["the seat's opening salt", mine.opening?.salt ?? ''],
       ['the asset blinding', state.blinding.assetBlinding],
       ['the pay record key', state.blinding.payRecordKey],
-      ...state.blinding.payoutSeeds.map((s, i) => [`payout seed ${i}`, s.seed] as [string, string])
+      ['the first payout seed', payoutSeedOfPayKey(state.blinding.payRecordKey)]
     ]);
     for (const [name, value] of secrets) expect(value, name).toMatch(/^[0-9a-f]{32,}$/iu);
 

@@ -1,75 +1,52 @@
-import { hkdf } from '@noble/hashes/hkdf.js';
-import { sha256 } from '@noble/hashes/sha2.js';
 import { x25519 } from '@noble/curves/ed25519.js';
 import { schnorr } from '@noble/curves/secp256k1.js';
+import { hkdf } from '@noble/hashes/hkdf.js';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
+
 import type { Identity } from '../keys/derivation.js';
+import {
+  type AccountSeats,
+  frozenKeys,
+  isHex64,
+  isRecord,
+  readSeats,
+  RecordsKeyRefused,
+  wholeAtLeast
+} from './answer-reads.js';
 import { committeeKeyFor, committeeSigningKeyFor, readCommitteeKey } from './committee-key.js';
-import { readAccountAddress, readCompanyLabel } from './company-label.js';
 import type { AccountAddress, CompanyLabel } from './company-label.js';
-import { unlockKeyFor, walletIndexerOf, type WalletIndexer } from './unlock.js';
+import { readAccountAddress, readCompanyLabel } from './company-label.js';
 import { usableOrigin } from './origin.js';
-import type { HoldersRequest, RecordsKeyRequest, UnlockRequest } from './request.js';
+import type { RecordsKeyRequest } from './request.js';
 import { seatBarOf } from './seat-bar.js';
+import { unlockKeyFor } from './unlock.js';
 
 /* The one rule for the approvals a change of who is seated needs, reached here by every reader that loads no ledger. */
 export { seatBarOf };
+export { type AccountSeats, RecordsKeyRefused } from './answer-reads.js';
+export {
+  type AccountGovernance,
+  type AccountHolders,
+  type AccountHoldersRead,
+  type AccountPaymentFacts,
+  type AccountRoleEntry,
+  HOLDERS_ANSWER_SCHEMA,
+  type HoldersAnswer,
+  holdersAnswerFor,
+  type HoldersRead,
+  readHoldersAnswer
+} from './holders-answer.js';
 
 /**
- * **A SIGNER'S RECORDS KEY FOR ONE COMPANY AND THE SEAT THEY HOLD ON ITS
- * ACCOUNT, SIGNED BY THIS WALLET WITH THE KEY THE CHAIN ALREADY LISTS FOR THEM.**
- *
- * A vault's secret is kept on the chain as one sealed copy per signer, each
- * sealed to that signer's records key, so a signer holding only their recovery
- * words and the chain can open it. A copy sealed to any other key is a copy
- * nobody can open that still counts as written. So the key each copy is sealed
- * to must be one the signer's own wallet produced, and every device that
- * approves the copies must be able to check that, whoever handed it the key.
- *
- * **THE CHECK IS A SIGNATURE BY THE SIGNER'S COMMITTEE KEY.** That key is a pure
- * function of the person's words and the company's label (`committee-key.ts`),
- * its secret half never leaves this wallet, and its public half is what the
- * company's account lists on the chain as one seat of its committee. This
- * wallet signs one statement with it - this records key belongs to this
- * company's label, for this seat on its account - and any device holding the
- * statement, the committee key and the label checks it with no service in
- * between.
- *
- * **THE SEAT IS IN THE STATEMENT SO A SIGNER WHO HAS LEFT IS NOT A READER.**
- * A committee nobody has changed since somebody left still lists their key,
- * and their statement from before still verifies. What it names is the seat
- * they held, and the account no longer seats it, so a device that checks every
- * reader's seat against the seats the account holds now refuses it. This
- * wallet signs a seat only when the account, read by this wallet, seats it now.
- * It cannot tell whose seat it is: the page works the seat out from the
- * signer's own key material and asks for that one, so an honest device never
- * asks for another signer's seat, and a statement for a seat somebody else
- * also signed for is refused by every device that checks the readers.
- *
- * **THE STATEMENT CAN NEVER BE READ AS A CHANGE TO A CONTRACT'S RULES, AND THE
- * REVERSE.** The same key signs maintenance updates, whose bytes are the
- * ledger's own serialisation and begin with the ledger's own tag. What is
- * signed here begins with a tag of its own, fixed below, followed by the label,
- * the records key and the seat and nothing else, so no maintenance update has
- * these bytes and no statement has a maintenance update's. Nor is the tag the
- * only thing between them: the ledger checks a committee signature with its own
- * scheme over the update's bytes, and does not accept this statement's
- * signature even over the very same bytes.
- *
- * **THE RECORDS KEY IS WORKED OUT HERE FROM THE COMPANY KEY THIS WALLET
- * RELEASES**, in the same domain the company's records are sealed in, so the
- * key signed for is always the one the page derives from the same release.
- *
- * Loads no WebAssembly.
+ * A signer's records key for one company and seat, signed by this wallet with the committee key the account lists, so any
+ * device can check whose key a vault's sealed copy is for; its own tag keeps it from ever reading as a contract change.
  */
 
 /** The domain a records key is expanded in. It is the records' own: changing it re-keys every company's records. */
 const RECORDS_WRAPPING_SALT = new TextEncoder().encode('confidential-accounts/company-records-wrapping/v1');
 
-/**
- * The tag every statement begins with, and nothing else this wallet signs
- * begins with it. **Version 2 names the company's account**: a statement for
- * one account is never a statement for another account carrying the same label.
- */
+/** The tag every statement begins with and nothing else this wallet signs does; its version names the account. */
 export const RECORDS_KEY_STATEMENT_TAG = 'midnight-identity:records-key-statement:v2';
 
 /** The answer this wallet gives a records-key ask. */
@@ -79,14 +56,7 @@ const KEY_BYTES = 32;
 const HEX64 = /^[0-9a-f]{64}$/u;
 const HEX128 = /^[0-9a-f]{128}$/u;
 
-const toHex = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
-const fromHex = (h: string): Uint8Array => Uint8Array.from(h.match(/../gu) ?? [], (x) => Number.parseInt(x, 16));
-
-/**
- * What a signer's wallet signs: their records key and the seat they hold, on
- * the company's account, and its signature over all of it. The account is not
- * carried: whoever checks a statement names the account they hold it for.
- */
+/** What a signer's wallet signs: their records key and seat on the account, and its signature; the account is the checker's. */
 export interface RecordsKeyStatement {
   /** The public half of the signer's records key, 64 lower-case hex characters. */
   readonly recordsKey: string;
@@ -97,24 +67,8 @@ export interface RecordsKeyStatement {
 }
 
 /**
- * **WHO HOLDS A COMPANY'S ACCOUNT, AS A WALLET READ IT OFF THE CHAIN ITSELF**:
- * the keys of the account's maintenance committee, their threshold, and every
- * seat the account holds now.
- */
-export interface AccountSeats {
-  readonly committee: readonly { readonly tag: string; readonly value: string }[];
-  readonly threshold: number;
-  /** Every seat the account holds now, each 64 lower-case hex characters. */
-  readonly seats: readonly string[];
-}
-
-/**
- * **WHO HOLDS ONE OF THE COMPANY'S VAULTS, AS A WALLET READ IT OFF THE CHAIN
- * ITSELF**: the keys of the vault's maintenance committee, their threshold,
- * and the account the vault is pinned to, as the vault's own state names it.
- * Read when a page is about to approve that vault's secret, so a device checks
- * the vault against what the signer's own wallet read rather than what a
- * service reported.
+ * Who holds one of the company's vaults as a wallet read it off the chain: its committee's keys, their threshold and
+ * the account it is pinned to, checked before a page approves that vault's secret.
  */
 export interface VaultHolders {
   /** The vault read, 64 lower-case hex characters. */
@@ -135,15 +89,24 @@ export function recordsPublicKeyOf(companyKey: Uint8Array): string {
   const secret = hkdf(sha256, companyKey, RECORDS_WRAPPING_SALT, new Uint8Array(0), KEY_BYTES);
   const publicKey = x25519.getPublicKey(secret);
   secret.fill(0);
-  return toHex(publicKey);
+  return bytesToHex(publicKey);
 }
 
+/** A statement's bytes: the tag, a zero byte, the label as written, a zero byte, then each part's thirty-two bytes. */
+const taggedBytes = (tagText: string, label: string, parts: readonly Uint8Array[]): Uint8Array => {
+  const enc = new TextEncoder();
+  const tag = enc.encode(tagText);
+  const name = enc.encode(label);
+  const out = new Uint8Array(tag.length + 1 + name.length + 1 + KEY_BYTES * parts.length);
+  out.set(tag, 0);
+  out.set(name, tag.length + 1);
+  parts.forEach((part, i) => out.set(part, tag.length + 1 + name.length + 1 + KEY_BYTES * i));
+  return out;
+};
+
 /**
- * **THE BYTES SIGNED**, or `null` when the label, the account, the key or the
- * seat is not one. The tag, a zero byte, the label as written, a zero byte, the
- * account's thirty-two bytes, the records key's thirty-two bytes, the seat's
- * thirty-two bytes. One format for every seat, the founding signer's and every
- * signer who joins.
+ * The bytes signed, or `null` when the label, account, key or seat is not one: the tag, a zero byte, the label, a zero
+ * byte, then the account's, the records key's and the seat's thirty-two bytes.
  */
 export function recordsKeyStatementBytes(
   company: CompanyLabel,
@@ -162,26 +125,10 @@ export function recordsKeyStatementBytes(
     !HEX64.test(seat)
   )
     return null;
-  return taggedBytes(RECORDS_KEY_STATEMENT_TAG, label, [fromHex(where), fromHex(recordsKey), fromHex(seat)]);
+  return taggedBytes(RECORDS_KEY_STATEMENT_TAG, label, [hexToBytes(where), hexToBytes(recordsKey), hexToBytes(seat)]);
 }
 
-/** A statement's bytes: the tag, a zero byte, the label as written, a zero byte, then each part's thirty-two bytes. */
-const taggedBytes = (tagText: string, label: string, parts: readonly Uint8Array[]): Uint8Array => {
-  const enc = new TextEncoder();
-  const tag = enc.encode(tagText);
-  const name = enc.encode(label);
-  const out = new Uint8Array(tag.length + 1 + name.length + 1 + KEY_BYTES * parts.length);
-  out.set(tag, 0);
-  out.set(name, tag.length + 1);
-  parts.forEach((part, i) => out.set(part, tag.length + 1 + name.length + 1 + KEY_BYTES * i));
-  return out;
-};
-
-/**
- * **THE STATEMENT, SIGNED. Used inside the wallet only**, at the press on the
- * records-key screen, so the person has been shown that their records key is
- * being signed for this company and this seat.
- */
+/** The statement signed, inside the wallet only, at the press that shows the person what is being signed. */
 export function signRecordsKey(
   identity: Identity,
   company: CompanyLabel,
@@ -193,19 +140,17 @@ export function signRecordsKey(
   const message = recordsKeyStatementBytes(company, account, recordsKey, seat);
   if (message === null)
     throw new Error("that is not a company's label, its account and a seat on it, so no records key was signed.");
-  const secret = fromHex(committeeSigningKeyFor(identity, company).value);
+  const secret = hexToBytes(committeeSigningKeyFor(identity, company).value);
   try {
-    return Object.freeze({ recordsKey, seat, signature: toHex(schnorr.sign(message, secret)) });
+    return Object.freeze({ recordsKey, seat, signature: bytesToHex(schnorr.sign(message, secret)) });
   } finally {
     secret.fill(0);
   }
 }
 
 /**
- * **WHETHER A RECORDS KEY WAS SIGNED FOR THIS COMPANY'S ACCOUNT BY THIS
- * COMMITTEE KEY.** `account` is the account the caller holds the statement
- * for, never one the statement or a service names. Never throws: anything that
- * is not a statement, a schnorr committee key, a label or an account is `false`.
+ * Whether a records key was signed for the account the caller holds by this committee key. Never throws: anything that
+ * is not a statement, a schnorr key, a label or an account is `false`.
  */
 export function recordsKeySignedBy(
   company: CompanyLabel,
@@ -231,7 +176,7 @@ export function recordsKeySignedBy(
   const message = recordsKeyStatementBytes(company, account, statement.recordsKey, statement.seat);
   if (message === null) return false;
   try {
-    return schnorr.verify(fromHex(statement.signature), message, fromHex(committeeKey.value));
+    return schnorr.verify(hexToBytes(statement.signature), message, hexToBytes(committeeKey.value));
   } catch {
     return false;
   }
@@ -240,29 +185,12 @@ export function recordsKeySignedBy(
 /* ------------------------------------------------------------ the directory entry */
 
 /**
- * **THE ENTRY A SIGNER HOLDS IN THEIR COMPANY'S SEAT DIRECTORY, SIGNED BY THIS
- * WALLET WITH THE SAME COMMITTEE KEY, FOR THE SAME SEAT.**
- *
- * The company's server keeps a plain table of who files its records under
- * which key. It is assumed to lie, so an entry in it is believed by a device
- * only when the signer's own wallet signed it: the signing key the signer's
- * filings are signed with, the wrapping key copies are sealed to (the records
- * key above, worked out here from the same company key), and the seat the
- * account holds for them now. A device checks the signature against the
- * committee the account lists on the chain and the seat against the seats the
- * account holds now, as it checks the records-key statement.
- *
- * **ITS OWN TAG**, so this statement is never the records-key statement and
- * never a change to a contract's rules, and the reverse.
+ * A signer's seat-directory entry, signed with the same committee key for the same seat, so a device believes the
+ * service's table of filing keys only as the signer's own wallet signed it; it carries its own tag.
  */
 export const DIRECTORY_ENTRY_STATEMENT_TAG = 'midnight-identity:directory-entry-statement:v2';
 
-/**
- * What a signer's wallet signs for their directory entry, and the signature.
- * **Version 2 names the company's account**, and the entry carries it so the
- * device that files its own entry knows which account it is for; whoever
- * checks an entry compares it with the account they hold, never the reverse.
- */
+/** What a signer's wallet signs for their directory entry, naming the account, and the signature. */
 export interface DirectoryEntryStatement {
   /** The company's account the seat is on, 64 lower-case hex characters. */
   readonly account: string;
@@ -276,11 +204,7 @@ export interface DirectoryEntryStatement {
   readonly signature: string;
 }
 
-/**
- * **THE BYTES SIGNED FOR AN ENTRY**, or `null` when any part is not one. The
- * tag, a zero byte, the label as written, a zero byte, then the account's, the
- * signing key's, the wrapping key's and the seat's thirty-two bytes each.
- */
+/** The bytes signed for an entry, or `null` when any part is not one: tag, zero, label, zero, then four 32-byte parts. */
 export function directoryEntryStatementBytes(
   company: CompanyLabel,
   account: AccountAddress,
@@ -297,10 +221,10 @@ export function directoryEntryStatementBytes(
   )
     return null;
   return taggedBytes(DIRECTORY_ENTRY_STATEMENT_TAG, label, [
-    fromHex(where),
-    fromHex(signingKey),
-    fromHex(wrappingKey),
-    fromHex(seat)
+    hexToBytes(where),
+    hexToBytes(signingKey),
+    hexToBytes(wrappingKey),
+    hexToBytes(seat)
   ]);
 }
 
@@ -319,14 +243,14 @@ export function signDirectoryEntry(
     throw new Error(
       "that is not a company's label, its account, a filing key and a seat on it, so no entry was signed."
     );
-  const secret = fromHex(committeeSigningKeyFor(identity, company).value);
+  const secret = hexToBytes(committeeSigningKeyFor(identity, company).value);
   try {
     return Object.freeze({
       account: readAccountAddress(account)!,
       signingKey,
       wrappingKey,
       seat,
-      signature: toHex(schnorr.sign(message, secret))
+      signature: bytesToHex(schnorr.sign(message, secret))
     });
   } finally {
     secret.fill(0);
@@ -334,11 +258,8 @@ export function signDirectoryEntry(
 }
 
 /**
- * **WHETHER A DIRECTORY ENTRY WAS SIGNED FOR THIS COMPANY'S ACCOUNT BY THIS
- * COMMITTEE KEY.** `account` is the account the caller holds the entry for: an
- * entry naming any other is `false`, however it is signed. Never throws:
- * anything that is not an entry, a schnorr committee key, a label or an account
- * is `false`.
+ * Whether a directory entry was signed for the account the caller holds by this committee key; an entry naming any
+ * other account is `false`. Never throws.
  */
 export function directoryEntrySignedBy(
   company: CompanyLabel,
@@ -364,7 +285,7 @@ export function directoryEntrySignedBy(
   const message = directoryEntryStatementBytes(company, account, entry.signingKey, entry.wrappingKey, entry.seat);
   if (message === null) return false;
   try {
-    return schnorr.verify(fromHex(entry.signature), message, fromHex(committeeKey.value));
+    return schnorr.verify(hexToBytes(entry.signature), message, hexToBytes(committeeKey.value));
   } catch {
     return false;
   }
@@ -385,12 +306,8 @@ export interface WalletKey {
 }
 
 /**
- * **A SEAT'S OPENING OF ITS OWN LEAF**: the leaf is the account's own
- * `signerLeaf(publicKey, blinding, scope)`, and the blinding is
- * `seatBlinding(walletKey, salt)`. So the leaf the signers approved when they
- * seated it commits to the wallet key of the person who holds it, and the
- * opening shows which key that is to whoever holds the opening, which only
- * the company's members are given. Every part is lower-case hex.
+ * A seat's opening of its own leaf, `signerLeaf(publicKey, blinding, scope)` with `seatBlinding(walletKey, salt)`, so the
+ * leaf commits to the holder's wallet key and the opening shows it to the members given it. All lower-case hex.
  */
 export interface SeatOpening {
   readonly publicKey: string;
@@ -400,28 +317,14 @@ export interface SeatOpening {
   readonly salt: string;
 }
 
-/**
- * The leaf the account's own `signerLeaf` makes of an opening's public key,
- * blinding and scope, as lower-case hex; null where it was not worked out.
- * Supplied by whoever can run the account's compiled functions: the service,
- * a device's vault worker, the wallet.
- */
+/** The leaf the account's own `signerLeaf` makes of an opening, as lower-case hex, or null where it was not worked out. */
 export type LeafOf = (opening: SeatOpening) => string | null;
 
-const schnorrKey = (k: unknown): k is WalletKey =>
-  typeof k === 'object' &&
-  k !== null &&
-  (k as WalletKey).tag === 'schnorr' &&
-  typeof (k as WalletKey).value === 'string' &&
-  HEX64.test((k as WalletKey).value);
+const schnorrKey = (k: unknown): k is WalletKey => isRecord(k) && k.tag === 'schnorr' && isHex64(k.value);
 
 /**
- * **A SEAT'S BLINDING: THE HASH OF ITS WALLET KEY UNDER A FRESH SALT.** The one
- * statement of how a blinding is made; every device that seats a person makes
- * it here, with a salt of 32 random bytes made on that device for that leaf
- * alone. The salt keeps the leaf hiding: without it nobody can tell from the
- * leaf whose key it commits to. Throws on a key that is not a schnorr key or a
- * salt that is not 32 bytes of lower-case hex.
+ * A seat's blinding: the hash of its wallet key under a fresh 32-byte salt, which keeps the leaf hiding.
+ * @throws on a key that is not a schnorr key or a salt that is not 32 bytes of lower-case hex.
  */
 export function seatBlinding(walletKey: WalletKey, salt: string): string {
   if (!schnorrKey(walletKey) || typeof salt !== 'string' || !HEX64.test(salt)) {
@@ -435,34 +338,31 @@ export function seatBlinding(walletKey: WalletKey, salt: string): string {
   const out = new Uint8Array(domain.length + 1 + tag.length + 1 + KEY_BYTES * 2);
   out.set(domain, 0);
   out.set(tag, domain.length + 1);
-  out.set(fromHex(walletKey.value), domain.length + 1 + tag.length + 1);
-  out.set(fromHex(salt), domain.length + 1 + tag.length + 1 + KEY_BYTES);
-  return toHex(sha256(out));
+  out.set(hexToBytes(walletKey.value), domain.length + 1 + tag.length + 1);
+  out.set(hexToBytes(salt), domain.length + 1 + tag.length + 1 + KEY_BYTES);
+  return bytesToHex(sha256(out));
 }
 
 /**
- * **THE WALLET KEY A SEAT'S OPENING PROVES FOR THAT SEAT, OR NULL.** The one
- * statement every reader of a seat's wallet key asks: the opening is believed
- * only where its blinding is `seatBlinding` of the wallet key it names and its
- * salt, and the account's own `signerLeaf` over it (`leafOf`) is `seat`, the
- * leaf the account holds. The signers approved that leaf when they seated it,
- * so the key it proves is the one they seated, whoever hands the opening over;
- * an opening for any other key or any other seat proves nothing. Whether the
- * account holds the seat now is the caller's question. Never throws.
+ * The wallet key a seat's opening proves for that seat, or null: believed only where its blinding and the account's own
+ * `signerLeaf` over it make `seat`. Whether the account holds the seat now is the caller's question. Never throws.
  */
 export function walletKeyProvedBy(opening: unknown, seat: string, leafOf: LeafOf | null | undefined): WalletKey | null {
-  const o = opening as Partial<SeatOpening> | null | undefined;
-  if (typeof leafOf !== 'function' || typeof seat !== 'string' || typeof o !== 'object' || o === null) return null;
+  const o = opening;
+  if (typeof leafOf !== 'function' || typeof seat !== 'string' || !isRecord(o)) return null;
   if (
-    ![o.publicKey, o.scope, o.blinding, o.salt].every((x) => typeof x === 'string' && HEX64.test(x)) ||
+    !isHex64(o.publicKey) ||
+    !isHex64(o.scope) ||
+    !isHex64(o.blinding) ||
+    !isHex64(o.salt) ||
     !schnorrKey(o.walletKey)
   )
     return null;
   const opened: SeatOpening = {
-    publicKey: o.publicKey!,
-    scope: o.scope!,
-    blinding: o.blinding!,
-    salt: o.salt!,
+    publicKey: o.publicKey,
+    scope: o.scope,
+    blinding: o.blinding,
+    salt: o.salt,
     walletKey: { tag: 'schnorr', value: o.walletKey.value }
   };
   try {
@@ -499,21 +399,9 @@ export interface RecordsKeyAnswer {
   readonly entry?: DirectoryEntryStatement;
 }
 
-/** Thrown before anything is signed. Nothing has been given. */
-export class RecordsKeyRefused extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'RecordsKeyRefused';
-  }
-}
-
-/**
- * The records key this wallet signs for `request`, worked out the same way the
- * answer works it out, so the person sees the key before they sign. The
- * company key it is worked out from is wiped before this returns.
- */
+/** The records key this wallet signs for `request`, shown before the press; the company key is wiped before it returns. */
 export function recordsKeyFor(identity: Identity, request: RecordsKeyRequest): string {
-  const companyKey = unlockKeyFor(identity, { ...request, kind: 'unlock' } as unknown as UnlockRequest);
+  const companyKey = unlockKeyFor(identity, { ...request, kind: 'unlock' });
   try {
     return recordsPublicKeyOf(companyKey);
   } finally {
@@ -521,26 +409,13 @@ export function recordsKeyFor(identity: Identity, request: RecordsKeyRequest): s
   }
 }
 
-const frozenKeys = (keys: readonly { readonly tag: string; readonly value: string }[]) =>
-  Object.freeze(keys.map((k) => Object.freeze({ tag: k.tag, value: k.value.toLowerCase() })));
-
-/**
- * **THE ANSWER THE PERSON'S PRESS PRODUCES, AND THE SEAT CHECK IS INSIDE IT.**
- * `seats` is what this wallet read off the account itself; a seat the account
- * does not hold now is refused before anything is signed, so this wallet never
- * signs a seat for somebody who has left. When the ask names a vault, `vault`
- * is what this wallet read off that vault itself, and an ask is refused when
- * this wallet has not read it, or when the vault is pinned to another account.
- */
-export function recordsKeyAnswerFor(
-  identity: Identity,
+/** Refuses an ask before anything is signed: an unknown asker, another or no kept account, a vault not read, a seat not held. */
+function refuseARecordsKeyAsk(
   request: RecordsKeyRequest,
   seats: AccountSeats,
-  at: number,
-  vault?: VaultHolders,
-  /** The account this wallet's saved keys pin for the company, or null when none is pinned or none can be read. */
-  pinned: AccountAddress | null = null
-): RecordsKeyAnswer {
+  vault: VaultHolders | undefined,
+  pinned: AccountAddress | null
+): void {
   if (!usableOrigin(request.requester.origin)) {
     throw new RecordsKeyRefused('This wallet could not tell who asked, so nothing has been signed.');
   }
@@ -550,12 +425,8 @@ export function recordsKeyAnswerFor(
         'so nothing has been signed.'
     );
   }
-  /*
-   * **A WALLET THAT HAS KEPT NO ACCOUNT FOR THE COMPANY SIGNS NOTHING.** The
-   * account is pinned only when the company is created in this wallet, when
-   * the person confirms its fingerprint as they take their seat, or from their
-   * own entry in the network's private registry; never here.
-   */
+  // A wallet that has kept no account for the company signs nothing; the account is pinned only at creation, at taking a
+  // seat, or from the person's own registry entry.
   if (pinned === null) {
     throw new RecordsKeyRefused(
       'This wallet has not kept an account for this company, so nothing has been signed. Open the company from the ' +
@@ -579,7 +450,23 @@ export function recordsKeyAnswerFor(
         'Nothing has been signed. If you have just been seated, wait a minute and try again.'
     );
   }
-  const companyKey = unlockKeyFor(identity, { ...request, kind: 'unlock' } as unknown as UnlockRequest);
+}
+
+/**
+ * The answer the person's press produces: a seat or vault this wallet did not read off the chain as asked is refused
+ * before anything is signed, so it never signs a seat for somebody who has left.
+ */
+export function recordsKeyAnswerFor(
+  identity: Identity,
+  request: RecordsKeyRequest,
+  seats: AccountSeats,
+  at: number,
+  vault?: VaultHolders,
+  /** The account this wallet's saved keys pin for the company, or null when none is pinned or none can be read. */
+  pinned: AccountAddress | null = null
+): RecordsKeyAnswer {
+  refuseARecordsKeyAsk(request, seats, vault, pinned);
+  const companyKey = unlockKeyFor(identity, { ...request, kind: 'unlock' });
   let statement: RecordsKeyStatement;
   let entry: DirectoryEntryStatement | undefined;
   try {
@@ -643,46 +530,28 @@ export type RecordsKeyRead =
       readonly says: string;
     };
 
-/** Who holds the account, as an answer carries it, or null for a shape no wallet writes. */
-const readSeats = (value: unknown): AccountSeats | null => {
-  const v = value as Partial<AccountSeats> | null;
-  if (
-    typeof v !== 'object' ||
-    v === null ||
-    !Array.isArray(v.committee) ||
-    !Array.isArray(v.seats) ||
-    !Number.isSafeInteger(v.threshold) ||
-    (v.threshold as number) < 0
-  )
-    return null;
-  const committee: { tag: string; value: string }[] = [];
-  for (const k of v.committee) {
-    const key = readCommitteeKey(k);
-    if (key === null) return null;
-    committee.push({ tag: key.tag, value: key.value });
-  }
-  if (!v.seats.every((x) => typeof x === 'string' && HEX64.test(x)) || new Set(v.seats).size !== v.seats.length)
-    return null;
-  return Object.freeze({
-    committee: Object.freeze(committee),
-    threshold: v.threshold as number,
-    seats: Object.freeze([...(v.seats as string[])])
-  });
-};
+/** Whether a value read off an answer carries a records-key statement's three parts as text. */
+const isRecordsKeyStatement = (v: unknown): v is RecordsKeyStatement =>
+  isRecord(v) && typeof v.recordsKey === 'string' && typeof v.seat === 'string' && typeof v.signature === 'string';
+
+/** Whether a value read off an answer carries a directory entry's five parts as text. */
+const isDirectoryEntry = (v: unknown): v is DirectoryEntryStatement =>
+  isRecord(v) &&
+  typeof v.account === 'string' &&
+  typeof v.signingKey === 'string' &&
+  typeof v.wrappingKey === 'string' &&
+  typeof v.seat === 'string' &&
+  typeof v.signature === 'string';
 
 /** Who holds a vault, as an answer carries it, or null for a shape no wallet writes. */
 const readVaultHolders = (value: unknown): VaultHolders | null => {
-  const v = value as Partial<VaultHolders> | null;
+  const v = value;
   if (
-    typeof v !== 'object' ||
-    v === null ||
-    typeof v.vault !== 'string' ||
-    !HEX64.test(v.vault) ||
-    typeof v.account !== 'string' ||
-    !HEX64.test(v.account) ||
+    !isRecord(v) ||
+    !isHex64(v.vault) ||
+    !isHex64(v.account) ||
     !Array.isArray(v.committee) ||
-    !Number.isSafeInteger(v.threshold) ||
-    (v.threshold as number) < 0
+    !wholeAtLeast(v.threshold, 0)
   )
     return null;
   const committee: { tag: string; value: string }[] = [];
@@ -695,33 +564,17 @@ const readVaultHolders = (value: unknown): VaultHolders | null => {
     vault: v.vault,
     account: v.account,
     committee: Object.freeze(committee),
-    threshold: v.threshold as number
+    threshold: v.threshold
   });
 };
 
-/**
- * **THE PAGE'S SIDE OF A RECORDS-KEY ANSWER.** Every expectation is the page's
- * own: where it is, the nonce it chose, the company, the account and the seat
- * it asked about. The statement must verify against the committee key beside
- * it. What the seats and the committee key are worth is decided by whoever
- * checks a secret's readers against them, not here.
- */
-export function readRecordsKeyAnswer(
+/** The answer, refused unless it is a records-key answer to this request, from this origin, for this company. */
+function addressedHere(
   message: unknown,
-  expecting: {
-    readonly atOrigin: string;
-    readonly expectingNonce: string;
-    readonly company: CompanyLabel;
-    readonly account: AccountAddress;
-    readonly seat: string;
-    /** The vault the ask named, when it named one: the answer must carry who holds exactly that vault. */
-    readonly vault?: string;
-    /** The filing key the ask named, when it named one: the answer must carry the entry signed for exactly it. */
-    readonly signingKey?: string;
-  }
-): RecordsKeyRead {
-  const body = message as Partial<RecordsKeyAnswer> | null;
-  if (typeof body !== 'object' || body === null || body.schema !== RECORDS_KEY_ANSWER_SCHEMA) {
+  expecting: Parameters<typeof readRecordsKeyAnswer>[1]
+): { readonly body: Readonly<Record<string, unknown>> } | RecordsKeyRead {
+  const body = message;
+  if (!isRecord(body) || body.schema !== RECORDS_KEY_ANSWER_SCHEMA) {
     return { ok: false, code: 'not-an-answer', says: 'that is not a signed records key.' };
   }
   if (body.origin !== expecting.atOrigin) {
@@ -741,6 +594,64 @@ export function readRecordsKeyAnswer(
       says: 'this signs a records key for a different company from the one asked about. It is refused.'
     };
   }
+  return { body };
+}
+
+/** This signer's directory entry when the ask named a filing key, refused unless signed for this company, key and seat. */
+function entryReadHere(
+  body: Readonly<Record<string, unknown>>,
+  expecting: Parameters<typeof readRecordsKeyAnswer>[1],
+  committeeKey: NonNullable<ReturnType<typeof readCommitteeKey>>,
+  statement: RecordsKeyStatement
+): { readonly entry: DirectoryEntryStatement | null } | RecordsKeyRead {
+  let entry: DirectoryEntryStatement | null = null;
+  if (expecting.signingKey !== undefined) {
+    const e = body.entry;
+    if (
+      !isDirectoryEntry(e) ||
+      e.signingKey !== expecting.signingKey ||
+      e.seat !== expecting.seat ||
+      e.wrappingKey !== statement.recordsKey ||
+      !directoryEntrySignedBy(expecting.company, expecting.account, committeeKey, e)
+    ) {
+      return {
+        ok: false,
+        code: 'not-signed',
+        says: 'this answer does not carry your directory entry signed by your wallet for this company, your filing key and your seat. It is refused.'
+      };
+    }
+    entry = Object.freeze({
+      account: e.account,
+      signingKey: e.signingKey,
+      wrappingKey: e.wrappingKey,
+      seat: e.seat,
+      signature: e.signature
+    });
+  }
+  return { entry };
+}
+
+/**
+ * Reads a records-key answer on the page against the page's own expectations; what the seats and committee key are
+ * worth is decided by whoever checks a secret's readers against them.
+ */
+export function readRecordsKeyAnswer(
+  message: unknown,
+  expecting: {
+    readonly atOrigin: string;
+    readonly expectingNonce: string;
+    readonly company: CompanyLabel;
+    readonly account: AccountAddress;
+    readonly seat: string;
+    /** The vault the ask named, when it named one: the answer must carry who holds exactly that vault. */
+    readonly vault?: string;
+    /** The filing key the ask named, when it named one: the answer must carry the entry signed for exactly it. */
+    readonly signingKey?: string;
+  }
+): RecordsKeyRead {
+  const addressed = addressedHere(message, expecting);
+  if (!('body' in addressed)) return addressed;
+  const { body } = addressed;
   const committeeKey = readCommitteeKey(body.committeeKey);
   const statement = body.statement;
   const seats = readSeats(body.seats);
@@ -763,6 +674,7 @@ export function readRecordsKeyAnswer(
     return { ok: false, code: 'not-an-answer', says: 'that is not a signed records key.' };
   }
   if (
+    !isRecordsKeyStatement(statement) ||
     statement.seat !== expecting.seat ||
     !recordsKeySignedBy(expecting.company, expecting.account, committeeKey, statement)
   ) {
@@ -772,31 +684,9 @@ export function readRecordsKeyAnswer(
       says: 'this answer does not carry your records key signed by your wallet for this company and your seat. It is refused.'
     };
   }
-  let entry: DirectoryEntryStatement | null = null;
-  if (expecting.signingKey !== undefined) {
-    const e = body.entry;
-    if (
-      typeof e !== 'object' ||
-      e === null ||
-      e.signingKey !== expecting.signingKey ||
-      e.seat !== expecting.seat ||
-      e.wrappingKey !== statement.recordsKey ||
-      !directoryEntrySignedBy(expecting.company, expecting.account, committeeKey, e)
-    ) {
-      return {
-        ok: false,
-        code: 'not-signed',
-        says: 'this answer does not carry your directory entry signed by your wallet for this company, your filing key and your seat. It is refused.'
-      };
-    }
-    entry = Object.freeze({
-      account: e.account,
-      signingKey: e.signingKey,
-      wrappingKey: e.wrappingKey,
-      seat: e.seat,
-      signature: e.signature
-    });
-  }
+  const read = entryReadHere(body, expecting, committeeKey, statement);
+  if ('ok' in read) return read;
+  const { entry } = read;
   return {
     ok: true,
     committeeKey: { tag: committeeKey.tag, value: committeeKey.value },
@@ -809,395 +699,5 @@ export function readRecordsKeyAnswer(
     vault,
     entry,
     at: body.at
-  };
-}
-
-/* ------------------------------------------------------------------ who holds it, with no press */
-
-/** The answer this wallet gives a holders ask. */
-export const HOLDERS_ANSWER_SCHEMA = 'midnight-identity/holders-answer/v1';
-
-/**
- * **HOW MANY APPROVALS THE ACCOUNT ASKS FOR, AS ITS OWN STATE HOLDS THEM**:
- * its approval threshold, the rows of its map of thresholds - each vault's own,
- * and the approvals a policy change needs - and the approvals a change of who
- * is seated needs, worked out from those two by `seatBarOf`. Public chain
- * facts only, all read from one state.
- */
-export interface AccountGovernance {
-  /** The approvals the account requires, as its own state holds it. */
-  readonly approvals: number;
-  /** Each vault's own approvals needed, as the account's map of thresholds holds them: every row but the policy bar's. */
-  readonly vaultThresholds: readonly { readonly vault: string; readonly threshold: number }[];
-  /** The approvals a policy change needs as the account stores them, or null where none is stored and the threshold stands in. */
-  readonly policyBar: number | null;
-  /** The approvals a change of who is seated needs: `seatBarOf(approvals, policyBar)`. */
-  readonly seatBar: number;
-}
-
-/**
- * **WHO HOLDS A COMPANY'S ACCOUNT, AS A WALLET READ IT OFF THE CHAIN ITSELF,
- * WITH THE ACCOUNT'S OWN RULES BESIDE IT**: everything in `AccountSeats`, the
- * approvals the account asks for (`AccountGovernance`), and every vault it has
- * adopted. Public chain facts only.
- */
-export interface AccountHolders extends AccountSeats, AccountGovernance {
-  /** Every vault the account has adopted and not retired, each 64 lower-case hex characters. */
-  readonly adoptedVaults: readonly string[];
-  /**
-   * The seat the account's deploy seated, 64 lower-case hex characters: its
-   * founding signer, read from the state the deploy left, never from whoever
-   * holds a slot now. It is the same seat however the signers change later.
-   */
-  readonly founding: string;
-  /**
-   * The committee the account's deploy held it by: the founding signer's own
-   * committee key. A directory entry for the founding seat is that seat's only
-   * when it is signed by this key, so no other key can speak for it.
-   */
-  readonly foundingCommittee: readonly { readonly tag: string; readonly value: string }[];
-}
-
-/**
- * **WHERE THE ACCOUNT KEEPS ITS COMMITMENT TO THE COMPANY'S PAY-RECORD KEY**:
- * the key in its shared map of roles the commitment is written under. The
- * contract derives this value itself; it is written here so a wallet can look
- * the commitment up without loading the contract, and a test beside the
- * contract holds the two equal.
- */
-export const PAY_KEY_COMMITMENT_ENTRY = 'cc3136c78f2e28cdca860e119187d8ccafdae6f3d23e86586cc5c21bfd558c4e';
-
-/**
- * **WHAT THE ACCOUNT RECORDS ABOUT PAYMENTS, AS A WALLET READ IT**, for the
- * entries a page asked about: which of them the account's record of payments
- * holds, and the commitment it holds to its pay-record key (null when it holds
- * none); and, read in the same state, every proposal the account holds open
- * and how many entries its record of payments holds in all, so a page can tell
- * whether the chain holds anything its company's records cannot account for.
- * Public chain facts only.
- */
-export interface AccountPaymentFacts {
-  readonly payKeyCommitment: string | null;
-  /** Of the entries asked about, those the account holds, in the order asked. */
-  readonly held: readonly string[];
-  /** Every proposal the account holds open, by its identity: lower-case hexadecimal, each once. */
-  readonly openRounds: readonly string[];
-  /** How many entries the account's record of payments holds in all. Each payment leaves two. */
-  readonly entries: number;
-}
-
-/**
- * **WHAT THE ACCOUNT HOLDS UNDER ONE ENTRY OF ITS MAP OF ROLES, AS A WALLET
- * READ IT**, for an entry a page asked about: the thirty-two bytes it holds
- * there as 64 lower-case hex characters, or null when it holds nothing there.
- * Public chain facts only.
- */
-export interface AccountRoleEntry {
-  readonly key: string;
-  readonly value: string | null;
-}
-
-/** What this wallet hands back for a holders ask. Everything in it is public, and nothing in it is signed. */
-export interface HoldersAnswer {
-  readonly schema: typeof HOLDERS_ANSWER_SCHEMA;
-  /** OBSERVED. A convenience for the requester, never an authority. */
-  readonly origin: string;
-  readonly company: CompanyLabel;
-  readonly account: AccountAddress;
-  readonly nonce: string;
-  readonly at: number;
-  readonly holders: AccountHolders;
-  /** Present exactly when the ask named entries of the account's record of payments. */
-  readonly payments?: AccountPaymentFacts;
-  /** Present exactly when the ask named entries of the account's map of roles: each one asked, in the order asked. */
-  readonly roles?: readonly AccountRoleEntry[];
-  /**
-   * The indexer this wallet read all of it through, which a page reads the
-   * company's vaults through on its own device. Public: two addresses.
-   */
-  readonly indexer?: WalletIndexer;
-}
-
-/** Who holds an account, with its rules, as an answer carries it, or null for a shape no wallet writes. */
-const readHolders = (value: unknown): AccountHolders | null => {
-  const seats = readSeats(value);
-  const v = value as Partial<AccountHolders> | null;
-  if (
-    seats === null ||
-    v === null ||
-    typeof v !== 'object' ||
-    !Number.isSafeInteger(v.approvals) ||
-    (v.approvals as number) < 1 ||
-    !Array.isArray(v.adoptedVaults)
-  )
-    return null;
-  if (
-    !v.adoptedVaults.every((x) => typeof x === 'string' && HEX64.test(x)) ||
-    new Set(v.adoptedVaults).size !== v.adoptedVaults.length
-  )
-    return null;
-  const governance = readGovernance(v);
-  if (governance === null) return null;
-  if (typeof v.founding !== 'string' || !HEX64.test(v.founding)) return null;
-  if (!Array.isArray(v.foundingCommittee) || v.foundingCommittee.length === 0) return null;
-  const foundingCommittee: { tag: string; value: string }[] = [];
-  for (const k of v.foundingCommittee) {
-    const key = readCommitteeKey(k);
-    if (key === null) return null;
-    foundingCommittee.push({ tag: key.tag, value: key.value });
-  }
-  return Object.freeze({
-    ...seats,
-    ...governance,
-    adoptedVaults: Object.freeze([...(v.adoptedVaults as string[])]),
-    founding: v.founding,
-    foundingCommittee: Object.freeze(foundingCommittee)
-  });
-};
-
-/**
- * The approvals an account asks for, as an answer carries them, or null for a
- * shape no wallet writes. A seat bar that is missing, or is not the one its
- * threshold and stored policy bar make, is refused: it is never read as no bar.
- */
-const readGovernance = (v: Partial<AccountGovernance>): AccountGovernance | null => {
-  const approvals = v.approvals;
-  if (!Number.isSafeInteger(approvals) || (approvals as number) < 1 || !Array.isArray(v.vaultThresholds)) return null;
-  const rows: { vault: string; threshold: number }[] = [];
-  for (const r of v.vaultThresholds as unknown[]) {
-    const row = r as Partial<{ vault: unknown; threshold: unknown }> | null;
-    if (
-      row === null ||
-      typeof row !== 'object' ||
-      typeof row.vault !== 'string' ||
-      !HEX64.test(row.vault) ||
-      !Number.isSafeInteger(row.threshold) ||
-      (row.threshold as number) < 0
-    )
-      return null;
-    rows.push(Object.freeze({ vault: row.vault, threshold: row.threshold as number }));
-  }
-  if (new Set(rows.map((r) => r.vault)).size !== rows.length) return null;
-  const policyBar = v.policyBar;
-  if (policyBar !== null && (!Number.isSafeInteger(policyBar) || (policyBar as number) < 0)) return null;
-  const seatBar = seatBarOf(approvals as number, policyBar as number | null);
-  if (v.seatBar !== seatBar) return null;
-  return {
-    approvals: approvals as number,
-    vaultThresholds: Object.freeze(rows),
-    policyBar: policyBar as number | null,
-    seatBar
-  };
-};
-
-/**
- * **THE ANSWER TO A HOLDERS ASK.** Refused when this wallet could not tell who
- * asked.
- */
-export function holdersAnswerFor(
-  request: HoldersRequest,
-  holders: AccountHolders,
-  at: number,
-  payments?: AccountPaymentFacts,
-  indexer?: WalletIndexer,
-  roles?: readonly AccountRoleEntry[]
-): HoldersAnswer {
-  if (!usableOrigin(request.requester.origin)) {
-    throw new RecordsKeyRefused('This wallet could not tell who asked, so nothing has been handed back.');
-  }
-  const asked = request.movements;
-  if (
-    (asked === undefined) !== (payments === undefined) ||
-    (payments !== undefined && readPayments(payments, asked!) === null)
-  ) {
-    throw new RecordsKeyRefused(
-      'This wallet did not read the payments the page asked about, so nothing has been handed back.'
-    );
-  }
-  if (readGovernance(holders) === null) {
-    throw new RecordsKeyRefused(
-      'This wallet did not read the approvals the account asks for, so nothing has been handed back.'
-    );
-  }
-  const rolesAsked = request.roles;
-  if (
-    (rolesAsked === undefined) !== (roles === undefined) ||
-    (roles !== undefined && readRoles(roles, rolesAsked!) === null)
-  ) {
-    throw new RecordsKeyRefused(
-      'This wallet did not read the entries of the account the page asked about, so nothing has been handed back.'
-    );
-  }
-  return Object.freeze({
-    schema: HOLDERS_ANSWER_SCHEMA,
-    origin: request.requester.origin,
-    company: request.company,
-    account: request.account,
-    nonce: request.nonce,
-    at,
-    holders: Object.freeze({
-      committee: frozenKeys(holders.committee),
-      threshold: holders.threshold,
-      seats: Object.freeze([...holders.seats]),
-      approvals: holders.approvals,
-      vaultThresholds: Object.freeze(
-        holders.vaultThresholds.map((r) => Object.freeze({ vault: r.vault, threshold: r.threshold }))
-      ),
-      policyBar: holders.policyBar,
-      seatBar: holders.seatBar,
-      adoptedVaults: Object.freeze([...holders.adoptedVaults]),
-      founding: holders.founding,
-      foundingCommittee: frozenKeys(holders.foundingCommittee)
-    }),
-    ...(payments === undefined ? {} : { payments: readPayments(payments, asked!)! }),
-    ...(roles === undefined ? {} : { roles: readRoles(roles, rolesAsked!)! }),
-    ...(indexer === undefined || walletIndexerOf(indexer) === null ? {} : { indexer: walletIndexerOf(indexer)! })
-  });
-}
-
-/** What an answer says about payments, for the entries asked, or null for a shape no wallet writes. */
-const readPayments = (value: unknown, asked: readonly string[]): AccountPaymentFacts | null => {
-  const v = value as Partial<AccountPaymentFacts> | null;
-  if (v === null || typeof v !== 'object' || !Array.isArray(v.held) || !Array.isArray(v.openRounds)) return null;
-  if (v.payKeyCommitment !== null && (typeof v.payKeyCommitment !== 'string' || !HEX64.test(v.payKeyCommitment)))
-    return null;
-  const held = v.held as unknown[];
-  const askedSet = new Set(asked);
-  if (!held.every((e) => typeof e === 'string' && askedSet.has(e)) || new Set(held).size !== held.length) return null;
-  const open = v.openRounds as unknown[];
-  if (!open.every((r) => typeof r === 'string' && HEX64.test(r)) || new Set(open).size !== open.length) return null;
-  /* Every entry held of those asked is one of the entries the record holds, so there are at least as many. */
-  if (!Number.isSafeInteger(v.entries) || (v.entries as number) < held.length) return null;
-  const order = new Map(asked.map((e, i) => [e, i]));
-  const sorted = [...(held as string[])].sort((a, b) => order.get(a)! - order.get(b)!);
-  return Object.freeze({
-    payKeyCommitment: v.payKeyCommitment as string | null,
-    held: Object.freeze(sorted),
-    openRounds: Object.freeze([...(open as string[])].sort()),
-    entries: v.entries as number
-  });
-};
-
-/**
- * What an answer says the account holds under its roles, for the entries asked:
- * every one asked, once, in the order asked, each with thirty-two bytes or
- * null; or null for any other shape.
- */
-const readRoles = (value: unknown, asked: readonly string[]): readonly AccountRoleEntry[] | null => {
-  if (!Array.isArray(value) || value.length !== asked.length) return null;
-  const out: AccountRoleEntry[] = [];
-  for (const [i, e] of (value as unknown[]).entries()) {
-    const entry = e as Partial<AccountRoleEntry> | null;
-    if (entry === null || typeof entry !== 'object' || entry.key !== asked[i]) return null;
-    if (entry.value !== null && (typeof entry.value !== 'string' || !HEX64.test(entry.value))) return null;
-    out.push(Object.freeze({ key: asked[i]!, value: entry.value as string | null }));
-  }
-  return Object.freeze(out);
-};
-
-/** Who holds an account, as the page read the wallet's answer: with the account the wallet read, which is the one asked about. */
-export interface AccountHoldersRead extends AccountHolders {
-  readonly account: AccountAddress;
-}
-
-export type HoldersRead =
-  | {
-      readonly ok: true;
-      readonly holders: AccountHoldersRead;
-      readonly at: number;
-      readonly payments?: AccountPaymentFacts;
-      /** What the account holds under each entry of its map of roles the page asked about, in the order asked. */
-      readonly roles?: readonly AccountRoleEntry[];
-      /** The indexer the wallet said it read through, or null when it said none. */
-      readonly indexer: WalletIndexer | null;
-    }
-  | {
-      readonly ok: false;
-      readonly code: 'not-an-answer' | 'origin-mismatch' | 'nonce-mismatch' | 'other-company';
-      readonly says: string;
-    };
-
-/**
- * **THE PAGE'S SIDE OF A HOLDERS ANSWER.** Every expectation is the page's own:
- * where it is, the nonce it chose, the company and the account it asked about. Nothing in it is signed: what it is worth is that it came from
- * the person's own wallet over this page's own channel.
- */
-export function readHoldersAnswer(
-  message: unknown,
-  expecting: {
-    readonly atOrigin: string;
-    readonly expectingNonce: string;
-    readonly company: CompanyLabel;
-    readonly account: AccountAddress;
-    /** The entries of the account's record of payments the page asked about, when it asked. */
-    readonly movements?: readonly string[];
-    /** The entries of the account's map of roles the page asked about, when it asked. */
-    readonly roles?: readonly string[];
-  }
-): HoldersRead {
-  const body = message as Partial<HoldersAnswer> | null;
-  if (typeof body !== 'object' || body === null || body.schema !== HOLDERS_ANSWER_SCHEMA) {
-    return { ok: false, code: 'not-an-answer', says: 'that is not an answer saying who holds the company.' };
-  }
-  if (body.origin !== expecting.atOrigin) {
-    return {
-      ok: false,
-      code: 'origin-mismatch',
-      says: `this was read for ${String(body.origin)} and arrived at ${expecting.atOrigin}. It is refused.`
-    };
-  }
-  if (body.nonce !== expecting.expectingNonce) {
-    return { ok: false, code: 'nonce-mismatch', says: 'this answers a different request from the one that was sent.' };
-  }
-  if (readCompanyLabel(body.company) !== expecting.company || readAccountAddress(body.account) !== expecting.account) {
-    return {
-      ok: false,
-      code: 'other-company',
-      says: 'this says who holds a different company from the one asked about. It is refused.'
-    };
-  }
-  const holders = readHolders(body.holders);
-  if (holders === null || typeof body.at !== 'number' || !Number.isSafeInteger(body.at)) {
-    return { ok: false, code: 'not-an-answer', says: 'that is not an answer saying who holds the company.' };
-  }
-  let payments: AccountPaymentFacts | undefined;
-  if (expecting.movements === undefined) {
-    if (body.payments !== undefined) {
-      return { ok: false, code: 'not-an-answer', says: 'that answer says what the account paid when nobody asked.' };
-    }
-  } else {
-    const read = readPayments(body.payments, expecting.movements);
-    if (read === null) {
-      return { ok: false, code: 'not-an-answer', says: 'that answer does not say what the account recorded as paid.' };
-    }
-    payments = read;
-  }
-  let roles: readonly AccountRoleEntry[] | undefined;
-  if (expecting.roles === undefined) {
-    if (body.roles !== undefined) {
-      return {
-        ok: false,
-        code: 'not-an-answer',
-        says: 'that answer says what the account holds under its roles when nobody asked.'
-      };
-    }
-  } else {
-    const read = readRoles(body.roles, expecting.roles);
-    if (read === null) {
-      return {
-        ok: false,
-        code: 'not-an-answer',
-        says: 'that answer does not say what the account holds under each of the entries asked about.'
-      };
-    }
-    roles = read;
-  }
-  return {
-    ok: true,
-    holders: Object.freeze({ ...holders, account: expecting.account }),
-    at: body.at,
-    ...(payments === undefined ? {} : { payments }),
-    ...(roles === undefined ? {} : { roles }),
-    indexer: walletIndexerOf(body.indexer)
   };
 }

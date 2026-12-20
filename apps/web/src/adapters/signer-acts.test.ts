@@ -1,9 +1,15 @@
 // @vitest-environment jsdom
-import { aViewOf } from './page-view.test-support.js';
+import type * as keyringModule from 'vaults-web-shared/keyring.js';
+import type * as serviceTransportModule from 'vaults-web-shared/service-transport.js';
 import { describe, expect, it, vi } from 'vitest';
+
+import type * as filingJudgeModule from './filing-judge.js';
+import { aViewOf } from './page-view.test-support.js';
 import { ACT_REFUSAL } from './refusals.js';
+import type * as sessionModule from './session.js';
 import type { SignerAct, SignerActed, SignerWhy } from './signer-acts.js';
 
+const LABEL = `co_${'c1'.repeat(32)}`;
 /*
  * THE SIGNERS PAGE'S TWO WALLET ACTS: what is asked of the wallet for an approval and for finishing an addition, what the page
  * does before it asks, and what the wallet's stops come to.
@@ -12,18 +18,18 @@ const kr = vi.hoisted(() => ({
   user: { id: 'u1' } as { id: string } | null,
   acts: [] as Record<string, string>[],
   ended: { of: 'done', steps: 1, relayed: 0 } as unknown,
-  named: { companyLabel: 'label-1', contractAddress: 'c0'.repeat(32) } as unknown,
+  named: { companyLabel: `co_${'c1'.repeat(32)}`, contractAddress: 'c0'.repeat(32) } as unknown,
   calls: 0,
   throws: null as Error | null
 }));
 /* The page's own judges and view, kept as one module across each load of the adapter, so a view a test opens is the one the adapter reads. */
 vi.mock('./filing-judge.js', async (real) => ({
-  ...(await real<typeof import('./filing-judge.js')>())
+  ...(await real<typeof filingJudgeModule>())
 }));
 vi.mock('vaults-web-shared/keyring.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/keyring.js')>()),
+  ...(await real<typeof keyringModule>()),
   currentUser: () => kr.user,
-  forgetLocally: () => {},
+  forgetLocally: () => undefined,
   resumeSession: async () => null,
   actOnACompanyInTheWallet: async (intent: Record<string, string>) => {
     kr.calls += 1;
@@ -34,7 +40,7 @@ vi.mock('vaults-web-shared/keyring.js', async (real) => ({
 }));
 vi.mock('vaults-web-shared/service-transport.js', async (real) =>
   (await import('./service-in-memory.test-support.js')).withTheView({
-    ...(await real<typeof import('vaults-web-shared/service-transport.js')>()),
+    ...(await real<typeof serviceTransportModule>()),
     api: async () => kr.named
   })
 );
@@ -79,7 +85,7 @@ describe('approving a signer invited by address', () => {
       {
         name: m.SIGNER_ACT.approve,
         record: 'acc_Company00001',
-        company: 'label-1',
+        company: LABEL,
         account: 'c0'.repeat(32),
         proposal: 'prop_0001',
         kind: 'add-signer',
@@ -142,7 +148,7 @@ describe('finishing the addition of a signer', () => {
       {
         name: m.SIGNER_ACT.admit,
         record: 'acc_Company00001',
-        company: 'label-1',
+        company: LABEL,
         account: 'c0'.repeat(32),
         signer: 'sgn_2',
         personName: 'Sam'
@@ -205,7 +211,7 @@ describe('before either act reaches the wallet', () => {
       why: ACT_REFUSAL.didNotFinish
     });
     expect(kr.calls).toBe(0);
-    kr.named = { companyLabel: 'label-1', contractAddress: 'c0'.repeat(32) };
+    kr.named = { companyLabel: LABEL, contractAddress: 'c0'.repeat(32) };
     kr.throws = new TypeError('fetch failed');
     expect(await m.approveSigner('u1', aViewOf('acc_Company00001'), INVITED)).toEqual({
       of: 'refused',
@@ -219,7 +225,7 @@ describe('before either act reaches the wallet', () => {
     vi.resetModules();
     vi.stubEnv('VITE_WALLET_ORIGIN', 'http://wallet.localhost:5180');
     vi.doMock('./session.js', async (real) => ({
-      ...(await real<typeof import('./session.js')>()),
+      ...(await real<typeof sessionModule>()),
       ACCOUNT_ORIGIN: ''
     }));
     kr.calls = 0;

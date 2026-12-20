@@ -1,15 +1,12 @@
-/*
- * A PERSON'S PRIVATE REGISTRY, AS THE CHAIN WOULD HOLD IT, for the tests of the find and of the pin put back from it.
- * Registries and accounts are real ledger contract states holding made-up keys behind real key-file headers, judged
- * against a released list of those keys; entries are sealed with the person's own registry keys; each account's seats
- * are the leaves the person's words make. Nothing here is read from a network.
- */
+/* A person's private registry as the chain would hold it, for the tests of the find and of the pin put back from it:
+ * real contract states holding made-up keys, entries sealed with the person's own registry keys, nothing from a network. */
 import * as L from '@midnightntwrk/ledger-v9';
 import { sha256 } from '@noble/hashes/sha2.js';
 import type { Identity } from 'midnight-identity/keys/derivation';
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
-import { sealEntry, tagAt, type RegistryEntry } from 'midnight-identity/profile/private-registry';
+import { type RegistryEntry, sealEntry, tagAt } from 'midnight-identity/profile/private-registry';
 import type { ReleasedVersion } from 'midnight-identity/wallet/released-versions';
+
 import type { Hex } from '../../../../src/core/crypto.js';
 import { MidnightCommitments } from '../../../../src/midnight/commitments.js';
 import { seatAt } from '../keyring/seat-at.js';
@@ -87,6 +84,7 @@ export const entryFor = (label: CompanyLabel, account: string, n = 0): RegistryE
 /** Who holds an account with `seats`, as the chain answers it. */
 export const holding = (seats: readonly string[]): HoldersOnChain => ({
   of: 'read',
+  foundingSealed: false,
   holders: {
     committee: [],
     threshold: 1,

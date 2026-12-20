@@ -11,39 +11,57 @@ import type {
   Signaturish,
   Transaction
 } from '@midnightntwrk/ledger-v9';
-import { SIGNER_LEAVES_FIELD } from 'midnight-identity/profile/account-state';
 
+import ACCOUNT_INFO from '../../../contracts/managed/compiler/contract-info.json' with { type: 'json' };
 import type { Hex } from '../../../src/core/crypto.js';
 import { vouchedFreshOf, vouchedRefusal } from '../../../src/midnight/record-tree.js';
 import { NO_LEG } from '../../../src/midnight/spending-policy-record.js';
-import { OPEN_PROPOSALS_FIELD } from './account-anchors-read.js';
 import { bytesOf, hexOf } from './governance-payload.js';
 import type { GovernedCallDeps } from './governed-call-builder.js';
+import { fieldAt, fieldPathsOf } from './ledger-field-paths.js';
 
 /**
  * One call to the account as its transaction carries it: the circuit, the proposals it raised (found not open by its own
- * check, then written) and closed, and the signer leaves it seated; writing over an open proposal raises nothing.
+ * check, then written) and closed, the signer leaves it seated and removed, and the keys it wrote under `signerRoles`.
  */
 export interface CallOnTheAccount {
   readonly entryPoint: string;
   readonly opened: ReadonlySet<string>;
   readonly closed: ReadonlySet<string>;
   readonly seated: ReadonlySet<string>;
+  readonly unseated: ReadonlySet<string>;
+  readonly marked: ReadonlySet<string>;
 }
 
 type AccountOp = Op<AlignedValue>;
 
 /* The bytes of an aligned value of one atom, or null for any other shape. The ledger drops an atom's trailing zero bytes. */
 const atomOf = (v: AlignedValue): Uint8Array | null => (v.value.length === 1 ? v.value[0]! : null);
-/* Whether `op` indexes one field of the account's public state: to write it (`pushPath`), or to read it. */
-const isFieldOfTheAccount = (op: AccountOp | undefined, writing: boolean, at: number): boolean => {
-  if (typeof op !== 'object' || !('idx' in op) || op.idx.pushPath !== writing || op.idx.path.length !== 1) return false;
-  const key = op.idx.path[0]!;
-  const field = key.tag === 'value' ? atomOf(key.value) : null;
-  return field !== null && field.length <= 1 && (field[0] ?? 0) === at;
+/* Every field of the compiled account, by the path its contract-info gives it. */
+const ACCOUNT_FIELDS = fieldPathsOf(ACCOUNT_INFO);
+
+/* The steps of an operation's path while they are field places; a map's key ends them. */
+const stepsOf = (op: Extract<AccountOp, { idx: unknown }>): number[] => {
+  const steps: number[] = [];
+  for (const key of op.idx.path) {
+    const step = key.tag === 'value' ? atomOf(key.value) : null;
+    if (step === null || step.length > 1) break;
+    steps.push(step[0] ?? 0);
+  }
+  return steps;
 };
-const isOpenProposalsField = (op: AccountOp | undefined, writing: boolean): boolean =>
-  isFieldOfTheAccount(op, writing, OPEN_PROPOSALS_FIELD);
+
+// The field an operation selects from the state's root, or null; a write after a swap is a kernel operation on the
+// call's context. Throws for a root path that leads to no field, so it is never read as another field's.
+const fieldSelectedBy = (program: readonly AccountOp[], i: number, writing: boolean): string | null => {
+  const op = program[i];
+  if (typeof op !== 'object' || !('idx' in op) || op.idx.pushPath !== writing) return null;
+  const before = program[i - 1];
+  const fromTheRoot = writing
+    ? typeof before !== 'object' || !('idx' in before || 'swap' in before)
+    : typeof before === 'object' && 'dup' in before && before.dup.n === 0;
+  return fromTheRoot ? (fieldAt(ACCOUNT_FIELDS, stepsOf(op))?.name ?? null) : null;
+};
 const proposalKeyOf = (op: AccountOp | undefined): string | null => {
   if (typeof op !== 'object' || !('push' in op) || op.push.storage || op.push.value.tag !== 'cell') return null;
   const bytes = atomOf(op.push.value.content);
@@ -78,18 +96,23 @@ const callOnTheAccount = (call: ContractCall<Proofish>): CallOnTheAccount => {
   const opened = new Set<string>();
   const closed = new Set<string>();
   const seated = new Set<string>();
+  const unseated = new Set<string>();
+  const marked = new Set<string>();
   /* The identities this call found not open, by its own membership check. */
   const notOpen = new Set<string>();
   for (const part of [call.guaranteedTranscript, call.fallibleTranscript]) {
     const program = part?.program ?? [];
-    program.forEach((op, i) => {
-      if (isFieldOfTheAccount(op, true, SIGNER_LEAVES_FIELD)) {
-        const leaf = proposalKeyOf(program[i + 1]);
-        if (leaf !== null && opIs(program[i + 2], 'push') && opIs(program[i + 3], 'ins')) seated.add(leaf);
+    program.forEach((_, i) => {
+      const written = fieldSelectedBy(program, i, true);
+      if (written === 'signerLeaves' || written === 'signerRoles') {
+        const key = proposalKeyOf(program[i + 1]);
+        if (key !== null && opIs(program[i + 2], 'push') && opIs(program[i + 3], 'ins'))
+          (written === 'signerLeaves' ? seated : marked).add(key);
+        else if (key !== null && written === 'signerLeaves' && opIs(program[i + 2], 'rem')) unseated.add(key);
         return;
       }
-      const reading = isOpenProposalsField(op, false);
-      if (!reading && !isOpenProposalsField(op, true)) return;
+      const reading = fieldSelectedBy(program, i, false) === 'proposals';
+      if (!reading && written !== 'proposals') return;
       const id = proposalKeyOf(program[i + 1]);
       if (id === null) return;
       if (reading) {
@@ -98,7 +121,7 @@ const callOnTheAccount = (call: ContractCall<Proofish>): CallOnTheAccount => {
       else if (opIs(program[i + 2], 'push') && opIs(program[i + 3], 'ins') && notOpen.has(id)) opened.add(id);
     });
   }
-  return { entryPoint: entryPointOf(call), opened, closed, seated };
+  return { entryPoint: entryPointOf(call), opened, closed, seated, unseated, marked };
 };
 
 /**
@@ -159,11 +182,15 @@ export interface RoundOnChain {
    * carried out at one more approval for each removal.
    */
   readonly outrun?: true;
+  /** Open, a change to the company, and past its deadline or too near it for an approval sent now to reach the chain. */
+  readonly expired?: true;
   /**
    * How many signers were removed or replaced since it was raised, when any were: a run is charged or paid only at its
    * hold's `needed` (or its vault's bar now, if higher) plus this many.
    */
   readonly removals?: number;
+  /** A change to the company, read with the seat bar: the anchored head and the seat bar at the end of the block that raised it. */
+  readonly atRaise?: { readonly head: string; readonly seatBar: number };
   /** Asked with a seat: the account's latest state holds that seat's approval marker for it. The account then refuses the seat's approve. */
   readonly approvedHere?: boolean;
   /** Asked with a seat, while held: its hold carries the withdraw key that seat makes, so that seat raised it. */
@@ -178,17 +205,22 @@ export const PROPOSAL_CLOSING_CIRCUITS: readonly string[] = Object.freeze([
   'adopt',
   'approveVaultChange',
   'cancel',
-  'closeExpiredRun',
+  'closeDeadProposal',
+  'grantHelper',
+  'recordBatchFromVault',
+  'recordPaymentFromVault',
   'recoverAnchor',
   'removeSignerAndSetThreshold',
   'reseatSigner',
-  'retireVault',
-  'sealPayKey',
+  'revokeGrant',
+  'rotateCompanyKeys',
   'seatInvited',
+  'setBrake',
   'setPolicy',
   'setPolicyBar',
   'setThreshold',
-  'setVaultThreshold'
+  'setVaultThreshold',
+  'vaultGovernance'
 ]);
 
 export interface VouchedRunOnTheWire {
@@ -241,50 +273,64 @@ export interface VouchingRun {
   readonly at: number;
 }
 
+/** The account's circuits that use a leaf of an approved run, and close it at its last. */
+const LEAF_USING_CIRCUITS: ReadonlySet<string> = new Set([
+  'approveVaultChange',
+  'recordBatchFromVault',
+  'recordPaymentFromVault'
+]);
+
+/** One step of the account's history, as `vouchingRunsIn` reads it. */
+export interface HistoryStep {
+  readonly state: Uint8Array;
+  readonly block: { readonly height: number; readonly at: number };
+  readonly entryPoint?: string;
+  readonly succeeded?: boolean;
+  readonly raw?: Uint8Array;
+}
+
 /**
- * Every run whose approvals vouch for what it was raised over, oldest first: charged or paid, kept only where the last
- * state showing it so counts the approvals the account's `runApprovalsNeeded` gives for it.
+ * Every run whose approvals vouch for what it was raised over, oldest first, as the last state showing it charged or
+ * paid counts them; a run closed by its last leaf is counted as the last state that held it open, by the call that closed it.
  */
 export function vouchingRunsIn(
-  deps: Pick<GovernedCallDeps, 'accountPure' | 'accountLedger' | 'runtimeState'>,
-  steps: readonly { readonly state: Uint8Array; readonly block: { readonly height: number; readonly at: number } }[]
+  deps: Pick<GovernedCallDeps, 'accountPure' | 'accountLedger' | 'runtimeState'> & {
+    readonly ledger?: TransactionReader;
+  },
+  steps: readonly HistoryStep[],
+  account: string
 ): VouchingRun[] {
-  const P = deps.accountPure;
-  if (
-    deps.accountLedger === undefined ||
-    P.clearedMark === undefined ||
-    P.paidFromMark === undefined ||
-    P.removalCountKey === undefined ||
-    P.runApprovalsNeeded === undefined
-  ) {
+  const neededFor = deps.accountPure.runApprovalsNeeded;
+  if (deps.accountLedger === undefined || neededFor === undefined) {
     throw new Error(
       "this device was not given the account's reader, so which runs vouch for the company's records was not read. Reload the page"
     );
   }
-  const cleared = hexOf(P.clearedMark());
-  const paidFrom = hexOf(P.paidFromMark());
-  const removalKey = P.removalCountKey();
-  const neededFor = P.runApprovalsNeeded;
-  /* The last state showing each run marked, and whether it counted enough approvals then. */
+  /* The last state showing each run paid or charged, and whether it counted enough approvals then. */
   const last = new Map<string, { readonly vouches: boolean; readonly height: number; readonly at: number }>();
+  /* Whether each run held the account's count of approvals in the last state that held it open. */
+  const counted = new Map<string, boolean>();
   let height = Number.NaN;
   for (const step of steps) {
+    if (step.succeeded === true && step.raw !== undefined && LEAF_USING_CIRCUITS.has(step.entryPoint ?? '')) {
+      for (const call of callsOnTheAccountIn(deps, step.raw, account)) {
+        if (!LEAF_USING_CIRCUITS.has(call.entryPoint)) continue;
+        for (const id of call.closed) {
+          last.set(id, { vouches: counted.get(id) === true, height: step.block.height, at: step.block.at });
+        }
+      }
+    }
     /* One state per block: every step of a block shows the state after the whole block. */
     if (step.block.height === height) continue;
     height = step.block.height;
     const view = deps.accountLedger(deps.runtimeState.deserialize(step.state).data);
-    const removals = view.proposalHolds.member(removalKey)
-      ? BigInt(view.proposalHolds.lookup(removalKey).removals)
-      : 0n;
-    for (const [id, change] of view.openProposals) {
-      const hold = view.proposalHolds.member(id) ? view.proposalHolds.lookup(id) : null;
-      const marked = hexOf(change) === cleared || (hold !== null && hexOf(hold.runHold.placedBy) === paidFrom);
-      if (!marked) continue;
-      const approvals = view.approvalCounts.member(id) ? BigInt(view.approvalCounts.lookup(id)) : 0n;
-      const vouches =
-        hold !== null &&
-        approvals >= BigInt(neededFor(BigInt(hold.needed), BigInt(view.threshold), removals, BigInt(hold.removals)));
-      last.set(hexOf(id), { vouches, height: step.block.height, at: step.block.at });
+    for (const [id, record] of view.proposals) {
+      if (!view.proposalState.member(id)) continue;
+      const needed = neededFor(record.needed, view.threshold, view.removals, record.removals);
+      const vouches = view.approvalCounts.lookup(id).read() >= needed;
+      counted.set(hexOf(id), vouches);
+      const marked = view.proposalState.lookup(id).charged || view.uses.lookup(id).read() > 0n;
+      if (marked) last.set(hexOf(id), { vouches, height: step.block.height, at: step.block.at });
     }
   }
   return [...last]
@@ -298,11 +344,10 @@ export function vouchingRunsIn(
  * newest state of the account's history, never from a list the service or the records give.
  */
 export function runsOutrunIn(
-  deps: Pick<GovernedCallDeps, 'accountPure' | 'accountLedger' | 'runtimeState'>,
+  deps: Pick<GovernedCallDeps, 'accountLedger' | 'runtimeState'>,
   steps: readonly { readonly state: Uint8Array }[]
 ): Record<string, number> {
-  const removalKey = deps.accountPure.removalCountKey?.();
-  if (deps.accountLedger === undefined || removalKey === undefined) {
+  if (deps.accountLedger === undefined) {
     throw new Error(
       "this device was not given the account's reader, so the runs open on the chain were not read. Reload the page"
     );
@@ -310,11 +355,10 @@ export function runsOutrunIn(
   const newest = steps[steps.length - 1];
   if (newest === undefined) return {};
   const view = deps.accountLedger(deps.runtimeState.deserialize(newest.state).data);
-  const now = view.proposalHolds.member(removalKey) ? BigInt(view.proposalHolds.lookup(removalKey).removals) : 0n;
   const out: Record<string, number> = {};
-  for (const [id] of view.openProposals) {
-    if (!view.runWindow.member(id) || !view.proposalHolds.member(id)) continue;
-    const since = now - BigInt(view.proposalHolds.lookup(id).removals);
+  for (const [id, record] of view.proposals) {
+    if (!view.proposalState.member(id)) continue;
+    const since = view.removals - record.removals;
     if (since >= 0n && since <= BigInt(Number.MAX_SAFE_INTEGER)) out[hexOf(id)] = Number(since);
   }
   return out;

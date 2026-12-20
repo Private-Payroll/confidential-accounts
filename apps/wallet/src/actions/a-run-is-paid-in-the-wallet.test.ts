@@ -200,7 +200,7 @@ const RAISED = (leg = LEG, form?: LedgerForm): PayrollRun => ({
       leaves: [],
       facts: [],
       runId: `run_1:${leg}`,
-      epoch: 0,
+      payKeyEpoch: 0,
       vault: VAULT,
       opensAt: BigInt(NOW - 60),
       closesAt: BigInt(NOW + 86_400),
@@ -212,6 +212,8 @@ const RAISED = (leg = LEG, form?: LedgerForm): PayrollRun => ({
           vault: VAULT,
           opensAt: BigInt(NOW - 60),
           closesAt: BigInt(NOW + 86_400),
+          payKeyEpoch: 0,
+          leaves: [],
           proposalId: 'prp_retry',
           proposedBy: 's1',
           at: 'now'
@@ -305,9 +307,12 @@ const reachOf = () =>
         indexer: { indexerUri: 'https://indexer.wallet.example', indexerWsUri: 'wss://indexer.wallet.example' },
         callState: async () => ({ blockHash: 'b'.repeat(64), accountState: 'AS', parameters: 'PP' }),
         /* The account's record of payments, as the wallet's own indexer reads it: the entries it holds. */
-        payments: async (_a: string, _l: string, entries: string[]) => ({
-          payKeyCommitment: null,
+        payments: async () => (entries: readonly string[]) => ({
+          payKeyCommitments: [],
+          payKeyLinks: [],
+          payKeyWraps: [],
           held: entries.filter((e) => t.held.includes(e)),
+          heldBefore: [],
           openRounds: [],
           entries: entries.length
         }),
@@ -520,7 +525,7 @@ describe('NOTHING IS SENT UNTIL THE RUN IS THE ONE SHOWN, AT ITS BAR AND INSIDE 
     expect((await stopped(intent())).key).toBe('act.pay-run.why.not-raised');
     t.standing = { held: 'closed', approvals: 0, closedBy: ['cancel'] };
     expect((await stopped(intent())).key).toBe('act.pay-run.why.withdrawn');
-    t.standing = { held: 'closed', approvals: 0, closedBy: ['closeExpiredRun'] };
+    t.standing = { held: 'closed', approvals: 0, closedBy: ['closeDeadProposal'] };
     expect((await stopped(intent())).key).toBe('act.pay-run.why.closed');
     expect(t.calls).not.toContain('pay');
   });

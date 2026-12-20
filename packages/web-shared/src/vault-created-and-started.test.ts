@@ -1,47 +1,54 @@
-import { START_STOP } from './vault-start-stops.js';
-import { anUnsetNewerSecret } from './vault-operation.test-support.js';
-import { START_READ_STOP, VaultNotTheCompanys, VaultStartOwed } from './vault-start-stops.js';
-import { type SecretReaderSources } from './vault-doors.js';
-import { type VaultService } from './vault-service.js';
-import { createCompanyVault } from './vault-created-and-started.js';
-import { type Hex, toHex } from '../../../src/core/crypto.js';
-import { ReadRanOutOfTime, SERVICE_READ_BOUND_MS } from './read-bound.js';
-import { type SealedCompanyRecord, signCompanyFiling } from '../../../src/midnight/sealed-record-wire.js';
-import { type VaultBuilderClient, type VaultOnChainOnTheWire } from './vault-worker-client.js';
-import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
-import { openNonceSecrets, recordsKeypairFrom, startNonceSecret } from '../../../src/midnight/company-nonce-secret.js';
-import { describe, expect, it } from 'vitest';
 import { identityFromSecret } from 'midnight-identity';
-import { openVaultInfo, sealVaultInfo } from '../../../src/midnight/vault-info-record.js';
-import { proposalsKeptInATest } from './a-vaults-start-proposals.test-support.js';
-import { recordsReaderOf } from './deposit-on-device.js';
-import { sealSecretCopy } from '../../../src/midnight/sealed-secret-copy.js';
+import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
 import { signRecordsKey } from 'midnight-identity/profile/records-key';
+import { describe, expect, it } from 'vitest';
+
+import { type Hex, toHex } from '../../../src/core/crypto.js';
+import { messageOf } from '../../../src/core/what-was-thrown.js';
+import { openNonceSecrets, startNonceSecret } from '../../../src/midnight/company-nonce-secret.js';
+import { sealSecretCopy } from '../../../src/midnight/on-chain-seal.js';
+import { type SealedCompanyRecord, signCompanyFiling } from '../../../src/midnight/sealed-record-wire.js';
+import { openVaultInfo, sealVaultInfo } from '../../../src/midnight/vault-info-record.js';
+import { type SealedPool } from '../../../src/midnight/vault-pool.js';
+import { aSeat, readerOf } from '../../../src/testing/a-seat-that-opens-its-own-copy.js';
+import { proposalsKeptInATest } from './a-vaults-start-proposals.test-support.js';
+import { ReadRanOutOfTime, SERVICE_READ_BOUND_MS } from './read-bound.js';
+import { createCompanyVault } from './vault-created-and-started.js';
+import { type SecretKeptHere, type SecretReaderSources } from './vault-doors.js';
 import {
   ACCOUNT,
+  ADA,
   ADAS,
-  CURRENT_CHAIN,
-  LABEL,
-  type TestView,
-  VAULT,
+  anUnsetNewerSecret,
   aServiceThatLies,
-  adasDirectory,
   builder,
   chains,
   committee,
+  CURRENT_CHAIN,
   filedAlready,
   held,
+  LABEL,
   newestSecretIn,
   pacing,
   readOnTheDevice,
+  sealingKeysOf,
   serviceFrom,
+  standIn,
   startDoors,
+  type TestView,
   theServiceNeverAsked,
+  VAULT,
   view,
   walletKey,
   walletRead,
   walletReadsTheVault
 } from './vault-operation.test-support.js';
+import { type DirectoryHere } from './vault-page-doors.js';
+import { type SecretRunOnTheWire } from './vault-secret-built.js';
+import { type VaultService } from './vault-service.js';
+import { START_STOP } from './vault-start-stops.js';
+import { START_READ_STOP, VaultNotTheCompanys, VaultStartOwed } from './vault-start-stops.js';
+import { type VaultBuilderClient, type VaultOnChainOnTheWire } from './vault-worker-client.js';
 
 describe('CREATING A VAULT', () => {
   const create = (
@@ -53,7 +60,7 @@ describe('CREATING A VAULT', () => {
   ) =>
     createCompanyVault(
       { ...pacing, ...walletReadsTheVault, ...doors, account: ACCOUNT, service, builder: builder(log), ...over },
-      resume as never
+      resume
     );
 
   it("IS BUILT HELD BY THE COMPANY'S COMMITTEE, SENT, READ AS IT WAS BORN, AND STARTED - WITH NO TEMPORARY KEY AND NO HAND-OVER", async () => {
@@ -69,7 +76,8 @@ describe('CREATING A VAULT', () => {
       `build vault held by ${walletKey(0x11).slice(0, 2)} at 1`,
       'sent deploy',
       "read the deploy at the wallet's indexer against 1 key(s)",
-      /* The start reads both contracts at one block here, before the adoption and again with the secret read back. */
+      /* The start reads both contracts at one block here: before the adoption, for the seats' sealing keys, and with the secret read back. */
+      'read the block here',
       'read the block here',
       'read the block here'
     ]);
@@ -106,9 +114,7 @@ describe('CREATING A VAULT', () => {
         }
       })
     };
-    const service = serviceFrom([held], log, {
-      keys: async () => ({ committee: null, why: 'not everybody has given a key.', readers: [] })
-    });
+    const service = serviceFrom([held], log);
     await create(startDoors(), service, log, board).catch(() => undefined);
     /*
      * RED WHEN: the committee a vault is born held by is the service's, or is compared with the service's or the roster's -
@@ -126,7 +132,7 @@ describe('CREATING A VAULT', () => {
       ],
       threshold: 2
     };
-    const service = serviceFrom([], log, { keys: async () => ({ committee: twice, why: null, readers: [] }) });
+    const service = serviceFrom([], log);
     const wallet = {
       onChain: async (v: string) => ({ holders: { ...(await walletReadsTheVault.onChain(v)).holders, ...twice } })
     };
@@ -261,6 +267,7 @@ describe('CREATING A VAULT', () => {
     expect(log).toEqual([
       "read the deploy at the wallet's indexer against 1 key(s)",
       'read the block here',
+      'read the block here',
       'read the block here'
     ]);
   });
@@ -324,6 +331,7 @@ describe('CREATING A VAULT', () => {
       expect(log.filter((l) => l.startsWith('the wallet') || l.startsWith('read the block'))).toEqual([
         "the wallet's indexer does not show it yet",
         "the wallet's indexer does not show it yet",
+        'read the block here',
         'read the block here',
         'read the block here'
       ]);
@@ -436,7 +444,7 @@ describe('CREATING A VAULT', () => {
       expect(done).toEqual({ vault: VAULT, state: 'started' });
       expect(ranOut).toBe(1);
       /* RED WHEN: the read that ran out is not asked again: the one read is tried twice, the others once. */
-      expect(reads).toBe(3);
+      expect(reads).toBe(4);
       expect(asked).toEqual([]);
     });
 
@@ -633,21 +641,24 @@ describe('CREATING A VAULT', () => {
      * The vault as this device reads it, with what the read says of the circuits; the company's account's are said only
      * when the read names the account, as the worker says them.
      */
-    const readingCircuits = (log: string[], said: { circuits?: unknown; accountCircuits?: unknown }) => ({
+    type Chain = Extract<VaultOnChainOnTheWire, { onChain: true }>;
+    /** What a test makes the read say of the circuits; `undefined` is a read that does not say. */
+    type Said = { circuits?: Chain['circuits'] | undefined; accountCircuits?: Chain['accountCircuits'] | undefined };
+    const readingCircuits = (log: string[], said: Said) => ({
       ...builder(log),
       vaultOnChain: async (i: Parameters<VaultBuilderClient['vaultOnChain']>[0]) => {
-        const { accountCircuits, ...read } = (await readOnTheDevice(i)) as VaultOnChainOnTheWire & {
-          accountCircuits?: unknown;
-        };
+        const whole = await readOnTheDevice(i);
+        if (!whole.onChain) return whole;
+        const { accountCircuits, ...read } = whole;
         const circuits = 'circuits' in said ? { circuits: said.circuits } : {};
         const account =
           i.account === undefined
             ? {}
             : { accountCircuits: 'accountCircuits' in said ? said.accountCircuits : accountCircuits };
-        return { ...read, ...circuits, ...account } as never;
+        return standIn<VaultOnChainOnTheWire>({ ...read, ...circuits, ...account });
       }
     });
-    const starting = (log: string[], said: { circuits?: unknown; accountCircuits?: unknown }) =>
+    const starting = (log: string[], said: Said) =>
       filedAlready().then((doors) =>
         create(doors, serviceFrom([held], log), log, { builder: readingCircuits(log, said) }, VAULT).catch((x) => x)
       );
@@ -760,14 +771,14 @@ describe('CREATING A VAULT', () => {
     ).catch((x: Error) => x);
     /* RED WHEN: a start opens the pool or sets a secret for a vault the service's rows say was adopted and the account's own set does not hold. */
     expect(e).toBeInstanceOf(VaultStartOwed);
-    expect((e as Error).message).toMatch(/not one your company's account has adopted/);
+    expect(messageOf(e)).toMatch(/not one your company's account has adopted/);
     expect(await doors.records('nonce-secret').versions(VAULT)).toEqual(before);
   });
 
   it('THE CHAIN WINS IN A START: A NEWER SECRET THE VAULT NEVER TOOK IS PASSED OVER, AND THE ONE IT HOLDS IS FILED AGAIN AS THE NEWEST', async () => {
     const log: string[] = [];
     const doors = await filedAlready();
-    const theVaults = await anUnsetNewerSecret(doors.records, doors.me.companyKey);
+    const theVaults = await anUnsetNewerSecret(doors.records);
     const b = { ...builder(log), secretIsTheVaults: async (i: { secret: string }) => i.secret === theVaults };
     await expect(
       createCompanyVault(
@@ -784,25 +795,25 @@ describe('CREATING A VAULT', () => {
     ).resolves.toEqual({ vault: VAULT, state: 'started' });
     /* RED WHEN: a start ends with the records' newest secret one the vault does not hold, so every deposit and payment after it refuses. */
     const newest = (await doors.records('nonce-secret').get(VAULT))!;
-    expect([newest.version, newestSecretIn(newest, doors.me.companyKey)]).toEqual([3, theVaults]);
+    expect([newest.version, newestSecretIn(newest)]).toEqual([3, theVaults]);
   });
 
   it('A START OVER A VAULT WHOSE SECRET IS SET FILES THE ONE THIS WALLET KEPT, WHEN THE CHAIN SHOWS IT, AND MAKES NONE AFRESH', async () => {
     const log: string[] = [];
     const setOnChain = view({ heldByCommittee: true, nonceCommitment: '5c'.repeat(32) });
-    const keptMap = new Map<string, unknown>();
-    const kept = {
-      keep: async (v: string, p: unknown) => {
+    const keptMap = new Map<string, SealedPool>();
+    const kept: SecretKeptHere = {
+      keep: async (v, p) => {
         keptMap.set(v, p);
       },
-      held: async (v: string) => (keptMap.get(v) ?? null) as never,
-      drop: async (v: string) => {
+      held: async (v) => keptMap.get(v) ?? null,
+      drop: async (v) => {
         keptMap.delete(v);
       }
     };
-    const made = startNonceSecret(VAULT, [recordsReaderOf(new Uint8Array(32).fill(4))]);
+    const made = startNonceSecret(VAULT, [readerOf(ADA)]);
     await kept.keep(VAULT, made);
-    const theVaults = newestSecretIn(made, new Uint8Array(32).fill(4));
+    const theVaults = newestSecretIn(made);
     /* The filing was withheld: the records hold nothing; the chain shows the kept secret. */
     const doors = startDoors();
     const b = { ...builder(log), secretIsTheVaults: async (i: { secret: string }) => i.secret === theVaults };
@@ -816,12 +827,12 @@ describe('CREATING A VAULT', () => {
           account: ACCOUNT,
           service: serviceFrom([setOnChain], log),
           builder: b,
-          secretKeptHere: kept as never
+          secretKeptHere: kept
         },
         VAULT
       )
     ).resolves.toEqual({ vault: VAULT, state: 'started' });
-    expect(newestSecretIn((await doors.records('nonce-secret').get(VAULT))!, doors.me.companyKey)).toBe(theVaults);
+    expect(newestSecretIn((await doors.records('nonce-secret').get(VAULT))!)).toBe(theVaults);
     /* RED WHEN: a second device, which kept nothing, makes a fresh secret over it. */
     const second = startDoors();
     const e = await createCompanyVault(
@@ -836,7 +847,7 @@ describe('CREATING A VAULT', () => {
       VAULT
     ).catch((x) => x);
     expect(e).toBeInstanceOf(VaultStartOwed);
-    expect((e as Error).message).toMatch(/already holds a secret[^]*on the device whose wallet made it/);
+    expect(messageOf(e)).toMatch(/already holds a secret[^]*on the device whose wallet made it/);
     expect(await second.records('nonce-secret').get(VAULT)).toBeNull();
   });
 
@@ -845,14 +856,23 @@ describe('CREATING A VAULT', () => {
     const log: string[] = [];
     const service = serviceFrom([held], log);
     const doors = startDoors();
-    /* The seats the directory believes now name a reader the filed secret is not wrapped to. */
+    /* The seats this signer's wallet reads now name one the filed secret is not sealed to. */
+    const another = aSeat(0x5c);
     const secretReaders = {
       ...doors.secretReaders,
-      directory: async () => ({ ...(await adasDirectory()), readers: ['5c'.repeat(32)] })
+      read: async () => walletRead(committee.committee[0]!, undefined, [ADA.seat, another.seat])
     };
-    await doors.records('nonce-secret').put(VAULT, startNonceSecret(VAULT, [recordsReaderOf(doors.me.companyKey)]));
+    await doors.records('nonce-secret').put(VAULT, startNonceSecret(VAULT, [readerOf(ADA)]));
     const e = await createCompanyVault(
-      { ...pacing, ...walletReadsTheVault, ...doors, secretReaders, account: ACCOUNT, service, builder: builder(log) },
+      {
+        ...pacing,
+        ...walletReadsTheVault,
+        ...doors,
+        secretReaders,
+        account: ACCOUNT,
+        service,
+        builder: { ...builder(log), sealingKeys: sealingKeysOf(ADA, another) }
+      },
       VAULT
     ).catch((x) => x);
     expect(e.name).toBe('VaultStartOwed');
@@ -866,8 +886,9 @@ describe('CREATING A VAULT', () => {
    * approves the run that sets the first secret, its own key must be on that list and its own copy must open.
    */
   describe("THIS SIGNER'S OWN COPY IS CHECKED BEFORE THE FIRST SECRET RUN IS RAISED OR APPROVED", () => {
+    type Copy = { reader: string; parts: string[]; path: never[] };
     const unset =
-      (copies: Array<{ reader: string; parts: string[]; path: never[] }>) =>
+      (copies: Copy[]) =>
       (log: string[]): VaultBuilderClient => ({
         ...builder(log),
         governedCall: async () => {
@@ -921,26 +942,27 @@ describe('CREATING A VAULT', () => {
           },
           ...(i.secret === undefined
             ? {}
-            : { run: { root: 'b5'.repeat(32), payees: '1', asset: 'b6'.repeat(32), copies } as never })
+            : {
+                run: standIn<SecretRunOnTheWire>({ root: 'b5'.repeat(32), payees: '1', asset: 'b6'.repeat(32), copies })
+              })
         })
       });
+    /* Another seat the company's record of the secret is sealed to. */
+    const another = aSeat(9);
     const press = async (
       readers: (mine: string) => string[],
-      copiesOf: (mine: string, secret: string) => Array<{ reader: string; parts: string[]; path: never[] }>,
+      copiesOf: (mine: string, secret: string) => Copy[],
       over: { secretReaders?: SecretReaderSources; view?: TestView } = {}
     ) => {
       const log: string[] = [];
       const doors = startDoors();
-      const mine = recordsKeypairFrom(doors.me.companyKey);
-      await doors
-        .records('nonce-secret')
-        .put(VAULT, startNonceSecret(VAULT, [recordsReaderOf(doors.me.companyKey), { publicKey: another }]));
-      const secret = openNonceSecrets((await doors.records('nonce-secret').get(VAULT))!, VAULT, mine).secrets[0]!;
+      await doors.records('nonce-secret').put(VAULT, startNonceSecret(VAULT, [readerOf(ADA), readerOf(another)]));
+      const secret = openNonceSecrets((await doors.records('nonce-secret').get(VAULT))!, VAULT, ADA).secrets[0]!;
       const service = serviceFrom([over.view ?? held], log);
-      /* Who the secret is sealed to: the seats the directory believes now, as the reader check reads them. */
+      /* Who the secret is sealed to: the seats this signer's wallet reads now, as the reader check reads them. */
       const believed = {
         ...doors.secretReaders,
-        directory: async () => ({ ...(await adasDirectory()), readers: readers(mine.publicKey) })
+        read: async () => walletRead(committee.committee[0]!, undefined, readers(ADA.seat))
       };
       const e = await createCompanyVault(
         {
@@ -949,27 +971,25 @@ describe('CREATING A VAULT', () => {
           ...doors,
           account: ACCOUNT,
           service,
-          builder: unset(copiesOf(mine.publicKey, secret))(log),
+          builder: { ...unset(copiesOf(ADA.seat, secret))(log), sealingKeys: sealingKeysOf(ADA, another) },
           secretReaders: over.secretReaders ?? believed
         },
         VAULT
       ).catch((x) => x);
       return { e, log };
     };
-    /* Another signer the company's record of the secret is wrapped to. */
-    const another = recordsKeypairFrom(new Uint8Array(32).fill(9)).publicKey;
     const sealed = (vault: string, secret: string, reader: string) =>
-      sealSecretCopy({ vault, secret, reader }).map((p) => toHex(p));
+      sealSecretCopy({ vault, secret, reader, sealingKey: ADA.sealingKey }).map((p) => toHex(p));
 
-    /* RED WHEN the press stops checking that the directory's list of believed seats holds this device's own records key. */
-    it("a list of believed seats without this signer's own records key is refused by name, and nothing is raised", async () => {
+    /* RED WHEN the press stops checking that the seats the wallet reads hold this signer's own. */
+    it("seats read without this signer's own are refused by name, and nothing is raised", async () => {
       const { e, log } = await press(
-        () => [another],
+        () => [another.seat],
         (mine, secret) => [{ reader: mine, parts: sealed(VAULT, secret, mine), path: [] }]
       );
       expect(e.name).toBe('VaultStartOwed');
       expect(e.vault).toBe(VAULT);
-      expect(e.message).toMatch(/does not have the key your own recovery words give/);
+      expect(e.message).toMatch(/would be sealed to do not include yours/);
       expect(log).not.toContain('built a governed call');
     });
 
@@ -1006,16 +1026,15 @@ describe('CREATING A VAULT', () => {
             signerId: 'ada',
             userId: 'ada',
             name: 'Ada',
-            filingKey: '00'.repeat(32) as never,
+            filingKey: '00'.repeat(32),
             keys: {
               committeeKey,
-              recordsKey: statement.recordsKey as never,
-              recordsKeyStatement: statement.signature as never,
-              recordsKeySeat: statement.seat as never
+              recordsKey: statement.recordsKey,
+              recordsKeyStatement: statement.signature,
+              recordsKeySeat: statement.seat
             }
           }
-        ],
-        directory: adasDirectory
+        ]
       };
       const heldByThem = view({
         heldByCommittee: true,
@@ -1050,16 +1069,15 @@ describe('CREATING A VAULT', () => {
               signerId: 'ada',
               userId: 'ada',
               name: 'Ada',
-              filingKey: '00'.repeat(32) as never,
+              filingKey: '00'.repeat(32),
               keys: {
                 committeeKey,
-                recordsKey: statement.recordsKey as never,
-                recordsKeyStatement: statement.signature as never,
-                recordsKeySeat: statement.seat as never
+                recordsKey: statement.recordsKey,
+                recordsKeyStatement: statement.signature,
+                recordsKeySeat: statement.seat
               }
             }
-          ],
-          directory: adasDirectory
+          ]
         };
         const heldByThem = view({
           heldByCommittee: true,
@@ -1067,14 +1085,12 @@ describe('CREATING A VAULT', () => {
         });
         return { secretReaders, heldByThem };
       };
-      const pressUnfiled = async (readers: (mine: string) => string[]) => {
+      const pressUnfiled = async () => {
         const log: string[] = [];
         const doors = startDoors();
-        const mine = recordsKeypairFrom(doors.me.companyKey).publicKey;
+        const mine = ADA.seat;
         const { secretReaders, heldByThem } = companyOfOne();
-        const service = serviceFrom([heldByThem], log, {
-          keys: async () => ({ committee, why: null, readers: readers(mine) })
-        });
+        const service = serviceFrom([heldByThem], log);
         const e = await createCompanyVault(
           {
             ...pacing,
@@ -1087,23 +1103,21 @@ describe('CREATING A VAULT', () => {
           },
           VAULT
         ).catch((x) => x);
-        return { e, log, filed: await doors.records('nonce-secret').get(VAULT), mine, companyKey: doors.me.companyKey };
+        return { e, log, filed: await doors.records('nonce-secret').get(VAULT), mine };
       };
 
-      it('a key the service slips onto its list is never a reader: the secret is sealed to the keys the directory names', async () => {
-        const { filed, mine, companyKey } = await pressUnfiled((m) => [m, another]);
+      it('the secret is sealed only to the seats the wallet reads', async () => {
+        const { filed, mine } = await pressUnfiled();
         expect(filed).not.toBeNull();
-        const readers = openNonceSecrets(filed!, VAULT, recordsKeypairFrom(companyKey)).readers.map((k) =>
-          String(k).toLowerCase()
-        );
-        /* RED WHEN: a new vault's secret is sealed to the readers the service lists, so a key the directory does not name opens it. */
-        expect(readers).not.toContain(another.toLowerCase());
+        const readers = openNonceSecrets(filed!, VAULT, ADA).readers.map((k) => String(k).toLowerCase());
+        /* RED WHEN: a new vault's secret is sealed to a seat the wallet did not read. */
+        expect(readers).not.toContain(another.seat);
         expect(readers).toEqual([mine.toLowerCase()]);
       });
 
-      /* RED WHEN the check before filing refuses an honest list: the secret is then never filed and the start stops there. */
-      it('an honest list is filed to, and the start goes on to its own copy', async () => {
-        const { e, filed } = await pressUnfiled((mine) => [mine]);
+      /* RED WHEN the check before filing refuses the wallet's seats: the secret is then never filed and the start stops there. */
+      it("the wallet's seats are filed to, and the start goes on to its own copy", async () => {
+        const { e, filed } = await pressUnfiled();
         expect(filed).not.toBeNull();
         expect(e.name).toBe('VaultStartOwed');
         expect(e.message).toMatch(/would keep for you does not open/);
@@ -1139,7 +1153,7 @@ describe("A NEW VAULT'S NAME AND DESCRIPTION, FILED ONCE THIS DEVICE HAS READ IT
     const doors = await filedAlready();
     const kept = proposalsKeptInATest({ signingSecret: '11'.repeat(32) as Hex, role });
     const directory = async () =>
-      ({ ...(await kept.doors.directory()), another: new Set(), holders: { seats: ['ada'] } }) as never;
+      standIn<DirectoryHere>({ ...(await kept.doors.directory()), another: new Set(), holders: { seats: ['ada'] } });
     return {
       ...doors,
       proposals: { ...kept.doors, directory },
@@ -1305,7 +1319,7 @@ describe("A NEW VAULT'S NAME AND DESCRIPTION, FILED ONCE THIS DEVICE HAS READ IT
       ]
     ] as const) {
       log.length = 0;
-      const after = await press(over as never);
+      const after = await press(over);
       expect(after, why).toBeInstanceOf(VaultStartOwed);
       expect(after, why).toMatchObject({ vault: VAULT });
       expect(log, why).toContain('sent deploy');

@@ -14,6 +14,7 @@ import { type ChainNotesView, deviceVaultHoldings, type PoolNote } from './devic
 import type { RoundOnChain } from './governed-call-builder.js';
 import { type GovernedCallService, type RoundOnThePage } from './governed-call-on-device.js';
 import type { ChainCall } from './hand-over.js';
+import type { LegRaiseDoors } from './leg-raise-doors.js';
 import { type MadeHereDoors, seams } from './made-here-stood-in.test-support.js';
 import {
   type LegPaymentsOnTheWire,
@@ -21,7 +22,6 @@ import {
   type RaiseOrderOnTheWire,
   type RetryOrderOnTheWire
 } from './payroll-run-on-device.js';
-import type { LegRaiseDoors } from './run-raised-here.js';
 import { paymentsFitNotes } from './vault-builder.js';
 import type { DirectoryHere } from './vault-page-doors.js';
 
@@ -35,6 +35,7 @@ export const nobodyLeaving = async (): Promise<DirectoryHere> => ({
   another: new Set(),
   at: () => null,
   leafOf: () => null,
+  retiredOnChain: () => null,
   records: await heldEntering('acc_1')
 });
 

@@ -1,41 +1,42 @@
-/**
- * **A DEVICE RAISES, APPROVES AND CARRIES OUT A GOVERNANCE CHANGE ONLY FOR THE
- * CHANGE THE PERSON ASKED FOR.** The page's own module, `governOnDevice`, over
- * a service that answers what a test tells it to and a builder that writes
- * down every call it is asked for. The builder's own check that an approval's
- * proposal is the one its change and salt make is in `governed-call-builder.test.ts`;
- * the whole flow over the served routes is in
- * `src/server/a-company-seats-its-signers-from-a-device.test.ts`.
- */
-import { describe, it, expect, vi } from 'vitest';
+// A device raises, approves and carries out a governance change only for the change the person asked for:
+// `governOnDevice` over a service a test answers and a builder that writes down every call it is asked for.
+import { describe, expect, it, vi } from 'vitest';
+
+import { pureCircuits } from '../../../contracts/managed/contract/index.js';
 import { canonical, newSigningKeypair, newSymmetricKey, seal } from '../../../src/core/crypto.js';
 import { signedFoundingState } from '../../../src/core/founding-state.js';
+import { type SignedProposalFiling, signProposalFiling } from '../../../src/core/proposal-filing.js';
+import { PROPOSAL_STATUSES, type ProposalStatus, type SealedProposal } from '../../../src/core/types.js';
 import { approverRosterFrom, EVERY_RIGHT } from '../../../src/core/vault-approvers.js';
-import type { SealedProposal } from '../../../src/core/types.js';
-import type { RoundOnThePage } from './governed-call-on-device.js';
+import { bodyField } from '../../../src/testing/answer-body.js';
+import { accountAddressFrom } from '../../../src/testing/branded-ids.js';
+import { noOneOffsHere } from '../../../src/testing/no-one-offs.js';
+import { heldEntering } from '../../../src/testing/record-tree-double.js';
 import {
   changeThresholdOnDevice,
   changeVaultThresholdOnDevice,
-  governOnDevice,
-  type GovernanceDoors
+  type GovernanceDoors,
+  governOnDevice
 } from './company-change-on-device.js';
+import { aReadHere, messageOf, NOTHING_LANDED } from './company-view.test-support.js';
 import type { GovernanceOnTheWire, GovernedCallOrder, OpenedRound } from './governed-call-builder.js';
-import { FiledNotEntered } from './record-entered-here.js';
-import { directoryNotYetAnchored } from './vault-page-doors.js';
-import { signProposalFiling, type SignedProposalFiling } from '../../../src/core/proposal-filing.js';
-import { heldEntering } from '../../../src/testing/record-tree-double.js';
 import type { RoundOnChain } from './governed-call-builder.js';
+import type { RoundOnThePage } from './governed-call-on-device.js';
 import { RecordWithheld } from './http-sealed-pool-store.js';
-import { pureCircuits } from '../../../contracts/managed/contract/index.js';
-import { noOneOffsHere } from '../../../src/testing/no-one-offs.js';
+import { FiledNotEntered } from './record-entered-here.js';
+import type * as roundOpenedHereModule from './round-opened-here.js';
+import { type DirectoryBelieved, directoryNotYetAnchored } from './vault-page-doors.js';
 
 /*
  * What each proposal opens as on this device stands in for the company's records here, through the module that opens
  * it; what is opened from real records is the subject of `the-device-proves-what-it-opened.test.ts`.
  */
-const seams = vi.hoisted(() => ({ opens: undefined as unknown as (proposalId: string) => Promise<OpenedRound> }));
+const seams = vi.hoisted(() => ({
+  opens: (proposalId: string): Promise<OpenedRound> =>
+    Promise.reject(new Error(`no round is stood in for ${proposalId}`))
+}));
 vi.mock('./round-opened-here.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./round-opened-here.js')>()),
+  ...(await importOriginal<typeof roundOpenedHereModule>()),
   openTheRoundHere: (_s: unknown, _a: string, proposalId: string) => seams.opens(proposalId)
 }));
 
@@ -47,6 +48,16 @@ const VAULT = 'b1'.repeat(32);
 const BLINDING = '55'.repeat(32);
 const founder = newSigningKeypair();
 const SEAT = '41'.repeat(32);
+/* What the service serves for a proposal no seat wrote down: nothing sealed, at no digest. */
+const NOT_WRITTEN_DOWN = { createdAt: '2026-10-01', digest: '', keyEpoch: 0, sealed: { iv: '', tag: '', body: '' } };
+/* A status as the service writes it; every status a case serves is one. */
+const statusOf = (status: string): ProposalStatus => {
+  const known = PROPOSAL_STATUSES.find((s) => s === status);
+  if (known === undefined) throw new Error(`a case serves no status ${status}`);
+  return known;
+};
+/* A read of a founded company's records with nothing filed. */
+const NOTHING_READ = await aReadHere();
 const COMMITTEE = { tag: 'schnorr', value: '7a'.repeat(32) };
 /* The state the founding seat signed, which every raise's asset blinding is read from. */
 const STATE = signedFoundingState(
@@ -60,20 +71,15 @@ const STATE = signedFoundingState(
 
 const THREE: GovernanceOnTheWire = { kind: 'threshold', threshold: '3' };
 
-/**
- * A device over a service holding `held` - proposals already written down, as
- * this device opens them - and counting approvals as the chain would. `bar` is
- * the account's threshold, as the person's own wallet reads it with no policy
- * bar stored. Every call asked of the service or the builder is written down
- * in `log`.
- */
 /** The filing key of a seat of the company's, under no removal, that raised what this file holds as already raised. */
 const ANOTHER_SEAT = 'a7'.repeat(32);
 
+// A device over a service holding `held`, counting approvals as the chain would at threshold `bar`; every call asked of
+// the service or the builder is written down in `log`.
 const aDevice = (
   o: {
     /** `served` is the status the service writes for it, whatever the chain holds. */
-    held?: Array<{ id: string; opened: OpenedRound; raised?: boolean; count?: number; served?: 'cancelled' }>;
+    held?: { id: string; opened: OpenedRound; raised?: boolean; count?: number; served?: 'cancelled' }[];
     bar?: number;
     alreadyApproved?: boolean;
     refuseAt?: number;
@@ -129,18 +135,15 @@ const aDevice = (
     service: {
       callState: async () => ({ account: 'ac'.repeat(32), blockHash: 'b', accountState: 'AS', parameters: 'PP' }),
       sealedProposals: async () =>
-        [...rounds.values()].map(
-          (r) =>
-            ({
-              ...(filings.get(r.id) ?? { createdAt: '2026-10-01' }),
-              id: r.id,
-              accountId: ACC,
-              status: r.status,
-              chainId: r.chainId,
-              approvalCount: r.approvalCount ?? 0,
-              ...(r.raisedAt ? { raisedAt: r.raisedAt } : {})
-            }) as unknown as SealedProposal
-        ),
+        [...rounds.values()].map((r): SealedProposal => ({
+          ...(filings.get(r.id) ?? NOT_WRITTEN_DOWN),
+          id: r.id,
+          accountId: ACC,
+          status: statusOf(r.status),
+          chainId: r.chainId,
+          approvalCount: r.approvalCount ?? 0,
+          ...(r.raisedAt ? { raisedAt: r.raisedAt } : {})
+        })),
       file: async (_acc, body) => {
         log.push(`file ${body.proposal.chainId === ID ? 'ID' : body.proposal.chainId}`);
         filings.set(body.proposal.id, body.proposal);
@@ -192,7 +195,7 @@ const aDevice = (
     records: {
       oneOffs: noOneOffsHere(),
       directory: async () => {
-        const believed = {
+        const believed: DirectoryBelieved = {
           /* The directory's versions past the newest the anchor holds, which holds none: each one filed and not yet anchored. */
           dir: {
             company: ACC,
@@ -216,11 +219,17 @@ const aDevice = (
             vaultThresholds: [],
             policyBar: null,
             seatBar: o.approvals ?? o.bar ?? 1,
+            threshold: 1,
             adoptedVaults: [],
-            account: 'ac'.repeat(32)
+            account: accountAddressFrom('ac'.repeat(32)),
+            founding: SEAT,
+            foundingCommittee: [COMMITTEE]
           },
           another: new Set<string>(),
-          refusedAt: new Set(o.refused ?? [])
+          refusedAt: new Set(o.refused ?? []),
+          leafOf: () => null,
+          retiredOnChain: () => null,
+          at: () => null
         };
         return {
           ...believed,
@@ -231,9 +240,9 @@ const aDevice = (
               signingSecret: founder.secret
             })),
             { seat: SEAT, signingSecret: founder.secret, records: [STATE], committee: [COMMITTEE] },
-            believed as never
+            believed
           )
-        } as never;
+        };
       },
       people: async () => {
         throw new Error('no person here');
@@ -242,6 +251,7 @@ const aDevice = (
       runs: async () => [],
       roundIdentity: pureCircuits,
       payments: {
+        payKeyCircuits: pureCircuits,
         paidOnceOf: () => {
           throw new Error('no payment here');
         },
@@ -314,7 +324,7 @@ const aDevice = (
       });
     },
     vaultName: () => 'company-wide runs',
-    sleep: async () => {},
+    sleep: async () => undefined,
     waitMs: 3,
     everyMs: 1,
     ...(o.anchors
@@ -330,11 +340,13 @@ const aDevice = (
 };
 /* What each call was built for, short enough to read in a list. */
 function describe_(order: GovernedCallOrder): string {
-  const o = order as Record<string, unknown>;
+  const o: unknown = order;
+  const half = bodyField(o, 'half');
   if (order.circuit === 'propose')
-    return `propose ${JSON.stringify(o.governance)} salt=${(o.half as { proposalSalt: string }).proposalSalt === SALT ? 'SALT' : 'other'} blinding=${(o.half as { assetBlinding: string }).assetBlinding === BLINDING ? 'founding' : 'other'}`;
-  if (order.circuit === 'approve') return `approve of=${JSON.stringify(o.of)}`;
-  return `${order.circuit} ${JSON.stringify({ ...o, circuit: undefined, proposal: o.proposal === ID ? 'ID' : o.proposal })}`;
+    return `propose ${JSON.stringify(bodyField(o, 'governance'))} salt=${bodyField(half, 'proposalSalt') === SALT ? 'SALT' : 'other'} blinding=${String(bodyField(half, 'assetBlinding')) === BLINDING ? 'founding' : 'other'}`;
+  if (order.circuit === 'approve') return `approve of=${JSON.stringify(bodyField(o, 'of'))}`;
+  const proposal = bodyField(o, 'proposal');
+  return `${order.circuit} ${JSON.stringify({ ...order, circuit: undefined, proposal: proposal === ID ? 'ID' : proposal })}`;
 }
 
 describe('A GOVERNANCE CHANGE, FROM THIS DEVICE', () => {
@@ -452,7 +464,7 @@ describe('A GOVERNANCE CHANGE, FROM THIS DEVICE', () => {
     );
     /* RED WHEN: the person is told to reload and do it again in words that do not say the proposal is already raised, or what enters it. */
     expect(said).toBeInstanceOf(FiledNotEntered);
-    expect((said as Error).message).toMatch(
+    expect(messageOf(said)).toMatch(
       /The proposal is written down and raised\. Make this change again from this page: this device finds the proposal it wrote down and enters it, and nothing is raised twice\./u
     );
     expect(d.log.filter((l) => /^(file|entry|entered)/u.test(l))).toEqual(['file ID', 'entry refused']);
@@ -476,7 +488,7 @@ describe('A GOVERNANCE CHANGE, FROM THIS DEVICE', () => {
     );
     /* RED WHEN: a proposal this device cannot open because its entry is still not kept is passed over, and a second one is written down and raised. */
     expect(d.log.filter((l) => /^(file|send|entry|entered)/u.test(l))).toEqual(['entry refused']);
-    expect((said as Error).message).toMatch(/Make this change again from this page/u);
+    expect(messageOf(said)).toMatch(/Make this change again from this page/u);
   });
 
   it("A PROPOSAL ANOTHER SEAT WROTE DOWN IS NOT ENTERED FROM THIS DEVICE: IT IS ITS OWN FILER'S TO ENTER", async () => {
@@ -489,8 +501,8 @@ describe('A GOVERNANCE CHANGE, FROM THIS DEVICE', () => {
         ACC,
         {
           id: 'prp_same',
-          digest: 'dd'.repeat(32) as never,
-          chainId: ID as never,
+          digest: 'dd'.repeat(32),
+          chainId: ID,
           keyEpoch: 0,
           createdAt: '2026-10-01',
           sealed: { iv: '', tag: '', body: '' }
@@ -516,8 +528,8 @@ describe('A GOVERNANCE CHANGE, FROM THIS DEVICE', () => {
         ACC,
         {
           id: 'prp_sameBoSeat01',
-          digest: 'dd'.repeat(32) as never,
-          chainId: ID as never,
+          digest: 'dd'.repeat(32),
+          chainId: ID,
           keyEpoch: 0,
           createdAt: '2026-10-01',
           sealed: { iv: '', tag: '', body: '' }
@@ -615,13 +627,16 @@ describe("A RISE OF THE ACCOUNT'S THRESHOLD AND THE COMPANY'S DIRECTORY", () => 
   });
 
   it('WHAT WAITS FOR THE ANCHOR IS EVERY APPLIED VERSION ABOVE THE NEWEST ANCHORED, NEVER ONE PASSED OVER BELOW IT', () => {
-    const anchoredAt = (versions: number[]) =>
-      ({ directory: new Map(versions.map((v) => [v, { digest: 'ab'.repeat(32) }])) }) as never;
+    const anchoredAt = (versions: number[]) => ({
+      ...NOTHING_READ.records,
+      directory: new Map(versions.map((v) => [v, { digest: 'ab'.repeat(32), batch: 0, held: NOTHING_LANDED.now }]))
+    });
+    const atVersion = (version: number) => ({ ...NOTHING_READ.here.dir, version });
     /* RED WHEN: how many versions the anchor holds is taken for the newest it holds, so version 2, passed over, is waited for. */
-    expect(directoryNotYetAnchored({ dir: { version: 4 } as never, records: anchoredAt([1, 3]) })).toEqual([4]);
+    expect(directoryNotYetAnchored({ dir: atVersion(4), records: anchoredAt([1, 3]) })).toEqual([4]);
     expect(
-      directoryNotYetAnchored({ dir: { version: 4 } as never, records: anchoredAt([1, 3]), refusedAt: new Set([4]) })
+      directoryNotYetAnchored({ dir: atVersion(4), records: anchoredAt([1, 3]), refusedAt: new Set([4]) })
     ).toEqual([]);
-    expect(directoryNotYetAnchored({ dir: { version: 2 } as never, records: anchoredAt([]) })).toEqual([1, 2]);
+    expect(directoryNotYetAnchored({ dir: atVersion(2), records: anchoredAt([]) })).toEqual([1, 2]);
   });
 });

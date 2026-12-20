@@ -1,28 +1,22 @@
-/**
- * The seat an invitation by address took, read from the account's own history in the page's worker, never
- * from the company's service: the one leaf the one `seatInvited` call that closed the invitation's proposal put
- * into the account's signers, read from that call's own transaction. Real here: the compiled account, moved on by
- * its own circuits, the ledger's own transactions built from the operations those circuits ran (left unproven,
- * since no proof is made here), and the worker's own handler. The test's: the indexer, which serves the history,
- * every step of one block carrying the state after the whole block, so no step's state says what its call did.
- */
+/* The seat an invitation took, read in the page's worker from the account's own history, never from the company's
+ * service: the leaf its one `seatInvited` call put in, read from that call's own transaction. */
+import type * as runtime from '@midnight-ntwrk/compact-runtime';
+import { SEAT_READ_STOP } from 'vaults-web-shared/seat-not-read-on-the-chain.js';
+import { answerVaultAsk } from 'vaults-web-shared/vault-worker-entry.js';
 import { describe, expect, it } from 'vitest';
-import * as runtime from '@midnight-ntwrk/compact-runtime';
-import * as accountModule from '../managed/contract/index.js';
-import { pureCircuits } from '../managed/contract/index.js';
+
+import type { ContractHistory, ContractHistoryEntry } from '../../src/midnight/contract-history.js';
+import { answeredTo, workerDepsWith } from '../../src/testing/a-worker-built-with-only-what-a-test-hands-it.js';
+import { ledgerReading, readUnproven } from './a-ledger-reading-unproven-transactions.js';
 import {
   AccountSimulator,
   change,
-  invitePayloadFor,
   invitedAddressFor,
+  invitePayloadFor,
   leafOfDevice,
   privateStateFor,
   transactionOfCalls
 } from './simulator.js';
-import * as L from '@midnightntwrk/ledger-v9';
-import { answerVaultAsk } from 'vaults-web-shared/vault-worker-entry.js';
-import { SEAT_READ_STOP } from 'vaults-web-shared/seat-not-read-on-the-chain.js';
-import type { ContractHistory, ContractHistoryEntry } from '../../src/midnight/contract-history.js';
 
 const A = privateStateFor(1);
 const B = privateStateFor(2);
@@ -31,35 +25,42 @@ const INDEXER = {
   indexerUri: 'https://indexer.example/api/v4/graphql',
   indexerWsUri: 'wss://indexer.example/api/v4/graphql/ws'
 };
-const stateOf = (sim: AccountSimulator): Uint8Array =>
-  (sim.contractStateForCall as { serialize(): Uint8Array }).serialize();
+const stateOf = (sim: AccountSimulator): Uint8Array => sim.contractStateForCall.serialize();
+const unprovenLedger = ledgerReading((_form, raw) => readUnproven(raw));
+const historyOver = (steps: ContractHistoryEntry[]): ContractHistory => ({
+  latest: async () => steps.at(-1)!.transaction,
+  of: async () => [...steps]
+});
 
-/* The ledger the worker is handed: the installed one, reading the test's transactions, which carry no proof. */
-const unprovenLedger = {
-  Transaction: {
-    deserialize: (_s: string, _p: string, _b: string, raw: Uint8Array) =>
-      L.Transaction.deserialize('signature', 'pre-proof', 'binding', raw)
-  }
-};
+/** The seat each of `proposals` took, as the worker reads it from `history` through `ledger`. */
+const seatsIn = async (
+  history: ContractHistory,
+  proposals: readonly string[],
+  account: string,
+  indexer: typeof INDEXER,
+  ledger = unprovenLedger
+) =>
+  answeredTo(
+    await answerVaultAsk(async () => workerDepsWith({ ledger, historyAt: () => history }), {
+      id: 1,
+      network: 'undeployed',
+      ask: 'invited-seats',
+      account,
+      indexer,
+      proposals
+    }),
+    'invited-seats'
+  ).seats;
 
-/* Asked at `indexer`: the worker keeps a history it read by its indexer, account and latest transaction, so another history is asked elsewhere. */
+/* The worker keeps a history by its indexer, account and latest transaction, so another history is asked at another indexer. */
 const seatsAsked = (history: ContractHistory, proposals: readonly string[], account: string, indexer = INDEXER) =>
-  answerVaultAsk(
-    async () =>
-      ({
-        accountPure: pureCircuits,
-        accountLedger: (accountModule as any).ledger,
-        runtimeState: (runtime as any).ContractState,
-        ledger: unprovenLedger,
-        historyAt: () => history
-      }) as never,
-    { id: 1, network: 'undeployed', ask: 'invited-seats', account, indexer, proposals } as never
-  );
+  seatsIn(history, proposals, account, indexer);
 
 /** The account's history as the indexer serves it: each call in a transaction of its own, every step of a block carrying the block's last state. */
 const historyOf = (sim: AccountSimulator) => {
   const steps: ContractHistoryEntry[] = [];
-  let pending: Array<{ readonly entryPoint: string; readonly call: unknown; readonly succeeded: boolean }> = [];
+  let pending: { readonly entryPoint: string; readonly call: runtime.CallProofData; readonly succeeded: boolean }[] =
+    [];
   steps.push({
     kind: 'deploy',
     transaction: '00'.repeat(32),
@@ -87,7 +88,7 @@ const historyOf = (sim: AccountSimulator) => {
       );
       pending = [];
     },
-    history: (): ContractHistory => ({ latest: async () => steps.at(-1)!.transaction, of: async () => [...steps] })
+    history: (): ContractHistory => historyOver(steps)
   };
 };
 
@@ -134,13 +135,11 @@ describe("THE SEAT AN INVITATION TOOK, READ FROM THE ACCOUNT'S HISTORY IN THE WO
     h.ran('cancel');
     await ivy.take();
     h.block(14);
-    const answer = (await seatsAsked(
+    const seats = await seatsAsked(
       h.history(),
       [dee.id, eve.id, fay.id, gus.id, hal.id, ivy.id].map((id) => hex(id).toUpperCase()),
       sim.address
-    )) as any;
-    expect(answer.ok).toBe(true);
-    const seats = answer.seats as Record<string, string | null>;
+    );
     /* RED WHEN: the seat an invitation took is not the one leaf its seatInvited put in. */
     expect(seats[hex(dee.id)]).toBe(dee.leaf);
     /* RED WHEN: two invitations taken in one block read no seat, so both wallets may be invited again and neither person is ever admitted. */
@@ -163,20 +162,18 @@ describe("THE SEAT AN INVITATION TOOK, READ FROM THE ACCOUNT'S HISTORY IN THE WO
     await jo.take();
     h.block(12);
     const failed = h.steps.map((x) => (x.entryPoint === 'seatInvited' ? { ...x, succeeded: false } : x));
-    const asFailed = (await seatsAsked(
-      { latest: async () => failed.at(-1)!.transaction, of: async () => failed },
-      [hex(jo.id)],
-      sim.address,
-      { indexerUri: 'https://failed.example/api', indexerWsUri: 'wss://failed.example/ws' }
-    )) as any;
+    const asFailed = await seatsAsked(historyOver(failed), [hex(jo.id)], sim.address, {
+      indexerUri: 'https://failed.example/api',
+      indexerWsUri: 'wss://failed.example/ws'
+    });
     /* RED WHEN: a seating whose transaction failed is read as a seat taken. */
-    expect(asFailed.seats[hex(jo.id)]).toBeNull();
-    const bare = h.steps.map((x) =>
+    expect(asFailed[hex(jo.id)]).toBeNull();
+    const bare: ContractHistoryEntry[] = h.steps.map((x) =>
       x.entryPoint === 'seatInvited' ? { ...x, raw: undefined } : x
-    ) as ContractHistoryEntry[];
+    );
     /* RED WHEN: a seating the device cannot read is answered as no seat, so the wallet seated there may be invited again. */
     await expect(
-      seatsAsked({ latest: async () => bare.at(-1)!.transaction, of: async () => bare }, [hex(jo.id)], sim.address, {
+      seatsAsked(historyOver(bare), [hex(jo.id)], sim.address, {
         indexerUri: 'https://bare.example/api',
         indexerWsUri: 'wss://bare.example/ws'
       })
@@ -210,32 +207,26 @@ describe("THE SEAT AN INVITATION TOOK, READ FROM THE ACCOUNT'S HISTORY IN THE WO
         raw: both
       }))
     ];
-    const answer = (await seatsAsked(
-      { latest: async () => steps.at(-1)!.transaction, of: async () => steps },
-      [hex(kim.id), hex(lou.id)],
-      sim.address,
-      { indexerUri: 'https://one.example/api', indexerWsUri: 'wss://one.example/ws' }
-    )) as any;
+    const seats = await seatsAsked(historyOver(steps), [hex(kim.id), hex(lou.id)], sim.address, {
+      indexerUri: 'https://one.example/api',
+      indexerWsUri: 'wss://one.example/ws'
+    });
     /* RED WHEN: only one call of a transaction is read, so the other invitation in it reads no seat and its wallet may be invited again. */
-    expect([answer.seats[hex(kim.id)], answer.seats[hex(lou.id)]]).toEqual([kim.leaf, lou.leaf]);
+    expect([seats[hex(kim.id)], seats[hex(lou.id)]]).toEqual([kim.leaf, lou.leaf]);
     const drifted = h.steps.map((x) => (x.entryPoint === 'approve' ? { ...x, entryPoint: 'seatInvited' } : x));
     /* RED WHEN: a step the history names a seating, whose transaction holds no seating, is passed over as no seat. */
     await expect(
-      seatsAsked(
-        { latest: async () => drifted.at(-1)!.transaction, of: async () => drifted },
-        [hex(kim.id)],
-        sim.address,
-        { indexerUri: 'https://drift.example/api', indexerWsUri: 'wss://drift.example/ws' }
-      )
+      seatsAsked(historyOver(drifted), [hex(kim.id)], sim.address, {
+        indexerUri: 'https://drift.example/api',
+        indexerWsUri: 'wss://drift.example/ws'
+      })
     ).rejects.toThrow(/does not show one invitation and one seat/);
     /* RED WHEN: a seating no reading again can settle is told by the name of a read not made, so every reader tells the person to read again. */
     await expect(
-      seatsAsked(
-        { latest: async () => drifted.at(-1)!.transaction, of: async () => drifted },
-        [hex(kim.id)],
-        sim.address,
-        { indexerUri: 'https://drift2.example/api', indexerWsUri: 'wss://drift2.example/ws' }
-      )
+      seatsAsked(historyOver(drifted), [hex(kim.id)], sim.address, {
+        indexerUri: 'https://drift2.example/api',
+        indexerWsUri: 'wss://drift2.example/ws'
+      })
     ).rejects.toMatchObject({ name: SEAT_READ_STOP.refused });
   });
 
@@ -250,38 +241,23 @@ describe("THE SEAT AN INVITATION TOOK, READ FROM THE ACCOUNT'S HISTORY IN THE WO
     await ned.take();
     h.block(12);
     let decoded = 0;
-    const counting = {
-      Transaction: {
-        deserialize: (...a: [string, string, string, Uint8Array]) => {
-          decoded += 1;
-          return unprovenLedger.Transaction.deserialize(...a);
-        }
-      }
-    };
+    const counting = ledgerReading((_form, raw) => {
+      decoded += 1;
+      return readUnproven(raw);
+    });
     const indexer = { indexerUri: 'https://kept.example/api', indexerWsUri: 'wss://kept.example/ws' };
-    const ask = (proposals: readonly string[]) =>
-      answerVaultAsk(
-        async () =>
-          ({
-            accountPure: pureCircuits,
-            accountLedger: (accountModule as any).ledger,
-            runtimeState: (runtime as any).ContractState,
-            ledger: counting,
-            historyAt: () => h.history()
-          }) as never,
-        { id: 1, network: 'undeployed', ask: 'invited-seats', account: sim.address, indexer, proposals } as never
-      ) as Promise<any>;
-    expect((await ask([hex(mia.id)])).seats).toEqual({ [hex(mia.id)]: mia.leaf });
+    const ask = (proposals: readonly string[]) => seatsIn(h.history(), proposals, sim.address, indexer, counting);
+    expect(await ask([hex(mia.id)])).toEqual({ [hex(mia.id)]: mia.leaf });
     const first = decoded;
     expect(first).toBeGreaterThan(0);
     /* RED WHEN: every ask decodes every call transaction of the history again, though the history has not moved. */
-    expect((await ask([hex(ned.id)])).seats).toEqual({ [hex(ned.id)]: ned.leaf });
+    expect(await ask([hex(ned.id)])).toEqual({ [hex(ned.id)]: ned.leaf });
     expect(decoded).toBe(first);
     /* Once the account acts again, the history is read again and its seatings with it. */
     await sim.as(A).propose(invitePayloadFor(privateStateFor(5), invitedAddressFor(privateStateFor(5))));
     h.ran('propose');
     h.block(13);
-    expect((await ask([hex(mia.id), hex(ned.id)])).seats).toEqual({ [hex(mia.id)]: mia.leaf, [hex(ned.id)]: ned.leaf });
+    expect(await ask([hex(mia.id), hex(ned.id)])).toEqual({ [hex(mia.id)]: mia.leaf, [hex(ned.id)]: ned.leaf });
     expect(decoded).toBeGreaterThan(first);
   });
 
@@ -308,10 +284,8 @@ describe("THE SEAT AN INVITATION TOOK, READ FROM THE ACCOUNT'S HISTORY IN THE WO
     await sim.seatInvited(id, { ...who, invite, proposalSalt: c.salt });
     h.ran('seatInvited');
     h.block(14);
-    const answer = (await seatsAsked(h.history(), [hex(id)], sim.address)) as any;
-    expect(answer.ok).toBe(true);
-    /* RED WHEN: the history is read only up to the first time the proposal closed, so a seat taken after it was raised
-     * again reads as no seat, and the same wallet can be invited to a second one. */
-    expect((answer.seats as Record<string, string | null>)[hex(id)]).toBe(hex(leafOfDevice(who)));
+    const seats = await seatsAsked(h.history(), [hex(id)], sim.address);
+    /* RED WHEN: the history is read only to the proposal's first close, so a seat taken after it was raised again reads none. */
+    expect(seats[hex(id)]).toBe(hex(leafOfDevice(who)));
   });
 });

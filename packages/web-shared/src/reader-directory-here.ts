@@ -1,25 +1,20 @@
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
 import type { AccountHoldersRead, RecordsKeyStatement } from 'midnight-identity/profile/records-key';
+
 import { openRoster, ROSTER_ID } from '../../../src/core/roster-record.js';
 import type { Signer } from '../../../src/core/types.js';
-import type { SealedCompanyRecord } from '../../../src/midnight/sealed-record-wire.js';
+import { companyRecordOr } from '../../../src/midnight/sealed-record-wire.js';
 import type { CommitteeKey } from '../../../src/midnight/seat-directory.js';
+import type { CompanyView } from './company-view.js';
 import { purposeKeysAt, type PurposeWrapsHeld } from './purpose-wraps.js';
 import { rosterFilerJudged } from './roster-filer-here.js';
 import { attestedIn, directoryHere, type DirectoryHereDeps, type DirectoryRead } from './vault-page-doors.js';
-import type { CompanyView } from './company-view.js';
 
 type Attested = readonly { committeeKey: CommitteeKey; statement: RecordsKeyStatement }[];
 
 /**
- * **THE COMPANY'S DIRECTORY AS A READER'S WALLET BELIEVES IT, OPENED WITH THE KEYS ITS READ GRANT WRAPS.**
- *
- * A reader holds no seat and no company key, so it reads the directory with the keys its grant wraps to it, the chain's
- * holders, and the anchor of the company's records, as any device does. The records keys the seats' own wallets
- * attested are what lets any filing of theirs be believed; they are taken from the company's roster, opened with the
- * reader's roster key and believed entry by entry on the same rule a seat's device holds (`rosterFilerJudged`). A
- * roster that cannot be opened or whose filer is not believed gives no statements, so no filing is believed and the
- * reader is given nothing: it is never read as if the seats had attested what the service says.
+ * The doors of a reader's directory, read with the keys its grant wraps; the seats' attested keys come only from a
+ * roster it opens and believes, so a roster not opened or not believed lets no filing be believed.
  */
 export interface ReaderDirectoryDoors {
   /**
@@ -31,6 +26,8 @@ export interface ReaderDirectoryDoors {
   readonly account: AccountAddress;
   /** Each seat opening's leaf, worked out as the chain does. */
   readonly leaves: DirectoryHereDeps['leaves'];
+  /** What the account recorded for each seat's retirement, read off the chain. */
+  readonly retiredOnChain: DirectoryHereDeps['retiredOnChain'];
   /** The company's records as their anchor on the chain holds them. */
   readonly anchored: DirectoryHereDeps['anchored'];
   /** The seat each signer invitation took, as the account's history on the chain shows it. */
@@ -45,10 +42,12 @@ async function rosterAttestedHere(
   held: PurposeWrapsHeld,
   d: ReaderDirectoryDoors
 ): Promise<Attested> {
-  const account = (await d.view.account()) as { roster?: SealedCompanyRecord | null } | null;
-  const roster = account?.roster ?? null;
-  if (roster === null || roster.company !== d.view.company || roster.kind !== 'roster' || roster.id !== ROSTER_ID)
-    return [];
+  const account = await d.view.account();
+  const served = typeof account === 'object' && account !== null && 'roster' in account ? account.roster : null;
+  if (served === null || served === undefined) return [];
+  const opened = companyRecordOr(served, { company: d.view.company, kind: 'roster', id: ROSTER_ID });
+  if (!('record' in opened)) return [];
+  const roster = opened.record;
   let signers: Signer[];
   try {
     signers = openRoster(roster, purposeKeysAt(held, roster.keyEpoch)).signers;
@@ -84,6 +83,7 @@ export const readerDirectoryFor =
       filings: () => d.view.filings(),
       holders: () => d.view.holders(),
       leaves: d.leaves,
+      retiredOnChain: d.retiredOnChain,
       anchored: d.anchored,
       invitedSeats: d.invitedSeats,
       proposalIdentity: d.proposalIdentity

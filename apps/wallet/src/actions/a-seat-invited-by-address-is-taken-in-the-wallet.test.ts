@@ -1,50 +1,55 @@
-import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
 import { randomBytes } from 'node:crypto';
+
 import { ZswapSecretKeys } from '@midnightntwrk/ledger-v9';
 import { addressFor } from 'midnight-identity';
 import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
-import { signDirectoryEntry } from 'midnight-identity/profile/records-key';
-import { seatKeysFor } from 'midnight-identity/profile/seat-keys';
 import { companyFingerprint } from 'midnight-identity/profile/fingerprint';
-import type { ActIntent } from 'midnight-identity/profile/request';
-import { fromHex, newSigningKeypair, sign, signingPublicKeyOf, toHex, type Hex } from '../../../../src/core/crypto.js';
-import { directoryChangeMessage, type DirectoryChange } from '../../../../src/midnight/seat-directory.js';
+import { type AccountHoldersRead, signDirectoryEntry } from 'midnight-identity/profile/records-key';
+import { seatKeysFor } from 'midnight-identity/profile/seat-keys';
+import { describe, expect, it } from 'vitest';
+
+import { pureCircuits } from '../../../../contracts/managed/contract/index.js';
+import { ServiceNotReached } from '../../../../packages/web-shared/src/hand-over.js';
+import type { Keyring } from '../../../../packages/web-shared/src/keyring-blob.js';
+import type { InvitedSeatOnTheWire } from '../../../../packages/web-shared/src/vault-worker-client.js';
+import { fromHex, type Hex, type Sealed, signingPublicKeyOf, toHex } from '../../../../src/core/crypto.js';
 import {
   acceptanceProofOf,
   invitationIdOf,
+  type InvitationOffer,
+  type Inviter,
   newInvitationToken,
   sealOffer,
   signOffer,
   signSeatInvitation,
-  utcMomentOf,
-  type InvitationOffer
+  utcMomentOf
 } from '../../../../src/core/invitation.js';
 import { inboxPublicKey, openFromInbox } from '../../../../src/core/sealed-records.js';
-import { MidnightCommitments } from '../../../../src/midnight/commitments.js';
+import { proveSeatKeys } from '../../../../src/core/seat-invite-proof.js';
 import { seatBlinding } from '../../../../src/core/seat-opening.js';
+import { rightsOfRole, scopeOfRole } from '../../../../src/core/seat-rights.js';
 import { storedSignerLeaf } from '../../../../src/core/signer-leaf.js';
 import type { PendingSignerPayload } from '../../../../src/core/types.js';
-import type { InvitedSeatOnTheWire } from '../../../../packages/web-shared/src/vault-worker-client.js';
-import { seatInvitedAction } from './seat-invited.js';
-import { proveSeatKeys } from '../../../../src/core/seat-invite-proof.js';
+import { MidnightCommitments } from '../../../../src/midnight/commitments.js';
+import { sealingKeyPairOf } from '../../../../src/midnight/on-chain-seal.js';
+import { retirementDigestOf } from '../../../../src/midnight/retirement-digest.js';
+import { aWorkerAnswering } from '../../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
+import { holdersAdopting } from '../../../../src/testing/account-holders-adopting.js';
+import { accountAddressFrom, companyLabelFrom } from '../../../../src/testing/branded-ids.js';
 import { carriesASecret, forgetWatched } from '../keyring/nothing-secret-crosses.js';
-import { pureCircuits } from '../../../../contracts/managed/contract/index.js';
-import { StepRefused, type StepContext } from './definition.js';
-import { ServiceNotReached } from '../../../../packages/web-shared/src/hand-over.js';
-import { rightsOfRole, scopeOfRole } from '../../../../src/core/seat-rights.js';
-import { of } from 'rxjs';
-import { DefaultForkSchedule } from '@midnightntwrk/wallet-sdk';
-import { viewsOfTheStep, stepOverItsCall } from './step-views.test-support.js';
-import { pinnedIn } from './seats-the-words-make.test-support.js';
+import { aChainServing, intent, nothingElse, WORDS } from './a-company-reach.test-support.js';
+import { type StepContext, StepRefused } from './definition.js';
+import { ownWalletOver } from './own-wallet-double.test-support.js';
 import { ActionStopped } from './run.js';
+import { seatInvitedAction } from './seat-invited.js';
+import { fieldOf, isSealed, type SeatInvitedReach } from './seat-invited-reach.js';
+import { pinnedIn } from './seats-the-words-make.test-support.js';
+import { stepOverItsCall, viewsOfTheStep } from './step-views.test-support.js';
 
-/* A signer invited by address takes the seat from their own wallet: it opens the offer with the link's token, checks
- * the address is its own, proves the seat with its own seat and the address's coin key, and asks to be admitted. The
- * page hands nothing but the token. The builder and the chain are stood in: the proof itself is made against the
- * compiled account in apps/wallet/src/chain/a-signer-invited-by-address-is-seated-from-the-wallet.test.ts. */
+/* A signer invited by address takes the seat from their own wallet, from the link's token alone; the chain and builder
+ * are stood in, and the proof itself is made in apps/wallet/src/chain's seat test. */
 
 const NET = 'undeployed' as const;
 const LABEL = drawCompanyLabel();
@@ -58,12 +63,12 @@ const DEES_ADDRESS = addressFor(dee.moneyAt(0).zswap, NET).bech32;
 const inviterWallet = identityFromSecret(new Uint8Array(32).fill(9));
 const INVITER_SECRET = toHex(new Uint8Array(randomBytes(32))) as Hex;
 /* The same seat's entry signed for the company `label` and `account` name, so an offer made for another company still opens as signed. */
-const inviterFor = (label: string, account: string) => ({
-  committeeKey: committeeKeyFor(inviterWallet, label as never) as never,
+const inviterFor = (label: string, account: string): Inviter => ({
+  committeeKey: committeeKeyFor(inviterWallet, companyLabelFrom(label)),
   statement: signDirectoryEntry(
     inviterWallet,
-    label as never,
-    account as never,
+    companyLabelFrom(label),
+    accountAddressFrom(account),
     new Uint8Array(32).fill(3),
     signingPublicKeyOf(INVITER_SECRET),
     'ab'.repeat(32)
@@ -111,12 +116,12 @@ const anOffer = (
   const offer: InvitationOffer = {
     company: made.company ?? COMPANY,
     companyName: 'Acme',
-    label: (made.label ?? LABEL) as never,
-    account: (made.account ?? ACCOUNT) as never,
+    label: companyLabelFrom(made.label ?? LABEL),
+    account: accountAddressFrom(made.account ?? ACCOUNT),
     inboxPublicKey: inboxPublicKey(KEY, COMPANY),
     expiresAt: made.expiresAt ?? Date.now() + 3_600_000,
     madeAt: utcMomentOf(Date.now()),
-    inviter: inviterFor(made.label ?? LABEL, made.account ?? ACCOUNT) as never,
+    inviter: inviterFor(made.label ?? LABEL, made.account ?? ACCOUNT),
     for: {
       kind: 'signer',
       name: 'dee',
@@ -125,11 +130,11 @@ const anOffer = (
       invited,
       byAddress: { address, proposalSalt }
     }
-  } as InvitationOffer;
+  };
   return { token, sealed: sealOffer(signOffer(offer, INVITER_SECRET), token), invite, proposal, proposalSalt, coinKey };
 };
 
-/* Dee's own seat `n` for the company at `scope`: its signing secret, its leaf and the key of its pay-key wrap slot 0. */
+/* Dee's own seat `n` for the company at `scope`: its signing secret and its leaf. */
 const deesSeat = (n: number, scope: Hex) => {
   const keys = seatKeysFor(dee, LABEL, n);
   const walletKey = { tag: 'schnorr' as const, value: String(committeeKeyFor(dee, LABEL).value).toLowerCase() };
@@ -138,35 +143,35 @@ const deesSeat = (n: number, scope: Hex) => {
     { signingSecret, blinding: seatBlinding(walletKey, toHex(keys.salt)) as Hex, scope },
     MidnightCommitments
   ).toLowerCase();
-  const slot = toHex(pureCircuits.payKeyWrapKeyOf(fromHex(ACCOUNT as Hex), fromHex(signingSecret), 0n)).toLowerCase();
-  return { signingSecret, leaf, slot, walletKey };
+  return { signingSecret, leaf, walletKey };
 };
 
 interface ChainNow {
   seats?: string[];
   took?: string | null;
-  slots?: string[];
   tookFromSecondRead?: string;
   reads?: number;
   noRoles?: boolean;
   rolesUnread?: boolean;
   founding?: string;
-  foundingCommittee?: Array<{ tag: string; value: string }>;
+  foundingCommittee?: AccountHoldersRead['foundingCommittee'];
   /* The approvals a change of who is seated needs, as the chain holds it now: 1 unless a case gives another. */
   seatBar?: number;
+  /* What the account recorded under each key of its roles: a retirement's digest under the key of the seat it removed. */
+  recorded?: Readonly<Record<string, string>>;
   /* Our service cannot be reached for the seat, and the person's own wallet sends it instead and then loses its answer. */
   goneAround?: boolean;
 }
 
 interface Seen {
-  relayed: Array<Record<string, unknown>>;
-  asked: Array<Record<string, unknown>>;
+  relayed: Record<string, unknown>[];
+  asked: Record<string, unknown>[];
   built: InvitedSeatOnTheWire[];
   order: string[];
   rolesAsked: string[][];
-  kept: any;
-  namedAsked: Array<Record<string, unknown>>;
-  moves: Array<{ seat: boolean; chain: boolean; left: { seats: readonly string[]; approvals: number } }>;
+  kept: Keyring;
+  namedAsked: unknown[];
+  moves: { seat: boolean; chain: boolean; left: { seats: readonly string[]; approvals: number } }[];
   /* What the step asked the person to confirm, each time it asked. */
   confirmed: unknown[];
 }
@@ -182,17 +187,15 @@ const newSeen = (): Seen => ({
   confirmed: []
 });
 interface Opts {
-  held?: any;
+  held?: Keyring;
   keyring?: false;
-  acceptAnswers?: Array<{ status: number; body: unknown }>;
+  acceptAnswers?: { status: number; body: unknown }[];
   into?: Seen;
   /* The service has closed the offer and answers 410: as used (true), or as the reason named. */
   offerGone?: boolean | 'used' | 'expired' | 'withdrawn';
   /* What the service says the company's directory already names among the leaves and keys asked about; an error or a refusal instead. */
   named?:
     { leaves?: readonly string[]; keys?: readonly string[] } | 'error' | 'refused' | 'used' | 'expired' | 'unreadable';
-  /* The company's directory as the service serves it: none unless a case gives one; 'unread' when the service does not serve it. */
-  directory?: readonly unknown[] | 'unread';
   /* The action made once for the wallet's lifetime, as the registry makes it, shared by the runs given it. */
   action?: ReturnType<typeof seatInvitedAction>;
   /* The sign-in the page names: Dee's unless a case gives another, or none. */
@@ -205,95 +208,62 @@ interface Opts {
   owed?: unknown[];
 }
 
-/* The person's own wallet: reads the proven seat as the one call to `seatInvited`, pays its fee in DUST, hands it to the network and loses the answer. */
-const anIntent = (actions: readonly unknown[], dust?: unknown) => ({
-  actions,
-  guaranteedUnshieldedOffer: undefined,
-  fallibleUnshieldedOffer: undefined,
-  dustActions: dust
-});
-const ownWalletLosingItsAnswer = () => ({
-  ledger: async () => ({
-    Transaction: {
-      deserialize: () => ({
-        guaranteedOffer: undefined,
-        fallibleOffer: undefined,
-        intents: new Map([[1, anIntent([{ address: ACCOUNT, entryPoint: 'seatInvited' }])]]),
-        imbalances: () => new Map()
-      })
-    }
-  }),
-  signSegment: () => ({}),
-  facade: async () => ({
-    dust: {
-      state: {
-        subscribe: (w: { next: (s: unknown) => void }) => {
-          w.next({ progress: { isConnected: true, isStrictlyComplete: () => true } });
-          return { unsubscribe: () => {} };
-        }
-      }
-    },
-    state: () => of({ activeProtocolVersion: DefaultForkSchedule.v9 }),
-    adoptTransaction: (bytes: Uint8Array) => ({ adopted: bytes }),
-    estimateTransactionFee: async () => 1n,
-    balanceUnboundTransaction: async (call: unknown) => ({
-      baseTransaction: call,
-      balancingTransaction: {
-        guaranteedOffer: undefined,
-        fallibleOffer: undefined,
-        intents: new Map([[2, anIntent([], { spends: [{ vFee: 1n }], registrations: [] })]])
-      }
-    }),
-    signRecipe: async (r: unknown) => r,
-    finalizeRecipe: async (r: unknown) => r,
-    submitTransaction: async () => {
-      now().seen.order.push('own wallet sent');
-      throw new Error('the node dropped the connection');
-    },
-    revert: async () => undefined
-  })
-});
-
+/* The action's reach: a stood-in chain and builder that answer for the run going on now, so one action made for a
+ * wallet's lifetime can be run more than once. */
 /* What the stood-in chain, builder and service answer for the run going on now. */
 let live: { o: ReturnType<typeof anOffer>; chain: ChainNow; seen: Seen } | null = null;
 const now = () => live!;
 
-/* The action's reach: a stood-in chain and builder that answer for the run going on now, so one action made for a
- * wallet's lifetime can be run more than once. */
-const reachNow = () => ({
+/* The proven seat the stood-in builder returns, in the words a stood-in wallet reads as the one call to `seatInvited`. */
+const PROVEN = Buffer.from(JSON.stringify({ circuit: 'seatInvited' })).toString('base64');
+
+const reachNow = (): SeatInvitedReach => ({
   network: NET,
-  commitments: async () => MidnightCommitments as never,
-  payKeyWrapKeyOf: async () => pureCircuits.payKeyWrapKeyOf,
+  commitments: async () => MidnightCommitments,
+  retiredSeatKeyOf: async () => pureCircuits.retiredSeatKeyOf,
   /* Asked for nothing here: the registry write the steps name owed is the run's, after them. */
-  accountBuilder: () => {
-    throw new Error('the registry entry is written by the run, after the steps');
-  },
-  chain: () => ({
-    holders: async () =>
-      ({
+  accountBuilder: nothingElse('the registry entry, which the run writes after the steps'),
+  chain: () =>
+    aChainServing({
+      callState: async () => ({ blockHash: '00', accountState: 'AA==', parameters: 'BB==' }),
+      indexer: { indexerUri: 'https://i.example', indexerWsUri: 'wss://i.example' },
+      holders: async () => ({
+        ...holdersAdopting([]),
+        account: accountAddressFrom(ACCOUNT),
         seats: now().chain.seats ?? [],
         founding: now().chain.founding ?? 'f0'.repeat(32),
         foundingCommittee: now().chain.foundingCommittee ?? [],
         seatBar: now().chain.seatBar ?? 1
-      }) as never,
-    ...(now().chain.noRoles === true
-      ? {}
-      : {
-          roles: async (_a: unknown, _l: unknown, keys: readonly string[]) => {
-            now().seen.rolesAsked.push([...keys]);
-            if (now().chain.rolesUnread === true) return { key: 'act.company.why.unreadable' };
-            return keys.map((key) => ({
-              key,
-              value: (now().chain.slots ?? []).includes(key) ? '01'.repeat(32) : null
-            }));
+      }),
+      ...(now().chain.noRoles === true
+        ? {}
+        : {
+            roles: async (_a: unknown, _l: unknown, keys: readonly string[]) => {
+              now().seen.rolesAsked.push([...keys]);
+              if (now().chain.rolesUnread === true) return { key: 'act.company.why.unreadable' };
+              return keys.map((key) => ({
+                key,
+                value: now().chain.recorded?.[key] ?? null
+              }));
+            }
+          }),
+      ...(now().chain.goneAround === true
+        ? {
+            ownWallet: () =>
+              ownWalletOver(
+                {
+                  takes: () => {
+                    throw new Error('the node dropped the connection');
+                  }
+                },
+                now().seen.order,
+                { account: ACCOUNT }
+              )
           }
-        }),
-    callState: async () => ({ blockHash: '00', accountState: 'AA==', parameters: 'BB==' }),
-    indexer: { indexerUri: 'https://i.example', indexerWsUri: 'wss://i.example' },
-    ...(now().chain.goneAround === true ? { ownWallet: ownWalletLosingItsAnswer } : {})
-  }),
+        : {})
+    }),
   builder: () =>
-    ({
+    aWorkerAnswering({
       invitedSeats: async () => {
         const c = now().chain;
         c.reads = (c.reads ?? 0) + 1;
@@ -306,9 +276,9 @@ const reachNow = () => ({
       seatInvited: async (input: InvitedSeatOnTheWire) => {
         now().seen.order.push('prove');
         now().seen.built.push(input);
-        return 'VFg=';
+        return PROVEN;
       }
-    }) as never
+    })
 });
 
 /* Runs both steps against a stood-in chain, builder and service, with saved keys that keep what the action keeps. */
@@ -319,11 +289,8 @@ const run = async (o: ReturnType<typeof anOffer>, chain: ChainNow = {}, opts: Op
   if (opts.pinned !== undefined) seen.kept = pinnedIn(seen.kept, LABEL, opts.pinned);
   live = { o, chain, seen };
   const answers = [...(opts.acceptAnswers ?? [])];
-  const ctx = stepOverItsCall({
-    intent: {
-      name: 'seat-invited',
-      fields: { company: LABEL, account: ACCOUNT, record: COMPANY, token: o.token }
-    } as unknown as ActIntent,
+  const ctx: StepContext = stepOverItsCall({
+    intent: intent('seat-invited', { company: LABEL, account: ACCOUNT, record: COMPANY, token: o.token }),
     asker: { origin: 'https://app.example', name: 'Payroll', rdns: 'example.payroll' },
     person: opts.person === undefined ? 'dee' : opts.person,
     held: { identity: dee, secret: newSecret(), account: 0 },
@@ -340,11 +307,6 @@ const run = async (o: ReturnType<typeof anOffer>, chain: ChainNow = {}, opts: Op
       throw new Error('a seat is relayed through its invitation');
     },
     call: async (method: string, path: string, body?: string) => {
-      if (method === 'GET' && path === `/api/accounts/${COMPANY}/directory`) {
-        return opts.directory === 'unread'
-          ? { status: 503, body: { error: 'not now' } }
-          : { status: 200, body: { filings: opts.directory ?? [] } };
-      }
       if (method === 'GET') {
         if (opts.offerGone !== undefined && opts.offerGone !== false) {
           return {
@@ -377,7 +339,11 @@ const run = async (o: ReturnType<typeof anOffer>, chain: ChainNow = {}, opts: Op
       asked.push(JSON.parse(body!));
       return answers.shift() ?? { status: 201, body: { id: 'sgn_dee' } };
     },
-    tell: () => {},
+    tell: () => undefined,
+    show: () => undefined,
+    releaseReadKeys: nothingElse('handing a page read keys'),
+    sentByTheWallet: nothingElse('sending straight to the chain'),
+    seenOnTheChain: nothingElse('waiting to be seen on the chain'),
     /* The person compares the company's fingerprint: Confirm, unless a case has them press Stop. */
     confirm: async (lines: readonly unknown[]) => {
       order.push('confirm');
@@ -406,37 +372,51 @@ const run = async (o: ReturnType<typeof anOffer>, chain: ChainNow = {}, opts: Op
       opts.keyring === false
         ? null
         : {
-            open: () => ({ read: () => seen.kept }),
-            keep: async (f: (k: any) => any) => {
+            open: () => ({
+              read: () => seen.kept,
+              metadata: nothingElse('reading the metadata of the keys'),
+              seal: nothingElse('sealing the keys'),
+              letGo: nothingElse('letting the keys go')
+            }),
+            keep: async (f: (k: Keyring) => Keyring) => {
               order.push('keep');
               seen.kept = f(seen.kept);
             }
           }
-  }) as unknown as StepContext;
-  const action = opts.action ?? seatInvitedAction(reachNow() as never);
+  });
+  const action = opts.action ?? seatInvitedAction(reachNow());
   for (const s of action.steps(ctx.intent)) await s.run(ctx);
   return seen;
 };
 
-/** The company's directory holding `leaf`'s retirement, signed by the one seat whose entry it names. */
-const retiredIn = (leaf: string): unknown[] => {
-  const signer = newSigningKeypair();
-  const unsigned = {
-    kind: 'retire',
-    seat: leaf,
-    filedUpTo: {},
-    threshold: 1,
-    signatures: []
-  } as unknown as DirectoryChange;
-  const signature = sign(directoryChangeMessage(COMPANY, 2, unsigned), signer.secret);
-  return [
-    {
-      company: COMPANY,
-      version: 1,
-      change: { kind: 'claim', entry: { person: 'ada', statement: { signingKey: signer.publicKey } } }
-    },
-    { company: COMPANY, version: 2, change: { ...unsigned, signatures: [{ publicKey: signer.publicKey, signature }] } }
-  ];
+/** `leaf`'s retirement, as the account records it once it carried the removal. */
+const RETIREMENT = { threshold: 1 };
+/** What the account recorded as it carried `leaf`'s removal under the key of its seat: the digest of `terms`, or the empty mark for none. */
+const recordedFor = (leaf: string, terms: typeof RETIREMENT | null = RETIREMENT): Record<string, string> => ({
+  [toHex(pureCircuits.retiredSeatKeyOf(fromHex(leaf as Hex))).toLowerCase()]: retirementDigestOf(
+    COMPANY,
+    leaf,
+    terms ?? undefined
+  )
+});
+
+/** The seat sealed to the company's inbox in a request to be admitted. @throws when the request carries none */
+const sealedWaitingOf = (body: Record<string, unknown> | undefined): { ephemeral: Hex } & Sealed => {
+  const waiting = body?.['waiting'];
+  const ephemeral = fieldOf(waiting, 'ephemeral');
+  if (!isSealed(waiting) || typeof ephemeral !== 'string')
+    throw new Error('the request to be admitted carries no sealed seat');
+  return { ...waiting, ephemeral: ephemeral as Hex };
+};
+
+/** The question of which seats the company names, as the wallet asked it. @throws when it is not one */
+const namedAskOf = (body: unknown): { acceptance: string; leaves: string[]; keys: string[] } => {
+  const acceptance = fieldOf(body, 'acceptance');
+  const leaves = fieldOf(body, 'leaves');
+  const keys = fieldOf(body, 'keys');
+  const strings = (x: unknown): x is string[] => Array.isArray(x) && x.every((v) => typeof v === 'string');
+  if (typeof acceptance !== 'string' || !strings(leaves) || !strings(keys)) throw new Error('the question is not one');
+  return { acceptance, leaves, keys };
 };
 
 describe('a seat invited by address is taken in the wallet, by the wallet that holds the address', () => {
@@ -475,13 +455,13 @@ describe('a seat invited by address is taken in the wallet, by the wallet that h
       [
         {
           key: 'act.seat-invited.confirm.fingerprint',
-          values: { fingerprint: companyFingerprint(LABEL, ACCOUNT as never) }
+          values: { fingerprint: companyFingerprint(LABEL, accountAddressFrom(ACCOUNT)) }
         },
         { key: 'act.seat-invited.confirm.differs' }
       ]
     ]);
     /* RED WHEN: the seat is kept without the person's It matches, so it could be pinned for an account they never compared. */
-    expect((Object.values(yes.kept.pendingSeats) as any[])[0].joining.confirmed).toBe(true);
+    expect(Object.values(yes.kept.pendingSeats ?? {})[0]?.joining?.confirmed).toBe(true);
     const no = newSeen();
     /* RED WHEN: a Stop at the fingerprint still keeps, proves or sends anything. */
     await expect(run(o, {}, { into: no, differs: true })).rejects.toBeInstanceOf(ActionStopped);
@@ -525,11 +505,13 @@ describe('a seat invited by address is taken in the wallet, by the wallet that h
     const own = seatKeysFor(dee, LABEL, 0);
     expect(b.material.signingSecret).toBe(toHex(own.signingSecret));
     expect(b.material.scope).toBe(o.invite.scope);
+    /* RED WHEN: the seat is proved without its own sealing key, so a secret run waits for the person to come back. */
+    expect(b.sealingKey).toBe(toHex(sealingKeyPairOf(own.sealingSeed).publicKey));
     /* RED WHEN: the rights an approver is seated with are not kept with the seat, so no run it approves proves. */
     expect(relayed).toHaveLength(1);
-    expect(relayed[0]).toMatchObject({ tx: 'VFg=' });
+    expect(relayed[0]).toMatchObject({ tx: PROVEN });
     /* The request to be admitted opens with the company's key and carries the seat's public halves, not its secrets. */
-    const waiting = openFromInbox<PendingSignerPayload>(asked[0]!.waiting as never, COMPANY, KEY);
+    const waiting = openFromInbox<PendingSignerPayload>(sealedWaitingOf(asked[0]), COMPANY, KEY);
     expect(waiting).toMatchObject({
       name: 'dee',
       role: 'approver',
@@ -561,7 +543,7 @@ describe('a seat invited by address is taken in the wallet, by the wallet that h
     });
     /* RED WHEN: the seat is kept only after its proof is relayed, or only after the one-shot request to be admitted, or before the person confirmed the company's fingerprint. */
     expect(order).toEqual(['confirm', 'keep', 'prove', 'relay', 'accept-signer', 'keep']);
-    const pending = Object.values(kept.pendingSeats ?? {}) as any[];
+    const pending = Object.values(kept.pendingSeats ?? {});
     expect(pending).toHaveLength(1);
     expect(pending[0]).toMatchObject({
       accountId: COMPANY,
@@ -571,7 +553,7 @@ describe('a seat invited by address is taken in the wallet, by the wallet that h
       seat: 0,
       invited: { terms: { proposal: o.proposal } }
     });
-    expect(pending[0].opening).toEqual(kept.accounts[COMPANY].opening);
+    expect(pending[0]?.opening).toEqual(kept.accounts[COMPANY]?.opening);
   });
 
   it('the seat is proved with the threshold the signed invitation sets once it is taken, and 0 where it sets none', async () => {
@@ -686,7 +668,7 @@ describe('a seat invited by address is taken in the wallet, by the wallet that h
     };
     const heldLeaf = storedSignerLeaf(
       { signingSecret: held.signingSecret, blinding: held.blinding, scope: held.scope },
-      MidnightCommitments as never
+      MidnightCommitments
     ).toLowerCase();
     await refusedWith(anOffer(), { seats: [heldLeaf] }, { held: { accounts: { [COMPANY]: held } } });
     /* A seat its saved keys hold with no scope, whose leaf this wallet cannot work out. */
@@ -709,23 +691,31 @@ describe('a seat invited by address is taken in the wallet, by the wallet that h
       blinding: '03'.repeat(32) as Hex,
       scope: all
     };
-    const leaf = storedSignerLeaf(removed, MidnightCommitments as never).toLowerCase();
-    /* RED WHEN: a seat one read of the chain leaves out is set aside though the company's directory holds no retirement for it. */
+    const leaf = storedSignerLeaf(removed, MidnightCommitments).toLowerCase();
+    /* RED WHEN: a seat the chain no longer holds is set aside though the account recorded no retirement of it. */
     const unretired = await run(anOffer(), {}, { held: { accounts: { [COMPANY]: removed } } }).catch((e: unknown) => e);
     expect(unretired).toMatchObject({ words: { key: 'act.seat-invited.why.removal-not-filed' } });
-    /* RED WHEN: a directory the service did not serve is read as one holding no retirement, and the person told their removal was not recorded. */
-    const unread = await run(anOffer(), {}, { held: { accounts: { [COMPANY]: removed } }, directory: 'unread' }).catch(
-      (e: unknown) => e
+    /* RED WHEN: another seat's retirement mark sets this seat aside. */
+    const another = await run(
+      anOffer(),
+      { recorded: recordedFor('ab'.repeat(32)) },
+      { held: { accounts: { [COMPANY]: removed } } }
+    ).catch((e: unknown) => e);
+    expect(another).toMatchObject({ words: { key: 'act.seat-invited.why.removal-not-filed' } });
+    /* RED WHEN: a seat removed with no retirement, which the account marks empty, can never take a seat again. */
+    const empty = await run(
+      anOffer(),
+      { recorded: recordedFor(leaf, null) },
+      { held: { accounts: { [COMPANY]: removed } } }
     );
-    expect(unread).toMatchObject({ words: { key: 'act.seat-invited.why.directory-not-read' } });
-    /*
-     * The directory holds the seat's retirement, signed by a seat it names: two sources agree the seat was removed.
-     * RED WHEN: a bar for a change of who is seated raised after the removal (1 when it was filed, 3 now) refuses the rejoin.
-     */
+    expect(empty.kept.formerSeats).toEqual({
+      [signingPublicKeyOf(removed.signingSecret).toLowerCase()]: { ...removed, accountId: COMPANY }
+    });
+    /* RED WHEN: a bar for a change of who is seated raised after the removal (3 now) refuses the rejoin. */
     const { kept, order } = await run(
       anOffer(),
-      { seatBar: 3 },
-      { held: { accounts: { [COMPANY]: removed } }, directory: retiredIn(leaf) }
+      { seatBar: 3, recorded: recordedFor(leaf) },
+      { held: { accounts: { [COMPANY]: removed } } }
     );
     /* RED WHEN: a wallet whose seat was removed can never take a seat on the company again, so a signer whose role changes is never seated again. */
     expect(kept.accounts[COMPANY]).toMatchObject({
@@ -741,7 +731,7 @@ describe('a seat invited by address is taken in the wallet, by the wallet that h
     expect(order).toEqual(['confirm', 'keep', 'keep', 'prove', 'relay', 'accept-signer', 'keep']);
   });
 
-  it('a wallet whose seat the chain still holds is refused as already seated, whatever retirement of it the service serves, and its saved keys are left as they were', async () => {
+  it('a wallet whose seat the chain still holds is refused as already seated, whatever retirement of it the account recorded, and its saved keys are left as they were', async () => {
     const all = MidnightCommitments.allVaults().toLowerCase() as Hex;
     const held = {
       signerId: 'sgn_old',
@@ -750,44 +740,25 @@ describe('a seat invited by address is taken in the wallet, by the wallet that h
       blinding: '03'.repeat(32) as Hex,
       scope: all
     };
-    const heldLeaf = storedSignerLeaf(held, MidnightCommitments as never).toLowerCase();
+    const heldLeaf = storedSignerLeaf(held, MidnightCommitments).toLowerCase();
     const into = newSeen();
-    /* RED WHEN: a retirement the service serves for a seat the chain still holds sets that seat's keys aside, so a seated signer's wallet stops signing for it. */
+    /* RED WHEN: a retirement mark for a seat the chain still holds sets that seat's keys aside, so a seated signer's wallet stops signing for it. */
     const err = await run(
       anOffer(),
-      { seats: [heldLeaf] },
-      { held: { accounts: { [COMPANY]: held } }, into, directory: retiredIn(heldLeaf) }
+      { seats: [heldLeaf], recorded: recordedFor(heldLeaf) },
+      { held: { accounts: { [COMPANY]: held } }, into }
     ).catch((e: unknown) => e);
     expect(err).toMatchObject({ words: { key: 'act.seat-invited.why.already-seated' } });
     expect(into.kept).toEqual({ accounts: { [COMPANY]: held } });
   });
 
-  it('RED WHEN: a seat number whose pay-key wrap slot is occupied is taken, or the seat number is not kept', async () => {
-    const o = anOffer();
-    const { built, kept, rolesAsked } = await run(o, { slots: [deesSeat(0, o.invite.scope).slot] });
-    /* One read of the 64 slot keys, made with the compiled account's own key. */
-    expect(rolesAsked).toHaveLength(1);
-    expect(rolesAsked[0]).toHaveLength(64);
-    expect(rolesAsked[0]![5]).toBe(deesSeat(5, o.invite.scope).slot);
-    expect(built[0]!.material.signingSecret).toBe(toHex(seatKeysFor(dee, LABEL, 1).signingSecret));
-    expect(kept.accounts[COMPANY]).toMatchObject({ seat: 1 });
-    expect(Object.values(kept.pendingSeats)[0]).toMatchObject({ seat: 1 });
-  });
-
-  it('RED WHEN: a seat taken up again skips its own seat because its wrap slot is occupied', async () => {
+  it('RED WHEN: a seat taken up again proves another seat than the one the chain shows it took', async () => {
     const o = anOffer();
     const own = deesSeat(0, o.invite.scope);
-    const { asked, kept } = await run(o, { seats: [own.leaf], took: own.leaf, slots: [own.slot] });
-    const waiting = openFromInbox<PendingSignerPayload>(asked[0]!.waiting as never, COMPANY, KEY);
+    const { asked, kept } = await run(o, { seats: [own.leaf], took: own.leaf });
+    const waiting = openFromInbox<PendingSignerPayload>(sealedWaitingOf(asked[0]), COMPANY, KEY);
     expect(waiting.signingPublicKey).toBe(signingPublicKeyOf(own.signingSecret).toLowerCase());
     expect(kept.accounts[COMPANY]).toMatchObject({ signingSecret: own.signingSecret, seat: 0 });
-  });
-
-  it('RED WHEN: a seat is taken without the wrap slots read from the chain', async () => {
-    const without = await run(anOffer(), { noRoles: true }).catch((e: unknown) => e);
-    expect(without).toMatchObject({ words: { key: 'act.seat-invited.why.no-slots' } });
-    const unread = await run(anOffer(), { rolesUnread: true }).catch((e: unknown) => e);
-    expect(unread).toMatchObject({ words: { key: 'act.company.why.unreadable' } });
   });
 
   it('RED WHEN: a seat is proved when the page handed no saved keys to keep it in', async () => {
@@ -802,7 +773,7 @@ describe('a seat invited by address is taken in the wallet, by the wallet that h
     const failed = await run(o, {}, { acceptAnswers: [{ status: 500, body: { error: 'the service failed' } }] });
     expect(failed.order).toEqual(['confirm', 'keep', 'prove', 'relay', 'accept-signer']);
     expect(failed.kept.accounts[COMPANY]).toBeUndefined();
-    expect(Object.values(failed.kept.pendingSeats)).toEqual([
+    expect(Object.values(failed.kept.pendingSeats ?? {})).toEqual([
       expect.objectContaining({ accountId: COMPANY, signingSecret: own.signingSecret, seat: 0 })
     ]);
     /* The invitation reads used: the request was taken. The act ends waiting too, and keeps nothing else. */
@@ -814,10 +785,10 @@ describe('a seat invited by address is taken in the wallet, by the wallet that h
     const { pins: usedPins, ...usedKept } = used.kept;
     expect(usedKept).toEqual(failed.kept);
     /* RED WHEN: a seat the chain holds, ending waiting for admission, leaves the company unpinned to the account the person confirmed. */
-    expect(usedPins[LABEL]).toMatchObject({ account: ACCOUNT, from: 'invited' });
+    expect(usedPins?.[LABEL]).toMatchObject({ account: ACCOUNT, from: 'invited' });
     /* RED WHEN: a seat kept before the person confirmed the company's fingerprint is pinned when it lands. */
     const unconfirmed = structuredClone(failed.kept);
-    for (const p of Object.values(unconfirmed.pendingSeats) as any[]) delete p.joining.confirmed;
+    for (const p of Object.values(unconfirmed.pendingSeats ?? {})) delete p.joining?.confirmed;
     const neverAsked = await run(
       o,
       { seats: [own.leaf], took: own.leaf },
@@ -827,7 +798,8 @@ describe('a seat invited by address is taken in the wallet, by the wallet that h
     expect(neverAsked.kept.pins).toBeUndefined();
     /* A seat kept under the same key, confirmed for another account under this label (a look-alike's, or the real one's). */
     const confirmedElsewhere = structuredClone(failed.kept);
-    for (const p of Object.values(confirmedElsewhere.pendingSeats) as any[]) p.joining.account = 'f1'.repeat(32);
+    for (const p of Object.values(confirmedElsewhere.pendingSeats ?? {}))
+      if (p.joining) p.joining.account = 'f1'.repeat(32);
     const elsewhereSeated = await run(
       o,
       { seats: [own.leaf], took: own.leaf },
@@ -854,13 +826,13 @@ describe('a seat invited by address is taken in the wallet, by the wallet that h
     expect(again.built).toEqual([]);
     /* The seat is kept under the id given, then the company is pinned to the account the person confirmed. */
     expect(again.order).toEqual(['accept-signer', 'keep', 'keep']);
-    expect(again.kept.pins[LABEL]).toMatchObject({ account: ACCOUNT, from: 'invited' });
+    expect(again.kept.pins?.[LABEL]).toMatchObject({ account: ACCOUNT, from: 'invited' });
     /* RED WHEN: a step taken up again with the seat already saved, and its pin not yet kept, ends without pinning it. */
     const { pins: _kept, ...savedUnpinned } = again.kept;
     const takenUpAgain = await run(o, { seats: [own.leaf], took: own.leaf }, { offerGone: true, held: savedUnpinned });
     expect(takenUpAgain.asked).toEqual([]);
-    expect(takenUpAgain.kept.pins[LABEL]).toMatchObject({ account: ACCOUNT, from: 'invited' });
-    const waiting = openFromInbox<PendingSignerPayload>(again.asked[0]!.waiting as never, COMPANY, KEY);
+    expect(takenUpAgain.kept.pins?.[LABEL]).toMatchObject({ account: ACCOUNT, from: 'invited' });
+    const waiting = openFromInbox<PendingSignerPayload>(sealedWaitingOf(again.asked[0]), COMPANY, KEY);
     expect(waiting).toMatchObject({
       name: 'dee',
       role: 'approver',
@@ -877,7 +849,7 @@ describe('a seat invited by address is taken in the wallet, by the wallet that h
     const unkept = await run(o, { seats: [own.leaf], took: own.leaf }, { offerGone: true }).catch((e: unknown) => e);
     expect(unkept).toMatchObject({ words: { key: 'act.seat-invited.why.no-offer' } });
     const elsewhere = structuredClone(failed.kept);
-    for (const p of Object.values(elsewhere.pendingSeats) as any[]) p.joining.account = 'd0'.repeat(32);
+    for (const p of Object.values(elsewhere.pendingSeats ?? {})) if (p.joining) p.joining.account = 'd0'.repeat(32);
     const another = await run(o, { seats: [own.leaf], took: own.leaf }, { offerGone: true, held: elsewhere }).catch(
       (e: unknown) => e
     );
@@ -934,21 +906,21 @@ describe('a seat invited by address is taken in the wallet, by the wallet that h
     const seen = newSeen();
     await run(o, {}, { into: seen });
     expect(seen.namedAsked).toHaveLength(1);
-    const asked = seen.namedAsked[0] as { acceptance: string; leaves: string[]; keys: string[] };
+    const asked = namedAskOf(seen.namedAsked[0]);
     expect(asked.acceptance).toBe(acceptanceProofOf(o.token));
     expect(asked.leaves.length).toBeLessThanOrEqual(128);
     expect(asked.keys).toHaveLength(64);
     expect(asked.leaves).toContain(zero.leaf);
     expect(JSON.stringify(asked)).not.toContain(zero.signingSecret);
     /* RED WHEN: an answer that is an error, a refusal or no answer is taken as nothing named, and a seat is picked blind; or a closed invitation is told to try again. */
-    const refusals = {
-      error: 'no-slots',
-      unreadable: 'no-slots',
-      refused: 'withdrawn',
-      used: 'used',
-      expired: 'expired'
-    } as const;
-    for (const [named, key] of Object.entries(refusals) as Array<[keyof typeof refusals, string]>) {
+    const refusals = [
+      ['error', 'no-slots'],
+      ['unreadable', 'no-slots'],
+      ['refused', 'withdrawn'],
+      ['used', 'used'],
+      ['expired', 'expired']
+    ] as const;
+    for (const [named, key] of refusals) {
       const blind = newSeen();
       await expect(run(o, {}, { into: blind, named })).rejects.toMatchObject({
         words: { key: `act.seat-invited.why.${key}` }
@@ -958,12 +930,8 @@ describe('a seat invited by address is taken in the wallet, by the wallet that h
   });
 
   it('RED WHEN: the screen says nothing else reaches the page though the public keys of the seats this wallet could take, and the seat taken, do', async () => {
-    const words = JSON.parse(readFileSync(new URL('../locales/en.json', import.meta.url), 'utf8')) as Record<
-      string,
-      string
-    >;
-    expect(words['act.seat-invited.shown.nothing-else']).toMatch(/in the clear, the public keys/u);
-    expect(words['act.seat-invited.shown.nothing-else']).toMatch(/the seat it takes/u);
+    expect(WORDS['act.seat-invited.shown.nothing-else']).toMatch(/in the clear, the public keys/u);
+    expect(WORDS['act.seat-invited.shown.nothing-else']).toMatch(/the seat it takes/u);
   });
 
   it('RED WHEN: the request to be admitted does not name the seat the wallet took, so it cannot be filed after the invitation expires', async () => {
@@ -981,18 +949,18 @@ describe('a seat invited by address is taken in the wallet, by the wallet that h
       one,
       {},
       { into, acceptAnswers: [{ status: 410, body: { refused: 'expired', error: 'expired' } }] }
-    ).catch(() => {});
-    expect(Object.values(into.kept.pendingSeats)).toEqual([expect.objectContaining({ seat: 0, scope: narrow })]);
+    ).catch(() => undefined);
+    expect(Object.values(into.kept.pendingSeats ?? {})).toEqual([expect.objectContaining({ seat: 0, scope: narrow })]);
     /* Invitation two, another proposal at all vaults, with the same saved keys: it takes the next number. */
     const two = anOffer(DEES_ADDRESS, MidnightCommitments.allVaults().toLowerCase() as Hex, '72'.repeat(32) as Hex);
     const taken = await run(two, {}, { held: into.kept });
     expect(taken.built[0]!.material.signingSecret).toBe(deesSeat(1, two.invite.scope).signingSecret);
     expect(taken.kept.accounts[COMPANY]).toMatchObject({ seat: 1 });
-    expect(Object.keys(taken.kept.pendingSeats)).toHaveLength(2);
+    expect(Object.keys(taken.kept.pendingSeats ?? {})).toHaveLength(2);
   });
 
   it('RED WHEN: one wallet lifetime takes a second invitation with what it opened and chose for the first', async () => {
-    const action = seatInvitedAction(reachNow() as never);
+    const action = seatInvitedAction(reachNow());
     const a = anOffer();
     const first = await run(a, {}, { action });
     const b = anOffer(DEES_ADDRESS, MidnightCommitments.allVaults().toLowerCase() as Hex, '72'.repeat(32) as Hex);
@@ -1009,12 +977,7 @@ describe('a seat invited by address is taken in the wallet, by the wallet that h
     const into = newSeen();
     await run(o, {}, { into });
     const kept = into.kept;
-    /* Taken up again with seat 0's wrap slot read as filled: the seat kept is still the one proved. */
-    const again = await run(
-      o,
-      { slots: [deesSeat(0, o.invite.scope).slot] },
-      { held: { accounts: {}, pendingSeats: kept.pendingSeats } }
-    );
+    const again = await run(o, {}, { held: { accounts: {}, pendingSeats: kept.pendingSeats } });
     expect(again.built[0]!.material.signingSecret).toBe(toHex(seatKeysFor(dee, LABEL, 0).signingSecret));
     expect(again.kept.pendingSeats).toEqual(kept.pendingSeats);
   });

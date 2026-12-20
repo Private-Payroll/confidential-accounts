@@ -1,30 +1,22 @@
-/*
- * WHO IS LEAVING THE COMPANY, AS THE WALLET'S OWN ACTS READ IT. A seat is leaving once a removal of it is approved on
- * the chain at the seat bar, or its retirement is anchored; a removal only raised stops nobody. The proposals are read
- * from the service and opened here, and where each stands is read from the chain through this wallet's indexer. Two
- * doors come from the one read: what stops this seat entering anything more, and the boundary each leaving seat keeps
- * for the anchor.
- */
-import { signingPublicKeyOf, type Hex } from '../../../../src/core/crypto.js';
+/** Who is leaving the company as the wallet's own acts read it: a removal approved at the seat bar, or a retirement. */
+import type { BoundariesAtTheRaise } from '../../../../packages/web-shared/src/boundary-at-the-raise.js';
 import { governedCallServiceThrough } from '../../../../packages/web-shared/src/governed-call-through-the-view.js';
+import { FiledNotEntered } from '../../../../packages/web-shared/src/record-entered-here.js';
+import { RosterNotBelieved } from '../../../../packages/web-shared/src/roster-here.js';
 import {
   leavingBoundariesHere,
   LeavingNotRead,
   type LeavingReads
 } from '../../../../packages/web-shared/src/seats-leaving-here.js';
-import { FiledNotEntered } from '../../../../packages/web-shared/src/record-entered-here.js';
-import { RosterNotBelieved } from '../../../../packages/web-shared/src/roster-here.js';
-import type { LeavingBoundaries } from '../../../../packages/web-shared/src/vault-page-doors.js';
+import { signingPublicKeyOf } from '../../../../src/core/crypto.js';
+import { messageOf } from '../../../../src/core/what-was-thrown.js';
 import type { CompanyReach } from './company-reach.js';
 import { ActionStopped } from './run.js';
 
 type KeysHeld = Parameters<typeof leavingBoundariesHere>[1];
 
-/**
- * The company's roster as the directory's attestations are read with it, or none while this device does not believe the
- * roster it was given: who is leaving is read from the seats, their retirements and the chain, which the roster does not
- * change, and a roster filed and not yet entered must not stop its own entry by stopping this read.
- */
+/* Who is leaving comes from the seats and the chain, not the roster: a roster filed and not yet entered must not stop
+   its own entry by stopping this read. */
 const rosterOrNoneFor =
   (r: CompanyReach) =>
   async (): Promise<{ readonly signers: Awaited<ReturnType<CompanyReach['roster']>>['signers'] }> => {
@@ -37,11 +29,8 @@ const rosterOrNoneFor =
   };
 
 /**
- * The reads who is leaving is worked out from: the company's proposals, its directory, and the chain's rounds. A
- * removal's filer is judged here without asking whether its own wallet attested its records key: this read wraps
- * nothing to that key and uses only the removal's seat and boundary, while whether the removal holds is the chain's
- * count of approvals at the seat bar. So a roster this device does not believe, which attests nobody, never hides an
- * approved removal; every other check on the filing still holds.
+ * The reads who is leaving is worked out from: proposals, directory and the chain's rounds. No records key is attested
+ * here, as this read wraps nothing, so a roster this device does not believe never hides an approved removal.
  */
 export const leavingReadsOf = (r: CompanyReach): LeavingReads => {
   const directory = r.judges.directoryHereFor(r.accountId, r.label, r.account, r.companyKeys, rosterOrNoneFor(r));
@@ -63,27 +52,23 @@ export const leavingReadsOf = (r: CompanyReach): LeavingReads => {
 };
 
 /** Who is leaving as read, and why a proposal was passed over in reading it, or null when none was. */
-export interface LeavingRead {
-  readonly boundaries: LeavingBoundaries;
+export interface LeavingRead extends BoundariesAtTheRaise {
   readonly passedOver: string | null;
 }
 
 /**
- * **EACH LEAVING SEAT'S FILING KEY AND THE BOUNDARY ITS LEAVING KEEPS**, read strictly: an unread chain, an unread
- * list of proposals or an unread seat bar throws `LeavingNotRead`, never answers nobody leaving. A proposal that
- * does not open on this wallet is passed over once the seat bar is read, because it cannot be known to remove anyone
- * and only its raiser or the super admins can clear it, and `passedOver` says which and why; a removal raised and not
- * yet approved is still never counted.
+ * Each leaving seat's boundary, read strictly: what cannot be read throws `LeavingNotRead`, never nobody leaving. A
+ * proposal this wallet cannot open is passed over once the seat bar is read, and `passedOver` says which and why.
  */
 export async function leavingBoundariesRead(reads: LeavingReads, companyKeys: KeysHeld): Promise<LeavingRead> {
   try {
-    return { boundaries: await leavingBoundariesHere(reads, companyKeys, true), passedOver: null };
+    return { ...(await leavingBoundariesHere(reads, companyKeys, true)), passedOver: null };
   } catch (e) {
     if (!(e instanceof LeavingNotRead) || !e.blocking) throw e;
     const bar = reads.records === undefined ? undefined : (await reads.records.directory()).holders?.seatBar;
-    if (!Number.isSafeInteger(bar) || (bar as number) < 1)
+    if (bar === undefined || !Number.isSafeInteger(bar) || bar < 1)
       throw new LeavingNotRead('the seat bar of the company was not read');
-    return { boundaries: await leavingBoundariesHere(reads, companyKeys, false), passedOver: e.message };
+    return { ...(await leavingBoundariesHere(reads, companyKeys, false)), passedOver: e.message };
   }
 }
 
@@ -99,16 +84,14 @@ const READ_AGAIN =
 const stopsRead = new WeakMap<CompanyReach, Promise<string | null>>();
 
 /**
- * **WHY THIS SEAT ENTERS NOTHING MORE, OR NULL**, read once for each reach of the company, so one act reads it once
- * and a renewed reach reads it afresh. A read that fails, for any reason but the act being stopped, is not kept, and is
- * refused as `FiledNotEntered` with what clears it: reading the chain again. Nothing is entered while who is leaving is
- * unread.
+ * Why this seat enters nothing more, or null, read once for each reach of the company. A failed read is not kept and is
+ * refused as `FiledNotEntered`, cleared by reading the chain again: nothing is entered while who is leaving is unread.
  */
 export const stopsFor = (r: CompanyReach) => async (): Promise<string | null> => {
   let read = stopsRead.get(r);
   if (read === undefined) {
     read = (async () => {
-      const mine = signingPublicKeyOf(r.seat.signingSecret as Hex).toLowerCase();
+      const mine = signingPublicKeyOf(r.seat.signingSecret).toLowerCase();
       return (await leavingBoundariesRead(leavingReadsOf(r), r.companyKeys)).boundaries.has(mine)
         ? LEAVING_SEAT_STOPPED
         : null;
@@ -123,29 +106,26 @@ export const stopsFor = (r: CompanyReach) => async (): Promise<string | null> =>
   } catch (e) {
     if (e instanceof ActionStopped) throw e;
     throw new FiledNotEntered(
-      e instanceof LeavingNotRead
-        ? e.message
-        : `who is leaving the company could not be read: ${String((e as Error)?.message ?? e)}`,
+      e instanceof LeavingNotRead ? e.message : `who is leaving the company could not be read: ${messageOf(e)}`,
       { cause: e, again: READ_AGAIN }
     );
   }
 };
 
 /**
- * **THE ANCHOR'S DOOR TO WHO IS LEAVING.** When who is leaving cannot be read it answers nobody, which binds only a
- * retirement already anchored, and calls `unread` so the act says it was left partial; when a proposal this wallet
- * cannot open was passed over, it answers the seats it did read and calls `unread` with why. The anchor is never held
- * up by a proposal this wallet cannot read, and never reads as complete over one.
+ * The anchor's door to who is leaving. Unread, it answers nobody (only an anchored retirement binds) and calls `unread`;
+ * a proposal passed over is said through `unread` too, so the anchor is never held up and never reads as complete.
  */
 export const leavingForTheAnchor =
-  (r: CompanyReach, companyKeys: KeysHeld, unread?: (why: string) => void) => async (): Promise<LeavingBoundaries> => {
+  (r: CompanyReach, companyKeys: KeysHeld, unread?: (why: string) => void) =>
+  async (): Promise<BoundariesAtTheRaise> => {
     try {
       const read = await leavingBoundariesRead(leavingReadsOf(r), companyKeys);
       if (read.passedOver !== null) unread?.(read.passedOver);
-      return read.boundaries;
+      return { boundaries: read.boundaries, unchecked: read.unchecked };
     } catch (e) {
       if (!(e instanceof LeavingNotRead)) throw e;
       unread?.(e.message);
-      return new Map();
+      return { boundaries: new Map(), unchecked: new Set() };
     }
   };

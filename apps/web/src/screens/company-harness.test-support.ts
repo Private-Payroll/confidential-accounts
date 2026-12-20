@@ -153,7 +153,6 @@ vi.hoisted(() => {
 
 /* The asker the key is released to: the key is the person's own for the company, whoever asks. */
 const ASKER = { origin: 'https://app.example', name: 'Payroll', rdns: 'example.payroll' };
-const PAY_KEY_COMMITTED = 'a1'.repeat(32);
 /** What the wallet double signs a change of the committee with: a signature in the shape the service keeps, not one the chain would take. */
 const SIGNATURE = '5e'.repeat(64);
 /** What the page asks the wallet to sign for a change of the committee. */
@@ -164,9 +163,6 @@ interface CommitteeSigned {
     readonly now: { readonly committee: readonly { readonly value: string }[] };
   }[];
 }
-/* The payment the wallet says the account holds and the open payment window it says it holds, where the pay key is committed. */
-const PAYMENT_HELD = 'c3'.repeat(32);
-const ROUND_OPEN = 'd4'.repeat(32);
 /** Public money a vault holds where a stand-in says it holds some: one token, one amount. */
 const PUBLIC_MONEY = [{ token: 'b2'.repeat(32), amount: '1000' }];
 
@@ -177,16 +173,16 @@ const PUBLIC_MONEY = [{ token: 'b2'.repeat(32), amount: '1000' }];
 export interface Served {
   /** Which of the company's vaults hold public money: none of them (the usual), or its second only. */
   readonly publicMoney: 'none' | 'second';
-  /** Whether the company's pay key is committed on its account, with a payment held and a payment window open (the usual), or not committed, with none of either. */
-  readonly payKey: 'committed' | 'not-committed';
+  /** Whether the wallet reads the founding seat sealed on the company's account (the usual), or not sealed. */
+  readonly foundingSeal: 'sealed' | 'not-sealed';
   /** Whether the company's account is held by its committee (the usual), or the service says a change of the committee is owed. */
   readonly committee: 'held' | 'change-owed';
 }
-const USUAL = vi.hoisted((): Served => ({ publicMoney: 'none', payKey: 'committed', committee: 'held' }));
+const USUAL = vi.hoisted((): Served => ({ publicMoney: 'none', foundingSeal: 'sealed', committee: 'held' }));
 /** Every answer each stand-in can be turned to, the usual one first: a page is counted under each of the others. */
 export const SERVED_CHOICES: { readonly [K in keyof Served]: readonly Served[K][] } = {
   publicMoney: ['none', 'second'],
-  payKey: ['committed', 'not-committed'],
+  foundingSeal: ['sealed', 'not-sealed'],
   committee: ['held', 'change-owed']
 };
 
@@ -278,7 +274,7 @@ vi.mock('vaults-web-shared/wallet-asks.js', async (real) => ({
   },
   holdersFromTheWallet: async (
     _origin: string,
-    ask: { readonly roles?: readonly string[]; readonly movements?: readonly string[] }
+    ask: { readonly roles?: readonly string[]; readonly foundingSealed?: true }
   ): Promise<HoldersRead> => {
     walletAsked('holders');
     page.inFlight += 1;
@@ -286,17 +282,9 @@ vi.mock('vaults-web-shared/wallet-asks.js', async (real) => ({
       const chain = harness().companyDoors().walletReads;
       const holders = readOrRefused(await chain.holders());
       const roles = ask.roles === undefined ? {} : { roles: readOrRefused(await chain.roles(null, null, ask.roles)) };
-      /* The chain double holds no record of payments, so a wallet asked about it says what `page.served` says of the pay key. */
-      const committed = page.served.payKey === 'committed';
-      const payments =
-        ask.movements === undefined
-          ? {}
-          : {
-              payments: committed
-                ? { payKeyCommitment: PAY_KEY_COMMITTED, held: [PAYMENT_HELD], openRounds: [ROUND_OPEN], entries: 1 }
-                : { payKeyCommitment: null, held: [], openRounds: [], entries: 0 }
-            };
-      return { holders, indexer: chain.indexer, ...roles, ...payments } as HoldersRead;
+      /* The chain double holds no sealing keys, so a wallet asked about the founding seal says what `page.served` says. */
+      const sealed = ask.foundingSealed === undefined ? {} : { foundingSealed: page.served.foundingSeal === 'sealed' };
+      return { holders, indexer: chain.indexer, ...roles, ...sealed } as HoldersRead;
     } finally {
       page.inFlight -= 1;
     }
@@ -656,7 +644,9 @@ const signedInAs = (company: CompanyOpened, person: string): void => {
       viewing: { [company.fields.record]: company.companyKey },
       metadata: { ...metadataOf(kept) },
       holder: person,
-      resealed: null
+      resealed: null,
+      unread: [],
+      readOnly: false
     },
     true,
     1

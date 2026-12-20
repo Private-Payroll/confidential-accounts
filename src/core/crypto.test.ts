@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { Hex, Sealed } from './crypto.js';
+import { type Hex, HEX64, type Sealed } from './crypto.js';
 import {
   bigintJsonReplacer,
   BLINDING_BYTES,
@@ -8,13 +8,10 @@ import {
   commit,
   fromHex,
   newBlinding,
-  newProposalSalt,
   newSigningKeypair,
   newSymmetricKey,
   newWrappingKeypair,
   parseCanonical,
-  proofKeypairFor,
-  PROPOSAL_SALT_BYTES,
   reviveBigints,
   seal,
   sign,
@@ -116,7 +113,7 @@ describe('crypto.ts: fixed vectors, because a round trip agrees with itself', ()
     const bodies = new Set<string>();
     for (let i = 0; i < 16; i++) {
       const w = wrapKey('the same viewing key, every time', BOB_PUBLIC);
-      expect(w.ephemeral).toMatch(/^[0-9a-f]{64}$/);
+      expect(w.ephemeral).toMatch(HEX64);
       ephemerals.add(w.ephemeral);
       bodies.add(w.body);
       expect(unwrapKey(w, BOB_SECRET)).toBe('the same viewing key, every time');
@@ -205,20 +202,6 @@ describe('crypto.ts: fixed vectors, because a round trip agrees with itself', ()
     expect(verify(APPROVAL_MESSAGE, APPROVAL_SIGNATURE, APPROVAL_PUBLIC.slice(0, 62))).toBe(false);
   });
 
-  it('proofKeypairFor is domain-separated, and the label is pinned to a fixed value', () => {
-    /* `proofKeypairFor` derives from sha256('midnight-bundle-proof:' + key), the label the whole of its domain separation.
-     * Source: OpenSSL's sha256 of that string and its Ed25519 public key. */
-    const symmetric: Hex = '0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0';
-    expect(proofKeypairFor(symmetric)).toEqual({
-      secret: '4466b7da0fae765a4caee2865cfc932ced3cc0abfab338486b6a208275fc8e0c',
-      publicKey: 'baa2e4998102154b377ad273d510d70128b059d4492234923272c5b8fbc76172'
-    });
-    /* A different bundle key gives a different pair, and the public half is
-     * the ed25519 public key of the secret half rather than a second draw. */
-    expect(proofKeypairFor('00'.repeat(32)).secret).not.toBe(proofKeypairFor(symmetric).secret);
-    expect(signingPublicKeyOf(proofKeypairFor(symmetric).secret)).toBe(proofKeypairFor(symmetric).publicKey);
-  });
-
   // `canonical`: the serialisation every signature and commitment is over.
 
   it('canonical SORTS KEYS — deleting the sort reddens this', () => {
@@ -293,13 +276,13 @@ describe('crypto.ts: fixed vectors, because a round trip agrees with itself', ()
 
   // The generators: the width nothing on the payout path checks.
 
-  it('THE PAYOUT SEED IS THIRTY-TWO BYTES, ASSERTED HERE BECAUSE NOTHING ELSE ASSERTS IT', () => {
-    /* `newBlinding()` is the account's payout seed, which HKDF expands to 32 bytes at any width, so nothing downstream would notice
-     * a narrow seed: this test is the whole of the width check. */
+  it('A BLINDING IS THIRTY-TWO BYTES, ASSERTED HERE BECAUSE NOTHING ELSE ASSERTS IT', () => {
+    /* `newBlinding()` seeds a company's first pay key, a signer's blinding and a seat's salt, and nothing downstream
+     * checks its width: this test is the whole of the width check. */
     expect(BLINDING_BYTES).toBe(32);
     for (let i = 0; i < 8; i++) {
       const seed = newBlinding();
-      expect(seed).toMatch(/^[0-9a-f]{64}$/);
+      expect(seed).toMatch(HEX64);
       expect(fromHex(seed)).toHaveLength(32);
     }
     const draws = new Set(Array.from({ length: 32 }, () => newBlinding()));
@@ -313,33 +296,24 @@ describe('crypto.ts: fixed vectors, because a round trip agrees with itself', ()
     }
   });
 
-  it('the proposal salt is thirty-two bytes and its own constant says so', () => {
-    /* A sixteen-byte salt against two `Bytes<32>` arguments: `newProposalSalt` refuses it, and this pins the constant it reads. */
-    expect(PROPOSAL_SALT_BYTES).toBe(32);
-    for (let i = 0; i < 8; i++) {
-      expect(newProposalSalt()).toMatch(/^[0-9a-f]{64}$/);
-    }
-    expect(new Set(Array.from({ length: 16 }, () => newProposalSalt())).size).toBe(16);
-  });
-
   it('the symmetric key is thirty-two bytes, and AES would refuse it if it were not', () => {
     /* AES-GCM refuses a bad key width on its own; asserted anyway in one line so the reason is not in another file. */
     const key = newSymmetricKey();
-    expect(key).toMatch(/^[0-9a-f]{64}$/);
+    expect(key).toMatch(HEX64);
     expect(unseal(seal('x', key), key)).toBe('x');
     expect(() => seal('x', '00'.repeat(31))).toThrow();
   });
 
   it('the two keypair generators produce distinct, well-formed, matched pairs', () => {
     const s = newSigningKeypair();
-    expect(s.secret).toMatch(/^[0-9a-f]{64}$/);
-    expect(s.publicKey).toMatch(/^[0-9a-f]{64}$/);
+    expect(s.secret).toMatch(HEX64);
+    expect(s.publicKey).toMatch(HEX64);
     expect(signingPublicKeyOf(s.secret)).toBe(s.publicKey);
     expect(verify('m', sign('m', s.secret), s.publicKey)).toBe(true);
 
     const w = newWrappingKeypair();
-    expect(w.secret).toMatch(/^[0-9a-f]{64}$/);
-    expect(w.publicKey).toMatch(/^[0-9a-f]{64}$/);
+    expect(w.secret).toMatch(HEX64);
+    expect(w.publicKey).toMatch(HEX64);
     /* An x25519 keypair is not an ed25519 one, and the two must never be
      * swapped: that confusion has happened one type over. */
     expect(w.publicKey).not.toBe(signingPublicKeyOf(w.secret));

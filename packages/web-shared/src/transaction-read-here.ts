@@ -4,29 +4,32 @@
  */
 import type * as Ledger from '@midnightntwrk/ledger-v9';
 
+import { bare, nameOf } from '../../../src/core/crypto.js';
 import type { CallAsBuilt } from '../../../src/midnight/note-index.js';
+import { type CallAndItsClaims, callAndItsClaims } from './calls-a-vault-claims.js';
 import {
   PUBLIC_DEPOSIT_ENTRY,
   type PublicDepositCallRefusal,
   publicTakesOfTranscript,
   readPublicDepositCall
 } from './public-deposit-call.js';
-import { hex } from './vault-builder.js';
 
 /** What a transaction says of itself, read from its own bytes, with nothing taken from whoever handed them over. */
 export interface TransactionRead {
   /** Every identifier the chain can be asked about it by. Binding it and merging a fee into it leave each one as it was. */
   readonly identifiers: readonly string[];
-  /** The earliest time to live across its intents (milliseconds since the epoch): after it the transaction can no longer land. Null when an intent carries none this can read. */
+  /** The earliest time to live across its intents (milliseconds since the epoch): after it the transaction can no longer land. Null when it has no intent, or a deadline past any date. */
   readonly timeToLive: number | null;
   /** Every contract call it makes. A deploy is not a call and is not listed. */
   readonly calls: readonly CallAsBuilt[];
+  /** Each intent's calls as a claim names them, with the calls each one's proof claims; an intent that claims nothing is empty. */
+  readonly claims: readonly (readonly CallAndItsClaims[])[];
   /** Every private coin it creates for a contract, as an output or, made and spent inside it, `madeAndSpent`; not a
-   * person's coin. Null when an offer cannot be read, so an unread offer is never taken for one that creates nothing. */
-  readonly coinsForContracts?: readonly CoinForAContract[] | null;
+   * person's coin. A reader that did not read the offers leaves it out, never empty. */
+  readonly coinsForContracts?: readonly CoinForAContract[];
   /**
-   * Every public token each call takes in, as its proven transcripts state it. Null when a call's transcript cannot be
-   * read, so an unread call is never taken for one that takes nothing.
+   * Every public token each call takes in, as its proven transcripts state it. Null when a call takes in a token that
+   * is not public, so such a call is never taken for one that takes nothing.
    */
   readonly publicTakes?: readonly PublicTake[] | null;
   /** Every call it makes to a vault's public deposit, each with what it puts in or why it is no such call (`readPublicDepositCall`). */
@@ -53,45 +56,38 @@ interface PublicTake {
   readonly amount: string;
 }
 
-const bareHex = (v: unknown): string => String(v).toLowerCase().replace(/^0x/u, '');
+/** Any transaction the chain takes: proved or not, bound or not. */
+type AnyTransaction = Ledger.Transaction<Ledger.Signaturish, Ledger.Proofish, Ledger.Bindingish>;
 
-/** The coins an offer creates for a contract, or null when the offer cannot be read. */
-const coinsForContractsIn = (offer: unknown): CoinForAContract[] | null => {
-  if (offer === undefined || offer === null) return [];
-  const o = offer as { outputs?: unknown; transients?: unknown };
-  const found: CoinForAContract[] = [];
-  for (const [list, madeAndSpent] of [
-    [o.outputs, false],
-    [o.transients, true]
-  ] as const) {
-    if (list === undefined || list === null) continue;
-    if (!Array.isArray(list)) return null;
-    const coins: readonly unknown[] = list;
-    for (const coin of coins) {
-      if (coin === null || typeof coin !== 'object') return null;
-      const contractAddress: unknown = 'contractAddress' in coin ? coin.contractAddress : undefined;
-      const commitment: unknown = 'commitment' in coin ? coin.commitment : undefined;
-      if (contractAddress === undefined || contractAddress === null) continue;
-      if (typeof commitment !== 'string' && !(commitment instanceof Uint8Array)) return null;
-      found.push({
-        contract: bareHex(contractAddress),
-        commitment: commitment instanceof Uint8Array ? hex(commitment) : bareHex(commitment),
-        ...(madeAndSpent ? { madeAndSpent: true as const } : {})
-      });
-    }
-  }
-  return found;
+/** The coins an offer creates for a contract. */
+const coinsForContractsIn = (offer: Ledger.ZswapOffer<Ledger.Proofish> | undefined): CoinForAContract[] => {
+  if (offer === undefined) return [];
+  const made = [
+    ...offer.outputs.map((coin) => ({ coin, madeAndSpent: false })),
+    ...offer.transients.map((coin) => ({ coin, madeAndSpent: true }))
+  ];
+  return made.flatMap(({ coin, madeAndSpent }) =>
+    coin.contractAddress === undefined
+      ? []
+      : [
+          {
+            contract: bare(coin.contractAddress),
+            commitment: bare(coin.commitment),
+            ...(madeAndSpent ? { madeAndSpent: true as const } : {})
+          }
+        ]
+  );
 };
 
-/** The public tokens one call's transcripts take in, or null when a transcript cannot be read. */
+/** The public tokens one call's transcripts take in, or null when a transcript takes in a token that is not public. */
 const publicTakesOf = (
   address: string,
   entryPoint: string,
-  action: { guaranteedTranscript?: unknown; fallibleTranscript?: unknown }
+  call: Ledger.ContractCall<Ledger.Proofish>
 ): PublicTake[] | null => {
   const takes: PublicTake[] = [];
-  for (const transcript of [action.guaranteedTranscript, action.fallibleTranscript]) {
-    if (transcript === undefined || transcript === null) continue;
+  for (const transcript of [call.guaranteedTranscript, call.fallibleTranscript]) {
+    if (transcript === undefined) continue;
     const read = publicTakesOfTranscript(transcript);
     if (typeof read === 'string') return null;
     for (const take of read) takes.push({ address, entryPoint, colour: take.colour, amount: take.value.toString() });
@@ -99,15 +95,13 @@ const publicTakesOf = (
   return takes;
 };
 
-/** Any transaction the chain takes: proved or not, bound or not. */
-type AnyTransaction = Ledger.Transaction<Ledger.Signaturish, Ledger.Proofish, Ledger.Bindingish>;
-
 /** What a transaction's bytes are read with: the ledger's own reader, or a test's reader of one built unproven. */
 export interface TransactionReader {
   readonly ledger: {
     readonly Transaction: {
       deserialize(s: 'signature', p: 'proof', b: 'binding' | 'pre-binding', bytes: Uint8Array): AnyTransaction;
     };
+    readonly entryPointHash: typeof Ledger.entryPointHash;
   };
 }
 
@@ -126,31 +120,30 @@ export function readTransaction(deps: TransactionReader, bytes: Uint8Array): Tra
   }
   let identifiers: string[];
   try {
-    const listed: unknown = typeof tx?.identifiers === 'function' ? tx.identifiers() : [];
-    identifiers = Array.isArray(listed) ? listed.map(String) : [];
+    identifiers = tx.identifiers();
   } catch {
     return null;
   }
-  const intents = tx?.intents instanceof Map ? [...tx.intents.entries()] : [];
+  const intents = [...(tx.intents ?? new Map<number, never>()).entries()];
   let timeToLive: number | null = intents.length === 0 ? null : Number.POSITIVE_INFINITY;
   const calls: CallAsBuilt[] = [];
   let publicTakes: PublicTake[] | null = [];
   const publicDeposits: PublicDepositInTransaction[] = [];
+  const claims: CallAndItsClaims[][] = [];
   for (const [segment, intent] of intents) {
-    const ttl: unknown = intent?.ttl;
-    if (!(ttl instanceof Date) || !Number.isFinite(ttl.getTime())) timeToLive = null;
-    else if (timeToLive !== null) timeToLive = Math.min(timeToLive, ttl.getTime());
-    for (const action of Array.isArray(intent?.actions) ? intent.actions : []) {
-      if (typeof action !== 'object' || action === null || !('entryPoint' in action)) continue;
-      if (action.entryPoint === undefined || action.address === undefined) continue;
+    const ttl = intent.ttl.getTime();
+    if (!Number.isFinite(ttl)) timeToLive = null;
+    else if (timeToLive !== null) timeToLive = Math.min(timeToLive, ttl);
+    const claimsOfThisIntent: CallAndItsClaims[] = [];
+    claims.push(claimsOfThisIntent);
+    for (const action of intent.actions) {
+      if (!('entryPoint' in action)) continue;
+      claimsOfThisIntent.push(callAndItsClaims(action, deps.ledger.entryPointHash));
       const parts: number[] = [];
-      if (action.guaranteedTranscript !== undefined && action.guaranteedTranscript !== null) parts.push(0);
-      if (action.fallibleTranscript !== undefined && action.fallibleTranscript !== null) parts.push(Number(segment));
-      const address = String(action.address).toLowerCase().replace(/^0x/u, '');
-      const entryPoint =
-        action.entryPoint instanceof Uint8Array
-          ? new TextDecoder().decode(action.entryPoint)
-          : String(action.entryPoint);
+      if (action.guaranteedTranscript !== undefined) parts.push(0);
+      if (action.fallibleTranscript !== undefined) parts.push(segment);
+      const address = bare(action.address);
+      const entryPoint = nameOf(action.entryPoint);
       calls.push({ address, entryPoint, segments: parts });
       const takes = publicTakesOf(address, entryPoint, action);
       publicTakes = publicTakes === null || takes === null ? null : [...publicTakes, ...takes];
@@ -164,17 +157,9 @@ export function readTransaction(deps: TransactionReader, bytes: Uint8Array): Tra
       }
     }
   }
-  let coinsForContracts: CoinForAContract[] | null = coinsForContractsIn(tx.guaranteedOffer);
-  if (tx.fallibleOffer !== undefined && tx.fallibleOffer !== null) {
-    if (!(tx.fallibleOffer instanceof Map)) coinsForContracts = null;
-    else {
-      for (const offer of tx.fallibleOffer.values()) {
-        const more = coinsForContractsIn(offer);
-        coinsForContracts = coinsForContracts === null || more === null ? null : [...coinsForContracts, ...more];
-      }
-    }
-  }
-  return { identifiers, timeToLive, calls, coinsForContracts, publicTakes, publicDeposits };
+  const offers = [tx.guaranteedOffer, ...(tx.fallibleOffer?.values() ?? [])];
+  const coinsForContracts = offers.flatMap(coinsForContractsIn);
+  return { identifiers, timeToLive, calls, claims, coinsForContracts, publicTakes, publicDeposits };
 }
 
 /** The moment, in milliseconds since the epoch, after which the last of these transactions can no longer land; null

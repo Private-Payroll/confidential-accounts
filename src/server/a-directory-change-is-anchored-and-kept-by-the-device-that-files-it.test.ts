@@ -1,22 +1,12 @@
-/**
- * A signed change to the company's directory is anchored at once by the device that files it, and kept there until it is anchored.
- * Over real HTTP with the company's directory and record tree as the service keeps them.
- */
-import { IDBFactory } from 'fake-indexeddb';
+/** A change to the company's directory is anchored at once by the device that files it, over real HTTP with the directory
+ * and record tree as the service keeps them. */
 import { anchoredOnTheWayIn, directoryChangeFiledHere } from 'vaults-web-shared/anchored-on-the-way-in.js';
 import { type AnchorDoors } from 'vaults-web-shared/records-anchored-here.js';
 import { manifestServiceOf, serviceSource, treeServiceOf } from 'vaults-web-shared/records-source.js';
-import { treeKeptHere, treeKeptInMemory } from 'vaults-web-shared/tree-kept-here.js';
 import { beforeAll, describe, expect, it } from 'vitest';
 
-import { keyCheckOf, sealedPrevious, sealedSeed, wrapsFor } from '../core/company-key.js';
-import { type Hex, newSymmetricKey, randomBytes, sign, toHex } from '../core/crypto.js';
-import {
-  directoryChangeMessage,
-  type DirectoryFiling,
-  type QuorumChange,
-  type RotateChange
-} from '../midnight/seat-directory.js';
+import { type Hex } from '../core/crypto.js';
+import { type RetireChange } from '../midnight/seat-directory.js';
 import { anchorCallOf } from '../testing/an-anchor-call-as-a-test-chain-reads-it.js';
 import { type AnchorDoorsBare, throughAView } from '../testing/anchor-doors-through-a-view.js';
 import { bodyField } from '../testing/answer-body.js';
@@ -31,6 +21,7 @@ import {
   ADDRESS,
   apiAs,
   BO,
+  carriedOnTheChain,
   chains,
   CO,
   keptNow,
@@ -70,9 +61,8 @@ beforeAll(async () => {
 });
 
 /** A seat's device anchoring, filing through `file` - the service as it is, unless a test says otherwise. */
-const doorsOf = (s: Seat, kept = treeKeptInMemory(), file?: AnchorDoors['fileDirectory']): AnchorDoorsBare => ({
+const doorsOf = (s: Seat, file?: AnchorDoors['fileDirectory']): AnchorDoorsBare => ({
   accountId: CO,
-  changes: kept.changes,
   material: {
     signingSecret: s.signingSecret as Hex,
     blinding: '22'.repeat(32) as Hex,
@@ -104,74 +94,34 @@ const doorsOf = (s: Seat, kept = treeKeptInMemory(), file?: AnchorDoors['fileDir
   builder: { ...anchorFunctions, anchor: anchorSentInATest }
 });
 
-/** A quorum's change before it is signed. */
-type UnsignedQuorum = Omit<QuorumChange, 'signatures'>;
-/** `change` signed by `by`'s filing keys for the directory's next version, as a quorum signs it. */
-const signedNext = async (
-  change: UnsignedQuorum,
-  by: readonly Seat[]
-): Promise<{ change: QuorumChange; version: number }> => {
-  const version = (await readCompany((r) => r.directoryFilingsOf())).length + 1;
-  const unsigned: QuorumChange = { ...change, signatures: [] };
-  const message = directoryChangeMessage(CO, version, unsigned);
-  return {
-    version,
-    change: {
-      ...unsigned,
-      signatures: by.map((s) => ({
-        publicKey: s.statement.signingKey as Hex,
-        signature: sign(message, s.signingSecret)
-      }))
-    }
-  };
-};
+/** `change` for the directory's next version, its seat's removal carried by the chain. */
+const carriedNext = async (change: RetireChange): Promise<{ change: RetireChange; version: number }> => ({
+  version: (await readCompany((r) => r.directoryFilingsOf())).length + 1,
+  change: carriedOnTheChain(CO, change)
+});
 const anchoredVersions = async () => [...(await acmeDirectory()).records.directory.keys()];
 const retiredOf = async (s: Seat) => (await acmeDirectory()).dir.seats.find((x) => x.seat === s.seat)?.retired;
 /** `s`'s retirement, keeping nothing it filed: each case retires a seat of its own. */
-const retiring = (s: Seat) => ({ kind: 'retire', seat: s.seat, filedUpTo: {}, threshold: 1 }) as const;
+const retiring = (s: Seat): RetireChange => ({
+  kind: 'retire',
+  seat: s.seat,
+  threshold: 1
+});
 
 describe('A SIGNED CHANGE FILED FROM A DEVICE', () => {
-  it('IS ANCHORED AT ONCE BY THAT DEVICE, AND KEPT THERE UNTIL A VERSION CARRYING IT IS ANCHORED', async () => {
-    const kept = treeKeptInMemory();
-    const { change, version } = await signedNext(retiring(CY), [ADA]);
-    const filed = await directoryChangeFiledHere(throughAView(doorsOf(ADA, kept)), change, version);
+  it('IS ANCHORED AT ONCE BY THAT DEVICE', async () => {
+    const { change, version } = await carriedNext(retiring(CY));
+    const filed = await directoryChangeFiledHere(throughAView(doorsOf(ADA)), change, version);
     /* RED WHEN: a change filed waits for a later anchor, so a change of who holds the account can lose it first. */
     expect(filed.anchor).toMatchObject({ anchored: expect.any(Number) });
     expect(await anchoredVersions()).toContain(version);
-    expect(await retiredOf(CY)).toEqual({});
-    /* Kept until a way in sees a version carrying it anchored; then let go of. RED WHEN: it is kept and filed again for ever. */
-    expect((await kept.changes.all(CO)).map((k) => k.signedAt)).toEqual([version]);
-    expect(await anchoredOnTheWayIn(throughAView(doorsOf(ADA, kept)))).not.toHaveProperty('filedAgain');
-    expect(await kept.changes.all(CO)).toEqual([]);
+    expect(await retiredOf(CY)).toBe(true);
   });
 
-  it('A CHANGE THE SERVICE DROPS IS FILED AGAIN FROM WHAT THE DEVICE KEPT, WITHOUT BEING SIGNED AGAIN, AND ANCHORED', async () => {
-    const kept = treeKeptInMemory();
-    const { change, version } = await signedNext(retiring(DEE), [ADA]);
-    /* The service answers the filing and keeps nothing of it. */
-    const dropped = await directoryChangeFiledHere(
-      throughAView(doorsOf(ADA, kept, async () => undefined)),
-      change,
-      version
-    );
-    expect(dropped.version).toBe(version);
-    expect((await readCompany((r) => r.directoryFilingsOf())).length).toBe(version - 1);
-    expect(await retiredOf(DEE)).toBeNull();
-    /* RED WHEN: the device keeps nothing before it files, so a change the service drops is lost and its seats must sign it again. */
-    expect(await anchoredOnTheWayIn(throughAView(doorsOf(ADA, kept)))).toMatchObject({
-      filedAgain: 'directory-changes',
-      anchored: expect.any(Number)
-    });
-    expect((await readCompany((r) => r.directoryFilingsOf()))[version - 1]).toEqual({ company: CO, version, change });
-    expect(await anchoredVersions()).toContain(version);
-    expect(await retiredOf(DEE)).toEqual({});
-  });
-
-  it('AN ANCHOR REFUSED AFTER THE FILING IS SAID, NOT THROWN, AND THE CHANGE STAYS KEPT UNTIL A LATER WAY IN ANCHORS IT', async () => {
-    const kept = treeKeptInMemory();
-    const { change, version } = await signedNext(retiring(FAY), [ADA]);
+  it('AN ANCHOR REFUSED AFTER THE FILING IS SAID, NOT THROWN, AND A LATER WAY IN ANCHORS IT', async () => {
+    const { change, version } = await carriedNext(retiring(FAY));
     /* This device's anchors are not sent: the chain answers nothing to them. */
-    const working = doorsOf(ADA, kept);
+    const working = doorsOf(ADA);
     const refusing: AnchorDoorsBare = {
       ...working,
       service: {
@@ -189,118 +139,19 @@ describe('A SIGNED CHANGE FILED FROM A DEVICE', () => {
     });
     expect((await readCompany((r) => r.directoryFilingsOf()))[version - 1]).toEqual({ company: CO, version, change });
     expect(await anchoredVersions()).not.toContain(version);
-    /* RED WHEN: a change filed and not anchored is let go of, so a later loss of it cannot be filed again. */
+    /* RED WHEN: a way in whose anchor is refused throws, or a later one leaves the filed version unanchored. */
     expect(await anchoredOnTheWayIn(throughAView(refusing))).toHaveProperty('notAnchored');
-    expect((await kept.changes.all(CO)).map((k) => k.signedAt)).toEqual([version]);
     expect(await anchoredOnTheWayIn(throughAView(working))).toMatchObject({ anchored: expect.any(Number) });
     expect(await anchoredVersions()).toContain(version);
-    await anchoredOnTheWayIn(throughAView(working));
-    expect(await kept.changes.all(CO)).toEqual([]);
   });
 
-  it('A CHANGE THE SERVICE DROPS, FILED AGAIN ON A WAY IN WHOSE ANCHOR IS REFUSED, IS SAID AND STAYS KEPT FOR THE NEXT', async () => {
-    const kept = treeKeptInMemory();
-    const { change, version } = await signedNext(retiring(GUS), [ADA]);
-    await directoryChangeFiledHere(throughAView(doorsOf(ADA, kept, async () => undefined)), change, version);
-    const working = doorsOf(ADA, kept);
-    const refusing: AnchorDoorsBare = {
-      ...working,
-      service: {
-        ...working.service,
-        sendProven: async () => {
-          throw new Error('the node is down');
-        }
-      }
-    };
-    /* RED WHEN: a change filed again and then refused its anchor is thrown, or let go of with nothing anchored. */
-    expect(await anchoredOnTheWayIn(throughAView(refusing))).toMatchObject({
-      filedAgain: 'directory-changes',
-      notAnchored: expect.stringMatching(/the anchor was not sent/u)
-    });
-    expect((await kept.changes.all(CO)).map((k) => k.signedAt)).toEqual([version]);
-    expect(await anchoredOnTheWayIn(throughAView(working))).toMatchObject({ anchored: expect.any(Number) });
-    expect(await retiredOf(GUS)).toEqual({});
-  });
-
-  it('A CHANGE SIGNED FOR A VERSION THE DIRECTORY HAS MOVED PAST IS NOT FILED OR KEPT', async () => {
-    const kept = treeKeptInMemory();
-    const { change, version } = await signedNext(retiring(BO), [ADA]);
-    /* RED WHEN: a change is filed or kept under signatures that bind another version than the next. */
-    await expect(directoryChangeFiledHere(throughAView(doorsOf(ADA, kept)), change, version - 1)).rejects.toThrow(
+  it('A CHANGE FOR A VERSION THE DIRECTORY HAS MOVED PAST IS NOT FILED', async () => {
+    const { change, version } = await carriedNext(retiring(BO));
+    /* RED WHEN: a change is filed as another version than the next. */
+    await expect(directoryChangeFiledHere(throughAView(doorsOf(ADA)), change, version - 1)).rejects.toThrow(
       /have it signed again/iu
     );
-    expect(await kept.changes.all(CO)).toEqual([]);
     expect((await readCompany((r) => r.directoryFilingsOf())).length).toBe(version - 1);
-  });
-});
-
-/** A change of the company's key, signed by Ada's filing key for the directory's next version. */
-const rotationNext = async (): Promise<{ change: RotateChange; version: number }> => {
-  const version = (await readCompany((r) => r.directoryFilingsOf())).length + 1;
-  const key = newSymmetricKey();
-  const filer = ADA.statement.signingKey as Hex;
-  /* The message leaves the signatures out, so this one signature, empty, is never signed over. */
-  const unsigned: RotateChange = {
-    kind: 'rotate',
-    epoch: 1,
-    keyCheck: keyCheckOf(CO, 1, key),
-    after: 1,
-    wraps: wrapsFor(
-      key,
-      [ADA, BO].map((s) => ({ seat: s.seat, wrappingKey: s.statement.wrappingKey as Hex }))
-    ),
-    previous: sealedPrevious(key, newSymmetricKey()),
-    seed: { epoch: 1, sealed: sealedSeed(key, toHex(randomBytes(32))) },
-    waiting: [],
-    signatures: [{ publicKey: filer, signature: '' }]
-  };
-  const message = directoryChangeMessage(CO, version, unsigned);
-  return {
-    version,
-    change: {
-      ...unsigned,
-      signatures: [{ publicKey: filer, signature: sign(message, ADA.signingSecret) }]
-    }
-  };
-};
-
-describe("A CHANGE OF THE COMPANY'S KEY IS NEVER KEPT ON THE DEVICE OR FILED AGAIN FROM IT", () => {
-  it('a change of key filed from a device is not kept, even when the service drops it', async () => {
-    const kept = treeKeptInMemory();
-    const { change, version } = await rotationNext();
-    await directoryChangeFiledHere(throughAView(doorsOf(ADA, kept, async () => undefined)), change, version);
-    /* RED WHEN: a change of key is kept before it is filed, so a lost one is filed again under its old signatures. */
-    expect(await kept.changes.all(CO)).toEqual([]);
-    expect((await readCompany((r) => r.directoryFilingsOf())).length).toBe(version - 1);
-  });
-
-  it("a change of key a device's store hands back is never filed again on the way in", async () => {
-    const kept = treeKeptInMemory();
-    const { change, version } = await rotationNext();
-    /* A store that holds one anyway, at the directory's next version. */
-    await kept.changes.keep(CO, { signedAt: version, change });
-    const filed: DirectoryFiling[] = [];
-    await anchoredOnTheWayIn(
-      throughAView(
-        doorsOf(ADA, kept, async (f) => {
-          filed.push(f);
-        })
-      )
-    );
-    /* RED WHEN: a change of key kept on the device is offered to be filed again on the way in. */
-    expect(filed.filter((f) => f.change.kind === 'rotate')).toEqual([]);
-  });
-
-  it("a change of key written in the browser's own database is never read back as one to file again", async () => {
-    const db = new IDBFactory();
-    const { change, version } = await rotationNext();
-    const retirement = await signedNext(retiring(BO), [ADA]);
-    await treeKeptHere(db).changes.keep(CO, { signedAt: version, change });
-    await treeKeptHere(db).changes.keep(CO, { signedAt: version + 1, change: retirement.change });
-    /* RED WHEN: a change of key is read back from the database as a change to file again. */
-    expect((await treeKeptHere(db).changes.all(CO)).map((k) => [k.signedAt, k.change.kind])).toEqual([
-      [version + 1, 'retire']
-    ]);
   });
 });
 

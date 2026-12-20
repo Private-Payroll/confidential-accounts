@@ -18,6 +18,7 @@ import { createInterface } from 'node:readline';
 import postgres from 'postgres';
 import { afterAll, describe, expect, it } from 'vitest';
 
+import { HEX64 } from '../src/core/crypto.js';
 import { stampedFor, storeStamp } from '../src/db/store-network.js';
 import { portOf } from '../src/testing/port-of.js';
 import { processSeen, serverLeftIn, stopTheServerLeftIn } from './embedded-server.js';
@@ -188,7 +189,7 @@ describe('the local database', () => {
     expect(await stampOf(again.url)).toBe('preprod');
     /* RED WHEN the password is fixed, kept where others may read it, or made again on a later start. */
     const password = readFileSync(passwordFileFor(dir), 'utf8');
-    expect(password).toMatch(/^[0-9a-f]{64}$/u);
+    expect(password).toMatch(HEX64);
     /* RED WHEN the service is handed the server's own superuser in place of the service login made for it. */
     expect(new URL(first.url).username).toBe(LOCAL_LOGINS.service);
     expect(new URL(first.url).password).toBe(readFileSync(passwordFileFor(dir, 'service'), 'utf8'));

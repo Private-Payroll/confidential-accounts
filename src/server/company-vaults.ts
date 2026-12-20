@@ -7,10 +7,11 @@ import express from 'express';
 import type { Hex } from '../core/crypto.js';
 import type { Ledger } from '../core/ledger.js';
 import type { PostgresStore } from '../db/postgres-store.js';
+import type { SubmittedTransaction } from '../midnight/account-deploy.js';
 import type { PlaceSignature } from '../midnight/company-authority.js';
 import type { AuthorityRead } from '../midnight/ledger.js';
+import type { VaultStartingLedger } from '../midnight/vault-circuits.js';
 import type { Committee } from '../midnight/vault-committee.js';
-import type { VaultStartingLedger } from '../wiring/vault-submission.js';
 import { callStateRoutes } from './call-state-routes.js';
 import { companyVaultReads } from './company-vault-reads-and-sends.js';
 import { contractHoldersRoutes } from './contract-holders-routes.js';
@@ -102,14 +103,17 @@ export interface CompanyVaultDeps {
   readonly chain: VaultChain;
   /** Every vault circuit's verifying key, as this build compiled it. */
   readonly verifierKeys: () => Promise<ReadonlyMap<string, Uint8Array>>;
-  /** The company account's deployed circuits and their verifying keys, as this build compiled them. */
+  /** The company account's creation circuits, and the verifying keys of the circuits named, as this build compiled them. */
   readonly account: {
     readonly circuits: readonly string[];
-    readonly verifierKeys: () => Promise<ReadonlyMap<string, Uint8Array>>;
+    readonly verifierKeys: (circuits: readonly string[]) => Promise<ReadonlyMap<string, Uint8Array>>;
     /** The public half of the temporary key this deployment once created accounts under, so a seat it holds is named as this service's. */
     readonly temporaryKey?: { tag: string; value: string };
   };
-  readonly readers: { proven(bytes: Uint8Array): Promise<unknown>; finished(bytes: Uint8Array): Promise<unknown> };
+  readonly readers: {
+    proven(bytes: Uint8Array): Promise<SubmittedTransaction>;
+    finished(bytes: Uint8Array): Promise<SubmittedTransaction>;
+  };
   /**
    * Puts one contract's committee update together from the signatures that verify under the committee holding it on the
    * chain, and proves it once they reach its threshold. It takes no key.

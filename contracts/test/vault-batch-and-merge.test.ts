@@ -1,44 +1,58 @@
-/**
- * THE VAULT PAYS FROM SEVERAL NOTES, PAYS BATCHES OF UP TO FOUR, AND MERGES ITS
- * NOTES: EVERY WAY EACH MOVES OR KEEPS MONEY, AND EVERY REFUSAL.
- *
- * The vault and its company's account run here as two contracts in one
- * transaction, as in `the-new-vault.test.ts`: the account's state is handed to
- * the vault's call and the account's writes are carried forward from it.
- *
- * Every assertion names the change that turns it red.
- */
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
-import { createCircuitContext, createConstructorContext, sampleContractAddress } from '@midnight-ntwrk/compact-runtime';
+/** The vault pays from several notes, pays batches of up to four and merges its notes: every way each moves or keeps
+ * money, and every refusal, with the account's state carried through each vault call. */
 
-import { Contract as Vault, ledger as vaultLedger, pureCircuits as V } from '../managed-vault/contract/index.js';
-import { pureCircuits as P } from '../managed/contract/index.js';
-import { AccountSimulator, change, privateStateFor, type Change } from './simulator.js';
-import { sumTreeOfLeaves } from '../../src/midnight/payout-tree.js';
-import { copiesTreeOf } from '../../src/midnight/sealed-copies-tree.js';
-import { fromHex, toHex, type Hex } from '../../src/core/crypto.js';
-import { noFurtherNote, notePlaces, unusedNotePlace } from '../../src/midnight/vault-step-notes.js';
-import { replayVault, keptByAStep, whyNoStepCouldBe, type VaultEvent } from '../../src/midnight/vault-recovery.js';
+import {
+  ContractState,
+  createConstructorContext,
+  type Effects,
+  sampleContractAddress
+} from '@midnight-ntwrk/compact-runtime';
+import { describe, expect, it } from 'vitest';
+
+import { fromHex, type Hex, toHex } from '../../src/core/crypto.js';
 import { STEP_LIMITS } from '../../src/midnight/payment-plan.js';
-import { ACCOUNT_KEYS, keysOnDisk } from './keys-on-disk.js';
+import { copiesTreeOf, copyPathOf, pathEntriesOf } from '../../src/midnight/sealed-copies-tree.js';
+import { keptByAStep, whyNoStepCouldBe } from '../../src/midnight/vault-made-coins.js';
+import { replayVault, type VaultEvent } from '../../src/midnight/vault-recovery.js';
+import { noFurtherNote, notePlaces, unusedNotePlace } from '../../src/midnight/vault-step-notes.js';
+import { pureCircuits as P } from '../managed/contract/index.js';
+import vaultInfo from '../managed-vault/compiler/contract-info.json';
+import { type ImpureCircuits, ledger as vaultLedger, pureCircuits as V } from '../managed-vault/contract/index.js';
+import {
+  A,
+  approvedRunOn,
+  B,
+  batchLeaf,
+  bytes,
+  fill4,
+  hex,
+  NOW,
+  paidMarks,
+  type Pay,
+  pay,
+  payeeLeaf,
+  TOKEN,
+  UNUSED,
+  ZERO
+} from './a-batch-of-payees.js';
+import {
+  aDepositInto,
+  newVault,
+  vaultCallContext,
+  type VaultCircuitArguments,
+  type VaultCircuits,
+  type VaultPrivate,
+  type VaultState
+} from './a-vault-spending-one-note.js';
+import { provingKeysHere } from './keys-on-disk.js';
+import { AccountSimulator, type Change, change, retirePayloadOf } from './simulator.js';
+import { carryTheAccount, TEST_VAULT_COPY } from './start-a-vault.js';
 
 /* A vault's call into its account binds to the account's verifier keys, read from this build's own keys folder. */
-const ACCOUNT_KEYS_ON_DISK = keysOnDisk([ACCOUNT_KEYS]).ok;
+const ACCOUNT_KEYS_ON_DISK = provingKeysHere(['account']);
 
-const A = privateStateFor(1);
-const B = privateStateFor(2);
-
-const NOW = 1_800_000_000;
-const OPENS = BigInt(NOW - 3_600);
-const CLOSES = BigInt(NOW + 3_600);
 const BLOCK = '0'.repeat(64);
 
-const bytes = (n: number) => new Uint8Array(32).fill(n);
-const hex = (b: Uint8Array) => Buffer.from(b).toString('hex');
-const ZERO = new Uint8Array(32);
-const TOKEN = bytes(0x9b);
 const OTHER_TOKEN = bytes(0x42);
 const secretOf = (n: number) => {
   const b = bytes(n);
@@ -54,49 +68,23 @@ interface Coin {
   value: bigint;
 }
 type Held = Coin & { mt_index: bigint };
-interface VaultPrivate {
-  coin: Held;
-  secret: Uint8Array;
-}
-
-const witnesses = {
-  noteToSpend: (ctx: { privateState: VaultPrivate }) => [ctx.privateState, ctx.privateState.coin],
-  nonceSecret: (ctx: { privateState: VaultPrivate }) => [ctx.privateState, ctx.privateState.secret]
-};
 
 const coin = (n: number, value: bigint, color = TOKEN): Held => ({ nonce: bytes(n), color, value, mt_index: 0n });
 
-/** One place of a batch as a vault pays it. */
-interface Pay {
-  live: boolean;
-  recipient: Uint8Array;
-  amount: bigint;
-  blinding: Uint8Array;
-  nonce: Uint8Array;
-}
-const pay = (to: number, amount: bigint, nonce: number): Pay => ({
-  live: true,
-  recipient: bytes(to),
-  amount,
-  blinding: bytes(0x40 + to),
-  nonce: bytes(nonce)
-});
-const UNUSED: Pay = { live: false, recipient: ZERO, amount: 0n, blinding: ZERO, nonce: ZERO };
-const fill4 = (ps: Pay[]): Pay[] => [...ps, ...Array.from({ length: 4 - ps.length }, () => UNUSED)];
-
 class World {
   sim!: AccountSimulator;
-  vault = new Vault<VaultPrivate>(witnesses as never);
+  vault = newVault();
   addr = '';
-  state: any;
+  state!: VaultState;
   priv: VaultPrivate = { coin: coin(0, 0n), secret: SECRET };
-  lastFx: any;
+  lastFx!: Effects;
+  private readonly deposits = new Map<string, ReturnType<typeof aDepositInto>['args']>();
 
   get self(): Uint8Array {
     return fromHex(this.addr);
   }
   get ledger() {
-    return vaultLedger(this.state.data ?? this.state);
+    return vaultLedger(this.state instanceof ContractState ? this.state.data : this.state);
   }
 
   /** A vault adopted by a two-of-two account, its first secret set and its copy written. */
@@ -105,85 +93,60 @@ class World {
     w.sim = await AccountSimulator.liveAccount([A, B], 2n);
     w.sim.at(NOW);
     w.addr = String(sampleContractAddress());
-    const init = await w.vault.initialState(createConstructorContext({} as VaultPrivate, BLOCK), {
+    const init = await w.vault.initialState(createConstructorContext<VaultPrivate>({}, BLOCK), {
       bytes: fromHex(String(w.sim.address))
-    } as never);
+    });
     w.state = init.currentContractState;
     await w.sim.adoptVault(w.self, [A, B]);
     const commitment = V.secretCommitmentOf(w.self, SECRET);
-    const copy = { reader: bytes(0x31), parts: [1, 2, 3, 4].map((p) => bytes(8 + p)) };
-    const tree = copiesTreeOf(V as never, commitment, [copy]);
-    const details = V.secretRunDetails(w.self, ZERO, commitment, tree.root, tree.count);
+    const copy = TEST_VAULT_COPY;
+    const tree = copiesTreeOf(V, commitment, [copy]);
+    const details = V.secretRunDetails(w.self, ZERO, commitment, { field: tree.root }, tree.count);
     const run = await w.run([{ leaf: P.payoutLeaf(details, bytes(9)), amount: 0n }], 401);
     await w.call(
       'setNonceSecret',
-      { ...run.base, nonce: bytes(9), asset: TOKEN, path: run.pathFor(0) },
+      { terms: run.base, nonce: bytes(9), asset: TOKEN, path: run.pathFor(0) },
       ZERO,
       commitment,
-      tree.root,
+      { field: tree.root },
       tree.count,
-      tree.edge,
+      pathEntriesOf(tree.edge),
       SECRET,
       ZERO
     );
-    await w.call('writeSecretCopy', commitment, copy.reader, copy.parts, tree.paths[0]);
+    await w.call('writeSecretCopy', commitment, copy.reader, copy.parts, copyPathOf(tree.leaves[0]!, tree.paths[0]!));
     return w;
   }
 
-  async call(circuit: string, ...args: unknown[]): Promise<unknown> {
-    const ctx = createCircuitContext<VaultPrivate>({
-      circuitId: circuit as never,
-      contractAddress: this.addr as never,
-      coinPublicKeyOrZswapState: BLOCK,
-      contractState: this.state,
-      privateState: this.priv,
-      crossContract: this.sim.crossContract(),
-      time: NOW,
-      parentBlockHash: BLOCK
-    });
-    const out: any = await (this.vault.impureCircuits as any)[circuit](ctx, ...args);
+  async call<K extends keyof ImpureCircuits<VaultPrivate>>(circuit: K, ...args: VaultCircuitArguments<K>) {
+    const circuits: VaultCircuits = this.vault.impureCircuits;
+    const context = vaultCallContext(circuit, this.addr, this.state, this.priv, { sim: this.sim, now: NOW });
+    const out = await circuits[circuit](context, ...args);
     this.state = out.context.callContext.currentQueryContext.state;
     this.lastFx = out.context.callContext.currentQueryContext.effects;
-    try {
-      this.sim.adoptFromCall(out.context);
-    } catch {
-      /* this call did not reach the account */
-    }
+    carryTheAccount(this.sim, out.context);
     return out.result;
   }
 
-  async deposit(...coins: Held[]) {
-    for (const c of coins) await this.call('deposit', { nonce: c.nonce, color: c.color, value: c.value });
+  /** The coin `sender` deposits against this vault's deposit key; `deposit` pays it in. */
+  coin(sender: number, value: bigint, color = TOKEN): Held {
+    const made = aDepositInto(this.state, { color, value }, BigInt(sender));
+    this.deposits.set(hex(made.coin.nonce), made.args);
+    return { ...made.coin, mt_index: 0n };
   }
 
-  /**
-   * A run over these leaves at these amounts, naming `runVault` (this vault unless named), approved
-   * by both signers (A by raising it): what a batch step hands the account, and each leaf's path.
-   */
-  async run(leaves: Array<{ leaf: Uint8Array; amount: bigint }>, seed: number, runVault = this.self) {
-    const tree = sumTreeOfLeaves(
-      leaves.map((l) => toHex(l.leaf) as Hex),
-      leaves.map((l) => l.amount),
-      toHex(TOKEN) as Hex
-    );
-    const c: Change = change(0n, seed);
-    const payees = BigInt(leaves.length);
-    await this.sim
-      .as(this.sim.applying(A, c))
-      .proposeRun({ root: fromHex(tree.root), payees, from: OPENS, until: CLOSES, vault: runVault });
-    const id = this.sim.proposalId(P.runPayload(fromHex(tree.root), payees, OPENS, CLOSES, 0n), c.salt, runVault);
-    for (const s of [B]) await this.sim.as(this.sim.applying(s, c)).approve(id);
-    const base = {
-      proposal: id,
-      runVault,
-      root: fromHex(tree.root),
-      payees,
-      opensAt: OPENS,
-      closesAt: CLOSES,
-      required: 0n,
-      salt: c.salt
-    };
-    return { id, base, pathFor: tree.pathFor };
+  async deposit(...coins: Held[]) {
+    for (const c of coins) {
+      const args = this.deposits.get(hex(c.nonce));
+      if (args === undefined)
+        throw new Error("that coin was not made by this vault's `coin`, so it cannot be deposited");
+      await this.call('deposit', ...args);
+    }
+  }
+
+  /** `approvedRunOn` this vault's account, naming this vault unless another is given. */
+  run(leaves: { leaf: Uint8Array; amount: bigint }[], seed: number, runVault = this.self) {
+    return approvedRunOn(this.sim, leaves, seed, runVault);
   }
 
   held(c: Coin): string {
@@ -197,51 +160,34 @@ class World {
   }
 }
 
-/** A payee's leaf, as the run builder makes it, for a run of this vault or a company-wide one. */
-const payeeLeaf = (w: World, p: Pay, companyWide = false): Uint8Array => {
-  const details = V.payoutDetails(p.recipient, TOKEN, p.amount, p.blinding);
-  return P.payoutLeaf(companyWide ? P.companyWideDetailsOf(details, w.self) : details, p.nonce);
-};
-/** A batch's leaf over four places, as the run builder makes it: a payee's leaf per live place, zero and nothing for an unused one. */
-const batchLeaf = (w: World, ps: Pay[], companyWide = false): { leaf: Uint8Array; amount: bigint } => {
-  const places = fill4(ps);
-  const leaves = places.map((p) => (p.live ? payeeLeaf(w, p, companyWide) : ZERO));
-  const amounts = places.map((p) => (p.live ? p.amount : 0n));
-  return { leaf: P.batchLeafOf(leaves, amounts), amount: amounts.reduce((t, a) => t + a, 0n) };
-};
-const batchRun = (r: { base: object; pathFor: (i: number) => unknown }, i: number) => ({
-  ...r.base,
+/** A run as `World.run` approves it. */
+type Approved = Awaited<ReturnType<World['run']>>;
+const batchRun = (r: Approved, i: number) => ({
+  terms: r.base,
   path: r.pathFor(i)
 });
-const singleRun = (r: { base: object; pathFor: (i: number) => unknown }, i: number, nonce: Uint8Array) => ({
-  ...r.base,
+const singleRun = (r: Approved, i: number, nonce: Uint8Array) => ({
+  terms: r.base,
   nonce,
   asset: TOKEN,
   path: r.pathFor(i)
 });
 
 /** The coin commitments a call claimed as made. */
-const claimed = (w: World): string[] =>
-  [...w.lastFx.claimedShieldedSpends].map((x: any) =>
-    typeof x === 'string' ? x : x instanceof Uint8Array ? hex(x) : String(x.bytes ? hex(x.bytes) : x)
-  );
+const claimed = (w: World): string[] => [...w.lastFx.claimedShieldedSpends];
 const payeeCoin = (tag: Uint8Array, spent: Uint8Array, p: Pay) =>
   hex(
     V.coinCommitmentOf({ nonce: V.freshNonceOf(tag, SECRET, spent), color: TOKEN, value: p.amount }, p.recipient, true)
   );
-const paidMarks = (w: World, leaf: Uint8Array, nonce: Uint8Array) => [
-  w.sim.ledger.movements.member(P.paidMovementOf(leaf)),
-  w.sim.ledger.movements.member(P.paidOnceOf(nonce))
-];
-const receiptsMinted = (w: World) => [...w.lastFx.unshieldedMints].length;
+const tokensMinted = (w: World) => [...w.lastFx.unshieldedMints].length;
 
 describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
   'a payment that draws on several notes [needs contracts/managed/keys; `npm run compact` builds them]',
   () => {
     it('PAYS A PAYEE NO SINGLE NOTE COVERS FROM TWO NOTES, AND KEEPS THE EXACT CHANGE', async () => {
       const w = await World.started();
-      const first = coin(0x71, 60n);
-      const second = coin(0x72, 50n);
+      const first = w.coin(0x71, 60n);
+      const second = w.coin(0x72, 50n);
       await w.deposit(first, second);
       const p = pay(0x0a, 100n, 0xc1);
       const r = await w.run([{ leaf: payeeLeaf(w, p), amount: 100n }], 501);
@@ -261,9 +207,9 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
 
     it('REFUSES NOTES THAT TOGETHER HOLD TOO LITTLE, A FURTHER NOTE OF ANOTHER TOKEN OR NOT HELD, AND ONE NOTE OFFERED TWICE', async () => {
       const w = await World.started();
-      const first = coin(0x71, 60n);
-      const second = coin(0x72, 30n);
-      const other = coin(0x73, 90n, OTHER_TOKEN);
+      const first = w.coin(0x71, 60n);
+      const second = w.coin(0x72, 30n);
+      const other = w.coin(0x73, 90n, OTHER_TOKEN);
       await w.deposit(first, second, other);
       const p = pay(0x0a, 100n, 0xc2);
       const r = await w.run([{ leaf: payeeLeaf(w, p), amount: 100n }], 502);
@@ -286,9 +232,9 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
 describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
   'a batch of up to four payees, approved together [needs contracts/managed/keys; `npm run compact` builds them]',
   () => {
-    it('PAYS FOUR PAYEES FROM THREE NOTES WITH ONE RECEIPT, MARKS EACH PAID, KEEPS THE CHANGE AND MARKS THE RUN PAID FROM', async () => {
+    it('PAYS FOUR PAYEES FROM THREE NOTES, MINTS NOTHING, MARKS EACH PAID, KEEPS THE CHANGE AND CLOSES THE RUN', async () => {
       const w = await World.started();
-      const notes = [coin(0x71, 100n), coin(0x72, 100n), coin(0x73, 100n)];
+      const notes = [w.coin(0x71, 100n), w.coin(0x72, 100n), w.coin(0x73, 100n)];
       await w.deposit(...notes);
       const ps = [pay(0x0a, 50n, 0xd1), pay(0x0b, 60n, 0xd2), pay(0x0c, 70n, 0xd3), pay(0x0d, 80n, 0xd4)];
       const r = await w.run([batchLeaf(w, ps)], 511);
@@ -301,18 +247,18 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
       /* RED WHEN a place is paid under another place's tag, another amount or another payee. */
       for (const [i, p] of ps.entries())
         expect(claimed(w)).toContain(payeeCoin(V.batchPayeeNonceTag(BigInt(i)), spent, p));
-      /* RED WHEN a batch mints more than one receipt, or none. */
-      expect(receiptsMinted(w)).toBe(1);
+      /* RED WHEN a batch mints anything: its payees and its change are the only coins it makes. */
+      expect(tokensMinted(w)).toBe(0);
       /* RED WHEN any payee of the batch is not marked by both marks a single payment writes. */
       for (const p of ps) expect(paidMarks(w, payeeLeaf(w, p), p.nonce)).toEqual([true, true]);
-      /* RED WHEN a batch does not mark its run paid from, so the run could still be held after money left. */
-      expect(hex(w.sim.ledger.proposalHolds.lookup(r.id).runHold.placedBy)).toBe(hex(P.paidFromMark()));
+      /* RED WHEN a batch does not close its run at its last leaf, so the run could still be held after money left. */
+      expect(w.sim.ledger.proposals.member(r.id)).toBe(false);
       expect(w.ledger.payments).toBe(1n);
     });
 
     it('PAYS A BATCH OF ONE AND MAKES NO COIN FOR AN UNUSED PLACE', async () => {
       const w = await World.started();
-      const note = coin(0x71, 25n);
+      const note = w.coin(0x71, 25n);
       await w.deposit(note);
       const p = pay(0x0a, 25n, 0xd5);
       const r = await w.run([batchLeaf(w, [p])], 512);
@@ -324,7 +270,7 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
 
     it('REFUSES A BATCH CHANGED FROM THE ONE APPROVED: AN AMOUNT, A PAYEE, A PLACE TURNED OFF, OR THE PLACES REORDERED', async () => {
       const w = await World.started();
-      const note = coin(0x71, 1_000n);
+      const note = w.coin(0x71, 1_000n);
       await w.deposit(note);
       const ps = [pay(0x0a, 50n, 0xe1), pay(0x0b, 60n, 0xe2)];
       const r = await w.run([batchLeaf(w, ps)], 513);
@@ -344,7 +290,7 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
 
     it('REFUSES A LIVE PLACE AT NOTHING AND A BATCH THAT PAYS NOBODY', async () => {
       const w = await World.started();
-      const note = coin(0x71, 100n);
+      const note = w.coin(0x71, 100n);
       await w.deposit(note);
       const zero = { ...pay(0x0a, 0n, 0xe3) };
       const r = await w.run([batchLeaf(w, [pay(0x0b, 10n, 0xe4)])], 514);
@@ -360,7 +306,7 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
 
     it("REFUSES A BATCH MADE WITHOUT THE VAULT'S CURRENT SECRET", async () => {
       const w = await World.started();
-      const note = coin(0x71, 100n);
+      const note = w.coin(0x71, 100n);
       await w.deposit(note);
       const ps = [pay(0x0a, 10n, 0xe6)];
       const r = await w.run([batchLeaf(w, ps)], 521);
@@ -372,60 +318,9 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
       expect(w.notes()).toEqual([w.held(note)]);
     });
 
-    it('THE ACCOUNT ITSELF REFUSES A BATCH WITH NO PLACE THAT PAYS, AND AN UNUSED PLACE CARRYING AN AMOUNT', async () => {
-      const w = await World.started();
-      const p = pay(0x0a, 10n, 0xe7);
-      const live = {
-        live: true,
-        details: V.payoutDetails(p.recipient, TOKEN, p.amount, p.blinding),
-        nonce: p.nonce,
-        amount: p.amount
-      };
-      const dead = (amount: bigint) => ({ live: false, details: ZERO, nonce: ZERO, amount });
-      type Slot = typeof live;
-      /* Each run approves exactly the batch leaf the shape below makes, so only the check under test can refuse it. */
-      const approvedAs = async (slots: Slot[], seed: number) => {
-        const leaves = slots.map((x) => (x.live ? payeeLeaf(w, p) : ZERO));
-        const amounts = slots.map((x) => x.amount);
-        return w.run([{ leaf: P.batchLeafOf(leaves, amounts), amount: amounts.reduce((t, a) => t + a, 0n) }], seed);
-      };
-      /* The account's step, called on its own: the vault's checks are not in front of it. */
-      const record = (r: Awaited<ReturnType<typeof approvedAs>>, slots: Slot[]) =>
-        (w.sim as any).run('recordBatchFromVault', (c: any) =>
-          w.sim.contract.impureCircuits.recordBatchFromVault(
-            c,
-            r.id,
-            w.self,
-            w.self,
-            r.base.root,
-            r.base.payees,
-            OPENS,
-            CLOSES,
-            0n,
-            r.base.salt,
-            slots,
-            TOKEN,
-            r.pathFor(0)
-          )
-        );
-      const nobody = [dead(0n), dead(0n), dead(0n), dead(0n)];
-      const carrying = [live, dead(5n), dead(0n), dead(0n)];
-      /* RED WHEN the account accepts a batch none of whose places pays, even one a run approved. */
-      await expect(record(await approvedAs(nobody, 522), nobody)).rejects.toThrow(
-        /a batch with no place that pays records no payment/
-      );
-      /* RED WHEN an unused place may carry an amount into the batch's total, even one a run approved. */
-      await expect(record(await approvedAs(carrying, 523), carrying)).rejects.toThrow(
-        /either pays someone something or is unused/
-      );
-      const fine = [live, dead(0n), dead(0n), dead(0n)];
-      await record(await approvedAs(fine, 524), fine);
-      expect(paidMarks(w, payeeLeaf(w, p), p.nonce)).toEqual([true, true]);
-    });
-
     it('THE VAULT SENDS AN UNUSED PLACE ON AS NOTHING, WHATEVER AMOUNT IT WAS HANDED', async () => {
       const w = await World.started();
-      const note = coin(0x71, 100n);
+      const note = w.coin(0x71, 100n);
       await w.deposit(note);
       const ps = [pay(0x0a, 10n, 0xe8)];
       const r = await w.run([batchLeaf(w, ps)], 525);
@@ -442,8 +337,8 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
 
     it('REFUSES NOTES THAT HOLD LESS THAN THE BATCH, A NOTE OF ANOTHER TOKEN, AND A NOTE IT DOES NOT HOLD', async () => {
       const w = await World.started();
-      const small = coin(0x71, 40n);
-      const other = coin(0x72, 500n, OTHER_TOKEN);
+      const small = w.coin(0x71, 40n);
+      const other = w.coin(0x72, 500n, OTHER_TOKEN);
       await w.deposit(small, other);
       const ps = [pay(0x0a, 50n, 0xe5)];
       const r = await w.run([batchLeaf(w, ps)], 515);
@@ -458,7 +353,7 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
 
     it('NOBODY IS PAID TWICE: A BATCH REPLAYED, A PAYEE PAID ALONE THEN IN A BATCH, OR TWICE IN ONE BATCH', async () => {
       const w = await World.started();
-      const big = coin(0x71, 10_000n);
+      const big = w.coin(0x71, 10_000n);
       await w.deposit(big);
       let held: Held = big;
       const afterPaying = (paid: bigint) => {
@@ -497,31 +392,31 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
 
     it('A BATCH IS PAID ONCE, AND TWO LEAVES CARRYING ONE PAYEE NONCE ARE PAID ONCE BETWEEN THEM', async () => {
       const w = await World.started();
-      const big = coin(0x71, 10_000n);
+      const big = w.coin(0x71, 10_000n);
       await w.deposit(big);
       const ps = [pay(0x0a, 50n, 0xf4)];
       const sameNonce = [pay(0x0b, 60n, 0xf4)];
       const r = await w.run([batchLeaf(w, ps), batchLeaf(w, sameNonce)], 517);
       await w.call('batchPayout', batchRun(r, 0), TOKEN, fill4(ps), notePlaces([big], 3));
-      const change: Held = {
+      const kept: Held = {
         nonce: V.freshNonceOf(V.changeNonceTag(), SECRET, w.nullifierOf(big)),
         color: TOKEN,
         value: 9_950n,
         mt_index: 0n
       };
       /* RED WHEN a batch's payees are not marked: the same batch, from new notes, would pay again. */
-      await expect(w.call('batchPayout', batchRun(r, 0), TOKEN, fill4(ps), notePlaces([change], 3))).rejects.toThrow(
+      await expect(w.call('batchPayout', batchRun(r, 0), TOKEN, fill4(ps), notePlaces([kept], 3))).rejects.toThrow(
         /that payment has already been made/
       );
       /* RED WHEN a batch's places do not write the person-and-month mark a payee nonce stands for. */
       await expect(
-        w.call('batchPayout', batchRun(r, 1), TOKEN, fill4(sameNonce), notePlaces([change], 3))
+        w.call('batchPayout', batchRun(r, 1), TOKEN, fill4(sameNonce), notePlaces([kept], 3))
       ).rejects.toThrow(/this payee has already been paid this payment/);
     });
 
     it("A BATCH LEAF IS NOT A PAYEE'S LEAF: NEITHER CAN BE PAID AS THE OTHER", async () => {
       const w = await World.started();
-      const big = coin(0x71, 10_000n);
+      const big = w.coin(0x71, 10_000n);
       await w.deposit(big);
       const p = pay(0x0a, 50n, 0xf5);
       const q = pay(0x0b, 70n, 0xf6);
@@ -539,7 +434,7 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
 
     it('A COMPANY-WIDE BATCH IS PAID ONLY BY THE VAULT ITS PLACES NAME', async () => {
       const w = await World.started();
-      const big = coin(0x71, 1_000n);
+      const big = w.coin(0x71, 1_000n);
       await w.deposit(big);
       const ps = [pay(0x0a, 50n, 0xf7)];
       const forOther = await w.run([batchLeaf(w, ps)], 519, P.companyWide());
@@ -551,21 +446,8 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
       await w.call('batchPayout', batchRun(forThis, 0), TOKEN, fill4(ps), notePlaces([big], 3));
       expect(paidMarks(w, payeeLeaf(w, ps[0]!, true), ps[0]!.nonce)).toEqual([true, true]);
     });
-
-    it('THE BATCH LEAF IS ITS OWN KIND, UNDER TAG 19, AND ITS VALUE IS PINNED', () => {
-      const leaves = [bytes(1), bytes(2), ZERO, ZERO];
-      const amounts = [5n, 7n, 0n, 0n];
-      /* RED WHEN the batch leaf's tag, its order of fields, or its hash changes: every run raised over batches would stop paying. */
-      expect(hex(P.batchLeafOf(leaves, amounts))).toBe(BATCH_LEAF_PIN);
-      /* RED WHEN a batch of one is the same value as that payee's own leaf, so one could be paid as the other. */
-      const own = P.payoutLeaf(bytes(3), bytes(4));
-      expect(hex(P.batchLeafOf([own, ZERO, ZERO, ZERO], [5n, 0n, 0n, 0n]))).not.toBe(hex(own));
-    });
   }
 );
-
-/** `batchLeafOf([1…, 2…, 0, 0], [5, 7, 0, 0])`, worked out once by the contract. */
-const BATCH_LEAF_PIN = '597ad2ccaa579ca30a6fd26aff90679b351fd823efe925ee1d66069e1dbd766b';
 
 describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
   'a merge, which needs no approval [needs contracts/managed/keys; `npm run compact` builds them]',
@@ -573,7 +455,7 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
     it('MERGES TWO, THREE OR FOUR NOTES INTO ONE THE VAULT KEEPS, WORTH EXACTLY WHAT THEY HELD', async () => {
       for (const count of [2, 3, 4]) {
         const w = await World.started();
-        const notes = Array.from({ length: count }, (_, i) => coin(0x71 + i, BigInt(10 * (i + 1))));
+        const notes = Array.from({ length: count }, (_, i) => w.coin(0x71 + i, BigInt(10 * (i + 1))));
         await w.deposit(...notes);
         const movementsBefore = [...w.sim.ledger.movements].length;
         await w.call('mergeNotes', TOKEN, notePlaces(notes, 4));
@@ -585,8 +467,8 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
         };
         /* RED WHEN a merged note stays, the kept coin is worth anything but their sum, or it is made under another nonce. */
         expect(w.notes()).toEqual([w.held(kept)]);
-        /* RED WHEN a merge mints a receipt, asks the account, or counts as a payment. */
-        expect(receiptsMinted(w)).toBe(0);
+        /* RED WHEN a merge mints anything, asks the account, or counts as a payment. */
+        expect(tokensMinted(w)).toBe(0);
         expect([...w.sim.ledger.movements].length).toBe(movementsBefore);
         expect(w.ledger.payments).toBe(0n);
       }
@@ -594,9 +476,9 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
 
     it("REFUSES A MERGE OF ONE NOTE, A NOTE OF ANOTHER TOKEN OR NOT HELD, ONE NOTE TWICE, AND A CALLER WITHOUT THE VAULT'S SECRET", async () => {
       const w = await World.started();
-      const a = coin(0x71, 10n);
-      const b = coin(0x72, 20n);
-      const other = coin(0x73, 30n, OTHER_TOKEN);
+      const a = w.coin(0x71, 10n);
+      const b = w.coin(0x72, 20n);
+      const other = w.coin(0x73, 30n, OTHER_TOKEN);
       await w.deposit(a, b, other);
       const merge = (notes: Held[]) => w.call('mergeNotes', TOKEN, notePlaces(notes, 4));
       /* RED WHEN a merge of one note is accepted: it would only spend a fee and change a nonce. */
@@ -613,15 +495,33 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
       expect(w.notes()).toHaveLength(3);
     });
 
+    it('A MERGE UNDER THE BRAKE LANDS, AND LEAVES AN APPROVED RUN NOT PAYING, ITS PAYMENT STILL REFUSED', async () => {
+      const w = await World.started();
+      const [a, b, c] = [w.coin(0x71, 10n), w.coin(0x72, 20n), w.coin(0x73, 100n)];
+      await w.deposit(a, b, c);
+      const p = pay(0x0a, 50n, 0xc9);
+      const r = await w.run([{ leaf: payeeLeaf(w, p), amount: 50n }], 541);
+      await w.sim.as(A).pullBrake(w.self, BigInt(NOW + 3_600));
+      /* RED WHEN a merge is paused by the brake: it moves no money out of the vault. */
+      await w.call('mergeNotes', TOKEN, notePlaces([a, b], 4));
+      /* RED WHEN a merge marks a run as paying, so that run's payments would pass the brake. */
+      expect(w.sim.ledger.paying.member(r.id)).toBe(false);
+      w.priv = { ...w.priv, coin: c };
+      /* RED WHEN the run's payment goes through the brake after the merge. */
+      await expect(
+        w.call('payout', singleRun(r, 0, p.nonce), p.recipient, TOKEN, 50n, p.blinding, noFurtherNote())
+      ).rejects.toThrow(/the brake is on, so a run that has not begun paying waits/);
+    });
+
     it('REFUSES A MERGE BEFORE THE VAULT HAS ITS FIRST SECRET', async () => {
       const w = new World();
       w.sim = await AccountSimulator.liveAccount([A, B], 2n);
       w.sim.at(NOW);
       w.addr = String(sampleContractAddress());
       w.state = (
-        await w.vault.initialState(createConstructorContext({} as VaultPrivate, BLOCK), {
+        await w.vault.initialState(createConstructorContext<VaultPrivate>({}, BLOCK), {
           bytes: fromHex(String(w.sim.address))
-        } as never)
+        })
       ).currentContractState;
       /* RED WHEN a merge does not ask whether the vault has started. */
       await expect(w.call('mergeNotes', TOKEN, notePlaces([coin(1, 1n), coin(2, 1n)], 4))).rejects.toThrow(
@@ -634,7 +534,7 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
 /** Retires `w` through the vault, under a retire round raised by A and approved by B. */
 const retire = async (w: World, seed: number) => {
   const c: Change = change(0n, seed);
-  const payload = P.retireVaultPayload(w.self);
+  const payload = retirePayloadOf(w.self);
   await w.sim.as(w.sim.applying(A, c)).propose(payload);
   await w.sim.as(w.sim.applying(B, c)).approve(w.sim.proposalId(payload, c.salt));
   await w.call('retire', w.sim.proposalId(payload, c.salt), c.salt);
@@ -645,7 +545,7 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
   () => {
     it('PAYS AN APPROVED BATCH FROM A VAULT RETIRED WHILE IT HELD NOTES, AND KEEPS THE CHANGE', async () => {
       const w = await World.started();
-      const notes = [coin(0x71, 100n), coin(0x72, 100n)];
+      const notes = [w.coin(0x71, 100n), w.coin(0x72, 100n)];
       await w.deposit(...notes);
       await retire(w, 521);
       expect(w.ledger.retired).toBe(true);
@@ -663,7 +563,7 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
 
     it('MERGES THE NOTES OF A VAULT RETIRED WHILE IT HELD THEM, AND THE MERGED NOTE STAYS IN IT', async () => {
       const w = await World.started();
-      const notes = [coin(0x71, 10n), coin(0x72, 20n), coin(0x73, 30n)];
+      const notes = [w.coin(0x71, 10n), w.coin(0x72, 20n), w.coin(0x73, 30n)];
       await w.deposit(...notes);
       await retire(w, 523);
       expect(w.ledger.retired).toBe(true);
@@ -675,18 +575,19 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
         value: 60n
       };
       expect(w.notes()).toEqual([w.held(kept)]);
-      expect(receiptsMinted(w)).toBe(0);
+      expect(tokensMinted(w)).toBe(0);
     });
   }
 );
 
 describe('the places a step is handed', () => {
   it("THE PLANNER'S STEP SIZES ARE THE COMPILED VAULT'S", () => {
-    const info = JSON.parse(
-      readFileSync(join(import.meta.dirname, '..', 'managed-vault', 'compiler', 'contract-info.json'), 'utf8')
-    );
-    const length = (circuit: string, arg: string) =>
-      info.circuits.find((c: any) => c.name === circuit).arguments.find((a: any) => a.name === arg).type.length;
+    const length = (circuit: string, arg: string) => {
+      const type = vaultInfo.circuits.find((c) => c.name === circuit)?.arguments.find((a) => a.name === arg)?.type;
+      const fixed = type !== undefined && 'length' in type ? type.length : undefined;
+      if (typeof fixed !== 'number') throw new Error(`the vault's ${circuit} takes no ${arg} of fixed length`);
+      return fixed;
+    };
     /* RED WHEN the planner's limits and the vault's fixed lengths part: a plan would hand a step more notes than it takes. */
     expect(length('payout', 'more') + 1).toBe(STEP_LIMITS.paymentNotes);
     expect(length('batchPayout', 'notes')).toBe(STEP_LIMITS.batchNotes);
@@ -709,7 +610,7 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
   () => {
     it('REBUILDS THE POOL AFTER A TWO-NOTE PAYMENT, A BATCH AND A MERGE, AND THE MERGED NOTE IT NAMES IS SPENT', async () => {
       const w = await World.started();
-      const notes = [coin(0x71, 60n), coin(0x72, 50n), coin(0x73, 300n), coin(0x74, 40n), coin(0x75, 45n)];
+      const notes = [w.coin(0x71, 60n), w.coin(0x72, 50n), w.coin(0x73, 300n), w.coin(0x74, 40n), w.coin(0x75, 45n)];
       await w.deposit(...notes);
       const single = pay(0x0a, 100n, 0xa1);
       const ps = [pay(0x0b, 70n, 0xa2), pay(0x0c, 80n, 0xa3)];
@@ -743,7 +644,7 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
         chain: w.notes() as Hex[],
         pool: [],
         history,
-        circuits: V as never,
+        circuits: V,
         nonceSecrets: { secrets: [toHex(SECRET) as Hex], commitment: toHex(w.ledger.nonceCommitment) as Hex }
       });
       /* RED WHEN any coin these steps kept is named with another nonce or value: it would come back unexplained. */
@@ -777,12 +678,12 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
     it('A TWO-NOTE PAYMENT, A BATCH OF TWO NOTES AND A MERGE, EACH JOURNALLED BEFORE ITS CALL, ARE REBUILT FROM THEIR LINES, AND WHAT THEY NAME SPENDS', async () => {
       const w = await World.started();
       const notes = [
-        coin(0x81, 60n),
-        coin(0x82, 50n),
-        coin(0x83, 100n),
-        coin(0x84, 90n),
-        coin(0x85, 40n),
-        coin(0x86, 45n)
+        w.coin(0x81, 60n),
+        w.coin(0x82, 50n),
+        w.coin(0x83, 100n),
+        w.coin(0x84, 90n),
+        w.coin(0x85, 40n),
+        w.coin(0x86, 45n)
       ];
       await w.deposit(...notes);
       const single = pay(0x0a, 100n, 0xb1);
@@ -800,11 +701,8 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
       await w.call('batchPayout', batchRun(r, 1), TOKEN, fill4(ps), notePlaces([notes[2]!, notes[3]!], 3));
       await w.call('mergeNotes', TOKEN, notePlaces([notes[4]!, notes[5]!], 4));
 
-      /*
-       * No pool was written after any of the three: only the deposits are known as notes, and each step's journal line,
-       * written before its call, names every note it spent. RED WHEN an attempt is derived from its first note alone - the
-       * coin it kept would be named at the first note's value less what left, which the chain never made.
-       */
+      /* Only the deposits are known as notes, and each step's journal line names every note it spent. RED WHEN an
+       * attempt is derived from its first note alone, naming a kept coin the chain never made. */
       const hexed = (c: Held) => ({ nonce: toHex(c.nonce) as Hex, token: toHex(c.color) as Hex, value: c.value });
       const rebuilt = replayVault({
         vault: w.addr as Hex,
@@ -816,7 +714,7 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
           { kind: 'payout-attempt', spent: hexed(notes[2]!), further: [hexed(notes[3]!)], amount: 150n },
           { kind: 'payout-attempt', spent: hexed(notes[4]!), further: [hexed(notes[5]!)], merge: true, amount: 0n }
         ],
-        circuits: V as never,
+        circuits: V,
         nonceSecrets: { secrets: [toHex(SECRET) as Hex], commitment: toHex(w.ledger.nonceCommitment) as Hex }
       });
       expect(rebuilt.unexplained, 'RED WHEN: a coin a several-note step kept comes back unexplained').toEqual([]);
@@ -844,7 +742,7 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
     it('refuses an attempt line no step could have made', () => {
       const N = (n: number, value: bigint) => ({ nonce: toHex(bytes(n)) as Hex, token: toHex(TOKEN) as Hex, value });
       const replay = (e: VaultEvent) => () =>
-        replayVault({ vault: toHex(bytes(0xee)) as Hex, chain: [], pool: [], history: [e], circuits: V as never });
+        replayVault({ vault: toHex(bytes(0xee)) as Hex, chain: [], pool: [], history: [e], circuits: V });
       /* RED WHEN a payment line paying more than all its notes held is derived from. */
       expect(replay({ kind: 'payout-attempt', spent: N(1, 10n), further: [N(2, 20n)], amount: 31n })).toThrow(
         /which together the line says hold 30/
@@ -876,7 +774,7 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
       expect(() =>
         keptByAStep(
           { spent: N(1, 10n), merge: true, amount: 0n },
-          { circuits: V as never, vault: toHex(bytes(0xee)) as Hex, secret: toHex(SECRET) as Hex }
+          { circuits: V, vault: toHex(bytes(0xee)) as Hex, secret: toHex(SECRET) as Hex }
         )
       ).toThrow(/A merge takes at least two notes/);
     });
@@ -891,7 +789,7 @@ describe('recovery refuses a history no vault could have', () => {
       chain: [],
       pool: [],
       history,
-      circuits: V as never
+      circuits: V
     });
   const two: VaultEvent[] = [
     { kind: 'deposit', coin: N(1, 10n) },

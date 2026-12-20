@@ -1,38 +1,25 @@
 import type { Identity } from 'midnight-identity/keys/derivation';
-import type { KeyringRequest } from 'midnight-identity/profile/request';
-import type { KeysRead, SealedKeyring } from 'midnight-identity/profile/unlock';
 import type { CompanyLabel } from 'midnight-identity/profile/company-label';
-import { foundTheCompanyHere, type CompanyFounded } from '../../../../src/core/company-founding.js';
+import type { KeyringRequest } from 'midnight-identity/profile/request';
+import { firstPayKeyFor } from 'midnight-identity/profile/seat-keys';
+import type { KeysRead, SealedKeyring } from 'midnight-identity/profile/unlock';
+
 import {
-  withCreation,
-  withNewSeat,
   type AccountKeys,
-  type SavedCreation
+  type SavedCreation,
+  withCreation,
+  withNewSeat
 } from '../../../../packages/web-shared/src/keyring-blob.js';
-import { openHeldKeyring, type KeyringMarks } from './held-keyring.js';
+import { type CompanyFounded, foundTheCompanyHere } from '../../../../src/core/company-founding.js';
+import { toHex } from '../../../../src/core/crypto.js';
+import { MADE_ON_THE_DEVICE } from '../../../../src/core/founding-request.js';
 import { foundingSeatOf } from './founding-seat.js';
+import { type KeyringMarks, openHeldKeyring } from './held-keyring.js';
 import { readFor } from './read-for-the-page.js';
 
 /**
- * **A NEW COMPANY, FOUNDED IN THIS WALLET.** Behind the press that starts a
- * company: the founding seat made from this wallet's words for the label it
- * has just drawn, the founding roster and state signed with that seat, and the
- * seat and what the company was founded with written into the person's saved
- * keys and sealed again. What crosses back to the page is the founding (its
- * records sealed under the company's new viewing key, which is wrapped to the
- * seat), the sealed saved keys and what they hold that is not secret, the new
- * company's viewing key among it; the seat's secrets never do.
- *
- * What it trusts: the page's words for the company's name and its founding
- * signer's name and role, shown as the page's on the window, and the person's
- * id the saved keys are sealed for. The saved keys it opens are refused if they
- * are older than ones this device has opened.
- *
- * **ONE ANSWER, NO REPLY.** A keyring ask is answered once, so this wallet does
- * not hear whether the page kept the sealed copy. It raises nothing for it:
- * the next time it is handed the saved keys it opens them and raises its mark
- * to them then. A copy the page dropped loses nothing, because the founding
- * seat is made again from this wallet's words (`foundingSeatOf`).
+ * A company founded in this wallet: its founding seat made from this wallet's words, the founding signed with it, and
+ * both sealed into the saved keys. The seat's secrets never reach the page.
  */
 export interface FoundedHere {
   readonly accountId: string;
@@ -66,6 +53,7 @@ export async function foundTheCompanyInTheWallet(input: {
     );
   }
   const seat = await foundingSeatOf(identity, label);
+  const { accountStartOf, assetBlindingOf } = await import('../../../../src/midnight/commitments.js');
   const founded = foundTheCompanyHere({
     name: request.founding.name,
     signer: { name: request.founding.signer.name },
@@ -73,8 +61,54 @@ export async function foundTheCompanyInTheWallet(input: {
     label,
     seat: { signingPublicKey: seat.signingPublicKey, wrappingPublicKey: seat.wrappingPublicKey, leaf: seat.leaf },
     signingSecret: seat.signingSecret,
+    firstPayKey: toHex(firstPayKeyFor(identity, label)),
+    assetBlindingOf,
+    startOf: accountStartOf,
     ...(input.now === undefined ? {} : { now: input.now })
   });
+  const accountId = founded.account.id;
+  const { mine, creation } = whatIsSaved(seat, founded, { person: request.person, founding: request.founding }, label);
+  const held = openHeldKeyring({
+    identity,
+    ask: { requester: request.requester, person: request.person },
+    handedIn: request.keyring,
+    marks: input.marks
+  });
+  try {
+    if (held.read().creations?.[accountId] !== undefined) {
+      throw new NotFoundedHere(
+        "Your saved keys already keep a company being created under the new company's id, so nothing " +
+          'was started. Start the company again from the page.'
+      );
+    }
+    const write = (k: Parameters<typeof withNewSeat>[0]) => withCreation(withNewSeat(k, accountId, mine), creation);
+    const read = readFor(identity, request, write(held.read()), held, [
+      {
+        accountId,
+        inboxPublicKey: String(founded.account.inboxPublicKey),
+        wrappedKeys: founded.account.wrappedKeys
+      }
+    ]);
+    const again = held.seal(write);
+    return Object.freeze({
+      accountId,
+      founded,
+      sealed: again.sealed,
+      ifVersion: again.ifVersion,
+      read: Object.freeze({ ...read, resealed: null })
+    });
+  } finally {
+    held.letGo();
+  }
+}
+
+/** The seat and the creation the saved keys keep for a company founded here. */
+function whatIsSaved(
+  seat: Awaited<ReturnType<typeof foundingSeatOf>>,
+  founded: CompanyFounded,
+  request: { readonly person: string; readonly founding: NonNullable<KeyringRequest['founding']> },
+  label: CompanyLabel
+): { mine: AccountKeys; creation: SavedCreation } {
   const accountId = founded.account.id;
   const mine: AccountKeys = {
     signerId: founded.seat.signerId,
@@ -95,49 +129,18 @@ export async function foundTheCompanyInTheWallet(input: {
     person: request.person,
     label,
     foundingKey: seat.walletKey,
-    request: {
+    request: MADE_ON_THE_DEVICE.parse({
       name: request.founding.name,
       signers: [{ name: request.founding.signer.name, role: request.founding.signer.role }],
       threshold: 1,
       companyLabel: label,
       foundingKey: seat.walletKey,
       founding: founded
-    },
+    }),
     made: false,
     deploy: null,
     signed: null,
     recorded: false
   };
-  const held = openHeldKeyring({
-    identity,
-    ask: { requester: request.requester, person: request.person },
-    handedIn: request.keyring,
-    marks: input.marks
-  });
-  try {
-    if (held.read().creations?.[accountId] !== undefined) {
-      throw new NotFoundedHere(
-        "Your saved keys already keep a company being created under the new company's id, so nothing " +
-          'was started. Start the company again from the page.'
-      );
-    }
-    const write = (k: Parameters<typeof withNewSeat>[0]) => withCreation(withNewSeat(k, accountId, mine), creation);
-    const read = readFor(identity, request, write(held.read()), [
-      {
-        accountId,
-        inboxPublicKey: String(founded.account.inboxPublicKey),
-        wrappedKeys: founded.account.wrappedKeys as never
-      }
-    ]);
-    const again = held.seal(write);
-    return Object.freeze({
-      accountId,
-      founded,
-      sealed: again.sealed,
-      ifVersion: again.ifVersion,
-      read: Object.freeze({ ...read, resealed: null })
-    });
-  } finally {
-    held.letGo();
-  }
+  return { mine, creation };
 }

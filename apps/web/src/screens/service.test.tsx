@@ -1,16 +1,24 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KitProvider, languagesFrom } from 'vaults-ui';
-import { DEFAULT_PREFERENCES } from '../preferences.js';
-import { VIEWS } from '../pages.js';
-import { ENGLISH } from '../english.test-support.js';
+import type * as companyServiceHereModule from 'vaults-web-shared/company-service-here.js';
+import type * as keyringModule from 'vaults-web-shared/keyring.js';
+import type * as serviceTransportModule from 'vaults-web-shared/service-transport.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-/*
- * THE SERVICE SCREEN, DRAWN over the real adapter and the real wallet wrapper, with only the call to the wallet, the seat and the shared
- * reader of the versions stood in for: the choice in force and the one being asked for with who filed it, what a press asks of the
- * wallet, the words after each way the wallet answers, and a choice that cannot be read offered for filing again.
- */
+import type * as companyRecordsModule from '../adapters/company-records.js';
+import type * as createVaultModule from '../adapters/create-vault.js';
+import type * as filingJudgeModule from '../adapters/filing-judge.js';
+import type * as keyringPersonModule from '../adapters/keyring-person.js';
+import type * as sessionModule from '../adapters/session.js';
+import type * as vaultPrivateMoneyModule from '../adapters/vault-private-money.js';
+import { ENGLISH } from '../english.test-support.js';
+import { VIEWS } from '../pages.js';
+import { DEFAULT_PREFERENCES } from '../preferences.js';
+
+const LABEL = `co_${'c1'.repeat(32)}`;
+// The service screen over the real adapter and wallet wrapper, the wallet, the seat and the versions reader stood
+// in: the choice in force and the one asked for, what a press asks, and the words after each answer.
 vi.hoisted(() => {
   vi.stubEnv('VITE_WALLET_ORIGIN', 'http://wallet.localhost:5180');
 });
@@ -23,12 +31,12 @@ const kr = vi.hoisted(() => ({
 }));
 /* The page's own judges and view, kept as one module across each load of the code under test, so a view a test opens is the one it reads. */
 vi.mock('../adapters/filing-judge.js', async (real) => ({
-  ...(await real<typeof import('../adapters/filing-judge.js')>())
+  ...(await real<typeof filingJudgeModule>())
 }));
 vi.mock('vaults-web-shared/keyring.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/keyring.js')>()),
+  ...(await real<typeof keyringModule>()),
   currentUser: () => ({ id: 'u1' }),
-  forgetLocally: () => {},
+  forgetLocally: () => undefined,
   resumeSession: async () => null,
   actOnACompanyInTheWallet: async (intent: Record<string, string>) => {
     kr.acts.push(intent);
@@ -37,31 +45,31 @@ vi.mock('vaults-web-shared/keyring.js', async (real) => ({
 }));
 vi.mock('vaults-web-shared/service-transport.js', async (real) =>
   (await import('../adapters/service-in-memory.test-support.js')).withTheView({
-    ...(await real<typeof import('vaults-web-shared/service-transport.js')>()),
-    api: async () => ({ companyLabel: 'label-1', contractAddress: 'c0'.repeat(32) })
+    ...(await real<typeof serviceTransportModule>()),
+    api: async () => ({ companyLabel: LABEL, contractAddress: 'c0'.repeat(32) })
   })
 );
 vi.mock('../adapters/vault-private-money.js', async (real) => ({
-  ...(await real<typeof import('../adapters/vault-private-money.js')>()),
+  ...(await real<typeof vaultPrivateMoneyModule>()),
   seatAndRecordsHere: async () => kr.seat
 }));
 vi.mock('vaults-web-shared/company-service-here.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/company-service-here.js')>()),
+  ...(await real<typeof companyServiceHereModule>()),
   companyServiceFiledHere: async () => {
     kr.reads += 1;
     return kr.filed;
   }
 }));
 vi.mock('../adapters/create-vault.js', async (real) => ({
-  ...(await real<typeof import('../adapters/create-vault.js')>()),
-  namedFor: async () => ({ record: 'c-1', company: 'label-1', account: 'c0'.repeat(32) })
+  ...(await real<typeof createVaultModule>()),
+  namedFor: async () => ({ record: 'c-1', company: LABEL, account: 'c0'.repeat(32) })
 }));
 vi.mock('../adapters/keyring-person.js', async (real) => ({
-  ...(await real<typeof import('../adapters/keyring-person.js')>()),
+  ...(await real<typeof keyringPersonModule>()),
   keyringFor: async () => true
 }));
 vi.mock('../adapters/company-records.js', async (real) => ({
-  ...(await real<typeof import('../adapters/company-records.js')>()),
+  ...(await real<typeof companyRecordsModule>()),
   readCompany: async () => ({
     of: 'open',
     id: 'c-1',
@@ -71,7 +79,7 @@ vi.mock('../adapters/company-records.js', async (real) => ({
   })
 }));
 vi.mock('../adapters/session.js', async (real) => ({
-  ...(await real<typeof import('../adapters/session.js')>()),
+  ...(await real<typeof sessionModule>()),
   companyNamesFor: async () => new Map()
 }));
 
@@ -80,11 +88,19 @@ const { SessionProvider } = await import('../session.js');
 const { CompanyRecordsProvider } = await import('../records/company-records.js');
 
 (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
+  observe() {
+    return undefined;
+  }
+  unobserve() {
+    return undefined;
+  }
+  disconnect() {
+    return undefined;
+  }
 };
-Element.prototype.scrollIntoView ??= function scrollIntoView() {};
+Element.prototype.scrollIntoView ??= function scrollIntoView() {
+  return undefined;
+};
 Element.prototype.hasPointerCapture ??= function hasPointerCapture() {
   return false;
 };
@@ -97,7 +113,7 @@ const key = (n: number): string => n.toString(16).padStart(64, '0');
 const SEATS = [1, 2].map((n) => ({ seat: `0${n}`.padEnd(64, '0'), signingKey: key(n) }));
 const HERE = {
   leaf: SEATS[0]!.seat,
-  company: 'label-1',
+  company: LABEL,
   account: 'c0'.repeat(32),
   viewingKey: {},
   opened: { signers: [] },
@@ -116,7 +132,7 @@ const session = () => ({
   choose: vi.fn(),
   signOut: vi.fn(),
   mac: true,
-  companiesChanged: vi.fn(async () => {})
+  companiesChanged: vi.fn(async () => undefined)
 });
 const settle = async () => {
   await act(async () => {

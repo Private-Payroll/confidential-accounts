@@ -156,7 +156,6 @@ const sampled = (method: string, sent: string): string =>
 type NamedAsks = Record<string, (id: string, body: unknown) => Promise<unknown>>;
 interface RecordsSourceFile {
   readonly invitationSource: (call: ReturnType<typeof recorder>) => NamedAsks;
-  readonly creationSource: (call: ReturnType<typeof recorder>) => NamedAsks;
   readonly serviceSource: (
     call: (sent: string, init?: { method?: string }) => Promise<unknown>,
     company: string
@@ -164,7 +163,7 @@ interface RecordsSourceFile {
 }
 const shared = (file: string): Promise<RecordsSourceFile> =>
   import(pathToFileURL(path.join(REPO, 'packages', 'web-shared', 'src', file)).href);
-const { invitationSource, creationSource, serviceSource } = await shared('records-source.ts');
+const { invitationSource, serviceSource } = await shared('records-source.ts');
 const RECORDS_SOURCE = readFileSync(path.join(REPO, 'packages', 'web-shared', 'src', 'records-source.ts'), 'utf8');
 
 /** The one route `run` sends through a stand-in call that records it; refused when it sends none, or more than one. */
@@ -182,13 +181,11 @@ const recorder = (seen: string[]) => (method: string, sent: string) => {
 };
 const invitationAsk = (name: string): Promise<string> =>
   routeOfAsk(`invitationSource().${name}`, (seen) => invitationSource(recorder(seen))[name]!(SAMPLE, {}));
-const creationAsk = (name: string): Promise<string> =>
-  routeOfAsk(`creationSource().${name}`, (seen) => creationSource(recorder(seen))[name]!(SAMPLE, {}));
 
 /* Every ask an action makes over the step's call, by its name: a call written there, or a named ask the runner handed it (an invitation's call to take a seat names the send to the gate, and asks nothing). */
 /* Every form an action asks through: the call itself, a named ask, a record source or its call adapter, and the invitation asks handed on whole. */
 const ASKS =
-  /\bctx\.(?:call\b|invitations\.(?!seatCall\b)\w+\(|creation\.\w+\()|\bserviceSource\(|\bserviceCallOver\(|\bctx\.invitations\b(?!\.)|(?<!function )\bregistryWriteThrough\(/gu;
+  /\bctx\.(?:call\b|invitations\.(?!seatCall\b)\w+\()|\bserviceSource\(|\bserviceCallOver\(|\bctx\.invitations\b(?!\.)|(?<!function )\bregistryWriteThrough\(/gu;
 
 /* A file that hands `ctx.invitations` on whole names here the function it hands them to, so its asks are read in that function. */
 const HANDED_ON_TO: Readonly<Record<string, { readonly file: string; readonly fn: string }>> = {
@@ -273,8 +270,7 @@ const READS: Readonly<Record<string, readonly unknown[][]>> = {
   vaultChain: [[SAMPLE]],
   payoutState: [[SAMPLE]],
   authority: [[]],
-  committeeChange: [[]],
-  vaultKeys: [[]]
+  committeeChange: [[]]
 };
 
 /** Every route the record source asks, read by running its reads and each of its writes over a recorder. */
@@ -318,7 +314,6 @@ const SOURCE_ROUTES: Readonly<Record<string, string>> = Object.freeze({
   'GET /api/accounts/:/people': "the company's people, read for the people list",
   'GET /api/accounts/:/proposals': "the company's proposals, read for the proposals list",
   'GET /api/accounts/:/runs': "the company's payment runs, read for the runs list",
-  'GET /api/accounts/:/vault-keys': 'the vault keys the company holds, read to give them to a seat',
   'GET /api/accounts/:/vault-keys/offers': 'the vault keys offered to the company, read to take them in',
   'GET /api/accounts/:/vaults': "the company's vaults, read for the vaults list",
   'GET /api/accounts/:/vaults/:/chain': 'what the chain holds for one vault, read before a vault step',
@@ -364,7 +359,6 @@ const SOURCE_ROUTES: Readonly<Record<string, string>> = Object.freeze({
   'POST /api/accounts/:/proposals/:/carry': 'a proposal carried out, sent',
   'POST /api/accounts/:/proposals/:/charge': "a run's charge, sent",
   'POST /api/accounts/:/proposals/:/closed': 'a proposal closed, reported',
-  'POST /api/accounts/:/proposals/:/retirement': "a vault's retirement, sent",
   'POST /api/accounts/:/proposals/:/send': "a proposal's raise, sent",
   'POST /api/accounts/:/proposals/:/standing': 'where a proposal stands, read',
   'PUT /api/accounts/:/directory/:': "a version of the company's directory, filed",
@@ -393,7 +387,6 @@ const askedIn = async (
     key(m[1]!, asked(m[2]!))
   );
   const invited = [...code.matchAll(/\bctx\.invitations\.(?!seatCall\b)(\w+)\(/gu)].map((m) => invitationAsk(m[1]!));
-  const created = [...code.matchAll(/\bctx\.creation\.(\w+)\(/gu)].map((m) => creationAsk(m[1]!));
   const handedOnForms = (code.match(/\bctx\.invitations\b(?!\.)/gu) ?? []).length;
   const handedOn = handedOnForms > 0 ? await handedOnRoutes(file, code) : [];
   const sourceForms = (code.match(/\bserviceSource\(|\bserviceCallOver\(/gu) ?? []).length;
@@ -402,8 +395,8 @@ const askedIn = async (
   const fees = feeForms > 0 ? ['POST /api/accounts/:/fee', 'POST /api/accounts/:/fee/done'] : [];
   return {
     literal,
-    all: [...literal, ...(await Promise.all([...invited, ...created])), ...handedOn, ...fees],
-    forms: literal.length + invited.length + created.length + handedOnForms + sourceForms + feeForms
+    all: [...literal, ...(await Promise.all(invited)), ...handedOn, ...fees],
+    forms: literal.length + invited.length + handedOnForms + sourceForms + feeForms
   };
 };
 
@@ -449,9 +442,6 @@ describe('an action asks the service only for the routes its intent lists', () =
       .filter((m) => /\b(?:companyReachFor|keptReach)\(/u.test(sources.get(fileOfAction.get(m[2]!) ?? '') ?? ''))
       .map((m) => m[1]!);
   };
-  /* The action a file's asks are made for: its own name, or, for a proposal kind's file, the action that runs the kind. */
-  const KIND_OF: Readonly<Record<string, string>> = { 'pay-key-kind': 'approve-proposal' };
-  const actionOf = (file: string): string => KIND_OF[file.replace(/\.tsx?$/u, '')] ?? ownerOf(file);
 
   it('a part of an action, a file the action imports by its name, is read as that action', () => {
     /* RED WHEN: a file an action is split into is read on its own, so its routes are held to no list or to the wrong one. */
@@ -489,7 +479,7 @@ describe('an action asks the service only for the routes its intent lists', () =
       .filter(([, code]) => /\bserviceSource\(|\bserviceCallOver\(/u.test(code))
       .map(([file]) => file)
       .sort();
-    expect(builders).toEqual(['run.ts', 'step-views.ts', 'upkeep.ts']);
+    expect(builders).toEqual(['run.ts', 'step-views.ts', 'upkeep-watched.ts']);
   });
 
   it('the routes the record source and its builders can ask are the routes listed for it, no more and no fewer', async () => {
@@ -530,7 +520,7 @@ describe('an action asks the service only for the routes its intent lists', () =
     const unlisted = [...CALLED]
       .filter(([f]) => !NAMED_IN_THE_ACTION.includes(ownerOf(f)))
       .flatMap(([f, calls]) =>
-        (f === REACH_HEAD ? reaching : [actionOf(f)]).flatMap((a) =>
+        (f === REACH_HEAD ? reaching : [ownerOf(f)]).flatMap((a) =>
           calls.filter((c) => !listedBy(a).has(c)).map((c) => `${f === REACH_HEAD ? `${f} for ${a}` : f}: ${c}`)
         )
       );
@@ -612,12 +602,11 @@ const mounted = (file: string, seen: ReadonlySet<string> = new Set()): boolean =
   return false;
 };
 
-/* The relays `finish-company` makes are posts to the service: the creation, its second step, and the pay key. */
+/* The relays `finish-company` makes are posts to the service: the creation, its later steps, and the founding seal. */
 const FINISH_ROUTE: Readonly<Record<string, string>> = {
   creation: '/api/accounts/:/creation',
   'creation-again': '/api/accounts/:/creation/again',
   'creation-finish': '/api/accounts/:/creation/finish',
-  'pay-key-approve': '/api/accounts/:/creation/pay-key',
   'pay-key-seal': '/api/accounts/:/creation/pay-key'
 };
 

@@ -8,6 +8,7 @@ import { join } from 'node:path';
 
 import postgres, { type Sql } from 'postgres';
 
+import { HEX64 } from '../core/crypto.js';
 import { ROSTER_ID } from '../core/roster-record.js';
 import { messageOf } from '../core/what-was-thrown.js';
 import {
@@ -57,7 +58,7 @@ export type RecordsSql = Sql;
  * second spelling would key a second, empty series and still disagree with the address sealed in the record.
  */
 const theOneSpelling = (vault: string): string => {
-  if (!/^[0-9a-f]{64}$/.test(vault)) {
+  if (!HEX64.test(vault)) {
     throw new Error(
       "a vault's sealed records are filed under its address written as 64 lower-case hex " +
         'characters, and the address given is not written that way. Nothing is read or written. ' +

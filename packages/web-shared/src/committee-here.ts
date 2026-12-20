@@ -1,44 +1,21 @@
 /**
- * **WHO THE COMPANY'S SUPER ADMINS ARE, AND WHICH OF ITS CONTRACTS DO NOT YET
- * HOLD THEM, READ ON THIS DEVICE FROM THE CHAIN.**
- *
- * The super admins are the company's maintenance committee: the keys that may
- * change any contract the company has made, at their own threshold. The
- * account's maintenance authority, read at the indexer the person's own wallet
- * names, is the one source of who they are, and every vault must hold the same
- * keys, in the same order, at the same threshold. A contract that does not is
- * behind, and a company with any contract behind is half changed.
- *
- * The contracts are the account, every vault its state lists as adopted or
- * retired, and every vault the company's own records say it created. A vault's
- * own claim to belong to the account is never read as proof that it does.
- * Nothing here reads the company's service, a signer's role, the signers'
- * threshold, a vault's approval bar or a band: none of them sets or floors who
- * the super admins are or how many of them must agree. A device is a super
- * admin when its own wallet key is on that committee; a seat this device
- * believes is named beside a key only where its entry's opening proves that
- * key, for display, and a key no seat proves is a super admin all the same.
- *
- * The chain is read through `reads` (`committee-reads.ts`): where the ledger
- * loads, its readers over the indexer; on the page, the vault worker asked for
- * the same reads.
+ * Who the company's super admins are, and which of its contracts do not yet hold them, read on this device from the chain
+ * at the indexer the person's own wallet names; nothing here reads the service, and a vault's own claim is never proof.
  */
 import type { ContractAuthority } from 'midnight-identity/profile/contract-authority';
 import { whyNotInstallable } from 'midnight-identity/profile/request';
-import { sameCommittee } from '../../../src/midnight/vault-committee.js';
+
+import { HEX64 } from '../../../src/core/crypto.js';
 import type { DirectorySeat } from '../../../src/midnight/seat-directory.js';
+import { sameCommittee } from '../../../src/midnight/vault-committee.js';
 import type { CommitteeReads } from './committee-reads.js';
 
-/**
- * **A CHANGE OF THE SUPER ADMINS IN PROGRESS**: the committee it installs on
- * every contract, in its signed order with each key's kind, its threshold, and
- * each contract it moves with the counter it moves from, as the super admins'
- * own proposal names them, never as the service says.
- */
+/** A change of the super admins in progress, as their own signed proposal names it: the committee, its threshold, and each
+ * contract it moves with the counter it moves from. */
 export interface SuperAdminChangeInProgress {
-  readonly committee: ReadonlyArray<{ readonly tag: string; readonly value: string }>;
+  readonly committee: readonly { readonly tag: string; readonly value: string }[];
   readonly threshold: number;
-  readonly contracts: ReadonlyArray<{ readonly address: string; readonly counter: bigint }>;
+  readonly contracts: readonly { readonly address: string; readonly counter: bigint }[];
 }
 
 /** Where a contract of the company was found: on the account as adopted or retired, or in the company's own records. */
@@ -52,38 +29,22 @@ export interface SuperAdminsHere {
   /** Why the account's committee is not one `committeeInstallRefusals` allows, or null when it is. */
   readonly refused: string | null;
   readonly inProgress: SuperAdminChangeInProgress | null;
-  /**
-   * The account first, then every vault, each once: where it was found (empty
-   * for the account), who holds it now or why the chain could not show it, and
-   * whether it holds exactly the committee it must hold now - the change in
-   * progress's, or else the account's.
-   */
-  readonly contracts: ReadonlyArray<{
+  /** The account first, then every vault, each once: where it was found, who holds it now or why that could not be read,
+   * and whether it holds the committee it must hold now (the change in progress's, or else the account's). */
+  readonly contracts: readonly {
     readonly contract: 'account' | 'vault';
     readonly address: string;
-    readonly foundBy: ReadonlyArray<'adopted' | 'retired' | 'created by the company'>;
+    readonly foundBy: readonly FoundBy[];
     readonly authority: ContractAuthority | null;
     readonly why: string | null;
     readonly current: boolean;
-  }>;
+  }[];
   /** Every contract that is not current, by address: the company is half changed while any is listed. */
   readonly behind: readonly string[];
 }
 
-const HEX64 = /^[0-9a-f]{64}$/u;
-
-/**
- * **THE SUPER ADMINS AND EVERY CONTRACT THE COMPANY HAS MADE, READ AT THE
- * INDEXER THE PERSON'S OWN WALLET NAMES (`reads`).** Returns the account's
- * committee and threshold as the super admins; every contract, each with its
- * own authority from the chain; and which of them are behind - not holding
- * `inProgress`'s committee while a change of the super admins is in progress,
- * or the account's otherwise. `createdByTheCompany` is every vault the
- * company's own records say it created, which the account lists only once it
- * is adopted. Throws, saying why, when the account is not on the chain at that
- * indexer or its authority or lists cannot be read: nothing is believed about
- * the super admins from anything else.
- */
+/** The account's committee as the super admins, every contract the company made with its own authority, and which are
+ * behind. @throws Error saying why when the account or its authority or lists cannot be read from the chain. */
 export async function superAdminsHere(
   reads: CommitteeReads,
   input: {
@@ -109,8 +70,8 @@ export async function superAdminsHere(
     throw new Error(`who holds the company's account cannot be read, so its super admins are not known: ${held.why}`);
   if (read.vaults === null) {
     throw new Error(
-      "the company's account does not list the vaults it adopted and retired, so its contracts cannot be found. " +
-        'Reload the page; if it happens again, contact support.'
+      "the contract at this address does not read as a company's account: it lists no vaults adopted or retired, so " +
+        "the company's contracts cannot be found. Check that the address is the company's account."
     );
   }
   const found = new Map<string, FoundBy[]>();
@@ -137,7 +98,7 @@ export async function superAdminsHere(
   const isCurrent = (a: ContractAuthority): boolean =>
     sameCommittee({ committee: a.committee, threshold: a.threshold }, must);
 
-  const contracts: Array<SuperAdminsHere['contracts'][number]> = [
+  const contracts: SuperAdminsHere['contracts'][number][] = [
     { contract: 'account', address: account, foundBy: [], authority: held, why: null, current: isCurrent(held) }
   ];
   for (const [address, foundBy] of found) {
@@ -159,12 +120,8 @@ export async function superAdminsHere(
   };
 }
 
-/**
- * **WHO HOLDS ONE CONTRACT NOW, READ AT THE INDEXER THE PERSON'S OWN WALLET
- * NAMES**: its committee, threshold and counter, or null when that indexer
- * holds no contract there or its authority cannot be read. A send is judged by
- * this read and never by what the service says it did.
- */
+/** Who holds one contract now, read from the chain, or null when it holds no contract there or its authority cannot be
+ * read; a send is judged by this read, never by what the service says it did. */
 export async function authorityHere(reads: CommitteeReads, address: string): Promise<ContractAuthority | null> {
   const read = await reads.authorityAt(address.toLowerCase());
   return read === null || 'why' in read ? null : read;
@@ -184,17 +141,8 @@ const sameKey = (
   b: { readonly tag: string; readonly value: string }
 ): boolean => a.tag === b.tag && a.value.toLowerCase() === b.value.toLowerCase();
 
-/**
- * **EVERY SUPER ADMIN, AS A DEVICE SHOWS THEM, AND WHETHER THIS DEVICE IS ONE.**
- * Returns each key of the committee as the chain holds it (`superAdmins`, read
- * by `superAdminsHere` at the indexer the person's own wallet names), in the
- * chain's order, each a full super admin; beside each, the seat this device
- * believes whose entry's opening proved that key, where one did, for display
- * alone. A key no seat proves is shown by its key and flagged for nothing: the
- * company's super admins may hold keys no signer holds. This device is a super
- * admin exactly when `ownWalletKey`, its own wallet's key, is on that
- * committee: no seat, role or signer is asked.
- */
+/** Each committee key in the chain's order, beside the seat whose opening proves it where one does (for display only), and
+ * whether this device is a super admin: exactly when its own wallet key is on the committee. */
 export function superAdminsShown(
   superAdmins: Pick<ContractAuthority, 'committee'>,
   seats: readonly Pick<DirectorySeat, 'seat' | 'person' | 'committeeKey'>[],
@@ -221,11 +169,7 @@ export const EVERY_SUPER_ADMIN_NEEDED =
   "every super admin's key is needed to change who holds the company's contracts. If any one " +
   'of them is lost, nobody can ever change who holds them again. Add another super admin, or need fewer of them, while you can.';
 
-/**
- * **WHAT A DEVICE SAYS OF A COMMITTEE THAT ONE LOST KEY WOULD STRAND**:
- * `ONE_SUPER_ADMIN_LEFT` for a lone key, `EVERY_SUPER_ADMIN_NEEDED` where its
- * threshold is its size, or null. Never a refusal.
- */
+/** The warning for a committee one lost key would strand (a lone key, or a threshold of its size), or null; never a refusal. */
 export function committeeWarning(c: {
   readonly committee: readonly unknown[];
   readonly threshold: number;
@@ -242,14 +186,8 @@ export interface SuperAdminsSeen extends SuperAdminsHere {
   readonly warning: string | null;
 }
 
-/**
- * **WHAT EVERY DEVICE SHOWS OF THE SUPER ADMINS**: `superAdminsHere` read at
- * the indexer the person's own wallet names, every committee key shown as a
- * super admin (`superAdminsShown`) with the believed seat whose opening proves
- * it where there is one, which contracts are behind, and a warning when one
- * lost key would strand the committee (`committeeWarning`). Nothing here refuses: a key no seat proves, or a lone key, is
- * shown as it is.
- */
+/** What every device shows of the super admins: `superAdminsHere`, each key shown, and `committeeWarning`; it refuses
+ * nothing. */
 export async function superAdminsSeenHere(
   reads: CommitteeReads,
   input: Parameters<typeof superAdminsHere>[1] & {

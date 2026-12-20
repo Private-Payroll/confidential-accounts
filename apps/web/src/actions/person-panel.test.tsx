@@ -1,17 +1,21 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KitProvider, languagesFrom, privateAmount, publicAmount } from 'vaults-ui';
-import { DEFAULT_PREFERENCES } from '../preferences.js';
+import type * as keyringModule from 'vaults-web-shared/keyring.js';
+import type * as serviceTransportModule from 'vaults-web-shared/service-transport.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type * as companyRecordsModule from '../adapters/company-records.js';
+import type * as filingJudgeModule from '../adapters/filing-judge.js';
+import type * as sessionModule from '../adapters/session.js';
+import { ENGLISH } from '../english.test-support.js';
 import { untilPageShown } from '../page-shown.test-support.js';
 import { VIEWS } from '../pages.js';
-import { ENGLISH } from '../english.test-support.js';
+import { DEFAULT_PREFERENCES } from '../preferences.js';
 
-/*
- * THE PEOPLE PAGE AND A PERSON'S PANEL, DRAWN over the real adapters and the real wallet wrappers, with only the call to the wallet and
- * the company's records stood in for: who is listed and who is left out and why, what the panel says of a person, and what each press
- * asks of the wallet. The clock is west of UTC, where a calendar date shown as a moment is a day early.
- */
+const LABEL = `co_${'c1'.repeat(32)}`;
+// The people page and a person's panel over the real adapters, the wallet and the records stood in; the clock is west
+// of UTC, where a calendar date shown as a moment is a day early.
 vi.hoisted(() => {
   vi.stubEnv('VITE_WALLET_ORIGIN', 'http://wallet.localhost:5180');
   process.env.TZ = 'America/Los_Angeles';
@@ -28,12 +32,12 @@ const kr = vi.hoisted(() => ({
 }));
 /* The page's own judges and view, kept as one module across each load of the code under test, so a view a test opens is the one it reads. */
 vi.mock('../adapters/filing-judge.js', async (real) => ({
-  ...(await real<typeof import('../adapters/filing-judge.js')>())
+  ...(await real<typeof filingJudgeModule>())
 }));
 vi.mock('vaults-web-shared/keyring.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/keyring.js')>()),
+  ...(await real<typeof keyringModule>()),
   currentUser: () => kr.user,
-  forgetLocally: () => {},
+  forgetLocally: () => undefined,
   resumeSession: async () => null,
   actOnACompanyInTheWallet: async (
     intent: Record<string, string>,
@@ -49,19 +53,19 @@ vi.mock('vaults-web-shared/keyring.js', async (real) => ({
 }));
 vi.mock('vaults-web-shared/service-transport.js', async (real) =>
   (await import('../adapters/service-in-memory.test-support.js')).withTheView({
-    ...(await real<typeof import('vaults-web-shared/service-transport.js')>()),
-    api: async () => ({ companyLabel: 'label-1', contractAddress: 'c0'.repeat(32) })
+    ...(await real<typeof serviceTransportModule>()),
+    api: async () => ({ companyLabel: LABEL, contractAddress: 'c0'.repeat(32) })
   })
 );
 vi.mock('../adapters/company-records.js', async (real) => ({
-  ...(await real<typeof import('../adapters/company-records.js')>()),
+  ...(await real<typeof companyRecordsModule>()),
   readCompany: async () => {
     kr.reads += 1;
     return kr.company;
   }
 }));
 vi.mock('../adapters/session.js', async (real) => ({
-  ...(await real<typeof import('../adapters/session.js')>()),
+  ...(await real<typeof sessionModule>()),
   companyNamesFor: async () => new Map()
 }));
 
@@ -71,11 +75,19 @@ const { PanelProvider, RightPanel } = await import('../shell/right-panel.js');
 const { CompanyRecordsProvider } = await import('../records/company-records.js');
 
 (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
+  observe() {
+    return undefined;
+  }
+  unobserve() {
+    return undefined;
+  }
+  disconnect() {
+    return undefined;
+  }
 };
-Element.prototype.scrollIntoView ??= function scrollIntoView() {};
+Element.prototype.scrollIntoView ??= function scrollIntoView() {
+  return undefined;
+};
 Element.prototype.hasPointerCapture ??= function hasPointerCapture() {
   return false;
 };
@@ -130,7 +142,7 @@ const session = () => ({
   choose: vi.fn(),
   signOut: vi.fn(),
   mac: true,
-  companiesChanged: vi.fn(async () => {})
+  companiesChanged: vi.fn(async () => undefined)
 });
 const settle = async () => {
   await act(async () => {
@@ -141,6 +153,7 @@ const settle = async () => {
   });
 };
 const q = (s: string): HTMLElement | null => document.body.querySelector(s);
+const button = (s: string): HTMLButtonElement | null => document.body.querySelector<HTMLButtonElement>(s);
 const qa = (s: string): HTMLElement[] => [...document.body.querySelectorAll<HTMLElement>(s)];
 const type = async (selector: string, value: string) => {
   fireEvent.change(q(selector)!, { target: { value } });
@@ -279,7 +292,7 @@ describe('who the People page lists, and who it says it left out', () => {
   /* RED WHEN: the page draws its own invite button in place of the one invite panel, or draws none. */
   it('opens the one invite panel from its header', async () => {
     await draw();
-    const invite = q('[data-screen=people] button[data-action=invite]') as HTMLButtonElement;
+    const invite = button('[data-screen=people] button[data-action=invite]')!;
     expect([invite.textContent, invite.disabled, invite.hasAttribute('data-soon')]).toEqual([
       en('people.invite'),
       false,
@@ -489,7 +502,7 @@ describe('admitting a person from the panel', () => {
       {
         name: 'admit-person',
         record: 'c-1',
-        company: 'label-1',
+        company: LABEL,
         account: 'c0'.repeat(32),
         kind: 'employee',
         person: 'e1',
@@ -516,7 +529,7 @@ describe('admitting a person from the panel', () => {
       {
         name: 'admit-person',
         record: 'c-1',
-        company: 'label-1',
+        company: LABEL,
         account: 'c0'.repeat(32),
         kind: 'employee',
         person: 'e1',
@@ -609,7 +622,7 @@ describe('admitting a person from the panel', () => {
   it('says it is working, with the step, and ignores a second press meanwhile', async () => {
     kr.company = records({ peopleBelief: belief([waiting({ admitBy: 'claim' })]) });
     kr.steps = [{ step: 2, steps: 4 }];
-    let release = (): void => {};
+    let release = (): void => undefined;
     kr.hold = new Promise<void>((r) => {
       release = r;
     });
@@ -619,7 +632,7 @@ describe('admitting a person from the panel', () => {
     expect(q('[data-working]')!.textContent).toBe(
       en('people.working.step').replace('{step}', '2').replace('{steps}', '4')
     );
-    expect((q('[data-action=admit-person]') as HTMLButtonElement).disabled).toBe(true);
+    expect(button('[data-action=admit-person]')!.disabled).toBe(true);
     fireEvent.submit(q('[data-admit]')!);
     await settle();
     expect(kr.acts).toHaveLength(1);
@@ -634,7 +647,7 @@ describe('changing a person from the panel', () => {
     {
       name: 'change-person',
       record: 'c-1',
-      company: 'label-1',
+      company: LABEL,
       account: 'c0'.repeat(32),
       kind: 'employee',
       person: 'e1',
@@ -725,20 +738,20 @@ describe('changing a person from the panel', () => {
   /* RED WHEN: a press while the wallet works asks the wallet a second time, or the forms stay open to a press while the records are read again. */
   it('ignores a press on any form while the wallet works', async () => {
     await draws();
-    let release = (): void => {};
+    let release = (): void => undefined;
     kr.hold = new Promise<void>((r) => {
       release = r;
     });
     await type('[data-field=pay-amount]', '10');
     await type('[data-field=pay-from]', '2026-12-01');
     await press('[data-action=change-pay]');
-    expect(qa('[data-part=change] button').every((b) => (b as HTMLButtonElement).disabled)).toBe(true);
+    expect(qa('[data-part=change] button').every((b) => b instanceof HTMLButtonElement && b.disabled)).toBe(true);
     fireEvent.submit(q('[data-form=leave]')!);
     await settle();
     expect(kr.acts).toHaveLength(1);
     release();
     await settle();
-    expect(qa('[data-part=change] button').some((b) => (b as HTMLButtonElement).disabled)).toBe(false);
+    expect(qa('[data-part=change] button').some((b) => b instanceof HTMLButtonElement && b.disabled)).toBe(false);
   });
 
   /* RED WHEN: a change the wallet will not make is told as made, or its words are not the page's. */

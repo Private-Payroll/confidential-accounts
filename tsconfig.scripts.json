@@ -16,5 +16,10 @@
   },
   "include": ["scripts/**/*.ts", "src/midnight/**/*.ts", "contracts/src/**/*.ts", "contracts/test/**/*.ts"],
   // A test that runs the wallet's own actions is typed by the wallet's config, the only one that resolves both halves.
-  "exclude": ["contracts/test/a-run-is-raised-approved-and-paid-on-the-signers-devices.test.ts"]
+  "exclude": [
+    "contracts/test/a-run-is-raised-approved-and-paid-on-the-signers-devices.test.ts",
+    "contracts/test/a-run-on-the-signers-devices.test-support.ts",
+    "contracts/test/the-ledger-the-signers-devices-run-on.test-support.ts",
+    "contracts/test/the-wallets-own-actions-land-on-the-signers-devices.test.ts"
+  ]
 }

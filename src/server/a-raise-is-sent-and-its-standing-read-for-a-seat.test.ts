@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { DEVICE_RAISE_VERSION } from '../core/device-raise.js';
+import { raiseByOf } from '../core/proposal-filing.js';
 import { bodyField } from '../testing/answer-body.js';
 import { CO, keptNow } from './a-company-of-two-seats.test-support.js';
 import {
@@ -155,7 +156,11 @@ describe("A PROPOSAL'S RAISE IS SENT AND ITS STANDING READ AS THE CHAIN SAYS, FO
 
   it("A WITHDRAWAL: NO CALL FOR ONE ONLY WRITTEN DOWN, THE DEVICE'S CALL FOR ONE ON THE CHAIN, AND NONE FOR ONE SENT AND NOT YET SEEN", async () => {
     /* Only written down, the chain's time past its deadline: withdrawn here with no call. RED WHEN a call is demanded for it, or one is sent. */
-    chain.chainTime = Date.parse('2026-10-08T00:00:00.000Z');
+    const raiseBy = Number(raiseByOf(proposal().createdAt, 'governance')) * 1000;
+    chain.chainTime = raiseBy - 1000;
+    /* RED WHEN a raise that may still land is withdrawn before its deadline on the chain's clock. */
+    expect((await post('ada', `/api/accounts/${CO}/proposals/${P}/cancel`, {})).status).toBe(422);
+    chain.chainTime = raiseBy;
     let r = await post('ada', `/api/accounts/${CO}/proposals/${P}/cancel`, {});
     expect(r.body).toMatchObject({ status: 'cancelled' });
     expect(sent).toEqual([]);

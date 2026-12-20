@@ -40,7 +40,7 @@ import {
   type Words
 } from './definition.js';
 import { type Handed } from './hand-over-in-the-wallet.js';
-import { payDoorsFor } from './one-off-payment.js';
+import { payDoorsFor } from './one-off-payment-doors.js';
 import { atTheBar, onTheChain, type ReadCompany } from './proposal-kinds.js';
 import { payrollKind, type RaiseRunReach } from './raise-run.js';
 import { ActionStopped } from './run.js';

@@ -4,12 +4,19 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NothingWasSent } from '../core/jobs.js';
 import { CompanyWritesAt } from '../db/company-at.js';
 import { keyFileAround } from '../testing/an-operation-holding.js';
+import {
+  aCoinPaid,
+  aCoinSpent,
+  aPersonsCoinSpent,
+  callsIn
+} from '../wiring/a-transaction-the-ledger-built.test-support.js';
 import { vaultState } from './company-vaults.js';
 import {
   account,
   aFeePayerThatCountsWhatItIsAskedFor,
   anAccountNotBornHeld,
   aRefusedSpendProofThatCannotBePaidAgain,
+  DEPLOYED_VAULT,
   hex,
   key,
   LABEL,
@@ -33,51 +40,6 @@ describe("A SIGNER'S VAULT KEYS", () => {
         })
       ).status
     ).toBe(404);
-  });
-
-  it("the committee is the one holding the company's account on the chain, whoever has given vault keys", async () => {
-    /* RED WHEN: the committee is made from the signers' vault keys again - a signer joining or leaving would then change
-     * which committee a vault is born held by. */
-    let k = await w.call('/api/accounts/acc_1/vault-keys', 'ada');
-    expect(k.body.committee).toEqual({ committee: [key(1), key(2)], threshold: 2 });
-    /* RED WHEN: the answer says which key is whose - the service then tells anybody who asks. */
-    expect(Object.keys(k.body).sort()).toEqual(['committee', 'readers', 'why']);
-    await w.give('ada', 1);
-    await w.give('bo', 2);
-    w.accountAuthority = { committee: [key(7)], threshold: 1, counter: 4n };
-    k = await w.call('/api/accounts/acc_1/vault-keys', 'ada');
-    expect(k.body.committee).toEqual({ committee: [key(7)], threshold: 1 });
-    expect(k.body.readers.sort()).toEqual([hex(0x11), hex(0x12)]);
-    /* RED WHEN: an account the chain does not answer for is given a committee anyway. */
-    w.accountUnreachable = true;
-    k = await w.call('/api/accounts/acc_1/vault-keys', 'ada');
-    expect(k.body.committee).toBeNull();
-    expect(k.body.why).toMatch(/could not be asked who holds this company's account/);
-  });
-
-  it("the readers are given only while the key index counts the seats the chain holds, whatever the service's own count says", async () => {
-    await w.give('ada', 1);
-    await w.give('bo', 2);
-    /* RED WHEN: the route compares the index with the service's own count of signers: it would give readers here. */
-    await w.keep.account(account({ signerCount: 2 }));
-    w.acc1Seats = 3;
-    expect((await w.call('/api/accounts/acc_1/vault-keys', 'ada')).body.readers).toEqual([]);
-    /* RED WHEN: the route reads the service's own count, which says 3 here while the chain holds 2: it would hold the readers back. */
-    await w.keep.account(account({ signerCount: 3 }));
-    w.acc1Seats = 2;
-    expect((await w.call('/api/accounts/acc_1/vault-keys', 'ada')).body.readers.sort()).toEqual([hex(0x11), hex(0x12)]);
-    /* RED WHEN: the readers are given where the chain could not be asked how many seats the company holds. */
-    w.acc1Seats = null;
-    expect((await w.call('/api/accounts/acc_1/vault-keys', 'ada')).body.readers).toEqual([]);
-  });
-
-  it("an account still held by this service's temporary key has no committee", async () => {
-    /* RED WHEN: the service's own key is offered as the committee a vault is born held by. */
-    w.serviceKey = key(9);
-    w.accountAuthority = { committee: [key(9)], threshold: 1, counter: 0n };
-    const k = await w.call('/api/accounts/acc_1/vault-keys', 'ada');
-    expect(k.body.committee).toBeNull();
-    expect(k.body.why).toMatch(/still held by the temporary key/);
   });
 });
 
@@ -424,7 +386,7 @@ describe("A VAULT'S ROUTES", () => {
     expect(r).toMatchObject({ status: 502, body: { nothingWasSent: false } });
     expect(await w.keep.at('acc_1').read((reads) => reads.listCompanyVaults())).toEqual([
       expect.objectContaining({
-        vault: VAULT,
+        vault: DEPLOYED_VAULT,
         deployRef: 'unknown',
         intended: { committee: [key(1), key(2)], threshold: 2 },
         bornHeld: true
@@ -486,10 +448,7 @@ describe("A VAULT'S ROUTES", () => {
     const payer = aFeePayerThatCountsWhatItIsAskedFor();
     w.sendVault = payer.sendVault;
     /* One call to this vault's deposit, nothing public and no fee of its own, whose offer states 500 of one token. */
-    w.finishedShape = {
-      intents: new Map([[1, { actions: [{ address: VAULT, entryPoint: 'deposit' }] }]]),
-      guaranteedOffer: { deltas: new Map([[hex(0x01), 500n]]) }
-    };
+    w.finishedShape = callsIn([[VAULT, 'deposit']], { guaranteedOffer: aPersonsCoinSpent(500n) });
     const r = await w.call(`/api/accounts/acc_1/vaults/${VAULT}/deposit`, 'ada', 'POST', { tx: 'AAAA' });
     expect(r).toMatchObject({ status: 422, body: { nothingWasSent: true } });
     expect(r.body.error).toMatch(/could have seen which token it moves and how much/);
@@ -693,21 +652,14 @@ describe('THE COMPANY ACCOUNT STANDS BEHIND EVERY VAULT', () => {
 describe('A PRIVATE PAYMENT OUT OF A VAULT', () => {
   const PAYOUT_TX = Buffer.from([0xdd, 1]).toString('base64');
   /* A payment with the shape the fee payer reads: one of the vault's coins to one person, asking acc_1's account. */
-  const aPayout = (accountAddress = hex(0xc0), vault = VAULT) => ({
-    intents: new Map([
+  const aPayout = (accountAddress = hex(0xc0), vault = VAULT) =>
+    callsIn(
       [
-        1,
-        {
-          actions: [
-            { address: accountAddress, entryPoint: 'recordPaymentFromVault' },
-            { address: vault, entryPoint: 'payout' }
-          ]
-        }
-      ]
-    ]),
-    guaranteedOffer: { inputs: [{ contractAddress: vault }], outputs: [{}], transients: [] },
-    imbalances: () => new Map()
-  });
+        [accountAddress, 'recordPaymentFromVault'],
+        [vault, 'payout']
+      ],
+      { guaranteedOffer: aCoinSpent(1n, vault).merge(aCoinPaid(1n)) }
+    );
   let arrivals: string[];
   beforeEach(async () => {
     await w.keep.companyVault({
@@ -822,15 +774,10 @@ describe('A PRIVATE PAYMENT OUT OF A VAULT', () => {
   });
 
   /* A merge with the shape the fee payer reads: two of the vault's coins in, one coin back to the vault, one call. */
-  const aMerge = (vault = VAULT) => ({
-    intents: new Map([[1, { actions: [{ address: vault, entryPoint: 'mergeNotes' }] }]]),
-    guaranteedOffer: {
-      inputs: [{ contractAddress: vault }, { contractAddress: vault }],
-      outputs: [{ contractAddress: vault }],
-      transients: []
-    },
-    imbalances: () => new Map()
-  });
+  const aMerge = (vault = VAULT) =>
+    callsIn([[vault, 'mergeNotes']], {
+      guaranteedOffer: aCoinSpent(1n, vault).merge(aCoinSpent(2n, vault)).merge(aCoinPaid(3n, vault))
+    });
 
   it("A MERGE OF THE VAULT'S NOTES IS RELAYED AS THE VAULT'S OWN COINS, AND ANSWERS ITS TRANSACTION", async () => {
     w.payoutShape = aMerge();

@@ -239,12 +239,9 @@ const POLICY: PolicyOpening = {
   },
   blinding: bytes(900)
 };
-const periodKey = () =>
-  pureCircuits.periodKeyOf(
-    pureCircuits.policyKeyOf(VAULT, pureCircuits.assetKeyOf(TEST_TOKEN_BYTES, A.assetBlinding)),
-    pureCircuits.policyCommitmentOf(POLICY),
-    0n
-  );
+const policyKey = () => pureCircuits.policyKeyOf(VAULT, pureCircuits.assetKeyOf(TEST_TOKEN_BYTES, A.assetBlinding));
+const periodKey = () => pureCircuits.periodKeyOf(policyKey(), pureCircuits.policyCommitmentOf(POLICY), 0n);
+const totalBlinding = () => pureCircuits.totalBlindingOf(A.payKeys!['0']!, policyKey(), 0n);
 
 describe("A LEG CHARGED TO ITS VAULT'S PERIOD, RETRIED, IS CHARGED ONCE", () => {
   it("THE RETRY IS CHARGED ONLY FOR WHAT ITS LEG'S CHARGE DID NOT COUNT, WITH WHAT THE DEVICE SENDS FOR A RETRY", async () => {
@@ -290,35 +287,39 @@ describe("A LEG CHARGED TO ITS VAULT'S PERIOD, RETRIED, IS CHARGED ONCE", () => 
     ) => {
       /* What the device sends for the run: its leg (none for a leg of the run), its fresh salt, and the leg's top and total. */
       const [legRoot, fresh, legTop, legTotal] = retryArgsOf(r.fresh, retry);
-      return sim.as({ ...sim.applying(A, r.c), policy: POLICY, periodSpent: spent, legTaken: 0n }).clearRun({
-        proposal: r.id,
-        vault: VAULT,
-        root: fromHex(r.tree.root),
-        payees: r.tree.payees,
-        from,
-        until,
-        required: 2n,
-        salt: r.c.salt,
-        top: r.tree.top,
-        total: r.tree.total,
-        period: 0n,
-        fresh,
-        ...(retry === undefined ? {} : { retry: { leg: legRoot, legTop, legTotal } })
-      });
+      return sim
+        .as({
+          ...sim.applying(A, r.c),
+          policy: POLICY,
+          periodSpent: spent,
+          legTaken: 0n,
+          totalBlinding: totalBlinding()
+        })
+        .clearRun({
+          proposal: r.id,
+          vault: VAULT,
+          root: fromHex(r.tree.root),
+          payees: r.tree.payees,
+          from,
+          until,
+          required: 2n,
+          salt: r.c.salt,
+          top: r.tree.top,
+          total: r.tree.total,
+          period: 0n,
+          fresh,
+          ...(retry === undefined ? {} : { retry: { leg: legRoot, legTop, legTotal } })
+        });
     };
     const first = await raised(leg, 711, NO_LEG());
     await charge(first, 0n);
-    expect(sim.roleEntry(periodKey())).toEqual(
-      pureCircuits.periodTotalOf(1_000n, pureCircuits.periodBlindingOf(POLICY.blinding, 0n))
-    );
+    expect(sim.roleEntry(periodKey())).toEqual(pureCircuits.periodTotalOf(1_000n, totalBlinding()));
     /* A retry of the second person, raised over the leg's root, charged as the device charges a retry. */
     const retryTree = payoutTreeOf([payments[1]!], [400n]);
     const retry = await raised(retryTree, 712, fromHex(leg.root));
     await charge(retry, 1_000n, { leg: fromHex(leg.root), legTop: leg.top, legTotal: leg.total });
     /* RED WHEN: a retry is charged to the period again for what its leg's charge already counted - the period would read 1,400. */
-    expect(sim.roleEntry(periodKey())).toEqual(
-      pureCircuits.periodTotalOf(1_000n, pureCircuits.periodBlindingOf(POLICY.blinding, 0n))
-    );
-    expect(sim.openChange(retry.id)).toEqual(pureCircuits.clearedMark());
+    expect(sim.roleEntry(periodKey())).toEqual(pureCircuits.periodTotalOf(1_000n, totalBlinding()));
+    expect(sim.runHoldOf(retry.id)?.charged).toBe(true);
   });
 });

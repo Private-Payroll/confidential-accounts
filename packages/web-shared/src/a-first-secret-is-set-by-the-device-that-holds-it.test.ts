@@ -5,6 +5,7 @@ import { LedgerTransaction } from '@midnightntwrk/midnight-js-types';
 import { describe, expect, it } from 'vitest';
 
 import { workerDepsWith } from '../../../src/testing/a-worker-built-with-only-what-a-test-hands-it.js';
+import { argumentRefusal } from './the-vaults-own-argument-check.test-support.js';
 import type { VaultBuilderDeps } from './vault-builder.js';
 import { buildSetNonceSecret, type SecretRunOnTheWire } from './vault-secret-built.js';
 
@@ -26,7 +27,7 @@ const RUN: SecretRunOnTheWire = {
   asset: '66'.repeat(32),
   root: '77'.repeat(32),
   payees: '1',
-  path: [{ sibling: '1', siblingSum: '0', goesLeft: true }],
+  path: Array.from({ length: 16 }, () => ({ sibling: '1', siblingSum: '0', goesLeft: true })),
   copies: [
     {
       reader: '88'.repeat(32),
@@ -91,11 +92,14 @@ describe("setting a vault's secret from the device, its first or a replacement",
     });
     expect(asked[0]!.account).toEqual({ address: ACCOUNT, state: CHAIN.accountState, blockHash: CHAIN.blockHash });
     const args = asked[0]!.args;
+    /* RED WHEN any argument is in a shape the compiled vault refuses, such as the root of copies as raw bytes. */
+    expect(await argumentRefusal('setNonceSecret', args)).toBeUndefined();
     /* RED WHEN the arguments move: the run, the replaced commitment, the commitment, the root and the count come first. */
     expect(hex(args[2])).toBe(RUN.commitment);
     expect(args[4]).toBe(2n);
     /* RED WHEN the edge is dropped or not the run's: the vault refuses a tree that does not show where its copies end. */
-    expect(args[5]).toEqual(RUN.edge.map((s) => ({ sibling: BigInt(s.sibling), goesLeft: s.goesLeft })));
+    expect(args[5]).toEqual(RUN.edge.map((s) => ({ sibling: { field: BigInt(s.sibling) }, goes_left: s.goesLeft })));
+    expect(args[3]).toEqual({ field: BigInt(`0x${RUN.copiesRoot}`) });
     /* RED WHEN the secret and the earlier secret swap, or the secret is not the one handed in. */
     expect(hex(args[6])).toBe(SECRET);
     /* RED WHEN a first secret is built to carry anything: there is no earlier one. */

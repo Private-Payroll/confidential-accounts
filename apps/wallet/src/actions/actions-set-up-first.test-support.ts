@@ -274,11 +274,11 @@ function upkeepsHeldAsTheyGrow(company: Company, counts: readonly UpkeepCounted[
 
 const FIRST: CompanySize = { people: 3, vendors: 2, vaults: 2, proposals: 1 };
 
-/* Two of the vaults' own records written for each vault the company holds. */
-const twoForEachVault = (filed: number, vaults: { readonly held: number }): string | null =>
-  filed === 2 * vaults.held
+/* One of the vaults' own records written for each vault: the seat admitted was given each secret once it published its key. */
+const oneForEachVault = (filed: number, vaults: { readonly held: number }): string | null =>
+  filed === vaults.held
     ? null
-    : `${filed} vault records written for ${vaults.held} vaults, where two for each are written`;
+    : `${filed} vault records written for ${vaults.held} vaults, where one for each is written`;
 
 /* Counts the upkeep after an admission at the first size, after growth by vaults alone and after growth by people alone, so a write for each person cannot pass as one for each vault. Call it once, where the file's tests are declared. */
 export function upkeepAfterAnAdmissionCountedByWhatGrows(url: string): void {
@@ -291,7 +291,7 @@ export function upkeepAfterAnAdmissionCountedByWhatGrows(url: string): void {
       action: UPKEEP_AFTER_AN_ADMISSION,
       size: null,
       upkeep,
-      writes: twoForEachVault,
+      writes: oneForEachVault,
       heldToTheOneBefore: false
     },
     {
@@ -299,7 +299,7 @@ export function upkeepAfterAnAdmissionCountedByWhatGrows(url: string): void {
       action: UPKEEP_AFTER_AN_ADMISSION,
       size: { ...FIRST, vaults: 4 },
       upkeep,
-      writes: twoForEachVault,
+      writes: oneForEachVault,
       heldToTheOneBefore: true
     },
     {
@@ -307,7 +307,7 @@ export function upkeepAfterAnAdmissionCountedByWhatGrows(url: string): void {
       action: UPKEEP_AFTER_AN_ADMISSION,
       size: { ...FIRST, vaults: 4, people: 6 },
       upkeep,
-      writes: twoForEachVault,
+      writes: oneForEachVault,
       heldToTheOneBefore: true
     }
   ]);
@@ -334,7 +334,7 @@ export function upkeepAfterGrowthCounted(url: string): void {
       action: UPKEEP_AFTER_AN_ADMISSION,
       size: null,
       upkeep: async () => (await seatAdmittedIn(company)).upkeep,
-      writes: twoForEachVault,
+      writes: oneForEachVault,
       heldToTheOneBefore: false
     },
     {
@@ -375,7 +375,8 @@ export const setUpRunsOn = (company: Company): Readonly<Record<string, (at: 0 | 
       const w = await signerWaitingIn();
       return byTheFoundingSeat(company, 'withdraw-waiting-signer', { signer: w.id, personName: w.name });
     },
-    'admit-signer': async () => (await seatAdmittedIn(company)).admitted,
+    /* Admitting a seat that published its sealing key gives it each vault's secret: one write to each vault's own record. */
+    'admit-signer': async () => filedForEachVault((await seatAdmittedIn(company)).admitted, company.vaults().length),
     'remove-signer': async () => {
       const s = await seatAdmittedIn(company);
       await removalOpen();

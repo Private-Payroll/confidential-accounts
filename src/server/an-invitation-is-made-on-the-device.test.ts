@@ -3,7 +3,7 @@ import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
 import type { PendingSeat } from 'vaults-web-shared/keyring.js';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { Hex } from '../core/crypto.js';
+import { type Hex, HEX64 } from '../core/crypto.js';
 import { seatBlinding, walletKeyProvedBy } from '../core/seat-opening.js';
 import { storedSignerLeaf } from '../core/signer-leaf.js';
 import { aJoinersWallet, aWalletSecret } from '../testing/a-joiners-wallet.js';
@@ -779,7 +779,7 @@ describe('A SIGNER IS INVITED AND ACCEPTS THROUGH THE ONE SEAT PATH', () => {
           writesOver(sendAs('bo'))
         )
       ).id
-    ).toMatch(/^[0-9a-f]{64}$/);
+    ).toMatch(HEX64);
     /* RED WHEN: an invitation signed by one seat is kept in another person's session. */
     const refused = inviteHere(
       ACME,
@@ -862,7 +862,7 @@ describe('AN INVITING SEAT OFFERS ONLY VAULTS WITHIN ITS OWN, ON EVERY PATH THAT
           writesOver(counting)
         )
       ).id
-    ).toMatch(/^[0-9a-f]{64}$/u);
+    ).toMatch(HEX64);
   });
 
   it('BY A CODE: A SEAT NOT AT EVERY VAULT ADDS NOBODY FROM A CODE, AND IS SENT TO INVITE BY ADDRESS', async () => {

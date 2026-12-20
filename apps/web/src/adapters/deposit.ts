@@ -1,76 +1,59 @@
-import { privateAmount, publicAmount, type PrivateAmount, type PublicAmount } from 'vaults-ui';
-import { assets, type AssetId, type AssetRegistry } from '../../../../src/core/assets.js';
-import { fromHex, type Hex } from '../../../../src/core/crypto.js';
-import { recordsKeypairFrom } from '../../../../src/midnight/company-nonce-secret.js';
-import { companyKeyReleasedFor, companyKeysForVaults, privateDepositInTheWallet } from 'vaults-web-shared/keyring.js';
-import { payIntoAVaultFromTheWallet } from 'vaults-web-shared/wallet-asks.js';
-import type { ActOutcome } from 'vaults-web-shared/wallet-sign-in.js';
-import { browserDepositsInFlight, browserInFlightRecords } from 'vaults-web-shared/in-flight-in-this-browser.js';
-import type { Roster } from 'vaults-web-shared/handover-check.js';
-import { keysCheckedAgainst } from 'vaults-web-shared/vault-service-doors.js';
-import type { VaultService } from 'vaults-web-shared/vault-service.js';
-import { vaultServiceThrough } from 'vaults-web-shared/vault-service-through-the-view.js';
-import { coinsKeptOnThisDevice } from 'vaults-web-shared/vault-coins-kept-here.js';
-import { privateTokenFromTheWallet, publicTokenFromTheWallet } from 'vaults-web-shared/deposit-source.js';
+import type { CopyHandedIn } from 'midnight-identity/profile/request';
+import { type PrivateAmount, privateAmount, type PublicAmount, publicAmount } from 'vaults-ui';
 import {
   checkWhatThisBrowserDeposited,
-  sayWhatTheCheckFound,
   type JournalledDeposit,
+  sayWhatTheCheckFound,
   type WhatThisBrowserDeposited
 } from 'vaults-web-shared/check-what-this-browser-sent.js';
+import type { DeviceSigner } from 'vaults-web-shared/deposit-on-device.js';
+import { privateTokenFromTheWallet, publicTokenFromTheWallet } from 'vaults-web-shared/deposit-source.js';
+import { browserDepositsInFlight, browserInFlightRecords } from 'vaults-web-shared/in-flight-in-this-browser.js';
+import { companyKeyReleasedFor, companyKeysForVaults, privateDepositInTheWallet } from 'vaults-web-shared/keyring.js';
+import { coinsKeptOnThisDevice } from 'vaults-web-shared/vault-coins-kept-here.js';
+import { type VaultStage } from 'vaults-web-shared/vault-doors.js';
+import {
+  type DepositDoors,
+  DepositLandedNotYetRecorded,
+  DepositMayOutliveItsWindow,
+  DepositNotSent,
+  DepositNotYetSeen,
+  DepositStartedElsewhere,
+  DepositStillInFlight,
+  type settleDepositInFlight
+} from 'vaults-web-shared/vault-private-deposit.js';
 import {
   depositPubliclyIntoCompanyVault,
+  publicDepositCannotLandAfter,
+  type PublicDepositDoors,
   PublicDepositNeverLanded,
   PublicDepositNotYetSeen,
   PublicDepositRefused,
-  PublicDepositSignedNotSent,
-  publicDepositCannotLandAfter,
-  type PublicDepositDoors
+  PublicDepositSignedNotSent
 } from 'vaults-web-shared/vault-public-deposit.js';
-import {
-  DepositLandedNotYetRecorded,
-  DepositNotSent,
-  DepositNotYetSeen,
-  DepositMayOutliveItsWindow,
-  DepositStartedElsewhere,
-  DepositStillInFlight,
-  type settleDepositInFlight,
-  type DepositDoors
-} from 'vaults-web-shared/vault-private-deposit.js';
-import { type VaultStage } from 'vaults-web-shared/vault-doors.js';
-import type { DeviceSigner } from 'vaults-web-shared/deposit-on-device.js';
-import type { ProofInProgress } from 'vaults-web-shared/vault-worker-client.js';
-import { ACCOUNT_ORIGIN } from './session.js';
+import type { VaultService } from 'vaults-web-shared/vault-service.js';
+import { vaultServiceThrough } from 'vaults-web-shared/vault-service-through-the-view.js';
+import { VAULT as VAULT_STANDS, type VaultStanding, vaultStandingIsFunded } from 'vaults-web-shared/vault-standing.js';
+import type { ProofInProgress } from 'vaults-web-shared/vault-worker-ask.js';
+import { payIntoAVaultFromTheWallet } from 'vaults-web-shared/wallet-asks.js';
+import type { ActOutcome } from 'vaults-web-shared/wallet-sign-in.js';
+
+import { type AssetId, type AssetRegistry, assets } from '../../../../src/core/assets.js';
+import { fromHex, type Hex } from '../../../../src/core/crypto.js';
+import { recordsKeypairFrom } from '../../../../src/midnight/company-nonce-secret.js';
+import { FAULT, Fault } from '../faults.js';
+import { onTheChainIn, type PageView, readThroughAViewOf, walletIndexerIn } from './filing-judge.js';
 import { keyringFor } from './keyring-person.js';
 import { proofsRunning } from './proofs-running.js';
-import { onTheChainIn, readThroughAViewOf, walletIndexerIn, type PageView } from './filing-judge.js';
-import { ACT_REFUSAL, refusalOf, type ActRefusal } from './refusals.js';
-import { Fault, FAULT } from '../faults.js';
+import { ACT_REFUSAL, type ActRefusal, refusalOf } from './refusals.js';
+import { ACCOUNT_ORIGIN } from './session.js';
 import { DEPOSIT_USUAL_SECONDS } from './usual-times.js';
-import { VAULT as VAULT_STANDS, vaultStandingIsFunded, type VaultStanding } from 'vaults-web-shared/vault-standing.js';
 import { theVaultBuilder } from './vault-builder.js';
-import { seatAndRecordsHere, type SeatAndRecordsHere } from './vault-private-money.js';
+import { type SeatAndRecordsHere, seatAndRecordsHere } from './vault-private-money.js';
 
 /*
- * PUTTING MONEY INTO A VAULT FROM A SCREEN: THE ONE WAY.
- *
- * A screen picks a token row (private or public), types an amount or asks for
- * all of it, and presses once. This adapter checks the amount against what the
- * person's wallet said it holds and starts the one deposit that row names,
- * one per vault, kept in the tab so closing the panel or opening another page
- * never stops or loses it. A private deposit is asked of the person's wallet
- * by intent (`private-deposit`: the company, the vault, the token and the
- * amount, nothing more) and made there whole: the wallet reads the chain and
- * the company's records itself, builds and proves the deposit, pays it, signs
- * the records it files, and hands the one transaction to this page to relay,
- * all in one window. This page builds, signs and opens nothing for it. A
- * public deposit is built here: what it needs of the chain it reads at the
- * indexer the person's own wallet names, who holds the vault is asked of their
- * wallet once for its own reads, and it is paid in from the wallet in a window
- * they press Pay in. A private pick never becomes a public deposit: a token
- * with no private form is refused. Nothing it hands a screen is wording:
- * codes, amounts made here, and, for support only, the shared code's own
- * reasons.
+ * PUTTING MONEY INTO A VAULT FROM A SCREEN: THE ONE WAY. One deposit per vault is started from a press and kept in the
+ * tab; a private deposit is made whole in the person's wallet, a public one built here, and a private pick never becomes a public one.
  */
 
 /** How money goes in: privately, as a private token, or publicly, as a public one. Decided by the row the person picked, and by nothing else. */
@@ -94,10 +77,8 @@ export const DEPOSIT_STEP = {
 export type DepositStep = (typeof DEPOSIT_STEP)[keyof typeof DEPOSIT_STEP];
 
 /**
- * THE STEPS OF EACH KIND OF DEPOSIT, IN THE ORDER THEY RUN. A public deposit
- * has one for each stage the shared deposit reports. A private deposit has the
- * two its wallet action reports: its window, and the deposit the wallet then
- * makes, sends and records.
+ * THE STEPS OF EACH KIND OF DEPOSIT, IN THE ORDER THEY RUN: one per stage the shared deposit reports, and for a
+ * private deposit the wallet's window and the deposit it then makes.
  */
 const STEPS = {
   [DEPOSIT_KIND.private]: [DEPOSIT_STEP.payingInYourWallet, DEPOSIT_STEP.provingTheDeposit],
@@ -121,7 +102,7 @@ const STEP_OF_STAGE: Partial<Record<VaultStage, DepositStep>> = {
 
 /* Every step of each kind has its usual time, or null, in the usual times. */
 DEPOSIT_USUAL_SECONDS satisfies {
-  readonly [K in DepositKind]: { readonly [S in (typeof STEPS)[K][number]]: number | null };
+  readonly [K in DepositKind]: Readonly<Record<(typeof STEPS)[K][number], number | null>>;
 };
 
 /** Whether this tab holds the company key the person's wallet released for `companyId`: without it, checking the last deposit first opens the company's records in the wallet. */
@@ -189,20 +170,14 @@ const refusedAmount = (why: AmountRefusal): AmountToPutIn => ({ of: PUT_IN.refus
 /** A plain decimal: digits, at most one point, digits. */
 const PLAIN_DECIMAL = /^(\d*)(?:\.(\d*))?$/u;
 /** Digits grouped by a comma, a space, an apostrophe, an underscore, or points used to group. */
-const GROUPED = /\d[\s,'_  ]\d|\d\.\d*\./u;
+const GROUPED = /\d[\s,'_\u00a0\u202f]\d|\d\.\d*\./u;
 const NEGATIVE = /^[-−]/u;
 const A_DIGIT = /\d/u;
 const TRAILING_ZEROS = /0+$/u;
 
 /**
- * THE AMOUNT `entry` (typed, or `MAX`) OF THE PICKED TOKEN, IN ITS SMALLEST
- * UNITS, checked against `held`, what the person's wallet said they hold of
- * it. The decimals and symbol come from the asset registry. Refused: a token
- * the registry does not name, or without the form the row picked; a balance
- * the wallet did not say; an empty entry, one that is not a plain decimal, a
- * negative one, one grouped with separators, one with more decimals than the
- * token has (trailing zeros aside), nothing, or more than is held. `MAX` is
- * the held amount exactly.
+ * THE AMOUNT `entry` (typed, or `MAX`) OF THE PICKED TOKEN, IN ITS SMALLEST UNITS, checked against `held`; refused when
+ * the token, the balance or the entry is not one a deposit can take, or exceeds what is held. `MAX` is the held amount.
  */
 export function amountToPutIn(
   entry: string | typeof MAX,
@@ -256,17 +231,8 @@ export const DEPOSITED = { running: 'running', done: 'done', failed: 'failed' } 
 type EarlierSettled = Awaited<ReturnType<typeof settleDepositInFlight>>['state'];
 
 /**
- * A DEPOSIT INTO ONE VAULT FROM THIS TAB, as a screen shows it: running, at
- * its step `n` of `of` since `since`; done, with the transaction the chain
- * at the person's wallet's indexer shows made it (`chainTransaction`: for a
- * private deposit, the one this device judged to create its note; for a
- * public one, the one seen calling the vault's public deposit), never the
- * hash the service answered with. A private deposit whose note the chain
- * holds and whose transaction it cannot name yet has none, and is
- * `notYetSpendable`: in the vault, not yet payable out. Or failed. A failure says whether anything may have been
- * sent (`mayHaveBeenSent`): only then does the screen send the person to
- * check their last deposit before trying again. `refusal` is the code a
- * screen words; `reasons` are the shared code's own, for support.
+ * A DEPOSIT INTO ONE VAULT FROM THIS TAB, as a screen shows it: running at step `n` of `of`, done with the chain's own
+ * transaction (none yet when `notYetSpendable`), or failed, saying whether anything `mayHaveBeenSent`.
  */
 export type DepositNow =
   | {
@@ -428,15 +394,10 @@ const holdersIn = (view: PageView) => ({
 });
 
 /**
- * THE VAULT ROUTES A DEPOSIT, OR THE CHECK OF ONE, REACHES THROUGH `view`: each send is a write of the view, so its
- * check reads who holds the company again immediately before the send and refuses a deposit into a vault the company
- * no longer adopts. The vault keys are read through the view too, refused when a reader is not one `roster` names.
+ * THE VAULT ROUTES A DEPOSIT, OR THE CHECK OF ONE, REACHES THROUGH `view`: each send is a write of the view, so a
+ * deposit into a vault the company no longer adopts is refused before it is sent.
  */
-const vaultServiceIn = (view: PageView, roster: () => Promise<Roster>): VaultService => ({
-  ...vaultServiceThrough({ current: () => view }),
-  keys: () =>
-    keysCheckedAgainst(async () => (await view.vaultKeys()) as Awaited<ReturnType<VaultService['keys']>>, roster)
-});
+const vaultServiceIn = (view: PageView): VaultService => vaultServiceThrough({ current: () => view });
 
 /**
  * What checking this browser's last private deposit is given, from this signer's seat here: records that file
@@ -447,8 +408,8 @@ function checkDoorsOf(here: SeatAndRecordsHere, me: DeviceSigner): DepositDoors 
   const opener = { signerId: me.signerId, wrappingSecret: me.wrappingSecret };
   return {
     sleep,
-    progress: () => {},
-    service: vaultServiceIn(here.view, async () => here.opened),
+    progress: () => undefined,
+    service: vaultServiceIn(here.view),
     company: here.company,
     account: here.account,
     onChain: holders.onChain,
@@ -467,7 +428,8 @@ function checkDoorsOf(here: SeatAndRecordsHere, me: DeviceSigner): DepositDoors 
 }
 
 /** The wallet window that releases the company key, for a tab that holds none. */
-const releaseTheCompanyKey = (companyId: string) => () => companyKeysForVaults(companyId, ACCOUNT_ORIGIN);
+const releaseTheCompanyKey = (companyId: string) => (copies: readonly CopyHandedIn[]) =>
+  companyKeysForVaults(companyId, ACCOUNT_ORIGIN, undefined, undefined, copies);
 
 /**
  * What the wallet's private deposit tells this page when it ends, as its entry names it: the key of the transaction
@@ -524,10 +486,8 @@ function endOfTheWalletsDeposit(ended: ActOutcome, amount: PrivateAmount | Publi
     };
   }
   /*
-   * Seen by the wallet on its way, or relayed or handed to this page and not confirmed sent once the deposit's own step
-   * began (the wallet names the vault as that step starts): it may have been sent. A send the action made before that
-   * step, such as the company's records anchored in its first step, is no deposit. A stop that told nothing at all
-   * (the wallet's window closed, ran out of time or could not be read) after anything was handed over may have sent it too.
+   * It may have been sent when the wallet saw it, or it was handed over unconfirmed once the deposit's own step began,
+   * or a stop that told nothing followed a hand-over; a send an earlier step made is no deposit.
    */
   const seen = told['state'] === PRIVATE_DEPOSIT.notYetSeen || told['state'] === PRIVATE_DEPOSIT.landedNotRecorded;
   const began = typeof told['vault'] === 'string';
@@ -590,7 +550,9 @@ function privately(
         units: money.value
       },
       ACCOUNT_ORIGIN,
-      { onStep: (at) => step(at.step >= 2 ? DEPOSIT_STEP.provingTheDeposit : DEPOSIT_STEP.payingInYourWallet) }
+      {
+        onStep: (reached) => step(reached.step >= 2 ? DEPOSIT_STEP.provingTheDeposit : DEPOSIT_STEP.payingInYourWallet)
+      }
     );
     return endOfTheWalletsDeposit(ended, amount);
   };
@@ -631,8 +593,7 @@ function publicly(
       const doors: PublicDepositDoors = {
         sleep,
         progress,
-        /* A public deposit never asks for the vault's keys, so no roster is read for it: an ask for them would find no readers and be refused. */
-        service: vaultServiceIn(view, async () => ({ id: companyId, signers: [], notBelieved: [] })),
+        service: vaultServiceIn(view),
         builder: await theVaultBuilder(),
         company,
         account,
@@ -661,17 +622,8 @@ export type PutMoneyIn =
   | { readonly of: typeof PUT_IN.alreadyRunning };
 
 /**
- * PUTS `entry` OF THE PICKED TOKEN INTO THE VAULT `vault` OF THE COMPANY OF
- * `opening` (the screen's view), for the person `personId`, the way the picked row names and no
- * other. While a deposit into this vault runs in this tab, a press sends
- * nothing. A `standing` that says the service refuses the vault stops the press
- * before the amount is read and before the wallet is asked; a missing or
- * unreadable one stops nothing. Then the amount is checked (`amountToPutIn`). The deposit is held here
- * from the press, before anything is awaited, and runs to its end whatever
- * the screen does. A private deposit takes where the company is on the chain
- * from the screen's view at the press, and the wallet reads the rest itself; a
- * public one reads the company through a view of its own, held for the deposit
- * and ended with it. `depositNow` and `watchDeposit` follow it.
+ * PUTS `entry` OF THE PICKED TOKEN INTO THE VAULT `vault` of the company of `opening`, for `personId`, the way the
+ * picked row names; no press sends while one runs here, and the deposit is held from the press to its end (`depositNow`).
  */
 export function putMoneyIn(
   personId: string,
@@ -700,7 +652,8 @@ export function putMoneyIn(
   const progress = (stage: VaultStage): void => {
     if (stage === 'sending the deposit') began.sending = true;
     const to = STEP_OF_STAGE[stage];
-    if (to !== undefined && (DEPOSITS.get(keyOf(vault)) as { step?: DepositStep } | undefined)?.step !== to) step(to);
+    const current = DEPOSITS.get(keyOf(vault));
+    if (to !== undefined && (current?.of === DEPOSITED.running ? current.step : undefined) !== to) step(to);
   };
   step(steps[0]!);
   const run =
@@ -734,16 +687,8 @@ function privateAmountOf(token: string, value: bigint, registry: AssetRegistry):
 }
 
 /**
- * WHAT CHECKING THE LAST PRIVATE DEPOSIT INTO A VAULT FOUND: where
- * that deposit stands (`deposit`, the shared check's own states), until when
- * one still on its way can arrive, whether one recorded cannot be paid out
- * yet, and how many of the vault's amounts were named now or still cannot be;
- * what the deposit it judged was (`deposited`), or why no amount is shown for
- * it (`unshown`): the shared check says which deposit it judged and its token
- * and value as it read them. `earlier` is every other deposit the vault's
- * deposit journal names that can still land and is not in its record, oldest
- * first, each with until when it can arrive and what it was.
- * `forSupport` is the shared code's sentence for what it found, for support.
+ * WHAT CHECKING THE LAST PRIVATE DEPOSIT INTO A VAULT FOUND: where it stands, until when it can arrive, what it was or
+ * why no amount is shown, and `earlier` deposits that can still land; `forSupport` is the shared code's sentence.
  */
 export type LastDepositChecked =
   | {
@@ -759,28 +704,18 @@ export type LastDepositChecked =
       readonly deposited: PrivateAmount | null;
       readonly unshown: AmountUnshown | null;
       /** One more deposit the vault's deposit journal names, each as the check found it. */
-      readonly earlier: ReadonlyArray<{
+      readonly earlier: readonly {
         readonly deposit: JournalledDeposit['state'];
         readonly until: number;
         readonly deposited: PrivateAmount | null;
         readonly unshown: AmountUnshown | null;
-      }>;
+      }[];
     }
   | { readonly of: typeof CHECKED.refused; readonly why: ActRefusal; readonly reasons: readonly string[] };
 
 /**
- * CHECKS THE LAST PRIVATE DEPOSIT INTO `vault`, for the person `personId`: a
- * deposit this browser kept on its way from before the wallet made deposits,
- * said once and then let go; otherwise the newest deposit the vault's deposit
- * journal names, judged against the chain and the vault's record, with every
- * other journalled deposit that can still land; and how many
- * amounts in the record the chain can name. The check files and signs nothing:
- * a deposit in the vault and not yet in its record, and an amount not yet
- * named, are said as owed. Deposits only: no payment is read or settled, and
- * nothing is built or sent.
- * In a tab that holds no released company key, the person's wallet is first
- * asked to release it, in a window of its own.
- * A public deposit leaves nothing in this browser to check.
+ * CHECKS THE LAST PRIVATE DEPOSIT INTO `vault`, for `personId`, against the chain and the vault's record; it files and
+ * signs nothing, builds and sends nothing, and a tab without the company's key first asks the wallet to release it.
  */
 export async function checkMyLastDeposit(
   personId: string,
@@ -791,6 +726,11 @@ export async function checkMyLastDeposit(
   try {
     const here = await seatAndRecordsHere(personId, view, releaseTheCompanyKey(view.company));
     if (typeof here === 'string') return { of: CHECKED.refused, why: here, reasons: [] };
+    /* A vault whose copy could not be gathered is said as unread, never checked as though it held nothing. */
+    if (here.unread.has(vault.toLowerCase())) {
+      const unread = here.unread.get(vault.toLowerCase());
+      return { of: CHECKED.refused, why: refusalOf(unread), reasons: reasonsOf(unread) };
+    }
     const found = await checkWhatThisBrowserDeposited(checkDoorsOf(here, here.mine), vault as Hex, { files: false });
     const d = found.deposit;
     const judged = found.checked ?? null;

@@ -1,15 +1,22 @@
 // @vitest-environment jsdom
-import { aViewOf } from './page-view.test-support.js';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import type * as keyringModule from 'vaults-web-shared/keyring.js';
+import type * as serviceTransportModule from 'vaults-web-shared/service-transport.js';
 import { describe, expect, it, vi } from 'vitest';
+
 import { assets } from '../../../../src/core/assets.js';
 import { invitationIdOf, invitationLink } from '../../../../src/core/invitation.js';
 import { privateAddressHere, publicAddressHere } from '../addresses-here.test-support.js';
-import { READ } from './reads.js';
+import type * as filingJudgeModule from './filing-judge.js';
+import { aViewOf } from './page-view.test-support.js';
+import { READ, type Read } from './reads.js';
 import { ACT_REFUSAL } from './refusals.js';
+import type { SignersApprovals } from './signers.js';
 
+const LABEL = `co_${'c1'.repeat(32)}`;
 /*
  * THE INVITE PANEL'S ADAPTER: the ask made from what was typed, what the wallet's stops come to, the press again that carries
  * on the same invitation, and the sentence about the approvals adding a signer needs.
@@ -18,14 +25,14 @@ const kr = vi.hoisted(() => ({
   user: { id: 'u1' } as { id: string } | null,
   acts: [] as Record<string, string>[],
   ended: { of: 'done', steps: 1, relayed: 0 } as unknown,
-  named: { companyLabel: 'label-1', contractAddress: 'c0'.repeat(32) } as unknown,
+  named: { companyLabel: `co_${'c1'.repeat(32)}`, contractAddress: 'c0'.repeat(32) } as unknown,
   calls: 0,
   refusal: null as string | null,
   asked: [] as unknown[]
 }));
 /* The page's own judges and view, kept as one module across each load of the code under test, so a view a test opens is the one it reads. */
 vi.mock('./filing-judge.js', async (real) => ({
-  ...(await real<typeof import('./filing-judge.js')>())
+  ...(await real<typeof filingJudgeModule>())
 }));
 vi.mock('./approvers-on-page.js', () => ({
   seatThresholdRefusedOnThePage: async (_company: string, asked: unknown) => {
@@ -34,9 +41,9 @@ vi.mock('./approvers-on-page.js', () => ({
   }
 }));
 vi.mock('vaults-web-shared/keyring.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/keyring.js')>()),
+  ...(await real<typeof keyringModule>()),
   currentUser: () => kr.user,
-  forgetLocally: () => {},
+  forgetLocally: () => undefined,
   resumeSession: async () => null,
   actOnACompanyInTheWallet: async (intent: Record<string, string>) => {
     kr.calls += 1;
@@ -46,17 +53,21 @@ vi.mock('vaults-web-shared/keyring.js', async (real) => ({
 }));
 vi.mock('vaults-web-shared/service-transport.js', async (real) =>
   (await import('./service-in-memory.test-support.js')).withTheView({
-    ...(await real<typeof import('vaults-web-shared/service-transport.js')>()),
+    ...(await real<typeof serviceTransportModule>()),
     api: async () => kr.named
   })
 );
+
+/** One field of a value of unknown shape, or undefined where it is not an object. */
+const fieldIn = (value: unknown, field: string): unknown =>
+  typeof value === 'object' && value !== null ? Reflect.get(value, field) : undefined;
 
 async function load() {
   vi.resetModules();
   vi.stubEnv('VITE_WALLET_ORIGIN', 'http://wallet.localhost:5180');
   return import('./invite.js');
 }
-const NAMED = { record: 'acc_Company00001', company: 'label-1', account: 'c0'.repeat(32) };
+const NAMED = { record: 'acc_Company00001', company: LABEL, account: 'c0'.repeat(32) };
 const ASSET = assets.enabled()[0]!;
 const PRIVATE = privateAddressHere(0x11);
 const PUBLIC = publicAddressHere(0x22);
@@ -79,8 +90,8 @@ describe('the ask made from the form', () => {
         units: 125n * 10n ** BigInt(ASSET.decimals - 1)
       }
     });
-    expect((e as { ask: Record<string, unknown> }).ask).not.toHaveProperty('email');
-    expect((e as { ask: Record<string, unknown> }).ask).not.toHaveProperty('address');
+    expect(fieldIn(e, 'ask')).not.toHaveProperty('email');
+    expect(fieldIn(e, 'ask')).not.toHaveProperty('address');
     const v1 = m.askOf({ ...m.emptyDraft(m.INVITE_KIND.vendor), name: 'Acme', startDate: '2026-11-01' }, NAMED);
     expect(v1).toMatchObject({ of: 'ask', ask: { kind: 'vendor', terms: { kind: 'one-off' } } });
     const v2 = m.askOf(
@@ -185,9 +196,9 @@ describe('sending an invitation', () => {
       of: 'done',
       token,
       already: false,
-      link: invitationLink(window.location.origin, token as never)
+      link: invitationLink(window.location.origin, token)
     });
-    expect(invitationIdOf(token as never)).toHaveLength(64);
+    expect(invitationIdOf(token)).toHaveLength(64);
   });
 
   /* RED WHEN: the same invitation filed before is told as a new one. */
@@ -256,21 +267,13 @@ describe('sending an invitation', () => {
       expect(sent, why).toMatchObject({ of: 'stopped', why, keeps });
     }
     stop('act.invite.why.raised-not-filed');
-    const raised = (await m.sendInvite('u1', aViewOf('acc_Company00001'), draft(m))) as {
-      link: string | null;
-      token: string;
-    };
-    expect(raised.link).toBe(invitationLink(window.location.origin, raised.token as never));
+    const raised = await m.sendInvite('u1', aViewOf('acc_Company00001'), draft(m));
+    expect(fieldIn(raised, 'link')).toBe(invitationLink(window.location.origin, String(fieldIn(raised, 'token'))));
     stop('act.invite.why.may-be-sent');
-    expect(
-      ((await m.sendInvite('u1', aViewOf('acc_Company00001'), draft(m))) as { link: string | null }).link
-    ).toBeNull();
+    expect(fieldIn(await m.sendInvite('u1', aViewOf('acc_Company00001'), draft(m)), 'link')).toBeNull();
     for (const key of ['act.invite.why.filed-not-entered', 'act.invite.why.offer-not-read']) {
       stop(key);
-      expect(
-        ((await m.sendInvite('u1', aViewOf('acc_Company00001'), draft(m))) as { link: string | null }).link,
-        key
-      ).toBeNull();
+      expect(fieldIn(await m.sendInvite('u1', aViewOf('acc_Company00001'), draft(m)), 'link'), key).toBeNull();
     }
   });
 
@@ -311,7 +314,7 @@ describe('sending an invitation', () => {
       of: 'refused',
       why: ACT_REFUSAL.didNotFinish
     });
-    kr.named = { companyLabel: 'label-1', contractAddress: 'c0'.repeat(32) };
+    kr.named = { companyLabel: LABEL, contractAddress: 'c0'.repeat(32) };
     expect(kr.calls).toBe(0);
   });
 
@@ -326,8 +329,10 @@ describe('sending an invitation', () => {
 });
 
 describe('the approvals adding a signer needs', () => {
-  const read = (count: number, raised: boolean, vaults: string[]) =>
-    ({ of: READ.read, value: { count, raisedAboveTheAccount: raised, vaultsAtThatNumber: vaults } }) as never;
+  const read = (count: number, raised: boolean, vaults: string[]): Read<SignersApprovals> => ({
+    of: READ.read,
+    value: { count, raisedAboveTheAccount: raised, vaultsAtThatNumber: vaults, seated: null }
+  });
 
   /* RED WHEN: the sentence is said for a number that could not be read, or says the account's number when a vault raised it. */
   it("says the account's number, the raised one with its vaults, and nothing when the number is not read", async () => {
@@ -375,7 +380,7 @@ describe('the approvals needed once a signer is seated', () => {
     expect(m.askOf(signer(m, 3), NAMED)).toMatchObject({ of: 'ask', ask: { kind: 'signer', threshold: 3 } });
     const none = m.askOf(signer(m, null), NAMED);
     expect(none).toMatchObject({ of: 'ask', ask: { kind: 'signer' } });
-    expect((none as { ask: Record<string, unknown> }).ask).not.toHaveProperty('threshold');
+    expect(fieldIn(none, 'ask')).not.toHaveProperty('threshold');
     expect(m.emptyDraft(m.INVITE_KIND.signer).threshold).toBeNull();
   });
 
@@ -415,7 +420,7 @@ describe('the approvals needed once a signer is seated', () => {
       { ...m.emptyDraft(m.INVITE_KIND.employee), name: 'Ada', startDate: '2026-11-01', amount: '1', threshold: 2 },
       NAMED
     );
-    expect((e as { ask: Record<string, unknown> }).ask).not.toHaveProperty('threshold');
+    expect(fieldIn(e, 'ask')).not.toHaveProperty('threshold');
   });
 });
 

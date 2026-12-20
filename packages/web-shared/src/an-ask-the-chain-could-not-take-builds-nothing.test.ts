@@ -31,9 +31,17 @@ describe('an ask the chain could not take', () => {
         network: 'nowhere',
         ask: 'deposit',
         vault: VAULT,
+        account: 'ef'.repeat(32),
         coin: { nonce: 'c1'.repeat(32), token: KEY, value: '5' },
-        state: 'AQ==',
-        parameters: 'AQ=='
+        sender: '1',
+        reference: '',
+        chain: {
+          blockHash: '99'.repeat(32),
+          vaultState: 'AQ==',
+          zswapState: 'Ag==',
+          parameters: 'Aw==',
+          accountState: 'BA=='
+        }
       })
     ).rejects.toThrow(/"nowhere" is not a network this product runs on/u);
     expect(asked).toEqual([]);

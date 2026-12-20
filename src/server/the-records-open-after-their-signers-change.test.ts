@@ -10,11 +10,11 @@ import { manifestServiceOf, serviceSource, treeServiceOf } from 'vaults-web-shar
 import { type DirectoryBelieved, directoryHere } from 'vaults-web-shared/vault-page-doors.js';
 import { describe, expect, it } from 'vitest';
 
-import { type Hex, sign } from '../core/crypto.js';
+import { type Hex } from '../core/crypto.js';
 import type { Role } from '../core/types.js';
 import type { ManifestEntryBody } from '../midnight/record-manifest.js';
 import type { RecordsHeld } from '../midnight/records-held.js';
-import { directoryChangeMessage, type DirectoryFiling, type QuorumChange } from '../midnight/seat-directory.js';
+import { type DirectoryFiling, type RetireChange } from '../midnight/seat-directory.js';
 import { anchorCallOf } from '../testing/an-anchor-call-as-a-test-chain-reads-it.js';
 import { type AnchorDoorsBare, throughAView } from '../testing/anchor-doors-through-a-view.js';
 import { anchoredEntering, anchorFunctions, anchorSentInATest } from '../testing/record-tree-double.js';
@@ -29,6 +29,7 @@ import {
   apiAs,
   aRecordFiledBy,
   BO,
+  carriedOnTheChain,
   chains,
   CO,
   heldByMoreThanOneKey,
@@ -69,19 +70,11 @@ const filed = async (s: Seat, id: string): Promise<ManifestEntryBody> => {
   await s.entered.enter([entry]);
   return entry;
 };
-/** The next directory version: a change signed by `by` as a quorum of one, the account's approvals. */
-const changed = async (
-  change: { kind: 'retire'; seat: string; filedUpTo: Record<string, number>; statement: RecordsKeyStatement },
-  by: Seat
-) => {
+/** The next directory version, filed by `by`: a retirement at the account's approvals, its removal carried by the chain. */
+const changed = async (change: { kind: 'retire'; seat: string; statement: RecordsKeyStatement }, by: Seat) => {
   const version = (await readCompany((reads) => reads.directoryFilingsOf())).length + 1;
-  const unsigned: QuorumChange = { ...change, threshold: 1, signatures: [] };
-  const signature = sign(directoryChangeMessage(CO, version, unsigned), by.signingSecret);
-  const filing: DirectoryFiling = {
-    company: CO,
-    version,
-    change: { ...unsigned, signatures: [{ publicKey: by.statement.signingKey as Hex, signature }] }
-  };
+  const retirement: RetireChange = { ...change, threshold: 1 };
+  const filing: DirectoryFiling = { company: CO, version, change: carriedOnTheChain(CO, retirement) };
   const r = await sendAs(by.person)(`/api/accounts/${CO}/directory/${version}`, {
     method: 'POST',
     body: JSON.stringify(filing)
@@ -140,7 +133,7 @@ describe('A SIGNER REMOVED OR RETIRED AFTER IT ANCHORED AND FILED', () => {
       new Uint8Array(32).fill(ADA.n + 100),
       ADA.seat
     );
-    await changed({ kind: 'retire', seat: ADA.seat, filedUpTo: {}, statement: adasStatement }, ADA);
+    await changed({ kind: 'retire', seat: ADA.seat, statement: adasStatement }, ADA);
     await opensBoth('Ada retired');
 
     /* RED WHEN: a batch is judged by whether its seat is on the account now - Bo is removed from it. */
@@ -177,10 +170,10 @@ describe('A SIGNER REMOVED OR RETIRED AFTER IT ANCHORED AND FILED', () => {
 });
 
 describe('BY THE DIRECTORY AS ANCHORED, A SEAT THAT COULD NOT FILE OR ANCHOR THEN IS NOT BELIEVED', () => {
-  /* The directory at the version anchored with a batch: Ada an admin who had retired with policy pol_one at 2 her last, Bo an approver. */
+  /* The directory at the version anchored with a batch: Ada an admin who had retired, Bo an approver. */
   const ada = '0a'.repeat(32) as Hex;
   const bo = '0b'.repeat(32) as Hex;
-  const seat = (s: string, key: Hex, role: Role, retired: Record<string, number> | null) => ({
+  const seat = (s: string, key: Hex, role: Role, retired: true | null) => ({
     seat: s,
     person: s,
     signingKey: key,
@@ -193,7 +186,7 @@ describe('BY THE DIRECTORY AS ANCHORED, A SEAT THAT COULD NOT FILE OR ANCHOR THE
     dir: {
       company: CO,
       version: 1,
-      seats: [seat('ada', ada, 'admin', { 'policy:pol_one': 2 }), seat('bo', bo, 'approver', null)]
+      seats: [seat('ada', ada, 'admin', true), seat('bo', bo, 'approver', null)]
     },
     digests: ['d1'.repeat(32) as Hex]
   };
@@ -208,6 +201,9 @@ describe('BY THE DIRECTORY AS ANCHORED, A SEAT THAT COULD NOT FILE OR ANCHOR THE
     },
     get leafOf(): DirectoryBelieved['leafOf'] {
       throw notRead('leaf of an opening');
+    },
+    get retiredOnChain(): DirectoryBelieved['retiredOnChain'] {
+      throw notRead('retirement the chain recorded');
     },
     get another(): DirectoryBelieved['another'] {
       throw notRead('seat with another wrapping key');
@@ -230,11 +226,9 @@ describe('BY THE DIRECTORY AS ANCHORED, A SEAT THAT COULD NOT FILE OR ANCHOR THE
     expect(seatAsAnchoredHere(here, asAnchored, bo, entry('proposal', 'prp_two', 1))).toBe('bo');
   });
 
-  it("A RETIRED SEAT'S ENTRY PAST THE LAST VERSION ITS RETIREMENT NAMED IS NOT BELIEVED; ONE AT IT IS", () => {
-    /* RED WHEN: a retired seat goes on filing a record past the boundary its retirement drew. */
-    expect(seatAsAnchoredHere(here, asAnchored, ada, entry('policy', 'pol_one', 3))).toBeNull();
-    expect(seatAsAnchoredHere(here, asAnchored, ada, entry('policy', 'pol_one', 2))).toBe('ada');
-    /* RED WHEN: a retired seat files a record its retirement named no version of. */
+  it('NO ENTRY OF A SEAT ALREADY RETIRED IN THE DIRECTORY ITS BATCH WAS ANCHORED WITH IS BELIEVED', () => {
+    /* RED WHEN: a retired seat's entry is believed in a batch anchored after its retirement, which follows its carry. */
+    expect(seatAsAnchoredHere(here, asAnchored, ada, entry('policy', 'pol_one', 2))).toBeNull();
     expect(seatAsAnchoredHere(here, asAnchored, ada, entry('policy', 'pol_three', 1))).toBeNull();
   });
 });

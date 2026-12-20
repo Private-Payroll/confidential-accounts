@@ -1,9 +1,22 @@
 /** Opens a payslip in its payee's own browser with their own key; nothing here sends the key or reaches the network. */
 import { x25519 } from '@noble/curves/ed25519.js';
+import { hkdf } from '@noble/hashes/hkdf.js';
+import { sha256 } from '@noble/hashes/sha2.js';
 import { readCompanyLabel } from 'midnight-identity/profile/company-label';
 
 import type { AssetId } from './assets.js';
-import { fromHex, type Hex, parseCanonical, type Sealed, toHex, unseal, unwrapKey } from './crypto.js';
+import {
+  fromHex,
+  type Hex,
+  HEX64 as HEX32,
+  HEX64 as PAYSLIP_PUBLIC_KEY,
+  parseCanonical,
+  type Sealed,
+  toHex,
+  unseal,
+  unwrapKey,
+  utf8
+} from './crypto.js';
 import type { WiringName } from './provenance.js';
 
 /** One payslip as the service holds it and hands it back: ciphertext, and the run's own facts beside it, naming nobody. */
@@ -52,9 +65,16 @@ export interface OpenedPayslip extends Omit<SealedPayslip, 'wrapped' | 'slip' | 
   payslip: PayslipContents;
   /** The label to name to the wallet to open this slip, as sealed inside it, or `null` when it names none. */
   issuedBy: string | null;
-  /** The payee's own receipt, opened, or `null` when there is none, it does not open, or it names another run. */
+  /** The payee's receipt, its blinding folded with this slip's digest; `null` if none opens or it names another run. */
   receipt: PaymentReceipt | null;
 }
+
+/** A payslip's fingerprint: the digest of the exact padded text sealed in it. */
+export const payslipDigestOf = (text: string): Hex => toHex(sha256(utf8(text)));
+
+/** The blinding a payment commits: its receipt's blinding folded with its payslip's digest, so no other slip fits. */
+export const blindingWithPayslip = (blinding: Hex, digest: Hex): Hex =>
+  toHex(hkdf(sha256, fromHex(blinding), fromHex(digest), utf8('payslip-fingerprint'), 32));
 
 /** Refused because the key given does not open the slip; the same words whichever way it failed. */
 export class NotYourPayslip extends Error {
@@ -74,10 +94,12 @@ export function openPayslip(entry: SealedPayslip, wrappingSecret: Hex): OpenedPa
     throw new TypeError('what was sent is not a payslip: it carries no sealed slip.');
   }
   let payslip: PayslipContents;
+  let text: string;
   try {
     const slipKey = unwrapKey(entry.wrapped, wrappingSecret);
     /* A slip is sealed padded with spaces after its text, to one length for every slip; reading it ignores them. */
-    payslip = parseCanonical<PayslipContents>(unseal(entry.slip, slipKey));
+    text = unseal(entry.slip, slipKey);
+    payslip = parseCanonical<PayslipContents>(text);
   } catch {
     throw new NotYourPayslip();
   }
@@ -85,15 +107,14 @@ export function openPayslip(entry: SealedPayslip, wrappingSecret: Hex): OpenedPa
   /* Only the label sealed inside the slip is read; one beside it is ignored. A page refuses a slip naming another
    * label, but anybody holding the payee's public key can seal a forged one. */
   const { issuedBy: _beside, ...run } = facts as typeof facts & { issuedBy?: unknown };
+  const receipt = openReceipt(sealedReceipt ?? null, entry.runId, wrappingSecret);
   return {
     ...run,
     issuedBy: typeof payslip.issuedBy === 'string' ? payslip.issuedBy.toLowerCase() : null,
     payslip,
-    receipt: openReceipt(sealedReceipt ?? null, entry.runId, wrappingSecret)
+    receipt: receipt && { ...receipt, blinding: blindingWithPayslip(receipt.blinding, payslipDigestOf(text)) }
   };
 }
-
-const HEX32 = /^[0-9a-f]{64}$/u;
 
 /** A receipt's stand-in for the nonce and blinding until the leg is raised, the same length so the two look alike. */
 export const NO_LEAF = '0'.repeat(64);
@@ -149,5 +170,4 @@ export function openReceipt(
 /** The public half of a payslip secret. */
 export const payslipPublicKeyOf = (wrappingSecret: Hex): Hex => toHex(x25519.getPublicKey(fromHex(wrappingSecret)));
 
-/** A public key as the service accepts one: 32 bytes, lower-case hex. */
-export const PAYSLIP_PUBLIC_KEY = /^[0-9a-f]{64}$/u;
+export { PAYSLIP_PUBLIC_KEY };

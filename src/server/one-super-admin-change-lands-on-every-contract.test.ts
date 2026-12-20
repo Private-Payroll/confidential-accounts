@@ -39,6 +39,7 @@ import { z } from 'zod';
 import type { Hex } from '../core/crypto.js';
 import { NothingWasSent } from '../core/jobs.js';
 import { PostgresStore } from '../db/postgres-store.js';
+import type { SubmittedTransaction } from '../midnight/account-deploy.js';
 import { SUPER_ADMIN_HEADER, superAdminHeaderFor, superAdminRequestBytes } from '../midnight/super-admin-request.js';
 import { companyLabelFrom } from '../testing/branded-ids.js';
 import { freshDatabase } from '../testing/fresh-store.js';
@@ -135,7 +136,7 @@ function theChain() {
       indexed = new Map([...onChain].map(([a, h]) => [a, copy(h)]));
     },
     vaults,
-    take(tx: unknown): void {
+    take(tx: SubmittedTransaction): void {
       const refuse: (why: string) => never = (why) => {
         throw new NothingWasSent(`the chain refused it: ${why}`);
       };
@@ -179,8 +180,8 @@ function theChain() {
 type Chain = ReturnType<typeof theChain>;
 
 /** Every maintenance update a transaction carries, with the bytes its signatures are over; any other action is refused by name. */
-function updatesIn(tx: unknown) {
-  if (!(tx instanceof L.Transaction) || tx.intents === undefined) {
+function updatesIn(tx: SubmittedTransaction) {
+  if (tx.intents === undefined) {
     throw new NothingWasSent('the chain refused it: it carries no intent');
   }
   return [...tx.intents.values()].flatMap((intent) =>
@@ -445,8 +446,8 @@ beforeEach(async () => {
         _what: string,
         _arrival: unknown,
         proven: Uint8Array,
-        check: (tx: unknown) => string | null | Promise<string | null>,
-        read: (b: Uint8Array) => Promise<unknown>
+        check: (tx: SubmittedTransaction) => string | null | Promise<string | null>,
+        read: (b: Uint8Array) => Promise<SubmittedTransaction>
       ) => {
         const tx = await read(proven);
         const why = await check(tx);

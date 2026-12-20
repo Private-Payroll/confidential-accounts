@@ -1,23 +1,15 @@
 import { x25519 } from '@noble/curves/ed25519.js';
-import type { Identity } from 'midnight-identity/keys/derivation';
+import type { Identity } from 'midnight-identity';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
-import { seatKeysFor } from 'midnight-identity/profile/seat-keys';
 import type { CompanyLabel } from 'midnight-identity/profile/company-label';
-import { signingPublicKeyOf, toHex, type Hex } from '../../../../src/core/crypto.js';
-import { seatBlinding } from '../../../../src/core/seat-opening.js';
-import { storedSignerLeaf, type LeafScheme } from '../../../../src/core/signer-leaf.js';
+import { seatKeysFor } from 'midnight-identity/profile/seat-keys';
 
-/**
- * **ONE SEAT OF THIS WALLET IN ONE COMPANY, MADE FROM ITS WORDS.**
- * Seat `n` in the company under `label`: its keys (`seatKeysFor`), its blinding
- * from the company's committee key and the seat's salt, its leaf at `scope` and
- * at every vault, and its public keys, as the compiled account's circuits work
- * them out (`scheme`). Every seat this wallet founds, takes or checks is made
- * here, so the same words make the same seat everywhere.
- *
- * What it trusts: this wallet's words and the scheme it is given. Nothing here
- * comes from a page.
- */
+import { type Hex, signingPublicKeyOf, toHex } from '../../../../src/core/crypto.js';
+import { seatBlinding } from '../../../../src/core/seat-opening.js';
+import { type LeafScheme, storedSignerLeaf } from '../../../../src/core/signer-leaf.js';
+
+/** Seat `n` of this wallet in the company under `label`, made from the wallet's words as the compiled account's
+ * circuits work it out, so the same words make the same seat everywhere; nothing here comes from a page. */
 export interface SeatAt {
   readonly n: number;
   readonly signingSecret: Hex;

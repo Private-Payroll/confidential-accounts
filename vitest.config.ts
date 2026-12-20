@@ -33,7 +33,9 @@ export const walletLibraryResolver = (source: string, importer: string | undefin
  * path has one answer, so a file never runs twice or not at all, and with no --project the whole suite runs once.
  */
 const SUITE = [
+  // Keep both extensions: narrowing to `.ts` silently stops collecting every screen test.
   'src/**/*.test.{ts,tsx}',
+  // The contract tests run the compiled circuits, so `npm run compact:fast` must have produced contracts/managed first.
   'contracts/test/**/*.test.ts',
   'scripts/**/*.test.ts',
   // Both products' tests run here, so a change to the shared library goes red in whichever product it broke.
@@ -146,27 +148,19 @@ const RESOLVE = {
 };
 
 const SHARED_TEST = {
-  /**
-   * contracts/ runs the compiled circuits, so `npm run compact:fast` must have produced contracts/managed first.
-   * Keep both extensions: narrowing to `.ts` silently stops collecting every screen test.
-   */
   // Absolute, so a run started from a subdirectory still points at the repository.
   root: fileURLToPath(new URL('.', import.meta.url)),
   testTimeout: 120_000,
-  /**
-   * No environment here: almost every test is a node test, and a screen test says `// @vitest-environment jsdom`.
-   * The second setup file sets the testing library's own wait budget, which `testTimeout` does not reach.
-   */
+  // Node by default (a screen test says `// @vitest-environment jsdom`); the second file sets the testing library's wait budget.
   setupFiles: ['./src/test-setup.ts', './packages/identity/src/test-setup.ts'],
-  /** The suite's own refusals go to their own report, not the one a person reads after trying the product. */
-  /**
-   * The origin a server test signs against is set by each test file through `src/testing/server-under-test.ts`, not
-   * here; the one name below is the suite's own.
-   */
+  // Refusals the suite causes go to their own report; a server test's origin is set by its own file, never here.
   env: {
     REFUSAL_LOG: './logs/REPORT-REFUSALS-FROM-TESTS.txt'
   }
 };
+
+/** The contract tests' own gate: a run without this build's keys is refused, unless it declares it has none. */
+const KEYED = { globalSetup: ['./contracts/test/keys-on-disk.globalSetup.ts'] };
 
 export default defineConfig({
   plugins: PLUGINS,
@@ -175,11 +169,8 @@ export default defineConfig({
     ...SHARED_TEST,
     // Read by tools that look for what the runner collects. With projects set, the projects below decide what runs.
     include: SUITE,
-    /**
-     * Refused before any test runs, once in the main process: a compiled contract older than its source, a contract ledger
-     * wider than its layout allows, an identity library older than its source.
-     */
-    // Once for the whole run, whichever projects are selected; a project is given everything else but this.
+    // Once, before any test, whichever projects run (a project is not given these): refuses a compiled contract or identity
+    // library older than its source, or a contract ledger wider than its layout allows.
     globalSetup: [
       './scripts/artifact-freshness.globalSetup.ts',
       './scripts/ledger-limit.globalSetup.ts',
@@ -191,7 +182,7 @@ export default defineConfig({
     projects: Object.keys(PROJECTS).map((name) => ({
       plugins: PLUGINS,
       resolve: RESOLVE,
-      test: { ...SHARED_TEST, name, include: FILES[name] }
+      test: { ...SHARED_TEST, name, include: FILES[name], ...(name === 'contracts-logic' ? KEYED : {}) }
     }))
   }
 });

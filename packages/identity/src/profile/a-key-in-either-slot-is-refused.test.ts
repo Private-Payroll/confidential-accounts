@@ -1,37 +1,31 @@
-import { describe, expect, it } from 'vitest';
 import * as L from '@midnightntwrk/ledger-v9';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { base64 } from '@scure/base';
+import { describe, expect, it } from 'vitest';
+
 import { identityFromSecret, newSecret } from '../keys/derivation.js';
+import {
+  type KeySlot,
+  RELEASED_VERSIONS,
+  releasedListRefusals,
+  type ReleasedVersion
+} from '../wallet/released-versions.js';
 import { committeeKeyFor } from './committee-key.js';
-import type { CompanyLabel } from './company-label.js';
+import { readCompanyLabel } from './company-label.js';
 import {
   compareVerifierKeys,
   operationOfKeyFile,
   operationsFromContractState,
+  type OperationsRead,
   releasedVersionOf,
   slotsOfOperationBytes,
-  verifierKeysMatch,
-  type OperationsRead
+  verifierKeysMatch
 } from './contract-keys.js';
-import { creationShown, type CreationLedger } from './creation-sign.js';
-import { parseAsk, type CreationRequest } from './request.js';
-import {
-  RELEASED_VERSIONS,
-  releasedListRefusals,
-  type KeySlot,
-  type ReleasedVersion
-} from '../wallet/released-versions.js';
+import { type CreationLedger, creationShown } from './creation-sign.js';
+import { type CreationRequest, parseAsk } from './request.js';
 
-/*
- * An operation on chain keeps two verifier keys, one per proving system, and
- * the ledger checks each proof against the slot of its own version, so both
- * are live. The ledger's own `verifierKey` shows one of them. These drive the
- * real ledger's operations with a second key put beside the expected one.
- *
- * The keys here are made-up bodies behind real key-file headers: the ledger
- * reads a key's body only when it checks a proof, and nothing here checks one.
- */
+/* An operation on chain keeps two verifier keys, one per proving system, and the ledger checks a proof against the slot of its own version, so both are live.
+ * These put a second key beside the expected one in the real ledger's operations; the key bodies are made up, as nothing here checks a proof. */
 const enc = new TextEncoder();
 const HEADER: Record<KeySlot, string> = { v2: 'midnight:verifier-key[v6]:', v3: 'midnight:verifier-key[v7]:' };
 const lengthPrefix = (n: number): number[] => (n < 64 ? [n << 2] : [((n & 0x3f) << 2) | 1, n >> 6]);
@@ -118,7 +112,8 @@ describe('THE ONE KEY MATCHER REFUSES A HIDDEN KEY IN EITHER SLOT', () => {
 });
 
 describe("THE FOUNDING SIGNER'S WALLET REFUSES A DEPLOY WHOSE CIRCUIT HIDES A SECOND KEY", () => {
-  const label = `co_${'5a'.repeat(32)}` as CompanyLabel;
+  const label = readCompanyLabel(`co_${'5a'.repeat(32)}`);
+  if (label === null) throw new Error('the test label is not a company label');
   const account = 'c0'.repeat(32);
   const founder = identityFromSecret(newSecret());
   const mine = committeeKeyFor(founder, label);
@@ -126,10 +121,10 @@ describe("THE FOUNDING SIGNER'S WALLET REFUSES A DEPLOY WHOSE CIRCUIT HIDES A SE
   const SECOND = { anchor: keyFile('v3', 19) };
   const build = {
     first: new Map(Object.entries(FIRST).map(([c, k]) => [c, sha256(k)])),
-    second: new Map(Object.entries(SECOND).map(([c, k]) => [c, sha256(k)]))
+    later: new Map(Object.entries(SECOND).map(([c, k]) => [c, sha256(k)]))
   };
-  const ask = (): CreationRequest =>
-    parseAsk(
+  const ask = (): CreationRequest => {
+    const parsed = parseAsk(
       {
         schema: 'midnight-identity/disclosure-request/v1',
         kind: 'creation',
@@ -144,7 +139,10 @@ describe("THE FOUNDING SIGNER'S WALLET REFUSES A DEPLOY WHOSE CIRCUIT HIDES A SE
       },
       'https://payroll.example',
       Date.now()
-    ) as CreationRequest;
+    );
+    if (parsed.kind !== 'creation') throw new Error('the ask is not a creation ask');
+    return parsed;
+  };
   /* What the wallet shows builds no update, so the classes an update is built from are never reached. */
   class BuildsNothing {
     readonly dataToSign = new Uint8Array();
@@ -209,6 +207,7 @@ describe("WHICH RELEASED VERSION A CONTRACT'S KEYS ARE", () => {
     reachedFrom: n > 1 ? [n - 1] : [],
     openRunsFinishFirst: false,
     withdrawn,
+    ...(withdrawn ? { withdrawnBecause: 'a test release, replaced before launch' } : {}),
     keys: {
       account: { adopt: { v3: hexDigest(OLD) } },
       vault: { deposit: { v3: hexDigest(OLD) } },
@@ -225,10 +224,27 @@ describe("WHICH RELEASED VERSION A CONTRACT'S KEYS ARE", () => {
     const withdrawn = releasedVersionOf(read({ put: [OLD] }), 'registry', LIST);
     expect([withdrawn.released, withdrawn.why]).toEqual([
       false,
-      expect.stringMatching(/version 1, which is withdrawn/)
+      expect.stringMatching(/version 1, which is withdrawn: a test release, replaced before launch/)
     ]);
     expect(releasedVersionOf(operationsFromContractState(null, 'a1'), 'registry', LIST).released).toBe(false);
     expect(releasedVersionOf(read({ put: [SHOWN] }), 'account', LIST).released).toBe(false);
+  });
+
+  it('A COMPANY HOLDING NO PLUG-IN OR ALL OF THEM IS ITS VERSION; ONE HOLDING SOME, OR ANOTHER KEY FOR ONE, IS NONE', () => {
+    const [GRANT, RAISE] = [keyFile('v3', 31), keyFile('v3', 37)];
+    const withPlugins: ReleasedVersion = {
+      ...version(2, SHOWN, false),
+      plugins: { account: { grant: { v3: hexDigest(GRANT) }, raise: { v3: hexDigest(RAISE) } } }
+    };
+    const account = (ops: Record<string, Uint8Array[]>) =>
+      releasedVersionOf(read({ adopt: [OLD], ...ops }), 'account', [withPlugins]);
+    expect(account({}).released).toBe(true);
+    /* RED WHEN: a company that holds every plug-in of its version is not read as that version. */
+    expect(account({ grant: [GRANT], raise: [RAISE] })).toMatchObject({ released: true, version: 2 });
+    /* RED WHEN: some plug-ins, or a plug-in under a key its version did not build, pass as the version. */
+    const some = account({ grant: [GRANT] });
+    expect([some.released, some.why]).toEqual([false, expect.stringMatching(/holds grant and not raise/)]);
+    expect(account({ grant: [GRANT], raise: [GRANT] }).released).toBe(false);
   });
 
   it('THE RELEASED LIST IS WELL FORMED, AND A BROKEN ONE IS REFUSED BY NAME', () => {
@@ -248,5 +264,28 @@ describe("WHICH RELEASED VERSION A CONTRACT'S KEYS ARE", () => {
       keys: { ...version(1, OLD, false).keys, registry: { put: { v3: 'zz' } } }
     };
     expect(releasedListRefusals([badDigest])).toEqual(['version 1: registry put v3 is not a digest']);
+    /* RED WHEN: a plug-in also in the creation keys, or a malformed plug-in or manifest digest, passes. */
+    const twice = {
+      ...version(1, OLD, false),
+      plugins: { account: { adopt: { v3: hexDigest(OLD) }, raise: { v3: 'zz' } } }
+    };
+    expect(releasedListRefusals([twice])).toEqual([
+      'version 1: account adopt is both a creation key and a plug-in',
+      'version 1: account raise v3 is not a digest'
+    ]);
+    const manifests = { account: hexDigest(OLD), vault: hexDigest(OLD), registry: hexDigest(SHOWN) };
+    expect(releasedListRefusals([{ ...version(1, OLD, false), manifests: { ...manifests, vault: 'zz' } }])).toEqual([
+      "version 1: the vault's manifest digest is not a digest"
+    ]);
+    /* RED WHEN: a version is withdrawn without saying why, so a company on it is told nothing. */
+    const { withdrawnBecause: _unsaid, ...silent } = version(1, OLD, true);
+    expect(releasedListRefusals([silent])).toEqual(['version 1 is withdrawn and does not say why']);
+    expect(releasedListRefusals([{ ...silent, withdrawnBecause: ' ' }])).toEqual([
+      'version 1 is withdrawn and does not say why'
+    ]);
+    /* RED WHEN: a version newer than one that pins its manifests pins none, so its artefacts are read unpinned. */
+    expect(
+      releasedListRefusals([version(3, SHOWN, false), { ...version(2, SHOWN, false), reachedFrom: [], manifests }])
+    ).toEqual(['version 3 pins no manifest digests, and version 2 before it does']);
   });
 });

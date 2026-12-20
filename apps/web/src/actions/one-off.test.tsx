@@ -1,18 +1,27 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { privateAddressHere, publicAddressHere } from '../addresses-here.test-support.js';
 import { KitProvider, languagesFrom, publicAmount } from 'vaults-ui';
-import type { Company, VendorRow } from '../adapters/company-records.js';
-import type { ProposalRow } from '../adapters/company-rows.js';
-import { untilPageShown } from '../page-shown.test-support.js';
-import { ENGLISH } from '../english.test-support.js';
+import type * as keyringModule from 'vaults-web-shared/keyring.js';
+import type * as serviceTransportModule from 'vaults-web-shared/service-transport.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-/*
- * PAYING SOMEONE FROM A VAULT'S PAGE: a one-off payment raised from the page's Pay someone and from a row's Send, to an address typed in
- * or to a vendor chosen from the vendor list, and an open one-off approved and paid from the vault's list. The wallet is the test's
- * stand-in, which records what it is asked; the panel, the page and the adapter are the real ones.
- */
+import type { Company, CompanyRecords, VendorRow } from '../adapters/company-records.js';
+import type * as companyRecordsModule from '../adapters/company-records.js';
+import type { ProposalRow } from '../adapters/company-rows.js';
+import type * as companyVaultsReadModule from '../adapters/company-vaults-read.js';
+import type * as creationStandingModule from '../adapters/creation-standing.js';
+import type * as filingJudgeModule from '../adapters/filing-judge.js';
+import type * as handoverStateModule from '../adapters/handover-state.js';
+import type * as sessionModule from '../adapters/session.js';
+import type * as vaultPrivateMoneyModule from '../adapters/vault-private-money.js';
+import type * as vaultRowsModule from '../adapters/vault-rows.js';
+import { privateAddressHere, publicAddressHere } from '../addresses-here.test-support.js';
+import { ENGLISH } from '../english.test-support.js';
+import { untilPageShown } from '../page-shown.test-support.js';
+
+const LABEL = `co_${'c1'.repeat(32)}`;
+// Paying someone from a vault's page, to an address typed in or a vendor chosen, and an open one-off approved and
+// paid; the wallet is a stand-in that records what it is asked, and the panel, page and adapter are real.
 vi.hoisted(() => {
   vi.stubEnv('VITE_WALLET_ORIGIN', 'http://wallet.localhost:5180');
 });
@@ -27,12 +36,12 @@ const kr = vi.hoisted(() => ({
 }));
 /* The page's own judges and view, kept as one module across each load of the code under test, so a view a test opens is the one it reads. */
 vi.mock('../adapters/filing-judge.js', async (real) => ({
-  ...(await real<typeof import('../adapters/filing-judge.js')>())
+  ...(await real<typeof filingJudgeModule>())
 }));
 vi.mock('vaults-web-shared/keyring.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/keyring.js')>()),
+  ...(await real<typeof keyringModule>()),
   currentUser: () => kr.user,
-  forgetLocally: () => {},
+  forgetLocally: () => undefined,
   resumeSession: async () => null,
   watchCompanyKeyReleased: (watch: (accountId: string) => void) => {
     kr.released.add(watch);
@@ -48,12 +57,12 @@ vi.mock('vaults-web-shared/keyring.js', async (real) => ({
 }));
 vi.mock('vaults-web-shared/service-transport.js', async (real) =>
   (await import('../adapters/service-in-memory.test-support.js')).withTheView({
-    ...(await real<typeof import('vaults-web-shared/service-transport.js')>()),
-    api: async () => ({ companyLabel: 'label-1', contractAddress: 'c0'.repeat(32) })
+    ...(await real<typeof serviceTransportModule>()),
+    api: async () => ({ companyLabel: LABEL, contractAddress: 'c0'.repeat(32) })
   })
 );
 vi.mock('../adapters/creation-standing.js', async (real) => ({
-  ...(await real<typeof import('../adapters/creation-standing.js')>()),
+  ...(await real<typeof creationStandingModule>()),
   creationOf: async () => ({
     company: 'c-1',
     standing: null,
@@ -64,31 +73,31 @@ vi.mock('../adapters/creation-standing.js', async (real) => ({
   })
 }));
 vi.mock('../adapters/company-records.js', async (real) => ({
-  ...(await real<typeof import('../adapters/company-records.js')>()),
+  ...(await real<typeof companyRecordsModule>()),
   readCompany: async () => {
     kr.reads += 1;
     return kr.company;
   }
 }));
 vi.mock('../adapters/company-vaults-read.js', async (real) => ({
-  ...(await real<typeof import('../adapters/company-vaults-read.js')>()),
+  ...(await real<typeof companyVaultsReadModule>()),
   readVaultPublicMoney: async () => ({ amounts: [publicAmount(4_000_000n, 6, 'NIGHT')], unrecognised: 0 }),
   readVaultName: async () => null
 }));
 vi.mock('../adapters/handover-state.js', async (real) => ({
-  ...(await real<typeof import('../adapters/handover-state.js')>()),
+  ...(await real<typeof handoverStateModule>()),
   readHandover: async () => ({ of: 'held' })
 }));
 vi.mock('../adapters/vault-private-money.js', async (real) => ({
-  ...(await real<typeof import('../adapters/vault-private-money.js')>()),
+  ...(await real<typeof vaultPrivateMoneyModule>()),
   readVaultPrivateMoney: async () => ({ of: 'nothing-yet' })
 }));
 vi.mock('../adapters/vault-rows.js', async (real) => ({
-  ...(await real<typeof import('../adapters/vault-rows.js')>()),
+  ...(await real<typeof vaultRowsModule>()),
   readVaultRows: async () => []
 }));
 vi.mock('../adapters/session.js', async (real) => ({
-  ...(await real<typeof import('../adapters/session.js')>()),
+  ...(await real<typeof sessionModule>()),
   companyNamesFor: async () => new Map()
 }));
 
@@ -101,11 +110,19 @@ const { VIEWS } = await import('../pages.js');
 const { assets } = await import('../../../../src/core/assets.js');
 
 (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
+  observe() {
+    return undefined;
+  }
+  unobserve() {
+    return undefined;
+  }
+  disconnect() {
+    return undefined;
+  }
 };
-Element.prototype.scrollIntoView ??= function scrollIntoView() {};
+Element.prototype.scrollIntoView ??= function scrollIntoView() {
+  return undefined;
+};
 Element.prototype.hasPointerCapture ??= function hasPointerCapture() {
   return false;
 };
@@ -118,7 +135,7 @@ const VAULT = 'ab'.repeat(32);
 const NIGHT = assets.enabled()[0]!;
 const PRIVATE_ADDRESS = privateAddressHere(0x33);
 const PUBLIC_ADDRESS = publicAddressHere(0x44);
-const NAMED = { record: 'c-1', company: 'label-1', account: 'c0'.repeat(32) };
+const NAMED = { record: 'c-1', company: LABEL, account: 'c0'.repeat(32) };
 
 const vendor = (over: Partial<VendorRow> = {}): VendorRow => ({
   id: 'ven_aa',
@@ -156,25 +173,29 @@ const oneOffRow = (over: Partial<ProposalRow> = {}): ProposalRow => ({
   },
   ...over
 });
-const company = (over: Partial<Company> = {}): Company =>
-  ({
-    of: 'open',
-    id: 'c-1',
-    name: 'Northwind',
-    signers: [{ id: 's1', name: 'Priya' }],
-    approvalsNeeded: { of: 'read', value: 2 },
-    proposals: { of: 'read', value: [] },
-    runs: { of: 'read', value: [] },
-    people: { of: 'read', value: [] },
-    vaults: {
-      of: 'read',
-      value: [{ vault: VAULT, createdAt: '2026-09-01T00:00:00.000Z', standing: 'held-by-committee' }]
-    },
-    invitations: { of: 'read', value: [] },
-    vendorsBelief: { of: 'read', value: { vendors: [vendor()], notBelieved: [], notPayable: [], rows: [vendor()] } },
-    ...over
-  }) as Company;
+const company = (over: Partial<CompanyRecords> = {}): Company => ({
+  of: 'open',
+  id: 'c-1',
+  name: 'Northwind',
+  signers: [{ id: 's1', name: 'Priya' }],
+  approvalsNeeded: { of: 'read', value: 2 },
+  proposals: { of: 'read', value: [] },
+  runs: { of: 'read', value: [] },
+  people: { of: 'read', value: [] },
+  vaults: {
+    of: 'read',
+    value: [{ vault: VAULT, createdAt: '2026-09-01T00:00:00.000Z', standing: 'held-by-committee' }]
+  },
+  invitations: { of: 'read', value: [] },
+  vendorsBelief: { of: 'read', value: { vendors: [vendor()], notBelieved: [], notPayable: [], rows: [vendor()] } },
+  ...over
+});
 
+const settle = async () => {
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 10));
+  });
+};
 async function draw(page: 'vault' | 'vendors' = 'vault') {
   const params: Record<string, string> = page === 'vault' ? { vault: VAULT } : {};
   window.history.replaceState(null, '', addressOf(page, params));
@@ -189,7 +210,7 @@ async function draw(page: 'vault' | 'vendors' = 'vault') {
     choose: vi.fn(),
     signOut: vi.fn(),
     mac: true,
-    companiesChanged: vi.fn(async () => {})
+    companiesChanged: vi.fn(async () => undefined)
   };
   const view = render(
     <KitProvider languages={LANGUAGES} pick="en">
@@ -204,12 +225,9 @@ async function draw(page: 'vault' | 'vendors' = 'vault') {
   await settle();
   return view.container;
 }
-const settle = async () => {
-  await act(async () => {
-    await new Promise((r) => setTimeout(r, 10));
-  });
-};
 const q = (sel: string): HTMLElement | null => document.body.querySelector(sel);
+const button = (s: string): HTMLButtonElement | null => document.body.querySelector<HTMLButtonElement>(s);
+const input = (s: string): HTMLInputElement | null => document.body.querySelector<HTMLInputElement>(s);
 const panel = (sel: string): HTMLElement | null => q(`[data-panel] ${sel}`);
 const press = async (sel: string) => {
   fireEvent.click(q(sel)!);
@@ -241,7 +259,7 @@ const stopped = (refused?: string, over: Record<string, unknown> = {}) => ({
 });
 
 beforeEach(() => {
-  vi.spyOn(console, 'error').mockImplementation(() => {});
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
   kr.acts = [];
   kr.hold = null;
   kr.reads = 0;
@@ -270,7 +288,7 @@ describe("paying someone from a vault's page", () => {
 
   /* RED WHEN: a payment to a typed address asks the wallet with anything but the intent's fields, as typed, more than once, or while it works. */
   it('asks the wallet once for a payment to a typed address, with exactly the fields the intent takes', async () => {
-    let release = (): void => {};
+    let release = (): void => undefined;
     kr.hold = new Promise<void>((r) => {
       release = r;
     });
@@ -292,7 +310,7 @@ describe("paying someone from a vault's page", () => {
       }
     ]);
     expect(panel('[data-working]')).not.toBeNull();
-    expect((q('[data-panel] [data-action=raise-one-off]') as HTMLButtonElement).disabled).toBe(true);
+    expect(button('[data-panel] [data-action=raise-one-off]')!.disabled).toBe(true);
     release();
     await settle();
     expect(kr.acts).toHaveLength(1);
@@ -339,7 +357,7 @@ describe("paying someone from a vault's page", () => {
     ];
     kr.company = company({
       vendorsBelief: { of: 'read', value: { vendors: rows, notBelieved: [], notPayable: [], rows } }
-    } as Partial<Company>);
+    });
     await draw();
     await openPaySomeone();
     fireEvent.pointerDown(panel('[data-field=payee-choice]')!, { button: 0, ctrlKey: false, pointerType: 'mouse' });
@@ -447,8 +465,8 @@ describe("paying someone from a vault's page", () => {
     expect(EN['oneOff.done.raised']).toMatch(/not paid yet[\s\S]*a signer carries it out/u);
     /* RED WHEN: the refusal to withdraw a held payment names no way forward. */
     expect(EN['proposals.withdraw.why.one-off-held']).toMatch(/Leave it unapproved/u);
-    expect((q('[data-panel] [data-action=raise-one-off]') as HTMLButtonElement).disabled).toBe(true);
-    expect((panel('[data-field=payee]') as HTMLInputElement).disabled).toBe(true);
+    expect(button('[data-panel] [data-action=raise-one-off]')!.disabled).toBe(true);
+    expect(input('[data-panel] [data-field=payee]')!.disabled).toBe(true);
   });
 
   /* RED WHEN: a payment the wallet carried out as well is told as only proposed. */
@@ -477,7 +495,7 @@ describe("paying someone from a vault's page", () => {
       await fill();
       await press('[data-panel] [data-action=raise-one-off]');
       expect(panel(`[data-proposal-stopped=${why}]`)!.textContent, code).toContain(EN[`proposal.act.why.${why}`]);
-      expect((q('[data-panel] [data-action=raise-one-off]') as HTMLButtonElement).disabled, code).toBe(false);
+      expect(button('[data-panel] [data-action=raise-one-off]')!.disabled, code).toBe(false);
     }
     kr.user = null;
     kr.acts = [];
@@ -491,7 +509,7 @@ describe("paying someone from a vault's page", () => {
 });
 
 describe('a one-off payment waiting for approval on the vault page', () => {
-  const waiting = (): Partial<Company> => ({
+  const waiting = (): Partial<CompanyRecords> => ({
     proposals: {
       of: 'read',
       value: [
@@ -508,10 +526,10 @@ describe('a one-off payment waiting for approval on the vault page', () => {
     kr.company = company(waiting());
     await draw();
     const rows = Array.from(
-      document.body.querySelectorAll('[data-screen=vault] [data-part=one-offs] [data-one-off-row]')
+      document.body.querySelectorAll<HTMLElement>('[data-screen=vault] [data-part=one-offs] [data-one-off-row]')
     );
     expect(rows.map((r) => r.getAttribute('data-one-off-row'))).toEqual(['prop_0001']);
-    const row = rows[0] as HTMLElement;
+    const row = rows[0]!;
     expect(row.textContent).toContain('Northwind Paper');
     expect(row.textContent).toContain('Invoice 118');
     expect(row.textContent).toContain('2.5');
@@ -571,7 +589,7 @@ describe('a one-off payment waiting for approval on the vault page', () => {
     expect(panel('[data-acted]')!.textContent).toBe(
       `${EN['proposal.act.approved']} ${words('proposal.act.counted', { approvals: 2, needed: 2 })}`
     );
-    expect((q('[data-panel] [data-action=approve]') as HTMLButtonElement).disabled).toBe(true);
+    expect(button('[data-panel] [data-action=approve]')!.disabled).toBe(true);
   });
 
   /*
@@ -625,7 +643,7 @@ describe('a one-off payment waiting for approval on the vault page', () => {
 
 describe('paying a vendor from the vendor list', () => {
   const VAULT_2 = 'cd'.repeat(32);
-  const twoVaults = (): Partial<Company> => ({
+  const twoVaults = (): Partial<CompanyRecords> => ({
     vaults: {
       of: 'read',
       value: [
@@ -640,11 +658,11 @@ describe('paying a vendor from the vendor list', () => {
     vendor({ id: 'ven_cc', name: 'NoAddress', address: null }),
     vendor({ id: 'ven_dd', name: 'Held', notPayable: 'no keys' })
   ];
-  const withRows = (over: Partial<Company> = {}) =>
+  const withRows = (over: Partial<CompanyRecords> = {}) =>
     company({
       vendorsBelief: { of: 'read', value: { vendors: rows, notBelieved: [], notPayable: [], rows } },
       ...over
-    } as Partial<Company>);
+    });
 
   /* RED WHEN: Pay is offered on a vendor this device will not pay (left, no address, held against), or is missing on one it would pay. */
   it('offers Pay on the vendors the device would pay, and on no other', async () => {

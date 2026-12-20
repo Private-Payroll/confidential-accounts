@@ -1,6 +1,6 @@
 /**
- * An approved leg is paid from what the signer's device makes from the company's records, compared against fixed values the
- * payroll service handed over for the same two companies' legs, kept beside this file. Stand-ins are named where used.
+ * An approved leg is paid from what the signer's device makes from the company's records: two companies as the payroll
+ * service wrote them, kept beside this file, one's leg raised again here. Stand-ins are named where used.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -19,10 +19,13 @@ import {
 import { signedFoundingState } from '../../../src/core/founding-state.js';
 import { openSealedRun, sealedRunOf } from '../../../src/core/run-legs.js';
 import { openRecord, sealRecord } from '../../../src/core/sealed-records.js';
+import { payKeyCommitmentOf } from '../../../src/midnight/pay-key-commitment.js';
 import { aCompanyAsWritten, aFixtureRead } from '../../../src/testing/a-company-as-written.js';
 import { aOneSeatDirectory, ONE_SEAT, ONE_SEATS_COMMITTEE } from '../../../src/testing/a-companys-records-read-here.js';
+import { aRunRaisedAgainHere } from '../../../src/testing/a-run-raised-again-here.js';
 import { registryWithTestPrivateForms } from '../../../src/testing/assets.js';
 import { noOneOffsHere } from '../../../src/testing/no-one-offs.js';
+import { payingStateOf } from '../../../src/testing/payslips-of-a-run-drawn-here.js';
 import {
   everyRunAndProposalEntered,
   heldServing,
@@ -35,13 +38,12 @@ import { type PaymentsHereDeps, paymentViewHere, privatePaymentsHere } from './p
 import type { CompanyRecordsHere } from './run-rebuilt-here.js';
 
 /** Two companies as the service wrote them: one whose proposal was sent, with what the ledger read of who is paid among its
- * leaves, the order handed over to pay the leg, its first leaf and the leg once that leaf reads paid; one never sent. */
+ * leaves, its first leaf and the leg once that leaf reads paid; one never sent. */
 const wrote = z
   .object({
     sent: aCompanyAsWritten.extend({
       runId: z.string(),
       paidAmong: z.object({ known: z.boolean(), paid: z.array(z.string()) }),
-      order: z.unknown(),
       firstLeaf: z.string(),
       view: z.unknown()
     }),
@@ -49,8 +51,11 @@ const wrote = z
   })
   .parse(aFixtureRead(new URL('./a-leg-is-paid-from-what-the-device-made.fixture.json', import.meta.url)));
 
-const aRaisedRun = async (o: { sent?: boolean } = {}) => {
-  const w = o.sent === false ? wrote.unsent : wrote.sent;
+/** The company as written, or with `again` its leg raised again here as a device raises one now. */
+const aRaisedRun = async (o: { sent?: boolean; again?: boolean } = {}) => {
+  const written = o.sent === false ? wrote.unsent : wrote.sent;
+  const again = o.again === true ? aRunRaisedAgainHere(written, written.runId) : undefined;
+  const w = { ...written, ...(again === undefined ? {} : again) };
   const { account, viewingKey } = w;
   const registry = registryWithTestPrivateForms();
   const founder = newSigningKeypair();
@@ -73,17 +78,20 @@ const aRaisedRun = async (o: { sent?: boolean } = {}) => {
     roundsOnChain: roundsOnATestChain(async () => w.openProposals),
     registry,
     roundIdentity: pureCircuits,
-    /* Paying reads neither what the wallet says of payments nor the company's ceilings. */
+    /* Paying reads the chain's pay key epochs and who is paid through the wallet, and not the company's ceilings. */
     payments: {
-      paidOnceOf: () => {
-        throw new Error('not read here');
-      },
-      paidMovementOf: () => {
-        throw new Error('not read here');
-      },
-      read: async () => {
-        throw new Error('not read here');
-      }
+      payKeyCircuits: pureCircuits,
+      paidOnceOf: pureCircuits.paidOnceOf,
+      paidMovementOf: pureCircuits.paidMovementOf,
+      read: async () => ({
+        payKeyCommitments: [payKeyCommitmentOf(payingStateOf(w.sealedState, viewingKey as Hex).payKey)],
+        payKeyLinks: ['00'.repeat(32)],
+        payKeyWraps: [],
+        held: [],
+        heldBefore: [],
+        openRounds: [],
+        entries: 0
+      })
     },
     policy: async () => {
       throw new Error('not read here');
@@ -107,7 +115,8 @@ const aRaisedRun = async (o: { sent?: boolean } = {}) => {
     records: everyRunAndProposalEntered(records, account, [founder.secret], founded),
     deps,
     founder: founder.secret,
-    founded
+    founded,
+    again
   };
 };
 
@@ -127,16 +136,20 @@ const recordedNeeding = (c: Awaited<ReturnType<typeof aRaisedRun>>, required: bi
 };
 
 describe('AN APPROVED LEG, PAID FROM WHAT THIS DEVICE MADE', () => {
-  it("EVERY PAYEE'S PAYMENT IS WHAT THE SERVICE WOULD HAVE HANDED OVER FOR THE SAME LEG", async () => {
-    const c = await aRaisedRun();
+  it("EVERY PAYEE'S PAYMENT IS WHAT THE RAISING DEVICE MADE FOR THE SAME LEG", async () => {
+    const c = await aRaisedRun({ again: true });
     const made = await privatePaymentsHere(c.records, c.account, c.runId, c.viewingKey, c.deps);
-    /* RED WHEN: any payee's leaf, nonce, blinding, path, amount or address, or the proposal they are paid against, is made otherwise. */
-    expect(made).toEqual(wrote.sent.order);
+    const { built, proposal } = c.again!;
+    /* RED WHEN: any payee's leaf, nonce, blinding or amount, or the proposal they are paid against, is made otherwise. */
+    expect([made.proposal, made.root]).toEqual([proposal.chainId, built.tree.root]);
+    expect(made.payments.map((p) => [p.leaf, p.nonce, p.blinding, String(p.amount)])).toEqual(
+      built.secrets.map((x, i) => [built.tree.leaves[i], x.nonce, x.blinding, String(built.facts[i]!.amount)])
+    );
     expect(made.payments).toHaveLength(3);
   });
 
   it('A LEG WHOSE LEAVES DO NOT REBUILD THE PROPOSAL ITS SIGNERS APPROVED IS NOT OFFERED TO PAY', async () => {
-    const c = await aRaisedRun();
+    const c = await aRaisedRun({ again: true });
     /* RED WHEN: the identity the leaves rebuild is not compared with the one the chain opened the proposal under. */
     const otherSalt = {
       ...c.deps,

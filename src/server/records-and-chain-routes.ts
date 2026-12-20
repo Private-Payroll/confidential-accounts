@@ -347,9 +347,7 @@ async function vaultRoutes(app: express.Express, parts: RecordsAndChainParts, re
       contractState: (address) => theChain.contractState(address),
       register: (accountId, address) => book.record(accountId, address),
       readers: { proven: readProvenTransaction },
-      expected: creationExpected,
-      records: companyRecords,
-      proposalIdOf: (payload, salt) => MidnightCommitments.proposalId(payload, salt)
+      expected: creationExpected
     })
   );
   app.use(

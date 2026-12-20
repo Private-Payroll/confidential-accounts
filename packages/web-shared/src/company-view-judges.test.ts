@@ -1,16 +1,21 @@
-/**
- * **THE JUDGES OF ONE VIEW READ THE COMPANY ONCE BETWEEN THEM.** Two judges and the opening of the company's keys,
- * made in one view, read the directory's filings once, who holds the company once and the anchored records once; the
- * same three without a view read each as often as they did before views, once for every read they make.
- */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
-import type { SealedAccount } from '../../../src/core/types.js';
-import type { RecordsAsked } from '../../../src/midnight/records-held.js';
+// The judges of one view read the company once between them; the same judges without a view read it once for every
+// read they make.
 import type { AccountHoldersRead } from 'midnight-identity/profile/records-key';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { payKeyCircuitsHere } from '../../../src/midnight/pay-key-commitment.js';
+import type { RecordsAsked } from '../../../src/midnight/records-held.js';
+import { aSealedAccount } from '../../../src/testing/a-sealed-account-of-members.js';
+import { aWorkerAnswering } from '../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
+import { accountAddressFrom, companyLabelFrom } from '../../../src/testing/branded-ids.js';
+import type * as companyKeyHereModule from './company-key-here.js';
+import { aDirectoryFiling, aReadHere, aViewDoors, NOTHING_LANDED } from './company-view.test-support.js';
 import type { JudgeView } from './company-view-judges.js';
+import type * as purposeWrapsModule from './purpose-wraps.js';
+import type * as recordsHeldHereModule from './records-held-here.js';
 import { treeKeptInMemory } from './tree-kept-here.js';
-import type { DirectoryHereDeps } from './vault-page-doors.js';
+import type { DirectoryBelieved, DirectoryHereDeps } from './vault-page-doors.js';
+import type * as vaultPageDoorsModule from './vault-page-doors.js';
 
 /* Every held read made, with what it was asked; each reads the chain's anchors and the directory it was handed. */
 const held = vi.hoisted(() => ({ asked: [] as unknown[] }));
@@ -24,20 +29,24 @@ vi.mock('./records-held-here.js', async (real) => {
     return { records: { asked } };
   };
   return {
-    ...(await real<typeof import('./records-held-here.js')>()),
+    ...(await real<typeof recordsHeldHereModule>()),
     recordsHeldHere,
     heldFor: (doors: { onChain: () => Promise<unknown> }) => async (directory: unknown, asked: unknown) =>
       (await recordsHeldHere({ ...doors, directory: async () => directory }, asked)).records
   };
 });
 
+/* A founded company's directory with nothing filed, read once before any case counts the held reads. */
+const { here: FOUNDED } = await aReadHere();
+
 /* The directory as a judge reads it: its filings, who holds the company and the roster's statements, then its records held. */
 const readHere = async (deps: DirectoryHereDeps, asked: RecordsAsked = {}) => {
-  await Promise.all([deps.filings(), deps.holders(), deps.attested()]);
-  return { dir: { seats: [] }, records: await deps.anchored({} as never, asked) };
+  const [, holders] = await Promise.all([deps.filings(), deps.holders(), deps.attested()]);
+  const believed = { ...FOUNDED, dir: { ...FOUNDED.dir, seats: [] }, holders };
+  return { ...believed, records: await deps.anchored(believed, asked) };
 };
 vi.mock('./vault-page-doors.js', async (real) => ({
-  ...(await real<typeof import('./vault-page-doors.js')>()),
+  ...(await real<typeof vaultPageDoorsModule>()),
   directoryHere: readHere,
   directoryJudge: (deps: DirectoryHereDeps) => async (asked?: RecordsAsked) => {
     await readHere(deps, asked);
@@ -46,9 +55,11 @@ vi.mock('./vault-page-doors.js', async (real) => ({
 }));
 
 /* The company's keys opened with their doors: the directory read, the filings read, and the grants judged. */
+vi.mock('./company-keys-in-the-filings.js', () => ({
+  keysInTheFilings: async () => ({ epoch: 0, key: 'aa'.repeat(32), newest: 0 })
+}));
 vi.mock('./company-key-here.js', async (real) => ({
-  ...(await real<typeof import('./company-key-here.js')>()),
-  keysInTheFilings: async () => ({ epoch: 0, key: 'aa'.repeat(32), newest: 0 }),
+  ...(await real<typeof companyKeyHereModule>()),
   companyKeyHere: async (doors: {
     records: { directory: () => Promise<unknown> };
     filings: () => Promise<unknown>;
@@ -61,7 +72,7 @@ vi.mock('./company-key-here.js', async (real) => ({
   }
 }));
 vi.mock('./purpose-wraps.js', async (real) => ({
-  ...(await real<typeof import('./purpose-wraps.js')>()),
+  ...(await real<typeof purposeWrapsModule>()),
   revokedAtHere: async (doors: {
     versions: () => Promise<unknown>;
     directory: (asked: RecordsAsked) => Promise<unknown>;
@@ -76,10 +87,10 @@ const { companyViewFor } = await import('./company-view.js');
 const { serviceSource } = await import('./records-source.js');
 
 const CO = 'acc_once';
-const LABEL = `co_${'a7'.repeat(32)}` as CompanyLabel;
-const ACCOUNT = 'b7'.repeat(32) as AccountAddress;
+const LABEL = companyLabelFrom(`co_${'a7'.repeat(32)}`);
+const ACCOUNT = accountAddressFrom('b7'.repeat(32));
 const SEAT = 'ab'.repeat(32);
-const sealed = { id: CO, companyLabel: LABEL, contractAddress: ACCOUNT, wrappedKeys: [] } as unknown as SealedAccount;
+const sealed = aSealedAccount(CO, [], { companyLabel: LABEL, contractAddress: ACCOUNT });
 /** Who holds the company: one seat-less account needing one approval. */
 const HOLDERS: AccountHoldersRead = {
   account: ACCOUNT,
@@ -95,6 +106,16 @@ const HOLDERS: AccountHoldersRead = {
   foundingCommittee: []
 };
 const RUN = { store: 'company' as const, kind: 'run', id: 'r1' };
+/** The directory a judge is handed: `seats` seated at `version`, held by `HOLDERS`. */
+const believing = (version: number, seats: readonly string[]): DirectoryBelieved => {
+  const [one] = FOUNDED.dir.seats;
+  if (one === undefined) throw new Error('a founded company has a seat');
+  return {
+    ...FOUNDED,
+    dir: { ...FOUNDED.dir, version, seats: seats.map((seat) => ({ ...one, seat })) },
+    holders: HOLDERS
+  };
+};
 
 /** A company's service in memory, counting each request by its path's end; who holds it and its anchors, counted too. */
 const aCompany = () => {
@@ -128,12 +149,12 @@ const aCompany = () => {
     n.holders += 1;
     return HOLDERS;
   };
-  const builder = {
+  const builder = aWorkerAnswering({
     anchorsOnChain: async () => {
       n.onChain += 1;
-      return { landed: [], now: { approvals: 1 } };
+      return NOTHING_LANDED;
     }
-  };
+  });
   return { n, api, holders, builder };
 };
 
@@ -144,12 +165,13 @@ let lastView: JudgeView | null = null;
 const judgesOf = (c: ReturnType<typeof aCompany>) => {
   let view: JudgeView | null = null;
   const judges = companyJudges({
+    payKeyCircuits: payKeyCircuitsHere,
     view: () => view!,
     indexer: async () => ({ indexerUri: 'http://indexer', indexerWsUri: 'ws://indexer' }),
-    builder: async () => c.builder as never,
+    builder: async () => c.builder,
     keysFor: () => ({ signerId: 's1', signingPublicKey: SEAT }),
-    servedKeyFor: () => 'ee'.repeat(32) as never,
-    released: () => 'ff'.repeat(32) as never,
+    servedKeyFor: () => 'ee'.repeat(32),
+    released: () => 'ff'.repeat(32),
     askReleased: async () => null,
     treeKept: () => treeKeptInMemory(),
     openAccount: async () => null,
@@ -160,14 +182,12 @@ const judgesOf = (c: ReturnType<typeof aCompany>) => {
   });
   view = companyViewFor(
     serviceSource(c.api, CO),
-    {
-      holders: c.holders,
+    aViewDoors(c.holders, {
       onChain: async () => {
         c.n.onChain += 1;
-        return { landed: [], now: { approvals: 1 } } as never;
-      },
-      builder: { anchorHeads: async () => ({}) as never }
-    },
+        return NOTHING_LANDED;
+      }
+    }),
     judges.heldReaderFor(CO, ACCOUNT)
   );
   view.declare({ records: [RUN], kinds: [{ store: 'company', kind: 'grants' }] });
@@ -177,10 +197,10 @@ const judgesOf = (c: ReturnType<typeof aCompany>) => {
 
 /** Two judges and the opening of the company's keys, as a step reads them. */
 const twoJudgesAndTheKeys = async (judges: ReturnType<typeof companyJudges>) => {
-  const keys = await judges.companyKeysFor(CO, sealed, { signingPublicKey: SEAT as never });
+  const keys = await judges.companyKeysFor(CO, sealed, { signingPublicKey: SEAT });
   const roster = async () => ({ signers: [] });
-  await judges.filingJudgeFor(CO, LABEL, ACCOUNT, keys as never, roster)({ records: [RUN] });
-  await judges.filingJudgeFor(CO, LABEL, ACCOUNT, keys as never, roster)({ records: [RUN] });
+  await judges.filingJudgeFor(CO, LABEL, ACCOUNT, keys, roster)({ records: [RUN] });
+  await judges.filingJudgeFor(CO, LABEL, ACCOUNT, keys, roster)({ records: [RUN] });
 };
 
 beforeEach(() => {
@@ -229,17 +249,9 @@ describe('THE RECORD STORES OF ONE VIEW', () => {
       }
       return c.api(path);
     };
-    const view = companyViewFor(
-      serviceSource(api, CO),
-      {
-        holders: c.holders,
-        onChain: async () => ({}) as never,
-        builder: { anchorHeads: async () => ({}) as never }
-      },
-      async () => {
-        throw new Error('no held read here');
-      }
-    );
+    const view = companyViewFor(serviceSource(api, CO), aViewDoors(c.holders), async () => {
+      throw new Error('no held read here');
+    });
     const judge = async () => Object.assign(() => null, {});
     const joined = readsJoinedIn({ current: () => view });
     const pool = new HttpSealedPoolStore('pool', joined, null, judge);
@@ -293,11 +305,7 @@ describe('A STORE READING THROUGH THE VIEW FILES THROUGH IT', () => {
     const service = aVaultService();
     const view = companyViewFor(
       serviceSource(service.api, CO),
-      {
-        holders: async () => HOLDERS,
-        onChain: async () => ({}) as never,
-        builder: { anchorHeads: async () => ({}) as never }
-      },
+      aViewDoors(async () => HOLDERS),
       async () => {
         throw new Error('no held read here');
       }
@@ -311,7 +319,7 @@ describe('A STORE READING THROUGH THE VIEW FILES THROUGH IT', () => {
     const pool = (version: number) =>
       sealPool(
         VAULT,
-        { notes: [] } as never,
+        { notes: [] },
         [{ id: 'aa'.repeat(32), wrappingPublicKey: newWrappingKeypair().publicKey }],
         version,
         'pool'
@@ -345,17 +353,9 @@ describe('A STORE READING THROUGH THE VIEW FILES THROUGH IT', () => {
 describe('A VIEW OF ANOTHER COMPANY', () => {
   it('IS REFUSED BY NAME, AND NOTHING IS READ THROUGH IT', async () => {
     const c = aCompany();
-    const other = companyViewFor(
-      serviceSource(c.api, 'acc_other'),
-      {
-        holders: c.holders,
-        onChain: async () => ({}) as never,
-        builder: { anchorHeads: async () => ({}) as never }
-      },
-      async () => {
-        throw new Error('no held read here');
-      }
-    );
+    const other = companyViewFor(serviceSource(c.api, 'acc_other'), aViewDoors(c.holders), async () => {
+      throw new Error('no held read here');
+    });
     const { judgeReadsOf } = await import('./company-view-judges.js');
     /* RED WHEN: a view handed in for another company is read as this one's. */
     expect(() => judgeReadsOf({ view: () => other }, CO)).toThrow(/acc_other was handed in for company acc_once/u);
@@ -368,15 +368,15 @@ describe('TWO DIRECTORIES IN ONE VIEW', () => {
     const c = aCompany();
     const judges = judgesOf(c);
     const anchored = judges.anchoredHere(CO, LABEL, ACCOUNT);
-    const narrow = { dir: { version: 1, seats: [{ seat: 's1' }] }, holders: HOLDERS } as never;
-    const wide = { dir: { version: 1, seats: [{ seat: 's1' }, { seat: 's2' }] }, holders: HOLDERS } as never;
+    const narrow = believing(1, ['s1']);
+    const wide = believing(1, ['s1', 's2']);
     const judgedNarrow = await anchored(narrow, { records: [RUN] });
     const judgedWide = await anchored(wide, { records: [RUN] });
     /* RED WHEN: the view's one held read, judged against the first directory, is handed to a directory believing other seats. */
     expect(held.asked).toHaveLength(2);
     expect(judgedWide).not.toBe(judgedNarrow);
     /* The same directory read again shares the view's held read. */
-    await anchored({ dir: { version: 1, seats: [{ seat: 's1' }] }, holders: HOLDERS } as never, { records: [RUN] });
+    await anchored(believing(1, ['s1']), { records: [RUN] });
     expect(held.asked).toHaveLength(2);
   });
 });
@@ -385,13 +385,9 @@ describe('A HELD READ AFTER THE DIRECTORY CHANGED IN THE VIEW', () => {
   it('IS REFUSED, NEVER JUDGED AGAINST THE DIRECTORY READ BEFORE THE CHANGE', async () => {
     const c = aCompany();
     const judges = judgesOf(c);
-    await judges.anchoredHere(
-      CO,
-      LABEL,
-      ACCOUNT
-    )({ dir: { version: 0, seats: [] }, holders: HOLDERS } as never, { records: [RUN] });
+    await judges.anchoredHere(CO, LABEL, ACCOUNT)(believing(0, []), { records: [RUN] });
     const view = lastView!;
-    await view.write([{ to: 'directory', filing: { company: CO, version: 1 } as never }]);
+    await view.write([{ to: 'directory', filing: { ...aDirectoryFiling(1), company: CO } }]);
     /* RED WHEN: the view's held read, dropped by the write, is read again against the directory handed before it. */
     await expect(view.held()).rejects.toThrow(/directory changed since/u);
   });

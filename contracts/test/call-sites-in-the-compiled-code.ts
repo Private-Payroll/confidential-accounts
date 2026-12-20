@@ -1,13 +1,20 @@
 /**
- * Each place a compiled circuit calls a derivation, read from the contract's own JavaScript: the method it sits in and
- * the arguments it passes, in order. An argument that reads the contract's own address off the circuit's context is
- * written `self`; any other ledger read is written as such; a local's compiled suffix is dropped. A derivation keyed
- * on the contract's address at a call site is frozen by its arguments' order there, which no pure circuit shows.
+ * Each place a compiled circuit calls a derivation, with the arguments it passes in order, `self` for the contract's
+ * own address: a derivation keyed on that address is frozen by its arguments' order, which no pure circuit shows.
  */
+import { classifyQuery, indexDescriptor } from '../../scripts/artifact-scan.js';
 import { listAt, methodsOf } from './writes-in-the-compiled-code.js';
 
-const SELF =
-  /^_descriptor_\d+\.fromValue\(__compactRuntime\.queryLedgerState\(context,[\s\S]*toValue\(0n\)[\s\S]*\)\.value\)\.bytes$/u;
+const KERNEL_READ =
+  /^_descriptor_\d+\.fromValue\(__compactRuntime\.queryLedgerState\(context,([\s\S]*)\)\.value\)\.bytes$/u;
+
+/** Whether an argument reads the contract's own address: the kernel's first slot, not a ledger field. */
+function readsSelf(text: string, desc: string): boolean {
+  const read = KERNEL_READ.exec(text);
+  if (read === null) return false;
+  const query = classifyQuery(read[1]!, desc);
+  return query.root === 'kernel' && query.slot === 0;
+}
 
 /** The arguments of one call, split at their own commas. */
 function argumentsOf(call: string): string[] {
@@ -28,8 +35,8 @@ function argumentsOf(call: string): string[] {
 }
 
 /** One argument as the record writes it. */
-function argumentNamed(text: string): string {
-  if (SELF.test(text)) return 'self';
+function argumentNamed(text: string, desc: string): string {
+  if (readsSelf(text, desc)) return 'self';
   if (text.includes('queryLedgerState(')) return 'a ledger read';
   return text.replace(/\s+/gu, '').replace(/_\d+\b/gu, '');
 }
@@ -38,11 +45,12 @@ function argumentNamed(text: string): string {
 export function callSitesOf(js: string, derivation: string): { in: string; args: string[] }[] {
   const callee = `this._${derivation}_0(`;
   const out: { in: string; args: string[] }[] = [];
+  const desc = indexDescriptor(js);
   for (const [method, body] of methodsOf(js)) {
     for (let at = body.indexOf(callee); at >= 0; at = body.indexOf(callee, at + 1)) {
       out.push({
         in: method.replace(/^_|_\d+$/gu, ''),
-        args: argumentsOf(listAt(body, at + callee.length - 1)).map(argumentNamed)
+        args: argumentsOf(listAt(body, at + callee.length - 1)).map((a) => argumentNamed(a, desc))
       });
     }
   }

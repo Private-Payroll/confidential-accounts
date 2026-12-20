@@ -1,45 +1,32 @@
-/*
- * THE COMPANY AS ONE STEP OF AN ACTION READS IT, AND THE ONE GATE EVERY SEND OF THE STEP PASSES. A step names its
- * company and the doors it reads who holds it through, and gets its view (`viewFor`): the runner builds the view's
- * source over its calls to the service for the step, so nothing the view reads or writes goes around the page's route
- * list or the check. Every view a step opened ends with the step.
- *
- * The runner runs the gate (`check`) before anything of the step leaves for the chain by its own door: a relay, an ask
- * made by name that carries a transaction, a transaction this wallet sends itself. Every view the step holds checks
- * that the company has not changed since it was read (`stillAsRead`), and a send into a vault checks too that the
- * company's account still adopts that vault, which the vault's own contract does not check on a deposit. A send the
- * view writes itself is checked by the view, once, under the same rules (company-view.ts). A view ended by the step's
- * own send, or by a write refused or not known, is opened again from the same reading, so a later send is checked
- * against what the step read first. A send that moves who holds the company (a seat, the threshold, a vault's
- * threshold, the policy bar, a vault adopted or retired) is declared by the step before it is sent, named exactly
- * (`movesWhoHolds`): the reading the views open again from then holds the holders moved by exactly that, and any
- * other difference still stops the step.
- */
+// The company as one step of an action reads it, and the gate every send of the step passes first: the company is
+// still as the step read it, moved only by what the step declared, and still adopts each vault a send pays into.
 import type { AccountHoldersRead } from 'midnight-identity/profile/records-key';
+
 import {
-  companyViewFor,
-  THE_STEP_SENT,
-  viewHeldOver,
   type CompanyView,
+  companyViewFor,
   type HeldReader,
-  type ViewHeld
+  type ViewHeld,
+  viewHeldOver
 } from '../../../../packages/web-shared/src/company-view.js';
+import type { ViewDoors } from '../../../../packages/web-shared/src/company-view-doors.js';
 import {
   adopts,
   CompanyChangedMeanwhile,
+  type HoldersMove,
   holdersStandingOf,
-  VaultNotAdopted,
-  type HoldersMove
+  VaultNotAdopted
 } from '../../../../packages/web-shared/src/company-view-probe.js';
-import type { ViewDoors } from '../../../../packages/web-shared/src/company-view-doors.js';
+import { THE_STEP_SENT } from '../../../../packages/web-shared/src/company-view-written.js';
 import {
-  serviceCallOf,
-  serviceSource,
   type AnsweredCall,
   type RecordSource,
   type RecordWrite,
-  type ServiceCall
+  type ServiceCall,
+  serviceCallOf,
+  serviceSource
 } from '../../../../packages/web-shared/src/records-source.js';
+import { fieldOf } from '../chain/fields-read-off-unknown-values.js';
 import type { Words } from './definition.js';
 
 /** The company as this wallet reads it for a step. */
@@ -75,21 +62,17 @@ export interface StraightDoor {
 
 /** Whether a call's answer says it sent nothing, so the step's views need not be read again after it. */
 export const answeredNothingSent = (out: unknown): boolean => {
-  const answer = out as {
-    readonly status?: unknown;
-    readonly body?: { readonly nothingWasSent?: unknown } | null;
-  } | null;
+  const status = fieldOf(out, 'status');
   return (
-    typeof answer?.status === 'number' &&
-    (answer.status < 200 || answer.status >= 300) &&
-    answer.body?.nothingWasSent === true
+    typeof status === 'number' &&
+    (status < 200 || status >= 300) &&
+    fieldOf(fieldOf(out, 'body'), 'nothingWasSent') === true
   );
 };
 
 /**
- * What a refusal at the gate makes of the action: the words it ends with (none for a failure to check at all), and the
- * marks on what is thrown. The send the gate stopped was never handed over (`thisSendNotSent`); the action sent nothing
- * (`nothingWasSent`) only when nothing of it was handed over before.
+ * What a refusal at the gate makes of the action: its words (none when the check itself failed), and the marks on what
+ * is thrown, `nothingWasSent` only when nothing of the action was handed over before.
  */
 export const gateRefusal = (e: unknown, handedOver: number) => {
   const words =
@@ -106,11 +89,7 @@ export const gateRefusal = (e: unknown, handedOver: number) => {
   };
 };
 
-/**
- * The runner's call for one step, as that step's views read through it: the body read as JSON; a refusal thrown with
- * the service's words, its status and its code, marked as nothing sent when the answer says so (or, saying neither,
- * its words do).
- */
+/** The runner's call for one step, as its views read through it: a refusal is thrown with the service's words and code. */
 export const serviceCallOver = (call: AnsweredCall): ServiceCall =>
   serviceCallOf((path, init) => call(init.method, path, init.body));
 
@@ -242,12 +221,8 @@ export class StepViews {
   }
 
   /**
-   * The gate: every view the step holds, opened again after the step's own send or a failed write where it was, finds
-   * the company as the step read it, and the account adopts every vault in `into`, both now and as the calls `sends`
-   * carries move who holds the company, so no call of one transaction deposits into a vault another call of it
-   * retires. A step that opened no view of the company reads nothing of it, so it has nothing to check and passes. A
-   * step that held views, none of which is left to check against, is refused, and so is any send into a vault when no
-   * view is left.
+   * The gate: every view finds the company as the step read it and each vault in `into` adopted, now and after `sends`,
+   * so no call pays into a vault another call of it retires; a step that held views and has none left is refused.
    */
   async check(into: readonly { readonly vault: string }[] = [], sends: readonly MovingSend[] = []): Promise<void> {
     if (this.notAdopted()) throw new VaultNotAdopted(into[0]?.vault ?? '');

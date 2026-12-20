@@ -5,9 +5,11 @@ import { describe, expect, it } from 'vitest';
 import { recordsKeypairFrom } from '../../../src/midnight/company-nonce-secret.js';
 import type { WireRecord } from '../../../src/midnight/sealed-record-wire.js';
 import { MemorySealedPoolStore, sealPool } from '../../../src/midnight/vault-pool.js';
+import { readerOf } from '../../../src/testing/a-seat-that-opens-its-own-copy.js';
 import { checkWhatThisBrowserDeposited } from './check-what-this-browser-sent.js';
 import {
   ACCOUNT,
+  ADA,
   builder,
   indexerOf,
   inFlightInMemory,
@@ -25,8 +27,13 @@ import type { DepositInFlight } from './vault-private-deposit.js';
 import type { VaultBuilderClient } from './vault-worker-client.js';
 
 const wrapping = recordsKeypairFrom(new Uint8Array(32).fill(7));
-const me = { signerId: 'ada', wrappingSecret: wrapping.secret, companyKey: new Uint8Array(32).fill(7) };
-const signers = async () => [{ id: 'ada', wrappingPublicKey: wrapping.publicKey }];
+const me = {
+  signerId: ADA.seat,
+  wrappingSecret: wrapping.secret,
+  companyKey: new Uint8Array(32).fill(7),
+  ownCopy: ADA.open
+};
+const signers = async () => [{ id: ADA.seat, wrappingPublicKey: wrapping.publicKey }];
 const NOW = Date.parse('2026-11-07T09:00:00Z');
 const TOKEN = 'ab'.repeat(32);
 
@@ -64,7 +71,7 @@ const aPage = async () => {
       throw new Error('a check that files nothing sends nothing');
     }
   };
-  await openCompanyVaultPool(doors, VAULT, nothingToCheck);
+  await openCompanyVaultPool(doors, VAULT, nothingToCheck, async () => [readerOf(ADA)]);
   return { doors, records, asked };
 };
 

@@ -1,49 +1,46 @@
-/**
- * DEPLOYS THE PRIVATE REGISTRY ON THE CHOSEN NETWORK, HELD BY NO ONE, AND PRINTS ITS ADDRESS.
- *
- * The deploy is built here rather than by Midnight.js's deploy, which gives every contract it deploys
- * a one-key authority: the registry's starting state is assembled by `heldStateFromTheStart` with no
- * keys at threshold one (`NO_OWNER`), wrapped in its own deploy, proved, paid for by the wallet whose
- * seed is on this machine, and sent. The address is printed before the deploy is sent, so it is in
- * the report whatever happens next, and every failure after sending names it. Then the authority is
- * read back from the indexer, and the address is confirmed for the network's record only when the
- * chain holds no keys at threshold one. The rules it follows are in deploy-registry-rules.ts.
- *
- *   MIDNIGHT_NETWORK_ID=<network> npx tsx scripts/deploy-registry.ts
- */
+/** Deploys the private registry held by no one: Midnight.js's deploy would give it a one-key authority, so the deploy is built
+ * here and its address confirmed only when the chain reads back no keys at threshold one. Run with MIDNIGHT_NETWORK_ID=<network>. */
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { StaticProofServerContainer } from '@midnightntwrk/testkit-js';
+
 import type { UnprovenTx } from '@midnightntwrk/midnight-js-types';
-import { heldStateFromTheStart } from '../src/midnight/held-from-the-start.js';
+import { StaticProofServerContainer } from '@midnightntwrk/testkit-js';
+import { newestManifestOf } from 'midnight-identity/wallet/released-versions';
+
+import { contractCallsOf } from '../packages/web-shared/src/contract-call-built.js';
+import { networkRecord } from '../src/core/networks.js';
 import { readContractAuthority } from '../src/midnight/contract-authority-read.js';
-import { contractStateAt } from '../src/midnight/contract-state-at.js';
-import { publicDataProviderAt, transactionSettingsFor } from '../src/midnight/providers.js';
 import { accountModuleFor } from '../src/midnight/contract-modules.js';
+import { contractStateAt } from '../src/midnight/contract-state-at.js';
+import { heldStateFromTheStart } from '../src/midnight/held-from-the-start.js';
 import { INTENT_LIFETIME_MS } from '../src/midnight/intent-lifetime.js';
 import { theNetwork } from '../src/midnight/network.js';
-import { networkRecord } from '../src/core/networks.js';
+import { publicDataProviderAt, transactionSettingsFor } from '../src/midnight/providers.js';
 import { storeDir } from '../src/wiring/deployment.js';
-import { contractCallsOf } from '../packages/web-shared/src/contract-call-built.js';
 import { CONTRACT_TABLE } from './contract-sources.mjs';
-import { bringUpWallet, type LiveWallet } from './wallet-bringup.js';
-import { startEnvironment, testEnvironmentFor } from './test-environment.js';
 import { current } from './contract-version.mjs';
 import {
-  NO_OWNER, REGISTRY_CIRCUITS, afterSendingRefusal, registryAuthorityRefusal, registryDeployMissing,
+  afterSendingRefusal, NO_OWNER, REGISTRY_CIRCUITS, registryAuthorityRefusal, registryDeployMissing,
 } from './deploy-registry-rules.js';
+import { startEnvironment, testEnvironmentFor } from './test-environment.js';
+import { bringUpWallet, type LiveWallet } from './wallet-bringup.js';
 
 const ROOT = join(import.meta.dirname, '..');
 const NETWORK = theNetwork();
 const SEED_FILE = join(storeDir(ROOT, NETWORK), 'wallet.seed');
 const COMPILED = join(ROOT, CONTRACT_TABLE.registry.compiled);
+const PINNED = { expectedManifestHash: newestManifestOf('registry') };
 const PROVER_PORT = Number(process.env.MIDNIGHT_PROVER_PORT ?? 6301);
 /** How long the indexer is given to show the deployed state before the read-back is called unreachable. */
 const READ_BACK_TRIES = 24;
 const READ_BACK_PAUSE_MS = 5_000;
 
 const line = (s = '') => console.log(s);
-const QUIET = { info() {}, warn() {}, error() {}, debug() {}, trace() {}, fatal() {}, silent() {}, level: 'silent', child() { return this; } };
+const nothing = (): void => undefined;
+const QUIET = {
+  info: nothing, warn: nothing, error: nothing, debug: nothing, trace: nothing, fatal: nothing, silent: nothing, level: 'silent',
+  child() { return this; },
+};
 
 /** True when a proof server answers on this machine's port. */
 async function proofServerAnswers(port: number): Promise<boolean> {
@@ -72,7 +69,7 @@ async function registryDeploy(): Promise<{ address: string; unprovenTx: Unproven
   });
   const state = await heldStateFromTheStart(
     { ledger: L, runtimeState: runtime.ContractState, contracts: calls, network: NETWORK },
-    { compiled, zkConfig: new zk.NodeZkConfigProvider(COMPILED), args: [], circuits: REGISTRY_CIRCUITS, holders: NO_OWNER },
+    { compiled, zkConfig: new zk.NodeZkConfigProvider(COMPILED, PINNED), args: [], circuits: REGISTRY_CIRCUITS, holders: NO_OWNER },
   );
   const deploy = new L.ContractDeploy(state);
   const ttl = new Date(Date.now() + INTENT_LIFETIME_MS);
@@ -89,7 +86,7 @@ async function sendDeploy(live: LiveWallet, cfg: { proofServer: string; indexer:
     import('@midnightntwrk/midnight-js-node-zk-config-provider'),
   ]);
   const publicDataProvider = await publicDataProviderAt({ indexerUrl: cfg.indexer, indexerWsUrl: cfg.indexerWS });
-  const zkConfigProvider = new zk.NodeZkConfigProvider(COMPILED);
+  const zkConfigProvider = new zk.NodeZkConfigProvider(COMPILED, PINNED);
   const providers = {
     config: transactionSettingsFor(NETWORK), zkConfigProvider,
     proofProvider: httpClientProofProvider({ url: cfg.proofServer, zkConfigProvider }),
@@ -133,7 +130,7 @@ async function main(): Promise<void> {
       const refusal = registryAuthorityRefusal(await authorityReadBack(publicData, address));
       if (refusal !== null) throw new Error(refusal);
     } catch (e) {
-      throw new Error(afterSendingRefusal(address, e instanceof Error ? e.message : String(e)));
+      throw new Error(afterSendingRefusal(address, e instanceof Error ? e.message : String(e)), { cause: e });
     }
     line('  read back from the chain: no keys, threshold one. No one can change its rules.');
     line();

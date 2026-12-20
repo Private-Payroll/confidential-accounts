@@ -48,6 +48,10 @@
       "types": "./lib/profile/unlock.d.ts",
       "default": "./lib/profile/unlock.js"
     },
+    "./profile/keyring-answer": {
+      "types": "./lib/profile/keyring-answer.d.ts",
+      "default": "./lib/profile/keyring-answer.js"
+    },
     "./profile/inbox": {
       "types": "./lib/profile/inbox.d.ts",
       "default": "./lib/profile/inbox.js"
@@ -55,6 +59,10 @@
     "./profile/company-label": {
       "types": "./lib/profile/company-label.d.ts",
       "default": "./lib/profile/company-label.js"
+    },
+    "./profile/account-count": {
+      "types": "./lib/profile/account-count.d.ts",
+      "default": "./lib/profile/account-count.js"
     },
     "./profile/account-state": {
       "types": "./lib/profile/account-state.d.ts",
@@ -103,6 +111,10 @@
     "./profile/seat-keys": {
       "types": "./lib/profile/seat-keys.d.ts",
       "default": "./lib/profile/seat-keys.js"
+    },
+    "./profile/field-key": {
+      "types": "./lib/profile/field-key.d.ts",
+      "default": "./lib/profile/field-key.js"
     },
     "./profile/records-key": {
       "types": "./lib/profile/records-key.d.ts",
@@ -164,6 +176,7 @@
     "@noble/ciphers": "2.3.0",
     "@noble/curves": "2.3.0",
     "@noble/hashes": "2.3.0",
+    "@noble/post-quantum": "0.7.0",
     "@scure/base": "2.3.0",
     "@scure/bip39": "2.3.0",
     "buffer": "6.0.3",

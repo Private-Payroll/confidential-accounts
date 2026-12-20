@@ -5,9 +5,12 @@
 import { pureCircuits } from '../../contracts/managed/contract/index.js';
 import type { AssetId } from '../core/assets.js';
 import { assetIdBytes, MAX_CHANGE_AMOUNT } from '../core/assets.js';
+import type { AccountStartCommitments } from '../core/company-founding.js';
 import type { Hex } from '../core/crypto.js';
 import { fromHex, toHex } from '../core/crypto.js';
 import type { CommitmentScheme } from '../core/ledger.js';
+import type { StateBlinding } from '../core/types.js';
+import { payKeyCommitmentOf } from './pay-key-commitment.js';
 
 /**
  * The largest amount the contract holds: `Uint<128>`, since a `Uint<64>` stops at about eighteen ether in its smallest unit.
@@ -30,6 +33,12 @@ const checkAmount = (v: bigint, what: string): bigint => {
   return v;
 };
 
+/** Where the account records the retirement of the seat `leaf` as it carries that seat's removal. */
+export const retiredSeatKeyOf = (leaf: Hex): Hex => toHex(pureCircuits.retiredSeatKeyOf(fromHex(leaf)));
+
+/** The company's asset blinding, which the account derives from its first pay key. */
+export const assetBlindingOf = (firstPayKey: Hex): Hex => toHex(pureCircuits.assetBlindingOf(fromHex(firstPayKey)));
+
 export const MidnightCommitments: CommitmentScheme = {
   /* No `as any` on these calls: a cast would hide an arity drifting from the contract's. */
   /** A signer's public identity: the contract's own `signerPublicKey` circuit, asserted by `contracts/test/one-definition.test.ts`. */
@@ -51,11 +60,8 @@ export const MidnightCommitments: CommitmentScheme = {
     return toHex(pureCircuits.assetKeyOf(assetIdBytes(asset), fromHex(assetBlinding)));
   },
 
-  /** What the chain calls a proposal: a pure circuit, so every signer's device computes the id it approves without a second definition. */
-  /**
-   * A proposal's on-chain identity. `vault` is committed inside the id, so an approval for one vault matches nothing at another;
-   * it defaults to `noVault()`, for governance and the account's own ledger.
-   */
+  assetBlindingOf,
+
   /** The two reserved sentinels, from the contract: hashes of domain strings, so nothing produces them by accident. */
   noVault(): Hex {
     return toHex(pureCircuits.noVault());
@@ -73,6 +79,10 @@ export const MidnightCommitments: CommitmentScheme = {
     return toHex(pureCircuits.runPayload(fromHex(root), payees, opensAt, closesAt, required));
   },
 
+  /**
+   * A proposal's on-chain identity. `vault` is committed inside the id, so an approval for one vault matches nothing at another;
+   * it defaults to `noVault()`, for governance and the account's own ledger.
+   */
   proposalId(payloadHash: Hex, salt: Hex, vault?: Hex): Hex {
     const v = vault === undefined ? pureCircuits.noVault() : fromHex(vault);
     return toHex(pureCircuits.proposalIdOf(fromHex(payloadHash), v, fromHex(salt)));
@@ -90,10 +100,11 @@ export const MidnightCommitments: CommitmentScheme = {
     );
   },
 
-  /**
+  /*
    * What is approved in a governance proposal: the contract's own payload circuits, so it is raised under the payload
    * `setThreshold`, `setVaultThreshold` and the removal recompute.
    */
+
   /**
    * What signers approve to seat whoever holds the invited address, with exactly `scope` as their rights, setting the
    * threshold to `newThreshold` once the seat is taken (0 keeps the one in force).
@@ -113,13 +124,14 @@ export const MidnightCommitments: CommitmentScheme = {
   },
 
   /** What signers approve to remove `removedLeaf` and set the threshold to `newThreshold` (0 keeps the one in force). */
-  signerRemovePayload(removedLeaf: Hex, newThreshold: number): Hex {
-    return toHex(pureCircuits.removeAndSetThresholdPayload(fromHex(removedLeaf), BigInt(newThreshold)));
+  signerRemovePayload(removedLeaf: Hex, newThreshold: number, retirement: Hex): Hex {
+    return toHex(
+      pureCircuits.removeAndSetThresholdPayload(fromHex(removedLeaf), BigInt(newThreshold), fromHex(retirement))
+    );
   },
 
-  /*
-   * `BigInt` is a conversion, not a second derivation. `BigInt()` refuses fractions and `NaN`, the binding refuses negatives and
-   * values past 2^64, and zero is refused by `setThreshold`'s own assert and before raising by account-steps.ts. */
+  /* `BigInt()` refuses fractions and `NaN`, the binding refuses negatives and values past 2^64, and `setThreshold`'s own
+     assert refuses zero. */
   signerThresholdPayload(newThreshold: number): Hex {
     return toHex(pureCircuits.setThresholdPayload(BigInt(newThreshold)));
   },
@@ -131,4 +143,13 @@ export const MidnightCommitments: CommitmentScheme = {
   describe() {
     return 'Midnight commitments (persistentCommit, provable in circuit)';
   }
+};
+
+/**
+ * The commitment a company's account is constructed with, from its first state's pay key.
+ * @throws when the state holds no pay key.
+ */
+export const accountStartOf = (blinding: StateBlinding): AccountStartCommitments => {
+  if (blinding.payRecordKey === undefined) throw new Error("the company's first state holds no pay-record key.");
+  return { payKeyCommitment: payKeyCommitmentOf(blinding.payRecordKey) };
 };

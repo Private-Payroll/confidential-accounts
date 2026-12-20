@@ -2,11 +2,12 @@
  * An approved run charged to its vault's period, built and proved on a signer's device against the period's running
  * total worked out again here from the chain's marks and the company's records, taken only where it opens the chain's.
  */
-import type { Ledger } from '../../../contracts/managed/contract/index.js';
+import type { Ledger, pureCircuits, RunTerms } from '../../../contracts/managed/contract/index.js';
 import type { AccountPrivateState, PolicyOpening } from '../../../contracts/src/witnesses.js';
-import { fromHex } from '../../../src/core/crypto.js';
+import { fromHex, toHex } from '../../../src/core/crypto.js';
 import { messageOf } from '../../../src/core/what-was-thrown.js';
 import { HEX64 } from '../../../src/midnight/directory-change-shape.js';
+import { payKeyCheckedAt } from '../../../src/midnight/pay-key-epochs.js';
 import { sumTreeOfLeaves } from '../../../src/midnight/payout-tree.js';
 import {
   NO_LEG,
@@ -15,8 +16,10 @@ import {
   type PolicyOpeningOnTheWire,
   retryArgsOf
 } from '../../../src/midnight/spending-policy-record.js';
+import { recordAnswering } from './account-record.js';
 import { SPENDS_NO_COIN } from './contract-call-built.js';
-import { type AccountCallChain, type GovernedCallDeps, recordAnswering } from './governed-call-builder.js';
+import { refuseAnAssetBlindingNotOfThePayKey } from './governance-payload.js';
+import { type AccountCallChain, type GovernedCallDeps } from './governed-call-builder.js';
 import { throwawayKeys } from './vault-builder.js';
 
 const DIGITS = /^[0-9]+$/u;
@@ -43,6 +46,8 @@ export interface RunToChargeOnTheWire extends RunTreeOnTheWire {
   /** The token it pays, and the account's blinding the token's key is made with. */
   readonly asset: string;
   readonly assetBlinding: string;
+  /** The company's pay keys this device holds, by the chain's epoch, null where it holds none. */
+  readonly payKeys: readonly (string | null)[];
   /** The opening of its vault's policy for that token, opened on this device. */
   readonly policy: PolicyOpeningOnTheWire;
   /** The fresh half of its salt, from its record: every run's salt is `retrySaltOf(leg or none, fresh)`. */
@@ -55,10 +60,11 @@ export interface RunToChargeOnTheWire extends RunTreeOnTheWire {
 type OtherRetryOnTheWire = RunTreeOnTheWire & { readonly proposal: string | null };
 
 /** What the period's running total is worked out for: a vault's policy for one token, one period, and the company's runs. */
-export interface PeriodTotalAskOnTheWire {
+interface PeriodTotalAskOnTheWire {
   readonly vault: string;
   readonly asset: string;
   readonly assetBlinding: string;
+  readonly payKeys: readonly (string | null)[];
   readonly policy: PolicyOpeningOnTheWire;
   /** The period, counted from the policy's first, as decimal digits. */
   readonly period: string;
@@ -80,13 +86,14 @@ type ChargePure = GovernedCallDeps['accountPure'] & {
   policyKeyOf(vault: Uint8Array, assetKey: Uint8Array): Uint8Array;
   policyCommitmentOf(policy: PolicyOpening): Uint8Array;
   periodKeyOf(policyKey: Uint8Array, commitment: Uint8Array, period: bigint): Uint8Array;
-  periodBlindingOf(blinding: Uint8Array, period: bigint): Uint8Array;
+  totalBlindingOf: (typeof pureCircuits)['totalBlindingOf'];
   periodTotalOf(total: bigint, blinding: Uint8Array): Uint8Array;
   chargedKeyOf(periodKey: Uint8Array, root: Uint8Array): Uint8Array;
-  clearedMark(): Uint8Array;
   chargedMark(): Uint8Array;
   legTakenOf(total: bigint, blinding: Uint8Array): Uint8Array;
   retrySaltOf(legRoot: Uint8Array, fresh: Uint8Array): Uint8Array;
+  runIdOf: (typeof pureCircuits)['runIdOf'];
+  payKeyCommitmentOf(key: Uint8Array): Uint8Array;
 };
 
 const CHARGE_FUNCTIONS = [
@@ -94,13 +101,14 @@ const CHARGE_FUNCTIONS = [
   'policyKeyOf',
   'policyCommitmentOf',
   'periodKeyOf',
-  'periodBlindingOf',
+  'totalBlindingOf',
   'periodTotalOf',
   'chargedKeyOf',
-  'clearedMark',
   'chargedMark',
   'legTakenOf',
-  'retrySaltOf'
+  'retrySaltOf',
+  'runIdOf',
+  'payKeyCommitmentOf'
 ] as const;
 
 /**
@@ -120,8 +128,8 @@ const pureOf = (deps: Pick<GovernedCallDeps, 'accountPure'>): ChargePure => {
   return P;
 };
 
-/** The account's state, as its own ledger reads it: the two maps a charge reads. */
-type ChargeLedgerView = Pick<Ledger, 'openProposals' | 'signerRoles'>;
+/** The account's state, as its own ledger reads it: the maps a charge reads. */
+type ChargeLedgerView = Pick<Ledger, 'proposals' | 'proposalState' | 'signerRoles' | 'payKeyEpochs'>;
 
 const viewOf = (
   deps: Pick<GovernedCallDeps, 'runtimeState' | 'accountLedger'>,
@@ -170,11 +178,69 @@ const treeOf = (run: RunTreeOnTheWire, asset: string): { root: string; total: bi
   }
 };
 
-/** Where the chain keeps a vault's policy for one token and one period's running total, made by the contract's own functions. */
+/**
+ * Where the chain keeps a vault's policy for one token and one period's running total, and the blinding that total is
+ * kept under, made by the contract's own functions.
+ */
 interface PeriodKeys {
   readonly policyKey: Uint8Array;
   readonly commitment: Uint8Array;
   readonly periodKey: Uint8Array;
+  readonly blinding: Uint8Array;
+  readonly blindings: readonly Uint8Array[];
+}
+
+/** The pay keys handed in, each checked against its epoch on the chain; the first and the newest must be among them. */
+function payKeysHeldIn(
+  P: ChargePure,
+  view: ChargeLedgerView,
+  handed: readonly (string | null)[]
+): ReadonlyMap<number, Uint8Array> {
+  if (!Array.isArray(handed)) throw new ChargeNotBuilt("this device was handed no list of the company's pay keys");
+  const held = new Map<number, Uint8Array>();
+  handed.forEach((key, epoch) => {
+    if (key === null) return;
+    try {
+      held.set(epoch, fromHex(payKeyCheckedAt(view, P, epoch, toHex(bytesOf('pay key', String(key).toLowerCase())))));
+    } catch (e) {
+      if (e instanceof ChargeNotBuilt) throw e;
+      throw new ChargeNotBuilt(messageOf(e), { cause: e });
+    }
+  });
+  for (const epoch of new Set([0, Number(view.payKeyEpochs.size()) - 1])) {
+    if (!held.has(epoch))
+      throw new ChargeNotBuilt(
+        "this device does not hold the company's pay key this run is charged under, so it cannot charge it"
+      );
+  }
+  return held;
+}
+
+/* A total is written under the newest epoch's key, so one written before a rotation opens only under an older one. */
+const blindingsOf = (P: ChargePure, held: ReadonlyMap<number, Uint8Array>, policyKey: Uint8Array, period: bigint) =>
+  [...held].sort(([a], [b]) => b - a).map(([, key]) => P.totalBlindingOf(key, policyKey, period));
+
+/** The blinding the period's stored total opens under, refused by name when it opens under none this device holds. */
+function blindingThatOpens(
+  P: ChargePure,
+  view: ChargeLedgerView,
+  total: { readonly stored: Uint8Array; readonly spent: bigint; readonly blindings: readonly Uint8Array[] },
+  held: ReadonlyMap<number, Uint8Array>
+): Uint8Array {
+  const opens = total.blindings.find((b) => same(total.stored, P.periodTotalOf(total.spent, b)));
+  if (opens !== undefined) return opens;
+  const unheld = Array.from({ length: Number(view.payKeyEpochs.size()) }, (_, e) => e).filter((e) => !held.has(e));
+  if (unheld.length > 0) {
+    throw new ChargeNotBuilt(
+      "this device does not hold all of the company's pay keys, and the period's total opens under none it holds, " +
+        'so it cannot say what the period has been charged'
+    );
+  }
+  throw new ChargeNotBuilt(
+    "the company's records do not account for everything the chain has charged to this vault in this " +
+      'period, so this device cannot say what the period has been charged. Reload the page and try again; if it happens ' +
+      "again, a run charged to this period is missing from the company's records"
+  );
 }
 
 /**
@@ -185,8 +251,16 @@ function periodTotalIn(
   deps: Pick<GovernedCallDeps, 'accountPure'>,
   view: ChargeLedgerView,
   ask: PeriodTotalAskOnTheWire
-): { readonly spent: bigint; readonly keys: PeriodKeys; readonly policy: PolicyOpening; readonly period: bigint } {
+): {
+  readonly spent: bigint;
+  readonly keys: PeriodKeys;
+  readonly policy: PolicyOpening;
+  readonly period: bigint;
+  readonly held: ReadonlyMap<number, Uint8Array>;
+} {
   const P = pureOf(deps);
+  const held = payKeysHeldIn(P, view, ask.payKeys);
+  refuseAnAssetBlindingNotOfThePayKey(deps, toHex(held.get(0)!), ask.assetBlinding);
   const policy = policyOpeningFromWire(ask.policy);
   const period = digitsOf('period', ask.period);
   const asset = String(ask.asset).toLowerCase();
@@ -218,27 +292,22 @@ function periodTotalIn(
     counted.add(tree.root);
     spent += tree.total;
   }
-  const keys = { policyKey, commitment, periodKey };
+  const blindings = blindingsOf(P, held, policyKey, period);
+  const at = { policyKey, commitment, periodKey, blindings };
   if (!view.signerRoles.member(periodKey)) {
     if (spent !== 0n) throw new ChargeNotBuilt('the chain marks runs charged to this period and holds no total for it');
-    return { spent, keys, policy, period };
+    return { spent, keys: { ...at, blinding: blindings[0]! }, policy, period, held };
   }
-  if (!same(view.signerRoles.lookup(periodKey), P.periodTotalOf(spent, P.periodBlindingOf(policy.blinding, period)))) {
-    throw new ChargeNotBuilt(
-      "the company's records do not account for everything the chain has charged to this vault in this " +
-        'period, so this device cannot say what the period has been charged. Reload the page and try again; if it happens ' +
-        "again, a run charged to this period is missing from the company's records"
-    );
-  }
-  return { spent, keys, policy, period };
+  const blinding = blindingThatOpens(P, view, { stored: view.signerRoles.lookup(periodKey), spent, blindings }, held);
+  return { spent, keys: { ...at, blinding }, policy, period, held };
 }
 
 /** Where the chain holds a run's proposal: open and charged to its period, open and not charged yet, or not open. */
 export type RunChargeStanding = 'charged' | 'open' | 'not-open';
 
-const standingIn = (P: ChargePure, view: ChargeLedgerView, id: Uint8Array): RunChargeStanding => {
-  if (!view.openProposals.member(id)) return 'not-open';
-  return same(view.openProposals.lookup(id), P.clearedMark()) ? 'charged' : 'open';
+const standingIn = (view: ChargeLedgerView, id: Uint8Array): RunChargeStanding => {
+  if (!view.proposals.member(id) || !view.proposalState.member(id)) return 'not-open';
+  return view.proposalState.lookup(id).charged ? 'charged' : 'open';
 };
 
 /**
@@ -250,25 +319,21 @@ function legTakenHere(
   view: ChargeLedgerView,
   input: {
     readonly keys: PeriodKeys;
-    readonly policy: PolicyOpening;
-    readonly period: bigint;
     readonly asset: string;
     readonly leg: { readonly root: string; readonly total: bigint };
     readonly run: { readonly root: string; readonly total: bigint };
     readonly others: readonly OtherRetryOnTheWire[];
   }
-): bigint {
+): { readonly taken: bigint; readonly blinding: Uint8Array | null } {
   const chargedLeg = P.chargedKeyOf(input.keys.periodKey, fromHex(input.leg.root));
-  if (!view.signerRoles.member(chargedLeg)) return 0n;
+  if (!view.signerRoles.member(chargedLeg)) return { taken: 0n, blinding: null };
   const stored = view.signerRoles.lookup(chargedLeg);
-  if (same(stored, P.chargedMark())) return 0n;
-  const blinding = P.periodBlindingOf(input.policy.blinding, input.period);
+  if (same(stored, P.chargedMark())) return { taken: 0n, blinding: null };
   /* A retry the chain holds open has taken nothing, so it is left out; one no longer open stays, since a total it did not
      take only widens the search, never the charge. */
   const others = input.others
     .filter(
-      (o) =>
-        o.proposal === null || standingIn(P, view, bytesOf("a retry's identity", o.proposal.toLowerCase())) !== 'open'
+      (o) => o.proposal === null || standingIn(view, bytesOf("a retry's identity", o.proposal.toLowerCase())) !== 'open'
     )
     .map((o) => treeOf(o, input.asset))
     .filter((t): t is NonNullable<typeof t> => t !== null);
@@ -290,7 +355,8 @@ function legTakenHere(
     totals = next;
   }
   for (const t of [...totals].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) {
-    if (same(stored, P.legTakenOf(t, blinding))) return t;
+    const blinding = input.keys.blindings.find((b) => same(stored, P.legTakenOf(t, b)));
+    if (blinding !== undefined) return { taken: t, blinding };
   }
   return missing("any total of the leg's other retries in the company's records");
 }
@@ -301,23 +367,19 @@ export function runChargeStandingOf(
   input: { readonly accountState: Uint8Array; readonly proposal: string }
 ): RunChargeStanding {
   return standingIn(
-    pureOf(deps),
     viewOf(deps, input.accountState),
     bytesOf("proposal's identity", String(input.proposal).toLowerCase())
   );
 }
 
-/** **WHAT A VAULT HAS BEEN CHARGED IN ONE PERIOD UNDER ITS POLICY FOR ONE TOKEN**, worked out again from one block's state. */
-export function periodTotalOf(
-  deps: Pick<GovernedCallDeps, 'accountPure' | 'runtimeState' | 'accountLedger'>,
-  input: { readonly accountState: Uint8Array; readonly ask: PeriodTotalAskOnTheWire }
-): bigint {
-  return periodTotalIn(deps, viewOf(deps, input.accountState), input.ask).spent;
-}
-
 /** The record for one charge, composed now and used once; reading any field a charge never needs is a refusal. */
 const recordForACharge = (
-  fields: Required<Pick<AccountPrivateState, 'assetId' | 'assetBlinding' | 'policy' | 'periodSpent' | 'legTaken'>>
+  fields: Required<
+    Pick<
+      AccountPrivateState,
+      'assetId' | 'assetBlinding' | 'policy' | 'periodSpent' | 'legTaken' | 'payKeys' | 'totalBlinding'
+    >
+  >
 ): AccountPrivateState =>
   Object.freeze(
     recordAnswering(
@@ -379,35 +441,33 @@ const runAsRaised = (deps: Pick<GovernedCallDeps, 'accountPure'>, named: string,
   if (!HEX64.test(account)) throw new ChargeNotBuilt('this charge is not for a company account this device can name');
   const asset = String(r.asset).toLowerCase();
   const vault = String(r.vault).toLowerCase();
-  const window = {
-    opensAt: digitsOf("window's opening", r.opensAt),
-    closesAt: digitsOf("window's closing", r.closesAt)
-  };
-  const required = digitsOf('approvals needed', r.required);
   const tree = treeOf(r, asset);
   if (tree === null) throw new ChargeNotBuilt("this run's leaves and amounts do not make the root its record names");
-  const id = bytesOf("proposal's identity", String(r.proposal).toLowerCase());
-  const payees = BigInt(r.leaves.length);
-  const made = deps.accountPure.proposalIdOf(
-    deps.accountPure.runPayload(fromHex(tree.root), payees, window.opensAt, window.closesAt, required),
-    bytesOf('vault', vault),
-    bytesOf("proposal's salt", String(r.salt).toLowerCase())
-  );
-  if (!same(made, id)) {
+  const terms = {
+    proposal: bytesOf("proposal's identity", String(r.proposal).toLowerCase()),
+    runVault: bytesOf('vault', vault),
+    root: fromHex(tree.root),
+    payees: BigInt(r.leaves.length),
+    opensAt: digitsOf("window's opening", r.opensAt),
+    closesAt: digitsOf("window's closing", r.closesAt),
+    required: digitsOf('approvals needed', r.required),
+    salt: bytesOf("proposal's salt", String(r.salt).toLowerCase())
+  } satisfies RunTerms;
+  if (!same(pureOf(deps).runIdOf(terms), terms.proposal)) {
     throw new ChargeNotBuilt(
       'this run, its window, its vault or the approvals it needs are not the ones its proposal was raised ' +
         'with. Reload the page and try again; if it happens again, do not pay it'
     );
   }
   const opening = policyOpeningFromWire(r.policy);
-  const period = periodOf(opening, window);
+  const period = periodOf(opening, terms);
   if (period === null) {
     throw new ChargeNotBuilt(
       "this run's window does not lie inside one period of its vault's spending policy, so it cannot be " +
         'charged; raise it again inside one period'
     );
   }
-  return { account, r, asset, vault, window, required, tree, id, payees, opening, period };
+  return { account, r, asset, vault, terms, tree, opening, period };
 };
 
 /** The charge built with the record handed in; the contract's refusal is told in its own words. */
@@ -456,22 +516,23 @@ export async function buildClearRun(
     readonly chain: AccountCallChain;
   }
 ): Promise<ChargeBuilt> {
-  const { account, r, asset, vault, window, required, tree, id, payees, opening, period } = runAsRaised(
-    deps,
-    input.account,
-    input.run
-  );
+  const { account, r, asset, vault, terms, tree, opening, period } = runAsRaised(deps, input.account, input.run);
   const P = pureOf(deps);
   const view = viewOf(deps, input.chain.accountState);
-  const standing = standingIn(P, view, id);
+  const standing = standingIn(view, terms.proposal);
   if (standing === 'not-open') {
     throw new ChargeNotBuilt('the chain holds no open proposal for this run, so there is nothing to charge');
   }
   if (standing === 'charged') return { proven: null, spent: null };
-  const { spent, keys: periodKeys } = periodTotalIn(deps, view, {
+  const {
+    spent,
+    keys: periodKeys,
+    held
+  } = periodTotalIn(deps, view, {
     vault,
     asset,
     assetBlinding: r.assetBlinding,
+    payKeys: r.payKeys,
     policy: r.policy,
     period: period.toString(),
     runs: input.runs
@@ -479,11 +540,9 @@ export async function buildClearRun(
   const { fresh, leg } = raisedAs(P, r, asset);
   const taken =
     leg === null
-      ? 0n
+      ? { taken: 0n, blinding: null }
       : legTakenHere(P, view, {
           keys: periodKeys,
-          policy: opening,
-          period,
           leg,
           run: tree,
           others: r.retry!.others,
@@ -494,17 +553,12 @@ export async function buildClearRun(
     assetBlinding: bytesOf("account's asset blinding", String(r.assetBlinding).toLowerCase()),
     policy: opening,
     periodSpent: spent,
-    legTaken: taken
+    legTaken: taken.taken,
+    payKeys: Object.fromEntries([...held].map(([epoch, key]) => [String(epoch), key])),
+    totalBlinding: taken.blinding ?? periodKeys.blinding
   });
   const built = await chargeBuilt(deps, account, input.chain, record, [
-    id,
-    fromHex(vault),
-    fromHex(tree.root),
-    payees,
-    window.opensAt,
-    window.closesAt,
-    required,
-    fromHex(String(r.salt).toLowerCase()),
+    terms,
     tree.top,
     tree.total,
     period,

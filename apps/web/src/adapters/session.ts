@@ -1,3 +1,14 @@
+import { WHO_IS_SIGNED_IN } from 'vaults-web-shared/person-asks.js';
+import { personAnsweredOnPage } from 'vaults-web-shared/person-on-page.js';
+import { readsAnswered, serviceRead, SIGN_OUT_WAITS_MS } from 'vaults-web-shared/read-bound.js';
+import {
+  closeWalletFrame,
+  mountWalletFrame,
+  onWalletFrame,
+  WALLET_FRAME_ALLOW,
+  walletFrameShown,
+  walletInThisPage
+} from 'vaults-web-shared/wallet-frame.js';
 import {
   askWalletToSignIn,
   openWalletDialog,
@@ -5,29 +16,15 @@ import {
   WalletClosed,
   type WalletDialog
 } from 'vaults-web-shared/wallet-sign-in.js';
-import {
-  closeWalletFrame,
-  mountWalletFrame,
-  onWalletFrame,
-  walletFrameShown,
-  walletInThisPage,
-  WALLET_FRAME_ALLOW
-} from 'vaults-web-shared/wallet-frame.js';
-import type { SealedAccount } from '../../../../src/core/types.js';
-import type { ActRefusal } from './refusals.js';
-import { readsAnswered, serviceRead, SIGN_OUT_WAITS_MS } from 'vaults-web-shared/read-bound.js';
-import { personAnsweredOnPage } from 'vaults-web-shared/person-on-page.js';
-import { WHO_IS_SIGNED_IN } from 'vaults-web-shared/person-asks.js';
+
+import type { ChangeCost, changeHoldersOf } from '../../../../src/core/change-costs.js';
+import { CHANGE_ASKED, SEAT_CHANGE } from './change-asked.js';
 import { keepSignIn } from './kept-sign-in.js';
 import { tabStorage } from './kept-skips.js';
-import type { ChangeCost } from '../../../../src/core/change-costs.js';
-import { CHANGE_ASKED, SEAT_CHANGE } from './change-asked.js';
+import type { ActRefusal } from './refusals.js';
 
-/*
- * The shared keyring, loaded after the service's first answer rather than
- * with the page, so the first download does not carry the code that opens a
- * company.
- */
+/* The shared keyring and creations, loaded after the service's first answer so the first download carries no code
+ * that opens a company. */
 const keyring = () => import('vaults-web-shared/keyring.js');
 const creation = () => import('vaults-web-shared/company-creation.js');
 
@@ -38,34 +35,8 @@ const creation = () => import('vaults-web-shared/company-creation.js');
 export const companiesReadThisVisit = async (): Promise<readonly string[]> =>
   (await import('vaults-web-shared/reader-keys-released.js')).companiesReadThisVisit();
 
-/*
- * WHO IS SIGNED IN, SIGNING IN WITH THE PERSON'S ACCOUNT, AND SIGNING OUT.
- *
- * Signing in is three steps and no password: this service hands over a
- * one-time challenge, the person's account signs it in its own screen, shown
- * in a frame on this page, and the service checks the signature and sets its
- * sign-in cookie, which this page cannot read. The shared code does the talk
- * with the account (`openWalletDialog`, `askWalletToSignIn`); this file does
- * the talk with the service, and keeps nothing but who is signed in.
- *
- * IT OPENS NO COMPANY AND HOLDS NO KEY. The keys that open a company's records
- * are released by the account separately and are not asked for here. What a
- * sign-in leaves in the tab is the person's id, sent with every request, so a
- * sign-in as somebody else in another tab is refused by the service rather
- * than acted on under the wrong person.
- *
- * THE SHARED KEYRING IS TOLD WHO SIGNED IN, AND FORGETS WHEN THEY GO. Creating
- * or opening a company is the keyring's work, and it saves a person's first
- * keys only under the account that holds the address they signed in as; so
- * the service's answer to the sign-in is handed to it as it came back, and
- * who signed in and the address it was for are kept in this tab
- * (`kept-sign-in.ts`), so a reload can hand the address back. When the person
- * signs out, or the service says nobody or somebody else is signed in now,
- * the keyring forgets this tab's keys and what was kept goes too.
- *
- * None of the service's or the shared code's words are handed on: a screen is
- * handed a reason, one of a fixed set, and says it in its own phrases.
- */
+/* Who is signed in, signing in with the person's account and signing out: this file talks to the service, holds no
+ * key and opens no company, and hands the keyring each sign-in and each forgetting. */
 
 /** Loads `warmTheProving` only once somebody is signed in, so the first download does not carry it; never fails the sign-in it follows. */
 const startWarmingTheProving = (): void => {
@@ -73,7 +44,9 @@ const startWarmingTheProving = (): void => {
     .then((m) => {
       m.warmTheProving();
     })
-    .catch(() => {});
+    .catch(() => {
+      /* warming is a speed-up only: a load that fails changes nothing of the sign-in */
+    });
 };
 
 /** The service's addresses and the words of its protocol, never shown. */
@@ -103,15 +76,7 @@ export interface Company {
   signers: number;
 }
 
-/**
- * WHY SIGNING IN DID NOT HAPPEN, one of a fixed set a screen says in its own
- * words: the page was built without the account's address; no account window
- * could be shown, or it went; the person declined, or the request expired on
- * arrival, or ran out while the account was open, or the answer came too late;
- * the account would not take the request; the account did not answer; the
- * person stopped waiting; the account could not finish; the service refused the signature; too many tries; the service
- * cannot sign anyone in; the service could not be reached.
- */
+/** Why signing in did not happen, one of a fixed set a screen says in its own words. */
 export const REFUSAL = {
   notSetUp: 'not-set-up',
   noWindow: 'no-window',
@@ -168,6 +133,11 @@ const notChecked = (r: { status: number; body: Record<string, unknown> } | null)
 const asks = personAnsweredOnPage(() => prepared);
 
 /** Ask the service; a failure to reach it is `null`. A read (`reads`) is bounded as every read of the service is. */
+const isFields = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object';
+
+/** The id a listed row carries, or null. */
+const idOf = (row: unknown): string | null => (isFields(row) && typeof row.id === 'string' ? row.id : null);
+
 async function ask(
   asked: (signal?: AbortSignal) => Promise<{ readonly status: number; readonly body: unknown }>,
   reads = false
@@ -177,7 +147,7 @@ async function ask(
     const answer = r.body;
     return {
       status: r.status,
-      body: (answer !== null && typeof answer === 'object' ? answer : {}) as Record<string, unknown>
+      body: isFields(answer) ? answer : {}
     };
   };
   try {
@@ -200,19 +170,21 @@ export function companiesFrom(rows: unknown): Company[] {
   const out: Company[] = [];
   for (const row of rows as unknown[]) {
     const r = (row ?? {}) as { id?: unknown; createdAt?: unknown; signerCount?: unknown };
-    if (typeof r.id !== 'string' || typeof r.createdAt !== 'string' || !Number.isSafeInteger(r.signerCount)) continue;
-    out.push({ id: r.id, createdAt: r.createdAt, signers: r.signerCount as number });
+    const signers = r.signerCount;
+    if (typeof r.id !== 'string' || typeof r.createdAt !== 'string' || typeof signers !== 'number') continue;
+    if (Number.isSafeInteger(signers)) out.push({ id: r.id, createdAt: r.createdAt, signers });
   }
   return out;
 }
 
-/**
- * WHO IS SIGNED IN, asked of the service: the sign-in cookie is the browser's,
- * and this page cannot read it. When somebody else has since signed in, in
- * another tab of this browser, the service refuses a request made for the
- * person this tab was prepared for; the tab then asks again for whoever is
- * signed in now, and is prepared for them.
- */
+/** The service's rows of the one list of companies, as last asked for, and whom they were listed for. Each row's name is sealed. */
+let listed: { person: string; rows: readonly unknown[] } = { person: '', rows: [] };
+/* Each listed company's read for the list as last asked for, by id, and whether it is done; dropped when the list is asked for again. */
+const listedReads = new Map<string, { done: boolean; read: Promise<ListedRead> }>();
+/* The seat bars read for the list as last asked for, and whom for; dropped when the list is asked for again. */
+let approvalsRead: { person: string; map: Promise<ReadonlyMap<string, SeatBarRead>> } | null = null;
+
+/** Who is signed in, asked of the service; when another tab has since signed somebody else in, asked again for them. */
 export async function whoIsSignedIn(
   wait: (ms: number) => Promise<void> = (ms) =>
     new Promise((done) => {
@@ -269,11 +241,21 @@ async function withCreationsKeptHere(personId: string, rows: Company[]): Promise
   }
 }
 
-/** The service's rows of the one list of companies, as last asked for, and whom they were listed for. Each row's name is sealed. */
-let listed: { person: string; rows: readonly unknown[] } = { person: '', rows: [] };
+/** What of the saved keys the wallet could not read, beyond a listed company's own seat, and whether it read them only. */
+export interface SavedKeysKept {
+  /** Each part by the wallet's name for it, `seat` when it is a seat on a company. */
+  readonly unread: readonly { readonly part: string; readonly name: string | null; readonly seat: boolean }[];
+  readonly readOnly: boolean;
+}
 
-/** Each company's name by id, and, for each company in the list whose name did not open here, why. */
-export type CompanyNames = ReadonlyMap<string, string> & { readonly whyNot: ReadonlyMap<string, ActRefusal> };
+/**
+ * Each company's name by id, and, for each company in the list whose name did not open here, why; `kept` once the wallet
+ * has read saved keys with a part it could not read, or that it reads only.
+ */
+export type CompanyNames = ReadonlyMap<string, string> & {
+  readonly whyNot: ReadonlyMap<string, ActRefusal>;
+  readonly kept?: SavedKeysKept;
+};
 
 /** No names, and no reasons: what a list shows before its names are read. */
 export const NO_NAMES: CompanyNames = Object.assign(new Map<string, string>(), {
@@ -284,27 +266,15 @@ export const NO_NAMES: CompanyNames = Object.assign(new Map<string, string>(), {
 interface ListedRead {
   readonly opened: { readonly id: string; readonly name?: unknown } | null;
   readonly whyNot: unknown;
-  readonly holders:
-    | ({ readonly approvals: number } & Parameters<
-        typeof import('../../../../src/core/change-costs.js').changeHoldersOf
-      >[0])
-    | null;
+  readonly holders: ({ readonly approvals: number } & Parameters<typeof changeHoldersOf>[0]) | null;
 }
 
-/* Each listed company's read for the list as last asked for, by id, and whether it is done; dropped when the list is asked for again. */
-const listedReads = new Map<string, { done: boolean; read: Promise<ListedRead> }>();
-
-/**
- * A listed company read through one view of its own, opened for this read at the place on the chain its row names (so
- * the view reads no account to find it) and ended when it is done: its roster
- * opened without asking the wallet for a key, and who holds it, so the person's wallet is asked about the company
- * once for both. The list's names and its seat bars share a read that is still on its way; `afresh` reads again over
- * one that is done (the names, read again after the person opens their keys).
- */
+/** A listed company read through one view of its own, at the place on the chain its row names, without asking the
+ * wallet for a key; `afresh` reads again over a read that is done. */
 async function listedRead(row: unknown, id: string, afresh: boolean): Promise<ListedRead> {
   const kept = listedReads.get(id);
   if (kept !== undefined && !(afresh && kept.done)) return kept.read;
-  const { openedQuietly, readThroughAViewOf } = await import('./filing-judge.js');
+  const { openedFromRow, readThroughAViewOf } = await import('./filing-judge.js');
   /* The row already names where the company is on the chain, so its view reads no account to find it. */
   const mine = {
     done: false,
@@ -314,7 +284,7 @@ async function listedRead(row: unknown, id: string, afresh: boolean): Promise<Li
         let opened: ListedRead['opened'] = null;
         let whyNot: unknown = null;
         try {
-          opened = await openedQuietly(view, row as SealedAccount);
+          opened = await openedFromRow(view, row);
         } catch (e) {
           whyNot = e;
         }
@@ -337,49 +307,39 @@ async function listedRead(row: unknown, id: string, afresh: boolean): Promise<Li
   return mine.read;
 }
 
-/**
- * THE NAME OF EACH COMPANY IN THE ONE LIST, by id, the one source of a name for
- * every list: opened with the keys saved for the person, or, for a company not
- * finished, the name the person gave it, as this device kept it with the
- * company's creation. The service's own field is never a name. A company this
- * tab can neither open nor holds a creation of has none, with why it did not
- * open (`whyNot`), and so does every company when the list was asked for
- * somebody else. The list is not asked for again: it is the one
- * `whoIsSignedIn` read, whose rows carry each company's roster. The keyring may
- * ask the service who is signed in, when it does not know yet.
- */
+/** The name of each company in the one list, opened with the saved keys or kept with its creation, never the service's
+ * own field; with why each other did not open, and what of the saved keys the wallet could not read. */
 export async function companyNamesFor(personId: string): Promise<CompanyNames> {
   const out = new Map<string, string>();
   const whyNot = new Map<string, ActRefusal>();
-  const names = (): CompanyNames => Object.assign(out, { whyNot });
+  let notAllRead: SavedKeysKept | undefined;
+  const names = (): CompanyNames =>
+    Object.assign(out, { whyNot }, notAllRead === undefined ? {} : { kept: notAllRead });
   if (listed.person !== personId) return names();
-  const ids = listed.rows
-    .map((row) => (row as { id?: unknown } | null)?.id)
-    .filter((id): id is string => typeof id === 'string');
-  let modules: [typeof import('./keyring-person.js'), typeof import('./filing-judge.js')];
-  try {
-    modules = await Promise.all([import('./keyring-person.js'), import('./filing-judge.js')]);
-  } catch {
-    return names();
-  }
+  const ids = listed.rows.map(idOf).filter((id): id is string => id !== null);
+  const modules = await Promise.all([import('./keyring-person.js'), import('./filing-judge.js')]).catch(() => null);
+  if (modules === null) return names();
   const [{ keyringFor }, { ACT_REFUSAL, refusalOf }] = modules;
   try {
     if (!(await keyringFor(personId))) {
       for (const id of ids) whyNot.set(id, ACT_REFUSAL.notSignedIn);
       return names();
     }
+    const notRead = (await keyring()).savedKeysNotAllRead();
+    const seatUnread = new Set(notRead?.unread.filter((n) => n.part === 'accounts').map((n) => n.name));
     const { companyNameKeptHere, companiesBeingCreated } = await creation();
     for (const kept of companiesBeingCreated()) {
       const name = companyNameKeptHere(kept);
       if (name !== null) out.set(kept, name);
     }
     for (const row of listed.rows) {
-      const id = (row as { id?: unknown } | null)?.id;
-      if (typeof id !== 'string') continue;
+      const id = idOf(row);
+      if (id === null) continue;
       /* A company whose roster this device does not believe has no name shown, with why, and the others are still read. */
       const { opened, whyNot: why } = await listedRead(row, id, true);
       if (why !== null) whyNot.set(id, refusalOf(why));
-      else if (opened === null) whyNot.set(id, ACT_REFUSAL.noKeysHere);
+      else if (opened === null)
+        whyNot.set(id, seatUnread.has(id) ? ACT_REFUSAL.seatKeptUnread : ACT_REFUSAL.noKeysHere);
       if (opened !== null && typeof opened.name === 'string' && opened.name.trim() !== '') {
         out.set(opened.id, opened.name);
         continue;
@@ -388,6 +348,12 @@ export async function companyNamesFor(personId: string): Promise<CompanyNames> {
       const kept = companyNameKeptHere(id);
       if (kept !== null) out.set(id, kept);
     }
+    const elsewhere = notRead?.unread.filter((n) => whyNot.get(n.name ?? '') !== ACT_REFUSAL.seatKeptUnread) ?? [];
+    if (notRead !== null && (elsewhere.length > 0 || notRead.readOnly))
+      notAllRead = {
+        unread: elsewhere.map((n) => ({ ...n, seat: n.part === 'accounts' })),
+        readOnly: notRead.readOnly
+      };
   } catch (e) {
     for (const id of ids) if (!whyNot.has(id)) whyNot.set(id, refusalOf(e));
   }
@@ -401,16 +367,8 @@ export interface SeatBarRead {
   readonly because: ChangeCost['because'];
 }
 
-let approvalsRead: { person: string; map: Promise<ReadonlyMap<string, SeatBarRead>> } | null = null;
-
-/**
- * THE SEAT BAR OF EACH COMPANY IN THE ONE LIST, by id: the approvals a change of who is seated needs, and what sets it
- * (the account, a vault, or the policy bar), worked out by `whatAChangeCosts` from the figures the person's own wallet reads
- * off the chain (the answer's `approvals`, `vaultThresholds`, `policyBar`; its `threshold` is the committee's and is never read). The service's row carries no such
- * number that is read here. A company whose account the wallet cannot read, or that names no account yet, has none, and
- * so does every company when the list was asked for somebody else. The list is not asked for again, and the wallet is
- * asked once for each company however many screens ask, one company at a time.
- */
+/** The seat bar of each listed company, by id, worked out by `whatAChangeCosts` from what the person's own wallet reads
+ * off the chain; none for a company it cannot read, and the wallet asked once per company. */
 export function approvalsNeededFor(personId: string): Promise<ReadonlyMap<string, SeatBarRead>> {
   if (listed.person !== personId) return Promise.resolve(new Map());
   if (approvalsRead !== null && approvalsRead.person === personId) return approvalsRead.map;
@@ -503,16 +461,13 @@ const refusalOf = (e: unknown): SignInRefusal => {
   }
 };
 
-/**
- * SIGN IN WITH THE PERSON'S ACCOUNT.
- *
- * THE CHALLENGE IS ASKED FOR FIRST, AND THE ACCOUNT SHOWN AFTER. The account
- * says once, as it loads, that it is listening, and the shared code starts
- * listening only when it asks; an account shown before the challenge came back
- * could say so before anyone was listening, and the sign-in would then wait
- * out its whole deadline. The account is shown in a frame on this page, which
- * a browser lets a page do at any time, not only in the press of a button.
- */
+const retryAfter = (body: Record<string, unknown>): number | null => {
+  const seconds = body.retryAfterSeconds;
+  return typeof seconds === 'number' && Number.isSafeInteger(seconds) ? seconds : null;
+};
+
+/** Signs in with the person's account. The challenge is asked for before the account is shown, so the account's one
+ * "listening" note always finds the shared code listening. */
 export async function signIn(asking: Asking): Promise<SignedIn> {
   if (ACCOUNT_ORIGIN === '') return { of: OF.refused, why: REFUSAL.notSetUp, retryAfterSeconds: null };
   const refused = (why: SignInRefusal, retryAfterSeconds: number | null = null): SignedIn => ({
@@ -562,13 +517,8 @@ export async function signIn(asking: Asking): Promise<SignedIn> {
     const person = answer.status === 200 ? personFrom(answer.body.user) : null;
     if (person === null) return refused(REFUSAL.unavailable);
     prepared = person.id;
-    /*
-     * The keyring takes the answer as its own sign-in would. An answer it will
-     * not take (no address in it) leaves it knowing nobody: this tab is still
-     * signed in, and a company is opened only once the keyring has picked the
-     * sign-in up from the service, as a reloaded tab does; a person's first
-     * company cannot be created that way, and they are asked to sign in again.
-     */
+    /* An answer the keyring will not take leaves it knowing nobody: the tab stays signed in, and a company opens once the
+     * keyring picks the sign-in up from the service. */
     /* Whatever the keyring held for somebody else is dropped first, a company they left unfinished included. */
     const { currentUser, forgetLocally, signedInByAnotherScreen } = await keyring();
     if (currentUser()?.id !== person.id) forgetLocally();
@@ -576,7 +526,8 @@ export async function signIn(asking: Asking): Promise<SignedIn> {
     try {
       signedInByAnotherScreen(answer.body);
       /* Kept only once the keyring has taken it, so what is kept is what the keyring holds. */
-      keepSignIn(tabStorage(), { personId: person.id, address: answer.body.address as string });
+      const address = answer.body.address;
+      if (typeof address === 'string') keepSignIn(tabStorage(), { personId: person.id, address });
     } catch {
       forgetLocally();
     }
@@ -589,21 +540,11 @@ export async function signIn(asking: Asking): Promise<SignedIn> {
   }
 }
 
-const retryAfter = (body: Record<string, unknown>): number | null =>
-  Number.isSafeInteger(body.retryAfterSeconds) ? (body.retryAfterSeconds as number) : null;
-
 /** Whether signing out worked: the service ended the sign-in, or could not be reached and the sign-in may still be live. */
 export type SignedOut = { of: typeof OF.signedOut } | { of: typeof OF.notConfirmed };
 
-/**
- * SIGN OUT: the service ends the sign-in and clears its cookie, once the reads of the
- * service in flight have answered (up to SIGN_OUT_WAITS_MS; never skipped): a read
- * that comes back on a sign-in just ended is a 401, which signed the person out of the
- * finishing step. The account menu's sign-out is this same function. This tab
- * forgets the person and the keyring forgets their keys however the service
- * answers, so a screen that goes on to show nobody signed in is never showing
- * it over keys still open.
- */
+/** Signs out once the service reads in flight have answered; this tab and the keyring forget the person however the
+ * service answers. */
 export async function signOut(): Promise<SignedOut> {
   await readsAnswered(SIGN_OUT_WAITS_MS);
   const r = await ask(() => asks.signOut());

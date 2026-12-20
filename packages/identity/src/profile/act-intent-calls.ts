@@ -4,15 +4,12 @@
  */
 import type { CallRoute } from './act-intents.js';
 
-/**
- * The relays of `finish-company`: the deploy with its signed second step, the second step alone, and one call each
- * for the pay-record key's approval and seal. The key's raise is no relay; it is handed over beside its record.
- */
+/** The relays of `finish-company`: the deploy with its signed later steps, the owed later step alone, and the founding
+ * seat's seal. */
 export const FINISH_COMPANY_RELAYS = Object.freeze([
   'creation',
   'creation-again',
   'creation-finish',
-  'pay-key-approve',
   'pay-key-seal'
 ] as const);
 
@@ -20,20 +17,8 @@ export const FINISH_COMPANY_RELAYS = Object.freeze([
 export const FEE_SPONSORED: CallRoute = Object.freeze({ method: 'POST', path: '/api/accounts/:record/fee' });
 export const FEE_SPONSORED_DONE: CallRoute = Object.freeze({ method: 'POST', path: '/api/accounts/:record/fee/done' });
 
-/**
- * The service calls finishing a company makes: the pay-record key's proposal record (its raise, `tx`, is sent only once
- * the record is kept), and the founding seat's registry fee with its booking told done.
- */
-export const FINISH_COMPANY_CALLS: readonly CallRoute[] = Object.freeze([
-  Object.freeze<CallRoute>({
-    method: 'POST',
-    path: '/api/accounts/:record/creation/pay-key/proposal',
-    sends: true,
-    sendsWith: 'tx'
-  }),
-  FEE_SPONSORED,
-  FEE_SPONSORED_DONE
-]);
+/** The service calls finishing a company makes: the founding seat's registry fee, and its booking told done. */
+export const FINISH_COMPANY_CALLS: readonly CallRoute[] = Object.freeze([FEE_SPONSORED, FEE_SPONSORED_DONE]);
 
 /** A list with each route once, the first copy kept and every route frozen, because `routeOf` reads only the first match. */
 const once = (routes: readonly CallRoute[]): readonly CallRoute[] =>
@@ -100,8 +85,8 @@ export const COMPANY_RECORD_CALLS: readonly CallRoute[] = once([
 ]);
 
 /**
- * What every seat action adds for its upkeep: handovers read, the roster and each vault's records filed again, a
- * vault secret's interrupted change finished, the anchor and its send, fee sponsorship, and the read grants refiled.
+ * What every seat action adds for its upkeep: handovers, the roster and vault records refiled, a vault secret's change
+ * finished, the anchor, fee sponsorship, read grants refiled, and the change of the pay key raised, approved and carried.
  */
 export const UPKEEP_CALLS: readonly CallRoute[] = Object.freeze(
   (
@@ -121,6 +106,10 @@ export const UPKEEP_CALLS: readonly CallRoute[] = Object.freeze(
       { method: 'PUT', path: '/api/accounts/:record/vaults/:vault/records/:kind/:version' },
       { method: 'POST', path: '/api/accounts/:record/vaults/:vault/start/secret', sends: true },
       { method: 'POST', path: '/api/accounts/:record/vaults/:vault/start/copy', sends: true },
+      { method: 'POST', path: '/api/accounts/:record/proposals', sends: true, sendsWith: 'tx' },
+      { method: 'POST', path: '/api/accounts/:record/proposals/:proposal/send', sends: true },
+      { method: 'POST', path: '/api/accounts/:record/proposals/:proposal/approve', sends: true },
+      { method: 'POST', path: '/api/accounts/:record/proposals/:proposal/carry', sends: true },
       { method: 'POST', path: '/api/accounts/:record/proposals/:proposal/carried' }
     ] satisfies CallRoute[]
   ).map((r) => Object.freeze(r))
@@ -217,13 +206,11 @@ export const APPROVE_PROPOSAL_CALLS: readonly CallRoute[] = once([
   { method: 'POST', path: '/api/accounts/:record/proposals', sends: true, sendsWith: 'tx' },
   { method: 'POST', path: '/api/accounts/:record/proposals/:proposal/send', sends: true },
   { method: 'POST', path: '/api/accounts/:record/proposals/:proposal/carry', sends: true },
-  { method: 'POST', path: '/api/accounts/:record/proposals/:proposal/retirement' },
   { method: 'GET', path: '/api/accounts/:record/vendors/:vendor/handover' },
   { method: 'POST', path: '/api/accounts/:record/vaults/:vault/start/account', sends: true },
   { method: 'POST', path: '/api/accounts/:record/vaults/:vault/start/secret', sends: true },
   { method: 'POST', path: '/api/accounts/:record/vaults/:vault/start/copy', sends: true },
   { method: 'POST', path: '/api/accounts/:record/proposals/:proposal/carried' },
-  { method: 'POST', path: '/api/accounts/:record/creation/pay-key', sends: true },
   { method: 'POST', path: '/api/accounts/:record/proposals/:proposal/closed' },
   ...UPKEEP_CALLS
 ]);
@@ -297,13 +284,9 @@ export const WITHDRAW_PROPOSAL_CALLS: readonly CallRoute[] = once([
   { method: 'POST', path: '/api/accounts/:record/proposals/:proposal/closed' }
 ]);
 
-/**
- * Removing a signer: what changing the approvals needed calls, the route taking this seat's signature over the
- * retirement on its own (it sends nothing), and once carried out what changing each vault's secret calls.
- */
+/** Removing a signer: what changing the approvals needed calls, and once carried out what changing each vault's secret calls. */
 export const REMOVE_SIGNER_CALLS: readonly CallRoute[] = once([
   ...CHANGE_THRESHOLD_CALLS,
-  { method: 'POST', path: '/api/accounts/:record/proposals/:proposal/retirement' },
   { method: 'POST', path: '/api/accounts/:record/vaults/:vault/start/secret', sends: true },
   { method: 'POST', path: '/api/accounts/:record/vaults/:vault/start/copy', sends: true },
   { method: 'POST', path: '/api/accounts/:record/proposals/:proposal/carried' }
@@ -427,6 +410,16 @@ export const REISSUE_INVITATION_CALLS: readonly CallRoute[] = once([
 export const TAKE_REISSUE_CALLS: readonly CallRoute[] = once([
   ...COMPANY_RECORD_CALLS,
   { method: 'GET', path: '/api/invites/:invitation/offer' },
+  FEE_SPONSORED,
+  FEE_SPONSORED_DONE
+]);
+
+/** What a signer invited by address reads and writes to take the seat; the registry entry's fee is ours and handed back. */
+export const SEAT_INVITED_CALLS: readonly CallRoute[] = once([
+  { method: 'GET', path: '/api/invites/:invitation/offer' },
+  { method: 'POST', path: '/api/invites/:invitation/seat', sends: true },
+  { method: 'POST', path: '/api/invites/:invitation/seats-named' },
+  { method: 'POST', path: '/api/invites/:invitation/accept-signer' },
   FEE_SPONSORED,
   FEE_SPONSORED_DONE
 ]);

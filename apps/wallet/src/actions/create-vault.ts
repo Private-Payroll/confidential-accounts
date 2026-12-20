@@ -1,5 +1,9 @@
-import type { Hex } from '../../../../src/core/crypto.js';
+import { readAccountAddress, readCompanyLabel, readVaultAddress } from 'midnight-identity/profile/company-label';
+
 import { createCompanyVault, VaultNotBuilt } from '../../../../packages/web-shared/src/vault-created-and-started.js';
+import { type CreateVaultDoors, type SecretKeptHere } from '../../../../packages/web-shared/src/vault-doors.js';
+import { VaultInfoRefused } from '../../../../packages/web-shared/src/vault-info-here.js';
+import { retiredBy, RetireRefused } from '../../../../packages/web-shared/src/vault-retire-round.js';
 import {
   NOT_BUILT,
   START_READ_STOP,
@@ -7,30 +11,17 @@ import {
   VaultNotTheCompanys,
   VaultStartOwed
 } from '../../../../packages/web-shared/src/vault-start-stops.js';
-import { type CreateVaultDoors, type SecretKeptHere } from '../../../../packages/web-shared/src/vault-doors.js';
-import { VaultInfoRefused } from '../../../../packages/web-shared/src/vault-info-here.js';
-import { RetireRefused, retiredBy } from '../../../../packages/web-shared/src/vault-retire-round.js';
-import { readAccountAddress, readCompanyLabel, readVaultAddress } from 'midnight-identity/profile/company-label';
-import { StepRefused, type ActionDefinition, type ActionStep, type StepContext, type Words } from './definition.js';
-import { vaultKeysShown, vaultKeysSteps, type VaultKeysReach } from './give-vault-keys.js';
+import type { Hex } from '../../../../src/core/crypto.js';
+import { type ActionDefinition, type ActionStep, type StepContext, StepRefused, type Words } from './definition.js';
+import { type VaultKeysReach, vaultKeysShown, vaultKeysSteps } from './give-vault-keys.js';
 import { UPKEEP_CHECK, upkeepShown, upkeepSteps } from './upkeep.js';
-import { readersFrom, recordsKeepingTheSecret, vaultDoorsFor } from './vault-doors-here.js';
+import { recordsKeepingTheSecret, rosterChecksOut, vaultDoorsFor } from './vault-doors-here.js';
 
-export { readersFrom, recordsKeepingTheSecret, vaultDoorsFor };
+export { recordsKeepingTheSecret, rosterChecksOut, vaultDoorsFor };
 
 /*
- * CREATE A VAULT, IN THE WALLET, AS ONE ACTION. It gives this seat's vault keys
- * first, then builds the vault born held by the company's committee, proves
- * and signs every step of its start here - its name, its adoption, its pool,
- * its first secret and each signer's sealed copy - and hands each to the page
- * to send. The vault's secret is made here, kept in this wallet's own store
- * before the company's records are asked to file it, and sealed only to the
- * seats the wallet read on the chain, each one's records key signed by that
- * seat's own wallet and believed in the company's directory; a seat it cannot
- * believe stops the action before anything is approved. Before any of it, the
- * action does what the company is owed of this seat (its key changed, its
- * roster followed); after it, it files each vault's records again for the
- * signers seated since and anchors what was filed (`upkeepSteps`).
+ * CREATE A VAULT, IN THE WALLET, AS ONE ACTION: this seat's vault keys, then each step of the vault's start proved and
+ * signed here and handed to the page to send, its secret sealed only to seats the wallet believes from the chain.
  */
 
 /** Where the action keeps a new vault's secret, and how it pauses between reads of the chain. */
@@ -71,9 +62,8 @@ export const startRefusalOf = (e: unknown, ctx: Pick<StepContext, 'tell'>): Step
 };
 
 /**
- * How many seats a vault's secret is sealed to, shown before the passkey: the seats the chain holds for the company and
- * account the intent names, read from this wallet's own indexer, which needs no seed. Null when the intent does not
- * name both, or the chain could not be read, so the line says it was not read.
+ * How many seats a vault's secret is sealed to, shown before the passkey, read from this wallet's own indexer. Null
+ * when the intent does not name both company and account or the chain could not be read.
  */
 export const seatsShownFor = (
   reach: Pick<VaultKeysReach, 'chain'>,
@@ -171,8 +161,8 @@ export function createVaultAction(reach: CreateVaultReach): ActionDefinition {
           const r = await keys.company(ctx);
           const vault = intent.fields['vault'];
           if (vault !== undefined) ctx.tell({ vault: vault.toLowerCase() });
-          /* A new vault is built only once every seat the chain holds can be given its secret, so none is left half set up for want of a signer's keys. */
-          if (vault === undefined) await readersFrom(r);
+          /* A new vault is built only on a roster that names every seat and that no signer's keys contradict. */
+          if (vault === undefined) await rosterChecksOut(r);
           const title = intent.fields['title'];
           const info = title === undefined ? undefined : { name: title, description: intent.fields['about'] ?? '' };
           try {

@@ -1,11 +1,12 @@
 /**
  * The test run's own PostgreSQL server: its folder and port (TEST_POSTGRES_DIR, TEST_POSTGRES_PORT), start, stop, template.
- * Its folder is never in the repository: the server deletes its own files, and a folder that refuses deletes stops it.
+ * A server removes only the folder this run made for it, at its end; an earlier run's folder is never removed.
  */
-import { existsSync, rmSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join, relative, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 
 import postgres from 'postgres';
 
@@ -37,7 +38,7 @@ export interface TestDatabaseServer {
   readonly port: number;
   readonly user: string;
   readonly password: string;
-  /** The migrated database every test database is cloned from. Nothing connects to it after setup. */
+  /** This run's migrated database every test database is cloned from. Nothing connects to it after setup. */
   readonly template: string;
   /** How a clone is copied (TEMPLATE_STRATEGY). */
   readonly strategy: CloneStrategy;
@@ -56,7 +57,11 @@ export const MAX_CONNECTIONS = 200;
 /** Each test database's pool. */
 export const POOL_SIZE = 4;
 
-export const TEMPLATE_DATABASE = 'payroll_template';
+const TEMPLATE_DATABASE = 'payroll_template';
+
+/** A template name of this run's own, so runs that share a cluster never share a template. */
+export const aTemplateName = (): string =>
+  `${TEMPLATE_DATABASE}_${Date.now().toString(36)}_${randomBytes(4).toString('hex')}`;
 
 /** The settings this run's server is started with. */
 export const testDatabaseSettings = (
@@ -71,19 +76,42 @@ export const testDatabaseSettings = (
   return { dir, port: chosen.port };
 };
 
-/** The address of database `database` on a server reached as `s` says. */
+const refusedUnderLocalDatabases = (base: string): void => {
+  if (!relative(localDataDir(), resolve(base)).startsWith('..'))
+    throw new Error(`${base} is a local database's: no test server is started there.`);
+};
+
+/** The folders this process made for its servers: the only ones a server is ever started to remove at its end. */
+const madeHere = new Set<string>();
 
 /**
- * Stops a server an interrupted run left running and clears its folder, so the next run starts from nothing.
- * @throws for a folder that is not a test server's: one under the local databases' folder, or one with no PG_VERSION.
+ * A new, empty folder beside `base`, named after it, for one server; a folder an earlier run left is never reused.
+ * @throws for a `base` under the local databases' folder.
  */
-export const clearAnEarlierRun = async (dir: string, waitMs = 15_000): Promise<void> => {
-  if (!relative(localDataDir(), resolve(dir)).startsWith('..'))
-    throw new Error(`${dir} is a local database's: not cleared.`);
-  if (existsSync(dir) && !existsSync(join(dir, 'PG_VERSION')))
-    throw new Error(`${dir} holds no database server: not cleared.`);
-  await stopTheServerLeftIn(dir, undefined, waitMs);
-  rmSync(dir, { recursive: true, force: true });
+export const aFreshFolder = (base: string): string => {
+  refusedUnderLocalDatabases(base);
+  mkdirSync(dirname(base), { recursive: true });
+  const dir = mkdtempSync(`${base}-`);
+  madeHere.add(dir);
+  return dir;
+};
+
+/**
+ * The setting that has a server remove its folder when it stops, given only for a folder this process made.
+ * @throws for any other folder, which is never removed.
+ */
+export const removedAtItsEnd = (dir: string): { readonly keepsItsFolder: false } => {
+  if (!madeHere.has(dir)) throw new Error(`${dir} is not a folder this run made: no server is started to remove it.`);
+  return { keepsItsFolder: false };
+};
+
+/** Stops every server earlier runs left running in folders taken beside `base`; their folders and data are kept. */
+export const stopEarlierRuns = async (base: string, waitMs = 15_000): Promise<void> => {
+  const parent = dirname(resolve(base));
+  if (!existsSync(parent)) return;
+  const prefix = `${basename(base)}-`;
+  for (const name of readdirSync(parent).filter((n) => n.startsWith(prefix)))
+    await stopTheServerLeftIn(join(parent, name), undefined, waitMs);
 };
 
 /** A port nothing listens on now, as the system hands one out. */
@@ -95,7 +123,7 @@ export const aFreePort = async (): Promise<number> => {
   return port;
 };
 
-/** A throwaway server of the pinned build, apart from the run's shared one: its address, a start after a crash, and its end. */
+/** A throwaway server of the pinned build, apart from the run's shared one: its address, a start after a crash, and its end, which removes its folder. */
 export interface AServerOfItsOwn {
   readonly dir: string;
   url(database: string): string;
@@ -107,16 +135,17 @@ export interface AServerOfItsOwn {
   stop(): Promise<void>;
 }
 
-/** Starts a server in a fixed folder beside the run's own, named `name`, on a free port; a server an earlier run left there is cleared first. */
+/** Starts a server in a new folder beside the run's own, named after `name`, on a free port, once earlier ones of that name are stopped. */
 export const aServerOfItsOwn = async (name: string): Promise<AServerOfItsOwn> => {
-  const dir = `${testDatabaseSettings().dir}-${name}`;
-  await clearAnEarlierRun(dir);
+  const base = `${testDatabaseSettings().dir}-${name}`;
+  await stopEarlierRuns(base);
+  const dir = aFreshFolder(base);
   const settings: EmbeddedServerSettings = {
     dir,
     port: await aFreePort(),
     user: TEST_SERVER_USER,
     password: TEST_SERVER_PASSWORD,
-    keepsItsFolder: true,
+    ...removedAtItsEnd(dir),
     portSetting: 'none: the port is the one the system handed out'
   };
   let server = await startedServer(settings, true);
@@ -140,7 +169,6 @@ export const aServerOfItsOwn = async (name: string): Promise<AServerOfItsOwn> =>
     },
     stop: async () => {
       await server.stop();
-      await clearAnEarlierRun(dir);
     }
   };
 };

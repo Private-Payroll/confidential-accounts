@@ -14,6 +14,7 @@ import { countedAtBothSizes } from './action-counts.test-support.js';
 import { runsOfThisCountFile } from './actions-each-count-file-runs.test-support.js';
 import { aCompanyOf, type Company, type IntentCount, runIntent, runUpkeep } from './company-harness.test-support.js';
 import { readerCodeFrom } from './own-wallet-double.test-support.js';
+import { FILE_FIELDS } from './recovery.js';
 import { pinnedIn } from './seats-the-words-make.test-support.js';
 
 /** The actions counted here, each on a company of its own. */
@@ -25,9 +26,6 @@ export const COUNTED_ALONE: readonly string[] = [
   'grant-read'
 ];
 
-/* The parts of a recovery's file the raise told, as an approval or a carrying out of it is asked with them. */
-const FILE_FIELDS = ['proposal', 'salt', 'latest', 'lastRecovery', 'resumesFrom', 'root', 'seq'] as const;
-
 let landedAlone = 0;
 /* Stops the company's records for its devices: both seats' devices read up to the chain's head, then an anchor lands that no device filed with the service. */
 const recordsStoppedIn = async (company: Company): Promise<void> => {
@@ -37,7 +35,8 @@ const recordsStoppedIn = async (company: Company): Promise<void> => {
   acmeChain.landAt((0xe0 + landedAlone).toString(16).repeat(32));
 };
 
-/* A recovery raised from the founding seat's wallet on a company whose records are stopped, then approved and carried out from the second seat's wallet, which files the recovery's header again. */
+/* A recovery raised from the founding seat's wallet on a company whose records are stopped, approved from the second seat's
+ * wallet, then carried out from the raiser's, the one wallet holding the header the approvals name. */
 const recovered = async (company: Company): Promise<IntentCount> => {
   await recordsStoppedIn(company);
   const latest = String(Math.floor(Date.now() / 1000) + 86_400);
@@ -48,16 +47,23 @@ const recovered = async (company: Company): Promise<IntentCount> => {
     ADA.person
   );
   const file = Object.fromEntries(FILE_FIELDS.map((k) => [k, String(raised.told[k])]));
-  const approved = await runIntent(
+  await runIntent(
     'approve-proposal',
     { name: 'approve-proposal', fields: { ...company.fields, kind: 'recovery', ...file } },
     company,
     BO.person
   );
-  if (approved.told['state'] !== 'carried-out')
-    throw new Error(`the recovery approved was ${String(approved.told['state'])}, not carried out`);
-  await runUpkeep(company, BO.person);
+  const carried = await runIntent(
+    'recovery',
+    { name: 'recovery', fields: { ...company.fields, step: 'carry', ...file } },
+    company,
+    ADA.person
+  );
+  if (carried.told['state'] !== 'carried-out')
+    throw new Error(`the recovery approved was ${String(carried.told['state'])}, not carried out`);
+  /* The carrier's wallet files the recovery's header again first: no other wallet holds it. */
   await runUpkeep(company, ADA.person);
+  await runUpkeep(company, BO.person);
   return raised;
 };
 

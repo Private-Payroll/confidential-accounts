@@ -1,4 +1,3 @@
-import type { PageView } from '../adapters/filing-judge.js';
 import { useEffect, useId, useState } from 'react';
 import {
   AlertDescription,
@@ -13,38 +12,40 @@ import {
   Textarea,
   useText
 } from 'vaults-ui';
+
+import type { PageView } from '../adapters/filing-judge.js';
 import { APPROVALS, approvalsSentence, INVITE_KIND, ROLE } from '../adapters/invite.js';
 import { READ } from '../adapters/reads.js';
 import {
-  NO_RETIREMENT_TO_FILE,
-  REMOVAL_STATE,
-  ROTATION,
-  SIGNER_ACT,
-  SIGNER_ACTED,
-  UPKEEP_PARTIAL,
-  VAULT_SECRETS_NOT_STARTED,
-  WHY,
+  addSignerByCode,
   admitSigner,
   approveSigner,
   changeVaultSecrets,
-  addSignerByCode,
   giveYourKeys,
+  NO_RETIREMENT_TO_FILE,
   raiseWaitingSigner,
   reissueInvitation,
+  REMOVAL_STATE,
   removeSigner,
   repairCompanyKey,
   repairIsOffered,
-  withdrawWaitingSigner,
+  ROTATION,
+  SIGNER_ACT,
+  SIGNER_ACTED,
   type SignerAct,
   type SignerActed,
-  type SignerWhy
+  type SignerWhy,
+  UPKEEP_PARTIAL,
+  VAULT_SECRETS_NOT_STARTED,
+  WHY,
+  withdrawWaitingSigner
 } from '../adapters/signer-acts.js';
-import { rightsAreOverEveryVault, thresholdChangesWaiting, type SignerInvited } from '../adapters/signers.js';
-import { vaultSecretsOwed, type VaultSecretsOwed } from '../adapters/vault-secrets-owed.js';
+import { rightsAreOverEveryVault, type SignerInvited, thresholdChangesWaiting } from '../adapters/signers.js';
+import { OWED_ON_THE_CHAIN, type VaultSecretsOwed, vaultSecretsOwed } from '../adapters/vault-secrets-owed.js';
 import { useCompanyRecords, useCompanyView } from '../records/company-records.js';
 import { useListSaid } from '../records/list-said.js';
 import { WithRecords } from '../records/parts.js';
-import { ActDone, ActOutcome, ActStopped, type ActStep } from '../records/proposal-act.js';
+import { ActDone, ActOutcome, type ActStep, ActStopped } from '../records/proposal-act.js';
 import { useSession } from '../session.js';
 import type { StepProps } from '../setup/step-ids.js';
 import { ChangeThreshold } from './change-threshold.js';
@@ -208,21 +209,8 @@ type Phase = (ActStep & { readonly on: Pressed }) | null;
 type Result = { readonly on: Pressed; readonly act: SignerActed; readonly name: string };
 const same = (a: Pressed, b: Pressed): boolean => a.act === b.act && a.id === b.id;
 
-/**
- * The signers of a company: where each stands, with you marked by the seat this device holds.
- * The invitations waiting for approvals have Approve on each this person may still approve, and what comes next on the others
- * (`nextOf`). A signer whose seat the network holds has Finish adding. A seat the network holds that nobody's request has
- * reached this page for is listed as "Someone the company invited", with the reload words and neither Finish adding nor Remove.
- * Every other seated signer, whose leaf the roster names, has Remove with the approvals the company should ask for afterwards
- * (optional): the wallet raises the removal, carries it out once the network counts its approvals and says where it got to,
- * with the company key's change and how many vaults ended in each state. Below the signers, Vault secrets has the one press
- * (Change vault secrets) a signer who stays makes when a vault's change is owed after a removal.
- * Give your keys is on your own seat while the company's directory holds no entry for it. Below them are the approvals the
- * company's account asks for, with the control that changes them (`ChangeThreshold`), and Add a signer. A seat that may invite and
- * holds the newest company key also sees Repair the company's key, for a signer whose copy of it does not open.
- * The settings page shows it, and the setup wizard's signers step shows this same component (it is given the step's props
- * there, and then draws the invitation form itself); neither draws a copy.
- */
+/** The signers of a company, each with the presses this person may make on them; the settings page and the setup
+ * wizard's signers step both draw this one component. */
 export function Signers({ leadTo, onChanged }: Partial<StepProps>) {
   const view = useCompanyView();
   const t = useText();
@@ -464,7 +452,7 @@ function Outcome({
         </p>
       )}
       {ended === null || kind !== SIGNER_ACT.remove || ended.removal === undefined ? null : (
-        <RemovalTold removal={ended.removal} state={ended.state} name={name} records={records} />
+        <RemovalTold removal={ended.removal} state={ended.state} records={records} />
       )}
       {ended === null || kind !== SIGNER_ACT.rotate ? null : (
         <VaultCounts vaults={ended.vaults?.vaults ?? null} partial={ended.state === ROTATED_PARTLY} unread />
@@ -739,11 +727,8 @@ function repairSentence(
 
 const NEXT = { approve: 'approve', finish: 'finish', seatWaiting: 'seat-waiting' } as const;
 
-/**
- * Approve is offered on every invitation except one the chain says has taken its seat: it reached its bar and was carried
- * out, so the step owed is Finish adding. A seat request alone hides nothing, since the service or another invitee can file
- * one. Who raised it hides nothing either: the wallet refuses an approval the chain already counts, in words of its own.
- */
+/** Approve is hidden only where the chain shows the seat taken, so Finish adding is owed: the wallet itself refuses
+ * an approval the chain already counts. */
 const nextOf = (i: SignerInvited): (typeof NEXT)[keyof typeof NEXT] =>
   i.seat === null ? NEXT.approve : i.seat.signer === null ? NEXT.seatWaiting : NEXT.finish;
 
@@ -881,17 +866,12 @@ function WaitingList({
 function removalSentence(t: ReturnType<typeof useText>, state: string | null, name: string): string {
   if (state === REMOVAL_STATE.waiting) return t('signers.removal.waiting', { name });
   if (state === REMOVAL_STATE.ready) return t('signers.removal.ready', { name });
-  if (state === REMOVAL_STATE.retirement) return t('signers.removal.retirement', { name });
   if (state === REMOVAL_STATE.carried) return t('signers.removal.carried', { name });
   return t('signers.removal.unknownState', { name });
 }
 
-/**
- * Remove, on the row of a seated signer: the approvals the company should ask for afterwards, stepped down or up from the number
- * in force (never below one, never above the signers who stay; none chosen keeps the number in force), and the one press. The
- * number is held as a number and only ever stepped, as `ChangeThreshold` steps it. The wallet names whose seat it is and asks for
- * the person's confirmation in its own window.
- */
+/** Remove, on a seated signer's row, with the approvals to ask for afterwards stepped as `ChangeThreshold` steps them;
+ * the wallet names the seat and asks for confirmation in its own window. */
 function RemoveControl({
   signer,
   now,
@@ -979,11 +959,8 @@ function RemoveControl({
   );
 }
 
-/**
- * The vaults the page's read on load found owing a new secret, and those it could not read, each by the name the page's
- * list gives it or else its address. Says nothing when the read found none: the read cannot see every reason a vault owes
- * a change, so it never says that none does; the press's own counts say that.
- */
+/** The vaults the read on load found owing a new secret or could not read; it never says none is owed, since the read
+ * cannot see every reason a vault owes one. */
 function OwedNow({ owed, records }: { owed: VaultSecretsOwed | null; records: Records }) {
   const [t, listSaid] = [useText(), useListSaid()];
   if (owed === null) return null;
@@ -1001,11 +978,18 @@ function OwedNow({ owed, records }: { owed: VaultSecretsOwed | null; records: Re
         return at < 0 ? address : t('vaults.tile.name', { number: at + 1 });
       })
     );
+  const removed = owed.owed.flatMap((o) => (o.why === OWED_ON_THE_CHAIN.removed ? [o.vault] : []));
+  const uncopied = owed.owed.flatMap((o) => (o.why === OWED_ON_THE_CHAIN.uncopied ? [o.vault] : []));
   return (
     <>
-      {owed.owed.length === 0 ? null : (
+      {removed.length === 0 ? null : (
         <p className="text-muted-foreground" data-vaults-owed-now>
-          {t('signers.vaults.owedNow', { vaults: named(owed.owed) })}
+          {t('signers.vaults.owedNow', { vaults: named(removed) })}
+        </p>
+      )}
+      {uncopied.length === 0 ? null : (
+        <p className="text-muted-foreground" data-vaults-owed-uncopied>
+          {t('signers.vaults.owedUncopied', { vaults: named(uncopied) })}
         </p>
       )}
       {owed.unread.length === 0 ? null : (
@@ -1017,16 +1001,14 @@ function OwedNow({ owed, records }: { owed: VaultSecretsOwed | null; records: Re
   );
 }
 
-/** What a finished removal told besides where it stands: its approvals while it waits (naming what sets the number), the signatures on the leaving seat's retirement while it waits on them, the company key's change, and the vaults' secrets. */
+/** What a finished removal told besides where it stands: its approvals while it waits (naming what sets the number), the company key's change, and the vaults' secrets. */
 function RemovalTold({
   removal,
   state,
-  name,
   records
 }: {
   removal: NonNullable<Extract<SignerActed, { of: 'done' }>['removal']>;
   state: string | null;
-  name: string;
   records: Records | null;
 }) {
   const [t, listSaid] = [useText(), useListSaid()];
@@ -1037,15 +1019,6 @@ function RemovalTold({
       {state === REMOVAL_STATE.waiting && removal.approvals !== null && removal.needed !== null ? (
         <p className="text-sm text-muted-foreground" data-removal-approvals>
           {countedWords(t, listSaid, records, removal.approvals, removal.needed)}
-        </p>
-      ) : null}
-      {state === REMOVAL_STATE.retirement && removal.retirementSigned !== null && removal.retirementNeeded !== null ? (
-        <p className="text-sm text-muted-foreground" data-removal-retirement-signed>
-          {t('signers.removal.retirementCounted', {
-            name,
-            signed: removal.retirementSigned,
-            needed: removal.retirementNeeded
-          })}
         </p>
       ) : null}
       {code === undefined ? null : (
@@ -1122,11 +1095,8 @@ function VaultCounts({
   );
 }
 
-/**
- * The company's vault secrets, after a signer left: the one press a signer who stays makes when a change is owed, what the vaults do
- * until the new secrets are held, and how the last press ended. It is always on the page; the wallet decides, for each vault, whether a
- * change is owed and whether this seat is the one to make it.
- */
+/** The company's vault secrets: always shown, since the wallet decides per vault whether a change is
+ * owed and whether this seat makes it. */
 function VaultSecrets({
   busy,
   result,
@@ -1202,12 +1172,8 @@ function RepairKey({
   );
 }
 
-/*
- * Adding a signer from the code their own wallet made, and proposing their seat. The page passes the code and the name
- * on; the person's wallet checks the code, files their request and shows the fingerprint to compare in its own window,
- * and the page is told only the request's id. Proposing their seat then takes the fingerprint the person reads out,
- * which their wallet holds to the request.
- */
+/* Adding a signer from the code their own wallet made: the page passes the code and the name on, and the wallet checks
+   it and holds the fingerprint read out to the request. */
 
 /** The words a refusal of a person waiting, or of adding one, is said in, where they differ from every other act's. */
 function useWaitingWhySays(): (act: SignerAct, why: SignerWhy) => string | undefined {

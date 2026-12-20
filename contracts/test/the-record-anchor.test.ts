@@ -1,39 +1,10 @@
-/**
- * **THE COMPANY'S RECORDS ARE ANCHORED BY ONE HEAD ON CHAIN.**
- *
- * The account keeps one value, the head, under its own key in the shared map. Each anchor
- * moves it on by one batch: the digest of the records filed since the last head, in the order
- * they were filed. A device folds every record it reads, from the empty head, and believes a
- * record only when the fold reaches the head the chain holds. So a record served stale, left
- * out or out of order does not fold.
- *
- * Any signer may anchor, and nobody else. The caller names the head they read, and a call
- * naming any other is refused, so two devices anchoring at once never lose a batch. The map
- * holds one entry for the anchor for the life of the account; its history is the chain's.
- *
- * Each call also names who held the account as the anchoring device judged the batch - the
- * approvals it requires and its signer tree's root - and is refused unless they are the account's
- * as the call runs. What the head folds is the batch with those holders, so a device folding the
- * records learns who the batch was judged against from the chain, never from a later state.
- *
- * Each anchor also names the seat that moved it: a tag only the company's members can work out from
- * each seat's leaf opening, written beside the head and folded into it, so a header naming another
- * seat's key never folds to the head on chain, and a head with no header still says which seat moved it.
- *
- * Where a batch can never be checked - its header lost by everyone, or its own message false - a
- * quorum at the bar for changing who is seated approves a recovery from a head their devices checked,
- * to be carried out before a time the approval names, and any signer carries it out from the head the
- * chain holds, under the recovery's own tag. A removal after the approval voids it, and so does
- * another recovery carried out after it: each approval names the head the latest recovery carried
- * out wrote, and each recovery carried out writes its own there.
- *
- * The one to read first is "a device that read an older head is refused".
- */
+/** The company's records anchored by one head on chain, moved by any signer one batch at a time from the head they
+ * read, naming the holders and seat behind it; read "a device that read an older head is refused" first. */
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { pureCircuits } from '../managed/contract/index.js';
-import { AccountSimulator, change, privateStateFor, ZERO_32, removalPayloadFor } from './simulator.js';
 import type { AccountPrivateState } from '../src/witnesses.js';
+import { AccountSimulator, change, privateStateFor, removalPayloadFor, ZERO_32 } from './simulator.js';
 
 const A = privateStateFor(1);
 const B = privateStateFor(2);
@@ -52,7 +23,7 @@ let sim: AccountSimulator;
 type Step = readonly [by: AccountPrivateState, batch: Uint8Array];
 /** What every device computes: the head after folding these anchors, in order, from the empty head, each judged against `h`. */
 const foldAs = (h: Held, ...steps: Step[]) =>
-  steps.reduce(
+  steps.reduce<Uint8Array>(
     (head, [by, b]) =>
       pureCircuits.anchorHeadOf(head, pureCircuits.anchorHeldOf(b, h.approvals, h.signerRoot, sim.anchorTagOf(by))),
     ZERO_32
@@ -110,7 +81,11 @@ describe('the record anchor', () => {
 
   it('nobody but a signer may anchor', async () => {
     /* RED WHEN requireSigner() is removed from the circuit. */
-    await expect(sim.as(OUTSIDER).anchor(ZERO_32, batch(1))).rejects.toThrow(/not a signer on this account/);
+    await expect(sim.as(OUTSIDER).anchor(ZERO_32, batch(1))).rejects.toThrow(/you are not a signer on this account/);
+    const offering = sim.dishonest(OUTSIDER, { ...sim.pathFor(A), leaf: sim.leafOf(OUTSIDER) });
+    await expect(sim.as(offering).anchor(ZERO_32, batch(1))).rejects.toThrow(
+      /(?<!you are )not a signer on this account/
+    );
     expect(sim.anchorHead()).toBeUndefined();
   });
 
@@ -207,9 +182,18 @@ describe('a recovery of the record anchor', () => {
     return { resumes: fold([A, batch(1)]), now: fold([A, batch(1)], [B, batch(2)]) };
   };
 
+  it('carries out only the batch its approvers approved', async () => {
+    const { resumes, now } = await twoAnchors();
+    const { id, c, latest } = await sim.approvedRecovery(resumes, batch(9), [A, B]);
+    /* RED WHEN the recovery's payload stops binding its batch: one seat could carry an approval with any batch. */
+    await expect(sim.as(sim.applying(A, c)).recoverAnchor(now, batch(7), resumes, latest, id)).rejects.toThrow(
+      'with that batch'
+    );
+  });
+
   it('approved at the seat bar, any signer carries it out from the head the chain holds, under its own tag, and its proposal closes', async () => {
     const { resumes, now } = await twoAnchors();
-    const { id, c, latest } = await sim.approvedRecovery(resumes, [A, B]);
+    const { id, c, latest } = await sim.approvedRecovery(resumes, batch(9), [A, B]);
     /* Carried out by A, whose tag is not the one the head was last moved under. */
     await sim.as(sim.applying(A, c)).recoverAnchor(now, batch(9), resumes, latest, id);
     /* RED WHEN the recovery folds anything but anchorRecoveredOf(batch, approvals, root, tag, resumesFrom) on from the head held. */
@@ -247,12 +231,12 @@ describe('a recovery of the record anchor', () => {
 
   it('refused short of the seat bar, for another head than the one approved, and from a head the chain does not hold', async () => {
     const { resumes, now } = await twoAnchors();
-    const short = await sim.approvedRecovery(resumes, [A], 471);
+    const short = await sim.approvedRecovery(resumes, batch(9), [A], 471);
     /* RED WHEN requireApproved or requireSeatBar is dropped: one seat could give up the company's batches alone. */
     await expect(
       sim.as(sim.applying(A, short.c)).recoverAnchor(now, batch(9), resumes, short.latest, short.id)
     ).rejects.toThrow(/not enough approvals yet/);
-    const { id, c, latest } = await sim.approvedRecovery(resumes, [A, B]);
+    const { id, c, latest } = await sim.approvedRecovery(resumes, batch(9), [A, B]);
     /* RED WHEN the approval does not bind the head it resumes from: a carrying-out device could resume from any head. */
     await expect(sim.as(sim.applying(A, c)).recoverAnchor(now, batch(9), now, latest, id)).rejects.toThrow(
       /that proposal is not a recovery of the company's records from that head/
@@ -278,7 +262,7 @@ describe('a recovery of the record anchor', () => {
     await sim.as(sim.applying(A, bar)).setPolicyBar(3n, barId);
     held = sim.heldNow();
     const { resumes, now } = await twoAnchors();
-    const two = await sim.approvedRecovery(resumes, [A, B], 482);
+    const two = await sim.approvedRecovery(resumes, batch(9), [A, B], 482);
     /* RED WHEN requireSeatBar is dropped: a recovery rewrites who the records say is seated, below the bar for that. */
     await expect(
       sim.as(sim.applying(A, two.c)).recoverAnchor(now, batch(9), resumes, two.latest, two.id)
@@ -290,20 +274,24 @@ describe('a recovery of the record anchor', () => {
 
   it('nobody but a signer carries it out', async () => {
     const { resumes, now } = await twoAnchors();
-    const { id, c, latest } = await sim.approvedRecovery(resumes, [A, B]);
+    const { id, c, latest } = await sim.approvedRecovery(resumes, batch(9), [A, B]);
     /* RED WHEN the recovery proves no seat. */
     await expect(sim.as(sim.applying(OUTSIDER, c)).recoverAnchor(now, batch(9), resumes, latest, id)).rejects.toThrow(
-      /not a signer on this account/
+      /you are not a signer on this account/
+    );
+    const offering = sim.dishonest(sim.applying(OUTSIDER, c), { ...sim.pathFor(A), leaf: sim.leafOf(OUTSIDER) });
+    await expect(sim.as(offering).recoverAnchor(now, batch(9), resumes, latest, id)).rejects.toThrow(
+      /(?<!you are )not a signer on this account/
     );
     expect(hex(sim.anchorHead())).toBe(hex(now));
   });
 
   it('carried out only before the latest time its approval names; past it, refused until it is raised again', async () => {
     const { resumes, now } = await twoAnchors();
-    const { id, c, latest } = await sim.approvedRecovery(resumes, [A, B], 491, BigInt(NOW + 100));
+    const { id, c, latest } = await sim.approvedRecovery(resumes, batch(9), [A, B], 491, BigInt(NOW + 100));
     /* RED WHEN the approval does not bind its latest time: a carrying-out device could name any later one. */
     await expect(sim.as(sim.applying(A, c)).recoverAnchor(now, batch(9), resumes, latest + 1n, id)).rejects.toThrow(
-      /that proposal is not a recovery of the company's records from that head before that time/
+      /that proposal is not a recovery of the company's records from that head, with that batch, before that time/
     );
     sim.at(NOW + 100);
     /* RED WHEN the recovery is not held to its latest time: one seat could carry out an old approval after the records resumed. */
@@ -313,14 +301,14 @@ describe('a recovery of the record anchor', () => {
     expect(hex(sim.anchorHead())).toBe(hex(now));
     expect(sim.isOpen(id)).toBe(true);
     /* Raised again with a later time, the same quorum carries it out. */
-    const again = await sim.approvedRecovery(resumes, [A, B], 492, BigInt(NOW + 200));
+    const again = await sim.approvedRecovery(resumes, batch(9), [A, B], 492, BigInt(NOW + 200));
     await sim.as(sim.applying(A, again.c)).recoverAnchor(now, batch(9), resumes, again.latest, again.id);
     expect(sim.isOpen(again.id)).toBe(false);
   });
 
   it('an anchor landing between its approval and its carrying out does not void it: the approval binds no head but the one it resumes from', async () => {
     const { resumes, now } = await twoAnchors();
-    const { id, c, latest } = await sim.approvedRecovery(resumes, [A, B], 495);
+    const { id, c, latest } = await sim.approvedRecovery(resumes, batch(9), [A, B], 495);
     /* B anchors again after the approval: the head the approvers saw stopped is no longer the chain's. */
     await sim.as(B).anchor(now, batch(3));
     const moved = foldAs(held, [A, batch(1)], [B, batch(2)], [B, batch(3)]);
@@ -340,8 +328,8 @@ describe('a recovery of the record anchor', () => {
 
   it('a recovery approved before another was carried out is refused; one raised after it is carried out', async () => {
     const { resumes, now } = await twoAnchors();
-    const first = await sim.approvedRecovery(resumes, [A, B], 501);
-    const second = await sim.approvedRecovery(resumes, [A, B], 502);
+    const first = await sim.approvedRecovery(resumes, batch(9), [A, B], 501);
+    const second = await sim.approvedRecovery(resumes, batch(8), [A, B], 502);
     /* Before any recovery is carried out, each approval names 32 zero bytes as the latest recovery's head. */
     expect(hex(first.lastRecovery)).toBe(hex(ZERO_32));
     await sim
@@ -371,7 +359,9 @@ describe('a recovery of the record anchor', () => {
       sim
         .as(sim.applying(B, second.c))
         .recoverAnchor(recovered, batch(8), resumes, second.latest, second.id, held, recovered)
-    ).rejects.toThrow(/that proposal is not a recovery of the company's records from that head before that time/);
+    ).rejects.toThrow(
+      /that proposal is not a recovery of the company's records from that head, with that batch, before that time/
+    );
     expect(hex(sim.anchorHead())).toBe(hex(recovered));
     expect(sim.isOpen(second.id)).toBe(true);
     /* A plain anchor after it leaves the latest recovery's head where the recovery wrote it. */
@@ -380,7 +370,7 @@ describe('a recovery of the record anchor', () => {
     /* RED WHEN a plain anchor writes the latest recovery's head: any seat could void every recovery approved by anchoring once. */
     expect(hex(sim.lastRecovery())).toBe(hex(recovered));
     /* Raised again after it, against the head the first recovery wrote, the same quorum carries it out. */
-    const again = await sim.approvedRecovery(recovered, [A, B], 503);
+    const again = await sim.approvedRecovery(recovered, batch(8), [A, B], 503);
     expect(hex(again.lastRecovery)).toBe(hex(recovered));
     await sim
       .as(sim.applying(A, again.c))
@@ -391,7 +381,7 @@ describe('a recovery of the record anchor', () => {
 
   it("before any recovery is carried out, an approval naming a recovery's head is refused", async () => {
     const { resumes, now } = await twoAnchors();
-    const named = await sim.approvedRecovery(resumes, [A, B], 504, undefined, now);
+    const named = await sim.approvedRecovery(resumes, batch(9), [A, B], 504, undefined, now);
     /* RED WHEN the account reads an absent latest recovery as anything but 32 zero bytes: an approval naming a head no recovery wrote would pass. */
     await expect(
       sim
@@ -411,7 +401,7 @@ describe('a recovery of the record anchor', () => {
     sim.at(NOW);
     held = sim.heldNow();
     const { resumes, now } = await twoAnchors();
-    const { id, c, latest } = await sim.approvedRecovery(resumes, [A, B], 493);
+    const { id, c, latest } = await sim.approvedRecovery(resumes, batch(9), [A, B], 493);
     /* D is removed after A and B approved; C then approves, so the approvals cover the threshold and the removal. */
     const r = change(0n, 494);
     const payload = removalPayloadFor(sim.leafOf(D));

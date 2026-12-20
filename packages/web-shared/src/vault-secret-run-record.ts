@@ -1,44 +1,35 @@
-/**
- * **A VAULT'S SECRET RUN AS THE COMPANY'S PROPOSALS HOLD IT**, for its first secret and for one replacing it: the record
- * a raise seals (`secretRunRound`), what a signer's device opens from a record (`startRecordOpened`,
- * `runSecretOfTheRecord`), a record still standing for the same secret (`secretRunStillStanding`), another run still
- * standing for another secret (`noOtherRunStanding`), and each record written down as carried out once the vault takes
- * money under its secret (`secretWrittenDown`).
- *
- * A run's record holds every reader's sealed copy of the new secret, each sealed to that reader's own records key, and
- * the commitment the run replaces. A signer opens only their own copy, so every signer's device can make the run again,
- * check it is the one the chain holds, approve it and carry it, without the secret ever being filed in the company's
- * records before the chain holds it.
- */
-import type { Hex, Sealed } from '../../../src/core/crypto.js';
-import { parseCanonical, unseal } from '../../../src/core/crypto.js';
+/** A vault's secret run as the company's proposals hold it: the record a raise seals, what a signer's device opens
+ * from it, and its record written down once the vault takes money under the new secret. */
 import { keyOf, type KeysHeld } from '../../../src/core/company-key.js';
-import type { SealedProposal } from '../../../src/core/types.js';
-import type { SecretRunOnTheWire } from './vault-worker-client.js';
+import { type Hex, HEX64, type Sealed } from '../../../src/core/crypto.js';
+import { parseCanonical, unseal } from '../../../src/core/crypto.js';
 import {
-  VAULT_SECRET,
   proposalFilingRefusal,
   raiseByOf,
   raiseMayStillLandAt,
-  sealVaultSecretProposal
+  sealVaultSecretProposal,
+  VAULT_SECRET
 } from '../../../src/core/proposal-filing.js';
 import { openRecord } from '../../../src/core/sealed-records.js';
-import { ownCopyOpened } from '../../../src/midnight/sealed-secret-copy.js';
+import type { SealedProposal } from '../../../src/core/types.js';
+import { messageOf } from '../../../src/core/what-was-thrown.js';
+import { SECRET_COPY_CELLS } from '../../../src/midnight/on-chain-seal.js';
+import { refusedBeforeSending } from './hand-over.js';
+import { ownCopyAmong } from './own-copy-opened.js';
 import type { CreateVaultDoors } from './vault-doors.js';
-import { VaultStartOwed } from './vault-start-stops.js';
 import { readTheSecretBack, type RunSecret } from './vault-pool-opened.js';
-import { ownChainSecret, recordSecretsOf } from './vault-secret-to-spend.js';
 import { theVaultReadForItsStart } from './vault-read-here.js';
+import { ownChainSecret, recordSecretsOf } from './vault-secret-to-spend.js';
 import {
-  type StartRound,
-  type StartStanding,
-  ZERO_HEX,
   carriedOutWrittenDown,
   raiseMayStillLand,
-  standingNow
+  standingNow,
+  type StartRound,
+  type StartStanding,
+  ZERO_HEX
 } from './vault-start-steps.js';
-
-const HEX64 = /^[0-9a-f]{64}$/u;
+import { VaultStartOwed } from './vault-start-stops.js';
+import type { SecretRunOnTheWire } from './vault-worker-client.js';
 
 /** The summary each secret run's record is sealed with: setting a new vault up, or replacing its secret. */
 export const FIRST_SECRET_SUMMARY = 'Finish setting up a new vault';
@@ -48,12 +39,8 @@ export const NEW_SECRET_SUMMARY = "Replace the vault's secret";
 export const replacesNothing = (previous: string | undefined): boolean =>
   previous === undefined || /^0*$/u.test(previous);
 
-/**
- * A vault's secret run, as its record is sealed: its root, payee count and window, the commitment it replaces when it
- * replaces one, and every reader's sealed copy of the secret, never the secret or the run's nonce. Its public parts, the
- * nonce among them, go to the service only to write it down once the secret is set, when the call that set it has
- * disclosed every one of them.
- */
+/** A vault's secret run as its record is sealed: never the secret or the run's nonce; its public parts go to the service
+ * only once the call that set the secret has disclosed them all. */
 export const secretRunRound = (
   doors: CreateVaultDoors,
   vault: Hex,
@@ -73,6 +60,7 @@ export const secretRunRound = (
   return {
     what: first ? 'raising its first secret' : 'raising its new secret',
     called: first ? 'first secret run' : 'secret run',
+    raised: 'run',
     chainId: round.proposal,
     digest: round.payload,
     salt: round.salt,
@@ -126,23 +114,23 @@ interface StartRecordOpened {
 
 const copiesIn = (x: unknown): StartRecordOpened['copies'] | null => {
   if (!Array.isArray(x)) return null;
-  const copies = x.map((c: { reader?: unknown; parts?: unknown }) =>
-    typeof c?.reader === 'string' &&
-    HEX64.test(c.reader) &&
-    Array.isArray(c.parts) &&
-    c.parts.length === 4 &&
-    c.parts.every((p) => typeof p === 'string' && HEX64.test(p))
-      ? { reader: c.reader as Hex, parts: c.parts as Hex[] }
-      : null
-  );
-  return copies.every((c) => c !== null) ? (copies as { reader: Hex; parts: Hex[] }[]) : null;
+  const copies = x.map((c: { reader?: unknown; parts?: unknown }) => {
+    const parts = Array.isArray(c?.parts) ? c.parts.filter((p: unknown): p is Hex => typeof p === 'string') : [];
+    return typeof c?.reader === 'string' &&
+      HEX64.test(c.reader) &&
+      Array.isArray(c.parts) &&
+      c.parts.length === SECRET_COPY_CELLS &&
+      parts.length === SECRET_COPY_CELLS &&
+      parts.every((p) => HEX64.test(p))
+      ? { reader: c.reader, parts }
+      : null;
+  });
+  const whole = copies.filter((c) => c !== null);
+  return whole.length === copies.length ? whole : null;
 };
 
-/**
- * A record of one of a vault's start rounds, opened with the company's keys: its kind, its vault and, for a run, its
- * window, the commitment it replaces and its sealed copies. Null for a record this device cannot open, or whose
- * `previous` or copies are not of the shape a raise seals.
- */
+/** A record of a vault's start opened with the company's keys; null for one this device cannot open, or whose
+ * `previous` or copies are not of the shape a raise seals. */
 export const startRecordOpened = (keys: KeysHeld, rec: SealedProposal): StartRecordOpened | null => {
   try {
     const key = keyOf(keys, rec.keyEpoch);
@@ -174,50 +162,33 @@ export const startRecordOpened = (keys: KeysHeld, rec: SealedProposal): StartRec
       ...(body.again === undefined ? {} : { again: body.again as Hex })
     };
   } catch {
-    /* A record this device cannot open is no record of a start round to it: it is passed over, as one of another kind is. */
+    /* A record this device cannot open is passed over, as one of another kind is. */
     return null;
   }
 };
 
-/**
- * Every secret this device holds for the vault: the company's records' (oldest first), then this signer's own copy on
- * the chain of the secret whose copies were last all written, the one a replacement carries (`earlier`). Empty when
- * neither gives one; the run then names, when it is carried, that this device does not hold the secret it must
- * carry, and sends nothing.
- */
-export async function heldSecretsOf(
-  doors: Pick<CreateVaultDoors, 'me' | 'records'> & Partial<Pick<CreateVaultDoors, 'builder'>>,
-  vault: Hex
-): Promise<readonly Hex[]> {
-  const filed = await recordSecretsOf(doors, vault);
-  const own = await ownCopyLastWritten(doors, vault);
-  return own === null || filed.includes(own) ? filed : [...filed, own];
-}
-
 /** This signer's own copy on the chain of the secret whose copies were last all written; null when there is none here. */
-const ownCopyLastWritten = async (
-  doors: Partial<Pick<CreateVaultDoors, 'builder'>> & Pick<CreateVaultDoors, 'me' | 'records'>,
-  vault: Hex
-): Promise<Hex | null> => {
-  if (doors.builder?.ownChainCopy === undefined) return null;
+const ownCopyLastWritten = async (doors: CreateVaultDoors, vault: Hex): Promise<Hex | null> => {
+  if (doors.builder.ownChainCopy === undefined) return null;
   try {
-    const { view } = await theVaultReadForItsStart(doors as CreateVaultDoors, vault);
-    return view.state === undefined
-      ? null
-      : (await ownChainSecret(doors as CreateVaultDoors, vault, view.state, 'copies-written')).secret;
+    const { view } = await theVaultReadForItsStart(doors, vault);
+    return view.state === undefined ? null : (await ownChainSecret(doors, vault, view.state, 'copies-written')).secret;
   } catch {
     /* A chain that cannot be read gives no copy: the records' secrets stand alone, and the carry names what it lacks. */
     return null;
   }
 };
 
-/**
- * **THE SECRET A RUN SETS, AS THIS DEVICE OPENS IT FROM THE RUN'S OWN RECORD**: from this signer's own sealed copy
- * there, with the readers the record seals to and the commitment it replaces, and the secrets the company's records
- * hold for the vault, one of which a replacement carries. A record sealed before runs carried copies is a first
- * secret's, whose secret is read back from the company's records as before. Null when no copy is sealed to this
- * signer or theirs does not open: a run this device cannot approve. Any other failure is thrown.
- */
+/** Every secret this device holds for the vault: the records' (oldest first), then its own copy on the chain of the
+ * last secret whose copies were all written. Empty when neither gives one. */
+export async function heldSecretsOf(doors: CreateVaultDoors, vault: Hex): Promise<readonly Hex[]> {
+  const filed = await recordSecretsOf(doors, vault);
+  const own = await ownCopyLastWritten(doors, vault);
+  return own === null || filed.includes(own) ? filed : [...filed, own];
+}
+
+/** The secret a run sets, opened from this signer's own sealed copy in the run's record; a record with no copies is a
+ * first secret's, read back from the records. Null when this signer's copy is absent or does not open. */
 export async function runSecretOfTheRecord(
   doors: CreateVaultDoors,
   vault: Hex,
@@ -227,7 +198,7 @@ export async function runSecretOfTheRecord(
     if (!replacesNothing(opened.previous)) throw new Error("the run's record holds no sealed copy of its secret");
     return readTheSecretBack(doors, vault);
   }
-  const secret = ownCopyOpened(doors.me.companyKey, vault, opened.copies);
+  const secret = ownCopyAmong(doors.me, vault, opened.copies);
   if (secret === null) return null;
   return {
     secret,
@@ -250,9 +221,11 @@ async function proposalsChecked<T>(vault: Hex, step: () => Promise<T>): Promise<
   try {
     return await step();
   } catch (e) {
-    throw new VaultStartOwed(
-      vault,
-      `the company's proposals could not be checked against the chain, so no secret run was raised (${(e as Error)?.message ?? e}). Nothing was sent.`
+    throw refusedBeforeSending(
+      new VaultStartOwed(
+        vault,
+        `the company's proposals could not be checked against the chain, so no secret run was raised (${messageOf(e)}). Nothing was sent.`
+      )
     );
   }
 }
@@ -310,16 +283,8 @@ async function secretRecordsOpen(doors: CreateVaultDoors, vault: Hex) {
   });
 }
 
-/**
- * **A SECRET RUN RAISED BEFORE FOR THIS SECRET, STILL STANDING**: the window of a record of this vault and this secret
- * whose run the chain holds open in its window, raised after the last removal (`live`: nothing is raised, the press
- * carries on with that run, whichever run the chain lists first); or of one written down, never seen on the chain,
- * whose raise may still land (`raiseMayStillLand`), so the press sends it again under its own record instead of raising
- * a second run over a new window. One whose raise can no longer land, or that the chain shows landed and not standing,
- * is passed over and never withdrawn, whoever wrote it down: a new run is raised over a new window, so a signer who has
- * left cannot hold the vault's secret up by leaving a record behind. Null when none stands. `onChain` is the run the
- * chain reports, left as it is.
- */
+/** A run raised before for this secret that still stands, open on the chain (`live`) or still able to land; null when
+ * none does. One that can no longer land is passed over, never withdrawn, so a signer who left holds nothing up. */
 export async function secretRunStillStanding(
   doors: CreateVaultDoors,
   vault: Hex,
@@ -338,7 +303,7 @@ export async function secretRunStillStanding(
   } catch (e) {
     throw new VaultStartOwed(
       vault,
-      `the company's proposals could not be read, so raising its ${first ? 'first' : 'new'} secret was not sent (${(e as Error)?.message ?? e}).`
+      `the company's proposals could not be read, so raising its ${first ? 'first' : 'new'} secret was not sent (${messageOf(e)}).`
     );
   }
   for (const { rec, window } of open) {
@@ -357,18 +322,13 @@ export async function secretRunStillStanding(
     if (rec.raisedAt || String(rec.chainId).toLowerCase() === onChain?.toLowerCase()) continue;
     const heldNow = async (): Promise<boolean> =>
       landedOrSet(await standingNow(doors, vault, secret), String(rec.chainId));
-    if (await raiseMayStillLand(doors, vault, rec, called, heldNow)) return { window, live: false };
+    if (await raiseMayStillLand(doors, vault, rec, { called, raised: 'run' }, heldNow)) return { window, live: false };
   }
   return null;
 }
 
-/**
- * **NO FRESH SECRET OVER ANOTHER SIGNER'S RUN THAT MAY STILL SET ONE.** Before a run is raised, each open record of a
- * run for this vault that seals a copy to this signer, for a secret other than `secret`, is opened from that copy and
- * read on the chain: one the chain holds open in its window, raised after the last removal, or one whose raise may
- * still land, refuses the raise and names it, so the signers approve that run instead of racing it. Cleared when that
- * run is carried, when its window closes, or when its raise can no longer land (`raiseByOf`): it is then passed over.
- */
+/** Refuses a fresh secret while another signer's run for another secret is open on the chain or may still land, so the
+ * signers approve that run instead of racing it. @throws VaultStartOwed naming that run */
 export async function noOtherRunStanding(
   doors: CreateVaultDoors,
   vault: Hex,
@@ -380,9 +340,11 @@ export async function noOtherRunStanding(
   try {
     open = await secretRecordsOpen(doors, vault);
   } catch (e) {
-    throw new VaultStartOwed(
-      vault,
-      `the company's proposals could not be read, so no secret run was raised (${(e as Error)?.message ?? e}). Nothing was sent.`
+    throw refusedBeforeSending(
+      new VaultStartOwed(
+        vault,
+        `the company's proposals could not be read, so no secret run was raised (${messageOf(e)}). Nothing was sent.`
+      )
     );
   }
   for (const { rec, opened, window } of open) {
@@ -395,14 +357,16 @@ export async function noOtherRunStanding(
     const landed = s.landed.some((x) => x.toLowerCase() === String(rec.chainId).toLowerCase());
     const until = new Date(Number(window.closesAt) * 1000).toISOString();
     if (landed && runLive(s.run)) {
-      throw new VaultStartOwed(
-        vault,
-        `the company's proposals hold ${rec.id}, another run setting a new secret for this vault, open on the ` +
-          `chain until ${until}, so no other is raised beside it. Nothing was sent. Approve or carry that one; once it is carried, or its ` +
-          'time has passed, pressing again raises this one.'
+      throw refusedBeforeSending(
+        new VaultStartOwed(
+          vault,
+          `the company's proposals hold ${rec.id}, another run setting a new secret for this vault, open on the ` +
+            `chain until ${until}, so no other is raised beside it. Nothing was sent. Approve or carry that one; once it is carried, or its ` +
+            'time has passed, pressing again raises this one.'
+        )
       );
     }
-    const raiseBy = raiseByOf(rec.createdAt);
+    const raiseBy = raiseByOf(rec.createdAt, 'run');
     if (!landed && raiseMayStillLandAt(raiseBy, nowMs)) {
       throw new VaultStartOwed(
         vault,
@@ -415,15 +379,9 @@ export async function noOtherRunStanding(
 }
 
 /**
- * **THE VAULT'S SECRET RUN, WRITTEN DOWN AS CARRIED OUT ONCE THE CHAIN SHOWS THE VAULT TAKES MONEY UNDER ITS SECRET**:
- * the secret set and every signer's sealed copy written, so a run whose copies are still owed is never written down as
- * done. Each record the company's proposals still hold open that this device opens to a secret run of this vault, over
- * a window whose run for the secret the vault now holds has the record's identity, is asked of the service as carried
- * out, with the run's public parts, which the service makes the run again from and checks against its own read of the
- * vault. A record the service refuses (a run raised for the same secret over another window, still open or run out)
- * does not stop the others being asked; a record of the same secret passed over for a new window is closed with them,
- * as the service finds the vault holding the secret it names. Null when every one was written down or none is open; otherwise a sentence
- * naming each that was not, and why.
+ * Each open record of this vault's secret run written down as carried out, once the chain shows the vault takes money
+ * under its secret with every copy written; one the service refuses does not stop the others.
+ * @returns null when all were written down or none is open, else a sentence naming each that was not
  */
 export async function secretWrittenDown(
   doors: CreateVaultDoors,
@@ -440,7 +398,7 @@ export async function secretWrittenDown(
   } catch (e) {
     return (
       `The vault's ${first ? 'first secret run' : 'secret run'} is carried out on the chain, and the company's proposals could not be read to write it down: ` +
-      `${String((e as Error)?.message ?? e).replace(/\.$/u, '')}. Pressing again writes it down.`
+      `${messageOf(e).replace(/\.$/u, '')}. Pressing again writes it down.`
     );
   }
   const refused: string[] = [];

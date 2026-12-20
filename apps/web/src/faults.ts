@@ -1,10 +1,4 @@
-/*
- * A MISTAKE IN THIS APPLICATION'S OWN CODE, never something the person did:
- * a screen shown where what it needs was not provided, or a shared step that
- * answered in a way it promises it never does. Each carries a code a person
- * can read out from the browser's console and report; the code names the
- * place, and is not wording.
- */
+/* A mistake in this application's own code, never the person's: each carries a code to read out from the console, naming the place. */
 export const FAULT = {
   noSession: 'web-1-no-session',
   noVisitor: 'web-2-no-visitor',
@@ -24,7 +18,9 @@ export const FAULT = {
   policyReadReadsNothingElse: 'web-17-policy-read-reads-nothing-else',
   directoryWithNoKeysHere: 'web-19-directory-with-no-keys-here',
   readerHoldsNoSeat: 'web-20-reader-holds-no-seat',
-  judgeAskedAnotherCompany: 'web-21-judge-asked-another-company'
+  judgeAskedAnotherCompany: 'web-21-judge-asked-another-company',
+  pageListNotSelfNamed: 'web-22-page-list-not-self-named',
+  serviceAnsweredNoAccount: 'web-23-service-answered-no-account'
 } as const;
 
 export type FaultCode = (typeof FAULT)[keyof typeof FAULT];

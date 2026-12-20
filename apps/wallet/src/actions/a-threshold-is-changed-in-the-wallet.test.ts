@@ -12,6 +12,7 @@ import { MidnightCommitments } from '../../../../src/midnight/commitments.js';
 import { aWorkerAnswering } from '../../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
 import { holdersAdopting } from '../../../../src/testing/account-holders-adopting.js';
 import { acmeAccountOf } from '../../../../src/testing/acme-account-of-signers.js';
+import { aServedProposal } from '../../../../src/testing/sealed-records.js';
 import {
   ACCOUNT,
   aChainServing,
@@ -84,13 +85,16 @@ vi.mock('./upkeep.js', async (real) => {
           await company.reach(c);
         }
       }
-    }),
-    anchorDirectoryDoorIn: (r: { accountId: string }, handed: { over: boolean }) => async () => {
-      handed.over = true;
-      t.anchored.push(r.accountId);
-    }
+    })
   };
 });
+vi.mock('./upkeep-anchor-doors.js', async (real) => ({
+  ...(await real<object>()),
+  anchorDirectoryDoorIn: (r: { accountId: string }, handed: { over: boolean }) => async () => {
+    handed.over = true;
+    t.anchored.push(r.accountId);
+  }
+}));
 
 const { changeThresholdAction, ThresholdRefused } = await import('./change-threshold.js');
 const { approveProposalAction } = await import('./approve-proposal.js');
@@ -317,6 +321,20 @@ describe("THE COMPANY'S THRESHOLD IS RAISED IN THE WALLET, AND CARRIED OUT AT IT
     ]);
   });
 
+  it('a change past its deadline is neither approved nor carried out, and nothing is handed on', async () => {
+    company.approvals = 2;
+    t.opened = { chainId: CHAIN_ID, governance: { kind: 'threshold', threshold: '3' } };
+    const approve = intent('approve-proposal', { ...BASE, proposal: 'prp_1', kind: 'threshold', threshold: '3' });
+    for (const approvals of [1, 2]) {
+      t.chain[CHAIN_ID] = { held: 'open', approvals, needed: 2, raisedAt: 1, expired: true };
+      /* RED WHEN: a change the account will never carry out is approved, or carried out at its bar, for a fee. */
+      expect((await refusalOf(run(approveProposalAction(reach()), approve, ctxOf(approve).ctx))).key).toBe(
+        'act.change-threshold.why.expired'
+      );
+    }
+    expect(t.onDevice).toEqual([]);
+  });
+
   it('a proposal under the name the page gave that changes anything else is not approved', async () => {
     t.chain[CHAIN_ID] = { held: 'open', approvals: 1, needed: 2, raisedAt: 1 };
     company.approvals = 2;
@@ -356,7 +374,7 @@ describe('A THRESHOLD CHANGE THAT BREAKS A RULE IS REFUSED BEFORE ANYTHING IS BU
     expect(refused.says).toMatch(/its runs need 4 approvals and 3 signers/u);
     /* RED WHEN: the refusal does not name the run whose withdrawal or raise again resolves it. */
     expect(refused.says).toContain(`removed since run ${RUN} was raised`);
-    company.proposals = [{ id: 'prp_run', chainId: RUN, accountId: 'acc_1', status: 'open' }];
+    company.proposals = [aServedProposal('acc_1', 'prp_run', { chainId: RUN })];
     expect((await refusalOf(run(changeThresholdAction(reach()), i, ctxOf(i).ctx))).says).toContain(
       `run prp_run (${RUN}) was raised`
     );

@@ -5,9 +5,13 @@ import { describe, expect, it } from 'vitest';
 import { saysNothingWasSent } from '../core/jobs.js';
 import type { FeeSponsor } from '../midnight/ledger.js';
 import type { CustomerWallet } from '../midnight/providers.js';
+import { theCompiledAccount } from '../testing/account-providers-a-test-hands.js';
+import { callsIn } from './a-transaction-the-ledger-built.test-support.js';
 import { ContractBook } from './account-contract.js';
 import { chainLedger } from './chain.js';
 import type { Deployment } from './deployment.js';
+
+const COMPILED = await theCompiledAccount();
 
 const DEPLOYMENT: Deployment = {
   network: NETWORK,
@@ -43,11 +47,13 @@ const customer: CustomerWallet = {
 const ledgerTelling = (log: string[]) =>
   chainLedger(DEPLOYMENT, new ContractBook(async () => null, 'chain'), {
     maintenanceAuthority: { kind: 'unmaintainable' },
-    compiled: {},
+    compiled: COMPILED,
     customer,
     sponsor: payerTelling(log),
     storagePassword: () => Promise.resolve('not-a-secret: a test literal')
   });
+
+const VAULT = 'cc'.repeat(32);
 
 describe("A SEND'S START IS TOLD WHEN ITS WRITE LEAVES THE FEE PAYER'S QUEUE", () => {
   it('a send queued behind another write is told it starts only once that write is done, before its own check', async () => {
@@ -59,7 +65,7 @@ describe("A SEND'S START IS TOLD WHEN ITS WRITE LEAVES THE FEE PAYER'S QUEUE", (
       log.push(`${what} checked`);
       return `${what} is refused by its check here`;
     };
-    const read = (bytes: Uint8Array) => Promise.resolve(bytes);
+    const read = () => Promise.resolve(callsIn([[VAULT, 'start']]));
     const first = ledger
       .sendVault(
         'acc_1',
@@ -103,7 +109,7 @@ describe("A SEND'S START IS TOLD WHEN ITS WRITE LEAVES THE FEE PAYER'S QUEUE", (
         log.push('checked');
         return null;
       },
-      (bytes) => Promise.resolve(bytes),
+      () => Promise.resolve(callsIn([[VAULT, 'start']])),
       { started: () => Promise.reject(new Error('another request took this send over')) }
     );
     /* RED WHEN: the write goes on after its claim could not be renewed. */

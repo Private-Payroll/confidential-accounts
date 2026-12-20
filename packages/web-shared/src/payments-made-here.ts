@@ -1,22 +1,8 @@
-/**
- * **AN APPROVED LEG'S PAYMENTS, AND WHO IT HAS PAID, MADE ON A SIGNER'S DEVICE
- * FROM THE COMPANY'S RECORDS IT OPENED.**
- *
- * What a vault is handed to pay one approved leg - every payee's leaf, nonce,
- * blinding and path - is worked out here from the leg's own record, the state
- * the founding seat signed and the proposal as this device opens it, and is
- * offered only when its leaves are the recorded ones and rebuild the identity
- * the chain opened the proposal under (`assemblePrivatePayments`). Who the leg has
- * paid is read off the account's own record of completed payments, through the
- * read this device is given, and reported against those same leaves.
- */
-import { refusedForItsKey } from './vault-page-doors.js';
+/** An approved leg's payments, and who it has paid, made on a signer's device from the company's records it opened. */
+
 import { keyOf, type KeysHeld } from '../../../src/core/company-key.js';
-import { vouchedRefusal, type Vouched } from '../../../src/midnight/record-tree.js';
-import { fromHex, parseCanonical, toHex, unseal, type Hex, type Sealed } from '../../../src/core/crypto.js';
-import { openRecord } from '../../../src/core/sealed-records.js';
-import type { StateChange, PaymentsAmong } from '../../../src/core/ledger.js';
-import type { PayrollRun, RunLeg, SealedProposal } from '../../../src/core/types.js';
+import { fromHex, type Hex, parseCanonical, type Sealed, toHex, unseal } from '../../../src/core/crypto.js';
+import type { PaymentsAmong, StateChange } from '../../../src/core/ledger.js';
 import {
   assetOfLeg,
   legChoiceOf,
@@ -25,20 +11,33 @@ import {
   payRecordsOf,
   raisedLegOf
 } from '../../../src/core/run-legs.js';
+import { openRecord } from '../../../src/core/sealed-records.js';
+import type { PayrollRun, RunLeg, SealedProposal } from '../../../src/core/types.js';
+import { messageOf } from '../../../src/core/what-was-thrown.js';
 import {
   buildRetryRun,
   buildRun,
-  rootOfPayments,
   type DetailsOfKind,
-  type PaymentFacts
+  type PaymentFacts,
+  rootOfPayments
 } from '../../../src/midnight/payout-tree.js';
 import {
   assemblePrivatePayments,
   type PrivatePaymentOrderOnTheWire
 } from '../../../src/midnight/private-payment-wire.js';
-import { runPayments, type RunInputs, type RunPayments, type RunWindow } from '../../../src/midnight/run-status.js';
-import { openedRunHere, proposalsListedHere, signedStateHere, type CompanyRecordsHere } from './run-rebuilt-here.js';
-import { NotMadeHere, type LegNamed } from './material-made-here.js';
+import { type Vouched, vouchedRefusal } from '../../../src/midnight/record-tree.js';
+import { type PayRecord, payRecordNonceOf } from '../../../src/midnight/run-keys.js';
+import { type RunInputs, type RunPayments, runPayments, type RunWindow } from '../../../src/midnight/run-status.js';
+import { type LegNamed, NotMadeHere } from './material-made-here.js';
+import { paymentsReadFor } from './payments-read-here.js';
+import {
+  type CompanyRecordsHere,
+  openedRunHere,
+  payKeyAt,
+  payKeysHere,
+  proposalsListedHere
+} from './run-rebuilt-here.js';
+import { refusedForItsKey } from './vault-page-doors.js';
 
 /** What paying a leg is made with on this device: the vault's and the account's own circuits, and a read of the chain. */
 export interface PaymentsHereDeps {
@@ -58,9 +57,8 @@ export interface PaymentsHereDeps {
 }
 
 /**
- * A raised round of the company, opened here: its identity, salt and vault.
- * The approvals its run needs are not read here but from the run's own record,
- * the one the approving devices rebuild the proposal from.
+ * A raised round of the company opened here: its identity, salt and vault. The approvals its run needs are read from
+ * the run's own record, the one approving devices rebuild the proposal from.
  */
 interface RoundHere {
   readonly chainId: Hex;
@@ -113,9 +111,8 @@ const roundOf = async (
 };
 
 /**
- * The identity a round over `leaves` in `window` would have, under a raised
- * round's vault and salt, at `required`: the approvals the run's record says
- * the leg or retry was raised needing.
+ * The identity a round over `leaves` in `window` would have under a raised round's vault and salt, at `required`: the
+ * approvals the run's record says the leg or retry was raised needing.
  */
 const idFromFor =
   (deps: PaymentsHereDeps, round: RoundHere, required: bigint, facts: readonly PaymentFacts[], leg: RunLeg) =>
@@ -148,23 +145,23 @@ const raisedLeg = async (
   return { run, leg, payout };
 };
 
-/** The leg built again here from its record and the state the founding seat signed. */
-const builtAgain = async (
-  records: CompanyRecordsHere,
+/** The leg built again here from its record, under the pay key of the epoch it was raised under. */
+const builtAgain = (
   accountId: string,
-  viewingKey: KeysHeld,
   deps: PaymentsHereDeps,
   run: PayrollRun,
-  leg: RunLeg
+  leg: RunLeg,
+  payKeys: readonly (Hex | null)[]
 ) => {
   const payout = run.payout![leg]!;
-  const state = await signedStateHere(records, accountId, viewingKey);
   return buildRun(
-    [...state.seeds],
-    { accountId, runId: payout.runId, epoch: payout.epoch },
+    { accountId, runId: payout.runId, payKeyEpoch: payout.payKeyEpoch },
     [...payout.facts],
     deps.detailsOf,
-    { key: state.payKey as Hex, records: [...(payout.records ?? payRecordsOf(run, legEmployees(run, leg)))] },
+    {
+      key: payKeyAt(payKeys, payout.payKeyEpoch),
+      records: [...(payout.records ?? payRecordsOf(run, legEmployees(run, leg)))]
+    },
     assetOfLeg(leg)
   );
 };
@@ -172,10 +169,45 @@ const builtAgain = async (
 const NOTHING_TO_PAY =
   'This run has no round on the chain a vault can pay yet. It is paid once it has been raised and approved.';
 
+const hexOf = (b: Uint8Array): string => toHex(b).toLowerCase();
+
 /**
- * **WHAT A VAULT IS HANDED TO PAY ONE APPROVED LEG**, or, naming the proposal a
- * retry on it was raised as, that retry and nobody else. Refused unless the
- * leg built again here is the one its signers approved.
+ * Refuses to pay anybody whose payment for the month the account, or the account it replaces, records under any epoch's
+ * pay key, as the person's own wallet reads it; a person already paid by this leg or retry is passed over.
+ */
+async function refusePayingAgain(
+  records: CompanyRecordsHere,
+  payKeys: readonly Hex[],
+  round: { readonly leaves: readonly Hex[]; readonly records: readonly PayRecord[] }
+): Promise<void> {
+  const { paidOnceOf, paidMovementOf } = records.payments;
+  const people = round.leaves.map((leaf, j) => ({
+    mark: hexOf(paidMovementOf(fromHex(leaf))),
+    entries: payKeys.map((_, e) =>
+      hexOf(paidOnceOf(fromHex(payRecordNonceOf(payKeyAt(payKeys, e), round.records[j]!))))
+    ),
+    month: round.records[j]!.month
+  }));
+  const asked = [...new Set(people.flatMap((p) => [p.mark, ...p.entries]))];
+  const held = new Set<string>();
+  try {
+    const read = await paymentsReadFor(records.payments, asked);
+    for (const e of [...(read?.held ?? []), ...(read?.heldBefore ?? [])]) held.add(e.toLowerCase());
+  } catch (e) {
+    throw new NotMadeHere(
+      `Your wallet could not read whether the people on this run were already paid (${messageOf(e)}). Try again in a minute.`
+    );
+  }
+  const again = people.find((p) => !held.has(p.mark) && p.entries.some((e) => held.has(e)));
+  if (again !== undefined)
+    throw new NotMadeHere(
+      `This run pays somebody already recorded as paid for ${again.month}, so it is not paid again.`
+    );
+}
+
+/**
+ * What a vault is handed to pay one approved leg, or only the retry raised as the proposal `retry` names; refused
+ * unless the leg built again here is the one its signers approved.
  */
 export async function privatePaymentsHere(
   records: CompanyRecordsHere,
@@ -190,13 +222,8 @@ export async function privatePaymentsHere(
 }
 
 /**
- * **ONE APPROVED LEG, OR ONE RETRY ON IT, AS THE DEVICE THAT PAYS IT OPENS
- * IT**: what the vault is handed (`privatePaymentsHere`), with the company's
- * name for the proposal it was raised as. The order carries the approvals the
- * leg or the retry was raised needing, as the run's own record holds them -
- * the ones its identity on the chain was made again with here, and the ones
- * the vault's payment and the run's charge make it again with. What a run is
- * charged to its period with, before it is paid.
+ * One approved leg, or one retry on it, as the paying device opens it: the vault's order, carrying the approvals the
+ * run's record says it was raised needing, with the company's name for its proposal; what a run is charged with.
  */
 export async function legToPayHere(
   records: CompanyRecordsHere,
@@ -225,7 +252,8 @@ export async function legToPayHere(
   if (proposalId === undefined) throw new NotMadeHere(NOTHING_TO_PAY);
   const round = await roundOf(records, accountId, proposalId, viewingKey);
   if (round === null || round.raisedAt === undefined) throw new NotMadeHere(NOTHING_TO_PAY);
-  const whole = await builtAgain(records, accountId, viewingKey, deps, run, leg);
+  const { payKeys } = await payKeysHere(records, accountId, viewingKey);
+  const whole = builtAgain(accountId, deps, run, leg, payKeys);
   const shape =
     entry === undefined
       ? {
@@ -246,7 +274,7 @@ export async function legToPayHere(
   /* The approvals the leg, or the retry, was raised needing, as the run's own record holds them. */
   const required = (entry === undefined ? payout.required : entry.required) ?? 0n;
   /* A retry is paid over a tree of its own, of only the people it names, each at the leaf the leg gave them. */
-  const leaves = indices === undefined ? [...payout.leaves] : indices.map((i) => payout.leaves[i]!);
+  const leaves = entry === undefined ? [...payout.leaves] : [...entry.leaves];
   const facts = indices === undefined ? payout.facts : indices.map((i) => payout.facts[i]!);
   const paid = await deps.paidAmong(leaves);
   const assembled = assemblePrivatePayments({
@@ -254,12 +282,24 @@ export async function legToPayHere(
     leaves,
     window: { from: shape.opensAt, until: shape.closesAt },
     idFrom: idFromFor(deps, round, required, facts, leg),
-    built: indices === undefined ? whole : buildRetryRun(whole, indices),
+    built:
+      entry === undefined
+        ? whole
+        : buildRetryRun(whole, [...entry.originalIndices], {
+            payKeyEpoch: entry.payKeyEpoch,
+            key: payKeyAt(payKeys, entry.payKeyEpoch),
+            detailsOf: deps.detailsOf
+          }),
     facts,
     paid: paid?.known === true ? new Set(paid.paid) : null,
     ...(indices === undefined ? {} : { indices })
   });
   if ('refusal' in assembled) throw new NotMadeHere(assembled.refusal.replace(/ Nothing was sent\.$/u, ''));
+  const legRecords = payout.records ?? payRecordsOf(run, legEmployees(run, leg));
+  await refusePayingAgain(records, payKeys, {
+    leaves,
+    records: indices === undefined ? legRecords : indices.map((i) => legRecords[i]!)
+  });
   /* The vault's payment and the run's charge each make the proposal's identity again with the approvals it was raised needing. */
   return {
     order: required === 0n ? assembled.order : { ...assembled.order, required: required.toString() },
@@ -269,9 +309,8 @@ export async function legToPayHere(
 }
 
 /**
- * **WHO ONE RAISED LEG HAS PAID AND WHO IT STILL OWES**, over the leg's own
- * leaves and only when they rebuild the identity the chain opened its round
- * under, with every other attempt at the leg that can still pay somebody.
+ * Who one raised leg has paid and still owes, over its own leaves and only when they rebuild the identity the chain
+ * opened its round under, with every other attempt at the leg that can still pay somebody.
  */
 export async function paymentViewHere(
   records: CompanyRecordsHere,

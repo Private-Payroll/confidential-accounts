@@ -2,13 +2,13 @@
 import { type CompanyLabel, readCompanyLabel } from 'midnight-identity/profile/company-label';
 
 import { type SavedCreation, withCreation } from '../../../../packages/web-shared/src/keyring-blob.js';
-import { type Hex, unwrapKey } from '../../../../src/core/crypto.js';
+import type { AccountStartCommitments } from '../../../../src/core/company-founding.js';
+import { type Hex, HEX64, unwrapKey } from '../../../../src/core/crypto.js';
 import { foundingStateRefusal, openStateRecord } from '../../../../src/core/founding-state.js';
+import type { StateBlinding } from '../../../../src/core/types.js';
 import { type FoundingSeat, foundingSeatOf } from '../keyring/founding-seat.js';
 import { pinnedFor } from './company-pin.js';
 import { type StepContext, StepRefused, type Words } from './definition.js';
-
-const HEX64 = /^[0-9a-f]{64}$/u;
 
 /** The words of a finishing step's refusal. */
 export const why = (key: string, values?: Readonly<Record<string, string | number>>): Words => ({
@@ -25,10 +25,8 @@ export interface Found {
   readonly label: CompanyLabel;
   readonly seat: FoundingSeat;
   readonly payRecordKey: Hex;
-  /** The company's key at its founding epoch, opened with the founding seat: what the pay-record key's proposal is sealed under. */
-  readonly companyKey: Hex;
-  /** The founding seat's id in the company's roster: who the proposal says raised it. */
-  readonly signerId: string;
+  /** What the account's constructor takes from the company's first state. */
+  readonly start: AccountStartCommitments;
   creation: SavedCreation;
 }
 
@@ -73,18 +71,27 @@ export async function foundingRead(ctx: StepContext, asked: string): Promise<Fou
   const wrapped =
     founding.account.wrappedKeys.find((w) => w.signerId === founding.seat.signerId) ?? refuse('state-not-signed');
   let payRecordKey: string;
-  let companyKey: Hex;
+  let blinding: StateBlinding;
   try {
-    companyKey = unwrapKey(wrapped, seat.wrappingSecret) as Hex;
-    payRecordKey = String(openStateRecord(founding.state, companyKey).blinding.payRecordKey ?? '');
+    blinding = openStateRecord(founding.state, unwrapKey(wrapped, seat.wrappingSecret) as Hex).blinding;
+    payRecordKey = String(blinding.payRecordKey ?? '');
   } catch {
     return refuse('state-not-signed');
   }
   if (!HEX64.test(payRecordKey)) refuse('no-pay-record-key');
+  if (!HEX64.test(String(blinding.assetBlinding))) refuse('no-asset-blinding');
+  const { accountStartOf } = await import('../../../../src/midnight/commitments.js');
+  const start = accountStartOf(blinding);
   if (aside !== undefined) {
     const takenUp = creation;
     await ctx.keyring.keep((k) => withCreation(k, takenUp));
     creation = takenUp;
   }
-  return { label, seat, payRecordKey: payRecordKey as Hex, companyKey, signerId: founding.seat.signerId, creation };
+  return {
+    label,
+    seat,
+    payRecordKey: payRecordKey as Hex,
+    start,
+    creation
+  };
 }

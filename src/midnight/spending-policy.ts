@@ -1,35 +1,13 @@
-/**
- * A VAULT'S SPENDING POLICY, AS A SIGNER'S DEVICE HOLDS IT.
- *
- * A company can set, per vault and token, four bands - each a ceiling on a
- * run's total and the approvals a run of that size needs - and a limit on what
- * the vault may pay in one period. The chain holds only a commitment to the
- * policy, under a key it derives from the vault and the token's blinded key,
- * and a marker that the vault is under a policy. The opening stays with the
- * signers.
- *
- * Each run is charged to its period once, by `clearRun`, after it is approved
- * and once its window has opened. A vault under a policy pays only runs that
- * were charged; a vault with no policy is paid as before, at its approvals and
- * with no limit.
- *
- * Every derivation here is the contract's own circuit, called and never written
- * a second way: a device that derived a policy's commitment or a period's key
- * differently would hold an opening the chain does not accept.
- */
+/** A vault's spending policy as a signer's device works it out, through the contract's own circuits only. */
 import { pureCircuits } from '../../contracts/managed/contract/index.js';
 import type { PolicyOpening } from '../../contracts/src/witnesses.js';
-import { toHex, fromHex, type Hex } from '../core/crypto.js';
-import { POLICY_BANDS, periodOf, periodWindowOf, refuseAnUnusablePolicy } from './spending-policy-record.js';
+import { fromHex, type Hex, toHex } from '../core/crypto.js';
+import { periodOf, periodWindowOf, POLICY_BANDS, refuseAnUnusablePolicy } from './spending-policy-record.js';
 
-export type { PolicyOpening, PolicyBand } from '../../contracts/src/witnesses.js';
+export type { PolicyBand, PolicyOpening } from '../../contracts/src/witnesses.js';
 
-/*
- * How many bands a policy has, what a policy must be for the contract to open
- * it, and where its periods fall: said once, beside the record that keeps it,
- * where a page that loads no contract reads them too.
- */
-export { POLICY_BANDS, periodOf, periodWindowOf, refuseAnUnusablePolicy };
+// Re-exported for the devices that load the contract; a page that loads none reads them from the record module.
+export { periodOf, periodWindowOf, POLICY_BANDS, refuseAnUnusablePolicy };
 
 /** What the chain stores for a policy: its terms committed under its blinding. */
 export const policyCommitmentOf = (policy: PolicyOpening): Hex => {
@@ -52,9 +30,8 @@ export const policyOnKeyOf = (vault: Hex): Hex => toHex(pureCircuits.policyOnKey
 export const policyBarKey = (): Hex => toHex(pureCircuits.policyBarKey());
 
 /**
- * The approvals a run of `total` needs under `policy`: the first band whose
- * ceiling it fits. Throws for a total above every band: such a run can be
- * raised, but `clearRun` refuses to charge it.
+ * The approvals a run of `total` needs under `policy`: the first band whose ceiling it fits.
+ * @throws for a total above every band, which `clearRun` refuses to charge.
  */
 export const requiredFor = (policy: PolicyOpening, total: bigint): bigint => {
   refuseAnUnusablePolicy(policy);
@@ -64,11 +41,3 @@ export const requiredFor = (policy: PolicyOpening, total: bigint): bigint => {
 /** Where the chain keeps what `vault` has been charged in `period` under this policy. */
 export const periodKeyOf = (policyKey: Hex, commitment: Hex, period: bigint): Hex =>
   toHex(pureCircuits.periodKeyOf(fromHex(policyKey), fromHex(commitment), period));
-
-/**
- * The commitment the chain holds for a period's running total. A device that
- * knows what it has charged compares this with the stored value before it
- * charges another run.
- */
-export const periodTotalOf = (policy: PolicyOpening, period: bigint, total: bigint): Hex =>
-  toHex(pureCircuits.periodTotalOf(total, pureCircuits.periodBlindingOf(policy.blinding, period)));

@@ -1,15 +1,11 @@
-/**
- * **THE PAGE'S ONE FETCH OF THE SERVICE, AND ITS TWO FORMS.** `api` turns an answer into a value or a refusal a screen
- * can tell apart, and tells the sign-in when the service ended it; `serviceAnswered`, the quiet form, gives every status
- * back with its body and tells the sign-in nothing. Both are one fetch (`pageFetch`): to this product's own server only,
- * saying who the tab was prepared for, and a request that got no answer is `ServiceNotReached`. The browser's fetch is
- * stood in for.
- */
+/* The page's one fetch of the service and its two forms: `api` turns an answer into a value or a refusal a screen can
+ * tell apart, `serviceAnswered` gives every status back; the browser's fetch is stood in for. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ServiceNotReached } from './hand-over.js';
-import { api, AuthError, serviceAnswered, theSignInIsHeldBy } from './service-transport.js';
-import { personAnsweredOnPage } from './person-on-page.js';
+
 import { invitationOnPage, walletCallsOnPage } from './asks-on-page.js';
+import { ServiceNotReached } from './hand-over.js';
+import { personAnsweredOnPage } from './person-on-page.js';
+import { api, AuthError, serviceAnswered, ServiceRefused, theSignInIsHeldBy } from './service-transport.js';
 
 const t = {
   sent: [] as { path: string; init: RequestInit }[],
@@ -37,8 +33,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const header = (i: number, name: string): string | undefined =>
-  (t.sent[i]!.init.headers as Record<string, string>)[name];
+const header = (i: number, name: string): string | undefined => {
+  const named: unknown = t.sent[i]!.init.headers === undefined ? undefined : Reflect.get(t.sent[i]!.init.headers, name);
+  return typeof named === 'string' ? named : undefined;
+};
 
 describe('the quiet form', () => {
   it('names the person its caller names, with the sign-in cookie, and gives the status and body back', async () => {
@@ -82,6 +80,22 @@ describe("the page's api, on the same fetch", () => {
     t.answer = () => Promise.resolve(new Response(JSON.stringify({ error: 'no session' }), { status: 401 }));
     await expect(api('/api/me')).rejects.toBeInstanceOf(AuthError);
     expect(t.lost).toEqual(['no-session']);
+  });
+
+  it("keeps the service's own mark that nothing was sent on a refusal, and gives none where the body has none", async () => {
+    t.answer = () =>
+      Promise.resolve(new Response(JSON.stringify({ error: 'refused', nothingWasSent: true }), { status: 422 }));
+    /* RED WHEN: a refusal the service marked as sending nothing reaches the page without the mark. */
+    await expect(api('/api/accounts/c1/proposals', { method: 'POST', body: '{}' })).rejects.toMatchObject({
+      nothingWasSent: true
+    });
+    t.answer = () =>
+      Promise.resolve(new Response(JSON.stringify({ error: 'refused. Nothing was sent.' }), { status: 422 }));
+    const unmarked: unknown = await api('/api/accounts/c1/proposals', { method: 'POST', body: '{}' }).catch(
+      (e: unknown) => e
+    );
+    expect(unmarked).toBeInstanceOf(ServiceRefused);
+    expect(Reflect.get(Object(unmarked), 'nothingWasSent')).toBeUndefined();
   });
 
   it("refuses a read that got no answer as ServiceNotReached, once, as it refused the browser's own failure before", async () => {

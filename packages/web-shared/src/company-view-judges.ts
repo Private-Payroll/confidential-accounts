@@ -1,19 +1,14 @@
 /**
- * **WHAT THE JUDGES READ A COMPANY THROUGH, AND THE ONE ORDER IN WHICH WHAT IS BUILT ON ITS DIRECTORY IS BUILT.** A
- * judge reads a company's account, directory, lists, read grants, who holds it on the chain and what its records
- * anchor through `JudgeReads`, over the company's view (company-view.ts), so every judge of one step or one screen
- * shares one read of each.
- *
- * What is built on the directory's filings is built in one order, each part resting on the one before: the directory
- * with an empty roster (read only to open the company's keys), the company's keys, the roster, then the directory with
- * the roster and its judge (`inOrder`). In a view each is built once, and forgotten with the filings.
+ * What the judges read a company through, over its one view so every judge of a step or screen shares each read, and
+ * the one order in which what rests on its directory is built (`inOrder`).
  */
 import type { AccountHoldersRead } from 'midnight-identity/profile/records-key';
 import type { WalletIndexer } from 'midnight-identity/profile/unlock';
+
 import type { Account } from '../../../src/core/types.js';
 import type { RecordsAsked } from '../../../src/midnight/records-held.js';
-import type { DirectoryFiling } from '../../../src/midnight/seat-directory.js';
 import type { SealedCompanyRecord } from '../../../src/midnight/sealed-record-wire.js';
+import type { DirectoryFiling } from '../../../src/midnight/seat-directory.js';
 import type { CompanyKeyHere } from './company-key-here.js';
 import type { CompanyView, HeldReader } from './company-view.js';
 import type { AnchorsOnChain } from './governed-call-builder.js';
@@ -25,10 +20,10 @@ import { heldFor, recordsHeldHere } from './records-held-here.js';
 import type { ListKind } from './records-source.js';
 import type { TreeKept } from './tree-kept-here.js';
 import {
-  directoryHere,
-  directoryJudge,
   type DirectoryBelieved,
+  directoryHere,
   type DirectoryHereDeps,
+  directoryJudge,
   type DirectoryRead,
   type RecordsHeldHere
 } from './vault-page-doors.js';
@@ -52,6 +47,8 @@ export interface JudgeReads {
   holders(): Promise<AccountHoldersRead>;
   /** Every version of the company's read grants. */
   grants(): Promise<readonly SealedCompanyRecord[]>;
+  /** What the account recorded for each seat's retirement as it carried that seat's removal, null where none. */
+  retiredOnChain(seats: readonly string[]): Promise<ReadonlyMap<string, string | null>>;
   /** Which records the company's anchor holds, read against `directory`. */
   anchored(directory: DirectoryBelieved, asked: RecordsAsked): Promise<RecordsHeldHere>;
   /** What `build` makes, once for each `name` in the view. */
@@ -104,9 +101,8 @@ export const heldThrough = async (
 };
 
 /**
- * What a held read of a directory depends on, written so two directories compare equal exactly when a held read
- * judged against one holds for the other: the seats it believes (their keys, rights and retirements) and its key
- * changes, and who holds the account.
+ * What a held read depends on, so two directories compare equal exactly when a held read judged against one holds for
+ * the other: the seats it believes, its key changes and who holds the account.
  */
 const judgedAs = (directory: DirectoryBelieved): string =>
   JSON.stringify([directory.dir, directory.holders], (_k, v: unknown) =>
@@ -139,9 +135,8 @@ const sameFilings = (now: readonly DirectoryFiling[], then: readonly DirectoryFi
   now === then || JSON.stringify(now) === JSON.stringify(then);
 
 /**
- * How a view reads held, for the code that opens a view for the judges: against the directory a directory read
- * handed it, and refused when the view's filings have changed since that directory was read from them. It keeps and
- * files again from the view's own stores (`CompanyView.stores`), the ones an anchor through the same view signs into.
+ * How a view reads held, against the directory a directory read handed it, refused once the view's filings changed
+ * since; it keeps and files again from the view's own stores, the ones an anchor through the same view signs into.
  */
 export const heldReaderOver =
   (doors: HeldDoorsHere): HeldReader =>
@@ -156,10 +151,13 @@ export const heldReaderOver =
     return recordsHeldHere({ ...held, directory: async () => kept.directory }, asked);
   };
 
+const notGiven = (what: string) => async (): Promise<never> => {
+  throw new Error(`this read of the company was given no way to read ${what}, so it reads none.`);
+};
+
 /**
- * Which records the company's anchor holds, judged against `directory`: the view's one kept held read when the
- * directory is judged as the one that read was judged against, read afresh from the same filings; otherwise a held
- * read of its own, kept by nobody, with `doors`.
+ * Which records the company's anchor holds, judged against `directory`: the view's one kept held read when it was
+ * judged against this directory from the same filings, otherwise a held read of its own with `doors`.
  */
 const anchoredInTheView = async (
   view: JudgeView,
@@ -178,6 +176,24 @@ const anchoredInTheView = async (
   return heldThrough(heldReadsOf(view), doors, directory, asked);
 };
 
+/**
+ * What the account holds under each seat's retirement entry, read through the view's roles ask at the keys the
+ * account's own function makes; an answer that does not name every key asked, in order, is refused.
+ */
+const retiredThroughTheView =
+  (view: JudgeView) =>
+  async (seats: readonly string[]): Promise<ReadonlyMap<string, string | null>> => {
+    const keys = await view.doors.builder.retiredSeatKeys(seats);
+    const read = (await view.roles(keys)).roles ?? [];
+    if (keys.length !== seats.length || read.length !== keys.length || read.some((r, i) => r.key !== keys[i])) {
+      throw new Error(
+        "Your wallet did not say what the company's account holds for every retirement this device asked about, so no " +
+          'seat in its directory is believed. Reload the page'
+      );
+    }
+    return new Map(seats.map((seat, i) => [seat, read[i]?.value ?? null]));
+  };
+
 /** The judges' reads through `view`: one read of each thing for every judge of the step or screen. */
 const readsOfTheView = (view: JudgeView, held?: HeldDoorsHere): JudgeReads =>
   Object.freeze<JudgeReads>({
@@ -186,6 +202,7 @@ const readsOfTheView = (view: JudgeView, held?: HeldDoorsHere): JudgeReads =>
     filings: () => view.filings(),
     list: (kind) => view.list(kind),
     holders: () => view.holders(),
+    retiredOnChain: retiredThroughTheView(view),
     grants: grantsReadWith((asked) => view.records(asked), view.company),
     anchored: (directory, asked) => anchoredInTheView(view, held, directory, asked),
     layer: (name, build) => view.layer(name, () => build()),
@@ -194,10 +211,6 @@ const readsOfTheView = (view: JudgeView, held?: HeldDoorsHere): JudgeReads =>
     onChain: () => view.doors.onChain(),
     anchorHeads: (ask) => view.doors.builder.anchorHeads(ask)
   });
-
-const notGiven = (what: string) => async (): Promise<never> => {
-  throw new Error(`this read of the company was given no way to read ${what}, so it reads none.`);
-};
 
 /** The judges' reads of company `companyId` through its view, which every judge of the step or screen shares. */
 export const judgeReadsOf = (

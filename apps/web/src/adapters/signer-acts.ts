@@ -1,27 +1,24 @@
+import { actOnACompanyInTheWallet } from 'vaults-web-shared/keyring.js';
 import {
   removalOutcomeOf,
+  REMOVE_SIGNER,
   removeSignerInTheWallet,
+  ROTATE_VAULT_SECRETS,
   rotateVaultSecretsInTheWallet,
   rotationOutcomeOf,
-  REMOVE_SIGNER,
-  ROTATE_VAULT_SECRETS,
   type VaultsTold
 } from 'vaults-web-shared/proposal-in-the-wallet.js';
 import { admitSignerInTheWallet, approveSignerInTheWallet } from 'vaults-web-shared/signer-in-the-wallet.js';
-import { actOnACompanyInTheWallet } from 'vaults-web-shared/keyring.js';
+
 import { mayInvite } from '../../../../src/midnight/seat-directory.js';
-import { namedBefore } from './named-before.js';
 import type { PageView } from './filing-judge.js';
-import { ACT_REFUSAL, refusalOf, type ActRefusal } from './refusals.js';
+import { namedBefore } from './named-before.js';
+import { ACT_REFUSAL, type ActRefusal, refusalOf } from './refusals.js';
 import { ACCOUNT_ORIGIN } from './session.js';
 import type { SignerInvited } from './signers.js';
 import { seatAndRecordsHere } from './vault-private-money.js';
 
-/**
- * The acts the signers page asks of the person's wallet: approving a signer invited by address, finishing adding one who took
- * their seat, from a seat just added, giving its own keys to the company, removing a signer, and, from a signer who stays,
- * changing the company's vault secrets after one left.
- */
+/** The acts the signers page asks of the person's wallet. */
 export const SIGNER_ACT = {
   approve: 'approve-proposal',
   admit: 'admit-signer',
@@ -232,8 +229,6 @@ export type SignerActed =
 /** The names of what the wallet tells the page of where an act got to, besides that it is done. */
 export const OUTCOME = {
   state: 'state',
-  retirementSigned: 'retirementSigned',
-  retirementNeeded: 'retirementNeeded',
   upkeep: 'upkeep',
   epoch: 'epoch',
   signer: 'signer'
@@ -243,7 +238,6 @@ export const OUTCOME = {
 export const REMOVAL_STATE = {
   waiting: 'waiting-for-approvals',
   ready: 'ready-to-carry',
-  retirement: 'waiting-for-the-retirement',
   carried: 'carried-out'
 } as const;
 export const ROTATION = [
@@ -257,7 +251,7 @@ export const ROTATION = [
   'not-tried'
 ] as const;
 export const VAULT_SECRETS_NOT_STARTED = 'not-started';
-/** What the wallet told of a removal: its approvals and bar, the signatures on the leaving seat's retirement and the number it needs (only while the removal waits on it), the company key's change (a code), and the vault secrets' (a code, or how many vaults ended in each state). */
+/** What the wallet told of a removal: its approvals and bar, the company key's change (a code), and the vault secrets' (a code, or how many vaults ended in each state). */
 export interface RemovalTold {
   readonly approvals: number | null;
   readonly needed: number | null;
@@ -265,8 +259,6 @@ export interface RemovalTold {
   readonly vaultSecrets: string | null;
   readonly vaultSecretsWhy: string | null;
   readonly vaults: VaultsTold | null;
-  readonly retirementSigned: number | null;
-  readonly retirementNeeded: number | null;
 }
 /** What the wallet told of the vault secrets' change: how many vaults ended in each state. */
 export interface VaultsChangedTold {
@@ -285,12 +277,7 @@ type Ended = Awaited<ReturnType<typeof approveSignerInTheWallet>>;
 function actedOf(act: SignerAct, ended: Ended): SignerActed {
   if (ended.of === SIGNER_ACTED.done) {
     if (act === SIGNER_ACT.remove) {
-      const { state, ...told } = removalOutcomeOf(ended);
-      const removal: RemovalTold = {
-        ...told,
-        retirementSigned: countTold(ended.outcome?.[OUTCOME.retirementSigned]),
-        retirementNeeded: countTold(ended.outcome?.[OUTCOME.retirementNeeded])
-      };
+      const { state, ...removal } = removalOutcomeOf(ended);
       return { of: SIGNER_ACTED.done, state, removal };
     }
     if (act === SIGNER_ACT.rotate) {
@@ -375,12 +362,8 @@ export async function admitSigner(
   }
 }
 
-/**
- * Gives this seat's own keys to the company, from a seat just added: the wallet files this seat's entry in the company's
- * directory and its records key, checked against the invitation it joined by and the seats the chain holds, and ends with
- * the upkeep every act of a seat ends with. A vault's secret is given to this seat by the upkeep of the next act of a seat
- * that holds it, never by this act.
- */
+/** Gives this seat's own keys to the company from a seat just added; a vault's secret reaches this seat only through
+ * the upkeep of a later act of a seat that holds it. */
 export async function giveYourKeys(
   personId: string,
   view: PageView,
@@ -400,11 +383,8 @@ export async function giveYourKeys(
   }
 }
 
-/**
- * Asks the wallet to remove the signer whose seat is `leaf` (as the company's list names it), at `threshold` approvals afterwards
- * where one is given. The wallet reads whose seat it is from the company's list, shows it for the person to confirm, raises the
- * removal and carries it out once the network counts the approvals it needs; the page names the seat and nothing more.
- */
+/** Asks the wallet to remove the signer whose seat is `leaf`, at `threshold` approvals afterwards where given; the page
+ * names the seat and nothing more. */
 export async function removeSigner(
   personId: string,
   view: PageView,

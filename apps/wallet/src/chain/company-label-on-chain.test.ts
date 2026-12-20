@@ -1,46 +1,49 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createConstructorContext } from '@midnight-ntwrk/compact-runtime';
+import { ChargedState, ContractMaintenanceAuthority, ContractState, StateValue } from '@midnightntwrk/ledger-v9';
+import { schnorr } from '@noble/curves/secp256k1.js';
+import { governanceInAccountState } from 'midnight-identity/profile/account-state';
+import type { AccountAddress, VaultAddress } from 'midnight-identity/profile/company-label';
 import { COMPANY_LABEL_ENTRY, companyLabelOf } from 'midnight-identity/profile/company-label';
-import type { AccountAddress } from 'midnight-identity/profile/company-label';
+import type * as ContractAuthority from 'midnight-identity/profile/contract-authority';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
 import { Contract, ledger, pureCircuits } from '../../../../contracts/managed/contract/index.js';
-import { witnesses } from '../../../../contracts/src/witnesses.js';
-import {
-  AccountSimulator,
-  COMPANY_LABEL,
-  change,
-  leafOfDevice,
-  privateStateFor
-} from '../../../../contracts/test/simulator.js';
 import {
   Contract as VaultContract,
   ledger as vaultLedger
 } from '../../../../contracts/managed-vault/contract/index.js';
-import type { VaultAddress } from 'midnight-identity/profile/company-label';
-import { ChargedState, ContractMaintenanceAuthority, ContractState, StateValue } from '@midnightntwrk/ledger-v9';
-import { schnorr } from '@noble/curves/secp256k1.js';
+import { type AccountPrivateState, witnesses } from '../../../../contracts/src/witnesses.js';
+import { foundedAndSealed, seatLeaves } from '../../../../contracts/test/a-founding-seat-that-sealed.js';
+import {
+  AccountSimulator,
+  change,
+  COMPANY_LABEL,
+  FIRST_PAY_KEY_COMMITMENT,
+  leafOfDevice,
+  PAY_RECORD_KEY,
+  privateStateFor,
+  removalPayloadFor
+} from '../../../../contracts/test/simulator.js';
+import { toHex } from '../../../../src/core/crypto.js';
+import { sealingKeyPairOf, sealPayKeyTo } from '../../../../src/midnight/on-chain-seal.js';
+import { anAccountLedger } from '../../../../src/testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
+import { accountAddressFrom, vaultAddressFrom } from '../../../../src/testing/branded-ids.js';
 
 vi.mock('midnight-identity/profile/contract-authority', async (original) => {
-  const real = await original<typeof import('midnight-identity/profile/contract-authority')>();
+  const real = await original<typeof ContractAuthority>();
   return { ...real, authorityIn: vi.fn(real.authorityIn) };
 });
 const { authorityIn } = await import('midnight-identity/profile/contract-authority');
-const { authorityIn: realAuthorityIn } = await vi.importActual<
-  typeof import('midnight-identity/profile/contract-authority')
->('midnight-identity/profile/contract-authority');
+const { authorityIn: realAuthorityIn } = await vi.importActual<typeof ContractAuthority>(
+  'midnight-identity/profile/contract-authority'
+);
 /* A value queued for one test never reaches the next: the reader goes back to the real one. */
 afterEach(() => {
   vi.mocked(authorityIn).mockReset();
   vi.mocked(authorityIn).mockImplementation(realAuthorityIn);
 });
 const {
-  ACCOUNT_THRESHOLD_FIELD,
-  ADOPTED_VAULTS_FIELD,
-  MOVEMENTS_FIELD,
-  OPEN_PROPOSALS_FIELD,
-  ROLES_FIELD,
-  SIGNER_LEAVES_FIELD,
-  VAULT_ACCOUNT_FIELD,
-  VAULT_FIELDS,
+  accountFieldsIn,
   accountCarries,
   deployFromIndexerAt,
   foundingInDeployState,
@@ -50,45 +53,49 @@ const {
   labelInAccountState,
   labelOnAccount,
   paymentsInAccountState,
+  predecessorFieldsOf,
   rolesInAccountState,
   seatsInAccountState,
+  vaultFieldsIn,
   vaultInState,
   vaultOnChain,
   contractsOnChain
 } = await import('./company-label-on-chain.js');
-import { PAY_KEY_COMMITMENT_ENTRY } from 'midnight-identity/profile/records-key';
-import { THRESHOLDS_FIELD, governanceInAccountState } from 'midnight-identity/profile/account-state';
 
-/*
- * The label a company's account carries, read the way this wallet reads it:
- * from the account's serialised state, with the wallet's own ledger package.
- * The state here is the one the real compiled account's constructor produces,
- * so the field this reads and the key it looks under are the contract's own,
- * not a copy that could drift.
- */
-const ACCOUNT = 'dbe119a304f8e7ea882353435c1d536cf2faf4298236a9aae77670e750af65c8' as AccountAddress;
+/* The label, holders and seats of an account, read from its serialised state with the wallet's own ledger package. */
+const ACCOUNT = accountAddressFrom('dbe119a304f8e7ea882353435c1d536cf2faf4298236a9aae77670e750af65c8');
+
+/** A value that is no address, handed to a reader that must refuse it: the refusal is what the case tests. */
+// eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the brand cannot be made from text that is no address.
+const notAnAccount = (text: string): AccountAddress => text as AccountAddress;
 const LABEL_BYTES = Uint8Array.from({ length: 32 }, (_, i) => (i * 11 + 5) & 0xff);
 /* A label whose last bytes are zero, which is where a trimmed encoding would bite. */
 const TRAILING_ZEROS = Uint8Array.from({ length: 32 }, (_, i) => (i < 20 ? i + 1 : 0));
 
 const deployedState = async (label: Uint8Array): Promise<Uint8Array> => {
   const founder = privateStateFor(1);
-  const contract = new Contract(witnesses);
+  const contract = new Contract<AccountPrivateState>(witnesses);
   const { currentContractState } = await contract.initialState(
     createConstructorContext(founder, '0'.repeat(64)),
     leafOfDevice(founder),
-    label
+    label,
+    FIRST_PAY_KEY_COMMITMENT
   );
-  return (currentContractState as { serialize(): Uint8Array }).serialize();
+  return currentContractState.serialize();
 };
 const hexOf = (b: Uint8Array): string => Buffer.from(b).toString('hex');
+/** A state's bytes beside the fields the compiled contract decodes from them, as the wallet's readers take both. */
+const bytesAndFields = async (state: Promise<Uint8Array>) => {
+  const bytes = await state;
+  return [bytes, await accountFieldsIn(bytes)] as const;
+};
 /* The founding signer's committee key: the one key a company's account is deployed held by. */
 const FOUNDING_KEY = Buffer.from(schnorr.getPublicKey(new Uint8Array(32).fill(41))).toString('hex');
 /** The state a company's deploy leaves: the constructor's, held by the founding signer's committee key alone. */
 const deployHeld = async (label: Uint8Array, keys: string[] = [FOUNDING_KEY]): Promise<Uint8Array> => {
   const state = ContractState.deserialize(await deployedState(label));
   state.maintenanceAuthority = new ContractMaintenanceAuthority(
-    keys.map((value) => ({ tag: 'schnorr', value })) as never,
+    keys.map((value) => ({ tag: 'schnorr' as const, value })),
     keys.length,
     0n
   );
@@ -105,21 +112,21 @@ describe('THE LABEL, READ OFF THE ACCOUNT', () => {
     /* RED WHEN: the field index, the map, the key or the value's width is read wrong. */
     for (const bytes of [LABEL_BYTES, TRAILING_ZEROS]) {
       const state = await deployedState(bytes);
-      expect(labelInAccountState(state)).toBe(companyLabelOf(bytes));
+      expect(labelInAccountState(await accountFieldsIn(state))).toBe(companyLabelOf(bytes));
     }
   });
 
   it("agrees with the contract's own decoder about what the account holds", async () => {
     const founder = privateStateFor(1);
-    const contract = new Contract(witnesses);
+    const contract = new Contract<AccountPrivateState>(witnesses);
     const { currentContractState } = await contract.initialState(
       createConstructorContext(founder, '0'.repeat(64)),
       leafOfDevice(founder),
-      LABEL_BYTES
+      LABEL_BYTES,
+      FIRST_PAY_KEY_COMMITMENT
     );
-    const roles = ledger((currentContractState as unknown as { data: never }).data).signerRoles;
+    const roles = ledger(currentContractState.data).signerRoles;
     expect(hexOf(roles.lookup(pureCircuits.companyLabelKey()))).toBe(hexOf(LABEL_BYTES));
-    expect(ROLES_FIELD).toBe(13);
   });
 
   it('A READ THAT FAILS IS NEVER AN ANSWER, AND NO ACCOUNT IS NOT A LABEL', async () => {
@@ -128,7 +135,7 @@ describe('THE LABEL, READ OFF THE ACCOUNT', () => {
     expect(await labelOnAccount(ACCOUNT, async () => state)).toEqual({
       of: 'carries',
       label,
-      seats: seatsInAccountState(Buffer.from(state, 'hex'))
+      seats: seatsInAccountState(Buffer.from(state, 'hex'), await accountFieldsIn(Buffer.from(state, 'hex')))
     });
     expect(accountCarries(await labelOnAccount(ACCOUNT, async () => state), label)).toBe(true);
     /* RED WHEN: a different label is taken as the one asked about. */
@@ -148,11 +155,11 @@ describe('THE LABEL, READ OFF THE ACCOUNT', () => {
     expect(garbage.of).toBe('unreadable');
     /* And a label is never read as the account to look at. */
     const asked: string[] = [];
-    const notAnAccount = await labelOnAccount(label as unknown as AccountAddress, async (a) => {
+    const refused = await labelOnAccount(notAnAccount(label), async (a) => {
       asked.push(a);
       return state;
     });
-    expect(notAnAccount.of).toBe('unreadable');
+    expect(refused.of).toBe('unreadable');
     expect(asked).toEqual([]);
   });
 });
@@ -164,7 +171,7 @@ describe('WHO HOLDS THE ACCOUNT, READ OFF IT IN THE SAME ANSWER AS ITS LABEL', (
   const heldBy = async (keys: string[], threshold: number): Promise<Uint8Array> => {
     const state = ContractState.deserialize(await deployedState(LABEL_BYTES));
     state.maintenanceAuthority = new ContractMaintenanceAuthority(
-      keys.map((value) => ({ tag: 'schnorr', value })) as never,
+      keys.map((value) => ({ tag: 'schnorr' as const, value })),
       threshold,
       1n
     );
@@ -173,7 +180,7 @@ describe('WHO HOLDS THE ACCOUNT, READ OFF IT IN THE SAME ANSWER AS ITS LABEL', (
 
   it("reads the committee and its threshold from the account's own maintenance authority", async () => {
     const keys = [key(1), key(2)];
-    const seats = seatsInAccountState(await heldBy(keys, 2));
+    const seats = seatsInAccountState(...(await bytesAndFields(heldBy(keys, 2))));
     /* RED WHEN: the committee or the threshold is read from anywhere but the account's maintenance authority. */
     expect(seats.committee).toEqual(keys.map((value) => ({ tag: 'schnorr', value })));
     expect(seats.threshold).toBe(2);
@@ -181,18 +188,18 @@ describe('WHO HOLDS THE ACCOUNT, READ OFF IT IN THE SAME ANSWER AS ITS LABEL', (
 
   it("reads every seat the account holds now, from the contract's own set of seated leaves", async () => {
     const founder = privateStateFor(1);
-    const contract = new Contract(witnesses);
+    const contract = new Contract<AccountPrivateState>(witnesses);
     const { currentContractState } = await contract.initialState(
       createConstructorContext(founder, '0'.repeat(64)),
       leafOfDevice(founder),
-      LABEL_BYTES
+      LABEL_BYTES,
+      FIRST_PAY_KEY_COMMITMENT
     );
-    const leaves = ledger((currentContractState as unknown as { data: never }).data).signerLeaves;
+    const leaves = ledger(currentContractState.data).signerLeaves;
     /* RED WHEN: the field read is not the contract's set of seated leaves, or a seat is read with any other bytes. */
     const seated = [...leaves].map((l: Uint8Array) => Buffer.from(l).toString('hex'));
     expect(seated).toEqual([Buffer.from(leafOfDevice(founder)).toString('hex')]);
-    expect(seatsInAccountState(await heldBy([key(1)], 1)).seats).toEqual(seated);
-    expect(SIGNER_LEAVES_FIELD).toBe(9);
+    expect(seatsInAccountState(...(await bytesAndFields(heldBy([key(1)], 1)))).seats).toEqual(seated);
   });
 
   it('a read of the account carries who holds it, and a state laid out otherwise is no answer', async () => {
@@ -204,62 +211,63 @@ describe('WHO HOLDS THE ACCOUNT, READ OFF IT IN THE SAME ANSWER AS ITS LABEL', (
 });
 
 describe('WHO HOLDS A VAULT, READ OFF THE VAULT ITSELF', () => {
-  const VAULT = '9a'.repeat(32) as VaultAddress;
+  const VAULT = vaultAddressFrom('9a'.repeat(32));
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the brand cannot be made from text that is no address.
+  const notAVault = (text: string): VaultAddress => text as VaultAddress;
   /* The vault's constructor calls no witness; the contract still asks that both exist. */
   const noWitnesses = {
-    noteToSpend: () => {
+    noteToSpend: (): never => {
       throw new Error('none');
     },
-    nonceSecret: () => {
+    nonceSecret: (): never => {
       throw new Error('none');
     }
   };
   const key = (n: number): string => Buffer.from(schnorr.getPublicKey(new Uint8Array(32).fill(n))).toString('hex');
   /* The state the real compiled vault's constructor produces for this account, with a committee put on it as a handover leaves one. */
   const vaultState = async (account: string, keys: string[] | null, threshold = 1): Promise<Uint8Array> => {
-    const { currentContractState } = await new VaultContract(noWitnesses as never).initialState(
-      createConstructorContext({} as never, '0'.repeat(64)),
-      { bytes: Buffer.from(account, 'hex') } as never
+    const { currentContractState } = await new VaultContract<Record<string, never>>(noWitnesses).initialState(
+      createConstructorContext({}, '0'.repeat(64)),
+      { bytes: Buffer.from(account, 'hex') }
     );
-    const bytes = (currentContractState as { serialize(): Uint8Array }).serialize();
+    const bytes = currentContractState.serialize();
     if (keys === null) return bytes;
     const state = ContractState.deserialize(bytes);
     state.maintenanceAuthority = new ContractMaintenanceAuthority(
-      keys.map((value) => ({ tag: 'schnorr', value })) as never,
+      keys.map((value) => ({ tag: 'schnorr' as const, value })),
       threshold,
       1n
     );
     return state.serialize();
   };
 
-  it("counts a vault's fields as the compiled vault's own constructor lays them out", async () => {
-    const fields = ContractState.deserialize(await vaultState(ACCOUNT, null)).data.state.asArray()!;
-    /* RED WHEN: the count a vault is read at is written by hand and the contract gains or loses a field. */
-    expect(VAULT_FIELDS).toBe(fields.length);
-    expect(vaultInState(VAULT, await vaultState(ACCOUNT, [key(1)])).account).toBe(ACCOUNT);
+  it("reads a vault through the compiled vault's own ledger, every field where its constructor nests it", async () => {
+    const bytes = await vaultState(ACCOUNT, [key(1)]);
+    /* RED WHEN: a vault is read by its top-level positions, which the compiler nests in groups of fifteen. */
+    expect(hexOf((await vaultFieldsIn(bytes)).account.bytes)).toBe(ACCOUNT);
+    expect((await vaultInState(VAULT, bytes)).account).toBe(ACCOUNT);
   });
 
   it("reads the account the vault is pinned to, as the vault's own decoder does, and who holds it", async () => {
     const bytes = await vaultState(ACCOUNT, [key(1), key(2)], 2);
     const bytesZero = await vaultState('00'.repeat(32), null);
-    const read = vaultInState(VAULT, bytes);
+    const read = await vaultInState(VAULT, bytes);
     /* RED WHEN: the field read is not the one the vault's constructor writes its account into, or its bytes are read wrong. */
-    const { currentContractState } = await new VaultContract(noWitnesses as never).initialState(
-      createConstructorContext({} as never, '0'.repeat(64)),
-      { bytes: Buffer.from(ACCOUNT, 'hex') } as never
+    const { currentContractState } = await new VaultContract<Record<string, never>>(noWitnesses).initialState(
+      createConstructorContext({}, '0'.repeat(64)),
+      { bytes: Buffer.from(ACCOUNT, 'hex') }
     );
-    expect(hexOf(vaultLedger((currentContractState as unknown as { data: never }).data).account.bytes)).toBe(ACCOUNT);
+    expect(hexOf(vaultLedger(currentContractState.data).account.bytes)).toBe(ACCOUNT);
     expect(read.account).toBe(ACCOUNT);
-    expect(VAULT_ACCOUNT_FIELD).toBe(0);
     /* RED WHEN: the committee or the threshold is read from anywhere but the vault's own maintenance authority. */
     expect(read.committee).toEqual([key(1), key(2)].map((value) => ({ tag: 'schnorr', value })));
     expect(read.threshold).toBe(2);
     expect(read.vault).toBe(VAULT);
     /* RED WHEN: a vault pinned to no account - its account all zeros - is read as pinned to one. */
-    expect(() => vaultInState(VAULT, bytesZero)).toThrow(/not laid out as a company's vault/);
+    await expect(vaultInState(VAULT, bytesZero)).rejects.toThrow(/not laid out as a company's vault/);
     /* An account whose address ends in zero bytes is read back whole. */
     const trailing = `${'5d'.repeat(30)}0000`;
-    expect(vaultInState(VAULT, await vaultState(trailing, null)).account).toBe(trailing);
+    expect((await vaultInState(VAULT, await vaultState(trailing, null))).account).toBe(trailing);
   });
 
   it("reads who holds the vault through the one reader of a contract's authority", async () => {
@@ -273,7 +281,7 @@ describe('WHO HOLDS A VAULT, READ OFF THE VAULT ITSELF', () => {
         counter: 0n
       })
     );
-    const read = vaultInState(VAULT, bytes);
+    const read = await vaultInState(VAULT, bytes);
     /* RED WHEN: the wallet reads who holds a vault its own way, so there are two readings of who holds a contract. */
     expect(asked).toHaveBeenCalledTimes(1);
     expect(read.committee).toEqual([{ tag: 'schnorr', value: key(9) }]);
@@ -286,35 +294,33 @@ describe('WHO HOLDS A VAULT, READ OFF THE VAULT ITSELF', () => {
       why: "the contract's threshold is not a whole number of at least zero."
     });
     /* RED WHEN: an authority the reader refused is read anyway, or is refused without saying why. */
-    expect(() => vaultInState(VAULT, bytes)).toThrow(
+    await expect(vaultInState(VAULT, bytes)).rejects.toThrow(
       /not laid out as a company's vault: the contract's threshold is not a whole number/
     );
   });
 
   it('a vault still held by the key it was deployed with reads as that, and an account read as a vault is no answer', async () => {
-    const deployedWith = vaultInState(VAULT, await vaultState(ACCOUNT, [key(7)], 1));
+    const deployedWith = await vaultInState(VAULT, await vaultState(ACCOUNT, [key(7)], 1));
     /* RED WHEN: the temporary key's committee is read as anything but its one key. */
     expect(deployedWith.committee).toEqual([{ tag: 'schnorr', value: key(7) }]);
     expect(deployedWith.threshold).toBe(1);
     /* RED WHEN: a company's account, read as if it were a vault, is taken as one. */
     const account = await deployedState(LABEL_BYTES);
-    expect(() => vaultInState(VAULT, account)).toThrow(/not laid out as a company's vault/);
-    /*
-     * RED WHEN: a contract laid out otherwise - one field fewer than a vault has, its first still an address - is read as
-     * a vault. A ledger's top level holds at most fifteen fields, which a vault already fills, so a longer one cannot be built.
-     */
+    await expect(vaultInState(VAULT, account)).rejects.toThrow(/not laid out as a company's vault/);
+    /* RED WHEN: a contract laid out otherwise - one field fewer than a vault has, its first still an address - is read as a vault. */
     const shorter = ContractState.deserialize(await vaultState(ACCOUNT, [key(1)]));
-    let fields = (StateValue as any).newArray();
-    for (const f of shorter.data.state.asArray()!.slice(0, -1)) fields = fields.arrayPush(f);
-    shorter.data = new ChargedState(fields);
-    expect(() => vaultInState(VAULT, shorter.serialize())).toThrow(/not laid out as a company's vault/);
+    const [first, last] = shorter.data.state.asArray()!;
+    let group = StateValue.newArray();
+    for (const f of last!.asArray()!.slice(0, -1)) group = group.arrayPush(f);
+    shorter.data = new ChargedState(StateValue.newArray().arrayPush(first!).arrayPush(group));
+    await expect(vaultInState(VAULT, shorter.serialize())).rejects.toThrow(/not laid out as a company's vault/);
   });
 
   it("A READ THAT FAILS IS NEVER AN ANSWER: no vault, an unreadable answer, and an account in a vault's place", async () => {
     const good = hexOf(await vaultState(ACCOUNT, [key(1)]));
     expect(await vaultOnChain(VAULT, async () => good)).toEqual({
       of: 'read',
-      holders: vaultInState(VAULT, Buffer.from(good, 'hex'))
+      holders: await vaultInState(VAULT, Buffer.from(good, 'hex'))
     });
     /* RED WHEN: an empty, failed or garbled read lets a screen sign. */
     expect(await vaultOnChain(VAULT, async () => null)).toEqual({ of: 'no-vault' });
@@ -332,7 +338,7 @@ describe('WHO HOLDS A VAULT, READ OFF THE VAULT ITSELF', () => {
     const asked: string[] = [];
     expect(
       (
-        await vaultOnChain('co_x' as VaultAddress, async (a) => {
+        await vaultOnChain(notAVault('co_x'), async (a) => {
           asked.push(a);
           return good;
         })
@@ -342,15 +348,11 @@ describe('WHO HOLDS A VAULT, READ OFF THE VAULT ITSELF', () => {
   });
   it("READS EACH CONTRACT A COMMITTEE ASK NAMES AT THE WALLET'S OWN INDEXER: WHO HOLDS IT, ITS COUNTER, AND THE ACCOUNT A VAULT IS PINNED TO", async () => {
     const account = ContractState.deserialize(await deployedState(LABEL_BYTES));
-    account.maintenanceAuthority = new ContractMaintenanceAuthority(
-      [{ tag: 'schnorr', value: key(3) }] as never,
-      1,
-      6n
-    );
+    account.maintenanceAuthority = new ContractMaintenanceAuthority([{ tag: 'schnorr', value: key(3) }], 1, 6n);
     const accountHex = hexOf(account.serialize());
     const vault = ContractState.deserialize(await vaultState(ACCOUNT, [key(1), key(2)], 2));
     vault.maintenanceAuthority = new ContractMaintenanceAuthority(
-      [key(1), key(2)].map((value) => ({ tag: 'schnorr', value })) as never,
+      [key(1), key(2)].map((value) => ({ tag: 'schnorr' as const, value })),
       2,
       4n
     );
@@ -399,11 +401,11 @@ describe('WHO HOLDS A VAULT, READ OFF THE VAULT ITSELF', () => {
 describe('MORE THAN ONE SEAT', () => {
   it("reads every seat of an account that seats two signers, as the account's own decoder lists them", async () => {
     const sim = await AccountSimulator.liveAccount([privateStateFor(1), privateStateFor(2)], 2n);
-    const bytes = (sim.contractStateForCall as { serialize(): Uint8Array }).serialize();
+    const bytes = sim.contractStateForCall.serialize();
     const listed = [...sim.ledger.signerLeaves].map((l: Uint8Array) => hexOf(l)).sort();
     /* RED WHEN: only the first seat is read, or a seat is read with any other bytes. */
     expect(listed).toHaveLength(2);
-    expect([...seatsInAccountState(bytes).seats].sort()).toEqual(listed);
+    expect([...seatsInAccountState(bytes, sim.ledger).seats].sort()).toEqual(listed);
     expect(listed).toEqual([hexOf(leafOfDevice(privateStateFor(1))), hexOf(leafOfDevice(privateStateFor(2)))].sort());
   });
 });
@@ -417,17 +419,16 @@ describe('WHO HOLDS THE ACCOUNT, ITS OWN THRESHOLD AND THE VAULTS IT HAS ADOPTED
       Uint8Array.from({ length: 32 }, (_, i) => (i < 31 ? 0x40 + i : 0))
     ];
     for (const v of vaults) await sim.adoptVault(v, [privateStateFor(1), privateStateFor(2)], 391 + v[0]!);
-    const bytes = (sim.contractStateForCall as { serialize(): Uint8Array }).serialize();
-    const read = holdersInAccountState(bytes, hexOf(pureCircuits.policyBarKey()));
+    const bytes = sim.contractStateForCall.serialize();
+    const read = holdersInAccountState(bytes, sim.ledger, hexOf(pureCircuits.policyBarKey()));
     /* RED WHEN: the threshold is read from another field, or its trimmed little-endian bytes are read wrong. */
     expect(read.approvals).toBe(Number(sim.ledger.threshold));
     expect(read.approvals).toBe(2);
     /* RED WHEN: the vaults are read from another field, or one is read with any other bytes. */
     expect([...read.adoptedVaults].sort()).toEqual([...sim.ledger.vaults].map((v: Uint8Array) => hexOf(v)).sort());
     expect(read.adoptedVaults).toContain(hexOf(vaults[1]!));
-    expect([ACCOUNT_THRESHOLD_FIELD, ADOPTED_VAULTS_FIELD]).toEqual([5, 7]);
     /* And everything a seats read gives is in it, read in the same answer. */
-    expect(read.seats).toEqual(seatsInAccountState(bytes).seats);
+    expect(read.seats).toEqual(seatsInAccountState(bytes, sim.ledger).seats);
   });
 
   it("reads each vault's own approvals, the approvals a policy change needs, and the seat bar, as the account holds them", async () => {
@@ -436,9 +437,9 @@ describe('WHO HOLDS THE ACCOUNT, ITS OWN THRESHOLD AND THE VAULTS IT HAS ADOPTED
     const vault = Uint8Array.from({ length: 32 }, (_, i) => i + 1);
     await sim.adoptVault(vault, [A, B], 391);
     const barKey = hexOf(pureCircuits.policyBarKey());
-    const state = () => (sim.contractStateForCall as { serialize(): Uint8Array }).serialize();
+    const state = () => sim.contractStateForCall.serialize();
     /* RED WHEN: an account with no policy bar stored is read with one, or with a seat bar other than its threshold. */
-    expect(governanceInAccountState(state(), barKey)).toEqual({
+    expect(governanceInAccountState(sim.ledger, barKey)).toEqual({
       approvals: 2,
       vaultThresholds: [],
       policyBar: null,
@@ -451,16 +452,15 @@ describe('WHO HOLDS THE ACCOUNT, ITS OWN THRESHOLD AND THE VAULTS IT HAS ADOPTED
     const id = sim.proposalId(payload, c.salt);
     for (const who of [B, C]) await sim.as(sim.applying(who, c)).approve(id);
     await sim.as(sim.applying(A, c)).setVaultThreshold(vault, 3n, id);
-    const read = governanceInAccountState(state(), barKey);
+    const read = governanceInAccountState(sim.ledger, barKey);
     /* RED WHEN: the map of thresholds is read from another field, or the policy bar's row is read as a vault's. */
     expect(read.vaultThresholds).toEqual([{ vault: hexOf(vault), threshold: 3 }]);
     expect(read.policyBar).toBe(Number(sim.ledger.thresholds.lookup(pureCircuits.policyBarKey())));
     expect(read.policyBar).toBe(3);
     /* RED WHEN: the seat bar is the threshold alone, below the bar the account holds a seating or a removal to. */
     expect(read.seatBar).toBe(3);
-    expect(THRESHOLDS_FIELD).toBe(6);
     /* RED WHEN: a read with no key for the policy bar's row reads every row as a vault's and the seat bar as the threshold. */
-    expect(() => governanceInAccountState(state(), '')).toThrow(
+    expect(() => governanceInAccountState(sim.ledger, '')).toThrow(
       /key the approvals a policy change needs are kept under was not given/
     );
     /* RED WHEN: the wallet's answer is not read under the key the account's own compiled contract makes. */
@@ -521,7 +521,7 @@ describe("THE FOUNDING SEAT, READ FROM THE ACCOUNT'S DEPLOY AND NEVER FROM WHO H
     by: typeof F,
     payload: Uint8Array,
     seed: number,
-    approvers: Array<typeof F>
+    approvers: (typeof F)[]
   ) => {
     const c = change(0n, seed);
     await sim.as(sim.applying(by, c)).propose(payload);
@@ -533,7 +533,7 @@ describe("THE FOUNDING SEAT, READ FROM THE ACCOUNT'S DEPLOY AND NEVER FROM WHO H
   /** The founding signer removed by two of three, and D put into the slot the founding signer left - the first slot - by the two left. */
   const founderReplaced = async (): Promise<AccountSimulator> => {
     const sim = await AccountSimulator.liveAccount([F, B, C], 2n);
-    const removal = await approved(sim, F, pureCircuits.removeAndSetThresholdPayload(sim.leafOf(F), 0n), 611, [F, B]);
+    const removal = await approved(sim, F, removalPayloadFor(sim.leafOf(F)), 611, [F, B]);
     await sim.as(removal.by).removeSigner(sim.leafOf(F), removal.id);
     /* D, invited by B and approved by C, takes the first slot from its own wallet. */
     await sim.seatSigner(D, [B, C], 612, true);
@@ -542,22 +542,24 @@ describe("THE FOUNDING SEAT, READ FROM THE ACCOUNT'S DEPLOY AND NEVER FROM WHO H
 
   it('THE ONE SEAT THE DEPLOY SEATED IS THE FOUNDING SEAT, AND A DEPLOY OF ANOTHER LABEL OR MORE SEATS IS NO ANSWER', async () => {
     const deploy = await deployHeld(COMPANY_LABEL);
+    const deployFields = await accountFieldsIn(deploy);
     /* RED WHEN: the founding seat or its committee key is read from anything but the deploy's one seated leaf and its own committee. */
-    expect(foundingInDeployState(deploy, LABEL)).toEqual({
+    expect(foundingInDeployState(deploy, deployFields, LABEL)).toEqual({
       seat: hexOf(leafOfDevice(F)),
       committee: [{ tag: 'schnorr', value: FOUNDING_KEY }]
     });
     /* RED WHEN: a deploy of another company's account names this company's founding signer. */
-    expect(() => foundingInDeployState(deploy, companyLabelOf(TRAILING_ZEROS))).toThrow(
+    expect(() => foundingInDeployState(deploy, deployFields, companyLabelOf(TRAILING_ZEROS))).toThrow(
       /does not carry this company's label/
     );
     /* RED WHEN: a deploy held by no committee names a founding committee, so any entry for the seat would be believed. */
     const unheld = await deployedState(COMPANY_LABEL);
-    expect(() => foundingInDeployState(unheld, LABEL)).toThrow(/held by no committee/);
+    const unheldFields = await accountFieldsIn(unheld);
+    expect(() => foundingInDeployState(unheld, unheldFields, LABEL)).toThrow(/held by no committee/);
     /* RED WHEN: a state with two seats is read as a deploy, so whichever is listed first is taken as the founding signer. */
     const two = await AccountSimulator.liveAccount([F, B], 2n);
     expect(() =>
-      foundingInDeployState((two.contractStateForCall as { serialize(): Uint8Array }).serialize(), LABEL)
+      foundingInDeployState((two.contractStateForCall as { serialize(): Uint8Array }).serialize(), two.ledger, LABEL)
     ).toThrow(/did not seat exactly one signer/);
   });
 
@@ -565,7 +567,7 @@ describe("THE FOUNDING SEAT, READ FROM THE ACCOUNT'S DEPLOY AND NEVER FROM WHO H
     const sim = await founderReplaced();
     /* The chain as it is now: the founding signer gone, D seated in the founding signer's slot. */
     expect(sim.slotOf(D)).toBe(0n);
-    const now = hexOf((sim.contractStateForCall as { serialize(): Uint8Array }).serialize());
+    const now = hexOf(sim.contractStateForCall.serialize());
     const deploy = hexOf(await deployHeld(COMPANY_LABEL));
     const read = await holdersOnChain(
       ACCOUNT,
@@ -592,9 +594,61 @@ describe("THE FOUNDING SEAT, READ FROM THE ACCOUNT'S DEPLOY AND NEVER FROM WHO H
   });
 });
 
+describe('WHETHER THE FOUNDING SEAT HAS SEALED ITS PAY KEY TO ITSELF, READ WITH NO PRESS', () => {
+  it('A COMPANY READS SEALED ONLY ONCE ITS FOUNDING SEAT HAS PUBLISHED ITS SEALING KEY AND ITS OWN WRAP', async () => {
+    const F = privateStateFor(1);
+    const sim = await AccountSimulator.create(F);
+    const deploy = hexOf(await deployHeld(COMPANY_LABEL));
+    const sealedNow = async (): Promise<boolean | undefined> => {
+      const now = hexOf(sim.contractStateForCall.serialize());
+      const read = await holdersOnChain(
+        ACCOUNT,
+        companyLabelOf(COMPANY_LABEL),
+        async () => now,
+        async () => deploy
+      );
+      if (read.of !== 'read') throw new Error(`not read: ${JSON.stringify(read)}`);
+      return read.foundingSealed;
+    };
+    /* RED WHEN: a deployed account whose founding seat has sealed nothing reads as a finished company. */
+    expect(await sealedNow()).toBe(false);
+    const own = sealingKeyPairOf(new Uint8Array(32).fill(7));
+    await sim.as(F).sealToSeat({ sealingKey: own.publicKey });
+    /* RED WHEN: the founding seat's sealing key alone, with no wrap of the pay key, reads as sealed. */
+    expect(await sealedNow()).toBe(false);
+    const leaf = sim.leafOf(F);
+    const wrap = sealPayKeyTo({
+      account: sim.address.toLowerCase(),
+      seat: toHex(leaf),
+      key: toHex(PAY_RECORD_KEY),
+      sealingKey: own.publicKey
+    });
+    await sim.as(F).sealToSeat({ recipient: leaf, wrap });
+    /* RED WHEN: the founding seat's key and its own wrap on the chain do not read as sealed. */
+    expect(await sealedNow()).toBe(true);
+  });
+
+  it('A COMPANY STAYS SEALED ONCE ITS FOUNDING SEAT, HAVING SEALED, IS REMOVED', async () => {
+    const [F, B, C] = [privateStateFor(1), privateStateFor(2), privateStateFor(3)];
+    const sim = await foundedAndSealed([F, B, C]);
+    await seatLeaves(sim, F, [B, C]);
+    const read = await holdersOnChain(
+      ACCOUNT,
+      companyLabelOf(COMPANY_LABEL),
+      async () => hexOf(sim.contractStateForCall.serialize()),
+      async () => hexOf(await deployHeld(COMPANY_LABEL))
+    );
+    if (read.of !== 'read') throw new Error(`not read: ${JSON.stringify(read)}`);
+    /* RED WHEN: the founding seat's removal, which drops its key and wrap, reads the company as unsealed again. */
+    expect(read.foundingSealed).toBe(true);
+  });
+});
+
 describe("THE INDEXER'S ANSWERS, READ AS WHAT THEY ARE", () => {
-  const answering = (body: unknown) =>
-    (async () => new Response(JSON.stringify(body), { status: 200 })) as unknown as typeof fetch;
+  const answering =
+    (body: unknown): typeof fetch =>
+    async () =>
+      new Response(JSON.stringify(body), { status: 200 });
   const withFetch = async <T>(f: typeof fetch, run: () => Promise<T>): Promise<T> => {
     const was = globalThis.fetch;
     globalThis.fetch = f;
@@ -609,30 +663,31 @@ describe("THE INDEXER'S ANSWERS, READ AS WHAT THEY ARE", () => {
     /* RED WHEN: an action that left no state is read as a state that will not read, so a screen says to wait where nothing is there. */
     expect(
       await withFetch(answering({ data: { contract: { state: '' } } }), () =>
-        fromIndexerAt('https://indexer.example')('ab'.repeat(32) as AccountAddress)
+        fromIndexerAt('https://indexer.example')(accountAddressFrom('ab'.repeat(32)))
       )
     ).toBeNull();
     expect(
       await withFetch(answering({ data: { contract: { state: '' } } }), () =>
-        vaultOnChain('9a'.repeat(32) as VaultAddress, fromIndexerAt('https://indexer.example'))
+        vaultOnChain(vaultAddressFrom('9a'.repeat(32)), fromIndexerAt('https://indexer.example'))
       )
     ).toEqual({ of: 'no-vault' });
     /* And a state that is not hex is still refused. */
     await expect(
       withFetch(answering({ data: { contract: { state: 'zz' } } }), () =>
-        fromIndexerAt('https://indexer.example')('ab'.repeat(32) as AccountAddress)
+        fromIndexerAt('https://indexer.example')(accountAddressFrom('ab'.repeat(32)))
       )
     ).rejects.toThrow(/not a state/);
   });
 
   it("THE DEPLOY IS READ AS THE ACCOUNT'S ONE DEPLOY ACTION, AND ANYTHING ELSE IS NO DEPLOY", async () => {
-    const read = () => deployFromIndexerAt('https://indexer.example')('ab'.repeat(32) as AccountAddress);
+    const read = () => deployFromIndexerAt('https://indexer.example')(accountAddressFrom('ab'.repeat(32)));
     let asked = '';
-    const asking = (body: unknown) =>
-      (async (_u: unknown, init: { body: string }) => {
-        asked = init.body;
+    const asking =
+      (body: unknown): typeof fetch =>
+      async (_u, init) => {
+        asked = String(init?.body);
         return new Response(JSON.stringify(body), { status: 200 });
-      }) as unknown as typeof fetch;
+      };
     /* RED WHEN: the read asks for anything but the contract's deploy action, so a call's or an update's state is taken as the deploy's. */
     expect(await withFetch(asking({ data: { contract: { actions: [{ state: 'abcd' }] } } }), read)).toBe('abcd');
     expect(JSON.parse(asked).query).toMatch(/actions\(type: DEPLOY, limit: 1\) \{ state \}/);
@@ -651,8 +706,11 @@ describe("THE INDEXER'S ANSWERS, READ AS WHAT THEY ARE", () => {
   });
 
   it('AN INDEXER THAT FAILS, REFUSES OR ANSWERS WITH NOTHING IS NEVER A LABEL', async () => {
-    const read = () => fromIndexerAt('https://indexer.example')('ab'.repeat(32) as AccountAddress);
-    const status = (code: number) => (async () => new Response('{}', { status: code })) as unknown as typeof fetch;
+    const read = () => fromIndexerAt('https://indexer.example')(accountAddressFrom('ab'.repeat(32)));
+    const status =
+      (code: number): typeof fetch =>
+      async () =>
+        new Response('{}', { status: code });
     /* RED WHEN: an answer the indexer marked as failed is read as a state. */
     await expect(withFetch(status(502), read)).rejects.toThrow('the indexer answered 502.');
     /* RED WHEN: an answer carrying errors is read past them. */
@@ -671,66 +729,105 @@ describe("THE INDEXER'S ANSWERS, READ AS WHAT THEY ARE", () => {
 
 describe('A LABEL ENTRY THAT HOLDS ZERO', () => {
   it('IS NO LABEL, NEVER THE LABEL OF ALL ZEROES', async () => {
-    /* The constructor refuses a zero label, so the deployed state's entry is set to zero here, as the state holds it: its zero bytes dropped. */
-    const zeroed = ContractState.deserialize(await deployedState(LABEL_BYTES));
-    const fields = zeroed.data.state.asArray()!;
-    const roles = fields[ROLES_FIELD]!.asMap()!;
-    const key = roles.keys().find((k) => hexOf(k.value[0]!) === COMPANY_LABEL_ENTRY)!;
-    const { alignment } = roles.get(key)!.asCell()!;
-    const entries = StateValue.newMap(roles.insert(key, StateValue.newCell({ value: [new Uint8Array(0)], alignment })));
-    let rebuilt = (StateValue as any).newArray();
-    fields.forEach((f, i) => {
-      rebuilt = rebuilt.arrayPush(i === ROLES_FIELD ? entries : f);
-    });
-    zeroed.data = new ChargedState(rebuilt);
-    const state = hexOf(zeroed.serialize());
+    /* The constructor refuses a zero label, so the entry is answered as zero by a stand-in for the account's fields. */
+    const zeroed = anAccountLedger({ signerRoles: { member: () => true, lookup: () => new Uint8Array(32) } });
     /* RED WHEN: an entry written as zero is read as a company's label. */
-    expect(labelInAccountState(Buffer.from(state, 'hex'))).toBeNull();
-    expect(await labelOnAccount(ACCOUNT, async () => state)).toEqual({ of: 'no-label' });
+    expect(labelInAccountState(zeroed)).toBeNull();
   });
 });
 
 describe('WHAT THE ACCOUNT RECORDS ABOUT PAYMENTS, READ WITH NO PRESS', () => {
-  it('the key the pay-record key commitment is looked up under is the key the contract writes it under', () => {
-    /* RED WHEN: the wallet's copy of the entry drifts from the contract's own derivation. */
-    expect(PAY_KEY_COMMITMENT_ENTRY).toBe(hexOf(pureCircuits.payKeyCommitmentKey()));
+  it("reads every pay key epoch's commitment and link, oldest first", () => {
+    const epochs = [new Uint8Array(32).fill(1), new Uint8Array(32).fill(2)];
+    const fields = anAccountLedger({
+      payKeyEpochs: {
+        size: () => 2n,
+        lookup: (e: bigint) => ({ commitment: epochs[Number(e)]!, earlier: new Uint8Array(32).fill(3 + Number(e)) })
+      },
+      movements: { member: () => false, size: () => 0n },
+      proposals: { [Symbol.iterator]: () => [][Symbol.iterator]() }
+    });
+    /* RED WHEN: an epoch is left out or read out of order, so a run is checked against a key the company moved off. */
+    expect(paymentsInAccountState(fields, []).payKeyCommitments).toEqual(['01'.repeat(32), '02'.repeat(32)]);
+    /* RED WHEN: a link is read from another epoch than its own, so a walk back opens the wrong key. */
+    expect(paymentsInAccountState(fields, []).payKeyLinks).toEqual(['03'.repeat(32), '04'.repeat(32)]);
   });
 
   it("reads the account's record of payments from the field the account's own decoder reads it from", async () => {
     const sim = await AccountSimulator.liveAccount([privateStateFor(1), privateStateFor(2)], 2n);
-    const state = ContractState.deserialize((sim.contractStateForCall as { serialize(): Uint8Array }).serialize());
-    const fields = state.data.state.asArray()!;
-    /* RED WHEN: payments are read from any field but the one the contract's decoder calls its record of payments. */
-    expect(MOVEMENTS_FIELD).toBe(4);
-    expect(fields[MOVEMENTS_FIELD]!.asMap()!.keys().length).toBe(Number(sim.ledger.movements.size()));
     const asked = ['a1'.repeat(32), 'b2'.repeat(32)];
-    /* A new account has paid nobody, committed to no pay-record key and holds nothing open. */
-    expect(paymentsInAccountState(state.serialize(), asked)).toEqual({
-      payKeyCommitment: null,
+    /* A new account has paid nobody, holds nothing open and holds the pay key it was founded with. */
+    expect(paymentsInAccountState(sim.ledger, asked)).toEqual({
+      payKeyCommitments: [hexOf(FIRST_PAY_KEY_COMMITMENT)],
+      payKeyLinks: ['00'.repeat(32)],
+      payKeyWraps: [],
       held: [],
+      heldBefore: [],
       openRounds: [],
       entries: 0
     });
     /* RED WHEN: a state that is not a company's account is read as one that paid nobody. */
-    expect(() => paymentsInAccountState(new Uint8Array([1, 2, 3]), asked)).toThrow();
+    await expect(accountFieldsIn(new Uint8Array([1, 2, 3]))).rejects.toThrow();
   });
 
   it('READS EVERY PROPOSAL THE ACCOUNT HOLDS OPEN, AND HOW MANY ENTRIES ITS RECORD OF PAYMENTS HOLDS, FROM THE FIELDS THE CONTRACT KEEPS THEM IN', async () => {
     const sim = await AccountSimulator.liveAccount([privateStateFor(1), privateStateFor(2)], 2n);
     await sim.propose(new Uint8Array(32).fill(7));
     await sim.propose(new Uint8Array(32).fill(8));
-    const state = ContractState.deserialize((sim.contractStateForCall as { serialize(): Uint8Array }).serialize());
-    const fields = state.data.state.asArray()!;
-    const open = [...sim.ledger.openProposals].map(([id]) => hexOf(id)).sort();
-    /* RED WHEN: the open proposals are read from any field but the one the contract keeps them in. */
-    expect(OPEN_PROPOSALS_FIELD).toBe(2);
+    const open = [...sim.ledger.proposals].map(([id]) => hexOf(id)).sort();
     expect(open).toHaveLength(2);
-    expect(fields[OPEN_PROPOSALS_FIELD]!.asMap()!.keys().length).toBe(Number(sim.ledger.openProposals.size()));
-    const read = paymentsInAccountState(state.serialize(), ['a1'.repeat(32)]);
+    const read = paymentsInAccountState(sim.ledger, ['a1'.repeat(32)]);
     /* RED WHEN: a proposal the account holds open is left out of the read, or one it does not hold is added. */
     expect(read.openRounds).toEqual(open);
     /* RED WHEN: the count of the record's entries is anything but how many the account holds. */
     expect(read.entries).toBe(Number(sim.ledger.movements.size()));
+  });
+
+  it('A HOLDERS READ THAT ASKS ABOUT PAYMENTS COUNTS THEM FROM THE ACCOUNT IT READ, AND READS NO VAULT FOR THEM', async () => {
+    const state = hexOf(await deployHeld(LABEL_BYTES));
+    const reads: string[] = [];
+    const read = await holdersOnChain(
+      ACCOUNT,
+      companyLabelOf(LABEL_BYTES),
+      async (at) => {
+        reads.push(at);
+        return state;
+      },
+      async () => state,
+      true
+    );
+    expect(read.of === 'read' && read.payments?.([]).entries).toBe(0);
+    /* RED WHEN counting payments reads anything beyond the account itself. */
+    expect(reads).toEqual([ACCOUNT]);
+  });
+
+  it('THE ENTRIES ASKED ARE LOOKED UP IN THE ACCOUNT THIS ONE REPLACES TOO, FROM THAT ACCOUNT, AND ONE NOT ON THE CHAIN IS NO ANSWER', async () => {
+    const asked = ['a1'.repeat(32), 'b2'.repeat(32)];
+    const fields = anAccountLedger({
+      payKeyEpochs: { size: () => 0n },
+      movements: { member: () => false, size: () => 0n },
+      proposals: { [Symbol.iterator]: () => [][Symbol.iterator]() }
+    });
+    const before = anAccountLedger({ movements: { member: (e: Uint8Array) => hexOf(e) === asked[1] } });
+    /* RED WHEN: an entry asked is not looked up in the account this one replaces. */
+    expect(paymentsInAccountState(fields, asked, before)).toMatchObject({ held: [], heldBefore: [asked[1]] });
+    const reads: string[] = [];
+    const state = hexOf(await deployHeld(LABEL_BYTES));
+    const read = async (address: string) => {
+      reads.push(address);
+      return state;
+    };
+    /* RED WHEN: an account that replaces none is read as replacing the all-zero address. */
+    await expect(predecessorFieldsOf(anAccountLedger({ predecessor: new Uint8Array(32) }), read)).resolves.toBeNull();
+    expect(reads).toEqual([]);
+    const replaced = new Uint8Array(32).fill(0xab);
+    /* RED WHEN: the account's own state, or another address, is read in place of the one it replaces. */
+    await expect(predecessorFieldsOf(anAccountLedger({ predecessor: replaced }), read)).resolves.toBeTruthy();
+    expect(reads).toEqual(['ab'.repeat(32)]);
+    /* RED WHEN: an account this one replaces that is not on the chain is taken as one that paid nobody. */
+    await expect(predecessorFieldsOf(anAccountLedger({ predecessor: replaced }), async () => null)).rejects.toThrow(
+      /replaces is not on the chain/u
+    );
   });
 
   it('A HOLDERS READ THAT ASKS ABOUT PAYMENTS ANSWERS THEM IN THE SAME READ, AND ONE THAT DOES NOT ANSWERS NOTHING ABOUT THEM', async () => {
@@ -741,10 +838,13 @@ describe('WHAT THE ACCOUNT RECORDS ABOUT PAYMENTS, READ WITH NO PRESS', () => {
       companyLabelOf(LABEL_BYTES),
       async () => state,
       async () => state,
-      asked
+      true
     );
     /* RED WHEN: the payments asked about are dropped from the answer, or read from another state than the holders. */
-    expect(withPayments).toMatchObject({ of: 'read', payments: { payKeyCommitment: null, held: [] } });
+    expect(withPayments.of === 'read' && withPayments.payments?.(asked)).toMatchObject({
+      payKeyCommitments: [hexOf(FIRST_PAY_KEY_COMMITMENT)],
+      held: []
+    });
     const without = await holdersOnChain(
       ACCOUNT,
       companyLabelOf(LABEL_BYTES),
@@ -762,7 +862,7 @@ describe('WHAT THE ACCOUNT HOLDS UNDER ENTRIES OF ITS MAP OF ROLES, READ WITH NO
     for (const label of [LABEL_BYTES, TRAILING_ZEROS]) {
       const state = await deployedState(label);
       /* The constructor writes the company's label under its entry: an entry the contract itself wrote. */
-      const read = rolesInAccountState(state, [NOT_HELD, COMPANY_LABEL_ENTRY]);
+      const read = rolesInAccountState(await accountFieldsIn(state), [NOT_HELD, COMPANY_LABEL_ENTRY]);
       /* RED WHEN: an entry is read from another field, its value is cut short where it ends in zeroes, or the order asked is not kept. */
       expect(read).toEqual([
         { key: NOT_HELD, value: null },
@@ -770,7 +870,7 @@ describe('WHAT THE ACCOUNT HOLDS UNDER ENTRIES OF ITS MAP OF ROLES, READ WITH NO
       ]);
     }
     /* RED WHEN: a state that is not a company's account is read as one holding nothing. */
-    expect(() => rolesInAccountState(new Uint8Array([1, 2, 3]), [NOT_HELD])).toThrow();
+    await expect(accountFieldsIn(new Uint8Array([1, 2, 3]))).rejects.toThrow();
   });
 
   it('A HOLDERS READ THAT ASKS ABOUT ENTRIES ANSWERS THEM IN THE SAME READ, AND ONE THAT DOES NOT ANSWERS NOTHING ABOUT THEM', async () => {
@@ -791,10 +891,11 @@ describe('WHAT THE ACCOUNT HOLDS UNDER ENTRIES OF ITS MAP OF ROLES, READ WITH NO
       companyLabelOf(LABEL_BYTES),
       async () => state,
       async () => state,
-      ['a1'.repeat(32)],
+      true,
       [COMPANY_LABEL_ENTRY]
     );
-    expect(both).toMatchObject({ of: 'read', payments: { held: [] }, roles: [{ key: COMPANY_LABEL_ENTRY }] });
+    expect(both).toMatchObject({ of: 'read', roles: [{ key: COMPANY_LABEL_ENTRY }] });
+    expect(both.of === 'read' && both.payments?.(['a1'.repeat(32)])).toMatchObject({ held: [] });
     const without = await holdersOnChain(
       ACCOUNT,
       companyLabelOf(LABEL_BYTES),

@@ -208,9 +208,8 @@ export const aRetryWrittenDownHere = async (
   const recorded = run.payout?.[leg];
   if (recorded === undefined)
     throw new Error(`the leg of run ${runId} is not raised, so there is nobody on it to retry`);
-  const identity = { accountId: c.accountId, runId: recorded.runId, epoch: recorded.epoch };
+  const identity = { accountId: c.accountId, runId: recorded.runId, payKeyEpoch: recorded.payKeyEpoch };
   const whole = buildRun(
-    c.seeds,
     identity,
     [...recorded.facts],
     vaultDetails,
@@ -236,6 +235,8 @@ export const aRetryWrittenDownHere = async (
             closesAt: o.closesAt,
             vault: o.vault,
             required: 0n,
+            payKeyEpoch: retry.identity.payKeyEpoch,
+            leaves: retry.tree.leaves,
             proposalId: id,
             proposedBy: o.seat,
             at: createdAt
@@ -246,7 +247,10 @@ export const aRetryWrittenDownHere = async (
   };
   const raised = {
     ...withRetry,
-    payslips: receiptsOf(withRetry, c.seeds, c.payKey, undefined, { company: o.account, label: c.label })
+    payslips: receiptsOf(withRetry, new Map([[recorded.payKeyEpoch, c.payKey]]), undefined, {
+      company: o.account,
+      label: c.label
+    })
   };
   await at.write((ops) =>
     ops.putRun({ ...kept, ...sealedRunOf(raised, c.viewingKey, kept.keyEpoch) }, versionOf(kept))

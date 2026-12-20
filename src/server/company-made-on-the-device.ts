@@ -3,23 +3,19 @@
  * that carries a secret or does not fit together, and records the rest.
  */
 import { type CompanyLabel, readCompanyLabel } from 'midnight-identity/profile/company-label';
-import { z } from 'zod';
 
-import { isAccountId, isSignerId } from '../core/account.js';
 import type { CompanyFounded } from '../core/company-founding.js';
 import { canonical } from '../core/crypto.js';
+import { type CompanyMadeOnTheDevice, MADE_ON_THE_DEVICE } from '../core/founding-request.js';
 import { foundingStateRefusal } from '../core/founding-state.js';
 import type { Ledger } from '../core/ledger.js';
-import { isSignerRole, type SignerRole } from '../core/roles.js';
-import { foundingRosterRefusal, ROSTER_ID } from '../core/roster-record.js';
+import { foundingRosterRefusal } from '../core/roster-record.js';
 import type { AccountOpeningRecord } from '../core/types.js';
 import { RowTaken } from '../db/company-store/row-taken.js';
 import { CompanyAlreadyKept, type PostgresStore } from '../db/postgres-store.js';
 import { companyAccessIn, type SignedIn } from '../db/scopes.js';
 import type { CompanyRecordsFiledUnder, PostgresCompanyRecords } from '../db/vault-records.js';
 import type { SealedCompanyRecord } from '../midnight/sealed-record-wire.js';
-
-const HEX64 = /^[0-9a-f]{64}$/u;
 
 /**
  * Refuses by name, on a chain, a creation that does not name the founding signer's committee key; null otherwise (the
@@ -61,85 +57,6 @@ export function secretCarried(value: unknown, seen = new Set<unknown>()): string
   return null;
 }
 
-export const HEX_64 = z.string().regex(HEX64);
-/** Sealed under a key this service does not hold: a nonce, an empty tag (it rides inside the body), and the body. */
-const SEALED = z
-  .object({
-    iv: z.string().regex(/^[0-9a-f]{24}$/u),
-    tag: z.literal(''),
-    body: z.string().regex(/^(?:[0-9a-f]{2})+$/u)
-  })
-  .strict();
-
-/* The shape of what a founding signer's device sends to make a company; every object is strict, so nothing else is carried. */
-const FOUNDED = z
-  .object({
-    seat: z
-      .object({
-        signerId: z.string().refine(isSignerId),
-        signingPublicKey: HEX_64,
-        wrappingPublicKey: HEX_64,
-        leaf: HEX_64
-      })
-      .strict(),
-    account: z
-      .object({
-        id: z.string().refine(isAccountId),
-        createdAt: z.iso.datetime(),
-        keyEpoch: z.literal(0),
-        signerCount: z.literal(1),
-        memberUserIds: z.array(z.string()).length(1),
-        pendingSigners: z.tuple([]),
-        wrappedKeys: z.array(SEALED.extend({ signerId: z.string(), ephemeral: HEX_64 }).strict()).length(1),
-        inboxPublicKey: HEX_64,
-        sealedPolicy: SEALED,
-        contractAddress: z.null(),
-        addressSource: z.null(),
-        companyLabel: z.string(),
-        wiring: z.null()
-      })
-      .strict(),
-    /* The first roster, the founding signer's entry only, signed by the founding seat. Checked by `foundingRosterRefusal`. */
-    roster: z
-      .object({
-        company: z.string(),
-        kind: z.literal('roster'),
-        id: z.literal(ROSTER_ID),
-        version: z.literal(1),
-        keyEpoch: z.literal(0),
-        sealed: SEALED,
-        wrapped: z.tuple([]),
-        filedBy: z.object({ publicKey: HEX_64, signature: z.string().regex(/^[0-9a-f]{128}$/u) }).strict()
-      })
-      .strict(),
-    /* The first state, signed by the founding seat as the company's state record. Checked by `foundingStateRefusal`. */
-    state: z
-      .object({
-        company: z.string(),
-        kind: z.literal('state'),
-        id: z.literal('0'),
-        version: z.literal(1),
-        keyEpoch: z.literal(0),
-        sealed: SEALED,
-        wrapped: z.tuple([]),
-        filedBy: z.object({ publicKey: HEX_64, signature: z.string().regex(/^[0-9a-f]{128}$/u) }).strict()
-      })
-      .strict()
-  })
-  .strict();
-
-/** The whole request, on a chain: what the founding signer's wallet gave, and what their device made. */
-const MADE_ON_THE_DEVICE = z
-  .object({
-    name: z.string().min(1),
-    signers: z.array(z.object({ name: z.string().min(1), role: z.custom<SignerRole>(isSignerRole) }).strict()),
-    threshold: z.number().int(),
-    companyLabel: z.string(),
-    foundingKey: z.object({ tag: z.literal('schnorr'), value: HEX_64 }).strict(),
-    founding: FOUNDED
-  })
-  .strict();
-
 export interface MadeOnTheDeviceDeps {
   readonly store: Pick<PostgresStore, 'at' | 'makeCompany'>;
   readonly ledger: Pick<Ledger, 'wiring' | 'takesCompaniesFromTheirFoundingSigner'>;
@@ -172,9 +89,7 @@ async function fileTheFirstVersion(
 }
 
 /** What a creation request carries once read, or its refusal: one carrying any secret is refused before anything is read. */
-export function madeOnTheDevice(
-  body: unknown
-): Answer | { b: z.infer<typeof MADE_ON_THE_DEVICE>; label: CompanyLabel } {
+export function madeOnTheDevice(body: unknown): Answer | { b: CompanyMadeOnTheDevice; label: CompanyLabel } {
   const secret = secretCarried(body);
   if (secret !== null) {
     return refused(
@@ -216,7 +131,7 @@ export function madeOnTheDevice(
 }
 
 /** Why a company's parts do not fit together, the person creating it and the label the wallet drew; null when they do. */
-function misfitOf(f: z.infer<typeof FOUNDED>, userId: string, label: CompanyLabel): string | null {
+function misfitOf(f: CompanyMadeOnTheDevice['founding'], userId: string, label: CompanyLabel): string | null {
   const misfit =
     f.account.memberUserIds[0] !== userId
       ? 'its one seat is not held by the person creating it'
@@ -306,7 +221,8 @@ export async function recordTheCompanyMadeOnTheDevice(
     accountId: id,
     foundingKey: b.foundingKey,
     foundingLeaf: f.seat.leaf,
-    companyLabel: label
+    companyLabel: label,
+    payKeyCommitment: f.start.payKeyCommitment
   };
   const kept = await keptAlready(deps, f, opening, signed);
   if (kept !== null) return kept;

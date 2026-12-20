@@ -1,22 +1,12 @@
-/**
- * **THE VAULTS A SIGNER'S REMOVAL REACHES, BEYOND THE ONES THE ACCOUNT HOLDS NOW.** A vault the company retired still
- * holds what it held, and it pays out once adopted again, so its private money needs a secret some signer who stays
- * can open, as does any vault whose last secret change is half written, whose payouts wait on copies of that secret
- * only a signer who reads it can write. Two things follow, both read from the chain through this wallet's own indexer and from the company's records
- * this wallet opens: after a removal, a retired vault whose secret is still kept has it changed with the others
- * (`retiredVaultsKeptHere`, retired-vaults-here.ts); and a removal is refused, naming the vault, when it would leave a
- * vault's private money, or the copies a vault's payouts wait on, in the reach of no signer who stays
- * (`refuseAStrandedSecretHere`), judged when the removal is
- * carried out, by records keys, so a seat taken again with a new key counts as a seat that left, and a seat whose own
- * removal is approved counts as leaving.
- */
+/** The vaults a signer's removal reaches beyond those the account holds now: a removal that would leave any vault's
+ * secret, or the copies its payouts wait on, in the reach of no signer who stays is refused, naming the vault. */
 import type { Hex } from '../../../../src/core/crypto.js';
+import { admittedSeatsHere } from './approvers-here.js';
 import type { CompanyReach } from './company-reach.js';
-import { retiredVaultsOnChain, secretAtStakeHere, type SecretAtStake } from './retired-vaults-here.js';
-import { activeSeatsOnTheChain } from '../../../../packages/web-shared/src/approvers-read.js';
-import { leavingBoundariesRead, leavingReadsOf } from './leaving-read-in-the-wallet.js';
 import type { StepContext } from './definition.js';
+import { leavingBoundariesRead, leavingReadsOf } from './leaving-read-in-the-wallet.js';
 import { RemovalRefused } from './remove-signer.js';
+import { retiredVaultsOnChain, type SecretAtStake, secretAtStakeHere } from './retired-vaults-here.js';
 import { vaultDoorsFor, type VaultDoorsReach } from './vault-doors-here.js';
 
 const lower = (x: string): Hex => String(x).toLowerCase() as Hex;
@@ -34,12 +24,8 @@ export interface StrandedSecretReads {
   readonly leaver: string | null;
 }
 
-/**
- * **THE FIRST VAULT THIS REMOVAL WOULD LEAVE WITH A SECRET NO SIGNER WHO STAYS CAN OPEN**, with what is at stake and
- * why, or null. A vault whose secret holds nothing at stake (`secretAtStakeHere`) is passed; one
- * whose secret record cannot be found is not. A secret no signer who stays reads is this removal's doing only when the
- * signer leaving reads it: when neither does, the removal changes nothing about who can open it, and that vault is passed.
- */
+/** The first vault this removal would leave with a secret no signer who stays can open, or with no secret record, or
+ * null; a vault with nothing at stake, or whose secret the signer leaving cannot open either, is passed. */
 export async function vaultLeftUnopenable(
   reads: StrandedSecretReads
 ): Promise<{ readonly vault: Hex; readonly stake: SecretAtStake; readonly why: 'no-reader' | 'no-record' } | null> {
@@ -56,23 +42,18 @@ export async function vaultLeftUnopenable(
   return null;
 }
 
-/**
- * The records keys of the signers who stay, and of the one at `leaf`. Who stays is each seat the chain holds now and the
- * company's list names active (`activeSeatsOnTheChain`, as the count of approvers reads it), but the one at `leaf` and
- * every seat whose own removal is approved (`leavingBoundariesRead`, the wallet's one reading of who is leaving), so
- * two removals carried out together each count the other's seat as leaving. A seat the list still names after the
- * chain dropped it is not one who stays. A read of who is leaving that fails throws: it is never taken as nobody leaving.
- */
+/** The records keys of the signers who stay (the admitted seats but `leaf` and each seat whose own removal is approved)
+ * and of the one at `leaf`; a read of who is leaving that fails throws, never taken as nobody leaving. */
 const whoStaysAndWhoLeaves = async (
   r: CompanyReach,
   leaf: Hex
 ): Promise<Pick<StrandedSecretReads, 'staying' | 'leaver'>> => {
-  const [roster, held, leaving] = await Promise.all([
+  const [roster, admitted, leaving] = await Promise.all([
     r.roster(),
-    r.holders(),
+    admittedSeatsHere(r),
     leavingBoundariesRead(leavingReadsOf(r), r.companyKeys)
   ]);
-  const seated = new Set(activeSeatsOnTheChain(roster.signers, held.seats).map(lower));
+  const seated = new Set(admitted.map(lower));
   const approvedToLeave = new Set([...leaving.boundaries.keys()].map(lower));
   const staying = roster.signers
     .filter(
@@ -85,12 +66,8 @@ const whoStaysAndWhoLeaves = async (
   return { staying, leaver: leaver === undefined ? null : lower(leaver) };
 };
 
-/**
- * **A REMOVAL THAT WOULD STRAND A VAULT'S PRIVATE MONEY IS REFUSED, NAMING THE VAULT.** Every vault the account holds or
- * retired is read once: one that may hold private money, or whose last secret change is half written, must have its
- * newest secret sealed to a records key of a signer who stays, unless the signer leaving cannot open it either. Refuses, before anything of the carrying out is
- * sent, with what resolves it.
- */
+/** Refuses, before anything is sent, a removal that would strand a vault's private money: each vault held or retired
+ * that may hold money, or whose secret change is half written, needs its newest secret sealed to a signer who stays. */
 export async function refuseAStrandedSecretHere(
   ctx: StepContext,
   r: CompanyReach,

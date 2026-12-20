@@ -1,11 +1,19 @@
-import { useEffect, useRef, useState } from 'react';
 import { FileSecurityIcon } from '@hugeicons/core-free-icons';
+import { useEffect, useRef, useState } from 'react';
 import { Alert, AlertDescription, Button, EmptyState, FieldLegend, FieldSet, Section, useText } from 'vaults-ui';
+
+import { RecoveryWindowSection } from '../actions/recovery-window.js';
+import { READ, type Read } from '../adapters/reads.js';
 import {
   approveRecovery,
   carryOutRecovery,
+  daysUpTo,
   FILE_REFUSED,
+  type FileRefusal,
   openRecoveryFile,
+  raiseRecovery,
+  readRecordsStates,
+  type RecordsStates,
   RECOVERED,
   RECOVERY_ACT,
   RECOVERY_FILE_ACCEPT,
@@ -13,26 +21,20 @@ import {
   RECOVERY_WHY,
   RECOVERY_WINDOW_RANGE,
   RECOVERY_WITHIN,
-  raiseRecovery,
-  readRecordsStates,
-  recoveryStanding,
-  recoveryWithinUpTo,
-  saveRecoveryFile,
-  type RecordsStates,
-  type FileRefusal,
   type RecoveryAct,
   type RecoveryActed,
   type RecoveryHere,
   type RecoveryStanding,
+  recoveryStanding,
   type RecoveryWhy,
-  type RecoveryWithin
+  type RecoveryWithin,
+  recoveryWithinUpTo,
+  saveRecoveryFile
 } from '../adapters/recovery.js';
-import { READ, type Read } from '../adapters/reads.js';
-import { useMoment } from '../records/parts.js';
 import { useCompanyRecords, useCompanyView } from '../records/company-records.js';
-import { ActDone, ActOutcome, ActStopped, type ActStep } from '../records/proposal-act.js';
+import { useMoment } from '../records/parts.js';
+import { ActDone, ActOutcome, type ActStep, ActStopped } from '../records/proposal-act.js';
 import { useSession } from '../session.js';
-import { RecoveryWindowSection } from '../actions/recovery-window.js';
 
 type Words = ReturnType<typeof useText>;
 
@@ -46,10 +48,8 @@ const withinSays = (t: Words, id: RecoveryWithin): string => {
       return t('recovery.within.three-days');
     case 'six-days':
       return t('recovery.within.six-days');
-    case 'two-weeks':
-      return t('recovery.within.two-weeks');
     case 'longest':
-      return t('recovery.within.longest', { days: RECOVERY_WINDOW_RANGE.longest / (24 * 60 * 60) });
+      return t('recovery.within.longest', { days: daysUpTo(RECOVERY_WINDOW_RANGE.longest) });
   }
 };
 const FILE_SAYS = (t: Words): Record<FileRefusal, string> => ({
@@ -87,12 +87,33 @@ const WHY_SAYS = (t: Words): Record<RecoveryWhy, string> => ({
 
 type Phase = (ActStep & { readonly act: RecoveryAct }) | null;
 
-/**
- * RECOVERY: raising a recovery of the company's records, approving one a signer sent as a file, carrying it out, saving its file and
- * opening a saved one. Each press opens the person's wallet, which signs with the passkey and sends from its own account, so this
- * page holds nothing secret and sends nothing. A recovery is never listed on Proposals: it is held here, from the file just made or
- * opened, and where the network holds it is read from the chain each time it is shown, never from the file.
- */
+type View = ReturnType<typeof useCompanyView>;
+
+/** Where the chain holds the recovery, read again whenever the recovery, the view or the press count changes; none until then. */
+function useStanding(view: View, held: RecoveryHere | null, reads: number): RecoveryStanding | null {
+  const [answered, setAnswered] = useState<{
+    held: RecoveryHere;
+    view: NonNullable<View>;
+    reads: number;
+    of: RecoveryStanding;
+  } | null>(null);
+  useEffect(() => {
+    if (held === null || view === null) return undefined;
+    let current = true;
+    void recoveryStanding(view, held).then((of) => {
+      if (current) setAnswered({ held, view, reads, of });
+    });
+    return () => {
+      current = false;
+    };
+  }, [held, view, reads]);
+  return answered !== null && answered.held === held && answered.view === view && answered.reads === reads
+    ? answered.of
+    : null;
+}
+
+/** Recovery of the company's records: each press opens the person's wallet, so this page holds nothing secret and sends
+ * nothing, and where the chain holds a recovery is read from the chain each time, never from its file. */
 export function Recovery() {
   const view = useCompanyView();
   const t = useText();
@@ -105,27 +126,12 @@ export function Recovery() {
   const [held, setHeld] = useState<RecoveryHere | null>(null);
   const [phase, setPhase] = useState<Phase>(null);
   const [result, setResult] = useState<RecoveryActed | null>(null);
-  const [standing, setStanding] = useState<RecoveryStanding | null>(null);
   const [reads, setReads] = useState(0);
   const [refusedFile, setRefusedFile] = useState<FileRefusal | null>(null);
   const [records, setRecords] = useState<Read<RecordsStates> | null>(null);
+  const standing = useStanding(view, held, reads);
   const picker = useRef<HTMLInputElement | null>(null);
   const busy = phase !== null;
-
-  useEffect(() => {
-    if (held === null || view === null) {
-      setStanding(null);
-      return undefined;
-    }
-    let current = true;
-    setStanding(null);
-    void recoveryStanding(view, held).then((read) => {
-      if (current) setStanding(read);
-    });
-    return () => {
-      current = false;
-    };
-  }, [held, view, reads]);
 
   useEffect(() => {
     if (view === null) return undefined;
@@ -207,7 +213,7 @@ export function Recovery() {
             </div>
           </FieldSet>
           <p className="text-muted-foreground" data-recovery-horizon>
-            {t('recovery.horizon', { days: RECOVERY_WINDOW_RANGE.longest / (24 * 60 * 60) })}
+            {t('recovery.horizon', { days: daysUpTo(RECOVERY_WINDOW_RANGE.longest) })}
           </p>
           <div>
             <Button type="submit" disabled={busy || company === null} data-action="raise-recovery">
@@ -440,14 +446,6 @@ function RecordsStates({ states }: { states: RecordsStates }) {
         <p data-records-state="passed-over">
           {t('recovery.records.passedOver', { count: states.passedOver.length })}
           {states.passedOver.map((v) => (
-            <span key={v}> {v}</span>
-          ))}
-        </p>
-      )}
-      {states.notApplied.length === 0 ? null : (
-        <p data-records-state="not-applied">
-          {t('recovery.records.notApplied', { count: states.notApplied.length })}
-          {states.notApplied.map((v) => (
             <span key={v}> {v}</span>
           ))}
         </p>

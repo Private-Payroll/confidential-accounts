@@ -1,34 +1,22 @@
-/**
- * **THE FULL CHECK: EVERY HEADER OF A COMPANY'S RECORDS FROM THE FIRST, CHECKED
- * ONCE PER DEVICE, KEEPING ONLY THE HEADS.**
- *
- * A device checks every batch's header against the one before it, from the
- * company's first, up to the head the account's history shows at the indexer
- * the person's own wallet names. It keeps the heads it checked - and the last
- * one checked from the first - in its own storage, never the headers, so a
- * check cut short carries on from where it stopped. The one to read first is
- * "A CHECK CUT SHORT CARRIES ON FROM THE LAST HEAD IT CHECKED".
- */
+// The full check of a company's records from the first header, once per device, keeping only the heads, so a check
+// cut short carries on from where it stopped.
+import { IDBFactory } from 'fake-indexeddb';
 import { describe, expect, it } from 'vitest';
-import { newSigningKeypair, type Hex } from '../../../src/core/crypto.js';
-import { entryIdOf, signManifestEntry, type ManifestEntryBody } from '../../../src/midnight/record-manifest.js';
+
+import { type Hex, newSigningKeypair } from '../../../src/core/crypto.js';
+import { entryIdOf, type ManifestEntryBody, signManifestEntry } from '../../../src/midnight/record-manifest.js';
 import { GENESIS, signTreeHeader, type TreeHeader } from '../../../src/midnight/record-tree.js';
+import { bodyField } from '../../../src/testing/answer-body.js';
 import {
   aTreeCompany,
-  HELD_IN_A_TEST,
   headsByTheAccount,
+  HELD_IN_A_TEST,
   tagInATest
 } from '../../../src/testing/record-tree-double.js';
-import { IDBFactory } from 'fake-indexeddb';
-import { fullCheckHere, treeHeaderHere, type FullCheckDoors } from './records-anchored-here.js';
-import {
-  checkedHeadsInMemory,
-  treeKeptHere,
-  type CheckedHeads,
-  type CheckedHeadsStore,
-  type KeptHeader
-} from './tree-kept-here.js';
 import type { TreeService } from './record-entered-here.js';
+import { type FullCheckDoors, fullCheckHere, treeHeaderHere } from './records-anchored-here.js';
+import { type CheckedHeads, checkedHeadsInMemory, type CheckedHeadsStore, type KeptHeader } from './tree-kept-here.js';
+import { treeKeptHere } from './tree-kept-in-the-browser.js';
 
 const COMPANY = 'acct_full_check';
 const A = newSigningKeypair();
@@ -89,7 +77,7 @@ describe('THE FULL CHECK', () => {
       headersAfter: async (company, seq, limit) => {
         asked.push(seq);
         const p = await c.service.headersAfter(company, seq, limit);
-        return { ...p, headers: p.headers.filter((h) => (h as TreeHeader).seq !== 3) };
+        return { ...p, headers: p.headers.filter((h) => bodyField(h, 'seq') !== 3) };
       }
     };
     const cut = await fullCheckHere(doorsOf(c, checked, withholding));
@@ -119,7 +107,7 @@ describe('THE FULL CHECK', () => {
         seq: 1,
         dirVersion: 4,
         changes: c.headers[1]!.changes.map((ch) => ({ ...ch, leaf: { ...ch.leaf, dirVersion: 4 } }))
-      } as any,
+      },
       A.secret
     );
     const d = aTreeCompany(COMPANY);
@@ -148,7 +136,7 @@ describe('THE FULL CHECK', () => {
       ...c.service,
       headersAfter: async (company, seq, limit) => {
         const p = await c.service.headersAfter(company, seq, limit);
-        return { ...p, headers: p.headers.filter((h) => (h as TreeHeader).seq !== 3) };
+        return { ...p, headers: p.headers.filter((h) => bodyField(h, 'seq') !== 3) };
       }
     };
     const cut = await fullCheckHere(doorsOf(c, checked, withholding));
@@ -193,7 +181,7 @@ describe('WHAT A DEVICE KEEPS OF THE CHECK, IN ITS OWN DATABASE', () => {
         req.addEventListener('success', () => {
           const db = req.result;
           const transaction = db.transaction.bind(db);
-          db.transaction = ((stores: string | string[], mode?: IDBTransactionMode) => {
+          db.transaction = (stores: string | string[], mode?: IDBTransactionMode) => {
             const tx = transaction(stores, mode);
             if (mode === 'readwrite') {
               const objectStore = tx.objectStore.bind(tx);
@@ -201,16 +189,16 @@ describe('WHAT A DEVICE KEEPS OF THE CHECK, IN ITS OWN DATABASE', () => {
                 const st = objectStore(n);
                 if (n !== 'checked-heads') return st;
                 const put = st.put.bind(st);
-                st.put = ((v: unknown, k?: IDBValidKey) => {
+                st.put = (v: unknown, k?: IDBValidKey) => {
                   const r = put(v, k);
                   tx.abort();
                   return r;
-                }) as never;
+                };
                 return st;
               };
             }
             return tx;
-          }) as never;
+          };
         });
         return req;
       }
@@ -245,7 +233,9 @@ describe('WHAT A DEVICE KEEPS OF THE CHECK, IN ITS OWN DATABASE', () => {
     await treeKeptHere(db).checked.write(COMPANY, { ...two, recent });
     /* RED WHEN: the heads checked last are not kept whole - a device that checked a batch a recovery gave up stops at it for good. */
     expect((await treeKeptHere(db).checked.read(COMPANY))?.recent).toEqual(recent);
-    await treeKeptHere(db).checked.write(COMPANY, { ...two, recent: [{ seq: 'x' } as never] });
+    // A kept head of a shape the type refuses, written as a browser's own store could hold it.
+    const store = treeKeptHere(db).checked;
+    await Reflect.apply(store.write, store, [COMPANY, { ...two, recent: [{ seq: 'x' }] }]);
     /* RED WHEN: a kept head that is not one is believed, and a recovery followed from it. */
     expect((await treeKeptHere(db).checked.read(COMPANY))?.recent).toBeUndefined();
     expect((await treeKeptHere(db).checked.read(COMPANY))?.latest).toEqual(two.latest);
@@ -267,7 +257,9 @@ describe('WHAT A DEVICE KEEPS OF THE CHECK, IN ITS OWN DATABASE', () => {
       { from: 10, heads: ['zz'], tied: { seq: 12, head: head(7012) } },
       { from: 10, heads: [head(7010), head(7011)], tied: { seq: 10, head: head(7012) } }
     ]) {
-      await treeKeptHere(db).checked.write(COMPANY, { ...started, before: [bad as never] });
+      // Heads kept before of shapes the type refuses, written as a browser's own store could hold them.
+      const store = treeKeptHere(db).checked;
+      await Reflect.apply(store.write, store, [COMPANY, { ...started, before: [bad] }]);
       const { before: _dropped, ...rest } = started;
       expect(await treeKeptHere(db).checked.read(COMPANY)).toEqual(rest);
     }
@@ -308,11 +300,12 @@ describe('WHAT A DEVICE KEEPS OF THE CHECK, IN ITS OWN DATABASE', () => {
     expect(await treeKeptHere(db).checked.read(COMPANY)).toEqual(heads(2));
   });
   it('a browser with no database keeps nothing and refuses nothing: the check runs from the first again', async () => {
-    const none = {
-      open: () => {
+    class Blocked extends IDBFactory {
+      override open(): IDBOpenDBRequest {
         throw new Error('blocked');
       }
-    } as unknown as IDBFactory;
+    }
+    const none = new Blocked();
     await treeKeptHere(none).checked.write(COMPANY, heads(1));
     expect(await treeKeptHere(none).checked.read(COMPANY)).toBeNull();
     expect(await treeKeptHere(none).headers.at(COMPANY, 0)).toEqual([]);
@@ -342,26 +335,8 @@ describe('WHAT A DEVICE KEEPS OF THE CHECK, IN ITS OWN DATABASE', () => {
   });
 });
 
-describe('THE DIRECTORY CHANGES A DEVICE FILED AGAIN, KEPT IN ITS OWN DATABASE UNTIL ANCHORED', () => {
-  const retiring = (seat: string) => ({ kind: 'retire', seat, filedUpTo: {}, threshold: 1, signatures: [] }) as const;
-  it('keeps one change per version signed for, oldest first, read back by a fresh read; lets go of one; keeps nothing for another company', async () => {
-    const db = new IDBFactory();
-    await treeKeptHere(db).changes.keep(COMPANY, { signedAt: 5, change: retiring('bb'.repeat(32)) });
-    await treeKeptHere(db).changes.keep(COMPANY, { signedAt: 3, change: retiring('aa'.repeat(32)) });
-    /* RED WHEN: the changes kept are read back in the order they were kept, not the order they were first filed - filed again out of order. */
-    expect((await treeKeptHere(db).changes.all(COMPANY)).map((k) => k.signedAt)).toEqual([3, 5]);
-    await treeKeptHere(db).changes.keep(COMPANY, { signedAt: 5, change: retiring('cc'.repeat(32)) });
-    /* RED WHEN: a change kept is not read back from the device's database, out of order, or two are kept for one version. */
-    expect(await treeKeptHere(db).changes.all(COMPANY)).toEqual([
-      { signedAt: 3, change: retiring('aa'.repeat(32)) },
-      { signedAt: 5, change: retiring('cc'.repeat(32)) }
-    ]);
-    expect(await treeKeptHere(db).changes.all('acct_other')).toEqual([]);
-    await treeKeptHere(db).changes.letGo(COMPANY, 3);
-    /* RED WHEN: a change let go of is still kept, or letting go of one drops another. */
-    expect(await treeKeptHere(db).changes.all(COMPANY)).toEqual([{ signedAt: 5, change: retiring('cc'.repeat(32)) }]);
-  });
-  it('A DATABASE A PAGE BEFORE THIS ONE MADE GAINS THE PLACE FOR THEM, KEEPING THE HEADS IT HELD', async () => {
+describe('A DATABASE A PAGE BEFORE THIS ONE MADE', () => {
+  it('A DATABASE A PAGE BEFORE THIS ONE MADE GAINS THE PLACE FOR A RECOVERY WINDOW, KEEPING THE HEADS IT HELD', async () => {
     const db = new IDBFactory();
     const latest = { seq: 0, head: '1a'.repeat(32), root: '2b'.repeat(32), dirVersion: 1 };
     /* The database as a page before this one made it, at its first version, holding one checked head. */
@@ -382,11 +357,51 @@ describe('THE DIRECTORY CHANGES A DEVICE FILED AGAIN, KEPT IN ITS OWN DATABASE U
       };
       req.onerror = () => reject(req.error);
     });
-    await treeKeptHere(db).changes.keep(COMPANY, { signedAt: 2, change: retiring('aa'.repeat(32)) });
-    /* RED WHEN: a database made before changes were kept never gains their place, so nothing filed again is kept. */
-    expect(await treeKeptHere(db).changes.all(COMPANY)).toEqual([{ signedAt: 2, change: retiring('aa'.repeat(32)) }]);
+    const window = { head: latest.head, seq: 0, seconds: 3600 };
+    await treeKeptHere(db).windows.write(COMPANY, window);
+    /* RED WHEN: a database made before the recovery window was kept never gains its place, so no window is kept. */
+    expect(await treeKeptHere(db).windows.read(COMPANY)).toEqual(window);
     /* RED WHEN: gaining it loses what the database held before: the heads this device checked at its first version. */
     expect(await treeKeptHere(db).checked.read(COMPANY)).toEqual({ latest, fromZero: latest, heads: [latest.head] });
+  });
+});
+
+describe('A DATABASE KEPT BEFORE THE KEPT DIRECTORY CHANGES WENT', () => {
+  it('LOSES THE PLACE FOR THEM WHEN IT IS UPGRADED, KEEPING WHAT ELSE IT HELD', async () => {
+    const db = new IDBFactory();
+    const latest = { seq: 0, head: '1a'.repeat(32), root: '2b'.repeat(32), dirVersion: 1 };
+    const older = ['checked-heads', 'checked-latest', 'kept-headers', 'kept-recovery-windows', 'kept-unnamed-notes'];
+    /* The database as the page before this one left it, at version 4, with its place for kept directory changes. */
+    await new Promise<void>((resolve, reject) => {
+      const req = db.open('record-tree-kept', 4);
+      req.onupgradeneeded = () => {
+        for (const st of [...older, 'kept-directory-changes']) req.result.createObjectStore(st);
+      };
+      req.onsuccess = () => {
+        const tx = req.result.transaction(['checked-heads', 'checked-latest', 'kept-directory-changes'], 'readwrite');
+        tx.objectStore('checked-heads').put([latest.head], `${COMPANY}|${'0'.repeat(12)}`);
+        tx.objectStore('checked-latest').put({ latest, fromZero: latest, count: 1 }, COMPANY);
+        tx.objectStore('kept-directory-changes').put({ version: 2 }, COMPANY);
+        tx.oncomplete = () => {
+          req.result.close();
+          resolve();
+        };
+        tx.onerror = () => reject(tx.error);
+      };
+      req.onerror = () => reject(req.error);
+    });
+    /* RED WHEN: the upgrade leaves the old place in the database, so it keeps data nothing reads. */
+    expect(await treeKeptHere(db).checked.read(COMPANY)).toEqual({ latest, fromZero: latest, heads: [latest.head] });
+    const now = await new Promise<{ version: number; stores: string[] }>((resolve, reject) => {
+      const req = db.open('record-tree-kept');
+      req.onsuccess = () => {
+        const opened = { version: req.result.version, stores: [...req.result.objectStoreNames].sort() };
+        req.result.close();
+        resolve(opened);
+      };
+      req.onerror = () => reject(req.error);
+    });
+    expect(now).toEqual({ version: 5, stores: [...older].sort() });
   });
 });
 

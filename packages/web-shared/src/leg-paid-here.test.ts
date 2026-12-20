@@ -1,41 +1,43 @@
-/**
- * **AN APPROVED LEG IS PAID BY ONE LOOP OVER THE PLAN'S STEPS, BY KIND.**
- *
- * **WHAT IS A STAND-IN, SAID HERE:** what the device makes for the leg
- * (`legToPayHere`), the charge of the run to its vault's period
- * (`chargeTheRunHere`), the ask of who raised the run
- * (`refuseARunALeaverRaisedHere`, whose own work is
- * `a-signer-is-removed-from-the-devices.test.ts`'s) and the three step
- * functions are substituted as modules, each recording what it was handed;
- * the vault's record is a real
- * sealed pool in memory, and the plan is the run planner's own. Each step
- * function's own work - read on this device, built, written down before it is
- * sent, sent and recorded - is `vault-pay-privately-and-merge.test.ts`'s, and a leg paid end to end is
- * `a-private-payment-from-the-page.test.ts`'s.
- */
+// An approved leg is paid by one loop over the plan's steps, by kind: what the device makes, the charge, the raiser's
+// check and the step functions are module stand-ins that record what they were handed; the pool is real.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { pureCircuits } from '../../../contracts/managed/contract/index.js';
+import { newWrappingKeypair } from '../../../src/core/crypto.js';
+import type * as paymentPlanModule from '../../../src/midnight/payment-plan.js';
 import type {
   PrivatePaymentOnTheWire,
   PrivatePaymentOrderOnTheWire
 } from '../../../src/midnight/private-payment-wire.js';
-import { MemorySealedPoolStore, SealedNotePool } from '../../../src/midnight/vault-pool.js';
 import type { WireRecord } from '../../../src/midnight/sealed-record-wire.js';
-import { newWrappingKeypair } from '../../../src/core/crypto.js';
+import type { Note } from '../../../src/midnight/vault-notes.js';
+import { MemorySealedPoolStore, SealedNotePool } from '../../../src/midnight/vault-pool.js';
+import { bodyField, bodyList } from '../../../src/testing/answer-body.js';
+import { vaultDetails } from '../../../src/testing/vault-details.js';
+import { recordsServing } from './a-company-after-a-key-change.test-support.js';
+import { messageOf } from './company-view.test-support.js';
+import type { LegDoors, LegHere, LegPaid, LegStepSent } from './leg-paid-here.js';
+import type * as vaultNotesHereModule from './vault-notes-here.js';
+import { legDoorsServing } from './vault-operation.test-support.js';
+import type * as vaultPayPrivatelyAndMergeModule from './vault-pay-privately-and-merge.js';
+import type * as vaultPublicPayoutModule from './vault-public-payout.js';
 
+/* The leg's token and vault, read by the module stand-ins below as well as by the cases. */
+const { TOKEN, VAULT } = vi.hoisted(() => ({ TOKEN: 'ab'.repeat(32), VAULT: 'a1'.repeat(32) }));
 const calls: string[] = [];
 let order: PrivatePaymentOrderOnTheWire;
 let paidOnTheAccount = new Set<number>();
 let moveOnce: string | null = null;
 /* What the record holds after the notes move: a stand-in for a step another device sent first. */
-let movedTo: Array<{ nonce: string; value: bigint }> | null = null;
+let movedTo: { nonce: string; value: bigint }[] | null = null;
 /* How many more times the notes move under a step; a leg that never stopped planning would stop at the last. */
 let movesEveryTime = 0;
 let unnamed = new Set<number>();
 /* The account's read of who is paid lags behind: a payment sent is not shown on it yet. */
 let accountLags = false;
-let poolOf: ((notes: Array<{ nonce: string; value: bigint }>) => Promise<void>) | null = null;
+let poolOf: ((notes: { nonce: string; value: bigint }[]) => Promise<void>) | null = null;
 /* What the vault's record holds once the rebuild before planning has filed what the chain holds; null, it files nothing. */
-let rebuiltTo: Array<{ nonce: string; value: bigint }> | null = null;
+let rebuiltTo: { nonce: string; value: bigint }[] | null = null;
 let rebuilds = 0;
 /* The payment, by index, whose send stops the leg after it may have gone, as a payment not yet seen does. */
 let stopsAt: number | null = null;
@@ -51,7 +53,7 @@ vi.mock('./payments-made-here.js', () => ({
 }));
 /* Where the run stands under its vault's policy, as the charge answers it; every charge asked is kept, with what it was handed. */
 let charging: 'no-policy' | 'already-charged' | 'charged' | 'refused' = 'no-policy';
-const charges: Array<{ proposalId: string; required: string | undefined; vault: string }> = [];
+const charges: { proposalId: string; required: string | undefined; vault: string }[] = [];
 vi.mock('./run-charged-here.js', () => ({
   chargeTheRunHere: async (_d: unknown, run: { order: { vault: string; required?: string }; proposalId: string }) => {
     charges.push({ proposalId: run.proposalId, required: run.order.required, vault: run.order.vault });
@@ -62,7 +64,7 @@ vi.mock('./run-charged-here.js', () => ({
   }
 }));
 vi.mock('./vault-notes-here.js', async (real) => {
-  const actual = await real<typeof import('./vault-notes-here.js')>();
+  const actual = await real<typeof vaultNotesHereModule>();
   return {
     ...actual,
     vaultNotesHere: async () => {
@@ -73,12 +75,12 @@ vi.mock('./vault-notes-here.js', async (real) => {
   };
 });
 vi.mock('./vault-pay-privately-and-merge.js', async (real) => {
-  const actual = await real<typeof import('./vault-pay-privately-and-merge.js')>();
+  const actual = await real<typeof vaultPayPrivatelyAndMergeModule>();
   const { PaymentNotYetSeen } = await import('./vault-payment-in-flight.js');
   const coin = (nonce: string, value: bigint) => ({ nonce, token: TOKEN, value: value.toString() });
   return {
     ...actual,
-    mergeNotesInCompanyVault: async (_d: unknown, i: { notes: Array<{ nonce: string; value: string }> }) => {
+    mergeNotesInCompanyVault: async (_d: unknown, i: { notes: { nonce: string; value: string }[] }) => {
       calls.push(`merge ${i.notes.map((n) => `${n.nonce.slice(0, 2)}:${n.value}`).join('+')}`);
       const value = i.notes.reduce((t, n) => t + BigInt(n.value), 0n);
       return {
@@ -91,7 +93,7 @@ vi.mock('./vault-pay-privately-and-merge.js', async (real) => {
     },
     payPrivatelyFromCompanyVault: async (
       _d: unknown,
-      i: { payment: PrivatePaymentOnTheWire; notes: Array<{ nonce: string; value: string }> }
+      i: { payment: PrivatePaymentOnTheWire; notes: { nonce: string; value: string }[] }
     ) => {
       if (movesEveryTime-- > 0 || (moveOnce !== null && i.notes.some((n) => n.nonce === moveOnce))) {
         moveOnce = null;
@@ -104,7 +106,7 @@ vi.mock('./vault-pay-privately-and-merge.js', async (real) => {
       calls.push(
         `pay ${i.payment.index} ${i.payment.amount} from ${i.notes.map((n) => `${n.nonce.slice(0, 2)}:${n.value}`).join('+')}`
       );
-      if (stopsAt === i.payment.index) throw new PaymentNotYetSeen(VAULT as never, 'o', 'the wallet stopped waiting');
+      if (stopsAt === i.payment.index) throw new PaymentNotYetSeen(VAULT, 'o', 'the wallet stopped waiting');
       if (!accountLags) paidOnTheAccount.add(i.payment.index);
       const left = i.notes.reduce((t, n) => t + BigInt(n.value), 0n) - BigInt(i.payment.amount);
       const named = !unnamed.has(i.payment.index);
@@ -119,7 +121,7 @@ vi.mock('./vault-pay-privately-and-merge.js', async (real) => {
   };
 });
 vi.mock('./vault-public-payout.js', async (real) => {
-  const actual = await real<typeof import('./vault-public-payout.js')>();
+  const actual = await real<typeof vaultPublicPayoutModule>();
   return {
     ...actual,
     payPubliclyFromCompanyVault: async (
@@ -127,7 +129,7 @@ vi.mock('./vault-public-payout.js', async (real) => {
       i: { payment: PrivatePaymentOnTheWire }
     ) => {
       calls.push(`pay publicly ${i.payment.index} ${i.payment.amount} asking ${String(await d.paidYet())}`);
-      if (stopsAt === i.payment.index) throw new actual.PublicPaymentNotYetSeen(VAULT as never, `u${i.payment.index}`);
+      if (stopsAt === i.payment.index) throw new actual.PublicPaymentNotYetSeen(VAULT, `u${i.payment.index}`);
       paidOnTheAccount.add(i.payment.index);
       return { txRef: `u${i.payment.index}` };
     }
@@ -144,26 +146,24 @@ vi.mock('./seats-leaving-here.js', () => ({
   }
 }));
 /* The run planner, the real one; a test may hand the plan it answers, and every input it was asked with is kept. */
-let planned: Array<{ units: Array<{ kind: string }> }> = [];
+let planned: Parameters<typeof paymentPlanModule.planRun>[0][] = [];
 let planAnswer: unknown = null;
 vi.mock('../../../src/midnight/payment-plan.js', async (real) => {
-  const actual = await real<typeof import('../../../src/midnight/payment-plan.js')>();
+  const actual = await real<typeof paymentPlanModule>();
   return {
     ...actual,
     planRun: (i: Parameters<typeof actual.planRun>[0]) => {
-      planned.push(i as never);
+      planned.push(i);
       return planAnswer ?? actual.planRun(i);
     }
   };
 });
 const { payAnApprovedLeg, LegNotPayable, LegStopped } = await import('./leg-paid-here.js');
-type Leg = import('./leg-paid-here.js').LegHere;
-type Doors = import('./leg-paid-here.js').LegDoors;
-type Paid = import('./leg-paid-here.js').LegPaid;
-type StepSent = import('./leg-paid-here.js').LegStepSent;
+type Leg = LegHere;
+type Doors = LegDoors;
+type Paid = LegPaid;
+type StepSent = LegStepSent;
 
-const TOKEN = 'ab'.repeat(32);
-const VAULT = 'a1'.repeat(32);
 const wrapping = newWrappingKeypair();
 const signers = async () => [{ id: 'ada', wrappingPublicKey: wrapping.publicKey }];
 const aPayment = (
@@ -174,11 +174,11 @@ const aPayment = (
   index,
   kind,
   payee: `addr_${index}`,
-  token: TOKEN as never,
+  token: TOKEN,
   amount: String(amount),
-  blinding: '0b'.repeat(32) as never,
-  nonce: `${index}`.padStart(2, '0').repeat(32) as never,
-  leaf: '0d'.repeat(32) as never,
+  blinding: '0b'.repeat(32),
+  nonce: `${index}`.padStart(2, '0').repeat(32),
+  leaf: '0d'.repeat(32),
   path: [],
   paid: false
 });
@@ -189,21 +189,21 @@ const anOrder = (
   asset: TOKEN,
   form,
   symbol: 'T',
-  vault: VAULT as never,
-  proposal: '0f'.repeat(32) as never,
-  salt: '5a'.repeat(32) as never,
-  root: '9a'.repeat(32) as never,
+  vault: VAULT,
+  proposal: '0f'.repeat(32),
+  salt: '5a'.repeat(32),
+  root: '9a'.repeat(32),
   payees: String(payments.length),
   opensAt: '0',
   closesAt: '9',
   payments
 });
-const aVault = async (notes: Array<{ nonce: string; value: bigint }>) => {
+const aVault = async (notes: { nonce: string; value: bigint }[]) => {
   const kept = new Map<WireRecord, MemorySealedPoolStore>();
   const records = (r: WireRecord) => kept.get(r) ?? kept.set(r, new MemorySealedPoolStore()).get(r)!;
   const pool = () => new SealedNotePool(records('pool'), { signerId: 'ada', wrappingSecret: wrapping.secret }, signers);
-  const asNotes = (ns: Array<{ nonce: string; value: bigint }>) =>
-    ns.map((n) => ({ nonce: n.nonce, token: TOKEN, value: n.value, createdIn: '0e'.repeat(32) })) as never;
+  const asNotes = (ns: { nonce: string; value: bigint }[]): Note[] =>
+    ns.map((n) => ({ nonce: n.nonce, token: TOKEN, value: n.value, createdIn: '0e'.repeat(32) }));
   await pool().create(VAULT, { notes: asNotes(notes) });
   poolOf = async (ns) => {
     const now = await pool().load(VAULT);
@@ -214,14 +214,24 @@ const aVault = async (notes: Array<{ nonce: string; value: bigint }>) => {
     calls.push(`asked about ${p.index}`);
     return true;
   };
-  return { me: { signerId: 'ada', wrappingSecret: wrapping.secret }, signers, records, paidYet } as unknown as Doors;
+  return legDoorsServing({
+    me: { signerId: 'ada', wrappingSecret: wrapping.secret, companyKey: new Uint8Array(32).fill(0x11) },
+    signers,
+    records,
+    paidYet
+  });
 };
 const leg: Leg = {
-  records: {} as never,
+  records: recordsServing(),
   accountId: 'acc_1',
   runId: 'run_1',
-  viewingKey: '00'.repeat(32) as never,
-  deps: {} as never
+  viewingKey: '00'.repeat(32),
+  deps: {
+    detailsOf: vaultDetails,
+    runPayload: pureCircuits.runPayload,
+    proposalIdOf: pureCircuits.proposalIdOf,
+    paidAmong: async () => null
+  }
 };
 
 beforeEach(() => {
@@ -265,7 +275,7 @@ describe('PAYING AN APPROVED LEG', () => {
     expect(done.steps.map((s) => s.kind)).toEqual(['merge', 'payment', 'payment']);
     /* RED WHEN: the leg is planned more than once without its notes moving, or the planner is asked for batches. */
     expect(planned).toHaveLength(1);
-    expect(planned[0]!.units.map((u) => u.kind)).toEqual(['payment', 'payment']);
+    expect(bodyList(planned[0], 'units').map((u) => bodyField(u, 'kind'))).toEqual(['payment', 'payment']);
   });
 
   it('A LEG IS PLANNED FROM EVERY NOTE THE VAULT HOLDS: THE RECORD IS REBUILT BEFORE THE PLAN, AND THE PLAN IS MADE FROM THE RECORD AS FILED', async () => {
@@ -487,11 +497,12 @@ describe('A LEG THAT STOPS PART WAY, AND PAID AGAIN', () => {
     const stopped = await payAnApprovedLeg(doors, leg).catch((e: unknown) => e);
     /* RED WHEN: a stop after a payment went is thrown as the step's own error, losing who the leg had already paid. */
     expect(stopped).toBeInstanceOf(LegStopped);
-    const { done, cause } = stopped as InstanceType<typeof LegStopped>;
+    if (!(stopped instanceof LegStopped)) throw new Error('the leg did not stop');
+    const { done, cause } = stopped;
     expect(done).toMatchObject({ paid: [0], sentNotNamed: [], alreadyPaid: [], payees: 3 });
     expect(done.steps.map((x) => x.kind)).toEqual(['payment']);
-    expect(String((cause as Error).message)).toMatch(/the wallet stopped waiting/u);
-    expect((stopped as Error).message).toMatch(/1 of the leg's 3 payment\(s\) were sent/u);
+    expect(messageOf(cause)).toMatch(/the wallet stopped waiting/u);
+    expect(stopped.message).toMatch(/1 of the leg's 3 payment\(s\) were sent/u);
     /* Paid again: the account shows person 0 paid and person 1's payment landed; only person 2 is owed. */
     stopsAt = null;
     calls.length = 0;
@@ -508,7 +519,8 @@ describe('A LEG THAT STOPS PART WAY, AND PAID AGAIN', () => {
     const stopped = await payAnApprovedLeg(await aVault([]), leg).catch((e: unknown) => e);
     /* RED WHEN: a public leg's stop loses the payments it had already sent. */
     expect(stopped).toBeInstanceOf(LegStopped);
-    expect((stopped as InstanceType<typeof LegStopped>).done).toMatchObject({ paid: [0], payees: 2 });
+    if (!(stopped instanceof LegStopped)) throw new Error('the leg did not stop');
+    expect(stopped.done).toMatchObject({ paid: [0], payees: 2 });
     stopsAt = null;
     calls.length = 0;
     await payAnApprovedLeg(await aVault([]), leg);

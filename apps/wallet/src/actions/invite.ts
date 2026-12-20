@@ -1,28 +1,10 @@
-import type { ActIntent } from 'midnight-identity/profile/request';
+import { NETWORK } from 'midnight-identity/network';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
 import { signDirectoryEntry } from 'midnight-identity/profile/records-key';
-import { NETWORK } from 'midnight-identity/network';
-import { assets as theAssets, type AssetId, type AssetRegistry } from '../../../../src/core/assets.js';
-import { fromHex, signingPublicKeyOf, type Hex } from '../../../../src/core/crypto.js';
-import {
-  EMPLOYEE_CLASSIFICATIONS,
-  invitationIdOf,
-  invitationLink,
-  invitationThresholdRefusal,
-  newInvitationToken,
-  type EmployeeClassification
-} from '../../../../src/core/invitation.js';
-import { refusalSaid, seatThresholdRefusal, type SeatRights } from '../../../../src/core/vault-approvers.js';
-import {
-  invitedSeatRightsOf,
-  NO_VAULT_COUNTED,
-  RIGHTS_VAULT_PLACES,
-  scopeOfRole,
-  vaultsOfferedRefusal
-} from '../../../../src/core/seat-rights.js';
-import { isSignerRole, type SignerRole } from '../../../../src/core/roles.js';
-import type { VendorTerms } from '../../../../src/core/vendor-record.js';
-import type { NetworkName } from '../../../../src/midnight/network.js';
+import type { ActIntent } from 'midnight-identity/profile/request';
+
+import { InvitationNotBound } from '../../../../packages/web-shared/src/company-change-on-device.js';
+import { nothingWasSentBy, withCompanyKeys } from '../../../../packages/web-shared/src/governed-call-on-device.js';
 import {
   filedRecordEnteredHere,
   firstAskRefusal,
@@ -31,72 +13,76 @@ import {
   InvitationRaisedNotFiled,
   InvitationRefused,
   inviteHere,
-  SeatMayNotInvite,
-  openTheFiledOffer,
   type InviteOptions,
   type InviteSpecs,
   type InvitingCompany,
   type InvitingSeat,
-  type KeptSeatInvitation
+  type KeptSeatInvitation,
+  openTheFiledOffer,
+  SeatMayNotInvite
 } from '../../../../packages/web-shared/src/invitation-on-device.js';
-import { nothingWasSentBy, withCompanyKeys } from '../../../../packages/web-shared/src/governed-call-on-device.js';
-import { InvitationNotBound } from '../../../../packages/web-shared/src/company-change-on-device.js';
-import { signerByAddressDoorsOf } from '../../../../packages/web-shared/src/seat-invited-on-device.js';
 import {
   keptSeatInvitationForAddress,
   withoutSeatInvitationsKept,
   withSeatInvitationKept
 } from '../../../../packages/web-shared/src/kept-seat-invitations.js';
 import { FiledNotEntered } from '../../../../packages/web-shared/src/record-entered-here.js';
-import { seatHereIn } from '../../../../packages/web-shared/src/vault-notes-here.js';
-import { readVendorsWithKeys } from '../../../../packages/web-shared/src/vendors-on-device.js';
+import type { Answered, CompanyWrites } from '../../../../packages/web-shared/src/records-source.js';
+import { signerByAddressDoorsOf } from '../../../../packages/web-shared/src/seat-invited-on-device.js';
 import { signedClaimRefusal } from '../../../../packages/web-shared/src/signed-claim-refusal.js';
+import { seatHereIn } from '../../../../packages/web-shared/src/vault-notes-here.js';
 import type { VaultBuilderClient } from '../../../../packages/web-shared/src/vault-worker-client.js';
-import type { Identity } from 'midnight-identity/keys/derivation';
-import { addressFor } from 'midnight-identity';
-import { checkShieldedAddress } from 'midnight-identity/wallet/address-shape';
-import { WALLET_ACCOUNTS } from '../accounts/subwallets.js';
-import { chainTimeOf } from './chain-time.js';
-import { approversHere, runsOutrunHere } from './approvers-here.js';
+import { readVendorsWithKeys } from '../../../../packages/web-shared/src/vendors-on-device.js';
+import { type AssetId, type AssetRegistry, assets as theAssets } from '../../../../src/core/assets.js';
+import { fromHex, type Hex, signingPublicKeyOf } from '../../../../src/core/crypto.js';
 import {
+  EMPLOYEE_CLASSIFICATIONS,
+  invitationIdOf,
+  invitationLink,
+  invitationThresholdRefusal,
+  newInvitationToken
+} from '../../../../src/core/invitation.js';
+import { isSignerRole, type SignerRole } from '../../../../src/core/roles.js';
+import {
+  invitedSeatRightsOf,
+  NO_VAULT_COUNTED,
+  RIGHTS_VAULT_PLACES,
+  scopeOfRole,
+  vaultsOfferedRefusal
+} from '../../../../src/core/seat-rights.js';
+import { refusalSaid, type SeatRights, seatThresholdRefusal } from '../../../../src/core/vault-approvers.js';
+import type { VendorTerms } from '../../../../src/core/vendor-record.js';
+import type { NetworkName } from '../../../../src/midnight/network.js';
+import { fieldOf } from '../chain/fields-read-off-unknown-values.js';
+import { watchFor } from '../keyring/nothing-secret-crosses.js';
+import { approversHere, runsOutrunHere } from './approvers-here.js';
+import { chainTimeOf } from './chain-time.js';
+import {
+  type CompanyChain,
+  type CompanyReach,
   companyReachFor,
   enteredFor,
   governanceDoorsFor,
   keptReach,
   listsOfTheStep,
-  writesOfTheStep,
-  type CompanyChain,
-  type CompanyReach
+  writesOfTheStep
 } from './company-reach.js';
-import type { CompanyWrites } from '../../../../packages/web-shared/src/records-source.js';
-import { type Handed } from './hand-over-in-the-wallet.js';
 import {
-  StepRefused,
   type ActionDefinition,
   type ActionStep,
   type ShownLine,
   type StepContext,
+  StepRefused,
   type Words
 } from './definition.js';
+import { type Handed } from './hand-over-in-the-wallet.js';
+import { holdsTheCoinKeyOf } from './own-coin-key.js';
 import { ActionStopped } from './run.js';
-import { watchFor } from '../keyring/nothing-secret-crosses.js';
-import { anchorDirectoryDoorIn, UPKEEP_CHECK, upkeepShown, upkeepSteps } from './upkeep.js';
+import { UPKEEP_CHECK, upkeepShown, upkeepSteps } from './upkeep.js';
+import { anchorDirectoryDoorIn } from './upkeep-anchor-doors.js';
 
-/*
- * INVITING SOMEBODY TO THE COMPANY, IN THE WALLET. The page names the company, the kind of invitation and the person's
- * details in its own words, and for an employee or a vendor the token for the link it will send; a signer's token is
- * made in this wallet and never reaches the page. The wallet reads the company and its own seat
- * from its own reach, seals and signs the invitation, the offer and the first record with that seat, and files them.
- * A signer is invited only by a private address: the wallet refuses an address it holds itself, a wallet already
- * seated or invited here, and rights wider than its own seat's, and a new threshold the seat would set once taken
- * that the chain would refuse or that would leave a vault unable to pay; keeps the invitation in the saved keys, and
- * only then raises the proposal to seat the address with this seat's approval, then tells the page the approvals the
- * proposal holds and needs, read from the chain. A press again under a token already used goes on
- * only with the kind and details of the first press under it, kept or filed, and is otherwise refused before anything
- * is signed; a record the first press filed and did not enter is entered then, signed by this seat. Nothing secret comes back to the page:
- * it makes an employee's or a vendor's link from its own token, and a signer's link is shown in this wallet's own window, for the
- * person inviting to send.
- */
+// Invites an employee, a vendor or a signer from this wallet's seat; a signer only by a private address, kept in the
+// saved keys before the proposal to seat it is raised. Nothing secret comes back to the page.
 
 /** What the invite action reads the company with: the wallet's own chain and builder, its clock and its waits. */
 export interface InviteReach {
@@ -126,13 +112,15 @@ const why = (key: string, values?: Readonly<Record<string, string | number>>): W
   key: `act.invite.why.${key}`,
   ...(values === undefined ? {} : { values })
 });
-const said = (e: unknown): string => String((e as Error)?.message ?? e);
+const said = (e: unknown): string => String(fieldOf(e, 'message') ?? e);
 const HEX64 = /^[0-9a-f]{64}$/u;
+
+type SignerAsked = InviteSpecs['signer'] & { readonly address: string; readonly role: SignerRole };
 
 type Asked =
   | { readonly kind: 'employee'; readonly spec: InviteSpecs['employee'] }
   | { readonly kind: 'vendor'; readonly spec: InviteSpecs['vendor'] }
-  | { readonly kind: 'signer'; readonly spec: InviteSpecs['signer'] & { readonly address: string } };
+  | { readonly kind: 'signer'; readonly spec: SignerAsked };
 
 /**
  * The vaults a signer is invited on, as the page lists them: none for every vault, or up to four vault addresses, each
@@ -150,11 +138,38 @@ const vaultsAskedOf = (listed: string | undefined): readonly Hex[] | Words | und
   return vaults as Hex[];
 };
 
-/**
- * The invitation the page asked for, read field by field, or why it is not one: a kind this wallet invites, and the
- * fields that kind needs. A signer is invited only by a private address, so one without an address is refused. The
- * dates, the address and the terms are checked again where the invitation is made.
- */
+/** An employee's invitation, read field by field, or why it is not one. */
+function employeeAskedOf(
+  f: ActIntent['fields'],
+  name: string,
+  email: string | null,
+  opt: (k: string) => string | undefined,
+  registry: AssetRegistry
+): Asked | Words {
+  const asset = f['asset'];
+  if (asset === undefined || !HEX64.test(asset) || registry.find(asset as AssetId) === null) return why('not-an-asset');
+  if (f['amount'] === undefined || BigInt(f['amount']) <= 0n) return why('no-pay');
+  const classification = EMPLOYEE_CLASSIFICATIONS.find((c) => c === f['classification']);
+  if (classification === undefined) return why('no-classification');
+  if (opt('startDate') === undefined) return why('no-start');
+  return {
+    kind: 'employee',
+    spec: {
+      name,
+      email,
+      title: f['title'] ?? '',
+      asset: asset as AssetId,
+      baseAmount: BigInt(f['amount']),
+      startDate: f['startDate']!,
+      classification,
+      ...(opt('endDate') === undefined ? {} : { endDate: opt('endDate')! }),
+      ...(opt('address') === undefined ? {} : { address: opt('address')! })
+    }
+  };
+}
+
+// The invitation the page asked for, read field by field, or why it is not one; the dates, the address and the terms
+// are checked again where the invitation is made.
 function askedOf(intent: ActIntent, network: NetworkName, registry: AssetRegistry): Asked | Words {
   const f = intent.fields;
   const name = f['personName'] ?? '';
@@ -163,28 +178,7 @@ function askedOf(intent: ActIntent, network: NetworkName, registry: AssetRegistr
   const email = opt('email') ?? null;
   switch (f['kind']) {
     case 'employee': {
-      const asset = f['asset'];
-      if (asset === undefined || !HEX64.test(asset) || registry.find(asset as AssetId) === null)
-        return why('not-an-asset');
-      if (f['amount'] === undefined || BigInt(f['amount']) <= 0n) return why('no-pay');
-      const classification = f['classification'] as EmployeeClassification | undefined;
-      if (classification === undefined || !EMPLOYEE_CLASSIFICATIONS.includes(classification))
-        return why('no-classification');
-      if (opt('startDate') === undefined) return why('no-start');
-      return {
-        kind: 'employee',
-        spec: {
-          name,
-          email,
-          title: f['title'] ?? '',
-          asset: asset as AssetId,
-          baseAmount: BigInt(f['amount']),
-          startDate: f['startDate']!,
-          classification,
-          ...(opt('endDate') === undefined ? {} : { endDate: opt('endDate')! }),
-          ...(opt('address') === undefined ? {} : { address: opt('address')! })
-        }
-      };
+      return employeeAskedOf(f, name, email, opt, registry);
     }
     case 'vendor': {
       let terms: VendorTerms;
@@ -243,11 +237,8 @@ function askedOf(intent: ActIntent, network: NetworkName, registry: AssetRegistr
 }
 
 /**
- * This wallet's seat as the invitation is made with it: its signing key, the records it files entered under that key,
- * its role and whether it is retired as the company's directory shows them here, and the inviter record the
- * invitee's wallet checks the seat by (this wallet's committee key, an entry it signs now for the seat it holds, and
- * the seat's opening). Refuses a seat whose saved keys keep no opening, in the calling action's `words`: its inviter
- * record could not be checked.
+ * This wallet's seat as an invitation is made with it, with the inviter record the invitee's wallet checks it by.
+ * @throws StepRefused, in the calling action's `words`, when the saved keys keep no opening for the seat
  */
 export async function invitingSeatOf(
   ctx: StepContext,
@@ -276,10 +267,112 @@ export async function invitingSeatOf(
   };
 }
 
-/** The action that invites an employee, a vendor or a signer from this wallet's seat on the company. */
+/** The vaults of `vaults` the company's account does not hold among `adopted`; none where `vaults` names every vault. */
+export const vaultsNotAdopted = (
+  adopted: readonly string[],
+  vaults: readonly string[] | undefined
+): readonly string[] => {
+  if (vaults === undefined) return [];
+  const held = new Set(adopted.map((v) => String(v).toLowerCase()));
+  return vaults.filter((v) => !held.has(v.toLowerCase()));
+};
+
+/** Refuses a seat on a vault the company's account on the chain does not hold, as this wallet reads it: the seat could never act there. */
+const refuseVaultsNotAdopted = async (r: CompanyReach, vaults: readonly Hex[] | undefined): Promise<void> => {
+  const missing = vaultsNotAdopted((await r.holders()).adoptedVaults, vaults);
+  if (missing.length > 0) throw new StepRefused(why('vault-not-adopted', { vaults: missing.join(', ') }));
+};
+
 /**
- * The invite action. `own` is a token this wallet already made for a signer's invitation (a role change's): the
- * invitation goes on under it; a page never gives a signer's token.
+ * Refuses, before anything is kept, signed or raised, a threshold the chain would refuse with the new seat counted, or
+ * one that would leave a vault with fewer signers who may approve its runs than they need.
+ */
+export const refuseASeatThresholdInTheWallet = async (
+  r: CompanyReach,
+  rights: SeatRights,
+  threshold: number
+): Promise<void> => {
+  const [roster, held] = await Promise.all([approversHere(r, () => runsOutrunHere(r)), r.holders()]);
+  const no = seatThresholdRefusal(
+    roster,
+    { seats: held.seats.length },
+    { kind: 'seatAndThreshold', rights, threshold }
+  );
+  if (no !== null) throw new StepRefused(why('threshold-refused', { says: refusalSaid(no) }));
+};
+
+// Tells the page the approvals the seat's proposal holds and needs, read from the chain; tells nothing when it cannot
+// read them, so the page never shows a number nothing read.
+const tellTheBar = async (ctx: StepContext, r: CompanyReach, offered: unknown): Promise<void> => {
+  const proposal = fieldOf(fieldOf(fieldOf(offered, 'invited'), 'terms'), 'proposal');
+  if (typeof proposal !== 'string') return;
+  const chainId = proposal.toLowerCase();
+  try {
+    const round = (
+      await r.builder.roundsOnChain({ account: r.account, indexer: r.chain.indexer, chainIds: [chainId] })
+    )[chainId];
+    if (round === undefined || (round.held !== 'open' && round.held !== 'cleared')) return;
+    const held = await r.holders();
+    ctx.tell({ approvals: round.approvals, needed: Math.max(round.needed ?? 0, held.approvals, held.seatBar) });
+  } catch {
+    /* The invitation is made and its proposal raised; a read of where it stands that fails is never told as a refusal. */
+  }
+};
+
+// A press again under a token already used goes on only with the first press's ask, judged before anything is signed
+// against the offer kept in the saved keys and the offer filed under it.
+const notTheFirstAsk = (no: string): StepRefused =>
+  new StepRefused(why('not-made', { says: said(new InvitationNotMade(no)) }));
+const notEntered = (e: FiledNotEntered): StepRefused => new StepRefused(why('filed-not-entered', { says: e.why }));
+
+/** A press again under a token whose offer is already filed: it goes on only with the first press's ask. */
+async function filedAlreadyGoesOn(
+  ctx: StepContext,
+  r: CompanyReach,
+  asked: Asked,
+  token: Hex,
+  kept: KeptSeatInvitation | undefined,
+  filedAlready: Answered,
+  linkShown: () => void
+): Promise<void> {
+  const opened = openTheFiledOffer(
+    fieldOf(filedAlready.body, 'offer'),
+    token,
+    r.accountId,
+    asked.kind,
+    asked.spec,
+    kept === undefined ? {} : { kept }
+  );
+  if ('refused' in opened) throw notTheFirstAsk(opened.refused);
+  /* An employee's or a vendor's record filed with it is entered now if the first press did not keep its entry. */
+  if (asked.kind !== 'signer') {
+    let no: string | null;
+    try {
+      no = await filedRecordEnteredHere(
+        withCompanyKeys({ id: r.accountId }, r.companyKeys),
+        asked.kind,
+        opened.filed,
+        asked.spec,
+        { signingSecret: r.seat.signingSecret, entered: enteredFor(r) },
+        {
+          records: (recordsAsked) => r.stepView.current().records(recordsAsked),
+          newest: (names) => r.stepView.current().newest(names)
+        }
+      );
+    } catch (e) {
+      if (e instanceof FiledNotEntered) throw notEntered(e);
+      throw e;
+    }
+    if (no !== null) throw notTheFirstAsk(no);
+  }
+  ctx.tell({ state: INVITE_STATE.alreadyFiled });
+  linkShown();
+  if (asked.kind === 'signer') await tellTheBar(ctx, r, opened.filed.offer.for);
+}
+
+/**
+ * The action that invites an employee, a vendor or a signer from this wallet's seat on the company.
+ * @param own a token this wallet already made for a signer's invitation, which it goes on under; a page never gives one
  */
 export function inviteAction(reach: InviteReach, own?: { readonly token: Hex }): ActionDefinition {
   const network = reach.network ?? (NETWORK as NetworkName);
@@ -370,15 +463,6 @@ export function inviteAction(reach: InviteReach, own?: { readonly token: Hex }):
               network,
               claimRefusal: signedClaimRefusal
             });
-          /*
-           * A press again under a token already used goes on only with the first press's ask, judged before anything
-           * is signed: against the seat offer kept in the saved keys for its id, and against the offer filed under it,
-           * whose employee's or vendor's record is entered before the press is told done.
-           */
-          const notTheFirstAsk = (no: string): StepRefused =>
-            new StepRefused(why('not-made', { says: said(new InvitationNotMade(no)) }));
-          const notEntered = (e: FiledNotEntered): StepRefused =>
-            new StepRefused(why('filed-not-entered', { says: e.why }));
           const given = asked.kind === 'signer' ? (own?.token ?? null) : (intent.fields['token']!.toLowerCase() as Hex);
           const found = await keptInvitationFor(ctx, r, reach.now(), asked, given);
           if ('refused' in found) throw notTheFirstAsk(found.refused);
@@ -393,44 +477,12 @@ export function inviteAction(reach: InviteReach, own?: { readonly token: Hex }):
               });
           };
           if (kept !== undefined) {
-            const no = firstAskRefusal(kept.offer.offer.for, asked.kind, asked.spec as never);
+            const no = firstAskRefusal(kept.offer.offer.for, asked.kind, asked.spec);
             if (no !== null) throw notTheFirstAsk(no);
           }
           const filedAlready = await ctx.invitations.offer(id);
           if (filedAlready.status === 200) {
-            const opened = openTheFiledOffer(
-              (filedAlready.body as { offer?: unknown } | null)?.offer,
-              token,
-              r.accountId,
-              asked.kind,
-              asked.spec as never,
-              kept === undefined ? {} : { kept }
-            );
-            if ('refused' in opened) throw notTheFirstAsk(opened.refused);
-            /* An employee's or a vendor's record filed with it is entered now if the first press did not keep its entry. */
-            if (asked.kind !== 'signer') {
-              let no: string | null;
-              try {
-                no = await filedRecordEnteredHere(
-                  withCompanyKeys({ id: r.accountId }, r.companyKeys),
-                  asked.kind,
-                  opened.filed,
-                  asked.spec as never,
-                  { signingSecret: r.seat.signingSecret, entered: enteredFor(r) },
-                  {
-                    records: (asked) => r.stepView.current().records(asked),
-                    newest: (names) => r.stepView.current().newest(names)
-                  }
-                );
-              } catch (e) {
-                if (e instanceof FiledNotEntered) throw notEntered(e);
-                throw e;
-              }
-              if (no !== null) throw notTheFirstAsk(no);
-            }
-            ctx.tell({ state: INVITE_STATE.alreadyFiled });
-            linkShown();
-            if (asked.kind === 'signer') await tellTheBar(ctx, r, opened.filed.offer.for);
+            await filedAlreadyGoesOn(ctx, r, asked, token, kept, filedAlready, linkShown);
             return;
           }
           if (filedAlready.status === 410) throw notTheFirstAsk(INVITATION_UNDER_THIS_LINK_CLOSED);
@@ -493,44 +545,9 @@ export function inviteAction(reach: InviteReach, own?: { readonly token: Hex }):
   } satisfies ActionDefinition);
 }
 
-/*
- * Whether the private address typed carries a coin key one of this wallet's own private addresses carries. The seat
- * goes to whoever holds the coin key, whatever encryption key the address is written with, so the coin key is what is
- * compared, never the whole address. An address that is not a private one on this network is refused where the
- * invitation is made.
- */
-const holdsTheCoinKeyOf = (identity: Identity, network: NetworkName, address: string): boolean => {
-  let typed: string;
-  try {
-    typed = String(checkShieldedAddress(address.trim(), network as never).coinPublicKey).toLowerCase();
-  } catch {
-    return false;
-  }
-  return WALLET_ACCOUNTS.some((account) => {
-    try {
-      const own = addressFor(identity.moneyAt(account).zswap, network as never).bech32;
-      return String(checkShieldedAddress(own, network as never).coinPublicKey).toLowerCase() === typed;
-    } catch {
-      return false;
-    }
-  });
-};
-
 /**
- * A signer invited by the private address the page typed, from this wallet's seat: refused when the address carries
- * a coin key this wallet holds itself, or when the rights offered are wider than this seat's own (a seat with the rights of every
- * vault may offer any; any other may offer only its own). The invitation is kept in the saved keys before the
- * proposal is raised, and one kept by an earlier attempt for this address is taken up again instead of made anew (the
- * step has already refused one kept for another ask).
- */
-/**
- * The invitation this wallet kept for a press, and the token it goes on under. An employee's or a vendor's goes on under
- * the page's token, and so does a signer's under a token this wallet made for it (`given`) when one is kept under it;
- * otherwise a signer's press takes up the one invitation kept for the same company and address that can still be taken,
- * and goes on under that one's token, so a press again does not start a second invitation for an address whose first
- * proposal is still open, and the link shown is the one filed. One whose link the service says is used, expired or
- * withdrawn, or whose proposal the chain holds closed, is passed over and let go of. Nothing kept: the token given, or
- * a new one made here.
+ * The invitation kept for a press and the token it goes on under: a signer's press takes up the one still open for the
+ * same company and address, so a press again never starts a second; with nothing kept, the token given or a new one.
  */
 async function keptInvitationFor(
   ctx: StepContext,
@@ -577,13 +594,17 @@ async function keptInvitationFor(
   return { kept: found.kept, token: found.kept.token };
 }
 
+/**
+ * A signer invited by the private address the page typed, refused for an address this wallet holds or rights wider than
+ * this seat's; kept in the saved keys before the proposal to seat it is raised.
+ */
 async function inviteASigner(
   ctx: StepContext,
   r: CompanyReach,
   reach: InviteReach,
   company: InvitingCompany,
   inviting: InvitingSeat,
-  spec: InviteSpecs['signer'] & { readonly address: string },
+  spec: SignerAsked,
   token: Hex,
   writes: CompanyWrites,
   handed: Handed
@@ -598,7 +619,7 @@ async function inviteASigner(
   if (spec.threshold !== undefined) {
     await refuseASeatThresholdInTheWallet(
       r,
-      invitedSeatRightsOf(spec, scopeOfRole(spec.role as SignerRole, spec.vaults)),
+      invitedSeatRightsOf(spec, scopeOfRole(spec.role, spec.vaults)),
       Number(spec.threshold)
     );
   }
@@ -627,62 +648,3 @@ async function inviteASigner(
     opts
   );
 }
-
-/** The vaults of `vaults` the company's account does not hold among `adopted`; none where `vaults` names every vault. */
-export const vaultsNotAdopted = (
-  adopted: readonly string[],
-  vaults: readonly string[] | undefined
-): readonly string[] => {
-  if (vaults === undefined) return [];
-  const held = new Set(adopted.map((v) => String(v).toLowerCase()));
-  return vaults.filter((v) => !held.has(v.toLowerCase()));
-};
-
-/** Refuses a seat on a vault the company's account on the chain does not hold, as this wallet reads it: the seat could never act there. */
-const refuseVaultsNotAdopted = async (r: CompanyReach, vaults: readonly Hex[] | undefined): Promise<void> => {
-  const missing = vaultsNotAdopted((await r.holders()).adoptedVaults, vaults);
-  if (missing.length > 0) throw new StepRefused(why('vault-not-adopted', { vaults: missing.join(', ') }));
-};
-
-/**
- * **A SEAT OFFERED WITH A NEW THRESHOLD IS CHECKED BEFORE ANYTHING IS KEPT, SIGNED OR RAISED** (`seatThresholdRefusal`):
- * the threshold no higher than the seats this wallet reads on the chain and the one the invitation adds, and no vault
- * left with fewer signers who may approve its runs than they need, the new seat counted with `rights`, its role's on
- * the vaults it names (`invitedSeatRightsOf`), and the signers removed since an open run was raised counted against
- * every vault. The shared code checks it again before every send (`refuseASeatThresholdHere`).
- */
-export const refuseASeatThresholdInTheWallet = async (
-  r: CompanyReach,
-  rights: SeatRights,
-  threshold: number
-): Promise<void> => {
-  const [roster, held] = await Promise.all([approversHere(r, () => runsOutrunHere(r)), r.holders()]);
-  const no = seatThresholdRefusal(
-    roster,
-    { seats: held.seats.length },
-    { kind: 'seatAndThreshold', rights, threshold }
-  );
-  if (no !== null) throw new StepRefused(why('threshold-refused', { says: refusalSaid(no) }));
-};
-
-/**
- * Tells the page the approvals the seat's proposal holds and the approvals it needs before the invitee can take the
- * seat, both read from the chain through this wallet's own indexer: the higher of what the proposal held when it was
- * raised, the threshold and the seat bar, as the approval judges it. Tells nothing when the offer names no proposal,
- * the chain does not show it open, or the read fails, so the page never shows a number nothing read.
- */
-const tellTheBar = async (ctx: StepContext, r: CompanyReach, offered: unknown): Promise<void> => {
-  const proposal = (offered as { invited?: { terms?: { proposal?: unknown } } } | undefined)?.invited?.terms?.proposal;
-  if (typeof proposal !== 'string') return;
-  const chainId = proposal.toLowerCase();
-  try {
-    const round = (
-      await r.builder.roundsOnChain({ account: r.account, indexer: r.chain.indexer, chainIds: [chainId] })
-    )[chainId];
-    if (round === undefined || (round.held !== 'open' && round.held !== 'cleared')) return;
-    const held = await r.holders();
-    ctx.tell({ approvals: round.approvals, needed: Math.max(round.needed ?? 0, held.approvals, held.seatBar) });
-  } catch {
-    /* The invitation is made and its proposal raised; a read of where it stands that fails is never told as a refusal. */
-  }
-};

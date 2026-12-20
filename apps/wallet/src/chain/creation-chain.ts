@@ -1,23 +1,19 @@
 import { ContractState } from '@midnightntwrk/ledger-v9';
-import { CREATION_STEPS } from '../../../../src/midnight/deferral.js';
-import { publicDataProviderFor } from '../../../../packages/web-shared/src/public-data.js';
-import { accountAtOneBlockOver, accountPresenceAt } from './view-doors.js';
-import { decodedState } from '../../../../src/midnight/decoded-state.js';
-import { INDEXER_HTTP_URL, INDEXER_WS_URL } from '../config.js';
 
-/**
- * **WHERE A NEW COMPANY'S ACCOUNT STANDS, AS THIS WALLET READS THE CHAIN.**
- * Read from the wallet's own indexer (`config.ts`), never from the page or the
- * service: whether the account is on the chain and the newest block's time,
- * and the account's state with the chain's parameters as one block saw them,
- * which a call to the account is built against.
- */
+import { publicDataProviderFor } from '../../../../packages/web-shared/src/public-data.js';
+import { decodedState } from '../../../../src/midnight/decoded-state.js';
+import { owedCreationStep } from '../../../../src/midnight/deferral.js';
+import { INDEXER_HTTP_URL, INDEXER_WS_URL } from '../config.js';
+import { accountAtOneBlockOver, accountPresenceAt } from './view-doors.js';
+
+/** Where a new company's account stands, read from this wallet's own indexer (`config.ts`), never from the page or the
+ * service: its presence, the newest block's time, and its state and the chain's parameters as one block saw them. */
 export interface AccountSeen {
   /** The account's state, serialized, and the chain's parameters, serialized, as of one block. */
   readonly state: Uint8Array;
   readonly parameters: Uint8Array;
-  /** Whether every circuit of the creation's second step is on the account: the account is finished. */
-  readonly finished: boolean;
+  /** The creation's first later step not wholly on the account, by its index in the steps; null once it is finished. */
+  readonly owed: number | null;
 }
 
 export interface CreationChain {
@@ -45,27 +41,16 @@ export function liveCreationChain(
       return {
         state: at.account.serialize(),
         parameters: at.parameters.serialize(),
-        finished: secondStepIsOn(decodedState(at.account, ContractState))
+        owed: owedStepOf(decodedState(at.account, ContractState))
       };
     }
   };
 }
 
-/**
- * Whether every circuit the second step inserts is on the account's state,
- * read from the circuits' names alone. Whether their keys are this build's is
- * judged where they are signed for, so a key that cannot be read here never
- * leaves a finished creation waiting.
- */
-export function secondStepIsOn(state: unknown): boolean {
-  let listed: unknown;
-  try {
-    listed = (state as { operations?: () => unknown } | null)?.operations?.();
-  } catch {
-    /* A state that cannot list its circuits has not shown the second step; the next read asks again. */
-    return false;
-  }
-  if (!Array.isArray(listed)) return false;
-  const names = new Set(listed.map((n) => (n instanceof Uint8Array ? new TextDecoder().decode(n) : String(n))));
-  return CREATION_STEPS.second.every((c) => names.has(c));
+/** The creation's first later step whose circuits are not all on the account's state, read from the circuits' names
+ * alone, or null once every one is; the keys are judged where they are signed for, so an unreadable key never stalls it.
+ * @throws what listing the state's circuits throws, so an unread account is never taken as one owing its first step */
+export function owedStepOf(state: Pick<ContractState, 'operations'>): number | null {
+  const names = new Set(state.operations().map((n) => (n instanceof Uint8Array ? new TextDecoder().decode(n) : n)));
+  return owedCreationStep((c) => names.has(c));
 }

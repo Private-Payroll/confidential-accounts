@@ -5,7 +5,7 @@ import { type ActIntent, intentShapeOf, routeOf } from 'midnight-identity/profil
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { RoundOnChain } from '../../../../packages/web-shared/src/account-calls-read.js';
-import { InvitationOutrun } from '../../../../packages/web-shared/src/company-change-on-device.js';
+import { InvitationOutrun } from '../../../../packages/web-shared/src/company-change-carried-here.js';
 import type * as RosterFiled from '../../../../packages/web-shared/src/roster-filed-here.js';
 import type * as RosterHere from '../../../../packages/web-shared/src/roster-here.js';
 import type * as SeatInvited from '../../../../packages/web-shared/src/seat-invited-on-device.js';
@@ -17,6 +17,7 @@ import { aOneSeatDirectory } from '../../../../src/testing/a-companys-records-re
 import { aWorkerAnswering } from '../../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
 import { holdersAdopting } from '../../../../src/testing/account-holders-adopting.js';
 import { acmeAccountOf } from '../../../../src/testing/acme-account-of-signers.js';
+import { aServedProposal } from '../../../../src/testing/sealed-records.js';
 import {
   ACCOUNT,
   aChainServing,
@@ -206,8 +207,10 @@ const reachOf = (signers: Signer[] = [], notBelieved: readonly string[] = []) =>
     }),
     api: async (path: string, init?: RequestInit) => {
       t.called.push(`${init?.method ?? 'GET'} ${path}`);
-      return path === '/api/accounts/acc_1/proposals'
-        ? [t.filed ?? { id: APPROVE.proposal, chainId: CHAIN_ID, accountId: 'acc_1' }]
+      if (path === '/api/accounts/acc_1/proposals')
+        return [t.filed ?? aServedProposal('acc_1', APPROVE.proposal, { chainId: CHAIN_ID })];
+      return /\/proposals\/[^/]+\/(approve|standing)$/u.test(path)
+        ? { id: APPROVE.proposal, chainId: CHAIN_ID, status: 'open' }
         : [];
     }
   });
@@ -364,7 +367,7 @@ describe('A SIGNER INVITED BY ADDRESS IS APPROVED IN THE WALLET, EXACTLY AS THE 
   });
 
   it("the proposal's identity is the one its signed filing and invitation name, never the one the service lists beside it", async () => {
-    t.filed = { id: APPROVE.proposal, chainId: OTHER, accountId: 'acc_1' };
+    t.filed = aServedProposal('acc_1', APPROVE.proposal, { chainId: OTHER });
     const { ctx } = ctxOf(intent('approve-proposal', APPROVE));
     await run(approveProposalAction(reach()), intent('approve-proposal', APPROVE), ctx);
     /* RED WHEN: the service lists another proposal's identity, one at its bar, under this proposal's name, and the approval is skipped as if this one were. */
@@ -630,17 +633,16 @@ describe('A SIGNER SEATED BY ADDRESS IS ADMITTED IN THE WALLET, WITH NOTHING REA
     expect(told).toContainEqual({ state: ADMIT_STATE.admitted });
   });
 
-  it("Finish adding runs while the seat it admits is one the roster names no signer for, and no vault's approvers are counted from that roster", async () => {
+  it("Finish adding runs while the seat it admits is one the roster names no signer for, and who approves each vault is still counted from the chain's seats", async () => {
     const waiting = 'ee'.repeat(32);
     t.admit = async () => undefined;
     const { ctx, told } = ctxOf(intent('admit-signer', ADMIT));
     await run(admitSignerAction(reach([], [waiting])), intent('admit-signer', ADMIT), ctx);
     expect(t.calls).toEqual(['upkeep-first', 'roster', 'admit', 'upkeep-last']);
     expect(told).toContainEqual({ state: ADMIT_STATE.admitted });
-    /* RED WHEN: who approves each vault is counted from a roster that names no signer for a seat the chain holds. */
-    await expect(governanceDoorsFor(reachOf([], [waiting]), async () => undefined).approvers()).rejects.toThrow(
-      /names no signer for 1 seat the company's account holds on the network, so it cannot count who approves each vault/u
-    );
+    /* RED WHEN: who approves each vault stops because the roster names no signer for a seat, or takes its seats from the roster. */
+    const counted = await governanceDoorsFor(reachOf([], [waiting]), async () => undefined).approvers();
+    expect([...counted.seats.keys()]).toEqual(['aa'.repeat(32)]);
     const whole = await governanceDoorsFor(
       reachOf([signerOf('s1', 'aa'.repeat(32))]),
       async () => undefined

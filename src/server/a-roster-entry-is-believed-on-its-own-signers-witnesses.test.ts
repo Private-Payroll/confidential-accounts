@@ -27,7 +27,7 @@ import { acmeAccountOf } from '../testing/acme-account-of-signers.js';
 import { anchorCallOf } from '../testing/an-anchor-call-as-a-test-chain-reads-it.js';
 import { throughAView } from '../testing/anchor-doors-through-a-view.js';
 import { bodyField } from '../testing/answer-body.js';
-import { leavesOfTheContract, seatOpenedFor } from '../testing/directory-seats.js';
+import { leavesOfTheContract, noRetirementOnChain, seatOpenedFor } from '../testing/directory-seats.js';
 import {
   invitedAsRaised,
   invitedSeatsOfTheTestChain,
@@ -606,6 +606,7 @@ describe("EACH ROSTER ENTRY IS BELIEVED ON ITS OWN SIGNER'S WITNESSES, NOT ON WH
         founding: EVE.seat
       }),
       leaves: leavesOfTheContract,
+      retiredOnChain: noRetirementOnChain,
       proposalIdentity: proposalIdentityOfTheContract,
       invitedSeats: invitedSeatsOfTheTestChain
     };
@@ -711,6 +712,7 @@ describe('A ROSTER THAT LEAVES OUT A SIGNER THE CHAIN SEATS IS REFUSED, AND NO C
     holders: acmeReads.holders,
     anchored: acmeReads.anchored,
     leaves: acmeReads.leaves,
+    retiredOnChain: acmeReads.retiredOnChain,
     proposalIdentity: acmeReads.proposalIdentity,
     invitedSeats: acmeReads.invitedSeats
   };

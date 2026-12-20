@@ -1,12 +1,19 @@
+import type * as serviceTransportModule from 'vaults-web-shared/service-transport.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type * as filingJudgeModule from './filing-judge.js';
 import { aViewOf } from './page-view.test-support.js';
+import type * as vaultBuilderModule from './vault-builder.js';
+
+const LABEL = `co_${'c1'.repeat(32)}`;
+const ACCOUNT = 'c0'.repeat(32);
 
 /*
  * **WHAT A RETIRED VAULT HOLDS IS READ FROM THE CHAIN ALONE.** The service's account record, the wallet's indexer and
  * the vault builder are stood in; the notes and public balances are the vault's state as the chain gives it.
  */
 const s = vi.hoisted(() => ({
-  sealed: { companyLabel: 'label', contractAddress: 'addr' } as unknown,
+  sealed: { companyLabel: `co_${'c1'.repeat(32)}`, contractAddress: 'c0'.repeat(32) } as unknown,
   indexer: { indexerUri: 'i', indexerWsUri: 'w' } as unknown,
   read: null as unknown,
   throws: false,
@@ -14,7 +21,7 @@ const s = vi.hoisted(() => ({
 }));
 vi.mock('vaults-web-shared/service-transport.js', async (real) =>
   (await import('./service-in-memory.test-support.js')).withTheView({
-    ...(await real<typeof import('vaults-web-shared/service-transport.js')>()),
+    ...(await real<typeof serviceTransportModule>()),
     api: async () => {
       s.asked.push('account');
       return s.sealed;
@@ -22,7 +29,7 @@ vi.mock('vaults-web-shared/service-transport.js', async (real) =>
   })
 );
 vi.mock('./filing-judge.js', async (real) => ({
-  ...(await real<typeof import('./filing-judge.js')>()),
+  ...(await real<typeof filingJudgeModule>()),
   walletIndexerIn: async () => {
     s.asked.push('indexer');
     if (s.indexer instanceof Error) throw s.indexer;
@@ -30,7 +37,7 @@ vi.mock('./filing-judge.js', async (real) => ({
   }
 }));
 vi.mock('./vault-builder.js', async (real) => ({
-  ...(await real<typeof import('./vault-builder.js')>()),
+  ...(await real<typeof vaultBuilderModule>()),
   theVaultBuilder: async () => ({
     vaultOnChain: async (i: { vault: string }) => {
       s.asked.push(`vault ${i.vault}`);
@@ -50,7 +57,7 @@ const { readRetiredVaultOnChain, emptyOnChain } = await import('./retired-vault-
 const onChain = (over: Record<string, unknown>) => ({ onChain: true, notes: [], publicBalances: [], ...over });
 beforeEach(() => {
   s.asked.length = 0;
-  s.sealed = { companyLabel: 'label', contractAddress: 'addr' };
+  s.sealed = { companyLabel: LABEL, contractAddress: ACCOUNT };
   s.indexer = { indexerUri: 'i', indexerWsUri: 'w' };
   s.throws = false;
 });
@@ -97,7 +104,7 @@ describe('what a retired vault holds is read from the chain alone', () => {
     ]) {
       s.throws = false;
       s.indexer = { indexerUri: 'i', indexerWsUri: 'w' };
-      s.sealed = { companyLabel: 'label', contractAddress: 'addr' };
+      s.sealed = { companyLabel: LABEL, contractAddress: ACCOUNT };
       s.read = onChain({});
       set();
       expect(emptyOnChain(await readRetiredVaultOnChain(aViewOf(anotherCompany()), 'v'))).toBe(false);

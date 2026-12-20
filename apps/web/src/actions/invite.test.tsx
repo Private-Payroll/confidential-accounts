@@ -2,20 +2,25 @@
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { act, cleanup, fireEvent, render } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { privateAddressHere, publicAddressHere } from '../addresses-here.test-support.js';
-import { KitProvider, languagesFrom } from 'vaults-ui';
-import { invitationLink } from '../../../../src/core/invitation.js';
-import { DEFAULT_PREFERENCES } from '../preferences.js';
-import { VIEWS } from '../pages.js';
-import { ENGLISH } from '../english.test-support.js';
 
-/*
- * THE INVITE PANEL, DRAWN as the side panel opens it from a page and as the setup wizard's People step draws it, over the real
- * adapter and the real wallet wrapper, with only the call to the wallet stood in for: what each kind sends, what is shown
- * before and after, and what a stop keeps.
- */
+import { act, cleanup, fireEvent, render } from '@testing-library/react';
+import { KitProvider, languagesFrom } from 'vaults-ui';
+import type * as keyringModule from 'vaults-web-shared/keyring.js';
+import type * as serviceTransportModule from 'vaults-web-shared/service-transport.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { invitationLink } from '../../../../src/core/invitation.js';
+import type * as companyRecordsModule from '../adapters/company-records.js';
+import type * as filingJudgeModule from '../adapters/filing-judge.js';
+import type * as sessionModule from '../adapters/session.js';
+import { privateAddressHere, publicAddressHere } from '../addresses-here.test-support.js';
+import { ENGLISH } from '../english.test-support.js';
+import { VIEWS } from '../pages.js';
+import { DEFAULT_PREFERENCES } from '../preferences.js';
+
+const LABEL = `co_${'c1'.repeat(32)}`;
+// The invite panel, from a page and from the setup wizard's People step, over the real adapter and wallet wrapper with
+// only the wallet stood in for: what each kind sends, what is shown before and after, and what a stop keeps.
 vi.hoisted(() => {
   vi.stubEnv('VITE_WALLET_ORIGIN', 'http://wallet.localhost:5180');
 });
@@ -30,13 +35,13 @@ const kr = vi.hoisted(() => ({
 }));
 /* The page's own judges and view, kept as one module across each load of the code under test, so a view a test opens is the one it reads. */
 vi.mock('../adapters/filing-judge.js', async (real) => ({
-  ...(await real<typeof import('../adapters/filing-judge.js')>())
+  ...(await real<typeof filingJudgeModule>())
 }));
 vi.mock('../adapters/approvers-on-page.js', () => ({ seatThresholdRefusedOnThePage: async () => kr.refusal }));
 vi.mock('vaults-web-shared/keyring.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/keyring.js')>()),
+  ...(await real<typeof keyringModule>()),
   currentUser: () => ({ id: 'u1' }),
-  forgetLocally: () => {},
+  forgetLocally: () => undefined,
   resumeSession: async () => null,
   actOnACompanyInTheWallet: async (
     intent: Record<string, string>,
@@ -51,19 +56,19 @@ vi.mock('vaults-web-shared/keyring.js', async (real) => ({
 }));
 vi.mock('vaults-web-shared/service-transport.js', async (real) =>
   (await import('../adapters/service-in-memory.test-support.js')).withTheView({
-    ...(await real<typeof import('vaults-web-shared/service-transport.js')>()),
-    api: async () => ({ companyLabel: 'label-1', contractAddress: 'c0'.repeat(32) })
+    ...(await real<typeof serviceTransportModule>()),
+    api: async () => ({ companyLabel: LABEL, contractAddress: 'c0'.repeat(32) })
   })
 );
 vi.mock('../adapters/company-records.js', async (real) => ({
-  ...(await real<typeof import('../adapters/company-records.js')>()),
+  ...(await real<typeof companyRecordsModule>()),
   readCompany: async () => {
     kr.reads += 1;
     return kr.company;
   }
 }));
 vi.mock('../adapters/session.js', async (real) => ({
-  ...(await real<typeof import('../adapters/session.js')>()),
+  ...(await real<typeof sessionModule>()),
   companyNamesFor: async () => new Map()
 }));
 
@@ -74,20 +79,27 @@ const { CompanyRecordsProvider } = await import('../records/company-records.js')
 const { whyOf, WHY } = await import('../adapters/invite.js');
 
 (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
+  observe() {
+    return undefined;
+  }
+  unobserve() {
+    return undefined;
+  }
+  disconnect() {
+    return undefined;
+  }
 };
-Element.prototype.scrollIntoView ??= function scrollIntoView() {};
+Element.prototype.scrollIntoView ??= function scrollIntoView() {
+  return undefined;
+};
 Element.prototype.hasPointerCapture ??= function hasPointerCapture() {
   return false;
 };
 const HERE = dirname(fileURLToPath(import.meta.url));
 const EN = ENGLISH;
-const WALLET_EN = JSON.parse(readFileSync(resolve(HERE, '../../../wallet/src/locales/en.json'), 'utf8')) as Record<
-  string,
-  string
->;
+const WALLET_EN: Record<string, string> = JSON.parse(
+  readFileSync(resolve(HERE, '../../../wallet/src/locales/en.json'), 'utf8')
+);
 const LANGUAGES = languagesFrom({ './locales/en.json': EN });
 const PUBLIC = publicAddressHere(0x22);
 const PRIVATE = privateAddressHere(0x11);
@@ -114,7 +126,7 @@ const session = () => ({
   choose: vi.fn(),
   signOut: vi.fn(),
   mac: true,
-  companiesChanged: vi.fn(async () => {})
+  companiesChanged: vi.fn(async () => undefined)
 });
 const inPanel = (node: React.ReactNode) =>
   render(
@@ -145,6 +157,8 @@ const settle = async () => {
   });
 };
 const q = (s: string): HTMLElement | null => document.body.querySelector(s);
+const button = (s: string): HTMLButtonElement | null => document.body.querySelector<HTMLButtonElement>(s);
+const input = (s: string): HTMLInputElement | null => document.body.querySelector<HTMLInputElement>(s);
 const type = (field: string, value: string) => fireEvent.change(q(`[data-field=${field}]`)!, { target: { value } });
 const pick = (marker: string) => fireEvent.click(q(`[${marker}]`)!);
 const press = async (action = 'send-invite') => {
@@ -155,7 +169,7 @@ const openPanel = async () => {
   fireEvent.click(q('[data-action=invite]')!);
   await settle();
 };
-const linkShown = (): string => (q('[data-invite=sent] input[readonly]') as HTMLInputElement).value;
+const linkShown = (): string => input('[data-invite=sent] input[readonly]')!.value;
 
 beforeEach(() => {
   kr.acts = [];
@@ -188,12 +202,12 @@ describe("inviting each kind, through the wallet's invite act", () => {
       startDate: '2026-11-01',
       classification: 'full-time',
       record: 'c-1',
-      company: 'label-1'
+      company: LABEL
     });
     expect(f['amount']).toMatch(/^125\d*$/u);
     expect(f['token']).toMatch(/^[0-9a-f]{64}$/u);
     expect(f).not.toHaveProperty('address');
-    expect(linkShown()).toBe(invitationLink(window.location.origin, f['token'] as never));
+    expect(linkShown()).toBe(invitationLink(window.location.origin, String(f['token'])));
     expect(q('[data-invite-starts]')!.textContent).toContain('2026');
   });
 
@@ -256,7 +270,7 @@ describe('what is shown and refused before anything is sent', () => {
     inPanel(<InvitePeople />);
     await settle();
     await openPanel();
-    const radio = q('[data-kind=super-admin]') as HTMLButtonElement;
+    const radio = button('[data-kind=super-admin]')!;
     expect(radio.disabled).toBe(true);
     fireEvent.click(radio);
     expect(q('[data-invite-refused-kind=super-admin]')!.textContent).toBe(EN['invite.kind.superAdmin.why']);
@@ -271,10 +285,10 @@ describe('what is shown and refused before anything is sent', () => {
     await openPanel();
     pick('data-kind=signer');
     for (const role of ['admin', 'approver', 'initiator', 'limited', 'accountant'])
-      expect((q(`[data-role=${role}]`) as HTMLButtonElement).disabled, role).toBe(false);
+      expect(button(`[data-role=${role}]`)!.disabled, role).toBe(false);
     /* RED WHEN: a role no seat can hold any more is still offered beside the roles a signer or a reader holds. */
     expect(q('[data-role=viewer]')).toBeNull();
-    expect((q('[data-scope=chosen]') as HTMLButtonElement).disabled).toBe(true);
+    expect(button('[data-scope=chosen]')!.disabled).toBe(true);
     expect(q('[data-invite-later=scope]')!.textContent).toBe(EN['invite.scope.chosen.why']);
     expect(q('[data-invite-reader]')).toBeNull();
   });
@@ -392,15 +406,13 @@ describe('a stop that may have made part of the invitation', () => {
     await press();
     const token = kr.acts[0]!['token']!;
     expect(q('[data-invite-stopped=raised-not-filed]')!.textContent).toContain(EN['invite.why.raised-not-filed']);
-    expect((q('[data-invite=form] input[readonly]') as HTMLInputElement).value).toBe(
-      invitationLink(window.location.origin, token as never)
-    );
-    expect((q('[data-field=name]') as HTMLInputElement).disabled).toBe(true);
+    expect(input('[data-invite=form] input[readonly]')!.value).toBe(invitationLink(window.location.origin, token));
+    expect(input('[data-field=name]')!.disabled).toBe(true);
     kr.ended = { of: 'done', steps: 4, relayed: 1, outcome: { state: 'filed' } };
     await press('invite-press-again');
     expect(kr.acts).toHaveLength(2);
     expect(kr.acts[1]!['token']).toBe(token);
-    expect(linkShown()).toBe(invitationLink(window.location.origin, token as never));
+    expect(linkShown()).toBe(invitationLink(window.location.origin, token));
   });
 
   /* RED WHEN: a part-way stop shows a link that does not work yet, or a press again after it makes a new invitation. */
@@ -418,11 +430,8 @@ describe('a stop that may have made part of the invitation', () => {
     expect(kr.acts[1]!['token']).toBe(kr.acts[0]!['token']);
   });
 
-  /*
-   * RED WHEN: after the invitation was filed but its record not yet entered in the company's records, or after the wallet could
-   * not read whether the invitation is filed, the page says it in other words than its own, offers a link that does not work yet,
-   * lets the form be changed, or makes a new invitation on the next press instead of carrying on the same one.
-   */
+  // RED WHEN: a filed invitation not yet entered, or one not read, is said in other words, offers a dead link, lets the
+  // form change, or starts a new invitation on the next press.
   it.each(['filed-not-entered', 'offer-not-read'])(
     'says %s in its own words, holds the form still and carries on the same invitation on a press again',
     async (why) => {
@@ -439,7 +448,7 @@ describe('a stop that may have made part of the invitation', () => {
       expect(EN[`invite.why.${why}`]).toMatch(/press again/i);
       expect(EN[`invite.why.${why}`]).not.toMatch(/nothing was sent/i);
       expect(q('[data-invite=form] input[readonly]')).toBeNull();
-      expect((q('[data-field=name]') as HTMLInputElement).disabled).toBe(true);
+      expect(input('[data-field=name]')!.disabled).toBe(true);
       await press('invite-press-again');
       expect(kr.acts).toHaveLength(2);
       expect(kr.acts[1]!['token']).toBe(token);
@@ -514,7 +523,7 @@ describe('a stop that may have made part of the invitation', () => {
     stopAt('act.invite.why.own-address', 1);
     await press();
     expect(q('[data-invite-stopped=own-address]')!.textContent).toContain(EN['invite.why.own-address']);
-    expect((q('[data-field=address]') as HTMLInputElement).disabled).toBe(false);
+    expect(input('[data-field=address]')!.disabled).toBe(false);
     await press();
     expect(kr.acts.map((a) => 'token' in a)).toEqual([false, false]);
   });
@@ -524,7 +533,7 @@ describe('the wallet window and its words', () => {
   /* RED WHEN: the wait shows no step, or the button can be pressed twice while the wallet is open. */
   it("shows the wallet's step while it is open, and holds the button", async () => {
     kr.steps = [{ step: 2, steps: 4 }];
-    let release: () => void = () => {};
+    let release: () => void = () => undefined;
     kr.hold = new Promise<void>((r) => {
       release = r;
     });
@@ -537,7 +546,7 @@ describe('the wallet window and its words', () => {
     expect(q('[data-invite-working]')!.textContent).toBe(
       EN['invite.working.step']!.replace('{step}', '2').replace('{steps}', '4')
     );
-    expect((q('[data-action=send-invite]') as HTMLButtonElement).disabled).toBe(true);
+    expect(button('[data-action=send-invite]')!.disabled).toBe(true);
     release();
     await settle();
     expect(kr.acts).toHaveLength(1);
@@ -823,11 +832,11 @@ describe('the panel words, controls and sent state', () => {
     type('address', PRIVATE);
     pick('data-action=threshold-more');
     expect(q('[data-threshold-value]')!.textContent).toBe(EN['invite.threshold.value_other']!.replace('{count}', '3'));
-    expect((q('[data-action=threshold-more]') as HTMLButtonElement).disabled).toBe(true);
+    expect(button('[data-action=threshold-more]')!.disabled).toBe(true);
     pick('data-action=threshold-fewer');
     pick('data-action=threshold-fewer');
     expect(q('[data-threshold-value]')!.textContent).toBe(EN['invite.threshold.value_one']!.replace('{count}', '1'));
-    expect((q('[data-action=threshold-fewer]') as HTMLButtonElement).disabled).toBe(true);
+    expect(button('[data-action=threshold-fewer]')!.disabled).toBe(true);
   });
 
   /* RED WHEN: with the signers not read, the control offers numbers it cannot check, or does not say why it cannot change the number. */
@@ -839,8 +848,8 @@ describe('the panel words, controls and sent state', () => {
     pick('data-kind=signer');
     type('name', 'Sam');
     type('address', PRIVATE);
-    expect((q('[data-action=threshold-more]') as HTMLButtonElement).disabled).toBe(true);
-    expect((q('[data-action=threshold-fewer]') as HTMLButtonElement).disabled).toBe(true);
+    expect(button('[data-action=threshold-more]')!.disabled).toBe(true);
+    expect(button('[data-action=threshold-fewer]')!.disabled).toBe(true);
     expect(q('[data-threshold-hint]')!.textContent).toBe(EN['invite.threshold.unread']);
     await press();
     expect(kr.acts[0]).not.toHaveProperty('threshold');
@@ -943,16 +952,16 @@ describe('the panel words, controls and sent state', () => {
     await settle();
     await openPanel();
     expect(document.body.textContent).toContain('Monthly pay');
-    expect((q('[data-field=amount]') as HTMLInputElement).inputMode).toBe('decimal');
+    expect(input('[data-field=amount]')!.inputMode).toBe('decimal');
     pick('data-kind=vendor');
     pick('data-terms=monthly');
-    expect((q('[data-field=termsAmount]') as HTMLInputElement).inputMode).toBe('decimal');
+    expect(input('[data-field=termsAmount]')!.inputMode).toBe('decimal');
   });
 
   /* RED WHEN: the waiting line is not a status region, or a problem leaves the focus away from its field. */
   it('announces the wait, and moves to the first field in error', async () => {
     kr.steps = [{ step: 2, steps: 4 }];
-    let release: () => void = () => {};
+    let release: () => void = () => undefined;
     kr.hold = new Promise<void>((r) => {
       release = r;
     });

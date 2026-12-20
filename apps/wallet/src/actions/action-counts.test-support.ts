@@ -288,14 +288,14 @@ export const filedBy = async (run: () => Promise<IntentCount>): Promise<Filed & 
   };
 };
 
-/* What each action files at every size: an invitation files one invitation and one proposal, raising the policy bar one proposal, the others none; none files a roster version. The 'give-vault-keys' row is the upkeep (`runUpkeep`). */
+/* What each action files at every size: an invitation files one invitation and one proposal, raising the policy bar one proposal, the first action after the key's repair one proposal (the change of the pay key its upkeep raises), the others none; none files a roster version. The 'give-vault-keys' row is the upkeep (`runUpkeep`). */
 export const FILED: Readonly<Record<string, Filed>> = Object.freeze({
   'give-vault-keys': { invites: 0, proposals: 0, roster: 0 },
   invite: { invites: 1, proposals: 1, roster: 0 },
   'change-threshold': { invites: 0, proposals: 0, roster: 0 },
   'set-recovery-window': { invites: 0, proposals: 0, roster: 0 },
   'repair-company-key': { invites: 0, proposals: 0, roster: 0 },
-  'choose-company-service': { invites: 0, proposals: 0, roster: 0 },
+  'choose-company-service': { invites: 0, proposals: 1, roster: 0 },
   'rotate-vault-secrets': { invites: 0, proposals: 0, roster: 0 },
   'set-policy-bar': { invites: 0, proposals: 1, roster: 0 },
   'withdraw-proposal': { invites: 0, proposals: 0, roster: 0 },

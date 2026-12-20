@@ -2,8 +2,9 @@
  * The vault's notes and its secret, worked out in the vault worker from the state the page hands in and the chain's
  * history: a sealed copy, when the secret was set, whether a secret is the vault's, a step's coin, a coin's commitments.
  */
-import type { Hex } from '../../../src/core/crypto.js';
+import { type Hex, HEX64 as HEX64_ASKED } from '../../../src/core/crypto.js';
 import { messageOf, nameOf } from '../../../src/core/what-was-thrown.js';
+import type { VaultCoin } from '../../../src/midnight/vault-coins.js';
 import { historyHere } from './account-history-here.js';
 import { fromBase64 } from './base64-bytes.js';
 import type { VaultBuilderDeps } from './vault-builder.js';
@@ -21,19 +22,11 @@ const ledgerHere = (d: Pick<WorkerDeps, 'vault' | 'runtimeState'>, state: string
  * Only the page holds the key that opens it; nothing here can.
  */
 async function ownChainCopyHere(d: WorkerDeps, ask: Extract<VaultAsk, { ask: 'own-chain-copy' }>) {
-  const [copies, runtime] = await Promise.all([
-    import('../../../src/midnight/sealed-secret-copy.js'),
-    import('@midnight-ntwrk/compact-runtime')
-  ]);
-  const found = copies.readersCopyOnTheChain(
-    ledgerHere(d, ask.state),
-    d.vault.pureCircuits,
-    (c) => BigInt(runtime.degradeToTransient(c)),
-    {
-      reader: String(ask.reader).toLowerCase() as Hex,
-      of: ask.of === 'copies-written' ? 'copies-written' : 'commitment'
-    }
-  );
+  const copies = await import('../../../src/midnight/secret-copies-on-the-chain.js');
+  const found = copies.readersCopyOnTheChain(ledgerHere(d, ask.state), d.vault.pureCircuits, {
+    reader: String(ask.reader).toLowerCase() as Hex,
+    of: ask.of === 'copies-written' ? 'copies-written' : 'commitment'
+  });
   return { commitment: found.commitment, parts: found.parts === null ? null : found.parts.map(bytesToHex) };
 }
 /**
@@ -49,8 +42,7 @@ async function secretSetAtHere(d: WorkerDeps, ask: Extract<VaultAsk, { ask: 'sec
   return removalsWhenTheSecretWasSet(
     {
       vault: (state) => d.vault.ledger(data(state)),
-      account: (state) => d.accountLedger(data(state)),
-      removalCountKey: d.accountPure.removalCountKey
+      account: (state) => d.accountLedger(data(state))
     },
     { vault: vault!.steps, account: account!.steps },
     ask.commitment
@@ -72,7 +64,6 @@ async function secretIsTheVaultsHere(
   const matches = held.length === worked.length && held.every((b, i) => b === worked[i]) && held.some((b) => b !== 0);
   return { id: ask.id, ok: true, ask: 'secret-is-the-vaults', matches };
 }
-const HEX64_ASKED = /^[0-9a-f]{64}$/u;
 
 /**
  * How a rebuild names the vault's coins: the secrets given and every earlier one the vault links to its current one,
@@ -94,25 +85,17 @@ async function namingForTheRebuild(
     .filter((x) => HEX64_ASKED.test(x));
   let copy: string[] | null = null;
   if (ask.state !== undefined && HEX64_ASKED.test(read)) {
-    const [copies, runtime] = await Promise.all([
-      import('../../../src/midnight/sealed-secret-copy.js'),
-      import('@midnight-ntwrk/compact-runtime')
-    ]);
+    const copies = await import('../../../src/midnight/secret-copies-on-the-chain.js');
     const state = ask.state;
-    const found = copies.secretsForARebuild(
-      () => ledgerHere(d, state),
-      d.vault.pureCircuits,
-      (c) => BigInt(runtime.degradeToTransient(c)),
-      {
-        vault,
-        commitment,
-        secrets,
-        ...(ask.copyFor === undefined ? {} : { copyFor: String(ask.copyFor).toLowerCase() as Hex }),
-        ...(HEX64_ASKED.test(String(ask.copySecret ?? '').toLowerCase())
-          ? { copySecret: String(ask.copySecret).toLowerCase() as Hex }
-          : {})
-      }
-    );
+    const found = copies.secretsForARebuild(() => ledgerHere(d, state), d.vault.pureCircuits, {
+      vault,
+      commitment,
+      secrets,
+      ...(ask.copyFor === undefined ? {} : { copyFor: String(ask.copyFor).toLowerCase() as Hex }),
+      ...(HEX64_ASKED.test(String(ask.copySecret ?? '').toLowerCase())
+        ? { copySecret: String(ask.copySecret).toLowerCase() as Hex }
+        : {})
+    });
     said.push(...found.said);
     ({ secrets } = found);
     copy = found.copy === null ? null : found.copy.map(bytesToHex);
@@ -129,6 +112,66 @@ async function namingForTheRebuild(
 }
 
 /**
+ * The vault's live deposit notes, opened from its records in the state handed in with every secret the rebuild names
+ * with; a state that does not read, or a record no secret opens, is said and names nothing.
+ */
+async function depositsOnTheChain(
+  d: Pick<WorkerDeps, 'vault' | 'runtimeState'>,
+  ask: RebuildAsk,
+  vault: Hex,
+  secrets: readonly Hex[],
+  said: string[]
+): Promise<readonly VaultCoin[]> {
+  if (ask.state === undefined) {
+    said.push("the vault's state was not handed in, so no deposit is named from its records on the chain");
+    return [];
+  }
+  const { depositsOpened } = await import('../../../src/midnight/deposits-on-the-chain.js');
+  try {
+    const { opened, unopened } = depositsOpened(ledgerHere(d, ask.state), d.vault.pureCircuits, { vault, secrets });
+    if (unopened.length > 0)
+      said.push(`${unopened.length} deposit record(s) on the chain open with none of the secrets read here`);
+    return opened.map((x) => x.coin);
+  } catch (e) {
+    said.push(
+      `the vault's deposit records could not be read off the chain, so none is named from them: ${messageOf(e)}`
+    );
+    return [];
+  }
+}
+
+/**
+ * The coins the chain names for a rebuild with a secret: its deposit records opened, and with `walk` every coin walked
+ * from them through the amounts paid. Every pass names the deposits, so a deposit whose pool write was lost needs no walk.
+ */
+async function coinsTheChainNames(
+  d: Pick<WorkerDeps, 'vault' | 'runtimeState'>,
+  ask: RebuildAsk,
+  vault: Hex,
+  naming: Awaited<ReturnType<typeof namingForTheRebuild>>['naming'],
+  commitmentOf: (coin: VaultCoin, vault: Hex) => string,
+  said: string[]
+): Promise<readonly VaultCoin[]> {
+  if (naming === null) return [];
+  const deposits = await depositsOnTheChain(d, ask, vault, naming.nonceSecrets.secrets, said);
+  if (ask.walk === undefined) return deposits;
+  const { walkCompanyRecords } = await import('../../../src/midnight/rebuild-from-records.js');
+  const walked = await walkCompanyRecords({
+    vault,
+    deposits,
+    records: {
+      paid: ask.walk.paid.map((x) => ({ token: x.token, amount: BigInt(x.amount) })).filter((x) => x.amount > 0n)
+    },
+    everCreated: new Set(ask.chain.everCreated.map((c) => String(c).toLowerCase().replace(/^0x/u, ''))),
+    commitmentOf,
+    nonceSecrets: naming.nonceSecrets,
+    splitJournal: naming.splitJournal,
+    circuits: d.vault.pureCircuits
+  });
+  return walked.coins;
+}
+
+/**
  * The vault's notes rebuilt in this worker: the records' coins believed only where the chain holds their commitment, the
  * walk's only where the chain made them; a secret not the vault's, or nothing to reconcile, is said, never taken as empty.
  */
@@ -141,57 +184,31 @@ async function vaultRebuiltHere(d: Pick<WorkerDeps, 'vault' | 'runtimeState'>, a
         'is not an empty one.'
     );
   }
-  const [{ walkCompanyRecords, compiledOutputCommitment }, recovery, { depositNonceKeyFor }] = await Promise.all([
+  const [{ compiledOutputCommitment }, recovery] = await Promise.all([
     import('../../../src/midnight/rebuild-from-records.js'),
-    import('../../../src/midnight/vault-recovery.js'),
-    import('../../../src/midnight/deposit-nonce.js')
+    import('../../../src/midnight/vault-pool-reconciled.js')
   ]);
   const said: string[] = [];
-  const hexToBytes = (h: string) => Uint8Array.from(h.match(/../gu) ?? [], (x) => Number.parseInt(x, 16));
   const coinOf = (c: { nonce: string; token: string; value: string }) => ({
     nonce: String(c.nonce).toLowerCase(),
     token: c.token,
     value: BigInt(c.value)
   });
   const circuits = d.vault.pureCircuits;
-
   const { copy, naming } = await namingForTheRebuild(d, ask, vault, said);
   const chainNotes = ask.chain.notes.map((n) => String(n).toLowerCase() as Hex);
 
   const output = await compiledOutputCommitment();
   const rebuild = async (withNaming: typeof naming) => {
-    let named = (ask.named ?? []).map(coinOf);
-    if (ask.walk !== undefined) {
-      const walked = await walkCompanyRecords({
-        vault,
-        keys:
-          withNaming === null
-            ? []
-            : withNaming.nonceSecrets.secrets.map((x) => depositNonceKeyFor(hexToBytes(x), vault)),
-        records: {
-          deposited: ask.walk.deposited
-            .map((x) => ({ token: x.token, value: BigInt(x.value) }))
-            .filter((x) => x.value > 0n),
-          paid:
-            withNaming === null
-              ? []
-              : ask.walk.paid.map((x) => ({ token: x.token, amount: BigInt(x.amount) })).filter((x) => x.amount > 0n)
-        },
-        everCreated: new Set(ask.chain.everCreated.map((c) => String(c).toLowerCase().replace(/^0x/u, ''))),
-        commitmentOf: output,
-        ...(withNaming === null
-          ? {}
-          : { nonceSecrets: withNaming.nonceSecrets, splitJournal: withNaming.splitJournal }),
-        circuits
-      });
-      named = [...named, ...walked.coins];
-    }
+    const named = [
+      ...(ask.named ?? []).map(coinOf),
+      ...(await coinsTheChainNames(d, ask, vault, withNaming, output, said))
+    ];
     return recovery.reconcileVaultPool({
       vault,
       chain: chainNotes,
       versions: ask.versions.map((v) => ({ version: v.version, notes: v.notes.map(coinOf) })),
       attempted: {
-        deposits: ask.attempted.deposits.map(coinOf),
         payments: ask.attempted.payments.map((p) => ({
           spent: coinOf(p.spent),
           amount: BigInt(p.amount),
@@ -225,7 +242,7 @@ async function vaultRebuiltHere(d: Pick<WorkerDeps, 'vault' | 'runtimeState'>, a
   }
   if ((result.unnamedWithoutTheSecret?.length ?? 0) > 0) {
     said.push(
-      `${result.unnamedWithoutTheSecret!.length} step(s) the journals name kept coins that are named only with the vault's secret, which was not read`
+      `${result.unnamedWithoutTheSecret!.length} step(s) the payment journal names kept coins that are named only with the vault's secret, which was not read`
     );
   }
   return {
@@ -258,7 +275,7 @@ export const vaultNotesAnswered = async (
     case 'step-kept': {
       /* The coin a journalled step kept, worked out with the vault's own functions: a merge's, or a payment's change. */
       const [{ keptByAStep }, { nonceCircuitsFrom }] = await Promise.all([
-        import('../../../src/midnight/vault-recovery.js'),
+        import('../../../src/midnight/vault-made-coins.js'),
         import('../../../src/midnight/vault-coin-nonces.js')
       ]);
       const coinOf = (n: { nonce: string; token: string; value: string }) => ({

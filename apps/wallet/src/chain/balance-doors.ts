@@ -1,28 +1,18 @@
 import type { Identity } from 'midnight-identity/keys/derivation';
-import type { BalanceDoors, LedgerForBalancing } from './balance-for-page.js';
-import type { OwnFeeFacade } from './finished-paid-with-own-dust.js';
-import { facadeFor, startForAPage } from './facade.js';
-import { makeBrowserProvingService } from './proving.js';
-import type { ProofEvent } from './proving.js';
-import { coinPublicKeyOf, shieldedKeysFor } from './balance.js';
-import { dustKeysFor } from './dust.js';
-import { unshieldedKeystoreFor } from './unshielded.js';
+
 import { loadWalletCheckpoint } from '../accounts/storage.js';
 import { openWalletId } from '../accounts/wallets-held.js';
+import { coinPublicKeyOf, shieldedKeysFor } from './balance.js';
+import type { BalanceDoors } from './balance-for-page.js';
+import { dustKeysFor } from './dust.js';
+import { facadeFor, startForAPage } from './facade.js';
+import type { OwnFeeFacade } from './finished-paid-with-own-dust.js';
+import type { ProofEvent } from './proving.js';
+import { makeBrowserProvingService } from './proving.js';
+import { unshieldedKeystoreFor } from './unshielded.js';
 
-/**
- * The live doors: the wallet the person chose, on the real network, proving in
- * this browser. The wallet is started on the press and holds nothing until it
- * has read the chain; `payForThePage` waits for that before it adds a coin.
- *
- * **ITS PRIVATE PART STARTS FROM WHERE THIS WALLET LAST GOT TO**, when this
- * browser holds a checkpoint for it, and reads only what is new; otherwise it
- * reads from the beginning. Either way nothing is paid until it has heard the
- * network say it is up to date: a restored wallet reports itself unconnected
- * until then. **Nothing here ever writes a checkpoint.** Its DUST part starts
- * only through `ownFee`, when the person has chosen to pay a deposit's network
- * fee from their own DUST because the company's fee payer could not.
- */
+/** The live doors: the chosen wallet on the real network, proving here; its private part resumes from this browser's
+ * checkpoint when one is held, and nothing here writes one. Its DUST part starts only through `ownFee`. */
 export const liveBalanceDoors = (
   identity: Identity,
   account: number
@@ -55,7 +45,7 @@ export const liveBalanceDoors = (
     return dust;
   };
   return {
-    ledger: async (): Promise<LedgerForBalancing> => import('@midnightntwrk/ledger-v9'),
+    ledger: async () => import('@midnightntwrk/ledger-v9'),
     facade,
     ownFee,
     dustKeys: () => dustKeysFor(identity, account),

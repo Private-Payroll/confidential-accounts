@@ -1,13 +1,11 @@
 import type { Hex } from '../../../src/core/crypto.js';
+import { messageOf } from '../../../src/core/what-was-thrown.js';
+import { refusedBeforeSending } from './hand-over.js';
 import type { CreateVaultDoors } from './vault-doors.js';
 import { theWalletsIndexer } from './vault-read-here.js';
 
-/*
- * Whether a vault's adoption again under a given retire is already closed on the chain. The account closes an adoption
- * once it carries it out and never forgets the approvals it took, so an adoption made again under an older retire,
- * after the vault was retired again, could never gather them. Read through the person's own wallet's indexer, with no
- * seat: only where the adoption stands on the chain is asked.
- */
+/* Whether a vault's adoption again under a retire is already closed on the chain, read through the person's own
+ * wallet's indexer: the account never forgets an adoption's approvals, so one under an older retire never gathers them. */
 
 /** Why a vault is not adopted again under a retire whose adoption the chain already closed, and what clears it. */
 export const ADOPTED_AGAIN_SINCE =
@@ -24,14 +22,19 @@ export async function adoptionAlreadyClosed(doors: CreateVaultDoors, vault: Hex,
       await doors.builder.roundsOnChain({ account: String(doors.account).toLowerCase(), indexer, chainIds: [id] })
     )[id]?.held;
   } catch (e) {
-    throw new Error(
-      `where the vault's adoption stands could not be read from the chain (${String((e as Error)?.message ?? e).replace(/\.$/u, '')}). ` +
-        'Nothing was sent. Press again in a minute.'
+    throw refusedBeforeSending(
+      new Error(
+        `where the vault's adoption stands could not be read from the chain (${messageOf(e).replace(/\.$/u, '')}). ` +
+          'Nothing was sent. Press again in a minute.',
+        { cause: e }
+      )
     );
   }
   if (held === undefined)
-    throw new Error(
-      "the chain read did not say where the vault's adoption stands. Nothing was sent. Press again in a minute."
+    throw refusedBeforeSending(
+      new Error(
+        "the chain read did not say where the vault's adoption stands. Nothing was sent. Press again in a minute."
+      )
     );
   return held === 'closed';
 }

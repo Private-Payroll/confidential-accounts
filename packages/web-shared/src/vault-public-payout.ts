@@ -1,29 +1,24 @@
-/**
- * **A PUBLIC PAYMENT OUT OF A COMPANY'S VAULT** (`payPubliclyFromCompanyVault`),
- * and the failure that says it may have been sent.
- */
+/* A public payment out of a company's vault, and the failure that says it may have been sent. */
+import type { AccountAddress } from 'midnight-identity/profile/company-label';
+
 import type { Hex } from '../../../src/core/crypto.js';
+import { messageOf } from '../../../src/core/what-was-thrown.js';
 import type {
   PrivatePaymentOnTheWire,
   PrivatePaymentOrderOnTheWire
 } from '../../../src/midnight/private-payment-wire.js';
-import { handedOver, type HandOver } from './hand-over.js';
-import type { AccountAddress } from 'midnight-identity/profile/company-label';
-import type { VaultBuilderClient } from './vault-worker-client.js';
+import { handedOver, type HandOver, refusedBeforeSending } from './hand-over.js';
+import { refuseUnlessPayableNow } from './payment-payable-now.js';
+import { type ChainHereDoors, type Pacing, until, type VaultOnChainDoors } from './vault-doors.js';
+import { fundableOrThrow } from './vault-fundable-here.js';
+import { chainAtOneBlockHere } from './vault-read-here.js';
 import type { VaultService } from './vault-service.js';
 import { sentNothing } from './vault-start-stops.js';
-import { type ChainHereDoors, type Pacing, type VaultOnChainDoors, until } from './vault-doors.js';
-import { chainAtOneBlockHere } from './vault-read-here.js';
 import { NAMED_BY_NOTHING } from './vault-step-reads.js';
-import { fundableOrThrow } from './vault-fundable-here.js';
+import type { VaultBuilderClient } from './vault-worker-client.js';
 
-/**
- * **A PUBLIC PAYMENT MAY HAVE BEEN SENT, AND THIS DEVICE HAS NOT SEEN IT
- * RECORDED.** The money may have moved. Raised for every failure after the
- * service began sending, so no screen reads it as a payment that did not
- * happen. A public payment spends no note and changes no record on this
- * device, so there is nothing here to rebuild.
- */
+/** A public payment may have been sent and this device has not seen it recorded; raised for every failure after the
+ * send began, so no screen reads it as a payment that did not happen. Nothing on this device needs rebuilding. */
 export class PublicPaymentNotYetSeen extends Error {
   constructor(
     readonly vault: Hex,
@@ -48,25 +43,13 @@ interface PublicPayoutDoors extends Pacing {
   readonly onChain: VaultOnChainDoors['onChain'];
   readonly indexer: ChainHereDoors['indexer'];
   readonly now?: () => Date;
-  /**
-   * Whether the company's account records this payment as made, asked again
-   * after it is sent: `true` once it does, `false` while it does not, `null`
-   * when this deployment cannot say.
-   */
+  /** Whether the company's account records this payment as made, asked again after it is sent; `null` when this
+   * deployment cannot say. */
   readonly paidYet: () => Promise<boolean | null>;
 }
 
-/**
- * **ONE PERSON PAID PUBLICLY OUT OF THE COMPANY'S VAULT, AGAINST A ROUND THE
- * COMPANY APPROVED.** `order` and `payment` are what the service rebuilt from
- * that round, and the payment is a public one: it is refused here unless the
- * leg names it public, and the builder refuses its address unless it decodes
- * as a public one.
- *
- * **NOTHING ON THIS DEVICE CHANGES.** No note is chosen or spent and nothing is
- * written to the vault's record. The payment is done when the company's account
- * records it, which is the same record that refuses paying this person twice.
- */
+/** Pays one person publicly out of the company's vault against a round the company approved; done when the account
+ * records it, the same record that refuses paying them twice. Nothing on this device changes. */
 export async function payPubliclyFromCompanyVault(
   doors: PublicPayoutDoors,
   input: { readonly order: PrivatePaymentOrderOnTheWire; readonly payment: PrivatePaymentOnTheWire }
@@ -74,17 +57,11 @@ export async function payPubliclyFromCompanyVault(
   const { order, payment } = input;
   const vault = order.vault.toLowerCase() as Hex;
   if (payment.kind !== 'unshielded') {
-    throw new Error('this payment is not a public one, so it is not paid publicly. Nothing was sent.');
-  }
-  if (payment.paid === true) {
-    throw new Error("the company's account already records this person paid for this run. Nothing was sent.");
-  }
-  const seconds = BigInt(Math.floor((doors.now ?? (() => new Date()))().getTime() / 1000));
-  if (seconds < BigInt(order.opensAt) || seconds >= BigInt(order.closesAt)) {
-    throw new Error(
-      'this run can be paid only inside the window its signers approved, and it is not open now. ' + 'Nothing was sent.'
+    throw refusedBeforeSending(
+      new Error('this payment is not a public one, so it is not paid publicly. Nothing was sent.')
     );
   }
+  refuseUnlessPayableNow((doors.now ?? (() => new Date()))(), order, payment);
   doors.progress?.('reading the chain');
   const answer = await fundableOrThrow(doors, vault);
   if (answer.of === 'not-on-chain') {
@@ -129,7 +106,7 @@ export async function payPubliclyFromCompanyVault(
     });
   } catch (e) {
     if (sentNothing(e)) throw e;
-    throw new PublicPaymentNotYetSeen(vault, '', (e as Error)?.message ?? String(e));
+    throw new PublicPaymentNotYetSeen(vault, '', messageOf(e));
   }
 
   /* ---- from here the money may have moved, and every failure says so ---- */
@@ -141,6 +118,6 @@ export async function payPubliclyFromCompanyVault(
     return { txRef: sent.txRef };
   } catch (e) {
     if (e instanceof PublicPaymentNotYetSeen) throw e;
-    throw new PublicPaymentNotYetSeen(vault, sent.txRef, (e as Error)?.message ?? String(e));
+    throw new PublicPaymentNotYetSeen(vault, sent.txRef, messageOf(e));
   }
 }

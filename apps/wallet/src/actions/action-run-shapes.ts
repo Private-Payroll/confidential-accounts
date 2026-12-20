@@ -1,0 +1,122 @@
+import type { ActEnded, ActingChannel, ActStop } from 'midnight-identity/profile/channel';
+import type { ActRequest } from 'midnight-identity/profile/request';
+
+import type { KeyringMarks } from '../keyring/held-keyring.js';
+import type { ActionDefinition, Held, Words } from './definition.js';
+
+/** A signal aborted at Stop, and abortable on its own when the action ends or runs out of time. */
+export const cutAtStop = (stop: AbortSignal): AbortController => {
+  const cut = new AbortController();
+  if (stop.aborted) cut.abort();
+  else stop.addEventListener('abort', () => cut.abort(), { once: true });
+  return cut;
+};
+
+/** The longest any action may run, whatever deadline the page wrote. */
+export const MOST_ACT_MS = 30 * 60_000;
+/** How long before the ask's deadline the wallet stops, so its answer reaches the page while the page still waits. */
+export const DEADLINE_MARGIN_MS = 30_000;
+/** How often the step running is said again, so the page keeps waiting while a step builds. */
+export const HEARTBEAT_MS = 30_000;
+/** How long the wallet waits for the page to say what it did with one transaction. */
+export const RELAY_PATIENCE_MS = 3 * 60_000;
+/** The longest the registry write owed after an action's steps may take before the action's end is answered. */
+export const REGISTRY_WRITE_MS = 3 * 60_000;
+
+/** Where the action's lines go when its caller names nowhere: the console, in a development build with the console
+ * report on (the test `error-sink.ts` arms itself on); nowhere otherwise. */
+const actLogInDevelopment = (): ((line: string) => void) | undefined =>
+  import.meta.env.DEV && import.meta.env.VITE_DEV_ERROR_SINK === '1'
+    ? (line: string) => {
+        console.warn(line);
+      }
+    : undefined;
+
+/** The action's own log: `write`, or else the development console, each line naming the action; it never throws. */
+export const actionLog = (write: ((line: string) => void) | undefined, action: string): ((line: string) => void) => {
+  const to = write ?? actLogInDevelopment();
+  return (line) => {
+    if (to === undefined) return;
+    try {
+      to(`action ${action} in the wallet: ${line}`);
+    } catch {
+      /* a line that cannot be written never stops the action */
+    }
+  };
+};
+
+/** An error as one line, its kind and message; never cut short here, so the console report can still see a key in it. */
+export const thrown = (e: unknown): string => (e instanceof Error ? `${e.name}: ${e.message}` : String(e));
+
+/** The opened wallet's parts, each read through `keys`, so a step reaches none once the action has ended. */
+export const heldThrough = (keys: () => Held): Held =>
+  Object.freeze({
+    get identity() {
+      return keys().identity;
+    },
+    get secret() {
+      return keys().secret;
+    },
+    get wallet() {
+      return keys().wallet;
+    },
+    get account() {
+      return keys().account;
+    }
+  });
+
+/** Why a step ended the action early. */
+export class ActionStopped extends Error {
+  readonly why: ActStop;
+  constructor(why: ActStop) {
+    super(`the action stopped: ${why}`);
+    this.name = 'ActionStopped';
+    this.why = why;
+  }
+}
+
+/** Where a running action is, for its screen. */
+export interface RunState {
+  readonly step: number;
+  readonly steps: number;
+  /** Transactions the page said it handed to the service. */
+  readonly relayed: number;
+  /** Transactions handed to the page that it refused or did not answer: it holds them, and may still send them. */
+  readonly unconfirmed: number;
+  /** What the action has told so far, so a passed step that had nothing to do is listed as such. */
+  readonly told?: Readonly<Record<string, string | number>>;
+}
+
+export interface RunOf {
+  readonly definition: ActionDefinition;
+  readonly request: ActRequest;
+  readonly channel: ActingChannel;
+  readonly held: Held;
+  /** Aborted when the person presses Stop. */
+  readonly stop: AbortSignal;
+  readonly now?: () => number;
+  readonly watch?: (state: RunState) => void;
+  /** Where the highest count of writes of each person's saved keys is kept; this wallet's own storage if not given. */
+  readonly marks?: KeyringMarks;
+  /** Where the wallet's own lines go: step numbers, title keys, stop reasons, counts and error messages only. Not
+   * given, the development console with its report on (`actLogInDevelopment`), else nowhere. */
+  readonly log?: (line: string) => void;
+  /** Shows what a step read with the seat's keys: true on Confirm, false on Stop; `cut` takes the question down.
+   * Without it a step that asks is stopped. `asks` is `'fee'` for the one ask after a hand-over: a fee from DUST. */
+  readonly confirm?: (lines: readonly Words[], cut: AbortSignal, asks?: 'read' | 'fee') => Promise<boolean>;
+}
+
+/** How the action ended, as sent to the page, and its screen words, never sent. `abandoned`: a step still ran, cut off
+ * from the keys but perhaps still finishing, so the screen does not say its work is over. */
+export interface RunEnded {
+  readonly ended: ActEnded;
+  readonly says: Words | null;
+  /** Further words a done action's steps gave to show, after `says`, in the order given. */
+  readonly more: readonly Words[];
+  readonly abandoned: boolean;
+}
+
+export type Raced =
+  | { readonly of: 'ran' }
+  | { readonly of: 'failed'; readonly error: unknown }
+  | { readonly of: 'cut'; readonly why: ActStop };

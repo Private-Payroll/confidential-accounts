@@ -29,7 +29,7 @@ const FILES = [
   'run-routes.ts',
   '../fee-payer/service.ts',
   'account-creation.ts',
-  'company-pay-key-routes.ts',
+  'founding-seal-route.ts',
   'company-records-route.ts',
   'invitations-route.ts',
   'people-route.ts',
@@ -44,8 +44,6 @@ const HANDS_OUT = ['assemblePrivatePayments', 'payeeArgs', 'pathFor', 'proposalS
 
 /** Routes whose text names one of them and that hand none of it out, each with why. */
 const NAMES_ONLY: Readonly<Record<string, string>> = {
-  'POST /api/accounts/:id/creation/pay-key/proposal':
-    'takes the salt in to check the proposal id and answers with neither',
   'POST /api/invites/:id/seats-named': 'its leaves are the seats the asker named, not payee leaves'
 };
 

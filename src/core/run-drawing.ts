@@ -8,7 +8,7 @@ import { canonical, type Hex, newSymmetricKey, seal, utf8, wrapKey } from './cry
 import { VENDOR_ID } from './invitation.js';
 import { payrollPayee } from './movement.js';
 import { payLineFor } from './payable-days.js';
-import { NO_COMPANY, NO_LABEL, NO_LEAF, untilText } from './payslip-open.js';
+import { NO_COMPANY, NO_LABEL, NO_LEAF, payslipDigestOf, untilText } from './payslip-open.js';
 import { isLiveRound } from './retry-cover.js';
 import { canonicalPeriod } from './run-legs.js';
 import type { Employee, PayrollRun, RosterEmployee, RunList, RunRepeatRecord, RunSkip, RunSkips } from './types.js';
@@ -415,6 +415,22 @@ export function peopleOnTheRun(input: {
     const form: LedgerForm =
       existing?.address?.kind ??
       (ledgerFormOf(assets.require(spec.asset), 'shielded').of === 'token' ? 'shielded' : 'unshielded');
+    const issuedBy = existing ? (existing.payslipKeyFrom ?? company.label) : null;
+    const text =
+      publicKey === null
+        ? null
+        : slipTextOf(
+            {
+              employeeId: id,
+              name: spec.name,
+              asset: spec.asset,
+              amount: spec.amount,
+              period,
+              paidTo,
+              issuedBy: issuedBy === null ? null : issuedBy.toLowerCase()
+            },
+            spec.name
+          );
     employees.push({
       id,
       name: spec.name,
@@ -423,29 +439,15 @@ export function peopleOnTheRun(input: {
       asset: spec.asset,
       amount: spec.amount,
       form,
-      ...(paidTo ? { paidTo } : {})
+      ...(paidTo ? { paidTo } : {}),
+      ...(text === null ? {} : { payslipDigest: payslipDigestOf(text) })
     });
 
     // Warning: the slip's address is no defence yet: the key that opens it arrives in the same handover as the address.
     // The company label is sealed inside only, so the ciphertext says nothing about whose slip it is.
-    if (publicKey === null) return;
-    const issuedBy = existing ? (existing.payslipKeyFrom ?? company.label) : null;
+    if (publicKey === null || text === null) return;
     const slipKey = newSymmetricKey();
-    const slip = seal(
-      slipTextOf(
-        {
-          employeeId: id,
-          name: spec.name,
-          asset: spec.asset,
-          amount: spec.amount,
-          period,
-          paidTo,
-          issuedBy: issuedBy === null ? null : issuedBy.toLowerCase()
-        },
-        spec.name
-      ),
-      slipKey
-    );
+    const slip = seal(text, slipKey);
     payslips.push({
       wrapped: wrapKey(slipKey, publicKey),
       slip,

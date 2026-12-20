@@ -24,25 +24,27 @@ import {
 import { ACCOUNT_KEYS_FOLDER, REGISTRY_KEYS_FOLDER, VAULT_KEYS_FOLDER } from '../src/chain/key-material.js';
 import {
   accountFilesOf,
+  compiledManifestOf,
+  keysFollowTheCompile,
+  vendorAccountKeys,
+  vendorRegistryKeys
+} from './vendor-contract-keys.mjs';
+import { keysFolderOrRefuse, wroteLine } from './vendor-keys.mjs';
+import { againWith } from './vendor-keys-again.mjs';
+import {
   BUCKET,
   declaredRefusal,
   droppedRefusal,
-  KEYS_DIR,
-  keysFolderOrRefuse,
+  everyOtherCircuit,
   LEDGER_CIRCUITS,
   LEDGER_DECLARED,
   ledgerFoldersOf,
   ledgerSourceOf,
-  pruneOrRefuse,
-  pruneStale,
-  REPO_ROOT,
-  staleKeysOf,
-  TRUSTED_SETUP,
-  vendorAccountKeys,
-  vendorRegistryKeys,
-  WALLET_DIR,
-  wroteLine
-} from './vendor-keys.mjs';
+  sizesToVendor,
+  TRUSTED_SETUP
+} from './vendor-network-keys.mjs';
+import { KEYS_DIR, REPO_ROOT, WALLET_DIR } from './vendor-places.mjs';
+import { pruneOrRefuse, pruneStale, staleKeysOf } from './vendor-prune.mjs';
 
 /*
  * The script that puts the proving keys where the wallet serves them, its account branch run against a compile in a
@@ -162,6 +164,48 @@ describe("the company account's circuits are copied from this build and pinned",
       })
     ).toBe(0);
     expect(artefacts['account/propose.prover']?.sha256).toBe(sha('the prover key'));
+  });
+
+  it("a changed pin of this build's unreleased version is taken in the same run, without a repin", () => {
+    // RED WHEN: keys a recompile changed are refused until a second, repinned run, so the wallet keeps serving the old ones
+    const c = aCompile();
+    const artefacts: Record<string, { bytes: number; sha256: string }> = {
+      'account/propose.prover': { bytes: 3, sha256: sha('old') }
+    };
+    const out = quiet();
+    expect(
+      vendorAccountKeys({
+        repoRoot: c.root,
+        keysDir: c.keysDir,
+        circuits: ['propose'],
+        folder: 'account',
+        expectedVk: c.expectedVk,
+        artefacts,
+        log: out.log,
+        followsTheCompile: true
+      })
+    ).toBe(0);
+    expect(artefacts['account/propose.prover']?.sha256).toBe(sha('the prover key'));
+    expect(out.lines.join('\n')).toMatch(/TAKEN account\/propose\.prover/u);
+  });
+
+  it('keys follow the compile only while the newest version is unreleased and pins the manifest this compile wrote', () => {
+    // RED WHEN: a released version's keys, or keys of a compile the newest version does not pin, are taken without a repin
+    const released = [{ version: 2, manifests: { account: 'm' } }, { version: 1 }];
+    expect(keysFollowTheCompile({ released, unreleased: 2, contract: 'account', manifest: 'm' })).toBe(true);
+    expect(keysFollowTheCompile({ released, unreleased: undefined, contract: 'account', manifest: 'm' })).toBe(false);
+    expect(keysFollowTheCompile({ released, unreleased: 1, contract: 'account', manifest: 'm' })).toBe(false);
+    expect(keysFollowTheCompile({ released, unreleased: 2, contract: 'account', manifest: 'another' })).toBe(false);
+    expect(keysFollowTheCompile({ released, unreleased: 2, contract: 'vault', manifest: null })).toBe(false);
+  });
+
+  it("the manifest a contract's compile wrote is read by its digest, and none is read where none was written", () => {
+    // RED WHEN: the digest is taken of anything but the compile's own manifest file
+    const c = aCompile();
+    mkdirSync(join(c.root, 'contracts/managed/compiler'), { recursive: true });
+    writeFileSync(join(c.root, 'contracts/managed/compiler/contract-manifest.json'), '{}');
+    expect(compiledManifestOf(c.root, 'managed')).toBe(sha('{}'));
+    expect(compiledManifestOf(c.root, 'managed-vault')).toBeNull();
   });
 
   it('a circuit the compile did not build is refused by name, with the command that builds it', () => {
@@ -290,11 +334,7 @@ describe("the private registry's write is copied from the registry's own compile
       artefacts,
       log: out.log
     });
-    expect(got).toEqual({
-      refused: 0,
-      walked: true,
-      expected: ['registry/put.prover', 'registry/put.verifier', 'registry/put.bzkir']
-    });
+    expect(got).toEqual({ refused: 0, walked: true });
     expect(Object.keys(artefacts).sort()).toEqual([
       'registry/put.bzkir',
       'registry/put.prover',
@@ -315,7 +355,7 @@ describe("the private registry's write is copied from the registry's own compile
       artefacts,
       log: out.log
     });
-    expect(got).toEqual({ refused: 1, walked: false, expected: [] });
+    expect(got).toEqual({ refused: 1, walked: false });
     expect(out.lines.join('\n')).toMatch(/no compiled registry at contracts\/managed-registry/u);
     expect(artefacts).toEqual({});
   });
@@ -408,6 +448,21 @@ describe('a circuit the compile no longer builds leaves nothing behind in the ke
     expect(existsSync(join(f.keysDir, 'zswap/9/spend.prover'))).toBe(true);
   });
 
+  it('a graveyard name already taken is refused before anything moves, so no earlier pruned copy is replaced', () => {
+    // RED WHEN: a second prune under the same stamp renames over the first prune's copy
+    const f = aFolderWithAGone();
+    mkdirSync(f.graveyard, { recursive: true });
+    writeFileSync(join(f.graveyard, 'vendor-keys-pruned-T-account-amendSigner.prover'), 'the first copy');
+    const stale = ['account/amendSigner.bzkir', 'account/amendSigner.prover'];
+    expect(() =>
+      pruneStale({ keysDir: f.keysDir, artefacts: f.artefacts, stale, graveyard: f.graveyard, stamp: 'T' })
+    ).toThrow(/vendor-keys-pruned-T-account-amendSigner\.prover is already there/u);
+    expect(readFileSync(join(f.graveyard, 'vendor-keys-pruned-T-account-amendSigner.prover'), 'utf8')).toBe(
+      'the first copy'
+    );
+    expect(existsSync(join(f.keysDir, 'account/amendSigner.bzkir'))).toBe(true);
+  });
+
   it('a folder the run did not walk is never pruned, and a pin whose file is already gone is dropped without a move', () => {
     // RED WHEN: a vault compile that is missing makes the vault's served keys look stale
     const f = aFolderWithAGone();
@@ -453,6 +508,16 @@ describe('a circuit the compile no longer builds leaves nothing behind in the ke
   });
 });
 
+/** The vendoring script and the modules it loads, copied into a bare checkout: its own folder's, the contract table and the run-directly check. */
+const withTheScripts = (scripts: string): void => {
+  for (const f of readdirSync(HERE).filter((n) => /^vendor-[a-z-]+\.mjs$/u.test(n)))
+    copyFileSync(join(HERE, f), join(scripts, f));
+  const table = join(scripts, '..', '..', '..', 'scripts');
+  mkdirSync(table, { recursive: true });
+  for (const f of ['contract-sources.mjs', 'run-directly.mjs'])
+    copyFileSync(join(REPO_ROOT, 'scripts', f), join(table, f));
+};
+
 /** The wallet's map of the ledger's own keys, which the script reads as it loads, copied into a bare checkout. */
 const withTheLedgerKeyMap = (root: string): void => {
   const chain = join(root, 'apps', 'wallet', 'src', 'chain');
@@ -492,7 +557,7 @@ describe('the script reports where it wrote, and refuses a keys folder that is n
     const root = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'vendor-spawn-'));
     const scripts = join(root, 'apps', 'wallet', 'scripts');
     mkdirSync(scripts, { recursive: true });
-    copyFileSync(join(HERE, 'vendor-keys.mjs'), join(scripts, 'vendor-keys.mjs'));
+    withTheScripts(scripts);
     withTheLedgerKeyMap(root);
     const ran = spawnSync(process.execPath, [join(scripts, 'vendor-keys.mjs')], { encoding: 'utf8', timeout: 20_000 });
     expect(ran.status).toBe(1);
@@ -506,7 +571,7 @@ describe('the script reports where it wrote, and refuses a keys folder that is n
     const real = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'vendor-real-'));
     const scripts = join(real, 'apps', 'wallet', 'scripts');
     mkdirSync(scripts, { recursive: true });
-    copyFileSync(join(HERE, 'vendor-keys.mjs'), join(scripts, 'vendor-keys.mjs'));
+    withTheScripts(scripts);
     withTheLedgerKeyMap(real);
     const link = `${real}-link`;
     symlinkSync(real, link);
@@ -562,6 +627,32 @@ describe("the ledger's own keys the wallet serves are the ones it declares", () 
   });
 });
 
+describe('the parameter sizes a run vendors are the ones the circuits need', () => {
+  it('every size needed, or only those asked for, each of which a circuit must need', () => {
+    // RED WHEN: a size is vendored from a hand range rather than from what the circuits need, or an unneeded size is asked for and taken
+    expect(sizesToVendor({ needs: [15, 9, 12], asked: null })).toEqual({ sizes: [9, 12, 15], refusal: null });
+    expect(sizesToVendor({ needs: [9, 12], asked: [9] })).toEqual({ sizes: [9], refusal: null });
+    expect(sizesToVendor({ needs: [9, 12], asked: [16] }).refusal).toBe(
+      '--k names 16, which no circuit of this build needs: 9, 12'
+    );
+  });
+
+  it("the circuits sized beside the service's list are the registry's compiled ones and the ledger's, each once", () => {
+    // RED WHEN: the registry's or a ledger circuit's size is not read, or a circuit already listed is read twice
+    const root = mkdtempSync(join(tmpdir(), 'vendor-sizes-'));
+    mkdirSync(join(root, 'contracts/managed-registry/zkir'), { recursive: true });
+    writeFileSync(join(root, 'contracts/managed-registry/zkir/put.bzkir'), 'the circuit');
+    const keysDir = join(root, 'served');
+    const listed = [{ label: 'spend', ir: join(keysDir, 'zswap/9/spend.bzkir'), kind: 'network' as const }];
+    const got = everyOtherCircuit({ listed, repoRoot: root, keysDir, circuits: ['zswap/9/spend', 'dust/10/spend'] });
+    expect(got.map((c) => [c.ir, c.kind])).toEqual([
+      [join(keysDir, 'zswap/9/spend.bzkir'), 'network'],
+      [join(root, 'contracts/managed-registry/zkir/put.bzkir'), 'contract'],
+      [join(keysDir, 'dust/10/spend.bzkir'), 'network']
+    ]);
+  });
+});
+
 describe('a download that drops is refused by name, not thrown', () => {
   /* RED WHEN: a dropped download is refused without naming the file, the address, or that running it again fetches it. */
   it('names the file, the address and the cause, and says running the command again fetches it', () => {
@@ -571,5 +662,42 @@ describe('a download that drops is refused by name, not thrown', () => {
     expect(lines).toContain('https://srs.example/bls_midnight_2p17');
     expect(lines).toContain('ECONNRESET');
     expect(lines).toMatch(/Run this door again/u);
+  });
+});
+
+describe('the door runs a refused vendor run again only with what the person typed', () => {
+  it('REPIN takes new pins, PRUNE also moves out what the compile no longer builds, anything else stops', () => {
+    /* RED WHEN: a typed word is read loosely, so a stray answer prunes or repins, or PRUNE alone leaves the changed keys refused. */
+    expect(againWith('REPIN')).toEqual(['--repin']);
+    expect(againWith('PRUNE')).toEqual(['--prune', '--repin']);
+    for (const typed of [
+      '',
+      'repin',
+      'prune',
+      'PRUNE REPIN',
+      ' REPIN',
+      'yes',
+      'constructor',
+      'toString',
+      '__proto__',
+      'hasOwnProperty'
+    ])
+      expect(againWith(typed), typed).toBeNull();
+  });
+  it('both scripts act only when run, never when imported with their own path as an argument', () => {
+    /* RED WHEN: a script decides it was run from the arguments, so importing it fetches, writes or prints. */
+    const run = (script: string, ...args: string[]) =>
+      spawnSync(
+        process.execPath,
+        ['--input-type=module', '-e', `await import(${JSON.stringify(script)})`, script, ...args],
+        {
+          encoding: 'utf8'
+        }
+      );
+    const again = fileURLToPath(new URL('./vendor-keys-again.mjs', import.meta.url));
+    const vendor = fileURLToPath(new URL('./vendor-keys.mjs', import.meta.url));
+    expect(run(again, 'PRUNE').stdout).toBe('');
+    expect(run(vendor, '--k', '0')).toMatchObject({ status: 0, stdout: '' });
+    expect(spawnSync(process.execPath, [again, 'PRUNE'], { encoding: 'utf8' }).stdout).toBe('--prune --repin\n');
   });
 });

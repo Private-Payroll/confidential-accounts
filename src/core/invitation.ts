@@ -1,48 +1,38 @@
-/**
- * **AN INVITATION, MADE ON THE INVITING SIGNER'S DEVICE: ONE TOKEN SPLIT
- * THREE WAYS, AN OFFER ONLY THE TOKEN OPENS, AND A FILING THE SERVICE CAN
- * CHECK WITHOUT OPENING ANYTHING.**
- *
- * The inviting device draws a random token and never sends it. From it come
- * three values, each under its own domain so none says anything about another:
- *
- *   · **the lookup id**, which names the invitation in its link's path and in
- *     the service's table;
- *   · **the offer key**, which seals what the person is offered; it travels
- *     only in the link's fragment, which a browser never sends to a server;
- *   · **the acceptance proof**, which the invitee's device sends to accept; the
- *     service keeps only its hash, so the table opens nothing and accepts
- *     nothing on its own.
- *
- * **THE OFFER IS SIGNED BY THE SEAT THAT INVITED**, with the filing key its
- * directory entry names, and carries that entry: the company's label and
- * account, the inviter's wallet key, the entry its wallet signed and the
- * inviter's own seat's opening. So the invitee's device can tell which
- * company's account the invitation is for from the invitation itself, and its
- * wallet can check that the inviter's seat on that account was made for that
- * wallet key, without taking the service's word for either.
- *
- * Pure: the service and the page both import it.
- */
+/* An invitation made on the inviting seat's device: one random token split into a lookup id, an offer key and an
+ * acceptance proof, and an offer signed by the inviting seat; pure, so the service and the page both import it. */
 import { sha256 } from '@noble/hashes/sha2.js';
-import { directoryEntrySignedBy, type DirectoryEntryStatement } from 'midnight-identity/profile/records-key';
 import {
-  readAccountAddress, readCompanyLabel, type AccountAddress, type CompanyLabel,
+  type AccountAddress,
+  type CompanyLabel,
+  readAccountAddress,
+  readCompanyLabel
 } from 'midnight-identity/profile/company-label';
-import {
-  canonical, parseCanonical, randomBytes, seal, sign, signingPublicKeyOf, toHex, unseal, utf8, verify,
-  type Hex, type Sealed,
-} from './crypto.js';
+import { directoryEntrySignedBy, type DirectoryEntryStatement } from 'midnight-identity/profile/records-key';
+
 import type { AssetId } from './assets.js';
-import { isReaderRole, isRole, type Role } from './roles.js';
-import { seatScopeRefusal, vaultsRefusal } from './seat-rights.js';
-import { seatOpeningRefusal, type SeatOpening } from './seat-opening.js';
+import { isCalendarDate, isUtcMoment } from './calendar-days.js';
+import {
+  canonical,
+  type Hex,
+  HEX64,
+  HEX128,
+  parseCanonical,
+  randomBytes,
+  seal,
+  type Sealed,
+  sign,
+  signingPublicKeyOf,
+  toHex,
+  unseal,
+  utf8,
+  verify
+} from './crypto.js';
+import type { Role } from './roles.js';
+import { seatInvitationRefusal, type SignedSeatInvitation } from './seat-invitation.js';
+import { type SeatOpening, seatOpeningRefusal } from './seat-opening.js';
 
 /** How long an invitation can be accepted for, from when it is filed. */
 export const INVITATION_LIFETIME_MS = 14 * 24 * 60 * 60 * 1000;
-
-const HEX64 = /^[0-9a-f]{64}$/u;
-const HEX128 = /^[0-9a-f]{128}$/u;
 
 /* ------------------------------------------------------------------ the token */
 
@@ -79,36 +69,26 @@ export const tokenOfLink = (link: string): Hex | null => {
 
 /* ------------------------------------------------------------------ the offer */
 
-/**
- * **THE FOUR KINDS OF INVITATION**, one system for all of them: an employee
- * and a vendor are paid, a signer is seated, and a super admin joins the
- * company's committee. The kind is the one thing about an invitation the
- * service is told; everything the person is offered stays sealed in the offer.
- */
+/** The four kinds of invitation: an employee and a vendor are paid, a signer is seated, a super admin joins the
+ * committee; the kind is the one thing the service is told, the offer itself stays sealed. */
 export const INVITATION_KINDS = ['employee', 'vendor', 'signer', 'super-admin'] as const;
-export type InvitationKind = typeof INVITATION_KINDS[number];
+export type InvitationKind = (typeof INVITATION_KINDS)[number];
 
 /** The kinds whose invitee hands over where they are paid, and is accepted on one route. */
 export const PAYEE_KINDS: readonly InvitationKind[] = ['employee', 'vendor'];
 
 /** An employee works full-time or part-time. A contractor is a vendor, never an employee. */
 export const EMPLOYEE_CLASSIFICATIONS = ['full-time', 'part-time'] as const;
-export type EmployeeClassification = typeof EMPLOYEE_CLASSIFICATIONS[number];
+export type EmployeeClassification = (typeof EMPLOYEE_CLASSIFICATIONS)[number];
 
 /** An employee's and a vendor's ids, drawn on the inviting device; the two lists never share an id. */
 export const EMPLOYEE_ID = /^emp_[0-9a-f]{20}$/u;
 export const VENDOR_ID = /^ven_[0-9a-f]{20}$/u;
 
 export { isCalendarDate, isUtcMoment, utcMomentOf } from './calendar-days.js';
-import { isCalendarDate, isUtcMoment } from './calendar-days.js';
 
-/**
- * What an employee is offered: the person record it names, their pay, the
- * date they start and, for a fixed term, the date they end. An offer made
- * before the classification, the end date and the address existed carries
- * none of them and still opens; a new one always names full-time or
- * part-time.
- */
+/** What an employee is offered: the person record, their pay, the start date and, for a fixed term, the end date;
+ * an offer made before classification, end date and address existed carries none of them and still opens. */
 export interface EmployeeOffer {
   readonly kind: 'employee';
   /** The id of the person record the invitation is for. */
@@ -118,7 +98,7 @@ export interface EmployeeOffer {
   readonly email: string | null;
   readonly asset: AssetId;
   readonly baseAmount: bigint;
-  /** A calendar date (2026-07-01). */
+  /** A calendar date, as year-month-day. */
   readonly startDate: string;
   /** For a fixed-term employee, the calendar date they end, on or after the start date. */
   readonly endDate?: string;
@@ -127,12 +107,8 @@ export interface EmployeeOffer {
   readonly address?: string;
 }
 
-/**
- * What a vendor is offered: a place on the company's vendor list from a start
- * date and, for monthly payments that stop, to an end date. A vendor is paid
- * on the terms of their vendor entry, so the offer carries no salary and no
- * full-time or part-time classification.
- */
+/** What a vendor is offered: a place on the vendor list from a start date, and an end date for monthly payments that
+ * stop; paid on the terms of their vendor entry, so no salary and no classification. */
 export interface VendorOffer {
   readonly kind: 'vendor';
   /** The id of the vendor entry the invitation is for (`ven_` and twenty hex digits). */
@@ -144,12 +120,8 @@ export interface VendorOffer {
   readonly address?: string;
 }
 
-/**
- * What a super admin is offered: a key on the company's committee. A super
- * admin joins under the committee's own rules, approved by the super admins
- * on the chain, so this offer is opened but never accepted as a seat or as
- * pay.
- */
+/** What a super admin is offered: a key on the company's committee, approved by the super admins on the chain, so it
+ * is opened but never accepted as a seat or as pay. */
 export interface SuperAdminOffer {
   readonly kind: 'super-admin';
   readonly name: string;
@@ -160,12 +132,14 @@ export interface SuperAdminOffer {
  * Why no seat makes or files a super admin's invitation: a super admin is a key on the committee, invited by the
  * super admins themselves under the committee's own rules, and that way of inviting is not built yet.
  */
-export const SUPER_ADMIN_INVITED_BY_THE_COMMITTEE = 'a super admin is invited by the company\'s super admins under the committee\'s own rules, '
-  + 'not by a signer\'s seat, and that way of inviting is not built yet';
+export const SUPER_ADMIN_INVITED_BY_THE_COMMITTEE =
+  "a super admin is invited by the company's super admins under the committee's own rules, " +
+  "not by a signer's seat, and that way of inviting is not built yet";
 
 /** Why a super admin's invitation is not accepted on the signers' or the payees' path. */
-export const SUPER_ADMIN_JOINS_BY_THE_COMMITTEE = 'a super admin joins under the committee\'s own rules: the company\'s super admins add '
-  + 'their key on the chain with their own proposal, approved at their own threshold, so this invitation is not accepted here and nothing was sent.';
+export const SUPER_ADMIN_JOINS_BY_THE_COMMITTEE =
+  "a super admin joins under the committee's own rules: the company's super admins add " +
+  'their key on the chain with their own proposal, approved at their own threshold, so this invitation is not accepted here and nothing was sent.';
 
 /** What a signer is offered: a seat, with the secret their keys are proved by. */
 export interface SignerOffer {
@@ -176,23 +150,13 @@ export interface SignerOffer {
   readonly seat: { readonly nonce: Hex; readonly secret: Hex };
   /** Who the seat is for, as the seat that invited signed it; the joiner's device copies it into the seat request. */
   readonly invited: SignedSeatInvitation;
-  /**
-   * Only on a seat offered by address: the address the inviter typed, and the salt of the proposal raised to seat
-   * it, which is the one `invited` makes (`invitationProposalSalt`). With the address's salt and rights in `invited`, they are everything the invitee's wallet needs to take the
-   * seat with `seatInvited`, and none of it is held only at the service: the inviting device keeps the link.
-   */
+  /** Only on a seat offered by address: the typed address and the salt of the proposal raised to seat it, all the
+   * invitee's wallet needs to take the seat; the inviting device keeps the link. */
   readonly byAddress?: { readonly address: string; readonly proposalSalt: Hex };
 }
 
-/**
- * **AN INVITATION RE-ISSUED FOR A SEAT THE CHAIN ALREADY HOLDS**: who the seat
- * is for, signed again by a seat that holds one now, naming the same person,
- * name and role and the seat's own leaf. For a person whose inviter left
- * before their own entry and their wallet's first records-key ask: their
- * device keeps it, with the seat that signed it (`InvitationOffer.inviter`), in
- * place of the invitation and inviter it kept. It offers no new seat, so it
- * carries no secret to prove new keys with.
- */
+/** An invitation signed again, by a seat the chain holds now, for a seat the chain already holds: same person, name,
+ * role and leaf, for a person whose inviter left; it offers no new seat, so it carries no secret. */
 export interface ReissueOffer {
   readonly kind: 'reissue';
   readonly name: string;
@@ -200,302 +164,8 @@ export interface ReissueOffer {
   readonly invited: SignedSeatInvitation;
 }
 
-/**
- * **WHO A SEAT IS FOR, AS THE SEAT THAT INVITED SIGNED IT**: the company, the
- * invitation's id, the sign-in of the person invited, and the name and role
- * they are offered. Where the joiner's keys reached the inviter in a code their
- * wallet signed, it also names the leaf that code carries, so the seat is bound
- * to that leaf from the start. Where the seat is raised as an invitation by
- * address, it also names that address's hiding commitment, its salt and the
- * rights the seat will carry, so the payload every signer approves is made from
- * what the inviting seat signed and from nothing the raiser says beside it. The
- * service cannot write one, because only a seat's filing key signs it, and
- * every approving device holds a seat request to it before it approves.
- */
-export interface SeatInvitationTerms {
-  /** The company's id on this service. */
-  readonly company: string;
-  /** The invitation's id: its name in its link's path and in the service's table. */
-  readonly invitation: Hex;
-  /** The sign-in of the person invited. */
-  readonly person: string;
-  readonly name: string;
-  readonly role: Role;
-  /**
-   * The vaults the seat's rights name, at most four; absent, the seat's rights cover every vault. The seat's scope is
-   * its role's rights on these (`scopeOfRole`), which the approvers agree to through the proposal's salt.
-   */
-  readonly vaults?: readonly Hex[];
-  /**
-   * The leaf of a seat added from a code, which the code carries, or of one that joined by a link, which the seat
-   * raising its proposal names when it signs the invitation again; absent on an invitation by address.
-   */
-  readonly leaf?: Hex;
-  /**
-   * On an invitation raised by address, or signed again to raise the seat of a person who joined by a link or a code:
-   * the hiding commitment to the invitee's address (`inviteAddressOf`), the salt it was made under, and the rights the
-   * seat will carry, all hex. The proposal's payload is made from these.
-   */
-  readonly invite?: SeatInvitationAddress;
-  /**
-   * Only beside `invite`: the identity on the chain of the proposal raised to seat the address, made under the salt
-   * the rest of the invitation makes (`invitationProposalSalt`), so it commits to the whole invitation, whichever way
-   * the signer joined. The seat the invitee's wallet takes with `seatInvited` is bound to this invitation by it: a
-   * device believes the leaf the invitation names, or, by address, the leaf the account's history shows that proposal
-   * closed with, and no other.
-   */
-  readonly proposal?: Hex;
-  /**
-   * Only on an invitation re-issued for a seat the chain already holds: the invitation it replaces - the one the
-   * proposal that seated that leaf carried - by its id and its signature. Its terms are this one's own, but for the
-   * id, so it verifies only where every term (the person, name, role, vaults, seat, address and proposal) is exactly
-   * the one that seat was proposed with (`replacedBy`).
-   */
-  readonly replaces?: { readonly invitation: Hex; readonly signedBy: Hex; readonly signature: Hex };
-}
-
-/** The address a seat is invited at, as the inviting seat signs it. */
-export interface SeatInvitationAddress {
-  readonly address: Hex;
-  readonly salt: Hex;
-  readonly scope: Hex;
-  /**
-   * The approvals the account needs once the seat is taken, as digits: a whole number of at least one, at most the
-   * largest the account stores. Left out, the threshold in force is kept. The proposal's payload binds it, so the seat
-   * is taken with exactly the threshold the signers approved.
-   */
-  readonly threshold?: string;
-}
-
-/** The largest threshold the account stores (`Uint<64>`). */
-export const MOST_A_THRESHOLD_CAN_BE = 2n ** 64n - 1n;
-const THRESHOLD_DIGITS = /^[1-9][0-9]{0,19}$/u;
-
-/** Why `x` is not a threshold an invitation can set (a whole number from one to the largest the account stores), or null. */
-export const invitationThresholdRefusal = (x: unknown): string | null =>
-  (typeof x === 'string' && THRESHOLD_DIGITS.test(x) && BigInt(x) <= MOST_A_THRESHOLD_CAN_BE
-    ? null
-    : 'the approvals it sets once the seat is taken are not a whole number of at least one');
-
-/** The threshold an invitation by address sets once its seat is taken, as the digits the proposal binds: '0' keeps the one in force. */
-export const thresholdTheInvitationSets = (invite: Pick<SeatInvitationAddress, 'threshold'> | undefined): string => invite?.threshold ?? '0';
-
-/** A seat invitation, signed by the filing key of the seat that invited (`signedBy`). */
-export interface SignedSeatInvitation {
-  readonly terms: SeatInvitationTerms;
-  readonly signedBy: Hex;
-  readonly signature: Hex;
-}
-
-const SEAT_INVITATION_DOMAIN = 'confidential-accounts/seat-invitation/v1';
-const PERSON = /^[A-Za-z0-9_-]{1,64}$/u;
-export const seatInvitationMessage = (terms: SeatInvitationTerms): string => canonical({ domain: SEAT_INVITATION_DOMAIN, terms });
-
-/** A seat invitation, signed on the inviting device by the filing key its directory entry names. */
-export const signSeatInvitation = (terms: SeatInvitationTerms, signingSecret: Hex): SignedSeatInvitation => {
-  const t = termsAsSigned(terms);
-  const why = seatInvitationTermsRefusal(t);
-  if (why !== null) throw new Error(`that is not a seat invitation this device can sign, so the invitation was not made: ${why}. Nothing was sent. Invite the person again; if it happens again, tell the company's other signers.`);
-  return { terms: t, signedBy: signingPublicKeyOf(signingSecret), signature: sign(seatInvitationMessage(t), signingSecret) };
-};
-
-/** The terms as a signature covers them: every hex value in lower case, and nothing the terms do not name. */
-const termsAsSigned = (terms: SeatInvitationTerms): SeatInvitationTerms => ({
-  company: terms.company, invitation: terms.invitation.toLowerCase() as Hex, person: terms.person, name: terms.name, role: terms.role,
-  ...(terms.vaults === undefined ? {} : { vaults: terms.vaults.map((v) => v.toLowerCase() as Hex) }),
-  ...(terms.leaf === undefined ? {} : { leaf: terms.leaf.toLowerCase() as Hex }),
-  ...(terms.invite === undefined ? {} : { invite: {
-    address: terms.invite.address.toLowerCase() as Hex, salt: terms.invite.salt.toLowerCase() as Hex, scope: terms.invite.scope.toLowerCase() as Hex,
-    ...(terms.invite.threshold === undefined ? {} : { threshold: terms.invite.threshold }),
-  } }),
-  ...(terms.proposal === undefined ? {} : { proposal: terms.proposal.toLowerCase() as Hex }),
-  ...(terms.replaces === undefined ? {} : { replaces: {
-    invitation: terms.replaces.invitation.toLowerCase() as Hex, signedBy: terms.replaces.signedBy.toLowerCase() as Hex, signature: terms.replaces.signature.toLowerCase() as Hex,
-  } }),
-});
-
-const PROPOSAL_SALT_DOMAIN = 'confidential-accounts/seat-invitation-proposal-salt/v1';
-
-/**
- * **THE SALT OF THE PROPOSAL RAISED TO SEAT A SIGNER INVITATION**, by address or by a link or a code: the
- * digest of the invitation's terms, all but the `proposal` they name, and of
- * the filing key that signs it. The proposal's identity on the chain is made
- * from its change and this salt, so it commits to the whole invitation - the
- * person, name and role as much as the address and rights - and no second
- * invitation can name the same proposal. The terms leave `proposal` out
- * because the proposal's identity is made from this salt, and the signature
- * is left out because it covers `proposal`. The inviting device makes the salt
- * before it signs; every device that raises, approves, admits or believes a
- * claim on such an invitation makes it again from the invitation alone.
- */
-export const invitationProposalSalt = (invited: Pick<SignedSeatInvitation, 'terms' | 'signedBy'>): Hex => {
-  const { proposal: _named, ...terms } = termsAsSigned(invited.terms);
-  return toHex(sha256(utf8(canonical({ domain: PROPOSAL_SALT_DOMAIN, terms, signedBy: invited.signedBy.toLowerCase() }))));
-};
-
-/** The change a proposal to seat an address makes on the account: the address's commitment, its rights and any threshold it sets. */
-export interface SeatByAddressChange {
-  readonly kind: 'add-signer';
-  readonly address: string;
-  readonly scope: string;
-  readonly threshold?: string;
-}
-
-/** The change an invitation by address asks the account to make, as its proposal binds it. */
-export const seatByAddressChangeOf = (invite: SeatInvitationAddress): SeatByAddressChange => ({
-  kind: 'add-signer', address: invite.address.toLowerCase(), scope: invite.scope.toLowerCase(),
-  ...(invite.threshold === undefined ? {} : { threshold: invite.threshold }),
-});
-
-/** A proposal's identity on the chain, from its change and its salt, as the account's own functions make it on this device. */
-export type ProposalIdentityOf = (change: SeatByAddressChange, salt: string) => Promise<{ readonly chainId: string }>;
-
-/** The invitation a seat was approved under: for a re-issue, the one it replaces (`replacedBy`); otherwise the invitation itself. */
-export const approvedInvitationOf = (invited: SignedSeatInvitation): SignedSeatInvitation => replacedBy(invited) ?? invited;
-
-/** Why a signer invitation is not the one its approvers agreed to (`approvedInvitationRefusal`). */
-export type NotApproved = 'not-raised' | 'not-its-salt' | 'not-its-proposal' | 'another-leaf';
-
-/**
- * **THE ONE RULE FOR THE INVITATION A SIGNER IS SEATED UNDER**, by address or
- * by a link or a code, or null when `invited` is that invitation. It names the
- * address it seats and the proposal raised for it; that proposal is the one
- * its change and the salt its own signed terms make (`invitationProposalSalt`),
- * so the approvers' signatures commit to its role, vaults, person and leaf;
- * and the seat is the leaf the chain's record of that proposal shows it took
- * (`seatInvited`), which is the leaf the invitation names where it names one.
- * `made` is the proposal's identity as this device worked it out, with the
- * salt its record is filed under where the caller holds one (a raise, an
- * approval); null where the caller has no proposal to hold it to. `seat` is
- * the seat being judged and the leaf the chain shows the proposal took, for a
- * claim or an admission. The raising device, the approving device, the
- * admitting device and every member's directory all ask this.
- */
-export const approvedInvitationRefusal = (
-  invited: SignedSeatInvitation, made: { readonly chainId: string | null; readonly salt?: string } | null,
-  seat?: { readonly leaf: string; readonly took: string | null },
-): NotApproved | null => {
-  const t = invited.terms;
-  if (t.invite === undefined || t.proposal === undefined) return 'not-raised';
-  if (made !== null) {
-    if (made.salt !== undefined && String(made.salt).toLowerCase() !== invitationProposalSalt(invited)) return 'not-its-salt';
-    if (made.chainId === null || String(made.chainId).toLowerCase() !== t.proposal.toLowerCase()) return 'not-its-proposal';
-  }
-  if (seat === undefined) return null;
-  const took = seat.took === null ? null : seat.took.toLowerCase();
-  return took === null || took !== seat.leaf.toLowerCase() || (t.leaf !== undefined && t.leaf.toLowerCase() !== took) ? 'another-leaf' : null;
-};
-
-/**
- * **THE PROPOSAL A SIGNER INVITATION'S OWN SALT MAKES**: the identity its
- * change and `invitationProposalSalt` make, worked out with `identity`, or
- * null for one that names no address.
- */
-export const proposalItsSaltMakes = async (invited: SignedSeatInvitation, identity: ProposalIdentityOf): Promise<string | null> => {
-  const t = invited.terms;
-  if (t.invite === undefined) return null;
-  return String((await identity(seatByAddressChangeOf(t.invite), invitationProposalSalt(invited))).chainId).toLowerCase();
-};
-
-/**
- * **THE PROPOSAL EACH OF THESE SIGNER INVITATIONS' OWN SALT MAKES**
- * (`proposalItsSaltMakes`), each worked out once, up front, so a reader that
- * must stay synchronous can ask afterwards. One not asked about, one not
- * signed as it says, or any where no `identity` is given, makes none (null). A
- * working-out that fails is thrown, never taken as a refusal.
- */
-export const proposalsTheirSaltsMake = async (
-  invitations: readonly SignedSeatInvitation[], identity: ProposalIdentityOf | undefined,
-): Promise<(invited: SignedSeatInvitation) => string | null> => {
-  const keyOf = (i: SignedSeatInvitation): string => canonical({ terms: i.terms, signedBy: String(i.signedBy).toLowerCase() });
-  const asked = [...new Map(invitations.filter((i) => seatInvitationRefusal(i) === null).map((i) => [keyOf(i), i])).values()];
-  const made = new Map<string, string | null>();
-  if (identity !== undefined && asked.length > 0) {
-    const ids = await Promise.all(asked.map((i) => proposalItsSaltMakes(i, identity))).catch((e: unknown) => {
-      throw new Error(`the proposal a signer invitation names could not be worked out on this device (${(e as Error)?.message ?? String(e)}), `
-        + 'so no seat taken on one is believed. Reload the page');
-    });
-    asked.forEach((i, n) => made.set(keyOf(i), ids[n] ?? null));
-  }
-  return (invited) => made.get(keyOf(invited)) ?? null;
-};
-
-const seatInvitationTermsRefusal = (t: Partial<SeatInvitationTerms> | null | undefined): string | null => {
-  if (typeof t !== 'object' || t === null) return 'it names nobody';
-  /* An invitation by address carries one more field beside any of the shapes signed before it. */
-  const keys = Object.keys(t).filter((k) => k !== 'invite' && k !== 'proposal' && k !== 'vaults').sort().join(',');
-  if ('proposal' in t && (!('invite' in t) || !HEX64.test(String(t.proposal)))) return 'the proposal it names is not one raised to seat the address it invites';
-  if (keys !== 'company,invitation,name,person,role' && keys !== 'company,invitation,leaf,name,person,role'
-    && keys !== 'company,invitation,leaf,name,person,replaces,role') {
-    return 'it carries something a seat invitation does not';
-  }
-  if ('invite' in t) {
-    const a = t.invite as Partial<SeatInvitationAddress> | null | undefined;
-    const named = typeof a === 'object' && a !== null ? Object.keys(a).sort().join(',') : '';
-    if (typeof a !== 'object' || a === null || (named !== 'address,salt,scope' && named !== 'address,salt,scope,threshold')
-      || !HEX64.test(String(a.address)) || !HEX64.test(String(a.salt)) || !HEX64.test(String(a.scope))) {
-      return 'the address, salt or rights it names for the person are missing or not in the form a seat invitation needs';
-    }
-    /* A threshold it names is one the account can set; '0' is never written, since leaving it out keeps the one in force. */
-    if ('threshold' in a) {
-      const why = invitationThresholdRefusal(a.threshold);
-      if (why !== null) return why;
-    }
-  }
-  if (t.replaces !== undefined) {
-    const r = t.replaces as Partial<NonNullable<SeatInvitationTerms['replaces']>> | null;
-    if (typeof r !== 'object' || r === null || Object.keys(r).sort().join(',') !== 'invitation,signature,signedBy'
-      || !HEX64.test(String(r.invitation)) || !HEX64.test(String(r.signedBy)) || !HEX128.test(String(r.signature))) {
-      return 'the invitation it replaces is not named by its id and signature';
-    }
-  }
-  if (typeof t.company !== 'string' || t.company === '' || typeof t.name !== 'string' || typeof t.role !== 'string' || String(t.role) === '') {
-    return 'it does not name the company, the name and the role';
-  }
-  if (!isRole(t.role)) return 'the role it names is not one a seat of a company can hold';
-  if (typeof t.person !== 'string' || !PERSON.test(t.person)) return 'it does not name the sign-in of the person invited';
-  if (!HEX64.test(String(t.invitation))) return 'it does not name its invitation';
-  if (t.leaf !== undefined && !HEX64.test(String(t.leaf))) return 'the seat it names is not written in the form a seat has';
-  if (isReaderRole(t.role)) return seatScopeRefusal(t.role, undefined, '');
-  const vaults = vaultsRefusal(t.vaults);
-  if (vaults !== null) return vaults;
-  return t.invite === undefined ? null : seatScopeRefusal(t.role, t.vaults, String(t.invite.scope));
-};
-
-/**
- * **WHY THIS IS NOT A SEAT INVITATION SIGNED BY THE FILING KEY IT NAMES**, or
- * null when it is. Whether that key is a seat the reader believes is the
- * reader's to ask of its own read of the company's directory.
- */
-export const seatInvitationRefusal = (x: unknown): string | null => {
-  const s = x as Partial<SignedSeatInvitation> | null | undefined;
-  if (typeof s !== 'object' || s === null || Object.keys(s).sort().join(',') !== 'signature,signedBy,terms') return 'it is not a signed seat invitation';
-  const why = seatInvitationTermsRefusal(s.terms);
-  if (why !== null) return why;
-  if (!HEX64.test(String(s.signedBy)) || !HEX128.test(String(s.signature))) return 'it is not signed by a filing key';
-  return verify(seatInvitationMessage(s.terms!), s.signature!, s.signedBy!) ? null : 'the key it names did not sign it';
-};
-
-/**
- * **THE INVITATION A RE-ISSUE REPLACES**, as its seat signed it: this one's own
- * terms with the replaced invitation's id, under the signature the re-issue
- * names. Null for an invitation that replaces none. Whether it verifies -
- * which it does only for exactly the person, name, role and seat the replaced
- * one named - and whether a seat of the company signed it, is the reader's to
- * ask (`seatInvitationRefusal`, and its own read of the directory).
- */
-export const replacedBy = (reissue: SignedSeatInvitation): SignedSeatInvitation | null => {
-  const r = reissue.terms.replaces;
-  if (r === undefined) return null;
-  const { replaces: _replaced, ...terms } = reissue.terms;
-  return { terms: { ...terms, invitation: r.invitation }, signedBy: r.signedBy, signature: r.signature };
-};
-
-/**
- * The seat that invited: its wallet key, the directory entry its wallet
- * signed, and its own seat's opening, which shows the invitee's wallet that
- * the seat was made for that key. Nothing of any other seat.
- */
+/** The seat that invited: its wallet key, the directory entry its wallet signed and its own seat's opening; nothing
+ * of any other seat. */
 export interface Inviter {
   readonly committeeKey: { readonly tag: string; readonly value: string };
   readonly statement: DirectoryEntryStatement;
@@ -512,17 +182,11 @@ export interface InvitationOffer {
   readonly account: AccountAddress;
   /** The key the invitee seals what they hand over to. */
   readonly inboxPublicKey: Hex;
-  /**
-   * When the offer stops being answered, in milliseconds since 1970, signed with the rest of it: the invitee's own
-   * device refuses it after that, whatever the service says, which bounds how long an inbox from before a change of
-   * the company's key can be answered.
-   */
+  /** When the offer stops being answered, in milliseconds since 1970, signed with the rest: the invitee's device
+   * refuses it after that, whatever the service says. */
   readonly expiresAt: number;
-  /**
-   * When the inviting seat made the offer, as one UTC moment (2026-06-20T15:00:00Z), signed with the rest of it beside
-   * the inviter's filing key, so a person's timeline never rests on the service's clock. An offer made before it
-   * existed carries none and still opens.
-   */
+  /** When the inviting seat made the offer, as one UTC moment, signed with the rest so a timeline never rests on the
+   * service's clock; an offer from before it carries none and still opens. */
   readonly madeAt?: string;
   readonly for: EmployeeOffer | VendorOffer | SignerOffer | SuperAdminOffer | ReissueOffer;
   readonly inviter: Inviter;
@@ -540,60 +204,37 @@ const offerMessage = (offer: InvitationOffer): string => canonical({ domain: OFF
 /** The offer, signed on the inviting device by the filing key its directory entry names. */
 export const signOffer = (offer: InvitationOffer, signingSecret: Hex): SignedOffer => {
   if (signingPublicKeyOf(signingSecret) !== offer.inviter.statement.signingKey) {
-    throw new Error('this device\'s filing key is not the one its directory entry names, so the invitation was not made.');
+    throw new Error(
+      "this device's filing key is not the one its directory entry names, so the invitation was not made."
+    );
   }
   return { offer, signature: sign(offerMessage(offer), signingSecret) };
 };
 
-/**
- * **WHY AN OFFER IS NOT ONE ITS INVITER SIGNED**, or null when it is: signed by
- * the filing key the inviter's entry names, and that entry signed by the
- * inviter's committee key for this company's label and account, with the
- * inviter's own seat's opening in its shape. Whether that seat is on the
- * account, and its opening proves that key for it, is the chain's leaf to say,
- * and the invitee's wallet asks it.
- */
-export const whyThisOfferIsNotSigned = (signed: SignedOffer): string | null => {
-  const o = signed?.offer;
-  if (typeof o !== 'object' || o === null || typeof signed.signature !== 'string' || !HEX128.test(signed.signature)) {
-    return 'it is not a signed invitation';
-  }
-  if (readCompanyLabel(o.label) === null || readAccountAddress(o.account) === null || !HEX64.test(String(o.inboxPublicKey))) {
-    return 'it does not name a company\'s label, account and key';
-  }
-  if (!Number.isSafeInteger(o.expiresAt) || o.expiresAt <= 0) return 'it does not say until when it may be answered';
-  const s = o.inviter?.statement;
-  if (typeof s !== 'object' || s === null || s.account !== o.account) return 'the seat that invited is not on the account it names';
-  if (!directoryEntrySignedBy(o.label, o.account, o.inviter.committeeKey, s)) return 'the seat that invited did not sign its entry for this company';
-  if (seatOpeningRefusal(o.inviter.opening) !== null) return 'the seat that invited did not hand over its own seat\'s opening';
-  if (!verify(offerMessage(o), signed.signature, s.signingKey)) return 'the seat that invited did not sign this offer';
-  return whatIsOfferedRefusal(o);
-};
-
-/*
- * The address a person was added by is carried as the inviter typed it, one unbroken string; the device that claims
- * it reads it in full against the person's own wallet.
- */
+/* The address a person was added by, carried as the inviter typed it, one unbroken string; the claiming device reads
+ * it in full against the person's own wallet. */
 const ADDRESS_TYPED = /^\S{1,512}$/u;
 
 const addressRefusal = (address: unknown): string | null =>
-  address === undefined || (typeof address === 'string' && ADDRESS_TYPED.test(address)) ? null
+  address === undefined || (typeof address === 'string' && ADDRESS_TYPED.test(address))
+    ? null
     : 'the address it names is not one: enter the address the person gave you in full, or leave it out';
 
 const datesRefusal = (startDate: unknown, endDate: unknown): string | null => {
-  if (!isCalendarDate(startDate)) return 'its start date is not a calendar date such as 2026-07-01: enter it as year, month and day';
+  if (!isCalendarDate(startDate))
+    return 'its start date is not a calendar date such as 2026-07-01: enter it as year, month and day';
   if (endDate === undefined) return null;
-  if (!isCalendarDate(endDate)) return 'its end date is not a calendar date such as 2026-07-01: enter it as year, month and day, or leave it out';
-  return endDate < startDate ? 'its end date is before its start date: set an end date on or after the start date' : null;
+  if (!isCalendarDate(endDate))
+    return 'its end date is not a calendar date such as 2026-07-01: enter it as year, month and day, or leave it out';
+  return endDate < startDate
+    ? 'its end date is before its start date: set an end date on or after the start date'
+    : null;
 };
 
 const CONTRACTOR = 'a contractor is added as a vendor, not as an employee: invite them as a vendor';
 
-/*
- * What an offer offers, checked the same way on the inviting device before it signs and on the invitee's device
- * when it opens. Fields that came later (the moment it was made, an employee's classification, end date and address)
- * are checked when present, so an offer made before them still opens.
- */
+/* What an offer offers, checked alike before signing and on opening; later fields are checked only when present,
+ * so an older offer still opens. */
 const whatIsOfferedRefusal = (o: InvitationOffer): string | null => {
   if ('madeAt' in o && !isUtcMoment(o.madeAt)) {
     return 'it says when it was made in a form that is not one UTC moment such as 2026-06-20T15:00:00Z: make the invitation again';
@@ -613,44 +254,62 @@ const whatIsOfferedRefusal = (o: InvitationOffer): string | null => {
       if (f.invited.signedBy !== s.signingKey || t.company !== o.company || t.name !== f.name || t.role !== f.role) {
         return 'who the seat is for was not signed by the seat that invited, for this offer';
       }
-      const byAddress = (f as { byAddress?: { address?: unknown; proposalSalt?: unknown } }).byAddress;
+      const byAddress = f.kind === 'signer' ? f.byAddress : undefined;
       if (byAddress !== undefined) {
-        if (typeof byAddress !== 'object' || byAddress === null || Object.keys(byAddress).sort().join(',') !== 'address,proposalSalt'
-          || !HEX64.test(String(byAddress.proposalSalt)) || addressRefusal(byAddress.address) !== null || byAddress.address === undefined
-          || t.invite === undefined || t.proposal === undefined) {
-          return 'it offers a seat by address without the address, the proposal raised for it and the address\'s commitment';
+        if (
+          typeof byAddress !== 'object' ||
+          byAddress === null ||
+          Object.keys(byAddress).sort().join(',') !== 'address,proposalSalt' ||
+          !HEX64.test(String(byAddress.proposalSalt)) ||
+          addressRefusal(byAddress.address) !== null ||
+          byAddress.address === undefined ||
+          t.invite === undefined ||
+          t.proposal === undefined
+        ) {
+          return "it offers a seat by address without the address, the proposal raised for it and the address's commitment";
         }
       }
       return null;
     }
     case 'employee': {
-      if (typeof f.person !== 'string' || typeof f.baseAmount !== 'bigint') return 'it does not name the employee\'s record and their pay';
+      if (typeof f.person !== 'string' || typeof f.baseAmount !== 'bigint')
+        return "it does not name the employee's record and their pay";
       const c = (f as { classification?: unknown }).classification;
       if (typeof c === 'string' && c.trim().toLowerCase() === 'contractor') return CONTRACTOR;
-      if (c !== undefined && !EMPLOYEE_CLASSIFICATIONS.includes(c as EmployeeClassification)) {
+      if (c !== undefined && !EMPLOYEE_CLASSIFICATIONS.some((k) => k === c)) {
         return 'it classifies the employee as something other than full-time or part-time: choose full-time or part-time';
       }
       return datesRefusal(f.startDate, f.endDate) ?? addressRefusal(f.address);
     }
     case 'vendor': {
-      const v = f as unknown as Record<string, unknown>;
-      if ('baseAmount' in v || 'salary' in v || 'asset' in v) {
-        return 'a vendor\'s invitation carries no salary: a vendor is paid on the terms of their vendor entry, so leave the salary out, or invite them as an employee';
+      if ('baseAmount' in f || 'salary' in f || 'asset' in f) {
+        return "a vendor's invitation carries no salary: a vendor is paid on the terms of their vendor entry, so leave the salary out, or invite them as an employee";
       }
-      if ('classification' in v) {
-        return 'a vendor\'s invitation carries no full-time or part-time classification: that is an employee\'s, so leave it out, or invite them as an employee';
+      if ('classification' in f) {
+        return "a vendor's invitation carries no full-time or part-time classification: that is an employee's, so leave it out, or invite them as an employee";
       }
-      if (Object.keys(v).some((k) => !['kind', 'person', 'name', 'email', 'startDate', 'endDate', 'address'].includes(k))) {
-        return 'it carries something a vendor\'s invitation does not: make the invitation again';
+      if (
+        Object.keys(f).some((k) => !['kind', 'person', 'name', 'email', 'startDate', 'endDate', 'address'].includes(k))
+      ) {
+        return "it carries something a vendor's invitation does not: make the invitation again";
       }
-      if (typeof f.person !== 'string' || !VENDOR_ID.test(f.person) || typeof f.name !== 'string' || f.name === ''
-        || (f.email !== null && typeof f.email !== 'string')) {
-        return 'it does not name the vendor entry, the vendor\'s name and their email: make the invitation again';
+      if (
+        typeof f.person !== 'string' ||
+        !VENDOR_ID.test(f.person) ||
+        typeof f.name !== 'string' ||
+        f.name === '' ||
+        (f.email !== null && typeof f.email !== 'string')
+      ) {
+        return "it does not name the vendor entry, the vendor's name and their email: make the invitation again";
       }
       return datesRefusal(f.startDate, f.endDate) ?? addressRefusal(f.address);
     }
     case 'super-admin': {
-      if (Object.keys(f).some((k) => !['kind', 'name', 'address'].includes(k)) || typeof f.name !== 'string' || f.name === '') {
+      if (
+        Object.keys(f).some((k) => !['kind', 'name', 'address'].includes(k)) ||
+        typeof f.name !== 'string' ||
+        f.name === ''
+      ) {
         return 'it does not name the super admin it invites, and only that: make the invitation again';
       }
       return addressRefusal(f.address);
@@ -660,28 +319,54 @@ const whatIsOfferedRefusal = (o: InvitationOffer): string | null => {
   }
 };
 
-/**
- * **WHY THIS DEVICE MAY NOT SIGN THIS OFFER AS A NEW INVITATION**, or null:
- * what it offers is checked as the invitee's device will check it, and a new
- * offer also says, as one UTC moment, when it was made, and a new employee's
- * says full-time or part-time.
- */
+/** Why an offer is not one its inviter signed, or null: signed by the filing key the inviter's entry names, that entry
+ * signed for this company; whether the seat is on the account is the chain's to say. */
+export const whyThisOfferIsNotSigned = (signed: SignedOffer): string | null => {
+  const o = signed?.offer;
+  if (typeof o !== 'object' || o === null || typeof signed.signature !== 'string' || !HEX128.test(signed.signature)) {
+    return 'it is not a signed invitation';
+  }
+  if (
+    readCompanyLabel(o.label) === null ||
+    readAccountAddress(o.account) === null ||
+    !HEX64.test(String(o.inboxPublicKey))
+  ) {
+    return "it does not name a company's label, account and key";
+  }
+  if (!Number.isSafeInteger(o.expiresAt) || o.expiresAt <= 0) return 'it does not say until when it may be answered';
+  const s = o.inviter?.statement;
+  if (typeof s !== 'object' || s === null || s.account !== o.account)
+    return 'the seat that invited is not on the account it names';
+  if (!directoryEntrySignedBy(o.label, o.account, o.inviter.committeeKey, s))
+    return 'the seat that invited did not sign its entry for this company';
+  if (seatOpeningRefusal(o.inviter.opening) !== null)
+    return "the seat that invited did not hand over its own seat's opening";
+  if (!verify(offerMessage(o), signed.signature, s.signingKey)) return 'the seat that invited did not sign this offer';
+  return whatIsOfferedRefusal(o);
+};
+
+/** Why this device may not sign this offer as a new invitation, or null: checked as the invitee's device will, and a
+ * new offer also names when it was made and, for an employee, full-time or part-time. */
 export const whyThisOfferCannotBeMade = (o: InvitationOffer): string | null => {
   if (!isUtcMoment(o.madeAt)) return 'it does not say, as one UTC moment, when it was made';
   const c = o.for.kind === 'employee' ? (o.for as { classification?: unknown }).classification : null;
   if (typeof c === 'string' && c.trim().toLowerCase() === 'contractor') return CONTRACTOR;
-  if (o.for.kind === 'employee' && c === undefined) return 'an employee is invited as full-time or part-time: choose one';
-  if (o.for.kind === 'employee' && !EMPLOYEE_ID.test(String(o.for.person))) return 'an employee\'s invitation names an employee\'s id, and this one does not: make it again';
+  if (o.for.kind === 'employee' && c === undefined)
+    return 'an employee is invited as full-time or part-time: choose one';
+  if (o.for.kind === 'employee' && !EMPLOYEE_ID.test(String(o.for.person)))
+    return "an employee's invitation names an employee's id, and this one does not: make it again";
   return whatIsOfferedRefusal(o);
 };
 
 /** Why an offer may no longer be answered at `now`, by the expiry its inviter signed, or null. */
 export const offerExpiredRefusal = (offer: Pick<InvitationOffer, 'expiresAt'>, now: number): string | null =>
-  now < offer.expiresAt ? null
+  now < offer.expiresAt
+    ? null
     : `it has expired: the seat that invited signed it to be answered only until ${new Date(offer.expiresAt).toISOString()}`;
 
 /** Thrown for a link that opens no offer, or one its inviter did not sign. */
 export class InvitationNotOpened extends Error {
+  readonly nothingWasSent = true as const;
   constructor(why: string) {
     super(`this invitation could not be opened: ${why}. Nothing was sent. Ask whoever invited you for a new link.`);
     this.name = 'InvitationNotOpened';
@@ -703,12 +388,20 @@ export const openOffer = (sealed: Sealed, token: Hex): SignedOffer => {
   if (why !== null) throw new InvitationNotOpened(why);
   /* A link's seat is for the invitation the link names, and names no leaf: the joiner's device has not made one yet. */
   const f = signed.offer.for;
-  if (f.kind === 'signer' && (f.invited.terms.invitation !== invitationIdOf(token) || f.invited.terms.leaf !== undefined)) {
+  if (
+    f.kind === 'signer' &&
+    (f.invited.terms.invitation !== invitationIdOf(token) || f.invited.terms.leaf !== undefined)
+  ) {
     throw new InvitationNotOpened('who the seat is for was signed for another invitation than this link');
   }
   /* A re-issue is for a seat the chain already holds, so it names that seat's leaf, under the invitation the link names. */
-  if (f.kind === 'reissue' && (f.invited.terms.invitation !== invitationIdOf(token) || f.invited.terms.leaf === undefined)) {
-    throw new InvitationNotOpened('the invitation it re-issues was signed for another invitation than this link, or for no seat');
+  if (
+    f.kind === 'reissue' &&
+    (f.invited.terms.invitation !== invitationIdOf(token) || f.invited.terms.leaf === undefined)
+  ) {
+    throw new InvitationNotOpened(
+      'the invitation it re-issues was signed for another invitation than this link, or for no seat'
+    );
   }
   return signed;
 };
@@ -717,19 +410,25 @@ export const openOffer = (sealed: Sealed, token: Hex): SignedOffer => {
 
 /** Why a stored invitation cannot be opened or accepted now, each a sentence its reader can act on. */
 export const INVITATION_REFUSAL = {
-  'not-found': 'there is no invitation at this link. Check you have the whole link, or ask whoever invited you for a new one.',
-  'withdrawn': 'this invitation has been withdrawn by the company that sent it, so there is no offer here any more. Nothing you do with this link can change anything. If you were expecting to join, ask whoever sent it to you.',
-  'expired': 'this invitation has expired, so the offer it carried can no longer be opened or accepted. Nothing has been sent and nothing has changed. Ask whoever invited you to send a new invitation. The same link cannot be opened again.',
-  'used': 'this invitation has already been accepted, so it cannot be accepted again. If that was not you, tell whoever invited you now.',
-  'not-accepted': 'what was sent does not accept this invitation. Open the whole link again on the device you are joining from.',
+  'not-found':
+    'there is no invitation at this link. Check you have the whole link, or ask whoever invited you for a new one.',
+  withdrawn:
+    'this invitation has been withdrawn by the company that sent it, so there is no offer here any more. Nothing you do with this link can change anything. If you were expecting to join, ask whoever sent it to you.',
+  expired:
+    'this invitation has expired, so the offer it carried can no longer be opened or accepted. Nothing has been sent and nothing has changed. Ask whoever invited you to send a new invitation. The same link cannot be opened again.',
+  used: 'this invitation has already been accepted, so it cannot be accepted again. If that was not you, tell whoever invited you now.',
+  'not-accepted':
+    'what was sent does not accept this invitation. Open the whole link again on the device you are joining from.'
 } as const;
 export type InvitationRefusal = keyof typeof INVITATION_REFUSAL;
 
 /** Why `invite` cannot be opened or accepted at `now` as one of `kinds`, or null when it can. */
 export const whyThisInvitationIsClosed = (
-  invite: { kind: string; revokedAt?: string; acceptedAt?: string; expiresAt?: string } | null, kinds: readonly InvitationKind[], now: number,
+  invite: { kind: string; revokedAt?: string; acceptedAt?: string; expiresAt?: string } | null,
+  kinds: readonly InvitationKind[],
+  now: number
 ): InvitationRefusal | null => {
-  if (invite === null || !kinds.includes(invite.kind as InvitationKind)) return 'not-found';
+  if (invite === null || !kinds.some((k) => k === invite.kind)) return 'not-found';
   if (invite.revokedAt) return 'withdrawn';
   if (!invite.expiresAt || Date.parse(invite.expiresAt) <= now) return 'expired';
   if (invite.acceptedAt) return 'used';
@@ -742,27 +441,20 @@ export const acceptsTheInvitation = (proof: unknown, hash: string | undefined): 
 
 /* ------------------------------------------------------------------ one person, one seat request */
 
-/**
- * **WHETHER `person` IS ALREADY ON THE COMPANY OR WAITING FOR A SEAT ON IT**:
- * a member, or named on a seat request still waiting. The one rule every
- * acceptance of a signer's invitation is refused by, so one person waits for
- * one seat. A convenience of the service's store: the directory's own
- * `person-has-a-seat` and every approving device's one-person check decide.
- */
+/** Whether `person` is already a member or named on a waiting seat request: the service's store refuses a second
+ * acceptance by it; the directory and every approving device decide. */
 export const alreadyOnTheCompany = (
-  company: { readonly memberUserIds: readonly string[]; readonly pendingSigners: readonly { readonly userId: string | null }[] },
-  person: string,
+  company: {
+    readonly memberUserIds: readonly string[];
+    readonly pendingSigners: readonly { readonly userId: string | null }[];
+  },
+  person: string
 ): boolean => company.memberUserIds.includes(person) || company.pendingSigners.some((p) => p.userId === person);
 
 /* ------------------------------------------------------------------ withdrawing a waiting signer */
 
-/**
- * **SOMEBODY WAITING FOR A SEAT, WITHDRAWN**: the company, the seat request
- * the service filed them under, and the invitation it answered, signed by the
- * filing key of a seat of the company (`signedBy`). The service keeps it only
- * while that key's seat is one the chain holds; whether the seat's role may
- * withdraw anybody is the signing device's to refuse (`mayInvite`).
- */
+/** Somebody waiting for a seat, withdrawn: the company, the seat request and the invitation it answered, signed by a
+ * seat's filing key (`signedBy`); whether that seat's role may withdraw is the signing device's to refuse. */
 export interface WaitingSignerWithdrawal {
   readonly company: string;
   /** The seat request's id, as the service filed it. */
@@ -778,35 +470,83 @@ export interface WaitingSignerWithdrawal {
 const WITHDRAWAL_DOMAIN = 'confidential-accounts/waiting-signer-withdrawn/v1';
 const SIGNER_ID = /^sgn_[A-Za-z0-9_-]{1,64}$/u;
 const withdrawalMessage = (w: Pick<WaitingSignerWithdrawal, 'company' | 'signerId' | 'invitation' | 'leaf'>): string =>
-  canonical({ domain: WITHDRAWAL_DOMAIN, company: w.company, signerId: w.signerId, invitation: w.invitation.toLowerCase(), leaf: w.leaf.toLowerCase() });
+  canonical({
+    domain: WITHDRAWAL_DOMAIN,
+    company: w.company,
+    signerId: w.signerId,
+    invitation: w.invitation.toLowerCase(),
+    leaf: w.leaf.toLowerCase()
+  });
 
 /** A withdrawal of the seat request `signerId`, signed on a seat's device by its filing key. */
 export const signWithdrawal = (
-  terms: Pick<WaitingSignerWithdrawal, 'company' | 'signerId' | 'invitation' | 'leaf'>, signingSecret: Hex,
+  terms: Pick<WaitingSignerWithdrawal, 'company' | 'signerId' | 'invitation' | 'leaf'>,
+  signingSecret: Hex
 ): WaitingSignerWithdrawal => {
-  const t = { company: terms.company, signerId: terms.signerId, invitation: terms.invitation.toLowerCase() as Hex, leaf: terms.leaf.toLowerCase() as Hex };
+  const t = {
+    company: terms.company,
+    signerId: terms.signerId,
+    invitation: terms.invitation.toLowerCase() as Hex,
+    leaf: terms.leaf.toLowerCase() as Hex
+  };
   return { ...t, signedBy: signingPublicKeyOf(signingSecret), signature: sign(withdrawalMessage(t), signingSecret) };
 };
 
-/**
- * **WHY THIS IS NOT A WITHDRAWAL OF A SEAT REQUEST OF `company`, SIGNED BY THE
- * FILING KEY IT NAMES**, or null when it is. Which seat that key is, and
- * whether the chain holds it, is the reader's to ask.
- */
+/** Why this is not a withdrawal of a seat request of `company` signed by the filing key it names, or null. */
 export const withdrawalRefusal = (x: unknown, company: string): string | null => {
-  const w = x as Partial<WaitingSignerWithdrawal> | null | undefined;
-  if (typeof w !== 'object' || w === null || Object.keys(w).sort().join(',') !== 'company,invitation,leaf,signature,signedBy,signerId') {
+  if (
+    typeof x !== 'object' ||
+    x === null ||
+    Object.keys(x).sort().join(',') !== 'company,invitation,leaf,signature,signedBy,signerId'
+  ) {
     return 'it is not a signed withdrawal';
   }
+  const w = x as Partial<WaitingSignerWithdrawal>;
   if (w.company !== company) return 'it is for another company';
-  if (typeof w.signerId !== 'string' || !SIGNER_ID.test(w.signerId) || !HEX64.test(String(w.invitation)) || !HEX64.test(String(w.leaf))) {
+  if (
+    typeof w.signerId !== 'string' ||
+    !SIGNER_ID.test(w.signerId) ||
+    !HEX64.test(String(w.invitation)) ||
+    !HEX64.test(String(w.leaf))
+  ) {
     return 'it does not name a seat request, the invitation it answered and the leaf it is for';
   }
   if (!HEX64.test(String(w.signedBy)) || !HEX128.test(String(w.signature))) return 'it is not signed by a filing key';
-  return verify(withdrawalMessage(w as WaitingSignerWithdrawal), w.signature!, w.signedBy!) ? null : 'the key it names did not sign it';
+  return verify(
+    withdrawalMessage({ company, signerId: w.signerId, invitation: String(w.invitation), leaf: String(w.leaf) }),
+    w.signature!,
+    w.signedBy!
+  )
+    ? null
+    : 'the key it names did not sign it';
 };
 
 /* An invitation as the inviting device files it is kept in its own file. */
 export {
-  signInvitationFiling, verifiedInvitationFiler, whyThisIsNotAnInvitation, type InvitationFiling,
+  type InvitationFiling,
+  signInvitationFiling,
+  verifiedInvitationFiler,
+  whyThisIsNotAnInvitation
 } from './invitation-filing.js';
+
+/* A seat invitation is kept in its own file. */
+export {
+  approvedInvitationOf,
+  approvedInvitationRefusal,
+  invitationProposalSalt,
+  invitationThresholdRefusal,
+  type NotApproved,
+  type ProposalIdentityOf,
+  proposalItsSaltMakes,
+  proposalsTheirSaltsMake,
+  replacedBy,
+  type SeatByAddressChange,
+  seatByAddressChangeOf,
+  type SeatInvitationAddress,
+  seatInvitationMessage,
+  seatInvitationRefusal,
+  type SeatInvitationTerms,
+  type SignedSeatInvitation,
+  signSeatInvitation,
+  thresholdTheInvitationSets
+} from './seat-invitation.js';

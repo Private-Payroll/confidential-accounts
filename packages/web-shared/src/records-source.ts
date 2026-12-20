@@ -142,7 +142,7 @@ export const servedFactsOf = (fact: ServedFact, answer: unknown): string => {
 };
 
 /** What a step of a filed proposal does, as the proposal's own route names it. */
-export type ProposalAct = 'send' | 'approve' | 'retirement' | 'cancel' | 'carry' | 'charge' | 'closed';
+export type ProposalAct = 'send' | 'approve' | 'cancel' | 'carry' | 'charge' | 'closed';
 
 /** A call to one of the company's vaults this device proved, by the route that sends it: a new vault, or one already adopted. */
 export type VaultSend =
@@ -255,8 +255,6 @@ export interface RecordSource {
   authority(): Promise<unknown>;
   /** The change of the contracts' committee owed: each contract's update and the signatures it has. */
   committeeChange(): Promise<unknown>;
-  /** The readers the company's vaults are started for and the committee they are held by, as the service keeps them. */
-  vaultKeys(): Promise<unknown>;
   /** One write; what the service answered for it. */
   write(w: RecordWrite): Promise<unknown>;
   /** How a write this source just sent moves who holds the company, where the one it is written for declared it. */
@@ -538,7 +536,6 @@ export const serviceSource = (call: ServiceCall, company: string): RecordSource 
     payoutState: (vault) => call(accountPath(company, `/vaults/${encodeURIComponent(vault)}/payout-state`)),
     authority: () => call(accountPath(company, '/authority')),
     committeeChange: () => call(accountPath(company, '/committee-change')),
-    vaultKeys: () => call(accountPath(company, '/vault-keys')),
     write: (w) => written(call, company, w)
   });
 
@@ -595,7 +592,7 @@ export const takenOrThrown = (answered: { readonly status: number; readonly body
   throw Object.assign(new Error(why), {
     status: answered.status,
     body: answered.body,
-    nothingWasSent: typeof marked === 'boolean' ? marked : /Nothing was sent/u.test(why),
+    nothingWasSent: marked === true,
     ...(typeof code === 'string' ? { code } : {}),
     ...(typeof said === 'string' ? { error: said } : {}),
     ...(typeof refused === 'string' ? { refused } : {})
@@ -641,8 +638,6 @@ export interface InvitationSource {
   seat(invitation: string, body: unknown): Promise<Answered>;
   seatsNamed(invitation: string, body: unknown): Promise<Answered>;
   filedTo(invitation: string, body: unknown): Promise<Answered>;
-  /** Every filing of the directory of the company `company`, oldest first; throws when the service does not answer with them. */
-  filings(company: string): Promise<readonly DirectoryFiling[]>;
   /** The call a seat is taken with, as the gate of the step that sends it names it. */
   seatCall(invitation: string): { readonly path: string };
 }
@@ -661,14 +656,6 @@ export const invitationSource = (call: AnsweredCall): InvitationSource => {
     seat: (invitation, body) => post(invitation, 'seat', body),
     seatsNamed: (invitation, body) => post(invitation, 'seats-named', body),
     filedTo: (invitation, body) => post(invitation, 'filed-to', body),
-    filings: async (company) => {
-      const answer = await call('GET', readPaths.directory(company));
-      if (answer.status < 200 || answer.status >= 300)
-        throw new Error(
-          `the company's directory could not be read (the service answered ${answer.status}), so no filing is believed.`
-        );
-      return filingsIn(answer.body);
-    },
     seatCall: (invitation) => ({ path: invitePath(invitation, 'seat') })
   });
 };
@@ -706,22 +693,6 @@ export const provenHandedOver =
   (call: AnsweredCall) =>
   (company: string, tx: string): Promise<Answered> =>
     call('POST', accountPath(company, '/proven'), JSON.stringify({ tx }));
-
-/**
- * A company being created, asked by its creator before its records are anyone's to read: the pay key's call sent to
- * the chain, and the proposal that raises it, filed. Each answers with the status and body the service gave.
- */
-export interface CreationSource {
-  payKey(company: string, body: unknown): Promise<Answered>;
-  payKeyProposal(company: string, body: unknown): Promise<Answered>;
-}
-
-/** The creation of a company asked through `call`. */
-export const creationSource = (call: AnsweredCall): CreationSource =>
-  Object.freeze<CreationSource>({
-    payKey: (company, body) => call('POST', `${creationPath(company)}/pay-key`, JSON.stringify(body)),
-    payKeyProposal: (company, body) => call('POST', `${creationPath(company)}/pay-key/proposal`, JSON.stringify(body))
-  });
 
 /** The fee our service pays for one call a device proved, and that call's booking told done, for the company named. */
 export interface FeeSource {

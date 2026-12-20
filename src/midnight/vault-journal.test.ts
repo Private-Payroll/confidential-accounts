@@ -3,7 +3,6 @@
 import { describe, expect, it } from 'vitest';
 
 import { canonical, newSymmetricKey, newWrappingKeypair, seal, wrapKey } from '../core/crypto.js';
-import { DEPOSIT_CLAIM_LIVE_MS, depositNonceAt, depositNonceKeyFor, DepositSlotTaken } from './deposit-nonce.js';
 import {
   attemptKey,
   attemptsFromJournalVersions,
@@ -16,10 +15,10 @@ import {
 } from './vault-journal.js';
 import { MemorySealedPoolStore, type PoolSigner, type SealedPoolStore, sealPool } from './vault-pool.js';
 
-const KEY = depositNonceKeyFor(new Uint8Array(32).fill(0x31), 'c4'.repeat(32));
-
 const VAULT = 'c4'.repeat(32);
 const GBP = 'aa'.repeat(32);
+/** A deposit's coin of `value`, its nonce `n` repeated. */
+const coinOf = (n: string, value = 70n) => ({ nonce: n.repeat(32), token: GBP, value });
 
 const signer = (id: string) => {
   const k = newWrappingKeypair();
@@ -42,12 +41,11 @@ describe('a journal over any store', () => {
     expect((await store.versions(VAULT)).map((v) => v.version)).toEqual([1, 2]);
     expect((await j.open()).attempts).toHaveLength(2);
     const read = attemptsFromJournalVersions({
-      deposits: [],
       payments: await store.versions(VAULT),
       opener: { id: 'ada', wrappingSecret: a.secret }
     });
     expect(read.payments.map((p) => p.amount)).toEqual([100n, 50n]);
-    expect(read.versionsRead).toEqual({ deposits: 0, payments: 2 });
+    expect(read.versionsRead).toBe(2);
   });
 
   it("a version the company's records passed over is not read: it carries no bytes, and its lines are in no record they hold", async () => {
@@ -59,12 +57,11 @@ describe('a journal over any store', () => {
     const [, two] = await store.versions(VAULT);
     /* RED WHEN: the reader opens a passed-over version - there are no bytes to open, and none the records hold. */
     const read = attemptsFromJournalVersions({
-      deposits: [],
       payments: [{ version: 1, neverEntered: true }, two!],
       opener: { id: 'ada', wrappingSecret: a.secret }
     });
     expect(read.payments.map((p) => p.amount)).toEqual([100n, 50n]);
-    expect(read.versionsRead).toEqual({ deposits: 0, payments: 1 });
+    expect(read.versionsRead).toBe(1);
   });
 
   it('A STEP THAT SPENDS SEVERAL NOTES IS WRITTEN AND READ BACK WITH EVERY ONE OF THEM, a merge as a merge', async () => {
@@ -95,7 +92,6 @@ describe('a journal over any store', () => {
       attemptedAt: 't2'
     });
     const read = attemptsFromJournalVersions({
-      deposits: [],
       payments: await store.versions(VAULT),
       opener: { id: 'ada', wrappingSecret: a.secret }
     });
@@ -119,7 +115,6 @@ describe('a journal over any store', () => {
     await store.put(VAULT, sealPool(VAULT, { attempts: [furtherNotACoin, noSuchStep] }, [a.who], 2, 'payment-journal'));
     await j.record(VAULT, attempt('04'.repeat(32), 90n, 30n));
     const read = attemptsFromJournalVersions({
-      deposits: [],
       payments: await store.versions(VAULT),
       opener: { id: 'ada', wrappingSecret: a.secret }
     });
@@ -128,10 +123,7 @@ describe('a journal over any store', () => {
     expect(read.payments).toEqual([{ spent: { nonce: '04'.repeat(32), token: GBP, value: 90n }, amount: 30n }]);
     /* RED WHEN: a skipped line is not said, so a rebuild cannot tell the person a journal line was not read. */
     /* A line kept in every later version is said once, at the version that first held it. */
-    expect(read.unread.map((u) => [u.record, u.version])).toEqual([
-      ['payment-journal', 1],
-      ['payment-journal', 2]
-    ]);
+    expect(read.unread.map((u) => u.version)).toEqual([1, 2]);
     expect(read.unread[0]!.why).toMatch(/is not an attempt/);
     /* A version this signer holds no key for is skipped and said too; the other versions are still read. */
     const b = signer('bo');
@@ -145,14 +137,13 @@ describe('a journal over any store', () => {
       sealPool(VAULT, { attempts: [attempt('06'.repeat(32), 80n, 20n)] }, [a.who], 2, 'payment-journal')
     );
     const mixed = attemptsFromJournalVersions({
-      deposits: [],
       payments: await other.versions(VAULT),
       opener: { id: 'ada', wrappingSecret: a.secret }
     });
     /* RED WHEN: a version that does not open for this signer stops the read of every other version. */
     expect(mixed.payments.map((p) => p.spent.nonce)).toEqual(['06'.repeat(32)]);
-    expect(mixed.unread.map((u) => [u.record, u.version])).toEqual([['payment-journal', 1]]);
-    expect(mixed.versionsRead.payments).toBe(1);
+    expect(mixed.unread.map((u) => u.version)).toEqual([1]);
+    expect(mixed.versionsRead).toBe(1);
   });
 
   it('a deposit line is the coin, under the page every deposit line has always had', async () => {
@@ -173,32 +164,26 @@ describe('a journal over any store', () => {
       VAULT,
       { id: 'ada', wrappingSecret: a.secret },
       async () => [a.who],
-      KEY,
       () => {
         toldAfter.push(filed);
       }
     );
-    const claimed = await j.claim(VAULT, { token: GBP, value: 70n }, 1, 'x');
+    await j.file(VAULT, coinOf('5a'), 'x');
     expect(
       toldAfter,
       'RED WHEN: the ledger is told the line is stored before it is, or is told twice or never'
     ).toEqual([1]);
-    const read = attemptsFromJournalVersions({
-      deposits: await inner.versions(VAULT),
-      payments: [],
-      opener: { id: 'ada', wrappingSecret: a.secret }
-    });
-    expect(read.deposits, 'RED WHEN: the line filed is not the coin the claim handed back').toEqual([claimed.coin]);
+    const read = (await j.open()).attempts.map(({ nonce, token, value }) => ({ nonce, token, value }));
+    expect(read, 'RED WHEN: the line filed is not the coin it was handed').toEqual([coinOf('5a')]);
   });
 
-  it('A DEPOSIT NEVER HANDED OVER IS MARKED ENDED ON ITS OWN LINE ONLY, AND EVERY READER STILL READS ITS COIN', async () => {
+  it('A DEPOSIT NEVER HANDED OVER IS MARKED ENDED ON ITS OWN LINE ONLY, AND THE JOURNAL STILL READS ITS COIN', async () => {
     const a = signer('ada');
     const store = new MemorySealedPoolStore();
     const opener = { id: 'ada', wrappingSecret: a.secret };
-    const j = new DepositJournalInStore(store, VAULT, opener, async () => [a.who], KEY);
-    const money = { token: GBP, value: 70n };
-    const kept = await j.claim(VAULT, money, 1, 'x');
-    const stopped = await j.claim(VAULT, money, 2, 'y');
+    const j = new DepositJournalInStore(store, VAULT, opener, async () => [a.who]);
+    const kept = await j.file(VAULT, coinOf('5a'), 'x');
+    const stopped = await j.file(VAULT, coinOf('5b'), 'y');
     expect(
       await endDepositNeverHandedOver(store, VAULT, opener, async () => [a.who], stopped.coin.nonce.toUpperCase())
     ).toBe(true);
@@ -217,34 +202,16 @@ describe('a journal over any store', () => {
       'no line names the coin: nothing is written'
     ).toBe(false);
     expect((await store.versions(VAULT)).map((v) => v.version)).toEqual([1, 2, 3]);
-    /* RED WHEN: a rebuild or a claim stops reading the coin of a line marked ended. */
-    const read = attemptsFromJournalVersions({ deposits: await store.versions(VAULT), payments: [], opener });
-    expect(read.deposits).toEqual([kept.coin, stopped.coin]);
-    expect(read.unread).toEqual([]);
+    /* RED WHEN: the journal stops reading the coin of a line marked ended. */
     expect((await j.open()).attempts.map((l) => l.nonce)).toEqual([kept.coin.nonce, stopped.coin.nonce]);
-  });
-
-  it('A SLOT WHOSE DEPOSIT WAS NEVER HANDED OVER IS FREE AT ONCE; A SLOT WHOSE DEPOSIT MAY STILL LAND IS NOT', async () => {
-    const a = signer('ada');
-    const store = new MemorySealedPoolStore();
-    const opener = { id: 'ada', wrappingSecret: a.secret };
-    const j = new DepositJournalInStore(store, VAULT, opener, async () => [a.who], KEY);
-    const money = { token: GBP, value: 70n };
-    const stopped = await j.claim(VAULT, money, 1, 'x');
-    await j.claim(VAULT, money, 2, 'x');
-    await endDepositNeverHandedOver(store, VAULT, opener, async () => [a.who], stopped.coin.nonce);
-    /* RED WHEN: a line ended because nothing reached the chain still holds its slot, so a refused attempt blocks that amount. */
-    expect((await j.claim(VAULT, money, 1, 'x')).coin.nonce).toBe(depositNonceAt(KEY, money, 1));
-    /* RED WHEN: a line that was handed over, and so may still land, frees its slot before its window ends. */
-    await expect(j.claim(VAULT, money, 2, 'x')).rejects.toBeInstanceOf(DepositSlotTaken);
   });
 
   it('A MARK THAT ANOTHER WRITER BEATS ON EVERY ATTEMPT IS REFUSED, NEVER READ AS A LINE WITH NOTHING TO MARK', async () => {
     const a = signer('ada');
     const store = new MemorySealedPoolStore();
     const opener = { id: 'ada', wrappingSecret: a.secret };
-    const j = new DepositJournalInStore(store, VAULT, opener, async () => [a.who], KEY);
-    const stopped = await j.claim(VAULT, { token: GBP, value: 70n }, 1, 'x');
+    const j = new DepositJournalInStore(store, VAULT, opener, async () => [a.who]);
+    const stopped = await j.file(VAULT, coinOf('5a'), 'x');
     let tries = 0;
     const beaten: SealedPoolStore = {
       get: (v) => store.get(v),
@@ -267,116 +234,11 @@ describe('a journal over any store', () => {
     expect((await store.versions(VAULT)).map((v) => v.version)).toEqual([1]);
   });
 
-  it('A CLAIM DERIVES ITS NONCE FROM THE SLOT IT IS GIVEN, whatever version it files', async () => {
-    const a = signer('ada');
-    const store = new MemorySealedPoolStore();
-    const j = new DepositJournalInStore(
-      store,
-      VAULT,
-      { id: 'ada', wrappingSecret: a.secret },
-      async () => [a.who],
-      KEY
-    );
-    const money = { token: GBP, value: 70n };
-    const first = await j.claim(VAULT, money, 5, 'x');
-    const second = await j.claim(VAULT, money, 6, 'y');
-    expect(first.coin.nonce, 'RED WHEN: the nonce is not the one derived from the slot given').toBe(
-      depositNonceAt(KEY, money, 5)
-    );
-    expect(second.coin.nonce, 'RED WHEN: a claim at another slot names the same coin').toBe(
-      depositNonceAt(KEY, money, 6)
-    );
-    expect(
-      (await store.versions(VAULT)).map((v) => v.version),
-      'the two lines are two versions'
-    ).toEqual([1, 2]);
-    expect(second.attemptedAt).toBe('y');
-    await expect(j.claim(VAULT, money, 0, 'z'), 'RED WHEN: a slot a rebuild never walks is accepted').rejects.toThrow(
-      /whole slot from 1/
-    );
-    expect(await store.versions(VAULT), 'RED WHEN: a line is filed for a slot that derives nothing').toHaveLength(2);
-  });
-
-  it('TWO WRITERS WHO READ THE SAME VAULT AT ONCE DO NOT CLAIM THE SAME COIN: THE ONE WHO LOSES THE RACE IS TOLD THE SLOT IS TAKEN', async () => {
-    const a = signer('ada');
-    const inner = new MemorySealedPoolStore();
-    /* Both writers read before either writes: the first read of each is held until both have read. */
-    let reads = 0;
-    let release!: () => void;
-    const bothRead = new Promise<void>((r) => {
-      release = r;
-    });
-    const store: SealedPoolStore = {
-      get: async (v) => {
-        const got = await inner.get(v);
-        reads += 1;
-        if (reads === 2) release();
-        if (reads <= 2) await bothRead;
-        return got;
-      },
-      versions: (v) => inner.versions(v),
-      put: (v, rec) => inner.put(v, rec)
-    };
-    const opener = { id: 'ada', wrappingSecret: a.secret };
-    const one = new DepositJournalInStore(store, VAULT, opener, async () => [a.who], KEY);
-    const two = new DepositJournalInStore(store, VAULT, opener, async () => [a.who], KEY);
-    const money = { token: GBP, value: 70n };
-    const now = '2026-09-26T10:00:00.000Z';
-    const [x, y] = await Promise.allSettled([one.claim(VAULT, money, 1, now), two.claim(VAULT, money, 1, now)]);
-    const won = [x, y].filter((r) => r.status === 'fulfilled');
-    const lost = [x, y].filter((r) => r.status === 'rejected').map((r) => r.reason);
-    /* RED WHEN: the lost race files the same line again - two deposits then make one coin, and one is refused after its fee. */
-    expect(won, 'RED WHEN: both writers claim the coin at slot 1').toHaveLength(1);
-    expect(lost[0]).toBeInstanceOf(DepositSlotTaken);
-    expect(lost[0]).toMatchObject({ slot: 1 });
-    expect(
-      (await inner.versions(VAULT)).map((v) => v.version),
-      'the loser filed nothing'
-    ).toEqual([1]);
-    /* The loser tries the next slot, and has a coin of its own. */
-    const next = await two.claim(VAULT, money, 2, now);
-    expect(next.coin.nonce).not.toBe(won[0]!.value.coin.nonce);
-  });
-
-  it('A SLOT CLAIMED LONGER AGO THAN A DEPOSIT CAN TAKE TO LAND IS FREE AGAIN; ONE CLAIMED FOR OTHER MONEY NEVER HELD IT', async () => {
-    const a = signer('ada');
-    const store = new MemorySealedPoolStore();
-    const j = new DepositJournalInStore(
-      store,
-      VAULT,
-      { id: 'ada', wrappingSecret: a.secret },
-      async () => [a.who],
-      KEY
-    );
-    const money = { token: GBP, value: 70n };
-    const then = Date.parse('2026-09-26T10:00:00.000Z');
-    const at = (ms: number) => new Date(then + ms).toISOString();
-    await j.claim(VAULT, money, 1, at(0));
-    /* RED WHEN: the window is shorter than the time a deposit can take to land - its coin can then be made twice. */
-    await expect(j.claim(VAULT, money, 1, at(DEPOSIT_CLAIM_LIVE_MS - 1))).rejects.toBeInstanceOf(DepositSlotTaken);
-    /* A clock behind the one that wrote the line is no reason to reuse it. */
-    await expect(j.claim(VAULT, money, 1, at(-60_000))).rejects.toBeInstanceOf(DepositSlotTaken);
-    /* RED WHEN: a line that can no longer land holds its slot for ever - every later deposit of that money moves up. */
-    expect((await j.claim(VAULT, money, 1, at(DEPOSIT_CLAIM_LIVE_MS))).coin.nonce).toBe(depositNonceAt(KEY, money, 1));
-    /* RED WHEN: a line is matched on its token alone - a claim of other money in that token is then refused for nothing. */
-    expect((await j.claim(VAULT, { token: GBP, value: 71n }, 1, at(1))).coin.value).toBe(71n);
-    expect(
-      DEPOSIT_CLAIM_LIVE_MS,
-      'at least the hour a deposit can take to land and the quarter hour two clocks may disagree by'
-    ).toBeGreaterThanOrEqual(75 * 60_000);
-  });
-
   it('A RECORD IS OPENED ONLY AS WHAT IT WAS SEALED AS: a deposit journal presented as the payment journal is refused', async () => {
     const a = signer('ada');
     const deposits = new MemorySealedPoolStore();
-    const d = new DepositJournalInStore(
-      deposits,
-      VAULT,
-      { id: 'ada', wrappingSecret: a.secret },
-      async () => [a.who],
-      KEY
-    );
-    await d.claim(VAULT, { token: GBP, value: 9n }, 1, 'x');
+    const d = new DepositJournalInStore(deposits, VAULT, { id: 'ada', wrappingSecret: a.secret }, async () => [a.who]);
+    await d.file(VAULT, coinOf('5a', 9n), 'x');
     const relabelled: SealedPoolStore = {
       get: (v) => deposits.get(v),
       versions: (v) => deposits.versions(v),
@@ -390,7 +252,6 @@ describe('a journal over any store', () => {
     );
     const filedAsDeposits = await deposits.versions(VAULT);
     const asPayments = attemptsFromJournalVersions({
-      deposits: [],
       payments: filedAsDeposits,
       opener: { id: 'ada', wrappingSecret: a.secret }
     });
@@ -506,31 +367,11 @@ describe('a journal over any store', () => {
 });
 
 describe('one note is one note however its hex is written', () => {
-  it('a note or a step written in capitals in one version and in small letters in another is read as one', async () => {
+  it('a step written in capitals in one version and in small letters in another is read as one', async () => {
     const a = signer('ada');
-    const deposits = new MemorySealedPoolStore();
     const payments = new MemorySealedPoolStore();
     const small = { nonce: 'ab'.repeat(32), token: GBP, value: 70n };
     const capitals = { nonce: 'AB'.repeat(32), token: GBP.toUpperCase(), value: 70n };
-    await deposits.put(
-      VAULT,
-      sealPool(VAULT, { notes: [{ ...capitals, attemptedAt: 't' }] }, [a.who], 1, 'deposit-journal')
-    );
-    await deposits.put(
-      VAULT,
-      sealPool(
-        VAULT,
-        {
-          notes: [
-            { ...capitals, attemptedAt: 't' },
-            { ...small, attemptedAt: 't' }
-          ]
-        },
-        [a.who],
-        2,
-        'deposit-journal'
-      )
-    );
     await payments.put(
       VAULT,
       sealPool(
@@ -552,12 +393,9 @@ describe('one note is one note however its hex is written', () => {
       )
     );
     const read = attemptsFromJournalVersions({
-      deposits: await deposits.versions(VAULT),
       payments: await payments.versions(VAULT),
       opener: { id: 'ada', wrappingSecret: a.secret }
     });
-    /* RED WHEN: one deposit written in two cases is read as two coins, so a rebuild counts the money twice. */
-    expect(read.deposits).toHaveLength(1);
     /* RED WHEN: one payment attempt written in two cases is read as two attempts. */
     expect(read.payments).toHaveLength(1);
     expect(noteKey(capitals)).toBe(noteKey(small));

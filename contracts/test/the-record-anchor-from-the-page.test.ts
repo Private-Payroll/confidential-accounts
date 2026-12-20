@@ -1,6 +1,5 @@
 /* The company's record anchor moved on from a signer's device and applied by the ledger's own state machine. No proof is
  * made or checked and no fee balanced: whether a refused call is charged is read from where it lands and the result type. */
-import { readFileSync } from 'node:fs';
 
 import * as runtime from '@midnight-ntwrk/compact-runtime';
 import { CompiledContract } from '@midnightntwrk/compact-js';
@@ -12,15 +11,14 @@ import type { Provable } from 'vaults-web-shared/vault-proof-workers.js';
 import type { AccountCallChainOnTheWire } from 'vaults-web-shared/vault-worker-client.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { DEPLOYED_CIRCUITS } from '../../src/midnight/deferral.js';
 import { EMPTY_HEAD } from '../../src/midnight/record-manifest.js';
 import { workerDepsWith } from '../../src/testing/a-worker-built-with-only-what-a-test-hands-it.js';
 import { refusalForProven } from '../../src/wiring/proven-submission.js';
 import * as accountModule from '../managed/contract/index.js';
 import { type AccountPrivateState, witnesses } from '../src/witnesses.js';
 import { aWorkerInThisProcess } from './a-vault-worker-in-this-process.js';
-import { ACCOUNT_KEYS, keysOnDisk } from './keys-on-disk.js';
-import { COMPANY_LABEL, leafOfDevice, privateStateFor } from './simulator.js';
+import { ACCOUNT_KEYS, keysOnDisk, provingKeysHere } from './keys-on-disk.js';
+import { accountDeployOf, privateStateFor } from './simulator.js';
 import { callsTheProductBuilds } from './the-calls-the-product-builds.js';
 
 const NET = 'undeployed';
@@ -62,11 +60,13 @@ class Chain {
 
 /* The account's verifier keys, which only a full compile produces; the job that builds them runs this file by name. */
 const KEYS = keysOnDisk([ACCOUNT_KEYS]);
-if (!KEYS.ok) console.log(`  NOT CHECKED HERE: the record anchor was not moved on from a device, because ${KEYS.why}`);
+const KEYS_ON_DISK = provingKeysHere(['account']);
+if (!KEYS_ON_DISK)
+  console.log(`  NOT CHECKED HERE: the record anchor was not moved on from a device, because ${KEYS.why}`);
 
 let historyReads = 0;
 
-describe.skipIf(!KEYS.ok)(
+describe.skipIf(!KEYS_ON_DISK)(
   "THE RECORD ANCHOR, MOVED ON FROM A SIGNER'S DEVICE [needs contracts/managed/keys; `npm run compact` builds them]",
   () => {
     let chain: Chain;
@@ -127,7 +127,12 @@ describe.skipIf(!KEYS.ok)(
     const headNow = async () => (await onChain()).landed.at(-1)?.head ?? EMPTY_HEAD;
     /** What the device sent, read by the service's own reader and check. */
     const read = (tx: string) => {
-      const t = L.Transaction.deserialize('signature', 'pre-proof', 'pre-binding', Buffer.from(tx, 'base64'));
+      const t = L.Transaction.deserialize<L.SignatureEnabled, L.PreProof, L.PreBinding>(
+        'signature',
+        'pre-proof',
+        'pre-binding',
+        Buffer.from(tx, 'base64')
+      );
       const refusal = refusalForProven(t, company);
       if (refusal !== null) throw new Error(`the service refused it: ${refusal}`);
       return t;
@@ -148,18 +153,7 @@ describe.skipIf(!KEYS.ok)(
     beforeEach(async () => {
       chain = new Chain();
       founder = privateStateFor(1);
-      const init = await new accountModule.Contract(witnesses).initialState(
-        runtime.createConstructorContext(founder, '0'.repeat(64)),
-        leafOfDevice(founder),
-        COMPANY_LABEL
-      );
-      const accountState = L.ContractState.deserialize(init.currentContractState.serialize());
-      for (const c of DEPLOYED_CIRCUITS) {
-        const op = new L.ContractOperation();
-        op.verifierKey = new Uint8Array(readFileSync(new URL(`../managed/keys/${c}.verifier`, import.meta.url)));
-        accountState.setOperation(c, op);
-      }
-      const deploy = new L.ContractDeploy(accountState);
+      const deploy = await accountDeployOf(founder);
       const seeded = chain.apply(
         L.Transaction.fromParts(
           NET,

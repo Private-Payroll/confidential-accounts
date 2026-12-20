@@ -3,11 +3,13 @@
 import { canonicalContractAddress, CompactError } from '@midnight-ntwrk/compact-runtime';
 import { describe, expect, it } from 'vitest';
 
+import type { AccountPrivateState } from '../../../contracts/src/witnesses.js';
 import { fromHex, toHex } from '../../../src/core/crypto.js';
+import { recordAnswering } from './account-record.js';
 import {
   type AccountHalfStore,
-  type ComposedRecord,
   derivedPrivateState,
+  NotStagedOnThisDevice,
   signerHalfOf,
   type SignerMaterial,
   SignerMaterialHeldInMemory,
@@ -27,12 +29,9 @@ const ADA: SignerMaterial = {
   scope: bytes32(3)
 };
 
-/** A whole record for a write: this signer's half, no pinned path, and what the case stages. */
-const aRecord = (staged: Partial<ComposedRecord>): ComposedRecord => ({
-  ...signerHalfOf(ADA),
-  pinnedPath: null,
-  ...staged
-});
+/** A whole record for a write: this signer's half, no pinned path, and what the case stages; any other field refuses. */
+const aRecord = (staged: Partial<AccountPrivateState>): AccountPrivateState =>
+  recordAnswering({ ...signerHalfOf(ADA), pinnedPath: null, ...staged }, (field) => new NotStagedOnThisDevice(field));
 
 const A_CONTRACT = 'aa'.padEnd(64, '0');
 const ANOTHER_CONTRACT = 'bb'.padEnd(64, '0');
@@ -137,6 +136,14 @@ describe('the record a governed call is handed', () => {
       ADA.blinding,
       ADA.scope
     ]);
+  });
+
+  /* RED WHEN: a field this device never staged reads as nothing, and the call fails inside the circuit without naming it. */
+  it('refuses, by name, a field of the account this device has not staged', async () => {
+    const d = aDevice({ stored: undefined });
+    const record = (await d.provider.forContract(A_CONTRACT).get(ID))!;
+    expect(() => record.assetBlinding).toThrow(NotStagedOnThisDevice);
+    expect(() => record.proposalSalt).toThrow(/"proposalSalt"/);
   });
 
   /* RED WHEN a missing entry composes a record anyway: the circuit would run on values that prove nothing and fail inside. */

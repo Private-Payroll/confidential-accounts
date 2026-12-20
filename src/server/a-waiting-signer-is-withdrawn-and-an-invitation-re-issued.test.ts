@@ -47,7 +47,12 @@ import {
   signWithdrawal
 } from '../core/invitation.js';
 import { SimulatedCommitments } from '../core/ledger.js';
-import { sealGovernanceProposal, signProposalFiling } from '../core/proposal-filing.js';
+import {
+  CLOCK_AHEAD_SECONDS,
+  GOVERNANCE_LIFE_SECONDS,
+  sealGovernanceProposal,
+  signProposalFiling
+} from '../core/proposal-filing.js';
 import { openFromInbox } from '../core/sealed-records.js';
 import { openSeatProof, seatOpeningRefusal } from '../core/seat-opening.js';
 import { scopeOfRole } from '../core/seat-rights.js';
@@ -489,6 +494,9 @@ describe('WHICH PROPOSALS COULD STILL SEAT A PERSON WAITING IS READ FROM THE CHA
   /* The company's anchored records name no proposal, so every proposal the service lists is read; Ada's seat sits. */
   const directoryHere = () => aOneSeatDirectory(CO, 'ada', signingPublicKeyOf(ADA.signingSecret), ADA.seat);
   const T = Date.parse('2026-11-13T00:00:00Z');
+  const DAY = 86_400_000;
+  /* How long a written-down change to the company may still land, as a device files it. */
+  const HELD = (GOVERNANCE_LIFE_SECONDS - CLOCK_AHEAD_SECONDS) * 1000;
   const ids = {
     open: '1a'.repeat(32),
     cleared: '1b'.repeat(32),
@@ -503,9 +511,9 @@ describe('WHICH PROPOSALS COULD STILL SEAT A PERSON WAITING IS READ FROM THE CHA
     anAddSigner({ signerId: 'sgn_wes' }, ids.cleared as Hex),
     anAddSigner({ signerId: 'sgn_wes' }, ids.closed as Hex),
     anAddSigner({ signerId: 'sgn_wes' }, ids.never as Hex, ADA.signingSecret, T),
-    anAddSigner({ signerId: 'sgn_wes' }, ids.late as Hex, ADA.signingSecret, T - 3 * 86_400_000),
+    anAddSigner({ signerId: 'sgn_wes' }, ids.late as Hex, ADA.signingSecret, T - HELD - DAY),
     anAddSigner({ signerId: 'sgn_wes' }, ids.byALeaver as Hex, BO.signingSecret, T),
-    anAddSigner({ signerId: 'sgn_wes' }, ids.ahead as Hex, ADA.signingSecret, T + 2 * 86_400_000),
+    anAddSigner({ signerId: 'sgn_wes' }, ids.ahead as Hex, ADA.signingSecret, T + 2 * DAY),
     anAddSigner({ signerId: 'sgn_someone_else' }, '20'.repeat(32) as Hex)
   ];
   const asked: string[][] = [];
@@ -547,7 +555,7 @@ describe('WHICH PROPOSALS COULD STILL SEAT A PERSON WAITING IS READ FROM THE CHA
   });
 
   it('a proposal whose raise can no longer land, or one written down by a seat that has left, holds nobody', async () => {
-    const got = await read(async () => T + 3 * 86_400_000);
+    const got = await read(async () => T + 2 * DAY + HELD);
     /* RED WHEN: a proposal written down long ago, which the chain would refuse, keeps the person from ever being withdrawn. */
     expect([...got.openOnTheChain].sort()).toEqual([ids.cleared, ids.open].sort());
     /* RED WHEN: a seat that has left keeps a person waiting for good by writing proposals down. */
@@ -557,9 +565,9 @@ describe('WHICH PROPOSALS COULD STILL SEAT A PERSON WAITING IS READ FROM THE CHA
   it('a proposal written down by a device whose clock runs ahead holds the person until its raise can no longer land', async () => {
     /* RED WHEN: a proposal written down with a clock far ahead is not counted, so the person is withdrawn and the proposal can still seat them. */
     expect((await read(async () => T + 60_000)).openOnTheChain).toContain(ids.ahead);
-    expect((await read(async () => T + 2 * 86_400_000 + 86_400_000 - 1_000)).openOnTheChain).toContain(ids.ahead);
+    expect((await read(async () => T + 2 * DAY + HELD - 1_000)).openOnTheChain).toContain(ids.ahead);
     /* RED WHEN: such a proposal holds the person past the time the chain would still take its raise. */
-    expect((await read(async () => T + 3 * 86_400_000)).openOnTheChain).not.toContain(ids.ahead);
+    expect((await read(async () => T + 2 * DAY + HELD)).openOnTheChain).not.toContain(ids.ahead);
   });
 
   it('a proposal to seat the person that the chain read leaves out withdraws nobody, rather than passing as never raised', async () => {

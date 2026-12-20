@@ -1,0 +1,84 @@
+/** The upkeep's seal of the newest pay key to every seat owed it, from this seat's own wrap on the chain. */
+import { governedCallServiceThrough } from '../../../../packages/web-shared/src/governed-call-through-the-view.js';
+import { type ChainCall, NotHandedOver, ownSendOf } from '../../../../packages/web-shared/src/hand-over.js';
+import { type PayKeyWrap, payKeyWrappedHere } from '../../../../packages/web-shared/src/pay-key-wrapped-here.js';
+import { signerMaterialOf } from '../../../../packages/web-shared/src/private-state.js';
+import type { Hex } from '../../../../src/core/crypto.js';
+import { messageOf } from '../../../../src/core/what-was-thrown.js';
+import type { CompanyReach } from './company-reach.js';
+import type { StepContext } from './definition.js';
+import { ActionStopped } from './run.js';
+import type { watchedSteps } from './upkeep-watched.js';
+
+/* Each seal goes from the person's own wallet, its fee only paid, never handed to a service to send. */
+/** The person's own wallet's send of a call to the chain. @throws NotHandedOver when this wallet reaches none. */
+export const sentFromTheOwnWallet = (r: Pick<CompanyReach, 'handOver'>) => {
+  const over = r.handOver;
+  const send = ownSendOf(over);
+  if (over?.refused !== undefined || send === undefined)
+    throw new NotHandedOver(over?.refused ?? 'this wallet reaches no way to send the call itself. Nothing was sent.');
+  return send;
+};
+
+const sealedFromTheOwnWallet = (r: CompanyReach) => async (wrap: PayKeyWrap) => {
+  const send = sentFromTheOwnWallet(r);
+  const chain = await governedCallServiceThrough(r.stepView).callState(r.accountId);
+  const tx = await r.builder.sealToSeat({ account: r.account, material: signerMaterialOf(r.seat), wrap, chain });
+  const call: ChainCall = { kind: 'account-call', contract: r.account, circuit: 'sealToSeat' };
+  await send(tx, call);
+};
+
+/** Why a seat still holds no copy on the chain where no seal to it was refused here. */
+const NO_COPY_YET =
+  'no copy of it is on the chain yet; a signer holding a copy seals it to their own seat at their next seat action';
+
+/** What the sealing reads beyond the chain: keys held from changes of the key, the seats that seal to themselves, and
+ * whether every seat must hold a copy before the step is done (the carrier's, right after the change lands). */
+export interface PayKeySealing {
+  readonly held?: () => Promise<readonly Hex[]>;
+  readonly selfSealing?: () => Promise<ReadonlyMap<string, string>>;
+  readonly everySeat?: boolean;
+}
+
+/**
+ * Seals the newest pay key this seat holds to itself and each seat with no copy of its own; a seal not made, no key held,
+ * or with `everySeat` any seat still without a copy, leaves the upkeep partial and is named. True once every seat has one.
+ */
+export async function payKeySealedHere(
+  ctx: StepContext,
+  r: CompanyReach,
+  w: ReturnType<typeof watchedSteps>,
+  left: () => void,
+  o: PayKeySealing = {}
+): Promise<boolean> {
+  let all = false;
+  try {
+    const { pureCircuits } = await import('../../../../contracts/managed/contract/index.js');
+    const done = await payKeyWrappedHere({
+      account: r.account.toLowerCase() as Hex,
+      leaf: r.leaf.toLowerCase() as Hex,
+      wraps: async () =>
+        r.builder.payKeyWraps((await governedCallServiceThrough(r.stepView).callState(r.accountId)).accountState),
+      open: r.ownPayKey,
+      commitmentOf: (key) => pureCircuits.payKeyCommitmentOf(key),
+      sealed: sealedFromTheOwnWallet(r),
+      stops: (e) => e instanceof ActionStopped,
+      ...(o.held === undefined ? {} : { held: o.held }),
+      ...(o.selfSealing === undefined ? {} : { selfSealing: o.selfSealing })
+    });
+    all = done !== 'not-held' && done.unwrapped.length === 0;
+    const named = done === 'not-held' ? [] : o.everySeat === true ? done.unwrapped : done.notSealed.map((x) => x.leaf);
+    if (done === 'not-held' || named.length > 0) left();
+    if (done === 'not-held') ctx.show({ key: 'act.upkeep.left.pay-key-not-held' });
+    else if (named.length > 0) {
+      const why = new Map(done.notSealed.map((x) => [x.leaf, messageOf(x.why)] as const));
+      const seats = named.map((leaf) => `${leaf}: ${why.get(leaf) ?? NO_COPY_YET}`).join('; ');
+      ctx.show({ key: 'act.upkeep.left.pay-key-not-sealed', values: { seats } });
+    }
+  } catch (e) {
+    if (e instanceof ActionStopped) throw e;
+    left();
+  }
+  w.rethrow();
+  return all;
+}

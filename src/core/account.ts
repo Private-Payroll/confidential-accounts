@@ -1,6 +1,7 @@
 /** The company account: creating it, who may act on it, and opening what the service keeps of it. */
 import type { CompanyLabel } from 'midnight-identity/profile/company-label';
 import { readCompanyLabel } from 'midnight-identity/profile/company-label';
+import { fieldShaped } from 'midnight-identity/profile/field-key';
 
 import { RowTaken } from '../db/company-store/row-taken.js';
 import type { PostgresStore } from '../db/postgres-store.js';
@@ -8,8 +9,8 @@ import type { CompanyScopeOf, CompanyWriteScopeOf } from '../db/scopes.js';
 import type { SealedCompanyRecord } from '../midnight/sealed-record-wire.js';
 import { answerOpenedWith } from './answer-opened.js';
 import type { AssetId, LedgerForm } from './assets.js';
-import { keyOf, type KeysHeld, openedWithAnyKey } from './company-key.js';
-import { type Hex, newBlinding, newSigningKeypair, newSymmetricKey, newWrappingKeypair, wrapKey } from './crypto.js';
+import { companyKeyOfPayKey, keyOf, type KeysHeld, openedWithAnyKey } from './company-key.js';
+import { fromHex, type Hex, newBlinding, newSigningKeypair, newWrappingKeypair, toHex, wrapKey } from './crypto.js';
 import { type SignedSeatInvitation } from './invitation.js';
 import type { CommitmentScheme, Ledger, LedgerStatus } from './ledger.js';
 import { openRoster, ROSTER_ID, type RosterSecrets } from './roster-record.js';
@@ -217,7 +218,8 @@ export class AccountService {
     if (companyLabel !== undefined && companyLabel !== null && label === null) throw new NotACompanyLabel();
     if (label !== null && (await this.store.companyOfLabel(label)) !== null) throw new CompanyLabelTaken();
 
-    const viewingKey = newSymmetricKey();
+    const firstPayKey = toHex(fieldShaped(fromHex(newBlinding())));
+    const viewingKey = companyKeyOfPayKey(firstPayKey);
     const signers: Signer[] = [];
     const secrets: SignerSecrets[] = [];
     /* `Signer.leafCommitment` may be null on older signers and the ledger takes no null; these are all fresh. */
@@ -262,7 +264,7 @@ export class AccountService {
 
     /* On Midnight opening the account is the deploy; an account holds nothing, so only the entry log is committed. */
     const initialState: ShieldedState = { entries: [] };
-    const blinding = newStateBlinding();
+    const blinding = newStateBlinding((key) => this.commitments.assetBlindingOf(key), firstPayKey);
     await this.ledger.open(account.id, {
       signerLeaves: leaves,
       threshold,

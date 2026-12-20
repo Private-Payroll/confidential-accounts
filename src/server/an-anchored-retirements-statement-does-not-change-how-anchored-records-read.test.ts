@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { Hex } from '../core/crypto.js';
 import type { RecordsAsked } from '../midnight/records-held.js';
-import { companyRecordKey } from '../midnight/seat-directory.js';
+import { companyRecordKey, FILING_REFUSAL } from '../midnight/seat-directory.js';
 import { throughAView } from '../testing/anchor-doors-through-a-view.js';
 import { aRecordFiledBy, readCompany } from './a-company-of-two-seats.test-support.js';
 import {
@@ -118,7 +118,7 @@ describe("A RETIREMENT'S RECORDS-KEY STATEMENT IS READ FOR VERSIONS NOT YET ANCH
         true
       )
     ).toMatch(/has not attested the records key/u);
-    /* RED WHEN: the statement is not what decides it: the same unanchored version is believed once the seat counts as attested. */
+    /* RED WHEN: once the seat counts as attested, a version it never anchored is believed, though a retired seat files nothing more. */
     const attested: DirectoryHere = { ...notYet, another: new Set() };
     expect(
       judgeIn(attested)(
@@ -128,6 +128,6 @@ describe("A RETIREMENT'S RECORDS-KEY STATEMENT IS READ FOR VERSIONS NOT YET ANCH
         readSpending,
         true
       )
-    ).toBeNull();
+    ).toBe(FILING_REFUSAL['past-its-boundary']);
   }, 170_000);
 });

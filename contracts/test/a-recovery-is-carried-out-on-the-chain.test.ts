@@ -1,82 +1,45 @@
-/**
- * **A RECOVERY OF THE COMPANY'S RECORD ANCHOR, CARRIED OUT FROM A SIGNER'S
- * DEVICE AND APPLIED BY THE CHAIN: LANDED, OR BEATEN BY ANOTHER ANCHOR.**
- *
- * At the ledger's initial parameters a recovery's checks are over the budget of
- * its transaction's guaranteed section, so the call lands in the fallible one.
- * There a carrying out another anchor beats lands, pays its fee, writes nothing
- * and leaves the recovery open. The device reads that off the transaction - the
- * account's history at the indexer the person's own wallet names records every
- * call with its transaction's result - and says so; carried out again within
- * its window, it lands.
- *
- * What is real here:
- *   · the chain is the ledger's own state machine, applying each transaction as
- *     its own block, and its history is every call each block applied, with the
- *     state after it and whether its transaction succeeded in full, as the
- *     indexer records them;
- *   · the company account is the compiled account, deployed with this build's
- *     circuits and verifier keys;
- *   · every call - the raise, the approval, the anchors and the recovery - is
- *     built by the device's own builder, through the page's own worker client
- *     and the worker's own handler, and the device's own steps raise (the raise is
- *     the raiser's approval) and carry out the recovery; a second signer's
- *     approval is a separate approve call.
- *
- * **WHAT THIS DOES NOT SHOW, SAID HERE SO NOTHING RELIES ON IT:** no proof is
- * made (the ledger is told not to check proofs), no fee is balanced, and nothing
- * reaches a network; that a refused call in the fallible section pays its fee
- * is read from where it lands and the ledger's result type, not from a fee
- * paid. The device's own read of the company's records is a stand-in: it
- * stands at the first batch with the second's header given by nobody, as a
- * read of a header nobody kept does.
- *
- * The one to read first is "A CARRYING OUT ANOTHER ANCHOR BEATS".
- */
-import { beforeEach, describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
-import * as L from '@midnightntwrk/ledger-v9';
+/* A recovery of the company's record anchor carried out from a signer's device and applied by the chain: it lands,
+ * or, beaten by another anchor, lands in the fallible section having written nothing. No proof is made. */
+
 import * as runtime from '@midnight-ntwrk/compact-runtime';
 import { CompiledContract } from '@midnightntwrk/compact-js';
-import { callsTheProductBuilds } from './the-calls-the-product-builds.js';
+import * as L from '@midnightntwrk/ledger-v9';
 import { NodeZkConfigProvider } from '@midnightntwrk/midnight-js-node-zk-config-provider';
-import * as accountModule from '../managed/contract/index.js';
-import { witnesses, type AccountPrivateState } from '../src/witnesses.js';
-import {
-  privateStateFor,
-  leafOfDevice,
-  COMPANY_LABEL,
-  invitedAddressFor,
-  invitedAddressCommitmentOf
-} from './simulator.js';
-import { inviteeSeatCall } from './an-invitee-takes-the-seat.js';
-import { DEPLOYED_CIRCUITS } from '../../src/midnight/deferral.js';
-import { assetIdBytes, NO_ASSET } from '../../src/core/assets.js';
-import { commit, type Hex } from '../../src/core/crypto.js';
-import { EMPTY_HEAD } from '../../src/midnight/record-manifest.js';
-import { answerVaultAsk } from 'vaults-web-shared/vault-worker-entry.js';
-import {
-  vaultBuilderOver,
-  type AccountCallChainOnTheWire,
-  type VaultAnswer
-} from 'vaults-web-shared/vault-worker-client.js';
-import type { GovernanceOnTheWire, SignerMaterial } from 'vaults-web-shared/governed-call-builder.js';
 import { proposalFileRead, proposalFileText, raiseFromTheChain } from 'vaults-web-shared/governance-from-the-chain.js';
+import type {
+  GovernanceOnTheWire,
+  GovernedCallOrder,
+  SignerMaterial
+} from 'vaults-web-shared/governed-call-builder.js';
 import {
   approveRecoveryHere,
   carryOutRecoveryHere,
   raiseRecoveryHere,
-  RecoveryNotCarriedOut,
-  type RecoveryDoors
+  type RecoveryDoors,
+  RecoveryNotCarriedOut
 } from 'vaults-web-shared/records-recovered-here.js';
 import { treeKeptInMemory } from 'vaults-web-shared/tree-kept-here.js';
+import type { Provable } from 'vaults-web-shared/vault-proof-workers.js';
+import type { AccountCallChainOnTheWire } from 'vaults-web-shared/vault-worker-client.js';
+import { beforeEach, describe, expect, it } from 'vitest';
+
+import { assetIdBytes, NO_ASSET } from '../../src/core/assets.js';
+import { commit, type Hex } from '../../src/core/crypto.js';
+import { EMPTY_HEAD } from '../../src/midnight/record-manifest.js';
+import { workerDepsWith } from '../../src/testing/a-worker-built-with-only-what-a-test-hands-it.js';
 import { refusalForProven } from '../../src/wiring/proven-submission.js';
-import { ACCOUNT_KEYS, keysOnDisk } from './keys-on-disk.js';
+import * as accountModule from '../managed/contract/index.js';
+import { type AccountPrivateState, witnesses } from '../src/witnesses.js';
+import { type AnyTransaction, Chain } from './a-chain-of-one-transaction-a-block.js';
+import { aWorkerInThisProcess } from './a-vault-worker-in-this-process.js';
+import { inviteeSeatCall } from './an-invitee-takes-the-seat.js';
+import { ACCOUNT_KEYS, keysOnDisk, provingKeysHere } from './keys-on-disk.js';
+import { accountDeployOf, invitedAddressCommitmentOf, invitedAddressFor, privateStateFor } from './simulator.js';
+import { callsTheProductBuilds } from './the-calls-the-product-builds.js';
 
 const NET = 'undeployed';
 const hex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
 const b64 = (b: Uint8Array): string => Buffer.from(b).toString('base64');
-const circuits = (accountModule as any).pureCircuits;
 const INDEXER = { indexerUri: 'https://indexer.invalid/api', indexerWsUri: 'wss://indexer.invalid/ws' };
 const COMPANY_ID = 'acct_recovered_on_the_chain';
 
@@ -91,40 +54,23 @@ interface Step {
 }
 
 /** The circuits a transaction calls, as the ledger lays its intents out. */
-const callsIn = (tx: any): string[] => {
-  const out: string[] = [];
-  for (const intent of (tx.intents as Map<number, any>).values()) {
-    for (const a of intent.actions as any[]) {
-      if (a.entryPoint === undefined) continue;
-      out.push(a.entryPoint instanceof Uint8Array ? new TextDecoder().decode(a.entryPoint) : String(a.entryPoint));
-    }
-  }
-  return out;
-};
+const callsIn = (tx: AnyTransaction): string[] =>
+  [...(tx.intents?.values() ?? [])].flatMap((intent) =>
+    intent.actions.flatMap((a) =>
+      'entryPoint' in a
+        ? [a.entryPoint instanceof Uint8Array ? new TextDecoder().decode(a.entryPoint) : a.entryPoint]
+        : []
+    )
+  );
 
-/** The ledger's own state machine, one transaction per block, keeping the account's history as the indexer records it. */
-class Chain {
-  state: any = L.LedgerState.blank(NET);
+/** The ledger's own state machine, keeping the account's history as the indexer records it: each call with its
+ * transaction's result, a partly landed transaction included. */
+class ChainWithHistory extends Chain {
   height = 0;
   readonly steps: Step[] = [];
-  apply(tx: any, account?: string): { type: string; error: string } {
-    const s = new L.WellFormedStrictness();
-    s.enforceBalancing = false;
-    s.verifyNativeProofs = false;
-    s.verifyContractProofs = false;
-    s.enforceLimits = false;
-    s.verifySignatures = true;
-    const now = new Date();
-    const t = BigInt(Math.floor(now.getTime() / 1000));
-    const [next, result] = this.state.apply(
-      tx.wellFormed(this.state, s, now),
-      new L.TransactionContext(this.state, {
-        secondsSinceEpoch: t,
-        secondsSinceEpochErr: 30,
-        parentBlockHash: '00'.repeat(32),
-        lastBlockTime: t - 6n
-      })
-    );
+
+  applyBlock(tx: AnyTransaction, account?: string): { type: string; error: string } {
+    const { next, result, now } = this.nextBlock(tx);
     const type = String(result.type);
     if (type === 'success' || type === 'partialSuccess') {
       this.state = next.postBlockUpdate(now);
@@ -139,66 +85,44 @@ class Chain {
     }
     return { type, error: String(result.error ?? '') };
   }
-  contract(address: string): any {
-    return this.state.index(address);
-  }
 }
 
 /* The account's verifier keys, which only a full compile produces; the job that builds them runs this file by name. */
 const KEYS = keysOnDisk([ACCOUNT_KEYS]);
-if (!KEYS.ok) console.log(`  NOT CHECKED HERE: no recovery was carried out on the chain, because ${KEYS.why}`);
+const KEYS_ON_DISK = provingKeysHere(['account']);
+if (!KEYS_ON_DISK) console.log(`  NOT CHECKED HERE: no recovery was carried out on the chain, because ${KEYS.why}`);
 
-describe.skipIf(!KEYS.ok)(
+describe.skipIf(!KEYS_ON_DISK)(
   "A RECOVERY CARRIED OUT ON THE CHAIN FROM A SIGNER'S DEVICE [needs contracts/managed/keys; `npm run compact` builds them]",
   () => {
-    let chain: Chain;
+    let chain: ChainWithHistory;
     let company: string;
     let founder: AccountPrivateState;
     /** What the chain did with each transaction the service was handed, in order. */
-    let results: Array<{ circuits: string[]; type: string; error: string }>;
+    let results: { circuits: string[]; type: string; error: string }[];
     const accountZk = new NodeZkConfigProvider(new URL('../managed', import.meta.url).pathname);
-    const accountCompiled = CompiledContract.make('ConfidentialAccount', (accountModule as any).Contract).pipe(
-      CompiledContract.withWitnesses(witnesses as never)
+    const accountCompiled = CompiledContract.make('ConfidentialAccount', accountModule.Contract).pipe(
+      CompiledContract.withWitnesses(witnesses)
     );
     /* What the worker proves is handed back unproven: the chain here checks no proof. */
-    const client = vaultBuilderOver(
-      (() => {
-        const listeners: Array<(e: { data: unknown }) => void> = [];
-        const deps = async () => ({
-          ledger: L,
-          runtimeState: (runtime as any).ContractState,
+    const client = aWorkerInThisProcess(
+      async () =>
+        workerDepsWith({
           contracts: callsTheProductBuilds(),
           accountCompiled,
           accountZkConfig: accountZk,
-          accountPure: circuits,
-          accountLedger: (accountModule as any).ledger,
           accountTree: {
             StateBoundedMerkleTree: runtime.StateBoundedMerkleTree,
             CompactTypeBytes: runtime.CompactTypeBytes,
             CompactTypeMerkleTreeDigest: runtime.CompactTypeMerkleTreeDigest
           },
-          prove: async (unproven: any) => unproven,
+          prove: async (unproven: Provable) => unproven,
           /* The indexer the wallet names: the account's history as the chain applied it. */
           historyAt: () => ({
             latest: async () => chain.steps[chain.steps.length - 1]!.transaction,
             of: async () => [...chain.steps]
           })
-        });
-        return {
-          addEventListener: (_t: 'message', l: (e: { data: unknown }) => void) => {
-            listeners.push(l);
-          },
-          postMessage: (message: unknown) => {
-            void answerVaultAsk(deps as never, message as never).then(
-              (a: VaultAnswer) => listeners.forEach((l) => l({ data: a })),
-              (e: Error) =>
-                listeners.forEach((l) =>
-                  l({ data: { id: (message as { id: number }).id, ok: false, error: e.message } })
-                )
-            );
-          }
-        };
-      })(),
+        }),
       NET
     );
     const material = (s: AccountPrivateState): SignerMaterial => ({
@@ -216,7 +140,12 @@ describe.skipIf(!KEYS.ok)(
     const headNow = async () => (await onChain()).landed.at(-1)?.head ?? EMPTY_HEAD;
     /** What the device sent, read by the service's own reader and check. */
     const read = (tx: string) => {
-      const t = L.Transaction.deserialize('signature', 'pre-proof', 'pre-binding', Buffer.from(tx, 'base64'));
+      const t = L.Transaction.deserialize<L.SignatureEnabled, L.PreProof, L.PreBinding>(
+        'signature',
+        'pre-proof',
+        'pre-binding',
+        Buffer.from(tx, 'base64')
+      );
       const refusal = refusalForProven(t, company);
       if (refusal !== null) throw new Error(`the service refused it: ${refusal}`);
       return t;
@@ -224,7 +153,7 @@ describe.skipIf(!KEYS.ok)(
     /** The service sending what it is handed: applied by the chain as its own block. */
     const sent = (tx: string): void => {
       const t = read(tx);
-      const r = chain.apply(t, company);
+      const r = chain.applyBlock(t, company);
       results.push({ circuits: callsIn(t), ...r });
       if (r.type === 'failure') throw new Error(`the chain refused it: ${r.error}`);
     };
@@ -254,7 +183,7 @@ describe.skipIf(!KEYS.ok)(
       onChain,
       headers: treeKeptInMemory().headers,
       window: async () => null,
-      watch: { everyMs: 1000, withinMs: 3000, sleep: async () => {} }
+      watch: { everyMs: 1000, withinMs: 3000, sleep: () => Promise.resolve() }
     });
     /** A recovery raised from the founding seat's device, whose raise is that seat's approval (the chain counts 1 and the seat's own `approve` is refused): the file, handed over as text. */
     const raised = async (doors: RecoveryDoors) => {
@@ -266,22 +195,11 @@ describe.skipIf(!KEYS.ok)(
       (await client.roundsOnChain({ account: company, indexer: INDEXER, chainIds: [chainId] }))[chainId]!;
 
     beforeEach(async () => {
-      chain = new Chain();
+      chain = new ChainWithHistory(NET);
       results = [];
       founder = privateStateFor(1);
-      const init = await new (accountModule as any).Contract(witnesses).initialState(
-        runtime.createConstructorContext(founder, '0'.repeat(64)),
-        leafOfDevice(founder),
-        COMPANY_LABEL
-      );
-      const accountState = L.ContractState.deserialize(init.currentContractState.serialize());
-      for (const c of DEPLOYED_CIRCUITS) {
-        const op = new L.ContractOperation();
-        op.verifierKey = new Uint8Array(readFileSync(new URL(`../managed/keys/${c}.verifier`, import.meta.url)));
-        accountState.setOperation(c, op);
-      }
-      const deploy = new L.ContractDeploy(accountState);
-      const seeded = chain.apply(
+      const deploy = await accountDeployOf(founder);
+      const seeded = chain.applyBlock(
         L.Transaction.fromParts(
           NET,
           undefined,
@@ -329,7 +247,7 @@ describe.skipIf(!KEYS.ok)(
       expect((await onChain()).landed.at(-1)).toMatchObject({ head: done.head, anchorsInBlock: 1, recovered: true });
     });
 
-    it('A CARRYING OUT ANOTHER ANCHOR BEATS LANDS, WRITES NOTHING AND LEAVES THE RECOVERY OPEN; THE DEVICE READS IT OFF THE TRANSACTION AND SAYS SO, AND CARRIED OUT AGAIN IT LANDS', async () => {
+    it('A CARRYING OUT ANOTHER ANCHOR BEATS LANDS AND WRITES NOTHING; THE DEVICE READS IT OFF THE TRANSACTION AND SAYS THE RECOVERY IS VOID, AND CARRIED OUT AGAIN IT IS REFUSED BEFORE ANYTHING IS SENT', async () => {
       let beatOnce = true;
       /* Between the device building the recovery and the chain taking it, another anchor lands. */
       const doors = doorsWith({
@@ -348,21 +266,22 @@ describe.skipIf(!KEYS.ok)(
       );
       /* RED WHEN: the chain refuses the beaten recovery whole - then it would not be in the fallible section, and its fee not paid. */
       expect(results.at(-1)).toMatchObject({ circuits: ['recoverAnchor'], type: 'partialSuccess' });
-      /* RED WHEN: a beaten carrying out is believed carried out, or said as anything but another anchor first and the recovery still open. */
+      /* RED WHEN: a beaten carrying out is believed carried out, or said as anything but another anchor first and the recovery void. */
       expect(said).toBeInstanceOf(RecoveryNotCarriedOut);
-      expect((said as Error).message).toMatch(
-        /^another anchor of the company's records got there first, so this carrying out wrote nothing and its fee was paid\. The recovery is still open: carry it out again before /u
+      expect(said instanceof Error ? said.message : said).toMatch(
+        /^another anchor of the company's records got there first, so this carrying out wrote nothing and its fee was paid\. The head the recovery was raised on has moved, so it is void: raise it again and have it approved$/u
       );
       /* RED WHEN: the beaten call wrote anything - the head is the other anchor's, and the proposal still open, its refused call in the history. */
       const after = await standing(file.chainId);
       expect(after).toMatchObject({ held: 'open', approvals: 1, failedCalls: ['recoverAnchor'] });
       const beaten = await headNow();
-      /* Carried out again, within its window, from the head the chain holds now: it lands. */
-      const done = await carryOutRecoveryHere(doors, file);
-      expect(results.at(-1)).toEqual({ circuits: ['recoverAnchor'], type: 'success', error: '' });
-      expect(await headNow()).toBe(done.head);
-      expect(done.header.previous).toBe(beaten);
-      expect(await standing(file.chainId)).toMatchObject({ held: 'closed' });
+      const tried = results.length;
+      /* RED WHEN: a recovery raised on a head the chain has moved past is built and sent again, to be refused after its fee. */
+      await expect(carryOutRecoveryHere(doors, file)).rejects.toThrow(
+        /anchored again after this recovery was raised.*Nothing was built or sent\. Raise the recovery again/su
+      );
+      expect(results).toHaveLength(tried);
+      expect(await headNow()).toBe(beaten);
     });
 
     it("A RECOVERY SHORT OF THE APPROVALS THE ACCOUNT ASKS - ITS POLICY BAR ABOVE ITS THRESHOLD - IS REFUSED AS IT IS BUILT, IN THE ACCOUNT'S OWN WORDS, AND NOTHING IS KEPT OR SENT; A SECOND SIGNER'S APPROVAL THEN MEETS THE BAR AND IT IS CARRIED OUT", async () => {
@@ -372,7 +291,10 @@ describe.skipIf(!KEYS.ok)(
         }
       });
       /** One governance change raised from the founding seat's device (the raise is its approval), then carried out by `order`. */
-      const governed = async (change: GovernanceOnTheWire, carry: (proposal: string, proposalSalt: string) => any) => {
+      const governed = async (
+        change: GovernanceOnTheWire,
+        carry: (proposal: string, proposalSalt: string) => GovernedCallOrder
+      ) => {
         const { file: f } = await raiseFromTheChain(doors, { change, summary: 'a change' });
         const identity = await client.proposalIdentity(change, f.salt);
         const { tx } = await client.governedCall({

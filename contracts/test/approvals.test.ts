@@ -2,18 +2,20 @@
  * Raising a proposal counts as its raiser's approval, once, when the raiser may approve it; the
  * words a raiser is shown say which.
  */
-import { describe, it, expect } from 'vitest';
-import { isApproved, stillNeeded, describeApprovals, proposerReminder } from '../../src/midnight/approvals.js';
-import { AccountSimulator, privateStateFor, change, type Change, payoutTreeOf } from './simulator.js';
+import { describe, expect, it } from 'vitest';
+
+import { notEnoughApprovalsYet } from '../../packages/web-shared/src/proposal-approved-on-device.js';
+import { fromHex, toHex } from '../../src/core/crypto.js';
+import { describeApprovals, isApproved, proposerReminder, stillNeeded } from '../../src/midnight/approvals.js';
 import { pureCircuits } from '../managed/contract/index.js';
-import { toHex, fromHex } from '../../src/core/crypto.js';
+import { AccountSimulator, type Change, change, payoutTreeOf, privateStateFor } from './simulator.js';
 
 const A = privateStateFor(1);
 const B = privateStateFor(2);
 const PAYROLL = new Uint8Array(32).fill(0xa1);
 const carrying = (sim: AccountSimulator, d: ReturnType<typeof privateStateFor>, c: Change) => sim.applying(d, c);
-const nullifiers = (sim: AccountSimulator): string[] =>
-  [...(sim.ledger.approvals as unknown as Iterable<Uint8Array>)].map((n) => toHex(n));
+const nullifiers = (sim: AccountSimulator, id: Uint8Array): string[] =>
+  sim.ledger.approvals.member(id) ? [...sim.ledger.approvals.lookup(id)].map((n) => toHex(n)) : [];
 
 describe("a raise counts as its raiser's approval", () => {
   it("THE CHAIN AGREES: raising a run or a governance proposal counts its raiser's approval, once", async () => {
@@ -25,7 +27,6 @@ describe("a raise counts as its raiser's approval", () => {
     const from = 1_799_996_400n;
     const until = 1_800_003_600n;
 
-    const before = nullifiers(sim);
     await sim.as(carrying(sim, A, c)).proposeRun({
       root: fromHex(tree.root),
       payees: tree.payees,
@@ -41,7 +42,7 @@ describe("a raise counts as its raiser's approval", () => {
     /* RED WHEN `propose` writes a count of nought for a raiser who may approve. */
     expect(sim.approvalsFor(id)).toBe(1n);
     /* RED WHEN the raise counts its raiser without burning the raiser's approval: A could then approve again. */
-    expect(nullifiers(sim).filter((n) => !before.includes(n))).toHaveLength(1);
+    expect(nullifiers(sim, id)).toHaveLength(1);
     await expect(sim.as(carrying(sim, A, c)).approve(id)).rejects.toThrow(/you have already approved this proposal/);
     expect(sim.approvalsFor(id)).toBe(1n);
     await sim.as(carrying(sim, B, c)).approve(id);
@@ -62,14 +63,14 @@ describe("a raise counts as its raiser's approval", () => {
     await sim.as(carrying(sim, A, g)).propose(payload);
     const id = sim.proposalId(payload, g.salt);
     /* RED WHEN the marker a device computes is not the one the raise writes: a raiser would be told to approve again. */
-    expect(nullifiers(sim)).toContain(markerOf(A, id));
+    expect(nullifiers(sim, id)).toContain(markerOf(A, id));
     /* RED WHEN the marker is not tied to the seat: B would read A's approval as its own and never approve. */
-    expect(nullifiers(sim)).not.toContain(markerOf(B, id));
+    expect(nullifiers(sim, id)).not.toContain(markerOf(B, id));
     await sim.as(carrying(sim, B, g)).approve(id);
     /* RED WHEN the marker a device computes is not the one `approve` writes. */
-    expect(nullifiers(sim)).toContain(markerOf(B, id));
+    expect(nullifiers(sim, id)).toContain(markerOf(B, id));
     /* RED WHEN the marker is not tied to the account: the same seat's approval elsewhere would read as approved here. */
-    expect(nullifiers(sim)).not.toContain(
+    expect(nullifiers(sim, id)).not.toContain(
       toHex(pureCircuits.approvalNullifierOf(B.secretKey, new Uint8Array(32).fill(7), id))
     );
   });
@@ -91,13 +92,23 @@ describe("a raise counts as its raiser's approval", () => {
     const payload = pureCircuits.adoptVaultPayload(PAYROLL);
     await sim.as(carrying(sim, A, c)).propose(payload);
     const id = sim.proposalId(payload, c.salt);
-    await expect(sim.as(carrying(sim, A, c)).adopt(PAYROLL, id)).rejects.toThrow(/not enough approvals yet/);
+    const short = await sim
+      .as(carrying(sim, A, c))
+      .adopt(PAYROLL, id)
+      .then(
+        () => undefined,
+        (e: unknown) => e
+      );
+    /* RED WHEN: the device no longer knows the contract's refusal for want of approvals, under whatever wraps it. */
+    expect(notEnoughApprovalsYet(new Error('the call was not built', { cause: short }))).toBe(true);
+    /* RED WHEN: the device reads the words on any error as that refusal, though no contract said them. */
+    expect(notEnoughApprovalsYet(new Error(short instanceof Error ? short.message : 'no refusal'))).toBe(false);
     await sim.as(carrying(sim, B, c)).approve(id);
     await sim.as(carrying(sim, A, c)).adopt(PAYROLL, id);
     expect(sim.adopted(PAYROLL)).toBe(true);
   });
 
-  it('A WITHDRAWN PROPOSAL WITH A FIXED SALT IS RAISED AGAIN BY ITS RAISER, AND COUNTS THEM ONCE MORE', async () => {
+  it('A WITHDRAWN PROPOSAL WITH A FIXED SALT IS RAISED AGAIN BY ITS RAISER, COUNTING THEM ONCE MORE AND NO EARLIER APPROVAL', async () => {
     const sim = await AccountSimulator.liveAccount([A, B], 2n);
     const c = change(0n, 95);
     const payload = pureCircuits.adoptVaultPayload(PAYROLL);
@@ -106,14 +117,16 @@ describe("a raise counts as its raiser's approval", () => {
     await sim.as(carrying(sim, B, c)).approve(id);
     await sim.as(carrying(sim, A, c)).cancel(id);
     expect(sim.isOpen(id)).toBe(false);
-    /* The same payload under the same salt is the same id, and A's approval nullifier is already in the set. */
-    /* RED WHEN the raise refuses a raiser whose nullifier is already there. */
+    /* RED WHEN the withdrawal leaves the proposal's approvals behind: B's earlier approval would still count. */
+    expect(sim.ledger.approvals.member(id)).toBe(false);
     await sim.as(carrying(sim, A, c)).propose(payload);
     expect(sim.isOpen(id)).toBe(true);
     expect(sim.approvalsFor(id)).toBe(1n);
-    /* B approved the first time; that approval is burned too, so a signer who has not approved carries it. */
-    await expect(sim.as(carrying(sim, B, c)).approve(id)).rejects.toThrow(/you have already approved this proposal/);
     await expect(sim.as(carrying(sim, A, c)).adopt(PAYROLL, id)).rejects.toThrow(/not enough approvals yet/);
+    /* RED WHEN B's approval of the withdrawn raise still stands against the new one. */
+    await sim.as(carrying(sim, B, c)).approve(id);
+    await sim.as(carrying(sim, A, c)).adopt(PAYROLL, id);
+    expect(sim.adopted(PAYROLL)).toBe(true);
   });
 
   it('never renders a count without its threshold', () => {

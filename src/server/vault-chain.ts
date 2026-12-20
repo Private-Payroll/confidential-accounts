@@ -1,10 +1,9 @@
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { ContractState } from '@midnight-ntwrk/compact-runtime';
-import { asContractAddress } from '@midnightntwrk/midnight-js-types';
 import { vaultsInAccountState } from 'midnight-identity/profile/account-state';
 import { buildCreationInsert } from 'midnight-identity/profile/contract-keys';
+import { newestManifestOf, type ReleasedContract } from 'midnight-identity/wallet/released-versions';
 
 import { contractCallsOf } from '../../packages/web-shared/src/contract-call-built.js';
 import {
@@ -13,12 +12,12 @@ import {
   atOneBlockOver,
   payoutChainOf
 } from '../../packages/web-shared/src/one-block-read.js';
-import type { Hex } from '../core/crypto.js';
+import { fromHex, type Hex } from '../core/crypto.js';
 import type { AccountOpeningRecord } from '../core/types.js';
 import { buildCommitteeChange, type PlaceSignature } from '../midnight/company-authority.js';
 import { asThisRuntimeReadsIt, contractStateAt } from '../midnight/contract-state-at.js';
-import { CREATION_STEPS, DEPLOYED_CIRCUITS } from '../midnight/deferral.js';
-import { vaultOutputHistoryFrom } from '../midnight/deposit-nonce.js';
+import { CREATION_STEPS, DEPLOYED_CIRCUITS, FIRST_STEP_CIRCUITS } from '../midnight/deferral.js';
+import { foundingSealIn } from '../midnight/founding-seal.js';
 import { heldStateFromTheStart } from '../midnight/held-from-the-start.js';
 import type { AuthorityRead } from '../midnight/ledger.js';
 import { PAIR_NETWORK } from '../midnight/network.js';
@@ -29,13 +28,13 @@ import {
   transactionThatCreatedOutput
 } from '../midnight/note-index.js';
 import type { MaintenanceAuthorityChoice } from '../midnight/partial-contract.js';
-import { payKeyCommitmentIn } from '../midnight/pay-key-round.js';
 import { publicDataProviderAt } from '../midnight/providers.js';
 import { isSignatureKind } from '../midnight/signature-kind.js';
+import { startingLedgerFrom } from '../midnight/vault-circuits.js';
 import type { Committee } from '../midnight/vault-committee.js';
 import { VAULT_CIRCUITS } from '../midnight/vault-contract.js';
 import { assertVaultLedgerIsThisBuilds } from '../midnight/vault-ledger-shape.js';
-import { startingLedgerFrom } from '../wiring/vault-submission.js';
+import { vaultOutputHistoryFrom } from '../midnight/vault-output-history.js';
 import type { VaultChain } from './company-vaults.js';
 
 /** A state the chain served, as bytes: it is outside input, so it is checked before anything reads it. */
@@ -64,9 +63,10 @@ const hex = (bytes: Uint8Array): Hex => Array.from(bytes, (b) => b.toString(16).
 
 /** What the company-vault routes read from the indexer this deployment names, each vault state read through its compiled ledger. */
 export async function vaultChainFromTheIndexer(indexer: { url: string; wsUrl: string }): Promise<VaultChain> {
-  const [provider, vault] = await Promise.all([
+  const [provider, vault, accountContract] = await Promise.all([
     publicDataProviderAt({ indexerUrl: indexer.url, indexerWsUrl: indexer.wsUrl }),
-    import('../../contracts/managed-vault/contract/index.js')
+    import('../../contracts/managed-vault/contract/index.js'),
+    import('../../contracts/managed/contract/index.js')
   ]);
   const events = indexerNoteEvents(indexer.url);
   const readLedger = (state: unknown) => vault.ledger(asRuntime(state).data);
@@ -76,19 +76,18 @@ export async function vaultChainFromTheIndexer(indexer: { url: string; wsUrl: st
     /* Decoded with this build's runtime: the provider serves bytes with the era that wrote them, and the authority is read off the decoded state. */
     contractState: async (address) => contractStateAt(provider, address),
     serialize: servedStateBytes,
-    accountVaults: async (account) => {
-      let state: { serialize(): Uint8Array } | null | undefined;
+    accountVaults: async (address) => {
+      let state: ContractState | null;
       try {
-        state = (await provider.queryContractState(asContractAddress(account)))?.contractState;
+        state = await contractStateAt(provider, address);
       } catch (e) {
         throw new Error(
           `the chain could not be asked which vaults the company's account lists: ${e instanceof Error ? e.message : String(e)}`,
           { cause: e }
         );
       }
-      if (state === null || state === undefined)
-        throw new Error("the chain does not hold the company's account, so it lists no vaults.");
-      return vaultsInAccountState(state.serialize());
+      if (state === null) throw new Error("the chain does not hold the company's account, so it lists no vaults.");
+      return vaultsInAccountState(accountContract.ledger(state.data));
     },
     notesOf: (state) => [...readLedger(state).notes].map(hex),
     /* The gate the vault client reads the same notes behind, over the state as the reader above takes it. */
@@ -97,7 +96,7 @@ export async function vaultChainFromTheIndexer(indexer: { url: string; wsUrl: st
       const ledger = readLedger(state);
       if (!(ledger.account.bytes instanceof Uint8Array) || ledger.account.bytes.length !== 32)
         throw new Error("not a vault's state");
-      return startingLedgerFrom(ledger, vault.pureCircuits.copiesWrittenKey());
+      return startingLedgerFrom(ledger);
     },
     everCreated: (address) => history.everCreated(address),
     /* One block for both contracts: the vault's call reads the account in the same circuit, and the chain keeps only a window of
@@ -119,31 +118,37 @@ export async function vaultChainFromTheIndexer(indexer: { url: string; wsUrl: st
   };
 }
 
+/** Reads a compiled contract's verifier keys through its manifest, pinned to the newest release's when that names one. */
+function verifierKeyReader(dir: string, contract: ReleasedContract): (circuit: string) => Promise<Uint8Array> {
+  const zk = import('@midnightntwrk/midnight-js-node-zk-config-provider').then(
+    ({ NodeZkConfigProvider }) =>
+      new NodeZkConfigProvider<string>(dir, { expectedManifestHash: newestManifestOf(contract) })
+  );
+  return async (circuit) => new Uint8Array(await (await zk).getVerifierKey(circuit));
+}
+
 /** Every vault circuit's verifying key, read once from this build's own artefacts. */
 export function vaultVerifierKeysIn(root: string): () => Promise<ReadonlyMap<string, Uint8Array>> {
+  const key = verifierKeyReader(join(root, 'contracts', 'managed-vault'), 'vault');
   let read: Map<string, Uint8Array> | null = null;
   return async () => {
     read ??= new Map(
-      VAULT_CIRCUITS.map((c) => [
-        c,
-        new Uint8Array(readFileSync(join(root, 'contracts', 'managed-vault', 'keys', `${c}.verifier`)))
-      ])
+      await Promise.all(VAULT_CIRCUITS.map(async (c): Promise<[string, Uint8Array]> => [c, await key(c)]))
     );
     return read;
   };
 }
 
-/** Every circuit the company account deploys, and its verifying key, read once from this build's own artefacts. */
-export function accountVerifierKeysIn(root: string): () => Promise<ReadonlyMap<string, Uint8Array>> {
-  let read: Map<string, Uint8Array> | null = null;
-  return async () => {
-    read ??= new Map(
-      DEPLOYED_CIRCUITS.map((c) => [
-        c,
-        new Uint8Array(readFileSync(join(root, 'contracts', 'managed', 'keys', `${c}.verifier`)))
-      ])
-    );
-    return read;
+/** The company account's verifying keys for `circuits` (its creation's unless named), each read once from this build's
+ * own artefacts, so a plug-in's key is read only for a company that holds the plug-ins. */
+export function accountVerifierKeysIn(
+  root: string
+): (circuits?: readonly string[]) => Promise<ReadonlyMap<string, Uint8Array>> {
+  const key = verifierKeyReader(join(root, 'contracts', 'managed'), 'account');
+  const read = new Map<string, Uint8Array>();
+  return async (circuits = DEPLOYED_CIRCUITS) => {
+    for (const c of circuits) if (!read.has(c)) read.set(c, await key(c));
+    return new Map(circuits.map((c): [string, Uint8Array] => [c, read.get(c)!]));
   };
 }
 
@@ -154,7 +159,7 @@ export function accountVerifierKeysIn(root: string): () => Promise<ReadonlyMap<s
 export function accountCreationExpectationsIn(root: string) {
   const keysOf = accountVerifierKeysIn(root);
   const loaded = (async () => {
-    const [L, runtime, contracts, compactJs, account, witnessesModule, zk, labels, types, providers, modules] =
+    const [L, runtime, contracts, compactJs, account, witnessesModule, zk, start, types, providers, modules] =
       await Promise.all([
         import('@midnightntwrk/ledger-v9'),
         import('@midnight-ntwrk/compact-runtime'),
@@ -163,7 +168,7 @@ export function accountCreationExpectationsIn(root: string) {
         import('../../contracts/managed/contract/index.js'),
         import('../../contracts/src/witnesses.js'),
         import('@midnightntwrk/midnight-js-node-zk-config-provider'),
-        import('midnight-identity/profile/company-label'),
+        import('../../packages/web-shared/src/account-start.js'),
         import('@midnightntwrk/midnight-js-types'),
         import('../midnight/providers.js'),
         import('../midnight/contract-modules.js')
@@ -172,7 +177,7 @@ export function accountCreationExpectationsIn(root: string) {
     return {
       L,
       runtime,
-      labels,
+      start,
       account,
       contracts: contractCallsOf({
         contracts,
@@ -185,7 +190,9 @@ export function accountCreationExpectationsIn(root: string) {
       compiled: CompiledContract.make('ConfidentialAccount', account.Contract).pipe(
         CompiledContract.withWitnesses(witnessesModule.witnesses)
       ),
-      zkConfig: new zk.NodeZkConfigProvider(join(root, 'contracts', 'managed'))
+      zkConfig: new zk.NodeZkConfigProvider(join(root, 'contracts', 'managed'), {
+        expectedManifestHash: newestManifestOf('account')
+      })
     };
   })();
   loaded.catch(() => {
@@ -194,16 +201,17 @@ export function accountCreationExpectationsIn(root: string) {
   return {
     async stateOf(opening: AccountOpeningRecord): Promise<Uint8Array> {
       const d = await loaded;
-      const label = d.labels.readCompanyLabel(opening.companyLabel);
-      if (label === null) throw new Error('the label recorded for this company is not one.');
-      const leaf = Uint8Array.from(opening.foundingLeaf.match(/../gu) ?? [], (x) => Number.parseInt(x, 16));
       const state = await heldStateFromTheStart(
         { ledger: d.L, runtimeState: d.runtime.ContractState, contracts: d.contracts, network: PAIR_NETWORK },
         {
           compiled: d.compiled,
           zkConfig: d.zkConfig,
-          args: [leaf, d.labels.companyLabelBytes(label)],
-          circuits: CREATION_STEPS.first,
+          args: d.start.accountConstructorArgs({
+            foundingLeaf: opening.foundingLeaf,
+            label: opening.companyLabel,
+            payKeyCommitment: opening.payKeyCommitment
+          }),
+          circuits: FIRST_STEP_CIRCUITS,
           holders: {
             committee: [{ tag: opening.foundingKey.tag, value: opening.foundingKey.value.toLowerCase() }],
             threshold: 1
@@ -214,23 +222,24 @@ export function accountCreationExpectationsIn(root: string) {
     },
     async firstKeys(): Promise<ReadonlyMap<string, Uint8Array>> {
       const all = await keysOf();
-      return new Map(CREATION_STEPS.first.map((c): [string, Uint8Array] => [c, keyOf(all, c)]));
+      return new Map(FIRST_STEP_CIRCUITS.map((c): [string, Uint8Array] => [c, keyOf(all, c)]));
     },
-    async allKeys(): Promise<ReadonlyMap<string, Uint8Array>> {
-      return keysOf();
+    async allKeys(circuits: readonly string[]): Promise<ReadonlyMap<string, Uint8Array>> {
+      return keysOf(circuits);
     },
-    async payKeyCommitment(state: unknown): Promise<string | null> {
+    async foundingSealed(state: unknown, foundingLeaf: string): Promise<boolean> {
       const { account } = await loaded;
-      return payKeyCommitmentIn(account.pureCircuits, account.ledger(asRuntime(state).data).signerRoles);
+      const fields = account.ledger(asRuntime(state).data);
+      return foundingSealIn(fields, fromHex(foundingLeaf), account.pureCircuits.retiredSeatKeyOf).sealed;
     },
-    async insertDataToSign(account: string): Promise<Uint8Array> {
+    async insertDataToSign(account: string, step: number): Promise<Uint8Array> {
       const d = await loaded;
       const all = await keysOf();
       const { update } = buildCreationInsert(d.L, {
         address: account,
-        counter: 0n,
-        onChain: CREATION_STEPS.first,
-        keys: new Map(CREATION_STEPS.second.map((c): [string, Uint8Array] => [c, keyOf(all, c)])),
+        step,
+        onChain: CREATION_STEPS.slice(0, step).flat(),
+        keys: new Map((CREATION_STEPS[step] ?? []).map((c): [string, Uint8Array] => [c, keyOf(all, c)])),
         steps: CREATION_STEPS
       });
       return update.dataToSign;

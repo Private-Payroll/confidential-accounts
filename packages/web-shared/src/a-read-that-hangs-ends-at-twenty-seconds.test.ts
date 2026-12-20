@@ -5,7 +5,8 @@ import { ReadRanOutOfTime, SERVICE_READ_BOUND_MS } from './read-bound.js';
 import { manifestServiceOf, serviceSource, treeServiceOf } from './records-source.js';
 import * as transport from './service-transport.js';
 import { accountPresenceAt } from './vault-on-chain-here.js';
-import { ASK_STARTED, vaultBuilderOver } from './vault-worker-client.js';
+import { ASK_STARTED } from './vault-worker-ask.js';
+import { vaultBuilderOver } from './vault-worker-client.js';
 
 // A read that never answers ends at twenty seconds, with words, and is aborted; a send is never cut short.
 // RED WHEN: a read ends before or after twenty seconds, ends unaborted or without words saying what did not answer; or a send ends at twenty seconds.
@@ -164,15 +165,11 @@ describe('sends', () => {
     expect(signals).toEqual([undefined]);
   });
 
-  it('a creation send and a vault deploy by the worker do not end at twenty seconds', async () => {
+  it('a vault deploy by the worker does not end at twenty seconds', async () => {
     const worker = { postMessage: () => undefined, addEventListener: () => undefined };
     const client = vaultBuilderOver(worker, 'undeployed');
     const deploy = settle(client.deploy('bb'));
-    const created = settle(
-      client.accountDeploy!({ foundingLeaf: 'a', label: 'b', foundingKey: { tag: 't', value: 'v' } })
-    );
     await vi.advanceTimersByTimeAsync(SERVICE_READ_BOUND_MS * 5);
     expect(deploy.done).toBe(false);
-    expect(created.done).toBe(false);
   });
 });

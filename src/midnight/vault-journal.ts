@@ -1,17 +1,10 @@
-/** The attempt journals: what is written down before a vault's money moves, so a note the chain makes before the
- * pool is written is never left without a name, and how a rebuild reads them back over any store. */
+/** The attempt journals: what is written down before a vault's money moves, and how a rebuild reads the payment
+ * journal back over any store. A deposit's line is shown to the person, never read by a rebuild. */
 import { z } from 'zod';
 
 import type { Hex } from '../core/crypto.js';
-import {
-  DEPOSIT_CLAIM_LIVE_MS,
-  type DepositMoney,
-  depositNonceAt,
-  type DepositNonceKey,
-  DepositSlotTaken
-} from './deposit-nonce.js';
 import type { VaultCoin } from './vault-coins.js';
-import type { DepositAttempt, DepositJournal, PaymentAttempt, PaymentJournal } from './vault-ledger.js';
+import type { DepositAttempt, DepositJournal, PaymentAttempt, PaymentJournal } from './vault-journals.js';
 import {
   assertNoSignerWouldLoseAccess,
   type FiledPoolVersion,
@@ -24,7 +17,7 @@ import {
   type SealedPoolStore,
   sealPool
 } from './vault-pool.js';
-import type { AttemptedVaultCalls } from './vault-recovery.js';
+import type { AttemptedVaultCalls } from './vault-pool-reconciled.js';
 
 /** One signer who can open a sealed record here. */
 export interface JournalOpener {
@@ -139,10 +132,7 @@ export class SealedJournal<K extends JournalKind, Line> {
   async append(
     vaultAddress: string,
     lineAt: (version: number) => Line,
-    what: 'deposit' | 'payment',
-    /** Asked of the lines as filed on every attempt, those that read and those that do not: an error it answers stops
-     * the append, and nothing is written. */
-    refuse?: (lines: readonly Line[], unread: readonly unknown[]) => Error | null
+    what: 'deposit' | 'payment'
   ): Promise<{ line: Line; version: number }> {
     if (vaultAddress !== this.vault) {
       throw new Error(
@@ -162,9 +152,6 @@ export class SealedJournal<K extends JournalKind, Line> {
         to.map((s) => s.id),
         this.page.called
       );
-      const read = this.read(now.lines);
-      const refused = refuse?.(read.lines, read.unread) ?? null;
-      if (refused !== null) throw refused;
       passedOverAbove(this.store, this.vault, this.page.record, now.version);
       const version = now.version + 1;
       const line = lineAt(version);
@@ -285,8 +272,7 @@ const namesNonce = (line: unknown, nonce: string): line is object =>
   typeof line.nonce === 'string' &&
   line.nonce.toLowerCase() === nonce.toLowerCase();
 
-/** The deposit journal a ledger is handed, over any store. Its claim derives the nonce from the vault's deposit
- * nonce key, the coin and the slot, so no caller supplies a nonce the vault's secret cannot name again. */
+/** The deposit journal a ledger is handed, over any store: it files the coin the caller chose, before the call. */
 export class DepositJournalInStore implements DepositJournal {
   private readonly journal: SealedJournal<'deposit-journal', DepositLine>;
 
@@ -296,8 +282,6 @@ export class DepositJournalInStore implements DepositJournal {
     me: JournalOpener,
     /** Everybody who must be able to open what this writes: the pool's signers. */
     signers: () => Promise<readonly PoolSigner[]>,
-    /** The key this vault's deposit nonces are derived from. */
-    private readonly nonces: DepositNonceKey,
     /** Called once the line is stored, before the ledger calls the contract. */
     private readonly written: () => void = () => undefined
   ) {
@@ -309,38 +293,8 @@ export class DepositJournalInStore implements DepositJournal {
     return { attempts: now.lines, version: now.version, passedOver: now.passedOver };
   }
 
-  nonceAt(_vaultAddress: string, money: DepositMoney, slot: number): Hex {
-    return depositNonceAt(this.nonces, money, slot);
-  }
-
-  /** A slot claimed within `DEPOSIT_CLAIM_LIVE_MS` and not ended, or named by a line that does not read, refuses with
-   * `DepositSlotTaken`, read again after each lost race, so two devices depositing at once take different slots. */
-  async claim(vaultAddress: string, money: DepositMoney, slot: number, attemptedAt: string): Promise<DepositAttempt> {
-    const nonce = depositNonceAt(this.nonces, money, slot);
-    const at = Date.parse(attemptedAt);
-    const { line } = await this.journal.append(
-      vaultAddress,
-      () => ({
-        nonce,
-        token: money.token,
-        value: money.value,
-        attemptedAt
-      }),
-      'deposit',
-      (lines, unread) => {
-        /* A line naming this slot's nonce that does not read may be a live claim on it, so the slot counts as taken. */
-        if (unread.some((l) => namesNonce(l, nonce))) return new DepositSlotTaken(slot);
-        const recent = lines.some(
-          (l) =>
-            l.nonce.toLowerCase() === nonce.toLowerCase() &&
-            l.token.toLowerCase() === money.token.toLowerCase() &&
-            l.value === money.value &&
-            l.ended !== true &&
-            !(at - Date.parse(l.attemptedAt) >= DEPOSIT_CLAIM_LIVE_MS)
-        );
-        return recent ? new DepositSlotTaken(slot) : null;
-      }
-    );
+  async file(vaultAddress: string, coin: Readonly<VaultCoin>, attemptedAt: string): Promise<DepositAttempt> {
+    const { line } = await this.journal.append(vaultAddress, () => ({ ...coin, attemptedAt }), 'deposit');
     this.written();
     return { coin: { nonce: line.nonce, token: line.token, value: line.value }, attemptedAt: line.attemptedAt };
   }
@@ -403,9 +357,8 @@ export const stepOfLine = (line: {
   ...(line.step === 'merge' ? { merge: true } : {})
 });
 
-/** A journal version or line a read skipped, and why: said to the person, never taken as nothing. */
+/** A payment journal version or line a read skipped, and why: said to the person, never taken as nothing. */
 export interface JournalLineUnread {
-  readonly record: 'deposit-journal' | 'payment-journal';
   readonly version: number;
   readonly why: string;
 }
@@ -418,73 +371,46 @@ const lineText = (line: unknown): string => {
   }
 };
 
-/** Everything the journals say was attempted against one vault, the union of the lines of every filed version, in
- * the shape the rebuild takes. A version or line that does not read is named in `unread`, never dropped silently. */
+/** Everything the payment journal says was attempted against one vault, the union of the lines of every filed version,
+ * in the shape the rebuild takes. A version or line that does not read is named in `unread`, never dropped silently. */
 export const attemptsFromJournalVersions = (input: {
-  deposits: readonly (FiledPoolVersion | PassedOverVersion)[];
   payments: readonly (FiledPoolVersion | PassedOverVersion)[];
   opener: JournalOpener;
   /** `accept` only for versions read from a store that kept records before they were labelled. */
   unlabelled?: 'accept' | 'refuse';
 }): AttemptedVaultCalls & {
-  versionsRead: { deposits: number; payments: number };
-  passedOver: { deposits: number; payments: number };
+  versionsRead: number;
+  passedOver: number;
   unread: readonly JournalLineUnread[];
 } => {
   const unread: JournalLineUnread[] = [];
   const saidAlready = new Set<string>();
-  const say = (record: JournalLineUnread['record'], version: number, why: string, line?: unknown): void => {
-    const key = line === undefined ? `${record}:${version}:${why}` : `${record}:${lineText(line)}`;
+  const say = (version: number, why: string, line?: unknown): void => {
+    const key = line === undefined ? `${version}:${why}` : lineText(line);
     if (saidAlready.has(key)) return;
     saidAlready.add(key);
-    unread.push({ record, version, why });
+    unread.push({ version, why });
   };
-  const open = <K extends JournalKind>(
-    filed: readonly (FiledPoolVersion | PassedOverVersion)[],
-    page: Pick<JournalPage<K, unknown>, 'record' | 'linesOf'>
-  ): { version: number; lines: readonly unknown[] }[] => {
-    const pages: { version: number; lines: readonly unknown[] }[] = [];
-    for (const v of filed) {
-      if (v.neverEntered === true) continue;
-      try {
-        const opened = openPool(v.sealed, input.opener.id, input.opener.wrappingSecret, {
-          record: page.record,
-          unlabelled: input.unlabelled ?? 'refuse'
-        });
-        pages.push({ version: v.version, lines: page.linesOf(opened) });
-      } catch (e) {
-        say(page.record, v.version, e instanceof Error ? e.message : String(e));
-      }
-    }
-    return pages;
-  };
-
-  const depositPages = open(input.deposits, DEPOSIT_JOURNAL_PAGE);
-  const deposits = new Map<string, VaultCoin>();
-  for (const page of depositPages) {
-    for (const line of page.lines) {
-      const read = sealedCoin.safeParse(line);
-      if (!read.success) {
-        say(
-          'deposit-journal',
-          page.version,
-          'a deposit journal line is not a coin (nonce, token, value), so it is not read',
-          line
-        );
-        continue;
-      }
-      deposits.set(noteKey(read.data), read.data);
+  const pages: { version: number; lines: readonly unknown[] }[] = [];
+  for (const v of input.payments) {
+    if (v.neverEntered === true) continue;
+    try {
+      const opened = openPool(v.sealed, input.opener.id, input.opener.wrappingSecret, {
+        record: PAYMENT_JOURNAL_PAGE.record,
+        unlabelled: input.unlabelled ?? 'refuse'
+      });
+      pages.push({ version: v.version, lines: PAYMENT_JOURNAL_PAGE.linesOf(opened) });
+    } catch (e) {
+      say(v.version, e instanceof Error ? e.message : String(e));
     }
   }
 
-  const paymentPages = open(input.payments, PAYMENT_JOURNAL_PAGE);
   const payments = new Map<string, AttemptedStep>();
-  for (const page of paymentPages) {
+  for (const page of pages) {
     for (const line of page.lines) {
       const read = paymentStep.safeParse(line);
       if (!read.success) {
         say(
-          'payment-journal',
           page.version,
           'a payment journal line is not an attempt (the notes it spends and the amount), so it is not read',
           line
@@ -498,13 +424,9 @@ export const attemptsFromJournalVersions = (input: {
   }
 
   return {
-    deposits: [...deposits.values()],
     payments: [...payments.values()],
-    versionsRead: { deposits: depositPages.length, payments: paymentPages.length },
-    passedOver: {
-      deposits: input.deposits.filter((v) => v.neverEntered === true).length,
-      payments: input.payments.filter((v) => v.neverEntered === true).length
-    },
+    versionsRead: pages.length,
+    passedOver: input.payments.filter((v) => v.neverEntered === true).length,
     unread
   };
 };

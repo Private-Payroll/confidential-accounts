@@ -11,7 +11,7 @@ import { addressFingerprint } from 'midnight-identity/profile/fingerprint';
 import { recipientOf } from '../midnight/payee-address.js';
 import type { PaymentFacts } from '../midnight/payout-tree.js';
 import { buildRun } from '../midnight/payout-tree.js';
-import type { PayoutSeed, RunIdentity } from '../midnight/run-keys.js';
+import type { RunIdentity } from '../midnight/run-keys.js';
 import { freshStore } from '../testing/fresh-store.js';
 import { payeeFor, unshieldedPayeeFor } from '../testing/payees.js';
 import { payFor } from '../testing/payees.js';
@@ -254,10 +254,9 @@ describe('the door, the refusal, and the record', () => {
         amount: 250_000n
       }
     ];
-    const seeds: PayoutSeed[] = [{ epoch: 0, seed: '77'.repeat(32) }];
-    const identity: RunIdentity = { accountId: 'acct_1', runId: 'run_s12', epoch: 0 };
+    const identity: RunIdentity = { accountId: 'acct_1', runId: 'run_s12', payKeyEpoch: 0 };
 
-    const run = buildRun(seeds, identity, facts, vaultDetails, payFor(facts), NIGHT);
+    const run = buildRun(identity, facts, vaultDetails, payFor(facts), NIGHT);
     const args = run.payeeArgs(0);
 
     expect(recipientOf(args.payee)).toBe(bytes);
@@ -284,8 +283,7 @@ describe('the door, the refusal, and the record', () => {
     expect(facts.amount).toBe(250_000n);
 
     const run = buildRun(
-      [{ epoch: 0, seed: '77'.repeat(32) }],
-      { accountId: t.accountId, runId: t.id, epoch: 0 },
+      { accountId: t.accountId, runId: t.id, payKeyEpoch: 0 },
       [facts],
       vaultDetails,
       payFor([facts]),

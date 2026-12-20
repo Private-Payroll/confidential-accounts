@@ -1,17 +1,21 @@
-/**
- * What midnight-js stamps on every transaction the service builds: the network it is for, and how long it may wait
- * to land. Both come from one place each (the network record, the intent lifetime), and the provider set carries them
- * with the compiled contract a vault's cross-contract call reaches.
- */
-import { describe, it, expect } from 'vitest';
-import { mkdtempSync } from 'node:fs';
+/** What midnight-js stamps on every transaction the service builds, each from its one place, and the provider set the service
+ * builds: the compiled contract a vault's call reaches, and the artefacts read only through the pinned manifest. */
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { assertValidMidnightConfig } from '@midnightntwrk/midnight-js-utils';
-import { midnightProviders, transactionSettingsFor } from './providers.js';
+
+import {
+  assertValidMidnightConfig,
+  computeSha256Hex,
+  ZkArtifactIntegrityError
+} from '@midnightntwrk/midnight-js-utils';
+import { describe, expect, it } from 'vitest';
+
+import { noCustomer, noSponsor } from '../wiring/unwired-seats.js';
 import { accountModuleFor } from './contract-modules.js';
 import { INTENT_LIFETIME_MS } from './intent-lifetime.js';
-import type { MidnightConfig, FeeSponsor } from './ledger.js';
+import type { MidnightConfig } from './ledger.js';
+import { contractProviders, midnightProviders, transactionSettingsFor } from './providers.js';
 
 const ACCOUNT = 'c45b42a29a08ded3c9400cab83d9454b83e122a953848aad1f97a36cd135d996';
 
@@ -28,25 +32,36 @@ describe('the settings every transaction is built with', () => {
 
   it('refuses a network there is no record for', () => {
     /* RED WHEN: a network nobody has written a record for is passed to midnight-js, and a transaction is built for it. */
-    expect(() => transactionSettingsFor('devnet')).toThrow(/"devnet" is not a network this application has a record for/);
+    expect(() => transactionSettingsFor('devnet')).toThrow(
+      /"devnet" is not a network this application has a record for/
+    );
   });
 });
 
 describe('the provider set the service builds', () => {
   const bundle = (contractModules?: ReturnType<typeof accountModuleFor>) => ({
     config: {
-      networkId: 'preprod', indexerUrl: 'http://indexer.invalid/api/v4/graphql', indexerWsUrl: 'ws://indexer.invalid/api/v4/graphql/ws',
-      proverUrl: 'http://prover.invalid', nodeUrl: 'http://node.invalid', zkConfigPath: '', privateStateId: 'ps',
+      networkId: 'preprod',
+      indexerUrl: 'http://indexer.invalid/api/v4/graphql',
+      indexerWsUrl: 'ws://indexer.invalid/api/v4/graphql/ws',
+      proverUrl: 'http://prover.invalid',
+      nodeUrl: 'http://node.invalid',
+      zkConfigPath: '',
+      privateStateId: 'ps'
     } as MidnightConfig,
-    customer: { coinPublicKey: () => 'c', encryptionPublicKey: () => 'e', balanceOwnLegs: async () => null as never, release: async () => {} },
-    sponsor: {} as FeeSponsor,
+    customer: {
+      ...noCustomer('nothing is balanced in this test'),
+      coinPublicKey: () => 'c',
+      encryptionPublicKey: () => 'e'
+    },
+    sponsor: noSponsor('nothing is paid for in this test'),
     artifactsPath: mkdtempSync(join(tmpdir(), 'artefacts-')),
     privateStateId: 'ps',
     storagePassword: async () => 'not-a-secret: a test literal',
-    ...(contractModules === undefined ? {} : { contractModules }),
+    ...(contractModules === undefined ? {} : { contractModules })
   });
 
-  it('carries the network\'s settings and builds only for ledger 9', async () => {
+  it("carries the network's settings and builds only for ledger 9", async () => {
     const p = await midnightProviders(bundle());
     /* RED WHEN: the provider set carries no settings, and midnight-js refuses every operation before it starts. */
     expect(p.config).toEqual(transactionSettingsFor('preprod'));
@@ -54,14 +69,57 @@ describe('the provider set the service builds', () => {
      * RED WHEN: the balance or the submission claims an era it cannot carry, and an operation is refused only after
      * its proof. The proof server proves either era, so the set as a whole carries ledger 9 alone.
      */
-    expect([p.proofProvider.supportedEras.includes('v9'), p.walletProvider.supportedEras, p.midnightProvider.supportedEras])
-      .toEqual([true, ['v9'], ['v9']]);
+    expect([
+      p.proofProvider.supportedEras.includes('v9'),
+      p.walletProvider.supportedEras,
+      p.midnightProvider.supportedEras
+    ]).toEqual([true, ['v9'], ['v9']]);
   });
 
-  it('a vault\'s provider set reaches its account\'s contract, and an account\'s reaches none', async () => {
+  it("a vault's provider set reaches its account's contract, and an account's reaches none", async () => {
     const modules = accountModuleFor(ACCOUNT);
     /* RED WHEN: a vault's cross-contract call is built with no module for its account, and every payment fails naming the call. */
     expect((await midnightProviders(bundle(modules))).contractModuleProvider).toBe(modules);
     expect('contractModuleProvider' in (await midnightProviders(bundle()))).toBe(false);
+  });
+});
+
+describe("the service's compiled artefacts, pinned to the release", () => {
+  /* One key file and the manifest certifying it, laid out as the compiler writes them. */
+  const built = () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pinned-'));
+    const key = Uint8Array.from([1, 2, 3]);
+    for (const d of ['keys', 'compiler']) mkdirSync(join(dir, d));
+    writeFileSync(join(dir, 'keys', 'approve.verifier'), key);
+    const manifest = new TextEncoder().encode(
+      JSON.stringify({
+        'manifest-version': '1',
+        keys: { type: 'directory', 'approve.verifier': { type: 'file', size: key.length, hash: computeSha256Hex(key) } }
+      })
+    );
+    writeFileSync(join(dir, 'compiler', 'contract-manifest.json'), manifest);
+    return { dir, pin: computeSha256Hex(manifest) };
+  };
+  const providersOver = (artifactsPath: string, expectedManifestHash?: string) =>
+    contractProviders({
+      config: {
+        networkId: 'preprod',
+        proverUrl: 'http://prover.invalid',
+        indexerUrl: 'http://indexer.invalid',
+        indexerWsUrl: 'ws://indexer.invalid'
+      },
+      artifactsPath,
+      privateStateId: 'ps',
+      storagePassword: async () => 'not-a-secret: a test literal',
+      expectedManifestHash
+    });
+
+  it('reads a key through the manifest it is pinned to, and refuses artefacts whose manifest is not the pinned one', async () => {
+    const { dir, pin } = built();
+    expect([...(await (await providersOver(dir, pin)).zkConfigProvider.getVerifierKey('approve'))]).toEqual([1, 2, 3]);
+    /* RED WHEN: the pin is not handed to the provider, and a manifest swapped with its artefacts is believed. */
+    await expect(
+      (await providersOver(dir, '00'.repeat(32))).zkConfigProvider.getVerifierKey('approve')
+    ).rejects.toBeInstanceOf(ZkArtifactIntegrityError);
   });
 });

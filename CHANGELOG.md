@@ -21,6 +21,25 @@ recording the moment there is a version for an entry to belong to.
   template and issue templates — the files a reader looks for before they read any code, none of
   which existed.
 
+### Changed
+
+- The contracts are release version 2. A new company's account, its vaults and the private registry
+  are made from version 2, and the wallet shows a company's contracts as a published build only when
+  they hold exactly version 2's keys.
+- A company may add the three helper circuits (giving a helper a grant, raising a run under a grant,
+  and revoking a grant) after it is created, all three together; a company holding only some of them
+  is shown as not published.
+
+### Removed
+
+- Version 1 of the contracts is withdrawn. It was a test release from before launch, and a company
+  made on it is shown as not published.
+
+### Security
+
+- The service and the deploy script read a contract's compiled files only through the manifest this
+  release pins, and refuse files from any other build.
+
 ---
 
 ## How an entry is written here

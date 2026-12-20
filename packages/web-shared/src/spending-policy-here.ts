@@ -1,83 +1,45 @@
-/**
- * **A VAULT'S SPENDING POLICY, SET AND READ ON A SIGNER'S OWN DEVICE.**
- *
- * The chain holds a commitment to each vault's policy for each currency, a
- * marker on a vault under a policy, and the approvals any change to a policy
- * needs. The policy itself - its bands, its limit per period, its periods and
- * its blinding - is a record of the company's sealed to the signers
- * (`spending-policy-record.ts`), and only a signer's device opens it.
- *
- * **WHAT IS READ, AND FROM WHERE.** The keys are the contract's own, made in the
- * worker. What the chain holds under them is read by the person's own wallet
- * (`SpendingPoliciesHere.onChain`, made with `chainReadThroughTheWallet`). The
- * record is read from the company's store, and a version is believed only when
- * its filing is signed by a seat this device believes may file it, and every
- * signer it is sealed to is a seat in the directory this device believes;
- * then only the version whose opening makes the commitment the chain holds is
- * taken. A version the service withheld, replaced or served old is refused,
- * never guessed at. A new version is sealed to the seats this device believes
- * now (`readersIn`), never to a list the service hands over.
- *
- * **WHAT IS SET, AND HOW.** A policy and the approvals a policy change needs
- * are governance changes like any other (`governOnDevice`): raised, approved
- * and carried out from signers' devices. Before a policy is raised its opening
- * is filed, sealed to the signers, so every approving device opens the policy
- * it approves, and refuses one it cannot. Another signer approves and carries
- * out the policy the proposal opens to, and files nothing. Every device counts
- * a policy's highest band against the signers who may approve its vault's runs,
- * with every policy in force it opens (`bandsInForceHere`).
- */
-import { epochInForce, type KeysHeld } from '../../../src/core/company-key.js';
-import { assetIdHex, type AssetId } from '../../../src/core/assets.js';
-import { newBlinding, type Hex } from '../../../src/core/crypto.js';
-import {
-  policyOpeningFor,
-  policyTermsFromWire,
-  policyTermsToWire,
-  openSpendingPolicy,
-  sealSpendingPolicy,
-  PolicyNotOpenedHere,
-  SPENDING_POLICY_KIND,
-  type PolicyOpeningOnTheWire,
-  type SpendingPolicySecrets
-} from '../../../src/midnight/spending-policy-record.js';
-import { verifiedCompanyFiler, type SealedCompanyRecord } from '../../../src/midnight/sealed-record-wire.js';
-import { companyRecordKey } from '../../../src/midnight/seat-directory.js';
-import { recordKeyOf } from '../../../src/midnight/record-manifest.js';
+/** A vault's spending policy, set and read on a signer's own device: a sealed company record that only a signer's device opens. */
 import type { AccountGovernance, AccountRoleEntry } from 'midnight-identity/profile/records-key';
 import { MOST_ROLES_ASKED } from 'midnight-identity/profile/request';
-import type { BandInForce } from '../../../src/core/vault-approvers.js';
-import type { SpendingPolicyKeys } from './governed-call-builder.js';
-import type { VaultBuilderClient } from './vault-worker-client.js';
-import { kindAsked, namedHere, type DirectoryHere } from './vault-page-doors.js';
-import { openTheRoundHere } from './round-opened-here.js';
+
+import { type AssetId, assetIdHex } from '../../../src/core/assets.js';
+import { epochInForce, type KeysHeld } from '../../../src/core/company-key.js';
+import { type Hex, HEX64, newBlinding } from '../../../src/core/crypto.js';
+import { type SealedCompanyRecord, verifiedCompanyFiler } from '../../../src/midnight/sealed-record-wire.js';
 import {
+  openSpendingPolicy,
+  PolicyNotOpenedHere,
+  policyOpeningFor,
+  type PolicyOpeningOnTheWire,
+  policyTermsFromWire,
+  policyTermsToWire,
+  sealSpendingPolicy,
+  type SpendingPolicySecrets
+} from '../../../src/midnight/spending-policy-record.js';
+import { type GovernanceDoors, type GovernedOutcome, governOnDevice } from './company-change-on-device.js';
+import type { SpendingPolicyKeys } from './governed-call-builder.js';
+import { refusedBeforeSending } from './hand-over.js';
+import { openTheRoundHere } from './round-opened-here.js';
+import { firstPayKeyHere } from './run-rebuilt-here.js';
+import {
+  bandsInForceHere,
   believedSigners,
   believedVersions,
-  blindingHere,
   commitmentHere,
   commitmentsWhenWanted,
+  highestBandOf,
   keysHere,
-  policiesInForceHere,
   policiesOf,
+  type PolicyTermsOnTheWire,
   type SpendingPoliciesHere,
   type SpendingPolicyDoors
 } from './spending-policy-read-here.js';
-import { governOnDevice, type GovernanceDoors, type GovernedOutcome } from './company-change-on-device.js';
+import type { VaultBuilderClient } from './vault-worker-client.js';
 
+export { type PoliciesResealed, sealPoliciesToNewSignersHere } from './policies-resealed-here.js';
 export { PolicyNotOpenedHere };
-export { sealPoliciesToNewSignersHere, type PoliciesResealed } from './policies-resealed-here.js';
 
-const HEX64 = /^[0-9a-f]{64}$/u;
-
-/**
- * **WHAT THE COMPANY'S ACCOUNT HOLDS UNDER GIVEN KEYS, READ BY THE PERSON'S OWN
- * WALLET**: the chain read every policy is read through
- * (`SpendingPoliciesHere.onChain`). `ask` puts the keys to the wallet as a
- * holders ask naming them (`holdersFromTheWallet` with `roles`), and the
- * answer is taken only when it names every key asked, in the order asked.
- * Never the account state the company's service serves.
- */
+/** What the company's account holds under given keys, read by the person's own wallet and never from the company's service. */
 export const chainReadThroughTheWallet =
   (
     ask: (roles: readonly string[]) => Promise<{ readonly roles?: readonly AccountRoleEntry[] }>
@@ -102,9 +64,6 @@ export const chainReadThroughTheWallet =
     return new Map(roles.map((r) => [r.key, r.value]));
   };
 
-/** The terms of a policy, as a person sets them: four bands, a limit per period, and the periods. */
-type PolicyTermsOnTheWire = PolicyOpeningOnTheWire['terms'];
-
 const sameTerms = (a: PolicyTermsOnTheWire, b: PolicyTermsOnTheWire): boolean =>
   a.periodLimit === b.periodLimit &&
   a.periodStart === b.periodStart &&
@@ -112,29 +71,11 @@ const sameTerms = (a: PolicyTermsOnTheWire, b: PolicyTermsOnTheWire): boolean =>
   a.bands.length === b.bands.length &&
   a.bands.every((x, i) => x.ceiling === b.bands[i]!.ceiling && x.approvals === b.bands[i]!.approvals);
 
-/**
- * The most approvals any band of `terms` asks for: what the account raises its
- * stored policy bar to once a policy with these terms is carried out
- * (`setPolicy`). The approvals a change of who is seated needs are the higher
- * of that bar and the account's threshold, so where the threshold is above the
- * band they do not move.
- */
-const highestBandOf = (terms: PolicyTermsOnTheWire): number => Math.max(...terms.bands.map((b) => Number(b.approvals)));
-
 /** The terms written the one way a policy record writes them, refused unless the contract could open them. */
 const termsChecked = (terms: PolicyTermsOnTheWire): PolicyTermsOnTheWire =>
   policyTermsToWire(policyTermsFromWire(terms));
 
-/**
- * **THE OPENING TO RAISE FOR THESE TERMS**: one already filed for this vault
- * and currency with exactly these terms and not yet the one the chain holds -
- * a change being approved - when this device believes its filing and it is
- * sealed to exactly the seats it believes now; or else a new one under a fresh
- * blinding, filed now, sealed to those seats, as the record's next version.
- * A version is never reused for its terms alone. Refused when the policy the
- * chain holds already has these terms, under any version: the same terms under
- * a new blinding would start the vault's period total again.
- */
+/** The opening to raise for these terms: a filed one this device believes and that is sealed to the seats believed now, else a new one. */
 async function openingToRaise(
   doors: SpendingPolicyDoors & { readonly keyEpoch: number },
   vault: string,
@@ -191,32 +132,11 @@ async function openingToRaise(
 /** What setting a policy or the approvals a policy change needs asks of this device. */
 export type PolicyGovernanceDoors = GovernanceDoors & {
   readonly builder: GovernanceDoors['builder'] & Pick<VaultBuilderClient, 'policyBarKey'>;
-  /**
-   * The filing keys of the seats a removal is raised for, approved or not, and
-   * not yet carried out (`seatsUnderARaisedRemovalHere`), as this device read
-   * the company's proposals. Without it, no seat is read as leaving.
-   */
+  /** The filing keys of the seats a removal is raised for and not yet carried out; without it, no seat is read as leaving. */
   readonly leaving?: () => Promise<ReadonlySet<string>>;
 };
 
-/**
- * **A CHANGE TO A VAULT'S SPENDING POLICY THAT THIS DEVICE REFUSES TO RAISE,
- * APPROVE OR CARRY OUT.** Three reasons, each read here from the chain through
- * the person's own wallet and from the company's records:
- * - this device cannot open the policy the chain holds now for this vault and
- *   currency, so it cannot tell a real change from the same terms under a new
- *   blinding, which would start the vault's period total again;
- * - the change is to exactly the terms the chain holds now, under another
- *   commitment, for the same reason;
- * - the version the change names was filed by a seat a raised removal is
- *   about: the terms the company keeps after a signer leaves are set by a
- *   signer who stays, from their own device. This holds from the raise, not
- *   from the approval: a version filed between the two is believed and opened
- *   by the signers who stay until the removal is approved, and passed over
- *   after, so it never becomes a vault's policy. One filed before the raise
- *   stays readable after the removal.
- * Without `proposed`, only the first is checked, before anything is filed.
- */
+/** Refuses a change to a vault's spending policy that this device cannot tell from the same terms under a new blinding, or that a leaver filed. */
 export async function refusePolicyChangeHere(
   here: SpendingPolicyDoors,
   vault: string,
@@ -277,60 +197,10 @@ export async function refusePolicyChangeHere(
   }
 }
 
-/**
- * The approvals a change to a spending policy, or to the approvals a policy
- * change needs, is carried out at: the higher of the account's threshold and
- * the bar the chain keeps, which is the seat bar the person's own wallet read
- * off the account (`seatBarOf`). Only whether to try carrying the change out:
- * the chain refuses one short of its bar whatever this says.
- */
+/** The approvals a policy change is carried out at: the seat bar the person's own wallet read, which the chain enforces whatever this says. */
 const policyBarFrom = (held: AccountGovernance): number => held.seatBar;
 
-/**
- * **EVERY SPENDING POLICY IN FORCE THAT THIS DEVICE OPENS, AND ITS HIGHEST
- * BAND**: for each policy the company's records name, the believed version
- * whose opening makes the commitment the chain holds, found together for every
- * policy (`policiesInForceHere`). A policy the chain holds none for is not in
- * force. For a policy change, one no believed version opens is left out, which
- * can only make the count of a vault's approvers refuse more, never less
- * (`policyChangeRefusal`). With `strict`, for a change that takes approvers
- * away, such a policy is refused instead: leaving its band out could let the
- * change through. A policy that could not be read refuses the count, with why.
- */
-export async function bandsInForceHere(
-  here: SpendingPolicyDoors,
-  o: { readonly strict?: boolean } = {}
-): Promise<readonly BandInForce[]> {
-  const ids = namedHere(
-    await here.records.directory(kindAsked('company', SPENDING_POLICY_KIND)),
-    'company',
-    SPENDING_POLICY_KIND
-  );
-  const out: BandInForce[] = [];
-  for (const policy of await policiesInForceHere(here, ids, { judged: false })) {
-    if (policy.state === 'refused') throw policy.why;
-    if (policy.state === 'in-force')
-      out.push({
-        vault: policy.version.secrets.vault.toLowerCase(),
-        band: highestBandOf(policy.version.secrets.opening.terms)
-      });
-    else if (policy.state === 'opened-by-none' && o.strict === true) {
-      throw new PolicyNotOpenedHere(
-        "This device cannot open a spending policy one of the company's vaults holds now, so it cannot " +
-          "count who approves that vault's runs at its bands once this change is carried out. A signer who may set spending " +
-          'policies and can read it re-seals it from their own device; then try again.'
-      );
-    }
-  }
-  return out;
-}
-
-/**
- * The steps another signer's device takes on a policy, or the approvals a policy
- * change needs, that another seat raised: `approveOnly` names the proposal on the
- * chain; `stopBeforeCarry` ends at its bar; `carryOnly` carries out one at its bar
- * and approves nothing. `before` is a check of the caller's, run before every send.
- */
+/** The steps another signer's device takes on a policy another seat raised: approve only, stop before the carrying out, or carry out only. */
 export interface PolicySteps {
   readonly approveOnly?: string;
   readonly stopBeforeCarry?: boolean;
@@ -344,13 +214,7 @@ const stepsOf = (o: PolicySteps) => ({
   ...(o.carryOnly === undefined ? {} : { carryOnly: o.carryOnly })
 });
 
-/**
- * One policy for one vault and currency, under `opening`, taken through
- * `governOnDevice`: every device that raises, approves or carries it out opens
- * the policy it names and the policy in force (`refusePolicyChangeHere`), and
- * counts its highest band against the vault's approvers with every policy in
- * force, before every send.
- */
+/** One policy for one vault and currency taken through `governOnDevice`, each device counting its highest band before every send. */
 async function policyGoverned(
   doors: PolicyGovernanceDoors,
   here: SpendingPolicyDoors,
@@ -360,7 +224,7 @@ async function policyGoverned(
   steps: PolicySteps
 ): Promise<GovernedOutcome> {
   const { vault, asset, keys } = at;
-  const blinding = await blindingHere(here);
+  const { assetBlinding: blinding, payKey } = await firstPayKeyHere(here.records, here.accountId, here.viewingKey);
   return governOnDevice(doors, {
     viewingKey: here.viewingKey,
     change: { kind: 'spending-policy', vault, assetKey: keys.assetKey, commitment },
@@ -384,6 +248,7 @@ async function policyGoverned(
       proposalSalt: opened.salt,
       asset,
       assetBlinding: blinding,
+      payKey,
       policy: opening
     }),
     ...stepsOf(steps)
@@ -404,16 +269,7 @@ const policyDoorsOf = (
   return { records: doors.records, accountId: doors.accountId, viewingKey, keyEpoch: doors.filing.keyEpoch };
 };
 
-/**
- * **ONE VAULT'S SPENDING POLICY FOR ONE CURRENCY, RAISED AS FAR AS THIS DEVICE
- * CAN.** The opening is the one filed for exactly these terms, or a new one
- * filed now, before the proposal is raised; the same call approves the same
- * policy already raised, and carries it out once the chain counts the approvals
- * any policy change needs, unless asked to stop before that (`stopBeforeCarry`);
- * `before` is the caller's own check, run again before each send. Another
- * signer approving a policy they did not raise takes
- * `approveSpendingPolicyOnDevice`, which files nothing.
- */
+/** Raises one vault's spending policy for one currency as far as this device can, and approves or carries it out once the chain allows. */
 export async function setSpendingPolicyOnDevice(
   doors: PolicyGovernanceDoors,
   input: { viewingKey: KeysHeld; vault: string; asset: AssetId; terms: PolicyTermsOnTheWire } & PolicySteps
@@ -448,11 +304,7 @@ export interface PolicyRead extends PolicyProposed {
   readonly asset: AssetId;
 }
 
-/**
- * The proposal named `proposal`, opened from the company's records: it must set a policy on `vault`, for the one of
- * `among` whose key it commits to, and its commitment must open to a version of the policy's record this device
- * believes. `named` says what was named, for the words of a refusal. Refuses otherwise, with nothing filed or sent.
- */
+/** Opens the proposal `proposal` from the company's records: it must set a policy on `vault` that opens to a version this device believes. */
 async function proposedHere(
   doors: PolicyGovernanceDoors,
   input: { viewingKey: KeysHeld; proposal: string; vault: string; among: readonly AssetId[] },
@@ -519,15 +371,7 @@ async function proposedHere(
   };
 }
 
-/**
- * **THE SPENDING POLICY A PROPOSAL SETS, READ ON THIS DEVICE**, for a device
- * that shows the terms itself rather than being told them: the proposal named
- * `proposal` must set a policy on `vault` for one of the currencies `among`,
- * found by the key the proposal commits to, and its commitment must open to a
- * version of the policy's record this device believes, with this seat's own
- * key. Its terms are that version's. Refuses otherwise, with nothing filed or
- * sent. Reads and files nothing else.
- */
+/** Reads the spending policy a proposal sets on this device, from a version of the policy's record it believes; reads and files nothing else. */
 export function policyReadHere(
   doors: PolicyGovernanceDoors,
   input: { viewingKey: KeysHeld; proposal: string; vault: string; among: readonly AssetId[] }
@@ -535,14 +379,7 @@ export function policyReadHere(
   return proposedHere(doors, input, 'the vault shown in a currency this device knows');
 }
 
-/**
- * **THE SPENDING POLICY A PROPOSAL SETS, OPENED ON THIS DEVICE**: the proposal
- * named `proposal`, opened from the company's records, must set a policy on
- * `vault` for `asset`; its commitment must open to a version of the policy's
- * record this device believes; and that version's terms must be exactly the
- * `terms` the person was shown. Refuses otherwise, with nothing filed or sent.
- * Reads and files nothing else.
- */
+/** Opens the spending policy a proposal sets and refuses unless its terms are exactly the `terms` the person was shown. */
 export async function policyProposedHere(
   doors: PolicyGovernanceDoors,
   input: { viewingKey: KeysHeld; proposal: string; vault: string; asset: AssetId; terms: PolicyTermsOnTheWire }
@@ -561,12 +398,7 @@ export async function policyProposedHere(
   return { chainId, commitment, opening };
 }
 
-/**
- * **A SPENDING POLICY ANOTHER SEAT RAISED, APPROVED OR CARRIED OUT FROM THIS
- * DEVICE**, as the proposal opens (`policyProposedHere`), and only the one the
- * chain holds under `approveOnly`. Nothing is filed: the opening is the version
- * the raising seat filed, and a device that cannot open it approves nothing.
- */
+/** Approves or carries out a spending policy another seat raised, as the proposal opens; nothing is filed. */
 export async function approveSpendingPolicyOnDevice(
   doors: PolicyGovernanceDoors,
   input: {
@@ -590,25 +422,23 @@ export async function approveSpendingPolicyOnDevice(
   return policyGoverned(doors, here, { vault, asset, keys }, proposed.opening, proposed.commitment, input);
 }
 
-/**
- * **THE APPROVALS ANY CHANGE TO A SPENDING POLICY NEEDS, CHANGED AS FAR AS THIS
- * DEVICE CAN**, at the bar that stands today. It may be lowered below a band or
- * a vault's own approvals; a policy set later raises it again to its highest band.
- * With `approveOnly` it approves or carries out the change another seat raised,
- * and raises nothing; `seated` is the seats the chain holds, read by the caller.
- */
+/** Changes the approvals any spending policy change needs, as far as this device can; with `approveOnly` it raises nothing. */
 export function setPolicyBarOnDevice(
   doors: PolicyGovernanceDoors,
   input: { viewingKey: KeysHeld; newBar: number; seated: number } & PolicySteps
 ): Promise<GovernedOutcome> {
   if (!Number.isInteger(input.newBar) || input.newBar < 1) {
-    return Promise.reject(new Error('a change to a spending policy needs at least one approval. Nothing was sent.'));
+    return Promise.reject(
+      refusedBeforeSending(new Error('a change to a spending policy needs at least one approval. Nothing was sent.'))
+    );
   }
   if (input.newBar > input.seated) {
     return Promise.reject(
-      new Error(
-        `a change to a spending policy cannot need more approvals than the ${input.seated} signers the ` +
-          'company has seated. Seat more signers first, or choose a smaller number. Nothing was sent.'
+      refusedBeforeSending(
+        new Error(
+          `a change to a spending policy cannot need more approvals than the ${input.seated} signers the ` +
+            'company has seated. Seat more signers first, or choose a smaller number. Nothing was sent.'
+        )
       )
     );
   }
@@ -621,52 +451,4 @@ export function setPolicyBarOnDevice(
     ...(input.before === undefined ? {} : { before: () => input.before!() }),
     ...stepsOf(input)
   });
-}
-
-/**
- * **WHETHER A REMOVAL'S BOUNDARY LEAVES OUT A SPENDING POLICY VERSION THE
- * LEAVING SEAT FILED**, as this device reads the company's records: every
- * version of every spending policy, anchored or entered and not yet anchored,
- * signed by `leaver`'s filing key, must be at or below the last version
- * `filedUpTo` names for that record. One above it would be believed by no
- * device once the removal is carried out, and a vault whose policy is that
- * version could never pay again. `here` must have been read asking for every
- * spending policy (`kindAsked`). Given `anchoredAtTheHead`, once the
- * removal is raised, only the versions anchored at the head its raise names
- * are judged (the batch each was anchored in is asked): the boundary signed at the raise is final: what the leaving seat files after it counts toward no approval, is not anchored by a device told the removal is approved (`AnchorDoors.leaving`), and is believed by no device once the retirement is anchored. Null when the boundary holds every version; the reason, in words
- * that say what resolves it, when it does not.
- */
-export function removalBoundaryRefusal(
-  here: DirectoryHere,
-  leaver: string,
-  filedUpTo: Readonly<Record<string, number>>,
-  anchoredAtTheHead?: (batch: number) => boolean
-): string | null {
-  const key = leaver.toLowerCase();
-  for (const id of namedHere(here, 'company', SPENDING_POLICY_KIND)) {
-    const last = filedUpTo[companyRecordKey(SPENDING_POLICY_KIND, id)] ?? 0;
-    const seen = [
-      ...(here.records.history.get(recordKeyOf({ store: 'company', kind: SPENDING_POLICY_KIND, id })) ?? [])
-        .filter((v) => v.filedBy.toLowerCase() === key && (anchoredAtTheHead?.(v.batch) ?? true))
-        .map((v) => v.version),
-      ...(anchoredAtTheHead !== undefined ? [] : here.records.notYetAnchored)
-        .filter(
-          (e) =>
-            e.store === 'company' &&
-            e.kind === SPENDING_POLICY_KIND &&
-            e.id === id &&
-            e.filedBy.publicKey.toLowerCase() === key
-        )
-        .map((e) => e.version)
-    ];
-    const past = seen.filter((v) => v > last);
-    if (past.length > 0) {
-      return (
-        `the leaving signer filed version ${Math.max(...past)} of a vault's spending policy, past the last version this ` +
-        `removal keeps (${last}), so once they are removed no device would believe it. Withdraw this removal and raise it ` +
-        'again, so it keeps every version they filed'
-      );
-    }
-  }
-  return null;
 }

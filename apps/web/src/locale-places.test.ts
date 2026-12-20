@@ -1,25 +1,15 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, dirname, join, normalize } from 'node:path';
-import { describe, expect, it } from 'vitest';
+
 import { hasPhrase, keysAskedFor, type Source } from 'vaults-ui/rules/source-rules.test-support';
+import { describe, expect, it } from 'vitest';
+
 import { LOCALES } from './english.test-support.js';
 
-/*
- * WHICH FILE EACH WORD IS IN, HELD TO WHERE IT IS ASKED FOR.
- *
- * The first download carries `locales/en.json` and nothing else of the
- * language. A screen's words come with it: `locales/common/en.json`, which
- * every screen loads, and `locales/pages/<page>/en.json`, which only that
- * page's screen does. A word in the wrong one is a key on a person's screen
- * (it is in none of the files the screen loads) or a download for nothing (it
- * is in a file the screen never needs). The files are found by walking the
- * imports of the application's own code the way the bundler does: the first
- * download is what `main.ts` imports without waiting; a screen is what its
- * module imports, waiting or not, beyond that.
- */
+/* Which file each word is in, held to where it is asked for: `locales/en.json` is the first download, `common/` every screen's, `pages/<page>/` one page's. */
 const SRC = dirname(LOCALES);
 
-const own = (readdirSync(SRC, { recursive: true }) as string[])
+const own = readdirSync(SRC, { encoding: 'utf8', recursive: true })
   .filter((p) => /\.tsx?$/.test(p) && !/\.test(-support)?\.tsx?$/.test(p))
   .sort();
 const text = new Map(own.map((p) => [p, readFileSync(join(SRC, p), 'utf8')]));
@@ -72,10 +62,14 @@ const keysIn = (f: string): string[] => {
 };
 const askedBy = (files: Iterable<string>): Set<string> => new Set([...files].flatMap(keysIn));
 const FOLDERS = [...new Set(SCREENS.map((s) => s.folder))];
-const jsonAt = (path: string): Record<string, string> =>
-  existsSync(join(LOCALES, path))
-    ? (JSON.parse(readFileSync(join(LOCALES, path), 'utf8')) as Record<string, string>)
-    : {};
+const isWords = (value: unknown): value is Record<string, string> =>
+  typeof value === 'object' && value !== null && Object.values(value).every((word) => typeof word === 'string');
+const jsonAt = (path: string): Record<string, string> => {
+  if (!existsSync(join(LOCALES, path))) return {};
+  const words: unknown = JSON.parse(readFileSync(join(LOCALES, path), 'utf8'));
+  if (!isWords(words)) throw new Error(`${path} is not a file of words`);
+  return words;
+};
 const SHELL = jsonAt('en.json');
 const COMMON = jsonAt('common/en.json');
 const PAGE = (folder: string): Record<string, string> => jsonAt(`pages/${folder}/en.json`);
@@ -86,7 +80,7 @@ describe('the words a screen loads', () => {
   /* RED WHEN: the walk finds no first download or no screens, so every rule below passes over an empty list; or a page is not named by the folder of its screen's own file. */
   it('finds the first download and every screen, each with the folder of its own name', () => {
     expect(FIRST.size).toBeGreaterThan(20);
-    expect(SCREENS.length).toBe(22);
+    expect(SCREENS.length).toBe(26);
     expect(SCREENS.filter((s) => basename(s.module, '.tsx') !== s.folder)).toEqual([]);
     expect([...CLOSURE.values()].every((c) => c.size > 0)).toBe(true);
     expect(readdirSync(join(LOCALES, 'pages')).sort()).toEqual(

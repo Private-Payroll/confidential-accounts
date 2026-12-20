@@ -1,28 +1,24 @@
-import type { ActIntent } from 'midnight-identity/profile/request';
 import { readVaultAddress } from 'midnight-identity/profile/company-label';
-import type { Hex } from '../../../../src/core/crypto.js';
+import type { ActIntent } from 'midnight-identity/profile/request';
+
 import type { VaultBuilderClient } from '../../../../packages/web-shared/src/vault-worker-client.js';
-import { companyReachFor, keptReach, type CompanyChain, type CompanyReach } from './company-reach.js';
+import type { Hex } from '../../../../src/core/crypto.js';
+import { type CompanyChain, type CompanyReach, companyReachFor, keptReach } from './company-reach.js';
 import {
-  StepRefused,
   type ActionDefinition,
   type ActionStep,
   type ShownLine,
   type StepContext,
+  StepRefused,
   type Words
 } from './definition.js';
-import { rotationDoorsIn, UPKEEP_CHECK, upkeepShown, upkeepSteps } from './upkeep.js';
+import { UPKEEP_CHECK, upkeepShown, upkeepSteps } from './upkeep.js';
+import { rotationDoorsIn } from './upkeep-rotation-doors.js';
 import type { VaultDoorsReach } from './vault-doors-here.js';
 import { stillOwed, toldOf, vaultSecretsChangedHere } from './vault-secrets-changed-here.js';
 
-/*
- * CHANGE THE COMPANY'S VAULT SECRETS, IN THE WALLET, AFTER A SIGNER IS REMOVED: the press a signer who stays makes when
- * a vault's secret change is owed (the removal's own change could not finish, or the wallet that carried it was lost).
- * For the vault the page names, or every vault the company's account has adopted on the chain, a new secret is made and
- * kept in this wallet, its run raised with this seat's approval, and, when the approvals it needs are met on this
- * press, set and its sealed copies written. A run already open on the chain is never raised again; a vault that owes
- * nothing is left as it is. Before it, the action does what the company is owed of this seat; after it, the upkeep.
- */
+// Changes a vault's secret that a removal still owes, for the vault the page names or every adopted vault; a run already
+// open on the chain is never raised again, and a vault that owes nothing is left as it is.
 
 /** What the action reads: the company's chain and builder, and where this wallet keeps a vault's new secret. */
 export interface RotateVaultSecretsReach extends VaultDoorsReach {

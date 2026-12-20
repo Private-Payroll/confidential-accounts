@@ -1,5 +1,5 @@
 /** Every record a company files, and the signed entry that names it in the company's record tree; pure, loaded by both ends. */
-import { canonical, type Hex, sign, signingPublicKeyOf, verify } from '../core/crypto.js';
+import { canonical, type Hex, HEX64, sign, signingPublicKeyOf, verify } from '../core/crypto.js';
 import { PROPOSAL_ID, type ProposalFiling, proposalFilingMessage } from '../core/proposal-filing.js';
 import { RUN_ID, runFilingMessage, type RunToFile } from '../core/run-filing.js';
 import { accountPath } from './account-paths.js';
@@ -18,7 +18,6 @@ import {
 import { companyRecordKey, type DirectoryFiling, type FiledKind, vaultRecordKey } from './seat-directory.js';
 import type { SealedPool } from './vault-pool.js';
 
-const HEX64 = /^[0-9a-f]{64}$/u;
 const HEX128 = /^[0-9a-f]{128}$/u;
 const COMPANY_RECORD_ID = /^[A-Za-z0-9_-]{1,64}$/u;
 

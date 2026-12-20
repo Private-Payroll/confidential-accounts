@@ -71,7 +71,7 @@ const change = (chainId: string): KeptSuperAdminChange => ({
 const filingAt = (version: number): DirectoryFiling => ({
   company: 'c1',
   version,
-  change: { kind: 'retire', seat: 's', filedUpTo: {}, threshold: 1, signatures: [] }
+  change: { kind: 'retire', seat: 's', threshold: 1 }
 });
 const user: User = { id: 'usr_a', email: null, name: 'a', keyBundle: null, walletKey: 'wk', createdAt: 'x' };
 const invite = (token: string, extra: Partial<Invite> = {}): Invite => ({
@@ -171,7 +171,7 @@ describe('vaults, the deploy, the opening and the vault keys', () => {
       address: 'cd'.repeat(32),
       foundingKey: { tag: 't', value: 'v' },
       deploy: 'ZA==',
-      insert: 'ZB==',
+      inserts: ['ZB=='],
       recordedAt: 'x'
     };
     for (const [d, kept] of [
@@ -198,7 +198,13 @@ describe('vaults, the deploy, the opening and the vault keys', () => {
     await expect(at.write((ops) => ops.keepOnlyAccountDeployDigests(first))).rejects.toBeInstanceOf(VersionMoved);
     const replaced = { ...deploy, recordedAt: 'y' };
     expect(await at.read((reads) => reads.getAccountDeploy())).toEqual(replaced);
-    const opening = { accountId: 'c1', foundingKey: { tag: 't', value: 'v' }, foundingLeaf: 'l', companyLabel: 'acme' };
+    const opening = {
+      accountId: 'c1',
+      foundingKey: { tag: 't', value: 'v' },
+      foundingLeaf: 'l',
+      companyLabel: 'acme',
+      payKeyCommitment: 'p'
+    };
     for (const kept of [true, false]) expect(await at.write((ops) => ops.recordAccountOpening(opening))).toEqual(kept);
     expect(await at.read((reads) => reads.getAccountOpening())).toEqual(opening);
     const index = { accountId: 'c1', signerCount: 1, readers: [], filers: [] };

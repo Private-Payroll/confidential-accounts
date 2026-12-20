@@ -1,29 +1,26 @@
 // @vitest-environment jsdom
-/**
- * **A COMPANY'S ACCOUNT, AS THIS WALLET READS IT AT ITS OWN INDEXER: ONE BLOCK NAMED FIRST, THE ACCOUNT AS OF IT.**
- *
- * The two readers a company's creation and an action on a company call: whether the account is finished, and what a
- * call to it is built on. The account is a real ledger 9 state carrying every circuit of the creation's second step,
- * with this build's own verifying keys, served as the indexer's reader serves it: bytes with the era that wrote them.
- * The reader is a stand-in that says what it was asked.
- */
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { existsSync, readFileSync } from 'node:fs';
+/** A company's account as this wallet reads it at its own indexer: one block named first, the account as of it. */
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+
 import * as L from '@midnightntwrk/ledger-v9';
 import { SerializedContractState, SerializedLedgerParameters } from '@midnightntwrk/midnight-js-types';
-import { CREATION_STEPS } from '../../../../src/midnight/deferral.js';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
-const ACCOUNT = 'c0'.repeat(32);
+import { provingKeysHere } from '../../../../contracts/test/keys-on-disk.js';
+import { LATER_STEP_CIRCUITS } from '../../../../src/midnight/deferral.js';
+import { accountAddressFrom } from '../../../../src/testing/branded-ids.js';
+
+const ACCOUNT = accountAddressFrom('c0'.repeat(32));
 const BLOCK = 'b7'.repeat(32);
 const KEYS = join(import.meta.dirname, '..', '..', '..', '..', 'contracts', 'managed', 'keys');
 const INDEXER = { indexerUri: 'https://indexer.invalid/api', indexerWsUri: 'wss://indexer.invalid/ws' };
 const PUBLIC_DATA = '../../../../packages/web-shared/src/public-data.js';
 
-/** An account carrying every circuit the creation's second step puts on it. */
+/** An account carrying every circuit the creation's later steps put on it. */
 const finishedAccount = (): L.ContractState => {
   const state = new L.ContractState();
-  for (const circuit of CREATION_STEPS.second) {
+  for (const circuit of LATER_STEP_CIRCUITS) {
     const op = new L.ContractOperation();
     op.verifierKey = new Uint8Array(readFileSync(join(KEYS, `${circuit}.verifier`)));
     state.setOperation(circuit, op);
@@ -32,7 +29,7 @@ const finishedAccount = (): L.ContractState => {
 };
 
 /** The compiled account's keys are on disk only once `npm run compact` has built them. */
-const ON_DISK = existsSync(join(KEYS, `${CREATION_STEPS.second[0]}.verifier`));
+const ON_DISK = provingKeysHere();
 let accountBytes: Uint8Array;
 const parameterBytes = L.LedgerParameters.initialParameters().serialize();
 
@@ -82,14 +79,14 @@ describe.skipIf(!ON_DISK)(
       /* RED WHEN: the state or the parameters a call is built on are anything but the bytes the indexer served. */
       expect([seen!.state, seen!.parameters]).toEqual([accountBytes, parameterBytes]);
       /* RED WHEN: the circuits are read off the served bytes without decoding them, so a finished account reads as unfinished. */
-      expect(seen!.finished).toBe(true);
+      expect(seen!.owed).toBeNull();
     });
 
     it('an action builds its call on the same read, each state as base64 of its bytes', async () => {
       const { asked, company } = await readersOver();
       const b64 = (bytes: Uint8Array): string => Buffer.from(bytes).toString('base64');
       /* RED WHEN: the call state crosses as anything but the block and the two states read at it. */
-      expect(await company.callState(ACCOUNT as never)).toEqual({
+      expect(await company.callState(ACCOUNT)).toEqual({
         blockHash: BLOCK,
         accountState: b64(accountBytes),
         parameters: b64(parameterBytes)
@@ -101,9 +98,10 @@ describe.skipIf(!ON_DISK)(
       for (const o of [{ block: false }, { account: false }]) {
         const { creation, company } = await readersOver(o);
         /* RED WHEN: an indexer with no block, or no account at it, is answered as an account. */
-        expect([await creation.account(ACCOUNT), await company.callState(ACCOUNT as never)], JSON.stringify(o)).toEqual(
-          [null, null]
-        );
+        expect([await creation.account(ACCOUNT), await company.callState(ACCOUNT)], JSON.stringify(o)).toEqual([
+          null,
+          null
+        ]);
       }
     });
   }

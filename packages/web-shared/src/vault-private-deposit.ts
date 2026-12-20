@@ -1,47 +1,30 @@
 /**
- * **A PRIVATE DEPOSIT INTO A COMPANY'S VAULT, FROM A SIGNER'S OWN DEVICE**
- * (`depositIntoCompanyVault`), and the settling of one kept on its way
- * (`settleDepositInFlight`).
- *
- * The coin is chosen and recorded on this device (`deposit-on-device.ts`). The
- * call is built and proved in the vault worker, with the ledger parameters the
- * chain holds now, read from the same route a payment out is built on. The
- * person's own wallet adds the coin and signs, and the service adds the network
- * fee and sends it. The vault's note pool records the new note only once the
- * chain holds it, with the transaction that made it.
+ * A private deposit into a company's vault from a signer's own device, and the settling of one kept on its way; the
+ * pool records the new note only once the chain holds it, with the transaction that made it.
  */
-import type { Hex } from '../../../src/core/crypto.js';
-import type { DepositMoney } from '../../../src/midnight/deposit-nonce.js';
-import { SealedNotePool, isALostPoolRace, openPool } from '../../../src/midnight/vault-pool.js';
-import { afterDeposit } from '../../../src/midnight/vault-note-deposit.js';
-import type { TransactionRead } from './vault-builder.js';
 import type { AccountAddress, CompanyLabel, VaultAddress } from 'midnight-identity/profile/company-label';
-import { depositCoinOnThisDevice, VaultSecretBeingChanged } from './deposit-on-device.js';
-import type { VaultBuilderClient } from './vault-worker-client.js';
-import type { Kept, KeptOnThisDevice } from './in-flight-on-this-device.js';
-import { endedIfItThrows, letGo, neverHandedOver } from './deposit-line-ended.js';
-import { sentNothing } from './vault-start-stops.js';
-import {
-  type BuiltOnHereDoors,
-  type ChainHereDoors,
-  type PoolDoors,
-  type VaultChainView,
-  until
-} from './vault-doors.js';
-import { chainAtOneBlockHere } from './vault-read-here.js';
-import { theChainWins } from './vault-pool-opened.js';
-import { removalsOnTheChainHere } from './removals-on-the-chain.js';
-import { whenTheSecretWasSetHere } from './who-holds-the-vaults-secret.js';
-import { creatingTransactionOfOutput, notesAsThisDeviceReadsThem, timeShown } from './vault-step-reads.js';
-import { takesDepositsOrThrow } from './vault-fundable-here.js';
+import { readVaultAddress } from 'midnight-identity/profile/company-label';
 
-/**
- * **HOW THE LEDGER THIS PAGE BUILDS WITH BEGINS THE BYTES OF ITS PARAMETERS,
- * VERSION INCLUDED.** Parameters of any other version are ones the vault worker
- * cannot read, so a deposit refuses them before a coin is chosen or its journal
- * line filed. A test pins this against the installed ledger.
- */
-export const LEDGER_PARAMETERS_HEADER = 'midnight:ledger-parameters[v8]:';
+import { bare, type Hex } from '../../../src/core/crypto.js';
+import { messageOf } from '../../../src/core/what-was-thrown.js';
+import type { DepositMoney } from '../../../src/midnight/deposits-on-the-chain.js';
+import { afterDeposit } from '../../../src/midnight/vault-note-deposit.js';
+import { isALostPoolRace, openPool, SealedNotePool } from '../../../src/midnight/vault-pool.js';
+import { whyNotTheDepositBuilt } from './deposit-as-built.js';
+import { endedIfItThrows, letGo, neverHandedOver } from './deposit-line-ended.js';
+import { VaultSecretBeingChanged } from './deposit-on-device.js';
+import { refusedBeforeSending } from './hand-over.js';
+import type { Kept, KeptOnThisDevice } from './in-flight-on-this-device.js';
+import { removalsOnTheChainHere } from './removals-on-the-chain.js';
+import type { TransactionRead } from './vault-builder.js';
+import { chainForADeposit, theCoinChosenHere } from './vault-deposit-chain.js';
+import { type ChainHereDoors, type PoolDoors, until as untilSeen, type VaultChainView } from './vault-doors.js';
+import { takesDepositsOrThrow } from './vault-fundable-here.js';
+import { sentNothing } from './vault-start-stops.js';
+import { creatingTransactionOfOutput, notesAsThisDeviceReadsThem, timeShown } from './vault-step-reads.js';
+import type { VaultBuilderClient } from './vault-worker-client.js';
+
+export { chainParametersForADeposit, LEDGER_PARAMETERS_HEADER } from './vault-deposit-chain.js';
 
 export interface DepositDoors extends PoolDoors {
   /** The company's label, and the account that carries it: the wallet reads one off the other before it pays. */
@@ -61,18 +44,10 @@ export interface DepositDoors extends PoolDoors {
   readonly clock?: () => number;
 }
 
-/**
- * **A DEPOSIT THIS DEVICE HAS HANDED OVER TO BE SENT AND HAS NOT YET SEEN
- * LAND.** Kept on this device, and only here, sealed under the signer's own
- * key: it names the coin, so it never leaves it and is never kept readable.
- */
+/** A deposit this device handed over and has not yet seen land: it names the coin, so it is kept only here, sealed. */
 export interface DepositInFlight {
   readonly coin: { readonly nonce: Hex; readonly token: Hex; readonly value: string };
-  /**
-   * When this was written, in milliseconds. It is written after the deposit is
-   * built and before the wallet is asked, so the transaction's own time to live
-   * ends before `depositLandsBy` of this.
-   */
+  /** When this was written, in milliseconds: after the build, so the transaction's time to live ends before `depositLandsBy` of it. */
   readonly recordedAt: number;
   /** The service's reference for the send, once it has one. */
   readonly txRef: string;
@@ -80,51 +55,28 @@ export interface DepositInFlight {
   readonly transactionHash: string | null;
 }
 
-/**
- * One deposit in flight per vault on this device: a second is refused until
- * the first is settled, and a deposit's record is changed or forgotten only
- * under the claim it was kept with.
- */
+/** One deposit in flight per vault on this device, changed or forgotten only under the claim it was kept with. */
 export type DepositsInFlight = KeptOnThisDevice<DepositInFlight>;
 
 /**
- * **HOW LONG A DEPOSIT CAN TAKE TO LAND, AT MOST.** The call is built with a
- * time to live of one hour from when it is built (`ttlOneHour` in
- * `@midnight-ntwrk/midnight-js-contracts`), and the ledger refuses a
- * transaction whose time to live is behind the block it would go in. The
- * quarter of an hour more is room for the time from filing its coin in the
- * vault's deposit journal to building it. `depositIntoCompanyVault` reads the
- * built transaction's own time to live and sends nothing that could land after
- * this window, counted from either its journal line or its record here.
- * Past this, a deposit the chain does not hold never will.
+ * The longest a deposit can take to land: the hour its call lives (`ttlOneHour`) plus a quarter for the time from its
+ * journal line to its build. Past this, a deposit the chain does not hold never will.
  */
 export const DEPOSIT_TIME_TO_LIVE_MS = 75 * 60_000;
 
-/**
- * How far apart two devices' clocks may be when one judges a deposit another
- * filed in the vault's deposit journal. The line's time is the filing device's;
- * a reader whose clock runs ahead would otherwise call a deposit over while it
- * can still land.
- */
+/** How far apart two devices' clocks may be when one judges a deposit another filed in the vault's deposit journal. */
 export const DEPOSIT_CLOCKS_MAY_DIFFER_MS = 5 * 60_000;
 
 /** When a deposit can no longer land, counted from this device's own time for it (when it was kept on its way). */
 const depositLandsBy = (from: number): number => from + DEPOSIT_TIME_TO_LIVE_MS;
 
 /**
- * **THE ONE WINDOW BOTH JUDGES OF A PRIVATE DEPOSIT SAY "NEVER LANDED" AFTER**: the window and the margin for clocks
- * that differ, counted from a time no earlier than the deposit's journal line. The record kept on its way is taken
- * after its line is filed, so a deposit settled as never landed from that record is past its line's window too, and
- * no check of the journal then reports it as still on its way.
+ * The one window after which both judges of a private deposit say it never landed: the window plus the clock margin,
+ * counted from a time no earlier than its journal line.
  */
 const depositCannotLandAfter = (from: number): number => depositLandsBy(from) + DEPOSIT_CLOCKS_MAY_DIFFER_MS;
 
-/**
- * When a deposit the vault's deposit journal names can no longer land, counted
- * from the time its line was filed, which is before the deposit was built (a
- * build that ends later than the window allows is never sent). A line with no
- * readable time is past it: nothing can say when it began.
- */
+/** When a deposit the journal names can no longer land, from its line's time; a line with no readable time is past it. */
 export const journalledDepositLandsBy = (attemptedAt: unknown): number => {
   const at = typeof attemptedAt === 'string' ? Date.parse(attemptedAt) : Number.NaN;
   return Number.isFinite(at) ? depositCannotLandAfter(at) : Number.NEGATIVE_INFINITY;
@@ -146,13 +98,7 @@ export class DepositNotYetSeen extends Error {
   }
 }
 
-/**
- * **THE DEPOSIT IS IN THE VAULT AND IS NOT IN ITS RECORD YET.** Either the
- * transaction that made it cannot be read yet, or the vault's notes and its
- * history were read a moment apart. The money is the vault's. Nothing is
- * recorded until it can be; the next deposit from this browser, or a check of
- * the last one, asks again.
- */
+/** The deposit is in the vault and not yet in its record; nothing is recorded until it can be, and the next check asks again. */
 export class DepositLandedNotYetRecorded extends Error {
   constructor(
     readonly vault: Hex,
@@ -167,11 +113,7 @@ export class DepositLandedNotYetRecorded extends Error {
   }
 }
 
-/**
- * **AN EARLIER DEPOSIT FROM THIS BROWSER HAS NOT ARRIVED AND CAN STILL ARRIVE.**
- * No coin is chosen for a second one: made now, it could be the same coin, and
- * the chain would refuse it after its fee.
- */
+/** An earlier deposit from this browser can still arrive, so no coin is chosen: it could be the same one, refused after its fee. */
 export class DepositStillInFlight extends Error {
   constructor(
     readonly vault: Hex,
@@ -189,12 +131,9 @@ export class DepositStillInFlight extends Error {
   }
 }
 
-/**
- * **ANOTHER TAB OF THIS BROWSER STARTED A DEPOSIT INTO THIS VAULT A MOMENT
- * AGO.** Only one is kept on its way per vault, so this one stops before the
- * wallet is asked.
- */
+/** Another tab of this browser started a deposit into this vault; only one is kept on its way per vault. */
 export class DepositStartedElsewhere extends Error {
+  readonly nothingWasSent = true as const;
   constructor(readonly vault: Hex) {
     super(
       'another deposit into this vault started in another tab or window of this browser a moment ago, so this one ' +
@@ -205,11 +144,16 @@ export class DepositStartedElsewhere extends Error {
   }
 }
 
-/**
- * **THE DEPOSIT WAS NOT SENT, AFTER THE WALLET HAD FINISHED IT.** No money
- * moved. The wallet set coins aside when it finished the transaction; only the
- * wallet lets them go, once that transaction can no longer be sent.
- */
+/** A deposit refused before anything is read or chosen: what it names is not a vault's address. */
+export class NotAVaultAddress extends Error {
+  readonly nothingWasSent = true;
+  constructor(readonly named: string) {
+    super("this is not a vault's address, so no money goes in.");
+    this.name = 'NotAVaultAddress';
+  }
+}
+
+/** The deposit was not sent after the wallet finished it; only the wallet lets go of the coins it set aside. */
 export class DepositNotSent extends Error {
   constructor(
     readonly vault: Hex,
@@ -224,12 +168,7 @@ export class DepositNotSent extends Error {
   }
 }
 
-/**
- * **THE DEPOSIT COULD LAND AFTER EVERY CHECK SAYS IT NEVER WILL, SO IT WAS NOT
- * SENT.** Every reader counts a deposit's window from its journal line or its
- * record here; a built transaction whose own time to live ends later, or whose
- * time to live cannot be read, is stopped before the wallet is asked.
- */
+/** The built deposit could land after every check says it never will, or its time to live cannot be read, so it was not sent. */
 export class DepositMayOutliveItsWindow extends Error {
   constructor(readonly vault: Hex) {
     super(
@@ -240,99 +179,12 @@ export class DepositMayOutliveItsWindow extends Error {
   }
 }
 
-/**
- * **THE WALLET HANDED BACK A PRIVATE DEPOSIT OTHER THAN THE ONE THIS DEVICE
- * BUILT, SO IT WAS NOT SENT.** No money moved: the wallet runs the whole private
- * deposit and hands what it finished to nobody else. Its own hold on its coins is
- * as for any deposit that was not sent. A public deposit refused for the same
- * reason is `PublicDepositNotAsBuilt`.
- */
+/** The wallet handed back another private deposit than the one this device built, so it was not sent and no money moved. */
 export class DepositNotAsBuilt extends DepositNotSent {
   constructor(vault: Hex, why: string) {
     super(vault, `your wallet handed back a deposit other than the one this device built: ${why}`);
     this.name = 'DepositNotAsBuilt';
   }
-}
-
-/** What a deposit this device built puts into the vault: a private deposit's coin, by the commitment the ledger records for it, or a public deposit's token and amount. */
-type DepositAsBuilt =
-  | { readonly vault: Hex; readonly coin: string }
-  | { readonly vault: Hex; readonly token: Hex; readonly amount: bigint };
-
-const bareOf = (v: string): string => v.toLowerCase().replace(/^0x/u, '');
-const callKey = (c: { address: string; entryPoint: string; segments: readonly number[] }): string =>
-  `${bareOf(c.address)}|${c.entryPoint}|${[...c.segments].join(',')}`;
-const sameList = (a: readonly string[], b: readonly string[]): boolean => {
-  const x = [...a].sort();
-  const y = [...b].sort();
-  return x.length === y.length && x.every((k, i) => k === y[i]);
-};
-
-/**
- * **WHY THE TRANSACTION THE WALLET HANDED BACK IS NOT THE DEPOSIT THIS DEVICE
- * BUILT**, or null when it is. Both are read from their own bytes on this device
- * (`readTransaction`), and nothing the wallet says beside the transaction is
- * believed. It must make exactly the contract calls the device built, every one
- * to this vault; create for a contract exactly what was built (a private
- * deposit's one coin, as an output to this vault, once; a public deposit none),
- * and no coin for a contract that it spends again inside itself; and take in
- * public money exactly as built (a private deposit none; a public deposit this
- * token and this amount, once, into this vault's public deposit, in one part
- * of the transaction, as `readPublicDepositCall` reads the call). Whatever the
- * wallet adds to pay for it (its own coins, its change, the fee) is not judged
- * here. Anything that cannot be read is refused, so a deposit is only ever
- * stopped by this, never let through.
- */
-export function whyNotTheDepositBuilt(
-  finished: TransactionRead | null,
-  built: TransactionRead | null,
-  asBuilt: DepositAsBuilt
-): string | null {
-  if (finished === null || built === null) return 'it could not be read on this device.';
-  const vault = bareOf(asBuilt.vault);
-  if (built.calls.length === 0 || built.calls.some((c) => bareOf(c.address) !== vault)) {
-    return 'the deposit this device built could not be read as a call to this vault.';
-  }
-  if (!sameList(finished.calls.map(callKey), built.calls.map(callKey))) {
-    return 'it does not make the calls to the vault this device built.';
-  }
-  const made = finished.coinsForContracts;
-  const takes = finished.publicTakes;
-  if (made === undefined || made === null || takes === undefined || takes === null) {
-    return 'what it pays into the vault could not be read on this device.';
-  }
-  /* A coin made and spent inside the transaction is never held by its contract, so it can be no deposit's coin. */
-  if (made.some((c) => c.madeAndSpent === true))
-    return 'it makes a private coin for a contract and spends it again at once.';
-  const coins = made;
-  if ('coin' in asBuilt) {
-    const own = bareOf(asBuilt.coin);
-    if (coins.length !== 1 || coins[0]!.contract !== vault || bareOf(coins[0]!.commitment) !== own) {
-      return 'it does not create the one coin this device built for this vault, exactly once.';
-    }
-    if (takes.length !== 0) return 'it takes public money into a contract, and this private deposit takes none.';
-    return null;
-  }
-  if (coins.length !== 0) return 'it creates a private coin for a contract, and this public deposit creates none.';
-  /* What the one public deposit call asks for is read by `readPublicDepositCall`; compared here with what was built. */
-  const deposits = finished.publicDeposits;
-  if (deposits === undefined) return 'what it pays into the vault could not be read on this device.';
-  const deposit = deposits[0];
-  if (deposits.length === 1 && deposit !== undefined && 'refused' in deposit && deposit.refused === 'split') {
-    return 'its call is split across two parts of the transaction, so the chain could apply one part and refuse the other.';
-  }
-  if (
-    takes.length !== 1 ||
-    deposits.length !== 1 ||
-    deposit === undefined ||
-    'refused' in deposit ||
-    bareOf(deposit.vault) !== vault ||
-    bareOf(deposit.colour) !== bareOf(asBuilt.token) ||
-    deposit.amount !== asBuilt.amount.toString()
-  ) {
-    return "it does not put exactly this token and amount into this vault's public deposit, once.";
-  }
-  return null;
 }
 
 const inFlightCoin = (d: DepositInFlight) => ({
@@ -344,21 +196,13 @@ const inFlightCoin = (d: DepositInFlight) => ({
 /** What a deposit left in the vault's record, once the chain holds it. */
 interface DepositRecorded {
   readonly note: { nonce: Hex; token: Hex; value: bigint; createdIn?: Hex };
-  /**
-   * Present when the note is recorded without the transaction that created
-   * it: the money is the vault's, and it cannot be paid out until that
-   * transaction is named. Says why.
-   */
+  /** Present, saying why, when the note is recorded without its creating transaction, so it cannot be paid out yet. */
   readonly notYetSpendable?: string;
 }
 
 /**
- * **RECORDS A DEPOSIT THE VAULT'S NOTES HOLD, ONCE, AND FORGETS IT AS IN
- * FLIGHT.** Only ever called once the vault's notes hold this coin. A pool that
- * already holds its nonce has it recorded already, by this browser or another
- * signer's. `giveUp` is for a deposit whose own time to live has passed: the
- * note is in the vault for good, so if the transaction that made it still
- * cannot be read, it is recorded without it rather than kept waiting for ever.
+ * Records a deposit the vault's notes hold, once, and forgets it as in flight; `giveUp`, past its time to live, records
+ * it without the transaction that made it if that still cannot be read.
  */
 async function recordLandedDeposit(
   doors: DepositDoors,
@@ -371,7 +215,7 @@ async function recordLandedDeposit(
   let found = await creatingTransactionOfOutput(doors, vault, output, d.transactionHash);
   if (found.state === 'not-yet' && how.waiting) {
     found =
-      (await until(doors, async () => {
+      (await untilSeen(doors, async () => {
         const again = await creatingTransactionOfOutput(doors, vault, output, d.transactionHash);
         return again.state === 'not-yet' ? null : again;
       })) ?? found;
@@ -412,21 +256,8 @@ async function recordLandedDeposit(
 }
 
 /**
- * **WHERE A DEPOSIT'S COIN STANDS, AS THE CHAIN AND THE VAULT'S RECORD SHOW IT.**
- * The one judge of whether a private deposit landed, for the deposit this device
- * kept on its way and for every deposit the vault's deposit journal names:
- *
- *   · `recorded`: the chain made its coin and the vault's record holds its
- *     nonce. A record naming the nonce with no such coin made is not the
- *     chain's word, so it is not this;
- *   · `held`: the vault's notes hold its coin and its record does not;
- *   · `spent`: the chain made it, the vault no longer holds it, and a believed
- *     version of the vault's record once named it: it landed and has since left;
- *   · `made-unnamed`: the chain made it and no record ever named it: it has
- *     arrived, or the read saw it made before it saw it held;
- *   · `unseen`: the chain has not made it.
- *
- * It reads the chain as `view` holds it and the vault's record; it files nothing.
+ * Where a deposit's coin stands as the chain and the vault's record show it: recorded, held, spent, made but never
+ * named, or unseen. The one judge of whether a private deposit landed; it files nothing.
  */
 export async function depositAsTheChainShows(
   doors: DepositDoors,
@@ -438,7 +269,6 @@ export async function depositAsTheChainShows(
     vault,
     coin: coin as { nonce: Hex; token: Hex; value: string }
   });
-  const bare = (h: string) => h.toLowerCase().replace(/^0x/u, '');
   const made = (view.everCreated ?? []).some((c) => bare(c) === bare(output));
   const pool = new SealedNotePool(
     doors.records('pool'),
@@ -454,7 +284,7 @@ export async function depositAsTheChainShows(
     if (v.neverEntered === true) continue;
     try {
       const page = openPool(v.sealed, doors.me.signerId, doors.me.wrappingSecret, { record: 'pool' }) as {
-        notes?: Array<{ nonce?: string }>;
+        notes?: { nonce?: string }[];
       };
       if ((page.notes ?? []).some((n) => String(n.nonce).toLowerCase() === nonce)) return { is: 'spent', output };
     } catch {
@@ -465,23 +295,8 @@ export async function depositAsTheChainShows(
 }
 
 /**
- * **WHAT BECAME OF A DEPOSIT KEPT ON ITS WAY AND NOT YET SEEN ARRIVE**, as
- * `depositAsTheChainShows` judges its coin:
- *
- *   · recorded: nothing to record, and it is forgotten;
- *   · held: the note is recorded, under the transaction the chain says created
- *     it; once it can no longer land, without that transaction if it still
- *     cannot be read;
- *   · spent: it landed and has since left the vault, so it is forgotten;
- *   · made and never named: it is kept (`DepositLandedNotYetRecorded`);
- *   · unseen past `depositCannotLandAfter` of when it was kept, the same window
- *     its journal line is judged by: it never will land, and it is forgotten;
- *   · otherwise it can still arrive, and `DepositStillInFlight` says until when.
- *
- * Nothing is recorded that the vault's notes do not hold. With `files` false (a
- * check on the page, which signs nothing) a deposit the vault holds is not
- * recorded: it is said to be owed its record and kept, for a signer's wallet to
- * record.
+ * What became of a deposit kept on its way, as `depositAsTheChainShows` judges its coin: recorded, forgotten or kept;
+ * with `files` false, a deposit the vault holds is said to be owed its record and kept for a signer's wallet.
  */
 export async function settleDepositInFlight(
   doors: DepositDoors,
@@ -518,88 +333,6 @@ export async function settleDepositInFlight(
 }
 
 /**
- * **THE CHAIN'S LEDGER PARAMETERS NOW, FOR A DEPOSIT INTO THIS VAULT, OR A
- * REFUSAL THAT NAMES ONLY A DEPOSIT'S OWN REASONS.** Read from the one block's
- * view a payment out is built on. Bytes that are not the parameters of the
- * ledger version this page builds with are refused.
- */
-export async function chainParametersForADeposit(doors: BuiltOnHereDoors, vault: Hex): Promise<string> {
-  const notRead = () =>
-    new Error(
-      "the chain's current parameters could not be read for this vault, so no " +
-        'coin was chosen and nothing was built or sent. Try again shortly.'
-    );
-  let at: Awaited<ReturnType<typeof chainAtOneBlockHere>>;
-  try {
-    at = await chainAtOneBlockHere(doors, vault);
-  } catch {
-    throw notRead();
-  }
-  const answeredWrongly = (why: string) =>
-    new Error(
-      'the chain your wallet reads answered with something other than ' +
-        `this vault's current parameters (${why}), so no coin was chosen and nothing was built or sent. Try again; if ` +
-        'this happens again, the indexer your wallet names needs attention.'
-    );
-  if (typeof at.parameters !== 'string' || at.parameters.length === 0) {
-    throw answeredWrongly("the answer was not this vault's parameters");
-  }
-  let header: string;
-  try {
-    header = atob(at.parameters.slice(0, 44));
-  } catch {
-    throw answeredWrongly('the answer was not ledger parameters');
-  }
-  if (!header.startsWith(LEDGER_PARAMETERS_HEADER.slice(0, LEDGER_PARAMETERS_HEADER.indexOf('[v') + 2))) {
-    throw answeredWrongly('the answer was not ledger parameters');
-  }
-  if (!header.startsWith(LEDGER_PARAMETERS_HEADER)) {
-    throw new Error(
-      'the network is running a different ledger version from the one this page builds deposits with, ' +
-        'so no coin was chosen, nothing was built or sent, and no money has moved. Reload the page; if this stays, ' +
-        'deposits cannot be made from this page until it matches the network again.'
-    );
-  }
-  return at.parameters;
-}
-/**
- * The coin for a private deposit, chosen and kept on this device against the vault as `view` holds it, with the count of
- * removals it was chosen under and the moment the choosing began.
- */
-async function theCoinChosenHere(
-  doors: DepositDoors,
-  vault: Hex,
-  money: DepositMoney,
-  { view, state }: { readonly view: VaultChainView; readonly state: string },
-  commitments: (coin: { nonce: Hex; token: Hex; value: bigint }) => ReturnType<DepositDoors['builder']['commitments']>
-) {
-  const notes = new Set((view.notes ?? []).map((n) => n.toLowerCase()));
-  /* The records' newest secret is the vault's own, filed again from an earlier version when it is not. */
-  await theChainWins(doors, vault, state);
-  doors.progress?.('choosing the coin');
-  /* Taken before the coin is filed in the vault's deposit journal, so no later than the line's own time. */
-  const choosing = (doors.clock ?? Date.now)();
-  const removals = await removalsOnTheChainHere(doors, vault);
-  const { coin } = await depositCoinOnThisDevice({
-    vault,
-    money,
-    me: doors.me,
-    signers: doors.signers,
-    records: doors.records,
-    chain: {
-      everCreated: new Set(view.everCreated ?? []),
-      outputCommitmentOf: async (c) => (await commitments(c)).output,
-      heldNow: async (c) => notes.has((await commitments(c)).held.toLowerCase()),
-      /* The same state the deposit is built against: a state that lies about the commitment is refused by the chain. */
-      secretIsTheVaults: (secret) => doors.builder.secretIsTheVaults({ vault, state, secret }),
-      removals,
-      secretSet: () => whenTheSecretWasSetHere(doors, vault, (view.nonceCommitment ?? '') as Hex)
-    }
-  });
-  return { coin, removals, choosing };
-}
-
-/**
  * The deposit the wallet paid for, handed to the service to send. A failure is a deposit that may have been sent, unless
  * the service marks it as having sent nothing; then its journal line is let go and the deposit is said not to be sent.
  */
@@ -616,16 +349,47 @@ async function sentToTheService(
     if (!sentNothing(e)) throw new DepositNotYetSeen(vault, '');
     /* Handed to the service: its word that nothing left is not this device's own, so the journal line is not marked. */
     await letGo(doors, vault, claim);
-    throw new DepositNotSent(vault, (e as Error)?.message ?? String(e));
+    throw new DepositNotSent(vault, messageOf(e));
+  }
+}
+
+/** Refuses a deposit the wallet handed back other than as built, or one a change of the vault's secret began during. */
+async function refuseADepositChangedOnItsWay(
+  doors: DepositDoors,
+  vault: Hex,
+  coin: { readonly nonce: Hex },
+  paid: { readonly transaction: string },
+  read: TransactionRead | null,
+  asBuilt: { readonly account: Hex; readonly coin: string },
+  removals: Awaited<ReturnType<typeof removalsOnTheChainHere>>,
+  claim: NonNullable<Parameters<typeof neverHandedOver>[4]>
+): Promise<void> {
+  const handedBack =
+    typeof doors.builder.readTransaction === 'function'
+      ? await doors.builder.readTransaction({ transaction: paid.transaction }).catch(() => null)
+      : null;
+  const notAsBuilt = whyNotTheDepositBuilt(handedBack, read, { vault, ...asBuilt });
+  if (notAsBuilt !== null) {
+    throw await neverHandedOver(doors, vault, coin.nonce, new DepositNotAsBuilt(vault, notAsBuilt), claim);
+  }
+  /* A removal counted while the deposit was built and paid for refuses it here, before it is sent. */
+  const countNow = await removalsOnTheChainHere(doors, vault).catch((e: unknown) => e);
+  if (countNow !== removals) {
+    throw await neverHandedOver(
+      doors,
+      vault,
+      coin.nonce,
+      countNow instanceof Error
+        ? refusedBeforeSending(new Error(`${countNow.message.replace(/ Try again\.$/u, '')} Nothing was sent.`))
+        : new VaultSecretBeingChanged(vault),
+      claim
+    );
   }
 }
 
 /**
- * Puts a private deposit into the vault: refuses unless the vault is fundable, settles an earlier deposit kept on its
- * way in `doors.inFlight` first, keeps the coin before it is paid, sends nothing the wallet hands back that is not the
- * deposit built here (`whyNotTheDepositBuilt`), and from the send on says the deposit may have landed on every failure
- * but one the send marks as having sent nothing. The wallet runs it whole, and its send marks none: no page's word that
- * nothing left is believed.
+ * Puts a private deposit into the vault from this device; from the send on, every failure but one the send marks as
+ * having sent nothing says the deposit may have landed.
  */
 export async function depositIntoCompanyVault(
   doors: DepositDoors,
@@ -637,8 +401,12 @@ export async function depositIntoCompanyVault(
     transactionHash: string | null;
     /** What became of an earlier deposit kept on its way in `doors.inFlight`, settled before this one chose its coin. */
     earlier?: Awaited<ReturnType<typeof settleDepositInFlight>>;
+    /** Present when the deposit's line could not be filed, so the deposit page's check panel does not show it. */
+    notOnTheCheckPanel?: true;
   } & DepositRecorded
 > {
+  const vaultAddress = readVaultAddress(vault);
+  if (vaultAddress === null) throw new NotAVaultAddress(vault);
   /* Read on this device: the vault must be one the company's account adopted, as this signer's own wallet reads the chain. */
   doors.progress?.('checking the vault');
   const answer = await takesDepositsOrThrow(doors, vault);
@@ -646,63 +414,37 @@ export async function depositIntoCompanyVault(
   if (answer.of !== 'fundable') throw new Error(answer.why);
   const view = answer.view;
   if (view.state === undefined) throw new Error("the chain does not show this vault's state, so no money goes in.");
-  /*
-   * **AN EARLIER DEPOSIT FROM THIS DEVICE IS SETTLED FIRST.** Recorded if it has
-   * landed, forgotten if it never can; while it still can, no coin is chosen
-   * for this one, because it could be the same coin. It needs nothing of the
-   * chain's parameters, so it is settled even when this deposit is refused
-   * for them below.
-   */
+  // An earlier deposit from this device is settled first, even when this one is refused below: while it can still
+  // land, no coin is chosen, because it could be the same coin.
   const earlier = await settleDepositInFlight(doors, vault, view);
-  /*
-   * **THE CHAIN'S PARAMETERS NOW, READ BEFORE A COIN IS CHOSEN**, from the one
-   * block's view a payment out is built on, so if the chain cannot be read no
-   * coin is chosen or recorded. The deposit is built with these and never with
-   * the ledger's starting parameters. Bytes that are not the parameters of the
-   * ledger version this page builds with are refused here too, before a coin
-   * is chosen or its journal line filed.
-   *
-   * The block is read through the route a payment out also reads. Its own
-   * refusals are worded for a payment, so none of its words reach this
-   * deposit's refusal: only this deposit's own reasons do.
-   */
-  const parameters = await chainParametersForADeposit(doors, vault);
+  // Read before a coin is chosen, so a chain that cannot be read leaves no coin chosen or recorded; the deposit is
+  // built with these, never the ledger's starting parameters.
+  const chain = await chainForADeposit(doors, vault);
   const commitments = (coin: { nonce: Hex; token: Hex; value: bigint }) =>
     doors.builder.commitments({
       vault,
       coin: { nonce: coin.nonce, token: coin.token, value: coin.value.toString() }
     });
-  const { coin, removals, choosing } = await theCoinChosenHere(
-    doors,
-    vault,
-    money,
-    { view, state: view.state },
-    commitments
-  );
+  const { coin, sender, removals, choosing, journalled } = await theCoinChosenHere(doors, vault, money, {
+    state: view.state,
+    chain
+  });
   doors.progress?.('building the deposit');
   const built = await endedIfItThrows(doors, vault, coin.nonce, () =>
     doors.builder.deposit({
       vault,
+      account: chain.account,
       coin: { nonce: coin.nonce, token: coin.token, value: coin.value.toString() },
-      state: view.state!,
-      parameters
+      sender: sender.toString(),
+      reference: '',
+      chain
     })
   );
-  /*
-   * **WORKED OUT BEFORE THE WALLET IS ASKED, AND THIS MAY NOT MOVE BELOW THE
-   * SEND.** What the chain will show for this coin is read off the vault worker
-   * now, while a failure means nothing was paid; after the send, a worker that
-   * stopped would read as a failure of a deposit that may have been sent.
-   */
+  // Read off the worker before the wallet is asked, and never moved below the send: afterwards a stopped worker
+  // would read as a failure of a deposit that may have been sent.
   const { output, held } = await endedIfItThrows(doors, vault, coin.nonce, () => commitments(coin));
-  /*
-   * Every reader counts this deposit's window from its journal line (filed after `choosing`, so its window ends no
-   * earlier than the one counted here) or from its record here (`recordedAt`), and adds the margin for clocks that
-   * differ. The built transaction's own earliest time to live, read from its bytes, must end inside both windows
-   * without that margin, however long the build took, or a reader whose clock runs ahead could say it never landed
-   * while it still can. One whose time to live cannot be read is not sent either. Stopped here, before the wallet is
-   * asked; the line is marked ended, and money can be put in again at once.
-   */
+  // The built transaction must end inside the windows counted from its journal line and its record here, without the
+  // clock margin, or a reader whose clock runs ahead could say it never landed while it still can.
   const recordedAt = (doors.clock ?? Date.now)();
   const read =
     typeof doors.builder.readTransaction === 'function'
@@ -712,11 +454,8 @@ export async function depositIntoCompanyVault(
   if (endsBy === null || endsBy > depositLandsBy(choosing) || endsBy > depositLandsBy(recordedAt)) {
     throw await neverHandedOver(doors, vault, coin.nonce, new DepositMayOutliveItsWindow(vault));
   }
-  /*
-   * **KEPT ON THIS DEVICE BEFORE THE WALLET IS ASKED, AND THIS MAY NOT MOVE
-   * BELOW THE SEND.** From the send on, the money may move whatever happens to
-   * this page, and this is what the next deposit from here looks for first.
-   */
+  // Kept before the wallet is asked, and never moved below the send: from the send on the money may move, and this is
+  // what the next deposit from here looks for first.
   const coinOnTheWire = { nonce: coin.nonce, token: coin.token, value: coin.value.toString() };
   const first: DepositInFlight = { coin: coinOnTheWire, recordedAt, txRef: '', transactionHash: null };
   /* Kept only where nothing is: another tab's deposit into this vault, kept since this one settled, stops this one here. */
@@ -731,34 +470,15 @@ export async function depositIntoCompanyVault(
     paid = await doors.pay({
       company: doors.company,
       account: doors.account,
-      vault: vault as VaultAddress,
+      vault: vaultAddress,
       transaction: built.tx
     });
   } catch (e) {
     throw await neverHandedOver(doors, vault, coin.nonce, e instanceof Error ? e : new Error(String(e)), claim);
   }
   /* The wallet balanced, proved and signed the deposit out of this device's sight: it is sent only if it still puts in exactly the coin built here. */
-  const handedBack =
-    typeof doors.builder.readTransaction === 'function'
-      ? await doors.builder.readTransaction({ transaction: paid.transaction }).catch(() => null)
-      : null;
-  const notAsBuilt = whyNotTheDepositBuilt(handedBack, read, { vault, coin: output });
-  if (notAsBuilt !== null) {
-    throw await neverHandedOver(doors, vault, coin.nonce, new DepositNotAsBuilt(vault, notAsBuilt), claim);
-  }
-  /* A removal counted while the deposit was built and paid for refuses it here, before it is sent. */
-  const countNow = await removalsOnTheChainHere(doors, vault).catch((e: unknown) => e as Error);
-  if (countNow !== removals) {
-    throw await neverHandedOver(
-      doors,
-      vault,
-      coin.nonce,
-      countNow instanceof Error
-        ? new Error(`${countNow.message.replace(/ Try again\.$/u, '')} Nothing was sent.`)
-        : new VaultSecretBeingChanged(vault),
-      claim
-    );
-  }
+  const asBuilt = { account: chain.account, coin: output };
+  await refuseADepositChangedOnItsWay(doors, vault, coin, paid, read, asBuilt, removals, claim);
   const sent = await sentToTheService(doors, vault, paid.transaction, claim);
   inFlight = { ...inFlight, txRef: sent.txRef, transactionHash: sent.transactionHash };
   await doors.inFlight
@@ -772,7 +492,7 @@ export async function depositIntoCompanyVault(
       /* the record kept before still names the coin, and the chain is asked by its commitment */
     });
   doors.progress?.('recording the deposit');
-  const seen = await until(doors, async () => {
+  const seen = await untilSeen(doors, async () => {
     /* The deposit is sent: a read that fails now is asked again, and never reported as nothing sent. */
     const v = await notesAsThisDeviceReadsThem(doors, vault).catch(() => null);
     return (v?.notes ?? []).some((n) => n.toLowerCase() === held.toLowerCase()) ? true : null;
@@ -784,6 +504,7 @@ export async function depositIntoCompanyVault(
     txRef: sent.txRef,
     transactionHash: sent.transactionHash,
     ...recorded,
-    ...(earlier.state === 'none' ? {} : { earlier })
+    ...(earlier.state === 'none' ? {} : { earlier }),
+    ...(journalled ? {} : { notOnTheCheckPanel: true as const })
   };
 }

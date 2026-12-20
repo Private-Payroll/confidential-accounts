@@ -417,8 +417,11 @@ const NOT_AN_ASSET_BECOMING_A_TOKEN: Record<string, { count: number; why: string
     count: 1,
     why: "the colour read off a contract's balance in the ledger's own state, to say how much of it the contract holds"
   },
-  'src/midnight/vault-ledger.ts token': { count: 1, why: '`toNote` carries the token it is handed into a note' },
-  'src/midnight/vault-recovery.ts token': {
+  'src/midnight/deposits-on-the-chain.ts toHex(coin.color)': {
+    count: 1,
+    why: "the colour of a deposit's coin, opened from the vault's own record of it on the chain"
+  },
+  'src/midnight/vault-made-coins.ts token': {
     count: 1,
     why: "`paidCoinOf` carries the spent note's token to the coin it paid"
   },
@@ -450,16 +453,32 @@ const NOT_AN_ASSET_BECOMING_A_TOKEN: Record<string, { count: number; why: string
     count: 1,
     why: "a payment's token as it arrived over the wire, checked as 64 hex characters and carried into the notes walk"
   },
+  'packages/web-shared/src/deposits-and-notes-answered.ts token as Hex': {
+    count: 1,
+    why: "a deposit's token as it arrived over the wire, checked as 64 hex characters and carried into the coin it makes"
+  },
+  'packages/web-shared/src/vault-deposit-chain.ts made.coin.token as Hex': {
+    count: 1,
+    why: "the token of the coin the device's builder made for this deposit, carried into the deposit the device files"
+  },
+  'packages/web-shared/src/vault-pay-privately-and-merge.test-support.ts TOKEN': {
+    count: 3,
+    why: 'the notes a test vault holds, in the one test token the test chose'
+  },
   'packages/web-shared/src/invitation-on-device.ts token': {
     count: 4,
     why: "an invitation link's secret, handed back to whoever made the invitation, or kept by the device that raised a seat offered by address"
+  },
+  'packages/web-shared/src/keyring-entry-readers.ts z.string()': {
+    count: 1,
+    why: "an invitation link's secret, kept by the device that raised a seat offered by address and read back off its keyring"
   },
   'packages/web-shared/src/invitation-taken-on-device.ts token': {
     count: 1,
     why: "an invitation link's secret, handed back to whoever opened the invitation"
   },
   'src/midnight/a-vault-ledger-on-a-fake-chain.test-support.ts GBP': {
-    count: 8,
+    count: 7,
     why: 'the notes and coins a fake vault chain answers a test with, in the one test token the test chose'
   },
   'src/midnight/a-vault-ledger-on-a-fake-chain.test-support.ts toHex(made.color)': {

@@ -3,12 +3,13 @@
  * key as base64 of its bytes. Types only.
  */
 import type { VaultCallOnChain } from '../../../src/midnight/note-index.js';
+import type { PayKeyWrapsRead } from '../../../src/midnight/pay-key-wraps.js';
 import type {
   PrivatePaymentOnTheWire,
   PrivatePaymentOrderOnTheWire
 } from '../../../src/midnight/private-payment-wire.js';
 import type { SealedCompanyRecord } from '../../../src/midnight/sealed-record-wire.js';
-import type { OwnChainCopy } from '../../../src/midnight/sealed-secret-copy.js';
+import type { OwnChainCopy } from '../../../src/midnight/secret-copies-on-the-chain.js';
 import type { Committee } from '../../../src/midnight/vault-committee.js';
 import type { PaymentsFitAnswer } from '../../../src/midnight/vault-notes.js';
 import type { SuperAdminAnswer, SuperAdminAsk } from './super-admin-asks.js';
@@ -35,16 +36,12 @@ import type {
   ProposalIdentity,
   RoundChangeOnTheWire,
   RoundOnChain,
+  SealToSeatInput,
   SignerMaterial,
   SpendingPolicyKeys,
   VouchedRunOnTheWire
 } from './governed-call-builder.js';
-import type {
-  PeriodTotalAskOnTheWire,
-  RunChargeStanding,
-  RunToChargeOnTheWire,
-  RunTreeOnTheWire
-} from './run-charge-builder.js';
+import type { RunChargeStanding, RunToChargeOnTheWire, RunTreeOnTheWire } from './run-charge-builder.js';
 
 /** An invitee's call taking an invited seat, as a wallet asks its worker for it: the chain's state as base64. */
 /** One vault and currency whose spending policy keys are asked, and with `policy` (and a run's `total`) what it commits to and needs. */
@@ -68,8 +65,16 @@ export interface InvitedSeatOnTheWire {
   readonly intoVacatedSlot: boolean;
   /** The threshold the invitation sets once the seat is taken, as digits; "0" keeps the one in force. */
   readonly newThreshold: string;
+  /** The new seat's sealing key, as hex: published by the call that seats it. */
+  readonly sealingKey: string;
   readonly chain: { readonly accountState: string; readonly parameters: string };
 }
+
+/** One `sealToSeat` call's wrap to a seat, built and proved with the writing seat's own material. */
+export type SealToSeatOnTheWire = Omit<SealToSeatInput, 'chain' | 'sealingKey'> & {
+  readonly wrap: NonNullable<SealToSeatInput['wrap']>;
+  readonly chain: AccountCallChainOnTheWire;
+};
 
 export type { AccountCallChainOnTheWire, PayoutChainOnTheWire } from './one-block-read.js';
 import type { AccountCallChainOnTheWire, PayoutChainOnTheWire } from './one-block-read.js';
@@ -77,11 +82,23 @@ export interface SigningKeyOnTheWire {
   readonly tag: string;
   readonly value: string;
 }
+/** A new deposit's coin and sender scalar, with the two counts the vault's leaver check compares, as one block shows. */
+export interface DepositCoinOnTheWire {
+  readonly coin: CoinOnTheWire;
+  readonly sender: string;
+  /** The account's removal count the vault's current secret was made under. */
+  readonly secretMadeAt: number;
+  /** The account's removal count now. */
+  readonly removals: number;
+}
+
 export interface CoinOnTheWire {
   readonly nonce: string;
   readonly token: string;
   readonly value: string;
 }
+/** What a deposit is made of before its coin is chosen. */
+type MoneyWire = Omit<CoinOnTheWire, 'nonce'>;
 export type OrderOnTheWire = Omit<PrivatePaymentOrderOnTheWire, 'payments'>;
 /**
  * Which transaction created a note: `found`; `refused`, its events do not show this note made there and asking again will
@@ -101,25 +118,6 @@ export interface AccountPresenceOnTheWire {
 
 export type VaultAsk =
   | { id: number; network: string; ask: 'deploy'; account: string }
-  /* A company's account, held by its founding signer's committee key from its first transaction, then the second step
-     that finishes it, signed in that signer's wallet; nothing secret crosses. */
-  | {
-      id: number;
-      network: string;
-      ask: 'account-deploy';
-      foundingLeaf: string;
-      label: string;
-      foundingKey: SigningKeyOnTheWire;
-      clockOffsetMs?: number;
-    }
-  | {
-      id: number;
-      network: string;
-      ask: 'finished-creation';
-      account: string;
-      signature: SigningKeyOnTheWire;
-      clockOffsetMs?: number;
-    }
   /* A vault held by the company's committee from its first transaction, and the reading of its deploy before it is
      adopted: held by exactly that committee, this build's circuits, nothing written. */
   | { id: number; network: string; ask: 'born-held-vault'; account: string; holders: Committee }
@@ -142,14 +140,17 @@ export type VaultAsk =
       temporaryKey: SigningKeyOnTheWire;
       to: Committee;
     }
+  | { id: number; network: string; ask: 'deposit-coin'; vault: string; money: MoneyWire; chain: PayoutChainOnTheWire }
   | {
       id: number;
       network: string;
       ask: 'deposit';
       vault: string;
+      account: string;
       coin: CoinOnTheWire;
-      state: string;
-      parameters: string;
+      sender: string;
+      reference: string;
+      chain: PayoutChainOnTheWire;
     }
   | {
       id: number;
@@ -217,8 +218,6 @@ export type VaultAsk =
   | { id: number; network: string; ask: 'transaction-read'; transaction: string }
   | { id: number; network: string; ask: 'own-seat'; material: SignerMaterial }
   | { id: number; network: string; ask: 'warm-proving' }
-  /* A company's deploy and its signed second step, carried in fresh transactions: the same account, the same signature. */
-  | { id: number; network: string; ask: 'creation-again'; deploy: string; insert: string; clockOffsetMs?: number }
   | { id: number; network: string; ask: 'secret-is-the-vaults'; vault: string; state: string; secret: string }
   | {
       id: number;
@@ -381,6 +380,11 @@ export type VaultAsk =
     }
   | { id: number; network: string; ask: 'company-wide' }
   | { id: number; network: string; ask: 'policy-bar-key' }
+  | { id: number; network: string; ask: 'retired-seat-keys'; seats: readonly string[] }
+  | { id: number; network: string; ask: 'sealing-keys'; accountState: string; seats: readonly string[] }
+  | { id: number; network: string; ask: 'pay-key-wraps'; accountState: string }
+  | { id: number; network: string; ask: 'pay-key-commitment'; key: string }
+  | { id: number; network: string; ask: 'pay-key-linked-from'; link: string; key: string }
   /*
    * **A WALLET'S SIGNED CLAIM OF AN UNSHIELDED ADDRESS, CHECKED WITH THE
    * LEDGER** (`signedClaimRefusal`), for a page whose own code loads none.
@@ -410,7 +414,14 @@ export type VaultAsk =
       runs: readonly RunTreeOnTheWire[];
       chain: { accountState: string; parameters: string };
     }
-  | { id: number; network: string; ask: 'period-total'; accountState: string; total: PeriodTotalAskOnTheWire }
+  | {
+      id: number;
+      network: string;
+      ask: 'expired-close';
+      account: string;
+      proposal: string;
+      chain: { accountState: string; parameters: string };
+    }
   | { id: number; network: string; ask: 'run-charged'; accountState: string; proposal: string }
   /* The head the latest recovery carried out wrote, read off one state of the account by its own reader and key. */
   | { id: number; network: string; ask: 'last-recovery'; accountState: string }
@@ -468,6 +479,7 @@ export type VaultAsk =
       indexer: { indexerUri: string; indexerWsUri: string };
     }
   | ({ id: number; network: string; ask: 'seat-invited' } & Omit<InvitedSeatOnTheWire, never>)
+  | ({ id: number; network: string; ask: 'seal-to-seat' } & SealToSeatOnTheWire)
   | {
       id: number;
       network: string;
@@ -549,11 +561,10 @@ export interface SeatOpeningsAnswer {
 
 export type VaultAnswer =
   | Answered<'deploy', { vault: string; temporaryKey: SigningKeyOnTheWire; tx: string }>
-  | Answered<'account-deploy', { account: string; tx: string; insert: readonly { circuit: string; key: string }[] }>
-  | Answered<'finished-creation', { tx: string }>
   | Answered<'born-held-vault', { vault: string; tx: string }>
   | Answered<'vault-as-deployed', { refusal: string | null }>
   | Answered<'handover', { tx: string }>
+  | Answered<'deposit-coin', DepositCoinOnTheWire>
   | Answered<'deposit', { tx: string }>
   | Answered<'public-deposit', { tx: string }>
   | Answered<'commitments', { output: string; held: string }>
@@ -568,7 +579,6 @@ export type VaultAnswer =
   | Answered<'transaction-read', { read: TransactionRead | null }>
   | Answered<'own-seat', { seat: string }>
   | Answered<'warm-proving', unknown>
-  | Answered<'creation-again', { account: string; deploy: string; insert: string }>
   | Answered<'secret-is-the-vaults', { matches: boolean }>
   | Answered<'own-chain-copy', { copy: OwnChainCopy }>
   | Answered<'secret-set-at', { removals: number }>
@@ -582,7 +592,7 @@ export type VaultAnswer =
   | Answered<'payout-publicly', { tx: string }>
   | Answered<'governed-call', { tx: string }>
   | Answered<'clear-run', { tx: string | null; spent: string | null }>
-  | Answered<'period-total', { spent: string }>
+  | Answered<'expired-close', { tx: string }>
   | Answered<'run-charged', { standing: RunChargeStanding }>
   | Answered<'last-recovery', { head: string }>
   | Answered<'anchor-heads', { after: string[]; seats: (string[] | null)[]; holderSeats: (string[] | null)[] }>
@@ -594,6 +604,7 @@ export type VaultAnswer =
   | Answered<'runs-outrun', { runs: Record<string, number> }>
   | Answered<'invited-seats', { seats: Record<string, string | null> }>
   | Answered<'seat-invited', { tx: string }>
+  | Answered<'seal-to-seat', { tx: string }>
   | Answered<'anchor', { tx: string }>
   | Answered<'recover-anchor', { tx: string; placement: AnchorPlacement }>
   | Answered<'account-call-chain', { chain: AccountCallChainOnTheWire | null }>
@@ -603,6 +614,11 @@ export type VaultAnswer =
   | Answered<'company-wide', { value: string }>
   | Answered<'spending-policy-keys', { keys: readonly SpendingPolicyKeysMade[] }>
   | Answered<'policy-bar-key', { value: string }>
+  | Answered<'retired-seat-keys', { keys: string[] }>
+  | Answered<'sealing-keys', { keys: readonly (string | null)[] }>
+  | Answered<'pay-key-wraps', { wraps: PayKeyWrapsRead }>
+  | Answered<'pay-key-commitment', { value: string }>
+  | Answered<'pay-key-linked-from', { value: string }>
   | Answered<'address-claim-refusal', { refusal: string | null }>
   | Answered<'one-off-opened', { oneOff: OneOffOnTheWire }>
   | Answered<'start-standing', { standing: StartStandingOnTheWire; run?: SecretRunOnTheWire }>
@@ -610,7 +626,7 @@ export type VaultAnswer =
   | Answered<'write-secret-copy', { tx: string }>
   | Answered<'retire', { tx: string }>
   | SuperAdminAnswer
-  | { id: number; ok: false; error: string; name?: string; kind?: string };
+  | { id: number; ok: false; error: string; name?: string; kind?: string; nothingWasSent?: true };
 
 type Without<T> = T extends unknown ? Omit<T, 'id' | 'network'> : never;
 export type VaultRequest = Without<VaultAsk>;

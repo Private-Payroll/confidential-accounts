@@ -1,24 +1,15 @@
-/**
- * **A PROPOSAL FILE**: what a proposal raised from the chain carries from one device to the next, and the one check of
- * its shape every device runs before anything in it is believed. Nothing here reads the chain or holds a key.
- */
+/** A proposal file: what a proposal carries from one device to the next, and the one check of its shape every device runs. */
+import { readCompanyLabel } from 'midnight-identity/profile/company-label';
+import { type SuperAdminChangeOnTheWire, whyNotInstallable } from 'midnight-identity/profile/request';
+
+import { HEX64 } from '../../../src/core/crypto.js';
 import type { ResumesFrom } from '../../../src/midnight/record-tree.js';
 import type { GovernanceOnTheWire } from './governed-call-builder.js';
-import { whyNotInstallable, type SuperAdminChangeOnTheWire } from 'midnight-identity/profile/request';
-import { readCompanyLabel } from 'midnight-identity/profile/company-label';
 
 /** What names a proposal file, so a file of any other kind is never read as one. */
 export const PROPOSAL_FILE_FORMAT = 'confidential-accounts/proposal-file/v1';
 
-/**
- * **A GOVERNANCE PROPOSAL, AS ITS RAISER HANDS IT TO THE OTHER SIGNERS**: the
- * company and its account, the change and the salt the proposal was raised
- * with, its identity on chain, the words the person is shown, and what the
- * change's own check reads beside it - for a recovery of the record anchor,
- * the header it resumes from. A recovery's change also names the head the
- * latest recovery carried out wrote, which the approvals bind. Nothing in it is believed: the identity is made
- * again from the change and the salt, and the chain must hold it open.
- */
+/** A governance proposal as its raiser hands it to the other signers; nothing in it is believed until the chain holds its identity open. */
 export interface ProposalFile {
   readonly format: typeof PROPOSAL_FILE_FORMAT;
   /** The company as its records name it; for a change of the super admins, the company's label, which wallets derive their keys from. */
@@ -30,6 +21,8 @@ export interface ProposalFile {
   readonly summary: string;
   /** A recovery's: the header it resumes from, whose head its change names; the change also names the last time it may be carried out. */
   readonly resumesFrom?: ResumesFrom;
+  /** A recovery's: when its raiser made the header its batch names, in milliseconds, so the raising seat can make it again. */
+  readonly raisedAt?: string;
   /** A change of the super admins only: each joining key's signature over the change, made with that key. */
   readonly joined?: readonly JoiningSignature[];
   /** A change of the super admins only: the wallets' signatures on each contract's maintenance update, as collected so far. */
@@ -37,6 +30,19 @@ export interface ProposalFile {
 }
 
 type Key = { readonly tag: string; readonly value: string };
+
+type Loose<Name extends string> = Readonly<Partial<Record<Name, unknown>>>;
+type LooseFile = Loose<keyof ProposalFile>;
+type LooseChange = Loose<
+  'kind' | 'resumesFrom' | 'latest' | 'lastRecovery' | 'batch' | 'from' | 'committee' | 'threshold' | 'contracts'
+>;
+
+const isObject = (v: unknown): v is object => typeof v === 'object' && v !== null;
+const isWhole = (v: unknown): v is number => Number.isSafeInteger(v);
+const isKey = (v: unknown): v is Key => {
+  const k: Loose<'tag' | 'value'> | null = isObject(v) ? v : null;
+  return k !== null && typeof k.tag === 'string' && typeof k.value === 'string';
+};
 
 /** A joining key's own signature over the change's bytes: proof that somebody holds the key before it is put on any contract. */
 export interface JoiningSignature {
@@ -54,7 +60,6 @@ export interface SuperAdminSignature {
   readonly signature: Key;
 }
 
-const HEX64 = /^[0-9a-f]{64}$/u;
 const KINDS = new Set([
   'add-signer',
   'threshold',
@@ -67,15 +72,12 @@ const KINDS = new Set([
 const HEX = /^[0-9a-f]+$/u;
 const HEX128 = /^[0-9a-f]{128}$/u;
 const DIGITS = /^[0-9]{1,20}$/u;
+const RAISED_AT = /^[1-9][0-9]{0,14}$/u;
 
-/**
- * **WHY THIS IS NOT A PROPOSAL FILE THIS DEVICE CAN READ, OR NULL WHEN IT IS.**
- * Read before anything of it is used; every value is checked again against the
- * chain before anything is built.
- */
+/** Why this is not a proposal file this device can read, or null; every value is checked again against the chain before anything is built. */
 export function proposalFileRefusal(f: unknown): string | null {
-  const x = f as Partial<ProposalFile> | null;
-  if (typeof x !== 'object' || x === null || x.format !== PROPOSAL_FILE_FORMAT) {
+  const x: LooseFile | null = isObject(f) ? f : null;
+  if (x === null || x.format !== PROPOSAL_FILE_FORMAT) {
     return 'this file is not a proposal handed over by a signer of a company. Ask the signer who raised it to send the file again';
   }
   if (typeof x.company !== 'string' || x.company.length === 0)
@@ -90,22 +92,22 @@ export function proposalFileRefusal(f: unknown): string | null {
   }
   if (typeof x.summary !== 'string')
     return 'the file says nothing of what the proposal changes. Ask the signer who raised it to send it again';
-  const change = x.change as { kind?: unknown } | undefined;
-  if (typeof change !== 'object' || change === null || !KINDS.has(String(change.kind))) {
+  const change: LooseChange | null = isObject(x.change) ? x.change : null;
+  if (change === null || !KINDS.has(String(change.kind))) {
     return 'the file names a change this page does not carry out. Reload the page to use the current version, then open the file again';
   }
   const superAdmins = change.kind === 'super-admins';
   if (!superAdmins && (x.joined !== undefined || x.signatures !== undefined)) {
     return "the file carries super admins' signatures on a signers' proposal, which never carries or counts them. Do not approve it; ask the signer who raised it";
   }
-  if (superAdmins) return superAdminFileRefusal(x);
+  if (superAdmins) return superAdminFileRefusal(x, change);
   if (change.kind === 'recover-anchor') {
-    const r = x.resumesFrom as Partial<ResumesFrom> | undefined;
-    const head = (change as { resumesFrom?: unknown }).resumesFrom;
+    const r: Loose<keyof ResumesFrom> | null = isObject(x.resumesFrom) ? x.resumesFrom : null;
+    const head = change.resumesFrom;
     if (
-      r === undefined ||
-      !Number.isSafeInteger(r.seq) ||
-      r.seq! < 0 ||
+      r === null ||
+      !isWhole(r.seq) ||
+      r.seq < 0 ||
       typeof r.head !== 'string' ||
       !HEX64.test(r.head) ||
       typeof r.root !== 'string' ||
@@ -116,16 +118,23 @@ export function proposalFileRefusal(f: unknown): string | null {
     if (typeof head !== 'string' || head !== r.head) {
       return 'the batch the file says the recovery resumes from is not the one its change names. Do not approve it; ask the signer who raised it';
     }
-    const latest = (change as { latest?: unknown }).latest;
+    const latest = change.latest;
     if (typeof latest !== 'string' || !/^[1-9][0-9]*$/u.test(latest)) {
       return 'the file does not say until when the recovery may be carried out. Ask the signer who raised it to send it again';
     }
-    const lastRecovery = (change as { lastRecovery?: unknown }).lastRecovery;
+    const lastRecovery = change.lastRecovery;
     if (typeof lastRecovery !== 'string' || !HEX64.test(lastRecovery)) {
       return (
         "the file does not say which recovery of the company's records was the latest carried out when it was raised. " +
         'Ask the signer who raised it to send it again'
       );
+    }
+    const batch = change.batch;
+    if (typeof batch !== 'string' || !HEX64.test(batch)) {
+      return "the file does not name the batch the recovery's raiser made. Ask the signer who raised it to send it again";
+    }
+    if (typeof x.raisedAt !== 'string' || !RAISED_AT.test(x.raisedAt)) {
+      return 'the file does not say when the recovery was raised. Ask the signer who raised it to send it again';
     }
   }
   return null;
@@ -134,36 +143,31 @@ export function proposalFileRefusal(f: unknown): string | null {
 /** The file's text, as a signer saves and sends it. */
 export const proposalFileText = (f: ProposalFile): string => `${JSON.stringify(f, null, 2)}\n`;
 
+const UNREADABLE = 'this file could not be read as a proposal. Ask the signer who raised it to send the file again';
+
+/** Whether a value is a proposal file this device can read (`proposalFileRefusal` has nothing to say of it). */
+export const isProposalFile = (v: unknown): v is ProposalFile => proposalFileRefusal(v) === null;
+
 /** A proposal file read from its text, or refused in words that say what to do (`proposalFileRefusal`). */
 export function proposalFileRead(text: string): ProposalFile {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
-    throw new Error('this file could not be read as a proposal. Ask the signer who raised it to send the file again');
+    throw new Error(UNREADABLE);
   }
-  const why = proposalFileRefusal(parsed);
-  if (why !== null) throw new Error(why);
-  return parsed as ProposalFile;
+  if (isProposalFile(parsed)) return parsed;
+  throw new Error(proposalFileRefusal(parsed) ?? UNREADABLE);
 }
 
 /** Why this file's change of the super admins cannot be read, or null when its shape can. Nothing in it is believed yet. */
-function superAdminFileRefusal(x: Partial<ProposalFile>): string | null {
-  const c = x.change as Partial<SuperAdminChangeOnTheWire>;
+function superAdminFileRefusal(x: LooseFile, c: LooseChange): string | null {
   const ask = 'Ask the super admin who raised it to send it again';
   if (readCompanyLabel(x.company) === null) return `the file does not name the company by its label. ${ask}`;
   const keysOk = (keys: unknown): boolean =>
-    Array.isArray(keys) &&
-    keys.every(
-      (k) =>
-        typeof k === 'object' &&
-        k !== null &&
-        typeof (k as Key).tag === 'string' &&
-        typeof (k as Key).value === 'string' &&
-        HEX.test((k as Key).value)
-    );
-  const from = c.from as Partial<SuperAdminChangeOnTheWire['from']> | undefined;
-  if (typeof from !== 'object' || from === null || !keysOk(from.committee) || !Number.isSafeInteger(from.threshold)) {
+    Array.isArray(keys) && keys.every((k: unknown) => isKey(k) && HEX.test(k.value));
+  const from: Loose<keyof SuperAdminChangeOnTheWire['from']> | null = isObject(c.from) ? c.from : null;
+  if (from === null || !keysOk(from.committee) || !Number.isSafeInteger(from.threshold)) {
     return `the file does not say who held the company's account when the change was raised. ${ask}`;
   }
   /* The one install rule every door that installs a committee asks. */
@@ -173,9 +177,9 @@ function superAdminFileRefusal(x: Partial<ProposalFile>): string | null {
   if (
     !Array.isArray(contracts) ||
     contracts.length === 0 ||
-    !contracts.every(
-      (k, i) =>
-        typeof k === 'object' &&
+    !contracts.every((entry: unknown, i: number) => {
+      const k: Loose<'contract' | 'address' | 'counter'> | null = isObject(entry) ? entry : null;
+      return (
         k !== null &&
         (k.contract === 'account') === (i === 0 && k.address === x.account) &&
         (k.contract === 'account' || k.contract === 'vault') &&
@@ -183,23 +187,20 @@ function superAdminFileRefusal(x: Partial<ProposalFile>): string | null {
         HEX64.test(k.address) &&
         typeof k.counter === 'string' &&
         DIGITS.test(k.counter)
-    )
+      );
+    })
   ) {
     return `the file does not name each contract the change moves, the account first, with its counter. ${ask}`;
   }
-  if (new Set(contracts.map((k) => k.address)).size !== contracts.length)
+  if (new Set(contracts.map((k: { readonly address: unknown }) => k.address)).size !== contracts.length)
     return `the file names one contract twice. ${ask}`;
   if (
     x.joined !== undefined &&
     (!Array.isArray(x.joined) ||
-      !x.joined.every(
-        (j) =>
-          typeof j === 'object' &&
-          j !== null &&
-          keysOk([j.key]) &&
-          typeof j.signature === 'string' &&
-          HEX128.test(j.signature)
-      ))
+      !x.joined.every((entry: unknown) => {
+        const j: Loose<'key' | 'signature'> | null = isObject(entry) ? entry : null;
+        return j !== null && keysOk([j.key]) && typeof j.signature === 'string' && HEX128.test(j.signature);
+      }))
   ) {
     return `a joining key's signature in the file cannot be read. ${ask}`;
   }
@@ -209,33 +210,22 @@ function superAdminFileRefusal(x: Partial<ProposalFile>): string | null {
   return null;
 }
 
-/**
- * **WHY A LIST OF SIGNATURES IS NOT ONE THIS DEVICE READS OR SENDS**, or null:
- * a list with a gap or an empty place in it, or an entry that is not a
- * signature at a whole place on a committee. This guards this device's own
- * reading of a file or of what the service hands over. It is not what keeps a
- * gapped list off the chain: the ledger's own update class packs every list
- * this device sends, and the ledger's decoding already refuses a list whose
- * places are not all below its length.
- */
+/** Why a list of signatures is not one this device reads or sends, or null: a gap, or an entry that is not a signature at a whole place. */
 export function signatureListRefusal(list: readonly unknown[]): string | null {
   if (!Array.isArray(list)) return 'the signatures are not a list';
   for (let i = 0; i < list.length; i += 1) {
     if (!(i in list)) return 'the list of signatures has a gap in it';
-    const s = list[i] as Partial<SuperAdminSignature> | null;
+    const item = list[i];
+    const s: Loose<keyof SuperAdminSignature> | null = isObject(item) ? item : null;
     if (
-      typeof s !== 'object' ||
       s === null ||
       typeof s.address !== 'string' ||
       !HEX64.test(s.address.toLowerCase()) ||
       typeof s.counter !== 'string' ||
       !DIGITS.test(s.counter) ||
-      !Number.isSafeInteger(s.index) ||
-      s.index! < 0 ||
-      typeof s.signature !== 'object' ||
-      s.signature === null ||
-      typeof s.signature.tag !== 'string' ||
-      typeof s.signature.value !== 'string' ||
+      !isWhole(s.index) ||
+      s.index < 0 ||
+      !isKey(s.signature) ||
       !HEX.test(s.signature.value)
     ) {
       return "an entry in the list of signatures is not a signature on a contract's update";

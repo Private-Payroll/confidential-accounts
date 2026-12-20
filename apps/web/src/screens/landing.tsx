@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
-import { HugeiconsIcon } from '@hugeicons/react';
 import { Add01Icon, Building03Icon } from '@hugeicons/core-free-icons';
+import { HugeiconsIcon } from '@hugeicons/react';
+import { useEffect, useState } from 'react';
 import {
   Alert,
   AlertDescription,
@@ -13,33 +13,29 @@ import {
   CardTitle,
   useText
 } from 'vaults-ui';
+
 import { ActRefused } from '../act-refused.js';
 import { ACTED, type ActRefusal } from '../adapters/refusal-codes.js';
 import {
+  type CompanyNames,
   companyNamesFor,
   NO_NAMES,
   OF,
   REFUSAL,
+  type SavedKeysKept,
   signIn,
-  type CompanyNames,
   type SignInRefusal
 } from '../adapters/session.js';
 import { HOME, VIEWS } from '../pages.js';
 import { go } from '../router.js';
-import { useSessionIfAny, type Session } from '../session.js';
-import { STEP } from '../setup/step-ids.js';
+import { type Session, useSessionIfAny } from '../session.js';
 import { openCompany, startSetupAt } from '../setup/asked.js';
+import { STEP } from '../setup/step-ids.js';
 import { CompanyFacts, useCompanyName } from '../shell/company-facts.js';
 import { useVisitor } from '../visitor.js';
 
-/**
- * THE LANDING PAGE: on one side what the product is, on the other the way in.
- * For a visitor, the way in is signing in: "Get started" and "Log in" both
- * sign in with the person's own account. Once they have, the same page, at the
- * same address, shows in the same place every company they sign for, each
- * opening that company (at "Finish creating the company" when its creation is not finished), and "Create a company", which starts the setup
- * wizard. With no company yet it shows only "Create a company".
- */
+/** The landing page: what the product is, and the way in; once signed in, every company the person signs for and
+ * "Create a company" in the same place. */
 export function Landing() {
   const t = useText();
   const session = useSessionIfAny();
@@ -57,13 +53,56 @@ export function Landing() {
   );
 }
 
-/**
- * THE PERSON'S COMPANIES, from the application's one list, in the order the
- * service gave them, and "Create a company". Each company is shown as the
- * company switcher shows it, by the name this device holds for it (opened with
- * the person's keys, or kept with a creation not finished) and never by a name
- * the service gives.
- */
+/** What of the saved keys the wallet could not read, each named, and that it reads an older copy only. */
+function SavedKeysKept({ kept, session, names }: { kept: SavedKeysKept; session: Session; names: CompanyNames }) {
+  const t = useText();
+  const nameOf = useCompanyName();
+  const parts: Readonly<Record<string, string>> = {
+    pendingSeats: t('landing.kept.part.pendingSeats'),
+    formerSeats: t('landing.kept.part.formerSeats'),
+    creations: t('landing.kept.part.creations'),
+    creationsSetAside: t('landing.kept.part.creationsSetAside'),
+    directoryEntriesOwed: t('landing.kept.part.directoryEntriesOwed'),
+    seatInvitationsKept: t('landing.kept.part.seatInvitationsKept'),
+    roleChangesKept: t('landing.kept.part.roleChangesKept'),
+    payeeJoinsKept: t('landing.kept.part.payeeJoinsKept'),
+    pins: t('landing.kept.part.pins'),
+    paidBy: t('landing.kept.part.paidBy')
+  };
+  const said = ({ part, name, seat }: SavedKeysKept['unread'][number]): string => {
+    const what = seat
+      ? t('landing.kept.part.seat')
+      : Object.hasOwn(parts, part)
+        ? parts[part]!
+        : t('landing.kept.part.other');
+    const company = session.companies.find((c) => c.id === name);
+    return company === undefined
+      ? what
+      : t('landing.kept.of', { part: what, company: nameOf(company, names.get(company.id) ?? null) });
+  };
+  return (
+    <Alert data-saved-keys-kept>
+      <AlertDescription>
+        {kept.readOnly ? <p data-read-only>{t('landing.kept.readOnly')}</p> : null}
+        {kept.unread.length === 0 ? null : (
+          <>
+            <p>{t('landing.kept.unread')}</p>
+            <ul data-unread>
+              {kept.unread.map((n, at) => (
+                <li key={at} data-unread-part={n.part}>
+                  {said(n)}
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+/** The person's companies in the order the service listed them, each named as the switcher names it (never by a name
+ * the service gives), and "Create a company". */
 function ChooseACompany({ session }: { session: Session }) {
   const t = useText();
   const nameOf = useCompanyName();
@@ -103,6 +142,7 @@ function ChooseACompany({ session }: { session: Session }) {
   };
   return (
     <div className="flex max-w-sm flex-col gap-3" data-choose-a-company>
+      {names.kept === undefined ? null : <SavedKeysKept kept={names.kept} session={session} names={names} />}
       <h2 className="text-lg font-semibold">
         {session.companies.length === 0 ? t('landing.choose.none') : t('landing.choose.title')}
       </h2>

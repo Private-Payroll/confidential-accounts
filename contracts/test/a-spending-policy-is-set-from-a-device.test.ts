@@ -1,130 +1,73 @@
-/**
- * **A VAULT'S SPENDING POLICY IS SET FROM A SIGNER'S DEVICE, A SECOND SIGNER'S
- * DEVICE OPENS IT, AND THE APPROVALS A POLICY CHANGE NEEDS ARE SET THE SAME WAY;
- * AN APPROVED RUN IS CHARGED TO ITS PERIOD ON A DEVICE, AGAINST THE PERIOD'S
- * RUNNING TOTAL A DEVICE THAT CHARGED NOTHING WORKS OUT AGAIN.**
- *
- * What is real here:
- *   · the chain is the ledger's own state machine, applying each transaction as
- *     its own block, holding the compiled company account;
- *   · every raise, approval and carrying out is made by the page's own device
- *     functions (`setSpendingPolicyOnDevice`, `setPolicyBarOnDevice`,
- *     `spendingPolicyHere`) and built by the device's own builder, reached
- *     through the page's own worker client and the worker's own handler;
- *   · the policy's record is sealed, signed, filed and opened by the product's
- *     own functions, and each signer opens it with their own wrapping secret.
- *
- * **WHAT STANDS IN, NAMED HERE SO NOTHING RELIES ON IT:**
- *   · **no proof is made.** The call reaches the chain unproven and the ledger
- *     is told not to check proofs;
- *   · the company's service is an object in this file: it applies what a device
- *     sends to the chain and keeps the proposals and the policy records in
- *     memory. Its routes are driven in `src/server/`;
- *   · what the chain holds under a key is read straight off the chain's state,
- *     where a device reads it through the indexer the person's own wallet names;
- *   · the company's directory and its founding state are written here, not
- *     filed through the service: the founding seat is the account's own deploy's;
- *   · **a run is raised and approved by calls this file builds itself** with each
- *     signer's whole private state, not by the device's raise: what is tested is
- *     the charge of an approved run, built by the device's builder through the
- *     worker, and the account's state it is built on is read straight off the
- *     chain, where a device reads it at one block through the indexer the
- *     person's own wallet names.
- */
-import { heldEntering, roundsOnATestChain, type FiledBy } from '../../src/testing/record-tree-double.js';
-import { companyRecordEntry, type ManifestEntryBody } from '../../src/midnight/record-manifest.js';
-import type { RecordsEntered } from 'vaults-web-shared/record-entered-here.js';
-import { describe, it, expect, beforeEach } from 'vitest';
-import { readFileSync } from 'node:fs';
-import * as L from '@midnightntwrk/ledger-v9';
+/* A vault's spending policy and the approvals a policy change needs, set and opened on signers' devices, and an approved
+ * run charged to its period on a device. No proof is made; the company's service is an object in this file. */
+
 import * as runtime from '@midnight-ntwrk/compact-runtime';
 import { CompiledContract } from '@midnightntwrk/compact-js';
-import { callsTheProductBuilds, readFrom } from './the-calls-the-product-builds.js';
+import * as L from '@midnightntwrk/ledger-v9';
 import { NodeZkConfigProvider } from '@midnightntwrk/midnight-js-node-zk-config-provider';
-import * as accountModule from '../managed/contract/index.js';
-import { witnesses, type AccountPrivateState } from '../src/witnesses.js';
-import {
-  privateStateFor,
-  leafOfDevice,
-  change,
-  COMPANY_LABEL,
-  invitedAddressFor,
-  invitedAddressCommitmentOf
-} from './simulator.js';
-import { inviteeSeatCall } from './an-invitee-takes-the-seat.js';
-import { DEPLOYED_CIRCUITS } from '../../src/midnight/deferral.js';
-import { answerVaultAsk } from 'vaults-web-shared/vault-worker-entry.js';
-import {
-  vaultBuilderOver,
-  type AccountCallChainOnTheWire,
-  type VaultAnswer
-} from 'vaults-web-shared/vault-worker-client.js';
+import { holdersInAccountState } from 'midnight-identity/profile/account-state';
 import type { GovernedCallOrder, OpenedRound, SignerMaterial } from 'vaults-web-shared/governed-call-builder.js';
-import type { PolicyGovernanceDoors } from 'vaults-web-shared/spending-policy-here.js';
 import type { GovernedCallService } from 'vaults-web-shared/governed-call-on-device.js';
+import type { RoundChangeOnTheWire } from 'vaults-web-shared/governed-call-wire.js';
+import type { RecordsEntered } from 'vaults-web-shared/record-entered-here.js';
+import type { RunToChargeOnTheWire, RunTreeOnTheWire } from 'vaults-web-shared/run-charge-builder.js';
+import type { CompanyRecordsHere } from 'vaults-web-shared/run-rebuilt-here.js';
+import type { PolicyGovernanceDoors } from 'vaults-web-shared/spending-policy-here.js';
 import {
   approveSpendingPolicyOnDevice,
-  setSpendingPolicyOnDevice,
-  setPolicyBarOnDevice
+  setPolicyBarOnDevice,
+  setSpendingPolicyOnDevice
 } from 'vaults-web-shared/spending-policy-here.js';
 import { spendingPolicyHere } from 'vaults-web-shared/spending-policy-read-here.js';
-import { approverRosterFrom, EVERY_RIGHT } from '../../src/core/vault-approvers.js';
-import type { CompanyRecordsHere } from 'vaults-web-shared/run-rebuilt-here.js';
-import { refusalForProven } from '../../src/wiring/proven-submission.js';
-import { canonical, newWrappingKeypair, seal, signingPublicKeyOf, type Hex } from '../../src/core/crypto.js';
+import type { DirectoryBelieved } from 'vaults-web-shared/vault-page-doors.js';
+import type { Provable } from 'vaults-web-shared/vault-proof-workers.js';
+import type { AccountCallChainOnTheWire } from 'vaults-web-shared/vault-worker-client.js';
+import { beforeEach, describe, expect, it } from 'vitest';
+
+import { assetIdHex } from '../../src/core/assets.js';
+import { canonical, newWrappingKeypair, seal, signingPublicKeyOf } from '../../src/core/crypto.js';
 import { signedFoundingState } from '../../src/core/founding-state.js';
 import { newProposalId } from '../../src/core/proposal-filing.js';
 import type { SealedProposal } from '../../src/core/types.js';
-import { signCompanyFiling, type SealedCompanyRecord } from '../../src/midnight/sealed-record-wire.js';
-import { policyOpeningFromWire, sealSpendingPolicy } from '../../src/midnight/spending-policy-record.js';
-import { TEST_TOKEN } from '../../src/testing/assets.js';
-import { assetIdHex } from '../../src/core/assets.js';
+import { approverRosterFrom, EVERY_RIGHT } from '../../src/core/vault-approvers.js';
 import { sumTreeOfLeaves } from '../../src/midnight/payout-tree.js';
+import { companyRecordEntry } from '../../src/midnight/record-manifest.js';
+import { type SealedCompanyRecord, signCompanyFiling } from '../../src/midnight/sealed-record-wire.js';
+import { policyOpeningFromWire, sealSpendingPolicy } from '../../src/midnight/spending-policy-record.js';
 import { periodOf, type PolicyOpeningOnTheWire } from '../../src/midnight/spending-policy-record.js';
-import type { RunToChargeOnTheWire, RunTreeOnTheWire } from 'vaults-web-shared/run-charge-builder.js';
-import { keysOnDisk } from './keys-on-disk.js';
-import { governanceInAccountState } from 'midnight-identity/profile/account-state';
+import { workerDepsWith } from '../../src/testing/a-worker-built-with-only-what-a-test-hands-it.js';
+import { TEST_TOKEN } from '../../src/testing/assets.js';
+import { accountAddressFrom } from '../../src/testing/branded-ids.js';
 import { noOneOffsHere } from '../../src/testing/no-one-offs.js';
+import { type FiledBy, heldEntering, roundsOnATestChain } from '../../src/testing/record-tree-double.js';
+import { refusalForProven } from '../../src/wiring/proven-submission.js';
+import * as accountModule from '../managed/contract/index.js';
+import { type AccountPrivateState, witnesses } from '../src/witnesses.js';
+import { Chain } from './a-chain-of-one-transaction-a-block.js';
+import { aWorkerInThisProcess } from './a-vault-worker-in-this-process.js';
+import { inviteeSeatCall } from './an-invitee-takes-the-seat.js';
+import { keysOnDisk, provingKeysHere } from './keys-on-disk.js';
+import {
+  accountDeployOf,
+  change,
+  invitedAddressCommitmentOf,
+  invitedAddressFor,
+  leafOfDevice,
+  privateStateFor,
+  raiseHeadOf
+} from './simulator.js';
+import { callsTheProductBuilds, readFrom } from './the-calls-the-product-builds.js';
 
 const NET = 'undeployed';
 const hex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
 const b64 = (b: Uint8Array): string => Buffer.from(b).toString('base64');
-const asRuntime = (state: { serialize(): Uint8Array }) => (runtime as any).ContractState.deserialize(state.serialize());
-const accountLedgerOf = (state: { serialize(): Uint8Array }) => (accountModule as any).ledger(asRuntime(state).data);
-const circuits = (accountModule as any).pureCircuits;
-
-/** The ledger's own state machine, one transaction per block. */
-class Chain {
-  state: any = L.LedgerState.blank(NET);
-  apply(tx: any): { ok: boolean; error: string } {
-    const s = new L.WellFormedStrictness();
-    s.enforceBalancing = false;
-    s.verifyNativeProofs = false;
-    s.verifyContractProofs = false;
-    s.enforceLimits = false;
-    s.verifySignatures = true;
-    const now = new Date();
-    const t = BigInt(Math.floor(now.getTime() / 1000));
-    const [next, result] = this.state.apply(
-      tx.wellFormed(this.state, s, now),
-      new L.TransactionContext(this.state, {
-        secondsSinceEpoch: t,
-        secondsSinceEpochErr: 30,
-        parentBlockHash: '00'.repeat(32),
-        lastBlockTime: t - 6n
-      })
-    );
-    const ok = result.type === 'success';
-    if (ok) this.state = next.postBlockUpdate(now);
-    return { ok, error: String(result.error ?? '') };
-  }
-  contract(address: string): any {
-    return this.state.index(address);
-  }
-}
+const asRuntime = (state: { serialize(): Uint8Array }) => runtime.ContractState.deserialize(state.serialize());
+const accountLedgerOf = (state: { serialize(): Uint8Array }) => accountModule.ledger(asRuntime(state).data);
+const circuits = accountModule.pureCircuits;
 
 const KEYS = keysOnDisk();
-if (!KEYS.ok) console.log(`  NOT CHECKED HERE: no spending policy was set from a device, because ${KEYS.why}`);
+const KEYS_ON_DISK = provingKeysHere();
+if (!KEYS_ON_DISK) console.log(`  NOT CHECKED HERE: no spending policy was set from a device, because ${KEYS.why}`);
 
 /** Four bands - up to 1,000 at one approval, up to 10,000 at two - a limit of 50,000 a period, periods of thirty days. */
 const TERMS = {
@@ -140,12 +83,9 @@ const TERMS = {
 };
 const VAULT = 'fa'.repeat(32);
 
-/*
- * A policy, a bar or an approval set from a device is proved there, and several tests prove three to six of them in
- * a row, which takes more than half a minute on a busy machine. Each test gets two minutes, so a slow proof is not
- * read as a hang.
- */
-describe.skipIf(!KEYS.ok)(
+/* Several tests build three to six device calls in a row, over half a minute on a busy machine: each gets two minutes,
+ * so a slow build is not read as a hang. */
+describe.skipIf(!KEYS_ON_DISK)(
   "A VAULT'S SPENDING POLICY, SET FROM SIGNERS' DEVICES [needs contracts/managed/keys; `npm run compact` builds them]",
   { timeout: 120_000 },
   () => {
@@ -159,38 +99,18 @@ describe.skipIf(!KEYS.ok)(
     const wrapping = { ada: newWrappingKeypair(), blake: newWrappingKeypair() };
 
     const accountZk = new NodeZkConfigProvider(new URL('../managed', import.meta.url).pathname);
-    const accountCompiled = CompiledContract.make('ConfidentialAccount', (accountModule as any).Contract).pipe(
-      CompiledContract.withWitnesses(witnesses as never)
+    const accountCompiled = CompiledContract.make('ConfidentialAccount', accountModule.Contract).pipe(
+      CompiledContract.withWitnesses(witnesses)
     );
     const builder = () => {
-      const deps = async () => ({
-        ledger: L,
-        runtimeState: (runtime as any).ContractState,
-        contracts: callsTheProductBuilds(),
-        accountCompiled,
-        accountZkConfig: accountZk,
-        accountPure: circuits,
-        accountLedger: (accountModule as any).ledger,
-        prove: async (unproven: any) => unproven
-      });
-      const listeners: Array<(e: { data: unknown }) => void> = [];
-      return vaultBuilderOver(
-        {
-          addEventListener: (_t, l) => {
-            listeners.push(l);
-          },
-          postMessage: (message) => {
-            void answerVaultAsk(deps as never, message as never).then(
-              (a: VaultAnswer) => listeners.forEach((l) => l({ data: a })),
-              (e: Error) =>
-                listeners.forEach((l) =>
-                  l({ data: { id: (message as { id: number }).id, ok: false, error: e.message } })
-                )
-            );
-          }
-        },
-        NET
-      );
+      const deps = async () =>
+        workerDepsWith({
+          contracts: callsTheProductBuilds(),
+          accountCompiled,
+          accountZkConfig: accountZk,
+          prove: async (unproven: Provable) => unproven
+        });
+      return aWorkerInThisProcess(deps, NET);
     };
 
     const ledgerNow = () => accountLedgerOf(chain.contract(company));
@@ -200,7 +120,12 @@ describe.skipIf(!KEYS.ok)(
       parameters: b64(L.LedgerParameters.initialParameters().serialize())
     });
     const send = (tx: string): void => {
-      const read = L.Transaction.deserialize('signature', 'pre-proof', 'pre-binding', Buffer.from(tx, 'base64'));
+      const read = L.Transaction.deserialize<L.SignatureEnabled, L.PreProof, L.PreBinding>(
+        'signature',
+        'pre-proof',
+        'pre-binding',
+        Buffer.from(tx, 'base64')
+      );
       const refusal = refusalForProven(read, company);
       if (refusal !== null) throw new Error(`the service refused it: ${refusal}`);
       const applied = chain.apply(read);
@@ -235,7 +160,7 @@ describe.skipIf(!KEYS.ok)(
       );
     const raisedAndCarried = async (
       who: AccountPrivateState,
-      governance: any,
+      governance: Exclude<RoundChangeOnTheWire, { kind: 'pay-key' }>,
       payload: Uint8Array,
       seed: number,
       carry: ((id: string, salt: string) => GovernedCallOrder) | null
@@ -252,20 +177,18 @@ describe.skipIf(!KEYS.ok)(
         half: { assetId: hex(c.asset), changeAmount: '0', changeBatchDigest: hex(c.batch) },
         raiseBy: String(Math.floor(Date.now() / 1000) + 86_400)
       };
+      const half = {
+        assetId: hex(c.asset),
+        assetBlinding: hex(who.assetBlinding),
+        proposalSalt: hex(c.salt),
+        changeAmount: '0',
+        changeBatchDigest: hex(c.batch)
+      };
       await directly(
         who,
-        {
-          circuit: 'propose',
-          ...(governance.kind === 'adopt-vault' ? { adoption: governance } : { governance }),
-          proposal: id,
-          half: {
-            assetId: hex(c.asset),
-            assetBlinding: hex(who.assetBlinding),
-            proposalSalt: hex(c.salt),
-            changeAmount: '0',
-            changeBatchDigest: hex(c.batch)
-          }
-        } as GovernedCallOrder,
+        governance.kind === 'adopt-vault'
+          ? { circuit: 'propose', adoption: governance, proposal: id, half }
+          : { circuit: 'propose', governance, proposal: id, half },
         opened
       );
       /* The raise is the raiser's approval: at the company's threshold of one nothing more is sent. */
@@ -284,8 +207,8 @@ describe.skipIf(!KEYS.ok)(
     });
     const counted = (p: SealedProposal): SealedProposal => {
       const k = Buffer.from(p.chainId, 'hex');
-      const open = ledgerNow().openProposals.member(k);
-      const count = ledgerNow().approvalCounts.member(k) ? Number(ledgerNow().approvalCounts.lookup(k)) : 0;
+      const open = ledgerNow().proposals.member(k);
+      const count = ledgerNow().approvalCounts.member(k) ? Number(ledgerNow().approvalCounts.lookup(k).read()) : 0;
       const next = {
         ...p,
         approvalCount: count,
@@ -332,33 +255,31 @@ describe.skipIf(!KEYS.ok)(
     };
 
     /* ── the company's records, as each signer's device reads them ── */
-    /*
-     * Every filing entered in the company's records, with the key of the seat that entered it: what every device's read is
-     * proven over. **A STAND-IN, NAMED**: this file mounts no manifest route, so the entries are kept here and every kind is
-     * proven whole (`heldEntering`); the route's own checks and a read refused for a record it did not ask are tested over
-     * real HTTP in `src/server/record-manifest-route.test.ts` and `src/server/a-read-is-proven-for-what-it-asks.test.ts`.
-     */
+    /* Every filing entered in the company's records, with the key of the seat that entered it, kept here: no manifest
+     * route is mounted, so every kind is proven whole (`heldEntering`). */
     let enteredBy: FiledBy[] = [];
-    /*
-     * Where each proposal stands, as the wallet's indexer shows this file's chain to every device: each proposal the account
-     * holds, with its approvals and the seats whose approval marker the account holds for it, made with its own derivation.
-     */
+    /* Where each proposal stands, as the wallet's indexer shows this chain: its approvals, and the seats whose approval
+     * marker the account holds for it. */
     const watching = roundsOnATestChain(async () => {
       const l = ledgerNow();
       const approvedBy = (id: Uint8Array) =>
         [founder, blake]
-          .filter((s) => l.approvals.member(circuits.approvalNullifierOf(s.secretKey, Buffer.from(company, 'hex'), id)))
+          .filter((s) =>
+            l.approvals.lookup(id).member(circuits.approvalNullifierOf(s.secretKey, Buffer.from(company, 'hex'), id))
+          )
           .map((s) => hex(s.secretKey));
-      return [...l.openProposals].map(([id]: [Uint8Array]) => ({
+      return [...l.proposals].map(([id]: [Uint8Array, unknown]) => ({
         id: hex(id),
-        approvals: Number(l.approvalCounts.member(id) ? l.approvalCounts.lookup(id) : 0n),
+        approvals: Number(l.approvalCounts.lookup(id).read()),
         approvedBy: approvedBy(id)
       }));
     });
     const enteredAs = (who: AccountPrivateState): RecordsEntered => ({
       enter: async (filed) => {
-        for (const e of filed)
-          enteredBy.push({ entry: e as ManifestEntryBody, signingSecret: hex(who.secretKey) as Hex });
+        for (const e of filed) {
+          if ('run' in e) throw new Error('no run is filed from a device in this file');
+          enteredBy.push({ entry: e, signingSecret: hex(who.secretKey) });
+        }
       }
     });
     const seatOf = (s: AccountPrivateState, person: 'ada' | 'blake') => ({
@@ -379,36 +300,38 @@ describe.skipIf(!KEYS.ok)(
           sealed: seal(
             canonical({
               state: {},
-              blinding: { assetBlinding: hex(founder.assetBlinding), payoutSeeds: [], payRecordKey: 'ab'.repeat(32) }
+              blinding: {
+                assetBlinding: hex(founder.assetBlinding),
+                payRecordKey: hex(founder.payKeys!['0']!)
+              }
             }),
             viewingKey
           )
-        } as never,
+        },
         hex(founder.secretKey)
       );
-      const notHere = async () => {
+      const notHere = async (): Promise<never> => {
         throw new Error('not read here');
       };
       return {
         oneOffs: noOneOffsHere(),
         directory: async () => {
-          const believed = {
+          const believed: DirectoryBelieved = {
             dir: { company, version: 1, seats },
             holders: {
-              /* The approvals the account asks for, as a wallet reads them off this chain's state with the account's own key for the bar. */
-              ...governanceInAccountState(
-                chain.contract(company).serialize(),
-                hex(accountModule.pureCircuits.policyBarKey())
-              ),
+              /* The account as a wallet reads it off this chain, with the committee keys this file's seats are named by. */
+              ...holdersInAccountState(chain.contract(company).serialize(), ledgerNow(), hex(circuits.policyBarKey())),
               committee: seats.map((s) => s.committeeKey),
               seats: seats.map((s) => s.seat),
               adoptedVaults: [VAULT],
               founding: seats[0]!.seat,
               foundingCommittee: [seats[0]!.committeeKey],
-              account: company
-            } as never,
+              account: accountAddressFrom(company)
+            },
             another: new Set<string>(),
-            at: () => null
+            at: () => null,
+            leafOf: () => null,
+            retiredOnChain: () => null
           };
           /* Every filing entered by the seat whose key signed it, after the batch the founding seat anchored with the first state. */
           const records = await heldEntering(
@@ -416,29 +339,30 @@ describe.skipIf(!KEYS.ok)(
             enteredBy,
             {
               seat: seats[0]!.seat,
-              signingSecret: hex(founder.secretKey) as Hex,
+              signingSecret: hex(founder.secretKey),
               records: [state],
               committee: [seats[0]!.committeeKey]
             },
-            believed as never
+            believed
           );
-          return { ...believed, records } as never;
+          return { ...believed, records };
         },
-        people: notHere as never,
-        runs: notHere as never,
-        policy: notHere as never,
+        people: notHere,
+        runs: notHere,
+        policy: notHere,
         roundsOnChain: (ids: readonly string[]) => watching(ids, hex(who.secretKey)),
         state: async (id) => (id === '0' ? state : null),
         proposals: async () => proposals,
         roundIdentity: accountModule.pureCircuits,
         payments: {
+          payKeyCircuits: accountModule.pureCircuits,
           paidOnceOf: () => {
             throw new Error('not read here');
           },
           paidMovementOf: () => {
             throw new Error('not read here');
           },
-          read: notHere as never
+          read: notHere
         },
         spendingPolicies: {
           versions: async (id) => policies.filter((r) => r.id === id),
@@ -480,7 +404,7 @@ describe.skipIf(!KEYS.ok)(
           companyWide: 'cc'.repeat(32)
         }),
       vaultName: () => 'the vault',
-      sleep: async () => {},
+      sleep: () => Promise.resolve(),
       waitMs: 10,
       everyMs: 1
     });
@@ -491,24 +415,13 @@ describe.skipIf(!KEYS.ok)(
       );
 
     beforeEach(async () => {
-      chain = new Chain();
+      chain = new Chain(NET);
       proposals = [];
       enteredBy = [];
       policies = [];
       founder = privateStateFor(1);
       blake = privateStateFor(2);
-      const init = await new (accountModule as any).Contract(witnesses).initialState(
-        runtime.createConstructorContext(founder, '0'.repeat(64)),
-        leafOfDevice(founder),
-        COMPANY_LABEL
-      );
-      const accountState = L.ContractState.deserialize(init.currentContractState.serialize());
-      for (const c of DEPLOYED_CIRCUITS) {
-        const op = new L.ContractOperation();
-        op.verifierKey = new Uint8Array(readFileSync(new URL(`../managed/keys/${c}.verifier`, import.meta.url)));
-        accountState.setOperation(c, op);
-      }
-      const deploy = new L.ContractDeploy(accountState);
+      const deploy = await accountDeployOf(founder);
       const seeded = chain.apply(
         L.Transaction.fromParts(
           NET,
@@ -649,14 +562,14 @@ describe.skipIf(!KEYS.ok)(
         terms: TERMS
       });
       expect(raised.state).toBe('waiting-for-approvals');
-      const round = raised.round!;
+      const waiting = raised.round!;
       const asked = {
         viewingKey,
-        proposal: round.id,
+        proposal: waiting.id,
         vault: VAULT,
         asset: TEST_TOKEN,
         terms: TERMS,
-        approveOnly: String(round.chainId)
+        approveOnly: String(waiting.chainId)
       };
       /* RED WHEN: a second signer's approval of a policy at its bar is not counted by the chain, or carries it out in the same call. */
       expect(
@@ -716,7 +629,7 @@ describe.skipIf(!KEYS.ok)(
         policy: opening
       });
       const governance = {
-        kind: 'spending-policy',
+        kind: 'spending-policy' as const,
         vault: VAULT,
         assetKey: keys.assetKey,
         commitment: keys.commitment!
@@ -727,14 +640,18 @@ describe.skipIf(!KEYS.ok)(
         Buffer.from(keys.commitment!, 'hex')
       );
       const r = await raisedAndCarried(founder, governance, payload, 31, null);
-      const order = (policy: typeof opening, assetBlinding = hex(founder.assetBlinding)): GovernedCallOrder => ({
+      const order = (
+        policy: typeof opening,
+        { assetBlinding = hex(founder.assetBlinding), vault = VAULT, commitment = keys.commitment! } = {}
+      ): GovernedCallOrder => ({
         circuit: 'setPolicy',
-        vault: VAULT,
-        commitment: keys.commitment!,
+        vault,
+        commitment,
         proposal: r.id,
         proposalSalt: r.salt,
         asset: TEST_TOKEN,
         assetBlinding,
+        payKey: hex(founder.payKeys!['0']!),
         policy
       });
       /* RED WHEN: the opening carried out is not checked against the commitment approved - the chain would refuse after a fee. */
@@ -743,19 +660,15 @@ describe.skipIf(!KEYS.ok)(
       ).rejects.toThrow(
         /^the spending policy the service sent to this device does not match the company's own record/u
       );
-      /* RED WHEN: the currency's key is not made again from what the device is handed. */
-      await expect(directly(founder, order(opening, 'bb'.repeat(32)), r.opened)).rejects.toThrow(
-        /^the spending policy the service sent to this device does not match the company's own record/u
+      /* RED WHEN: the currency's key is made from an asset blinding the company's first pay key does not make. */
+      await expect(directly(founder, order(opening, { assetBlinding: 'bb'.repeat(32) }), r.opened)).rejects.toThrow(
+        /^the company's state on this device holds an asset blinding its first pay key does not make/u
       );
       /* RED WHEN: a policy is carried out on another vault, or under another commitment, than the one approved. */
-      await expect(
-        directly(founder, { ...order(opening), vault: 'fb'.repeat(32) } as GovernedCallOrder, r.opened)
-      ).rejects.toThrow(
+      await expect(directly(founder, order(opening, { vault: 'fb'.repeat(32) }), r.opened)).rejects.toThrow(
         /^the spending policy the service sent to this device does not match the company's own record/u
       );
-      await expect(
-        directly(founder, { ...order(opening), commitment: 'cc'.repeat(32) } as GovernedCallOrder, r.opened)
-      ).rejects.toThrow(
+      await expect(directly(founder, order(opening, { commitment: 'cc'.repeat(32) }), r.opened)).rejects.toThrow(
         /^the spending policy the service sent to this device does not match the company's own record/u
       );
       expect(roles(keys.policyKey)).toBeNull();
@@ -830,7 +743,7 @@ describe.skipIf(!KEYS.ok)(
           contractAddress: company,
           coinPublicKey: keys.coinPublicKey,
           network: NET,
-          read: readFrom((runtime as any).ContractState.deserialize(chain.contract(company).serialize())),
+          read: readFrom(asRuntime(chain.contract(company))),
           initialPrivateState: { ...who, ...extra },
           args
         },
@@ -838,20 +751,18 @@ describe.skipIf(!KEYS.ok)(
       );
       send(b64(built.private.unprovenTx.serialize()));
     };
-    /*
-     * The policy a run is charged under starts its first period a day before now, so a run's window - the minute
-     * before now to an hour after - lies inside one period whenever this file runs, never across a boundary.
-     */
+    /* The policy's first period starts a day before now, so a run's window (a minute before now to an hour after) lies
+     * inside one period whenever this file runs. */
     const CHARGED_TERMS = { ...TERMS, periodStart: String(Math.floor(Date.now() / 1000) - 24 * 3600) };
     const windowNow = () => {
       const now = BigInt(Math.floor(Date.now() / 1000));
       return { opensAt: now - 60n, closesAt: now + 3600n };
     };
     const raiseARun = async (amounts: bigint[], seed: number, approvers: AccountPrivateState[], required: bigint) => {
-      const leaves = amounts.map((_, i) =>
-        hex(Uint8Array.from({ length: 32 }, (_, j) => (seed * 31 + i * 7 + j) & 0xff))
+      const leaves = amounts.map((_amount, i) =>
+        hex(Uint8Array.from({ length: 32 }, (_byte, j) => (seed * 31 + i * 7 + j) & 0xff))
       );
-      const tree = sumTreeOfLeaves(leaves as never, amounts, ASSET as never);
+      const tree = sumTreeOfLeaves(leaves, amounts, ASSET);
       const w = windowNow();
       /* Raised as every device raises a run of its own: its salt is retrySaltOf(no leg, fresh). */
       const fresh = Uint8Array.from({ length: 32 }, (_, j) => (seed * 13 + j) & 0xff);
@@ -872,7 +783,8 @@ describe.skipIf(!KEYS.ok)(
           required,
           true,
           vault,
-          BigInt(Math.floor(Date.now() / 1000) + 86_400)
+          BigInt(Math.floor(Date.now() / 1000) + 86_400),
+          raiseHeadOf(chain.contract(company))
         ],
         {
           assetId: c.asset,
@@ -895,6 +807,7 @@ describe.skipIf(!KEYS.ok)(
         closesAt: w.closesAt.toString(),
         asset: ASSET,
         assetBlinding: hex(founder.assetBlinding),
+        payKeys: [hex(founder.payKeys!['0']!)],
         policy: { terms: CHARGED_TERMS, blinding: '' },
         root: tree.root,
         leaves,
@@ -903,9 +816,15 @@ describe.skipIf(!KEYS.ok)(
       };
       return {
         run,
-        tree: { root: tree.root, leaves, amounts: amounts.map(String) } as RunTreeOnTheWire,
+        tree: { root: tree.root, leaves, amounts: amounts.map(String) } satisfies RunTreeOnTheWire,
         total: tree.total
       };
+    };
+    /** The policy `who`'s device opens from the company's records. @throws unless one is set. */
+    const policyReadBy = async (who: AccountPrivateState, person: 'ada' | 'blake') => {
+      const read = await readBy(who, person);
+      if (read.state !== 'set') throw new Error('the policy was not set');
+      return read;
     };
     /** The policy set from Ada's device, as Blake's device opens it from the company's records. */
     const policySet = async () => {
@@ -919,9 +838,7 @@ describe.skipIf(!KEYS.ok)(
           })
         ).state
       ).toBe('done');
-      const read = await readBy(blake, 'blake');
-      if (read.state !== 'set') throw new Error('the policy was not set');
-      return read;
+      return policyReadBy(blake, 'blake');
     };
     const opened = (run: RunToChargeOnTheWire, opening: PolicyOpeningOnTheWire): RunToChargeOnTheWire => ({
       ...run,
@@ -934,20 +851,7 @@ describe.skipIf(!KEYS.ok)(
         runs,
         chain: { accountState: callState().accountState, parameters: callState().parameters }
       });
-    const totalNow = (opening: PolicyOpeningOnTheWire, period: bigint, runs: RunTreeOnTheWire[]) =>
-      builder().periodTotal({
-        accountState: callState().accountState,
-        total: {
-          vault: VAULT,
-          asset: ASSET,
-          assetBlinding: hex(founder.assetBlinding),
-          policy: opening,
-          period: period.toString(),
-          runs
-        }
-      });
-    const clearedOnChain = (id: string) =>
-      hex(ledgerNow().openProposals.lookup(Buffer.from(id, 'hex'))) === hex(circuits.clearedMark());
+    const clearedOnChain = (id: string) => ledgerNow().proposalState.lookup(Buffer.from(id, 'hex')).charged;
     const standingNow = (proposal: string) =>
       builder().runCharged({ accountState: callState().accountState, proposal });
 
@@ -961,7 +865,6 @@ describe.skipIf(!KEYS.ok)(
       });
       if (period === null)
         throw new Error("the run's window lies in no single period of the policy, so nothing here can be charged");
-      expect(await totalNow(policy.opening, period, [first.tree])).toBe('0');
       const charged = await charge(run1, [first.tree]);
       /* RED WHEN: clearRun cannot be built and proved on a device - a run from a policy vault is never paid. */
       expect(charged.tx).not.toBeNull();
@@ -979,25 +882,21 @@ describe.skipIf(!KEYS.ok)(
 
       /* Blake's device charged nothing and keeps nothing: it works the period's total out again from the chain and the records. */
       const second = await raiseARun([800n], 52, [founder], 1n);
-      const run2 = opened(second.run, ((await readBy(blake, 'blake')) as typeof policy).opening);
-      /* RED WHEN: the total is taken from anything but what the chain marks charged and the records say each run paid. */
-      expect(await totalNow(policy.opening, period, [first.tree, second.tree])).toBe('700');
+      const run2 = opened(second.run, (await policyReadBy(blake, 'blake')).opening);
       /* RED WHEN: a device short of a charged run's record believes a total the chain does not hold - it is refused, not guessed. */
       await expect(charge(run2, [second.tree])).rejects.toThrow(
         /do not account for everything the chain has charged to this vault in this period/u
       );
       /* RED WHEN: a total the chain's commitment does not open is believed - here a record whose amounts are not the ones its root commits to. */
       const lied: RunTreeOnTheWire = { ...first.tree, amounts: ['30', '40'] };
-      await expect(totalNow(policy.opening, period, [lied, second.tree])).rejects.toThrow(
-        /do not account for everything/u
-      );
-      /* RED WHEN: a run raised twice over the same tree is counted twice. */
-      expect(await totalNow(policy.opening, period, [first.tree, first.tree, second.tree])).toBe('700');
+      await expect(charge(run2, [lied, second.tree])).rejects.toThrow(/do not account for everything/u);
+      /* RED WHEN: a run raised twice over the same tree is counted twice in the period's total. */
+      expect((await charge(run2, [first.tree, first.tree, second.tree])).spent).toBe('700');
       const next = await charge(run2, [first.tree, second.tree]);
+      /* RED WHEN: the total is taken from anything but what the chain marks charged and the records say each run paid. */
       expect(next.spent).toBe('700');
       send(next.tx!);
       expect(clearedOnChain(run2.proposal)).toBe(true);
-      expect(await totalNow(policy.opening, period, [first.tree, second.tree])).toBe('1500');
     });
 
     it("A CHARGE IS REFUSED ON THE DEVICE, BEFORE ANYTHING IS SENT, FOR A RUN NOT ITS PROPOSAL, SHORT OF ITS APPROVALS, OVER THE PERIOD'S LIMIT, OR AGAINST ANOTHER POLICY", async () => {

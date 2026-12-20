@@ -1,25 +1,38 @@
 /**
- * HOW THE VAULT CLIENT MUST TALK TO MIDNIGHT-JS, PINNED AGAINST THE REAL
- * SDK AND THE REAL COMPILED VAULT — not against a fake of either.
- *
- * The payee's encryption mapping must NOT be passed as a TRAILING argument.
- * midnight-js reads it from one place only — a `TransactionContext` in FIRST
- * position, identified by a module-private `unique symbol` and read through the
- * method `getAdditionalMappings()`. A trailing mapping is silently dropped, and
- * the options object becomes an extra argument to a circuit that declares fewer.
- *
- * **A fake that accepts any convention catches nothing.** So the two assertions
- * that matter here touch no fake at all:
- *
- *   1. the real `withContractScopedTransaction` builds a context that hands our
- *      mapping back, under the option name we use
- *   2. the real `contracts/managed-vault/compiler/contract-info.json` says
- *      `payout` takes six, and a seventh is refused
+ * How the vault client hands midnight-js the payee's encryption mapping, pinned against the real SDK and the real compiled
+ * vault: on a transaction context in first position, never as a trailing argument, which is one argument too many.
  */
-import { onLedger9 } from '../testing/served-state.js';
-import { describe, it, expect } from 'vitest';
+import { withContractScopedTransaction } from '@midnightntwrk/midnight-js-contracts';
+import { describe, expect, it, vi } from 'vitest';
+
+import type { Contract as Vault } from '../../contracts/managed-vault/contract/index.js';
+import { aSponsorRefusing } from '../testing/a-sponsor-refusing.js';
+import { providersAnswering } from '../testing/account-providers-a-test-hands.js';
+import { V9_HEAD } from '../testing/served-state.js';
+import { UNBOUND_VAULT } from '../testing/the-unbound-vault.js';
 import { arityFrom, assertArity, forgetArities } from './circuit-arity.js';
-import { planCall } from './vault-ledger.js';
+import type { MidnightConfig } from './ledger.js';
+import { planCall } from './vault-call-plan.js';
+import type * as VaultContractModule from './vault-contract.js';
+import { VaultLedger } from './vault-ledger.js';
+import type { NotePool } from './vault-note-pool.js';
+
+/** What the deployed vault's circuit was handed, in order, by the one call a test makes. */
+const received: unknown[] = [];
+
+/* Only the find is replaced, so the real `connect`, `submit` and scope run and the circuit sees what they hand it. */
+vi.mock('./vault-contract.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof VaultContractModule>()),
+  findDeployedVaultContract: async () => ({
+    callTx: {
+      deposit: async (...raw: unknown[]) => {
+        received.push(...raw);
+        return {};
+      }
+    },
+    circuits: []
+  })
+}));
 
 const VAULT_ARTEFACTS = new URL('../../contracts/managed-vault', import.meta.url).pathname;
 const ACCOUNT_ARTEFACTS = new URL('../../contracts/managed', import.meta.url).pathname;
@@ -27,88 +40,109 @@ const ACCOUNT_ARTEFACTS = new URL('../../contracts/managed', import.meta.url).pa
 const COIN = 'aa'.repeat(32);
 const ENC = 'bb'.repeat(32);
 
+/** Providers on a ledger 9 network that answer nothing else, so a scope runs its function and then finds no call to submit. */
+const ledger9 = () =>
+  providersAnswering<Vault<unknown>>({ publicDataProvider: { queryLatestProtocolVersion: async () => V9_HEAD } });
+
+/** The client reads only the network from its settings; the services named here are never reached. */
+const SETTINGS: MidnightConfig = {
+  indexerUrl: 'http://indexer',
+  indexerWsUrl: 'ws://indexer',
+  proverUrl: 'http://prover',
+  nodeUrl: 'http://node',
+  zkConfigPath: VAULT_ARTEFACTS,
+  networkId: 'preview',
+  privateStateId: 'vault-call-convention'
+};
+
+/** A pool that holds nothing and takes no write, since a call reads the pool before it builds. */
+const anEmptyPool: NotePool = {
+  load: async (vault) => ({ notes: [], readAt: { vault, version: 1 } }),
+  save: async () => Promise.reject(new Error('a call convention test must not save the pool')),
+  create: async () => Promise.reject(new Error('a call convention test must not create a pool'))
+};
+
+/** A vault client over the real scope, whose `scopedCall` a test may call directly. */
+class AVaultLedger extends VaultLedger {
+  constructor() {
+    super(
+      SETTINGS,
+      aSponsorRefusing('the call convention pays no fee'),
+      async () => ledger9(),
+      UNBOUND_VAULT,
+      anEmptyPool,
+      VAULT_ARTEFACTS
+    );
+  }
+
+  scoped(...args: Parameters<VaultLedger['scopedCall']>): Promise<unknown> {
+    return this.scopedCall(...args);
+  }
+}
+
+const mappingsReaderOn = (u: unknown): unknown =>
+  typeof u === 'object' && u !== null ? Reflect.get(u, 'getAdditionalMappings') : undefined;
+
 describe('the mapping travels on the transaction context — against the real SDK', () => {
   it('the scope hands back exactly the map we gave it, through getAdditionalMappings()', async () => {
-    const { withContractScopedTransaction } =
-      await import('@midnightntwrk/midnight-js-contracts');
-
     const mappings = new Map([[COIN, ENC]]);
-    let fromContext: unknown;
-    let isMethod = false;
+    const seen: { isMethod?: boolean; mappings?: ReadonlyMap<string, string> } = {};
 
-    /*
-     * The scope throws at the end because our function makes no circuit call —
-     * there is nothing to submit. **That rejection is part of the assertion**:
-     * it proves the real submit path was reached rather than a stub, so the
-     * context we inspected is the one a real call would receive.
-     */
-    await expect(withContractScopedTransaction(
-      onLedger9() as never,
-      (async (txCtx: any) => {
-        isMethod = typeof txCtx.getAdditionalMappings === 'function';
-        fromContext = txCtx.getAdditionalMappings();
-      }) as never,
-      { additionalCoinEncPublicKeyMappings: mappings } as never,
-    )).rejects.toThrow(/No calls were submitted/);
+    /* RED WHEN the real submit path is not reached: the scope refuses at its end because the function made no call. */
+    await expect(
+      withContractScopedTransaction(
+        ledger9(),
+        async (txCtx) => {
+          seen.isMethod = typeof txCtx.getAdditionalMappings === 'function';
+          seen.mappings = txCtx.getAdditionalMappings();
+        },
+        { additionalCoinEncPublicKeyMappings: mappings }
+      )
+    ).rejects.toThrow(/No calls were submitted/);
 
-    expect(isMethod).toBe(true);
-    expect(fromContext).toBe(mappings);
-    expect([...(fromContext as Map<string, string>).entries()]).toEqual([[COIN, ENC]]);
+    expect(seen.isMethod).toBe(true);
+    expect(seen.mappings).toBe(mappings);
+    expect([...mappings.entries()]).toEqual([[COIN, ENC]]);
   });
 
   it('a context built with no mappings hands back undefined, not an empty map', async () => {
-    const { withContractScopedTransaction } =
-      await import('@midnightntwrk/midnight-js-contracts');
-    let fromContext: unknown = 'unset';
-    await expect(withContractScopedTransaction(
-      onLedger9() as never,
-      (async (txCtx: any) => { fromContext = txCtx.getAdditionalMappings(); }) as never,
-    )).rejects.toThrow(/No calls were submitted/);
-    /*
-     * Which is why `planCall` always builds a map, even an empty one: the
-     * difference between "no mapping" and "an empty mapping" is a build the
-     * platform refuses versus one it does not, and it should never depend on
-     * which branch a caller took.
-     */
-    expect(fromContext).toBeUndefined();
+    const seen: { mappings?: ReadonlyMap<string, string> | 'unset' } = { mappings: 'unset' };
+    await expect(
+      withContractScopedTransaction(ledger9(), async (txCtx) => {
+        seen.mappings = txCtx.getAdditionalMappings();
+      })
+    ).rejects.toThrow(/No calls were submitted/);
+    /* Which is why `planCall` always builds a map, so whether a build is refused never depends on a caller's branch. */
+    expect(seen.mappings).toBeUndefined();
   });
 });
 
-describe('arity, against the vault\'s own compiled ABI', () => {
-  it('payout declares six arguments, the run and its further note among them, and deposit one', () => {
+describe("arity, against the vault's own compiled ABI", () => {
+  it('payout declares six arguments, the run and its further note among them, and deposit three: the coin, the sender and the reference', () => {
     forgetArities();
     expect(arityFrom(VAULT_ARTEFACTS)('payout')).toBe(6);
-    /*
-     * ONE ARGUMENT, and this line is the guard that would catch a client still
-     * passing a blinding. The vault would write down whatever blinding it was
-     * handed, so the circuit derives it, and a second argument is a call the ABI
-     * refuses rather than a value nobody can reproduce.
-     */
-    expect(arityFrom(VAULT_ARTEFACTS)('deposit')).toBe(1);
-    /* And the split, which now carries its approved run, read from the same ABI. */
+    /* RED WHEN a client still passes a blinding: the circuit derives it, so one more argument is refused by the ABI. */
+    expect(arityFrom(VAULT_ARTEFACTS)('deposit')).toBe(3);
     expect(arityFrom(VAULT_ARTEFACTS)('splitNote')).toBe(3);
     expect(arityFrom(VAULT_ARTEFACTS)('retire')).toBe(2);
   });
 
-  /* THE DEFECT ITSELF. An options object appended to the arguments is one more. */
-  it('REFUSES A SEVENTH ARGUMENT, and twelve, because the vault\'s payout takes six', () => {
-    expect(() => assertArity(arityFrom(VAULT_ARTEFACTS), 'payout', 7))
-      .toThrow(/circuit "payout" takes 6 argument\(s\), got 7/);
-    expect(() => assertArity(arityFrom(VAULT_ARTEFACTS), 'payout', 12))
-      .toThrow(/circuit "payout" takes 6 argument\(s\), got 12/);
+  /* An options object appended to the arguments is one more. */
+  it("REFUSES A SEVENTH ARGUMENT, and twelve, because the vault's payout takes six", () => {
+    expect(() => assertArity(arityFrom(VAULT_ARTEFACTS), 'payout', 7)).toThrow(
+      /circuit "payout" takes 6 argument\(s\), got 7/
+    );
+    expect(() => assertArity(arityFrom(VAULT_ARTEFACTS), 'payout', 12)).toThrow(
+      /circuit "payout" takes 6 argument\(s\), got 12/
+    );
   });
 
   it('accepts six', () => {
     expect(() => assertArity(arityFrom(VAULT_ARTEFACTS), 'payout', 6)).not.toThrow();
   });
 
-  it('reads the VAULT\'s ABI and not the account\'s, which declares different circuits', () => {
-    /*
-     * The two contracts have different circuits with different arities. A guard
-     * pointed at the wrong artefacts is confidently wrong, which is worse than
-     * absent — so the path is a constructor argument rather than something read
-     * off a config that happens to name the account's.
-     */
+  it("reads the VAULT's ABI and not the account's, which declares different circuits", () => {
+    /* A guard pointed at the account's artefacts would be confidently wrong, so the path is a constructor argument. */
     expect(arityFrom(ACCOUNT_ARTEFACTS)('payout')).toBeNull();
     expect(arityFrom(VAULT_ARTEFACTS)('payout')).toBe(6);
   });
@@ -124,104 +158,41 @@ describe('arity, against the vault\'s own compiled ABI', () => {
 });
 
 describe('THE CLIENT ITSELF, driven through the real scope with no seam overridden', () => {
-  /*
-   * The seam the vault client's other tests override — `scopedCall` — is what
-   * lets the client be driven without a node. **This test does not override it.**
-   * It runs the real `withContractScopedTransaction` and watches what the CIRCUIT
-   * receives, which is the only place a wrong convention is visible.
-   *
-   * The scope throws at the end because no real call was submitted. That is
-   * expected and asserted: by then the circuit has already been called, and
-   * what it was called with is the whole question.
-   */
   it('hands the circuit a real transaction context FIRST, then exactly the arguments', async () => {
-    const { VaultLedger } = await import('./vault-ledger.js');
+    received.length = 0;
+    const coin = { nonce: new Uint8Array(32), color: new Uint8Array(32).fill(0xaa), value: 1n };
 
-    let received: unknown[] = [];
-    const contract = {
-      callTx: {
-        deposit: async (...raw: unknown[]) => { received = raw; return {}; },
-      },
-    };
+    /* RED WHEN the scope is not the real one: it refuses at its end because nothing real was submitted. */
+    await expect(
+      new AVaultLedger()['call']('ab'.repeat(32), 'deposit', [coin, 1n, new Uint8Array(32)])
+    ).rejects.toThrow(/No calls were submitted/);
 
-    /*
-     * A deposit journal that accepts the line, because a private deposit through a
-     * ledger without one is refused before this convention is ever reached.
-     */
-    const ledger = new VaultLedger(
-      { networkId: 'preview' } as never, {} as never, async () => onLedger9() as never, {} as never,
-      { load: async () => ({ notes: [] }), save: async () => {} } as never,
-      VAULT_ARTEFACTS, undefined,
-      {
-        nonceAt: () => '77'.repeat(32),
-        claim: async (_v: string, money: { token: string; value: bigint }, _slot: number, attemptedAt: string) =>
-          ({ coin: { nonce: '77'.repeat(32), token: money.token, value: money.value }, attemptedAt }),
-      },
-      { everCreated: async () => new Set<string>() },
-    );
-    (ledger as any).connect = async () => contract;
-    /* The vault's note set, read before the claim; this convention is about the call after it. */
-    (ledger as any).chainNotes = async () => ({ member: () => false, size: () => 0n });
-
-    await expect(ledger.deposit(
-      'ab'.repeat(32), { token: 'aa'.repeat(32), value: 1n },
-      { id: 'kc' } as never,
-    )).rejects.toThrow(/No calls were submitted/);
-
-    /* First: a real context, carrying the one method midnight-js reads off it. */
-    expect(typeof (received[0] as any)?.getAdditionalMappings).toBe('function');
-    /* Then the circuit's own arguments: ONE for deposit, and nothing after,
-     * because the blinding is derived in-circuit. */
-    expect(received).toHaveLength(2);
+    /* RED WHEN the first thing the circuit receives is not a context carrying the one method midnight-js reads. */
+    expect(typeof mappingsReaderOn(received[0])).toBe('function');
+    /* RED WHEN anything follows the coin, the sender and the reference. */
+    expect(received).toHaveLength(4);
   });
 });
 
 describe('THE TWO SEAMS THE FIX ITSELF LIVES ON, driven for real', () => {
-  /*
-   * WHY THESE EXIST, and it is uncomfortable enough to write down.
-   *
-   * The other vault client tests override `connect` and one overrides
-   * `scopedCall`, so the two lines that actually carry the convention — the
-   * witnesses going onto the `CompiledContract`, and the mapping going onto the
-   * scope — would be executed by nothing, and could be reverted with the whole
-   * suite green. That is the shape of a seam pinned only by a stand-in: the pure
-   * part pinned purely, the SDK part pinned in isolation, and nothing between.
-   */
-
-  /*
-   * The witness half lives in `vault-witness-binding.test.ts`, which has to
-   * intercept `findDeployedContract` to see what `connect` hands it and so
-   * needs a module mock this file must not have.
-   */
-
-  it('the REAL scopedCall carries the payee mapping to the circuit\'s context', async () => {
-    const { VaultLedger, planCall } = await import('./vault-ledger.js');
-
-    let seenByCircuit: unknown;
-    const ledger: any = new VaultLedger(
-      { networkId: 'preview' } as never, {} as never, async () => onLedger9() as never, {} as never,
-      { load: async () => ({}), save: async () => {} } as never, VAULT_ARTEFACTS);
-
+  /* The witness half is `vault-witness-binding.test.ts`'s, which needs a module mock of the find this file uses differently. */
+  it("the REAL scopedCall carries the payee mapping to the circuit's context", async () => {
+    const seen: { mappings?: unknown; args?: unknown[] } = {};
     const plan = planCall('payout', ['arg'], { [COIN]: ENC });
 
-    /*
-     * No override. The real `scopedCall` runs the real
-     * `withContractScopedTransaction`, and the circuit records the context it
-     * was handed. The scope then throws because nothing was submitted — which
-     * is asserted, because it proves the real submit path was reached rather
-     * than a stub short-circuiting before it.
-     */
-    await expect(ledger.scopedCall(
-      async (txCtx: any, ...args: unknown[]) => {
-        seenByCircuit = txCtx?.getAdditionalMappings?.();
-        expect(args).toEqual(['arg']);
+    /* RED WHEN the real submit path is not reached: the scope refuses at its end because nothing was submitted. */
+    await expect(
+      new AVaultLedger().scoped(async (txCtx: unknown, ...args: unknown[]) => {
+        const read = mappingsReaderOn(txCtx);
+        seen.mappings = typeof read === 'function' ? Reflect.apply(read, txCtx, []) : undefined;
+        seen.args = args;
         return {};
-      },
-      plan,
-    )).rejects.toThrow(/No calls were submitted/);
+      }, plan)
+    ).rejects.toThrow(/No calls were submitted/);
 
-    expect(seenByCircuit).toBeDefined();
-    expect([...(seenByCircuit as Map<string, string>).entries()]).toEqual([[COIN, ENC]]);
+    expect(seen.args).toEqual(['arg']);
+    expect(seen.mappings).toBeInstanceOf(Map);
+    expect(seen.mappings instanceof Map ? [...seen.mappings.entries()] : []).toEqual([[COIN, ENC]]);
   });
 });
 

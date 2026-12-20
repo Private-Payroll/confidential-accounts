@@ -18,7 +18,11 @@ import type { DirectoryEntryStatement } from 'midnight-identity/profile/records-
 import { signDirectoryEntry, signRecordsKey } from 'midnight-identity/profile/records-key';
 import { describe, expect, it } from 'vitest';
 
-import { holdersOnChain, paymentsInAccountState } from '../../apps/wallet/src/chain/company-label-on-chain.js';
+import {
+  accountFieldsIn,
+  holdersOnChain,
+  paymentsInAccountState
+} from '../../apps/wallet/src/chain/company-label-on-chain.js';
 import { Contract, pureCircuits } from '../../contracts/managed/contract/index.js';
 import { ledger as readAccountLedger } from '../../contracts/managed/contract/index.js';
 import { witnesses } from '../../contracts/src/witnesses.js';
@@ -26,19 +30,22 @@ import {
   AccountSimulator,
   change,
   COMPANY_LABEL,
+  FIRST_PAY_KEY_COMMITMENT,
   leafOfDevice,
-  privateStateFor
+  PAY_RECORD_KEY,
+  privateStateFor,
+  removalPayloadFor
 } from '../../contracts/test/simulator.js';
+import { foundingSeatHere } from '../../packages/web-shared/src/founding-seat-here.js';
 import {
   type CompanyRecordsHere,
   RunNotReadHere,
   runRebuiltHere
 } from '../../packages/web-shared/src/run-rebuilt-here.js';
-import { type DirectoryHere, directoryHere, foundingSeatHere } from '../../packages/web-shared/src/vault-page-doors.js';
-import { refuseWhatThisDeviceDidNotMake } from '../../packages/web-shared/src/what-this-device-made.js';
+import { type DirectoryHere, directoryHere } from '../../packages/web-shared/src/vault-page-doors.js';
+import { payKeyMadeWith, refuseWhatThisDeviceDidNotMake } from '../../packages/web-shared/src/what-this-device-made.js';
 import { newStateBlinding, sealState } from '../core/account.js';
-import { fromHex, type Hex, newSigningKeypair, newSymmetricKey, newWrappingKeypair, toHex } from '../core/crypto.js';
-import { sign } from '../core/crypto.js';
+import { fromHex, type Hex, newSigningKeypair, newSymmetricKey, toHex } from '../core/crypto.js';
 import { openStateRecord, signedFoundingState } from '../core/founding-state.js';
 import { invitationIdOf, newInvitationToken } from '../core/invitation.js';
 import { signRunFiling } from '../core/run-filing.js';
@@ -46,17 +53,17 @@ import { factsOfThePaid, runLegOf } from '../core/run-legs.js';
 import { sealRecord } from '../core/sealed-records.js';
 import { seatBlinding, type SeatOpening } from '../core/seat-opening.js';
 import type { Employee, PayrollRun, RosterEmployee, SealedRun } from '../core/types.js';
-import { payKeyCommitmentOf, payKeyPayloadOf } from '../midnight/pay-key-commitment.js';
+import { assetBlindingOf } from '../midnight/commitments.js';
 import { buildRun } from '../midnight/payout-tree.js';
 import { vouchedFreshOf } from '../midnight/record-tree.js';
-import { sealPayKeyTo } from '../midnight/run-keys.js';
 import { type SealedCompanyRecord, signCompanyFiling } from '../midnight/sealed-record-wire.js';
-import type { DirectoryFiling, QuorumChange } from '../midnight/seat-directory.js';
-import { directoryChangeMessage, directoryEntryMade } from '../midnight/seat-directory.js';
+import type { DirectoryFiling, RetireChange } from '../midnight/seat-directory.js';
+import { directoryEntryMade } from '../midnight/seat-directory.js';
 import { aSealedAccount } from '../testing/a-sealed-account-of-members.js';
 import { registryWithTestPrivateForms, TEST_TOKEN } from '../testing/assets.js';
 import { accountAddressFrom } from '../testing/branded-ids.js';
 import { leavesOfTheContract } from '../testing/directory-seats.js';
+import { noRetirementOnChain, retirementsOnChain } from '../testing/directory-seats.js';
 import { freshStore } from '../testing/fresh-store.js';
 import {
   invitedAsRaised,
@@ -119,7 +126,8 @@ const hex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
 
 /* Each seat's own filing key, as its wallet signed it into the company's directory. */
 const signing = { F: newSigningKeypair(), B: newSigningKeypair(), C: newSigningKeypair(), D: newSigningKeypair() };
-const blinding = newStateBlinding();
+/* The first pay key the simulator's deploy commits to, so the founding state and the chain agree. */
+const blinding = newStateBlinding(assetBlindingOf, toHex(PAY_RECORD_KEY));
 const STATE = signedFoundingState(CO, sealState({ entries: [] }, blinding, KEY, 0), signing.F.secret);
 const payRecordKeyOfTheFoundingState = (): Hex => {
   const key = openStateRecord(STATE, KEY).blinding.payRecordKey;
@@ -183,7 +191,7 @@ const sealedRun = (): SealedRun => {
         leaves: [],
         facts: RECORDED,
         runId: `run_bbbbbbbbbbb1:${LEG}`,
-        epoch: 0
+        payKeyEpoch: 0
       }
     }
   };
@@ -220,20 +228,12 @@ const approved = async (
   return { id, by: sim.applying(by, c) };
 };
 
-/**
- * The account founded by F with B and C, the pay-record key committed, then F
- * removed by two of three and D seated in the slot F left by the two left.
- */
+/** The account founded by F with B and C, then F removed by two of three and D seated in the slot F left. */
 const founderReplaced = async (): Promise<AccountSimulator> => {
   const sim = await AccountSimulator.liveAccount([F, B, C], 2n);
   sim.at(NOW);
-  const commitment = fromHex(payKeyCommitmentOf(PAY_KEY));
-  const round = await approved(sim, F, fromHex(payKeyPayloadOf(toHex(commitment))), 601, [F, B]);
-  await sim
-    .as(round.by)
-    .sealPayKey(sealPayKeyTo(PAY_KEY, newWrappingKeypair().publicKey).map(fromHex), commitment, round.id);
   await sim.adoptVault(VAULT, [F, B], 602);
-  const removal = await approved(sim, F, pureCircuits.removeAndSetThresholdPayload(sim.leafOf(F), 0n), 611, [F, B]);
+  const removal = await approved(sim, F, removalPayloadFor(sim.leafOf(F)), 611, [F, B]);
   await sim.as(removal.by).removeSigner(sim.leafOf(F), removal.id);
   await sim.seatSigner(D, [B, C], 612, true);
   return sim;
@@ -252,7 +252,8 @@ const deployOf = async (): Promise<string> => {
     await new Contract(witnesses).initialState(
       createConstructorContext(F, '0'.repeat(64)),
       leafOfDevice(F),
-      COMPANY_LABEL
+      COMPANY_LABEL,
+      FIRST_PAY_KEY_COMMITMENT
     )
   ).currentContractState;
   const state = ContractState.deserialize(made.serialize());
@@ -300,7 +301,8 @@ const directory = async (sim: AccountSimulator, holders: DirectoryHere['holders'
     holders: { ...holders, committee: [...holders.committee, COMMITTEES.B] },
     another: new Set<string>(),
     at: () => null,
-    leafOf: () => null
+    leafOf: () => null,
+    retiredOnChain: () => null
   };
   return { ...believed, records: await heldEntering(CO, [], foundedByF(hex(sim.leafOf(F))), believed) };
 };
@@ -341,9 +343,13 @@ const recordsOver = (
       roundIdentity: pureCircuits,
       /* What the person's own wallet reads off the account: its own parser, over the chain's bytes as the test left them. */
       payments: {
+        payKeyCircuits: pureCircuits,
         paidOnceOf: pureCircuits.paidOnceOf,
         paidMovementOf: pureCircuits.paidMovementOf,
-        read: async (entries) => paymentsInAccountState(stateBytesServedBy(onTheChain!), entries)
+        read: async (entries) => {
+          const bytes = stateBytesServedBy(onTheChain!);
+          return paymentsInAccountState(await accountFieldsIn(bytes), entries);
+        }
       }
     },
     CO,
@@ -376,15 +382,14 @@ describe('THE FOUNDING SEAT IS THE ONE THE FIRST ANCHOR NAMES, WHOEVER HOLDS THE
 
     /* RED WHEN: the first state is believed only while its signer holds the account, or from whoever holds the first slot. */
     const { made } = await runRebuiltHere(recordsOver(here, STATE), CO, 'prp_1', KEY);
-    expect(made.payKey).toBe(PAY_KEY);
+    expect(made.payKeys).toEqual([PAY_KEY]);
 
     /* The run raised as the device rebuilt it, held open by the chain, approved by D in the founding signer's slot. */
     const built = buildRun(
-      [...made.seeds],
       made.identity,
       [...made.facts],
       vaultDetails,
-      { key: made.payKey as Hex, records: [...made.records] },
+      { key: payKeyMadeWith(made, 0), records: [...made.records] },
       made.asset
     );
     const payload = pureCircuits.runPayload(fromHex(built.tree.root), built.tree.payees, OPENS, CLOSES, 0n);
@@ -408,7 +413,7 @@ describe('THE FOUNDING SEAT IS THE ONE THE FIRST ANCHOR NAMES, WHOEVER HOLDS THE
     ).not.toThrow();
     await sim.as(D).approve(fromHex(id));
     /* B's raise and D's approval. */
-    expect(sim.ledger.approvalCounts.lookup(fromHex(id))).toBe(2n);
+    expect(sim.ledger.approvalCounts.lookup(fromHex(id)).read()).toBe(2n);
   });
 
   it('A STATE SIGNED BY THE SEAT IN THE FIRST SLOT NOW IS REFUSED', async () => {
@@ -449,7 +454,8 @@ describe("THE DIRECTORY REPLAYED FROM THE SEATS' FILINGS NAMES THE FOUNDING SIGN
       await new Contract(witnesses).initialState(
         createConstructorContext(F, '0'.repeat(64)),
         leafOfDevice(F),
-        COMPANY_LABEL
+        COMPANY_LABEL,
+        FIRST_PAY_KEY_COMMITMENT
       )
     ).currentContractState;
     const state = ContractState.deserialize(made.serialize());
@@ -533,6 +539,7 @@ describe("THE DIRECTORY REPLAYED FROM THE SEATS' FILINGS NAMES THE FOUNDING SIGN
         const real = ledgerOf(data);
         return {
           signerLeaves: real.signerLeaves,
+          signerRoles: real.signerRoles,
           threshold: real.threshold,
           thresholds: {
             member: (k) => isBar(k) || real.thresholds.member(k),
@@ -542,6 +549,26 @@ describe("THE DIRECTORY REPLAYED FROM THE SEATS' FILINGS NAMES THE FOUNDING SIGN
       }
     });
     expect((await withABar(CO, []))?.seatBar).toBe(3);
+    /* RED WHEN: the server's read takes a seat's retirement from any key but the one the account records it under. */
+    const [leaving, staying] = [hex(sim.leafOf(B)), hex(sim.leafOf(C))];
+    const retiredKey = pureCircuits.retiredSeatKeyOf(fromHex(leaving));
+    const isRetired = (k: Uint8Array) => k.length === retiredKey.length && k.every((b, i) => b === retiredKey[i]);
+    const withARetirement = directoryChainFromTheContract({
+      addressOf: async (id) => (id === CO ? ACCOUNT : null),
+      contractState: async () => served(sim),
+      readLedger: (data: unknown) => {
+        const real = ledgerOf(data);
+        return {
+          ...real,
+          signerRoles: {
+            member: (k) => isRetired(k) || real.signerRoles.member(k),
+            lookup: (k) => (isRetired(k) ? fromHex('5d'.repeat(32)) : real.signerRoles.lookup(k))
+          }
+        };
+      }
+    });
+    const recorded = await withARetirement(CO, [leaving, staying]);
+    expect([recorded?.retiredOnChain(leaving), recorded?.retiredOnChain(staying)]).toEqual(['5d'.repeat(32), null]);
     /* RED WHEN: the server's read does not hold the seats the account's signers' set holds, so it keeps no claim at all. */
     const atF = now.dir.seats.find((x) => x.person === 'f');
     /* RED WHEN: the server's directory holds a seat's wallet key or opening: it keeps each claim without opening it. */
@@ -563,6 +590,7 @@ describe("THE DIRECTORY REPLAYED FROM THE SEATS' FILINGS NAMES THE FOUNDING SIGN
         holders: async () => ({ ...read.holders, account: ACCOUNT }),
         attested: async () => [],
         leaves: leavesOfTheContract,
+        retiredOnChain: noRetirementOnChain,
         proposalIdentity: proposalIdentityOfTheContract,
         invitedSeats: invitedSeatsOfTheTestChain,
         /* F's founding batch anchored F's entry with the first state, judged by the committee F's wallet alone held then. */
@@ -610,6 +638,9 @@ describe("THE DIRECTORY REPLAYED FROM THE SEATS' FILINGS NAMES THE FOUNDING SIGN
   it('A SECOND CLAIM TO THE FOUNDING SEAT, FILED FIRST BY ANOTHER WALLET ON THE COMMITTEE, IS NEVER BELIEVED; F RETIRED LATER STILL FOUNDED IT', async () => {
     const sim = await AccountSimulator.liveAccount([F, B, C], 2n);
     sim.at(NOW);
+    /* The removal of F's seat is carried before its retirement is filed, so the account no longer holds the seat. */
+    const removal = await approved(sim, F, removalPayloadFor(sim.leafOf(F)), 611, [F, B]);
+    await sim.as(removal.by).removeSigner(sim.leafOf(F), removal.id);
     /* X's wallet is on the account's committee now - seated or not - and files a claim to F's leaf before F's own. */
     const X = identityFromSecret(new Uint8Array(32).fill(89));
     const xCommittee = committeeKeyFor(X, LABEL);
@@ -689,27 +720,14 @@ describe("THE DIRECTORY REPLAYED FROM THE SEATS' FILINGS NAMES THE FOUNDING SIGN
         signing.C.secret
       )
     ];
-    /* F retires, by two of three as the account requires: B and C sign, carrying the records-key statement F's own wallet signed. */
-    const unsigned: QuorumChange = {
+    /* F retires, its removal carried by the chain, carrying the records-key statement F's own wallet signed. */
+    const retireF: RetireChange = {
       kind: 'retire',
       seat: leafOf(F),
       threshold: 2,
-      filedUpTo: {},
-      statement: signRecordsKey(wallets.F, LABEL, ACCOUNT, new Uint8Array(32).fill(90), leafOf(F)),
-      signatures: []
+      statement: signRecordsKey(wallets.F, LABEL, ACCOUNT, new Uint8Array(32).fill(90), leafOf(F))
     };
-    const message = directoryChangeMessage(CO, 5, unsigned);
-    filings.push({
-      company: CO,
-      version: 5,
-      change: {
-        ...unsigned,
-        signatures: [
-          { publicKey: signing.B.publicKey, signature: sign(message, signing.B.secret) },
-          { publicKey: signing.C.publicKey, signature: sign(message, signing.C.secret) }
-        ]
-      }
-    });
+    filings.push({ company: CO, version: 5, change: retireF });
     /* The wallet's read of the account now: its seats, and a committee holding X's wallet beside the three seats'. */
     const now = RuntimeContractState.deserialize(stateBytesServedBy(sim));
     now.maintenanceAuthority = new RuntimeMaintenanceAuthority(
@@ -728,6 +746,7 @@ describe("THE DIRECTORY REPLAYED FROM THE SEATS' FILINGS NAMES THE FOUNDING SIGN
         holders: async () => ({ ...read.holders, account: ACCOUNT }),
         attested: async () => [],
         leaves: leavesOfTheContract,
+        retiredOnChain: retirementsOnChain(CO, [retireF]),
         proposalIdentity: proposalIdentityOfTheContract,
         invitedSeats: invitedSeatsOfTheTestChain,
         /* F's founding device witnessed both claims in the first batch, judged by the committee F's wallet alone held then. */

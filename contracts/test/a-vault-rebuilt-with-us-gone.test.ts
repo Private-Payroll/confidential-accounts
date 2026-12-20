@@ -1,71 +1,57 @@
-/**
- * **THE POOL DELETED, THE VAULT REBUILT FROM THE COMPANY'S SEED AND ITS OWN
- * RECORDS, AND A NOTE THAT COMES BACK SPENT.**
- *
- * Everything this product keeps about a vault's notes -- the sealed pool, the
- * deposit journal, the payment journal -- is thrown away. What is left is what
- * a company keeps whether or not we exist: the recovery words of the person who
- * deposited, the amounts it put in, the amounts it paid, and the chain.
- *
- * The vault is the real compiled contract, run in process. Deposits go through
- * the product's own claim (the nonce is derived inside it, from the slot the vault
- * gives it) and the product's own check that the coin is new. Payments go through
- * the contract's own `payout`. The chain's record of which transaction made
- * which output is read off each call's own Zswap state, never derived.
- *
- * **A RECOVERED NOTE THAT CANNOT BE SPENT IS NOT RECOVERED**, so the claim is
- * only made once one of the rebuilt notes has been paid out of.
- */
-import { describe, it, expect, beforeEach } from 'vitest';
-import { createConstructorContext, createCircuitContext, sampleContractAddress } from '@midnight-ntwrk/compact-runtime';
-import { identityFromWords, newWords } from 'midnight-identity';
-import { parseAsk } from 'midnight-identity/profile/request';
-import { unlockKeyFor } from 'midnight-identity/profile/unlock';
-import { drawCompanyLabel, readAccountAddress } from 'midnight-identity/profile/company-label';
+// A vault whose every record of ours is gone: its pool and both journals thrown away, its notes rebuilt from the chain
+// and the vault's secret alone, and every rebuilt note spent.
+import {
+  type ChargedState,
+  type CircuitResults,
+  ContractState,
+  createCircuitContext,
+  createConstructorContext,
+  sampleContractAddress
+} from '@midnight-ntwrk/compact-runtime';
+import { beforeEach, describe, expect, it } from 'vitest';
+
+import { fromHex, type Hex, newWrappingKeypair, randomBytes, toHex } from '../../src/core/crypto.js';
+import { newNonceSecret } from '../../src/midnight/company-nonce-secret.js';
+import { depositCoinFor, depositReferenceOf, depositsOpened } from '../../src/midnight/deposits-on-the-chain.js';
+import {
+  creatingTransactionsAmong,
+  type NoteEvents,
+  type ServedEvent,
+  vaultNoteCommitment,
+  type VaultTransactions
+} from '../../src/midnight/note-index.js';
+import { type PayoutLeafInput } from '../../src/midnight/payout-tree.js';
+import {
+  type CompanyRecords,
+  compiledOutputCommitment,
+  walkCompanyRecords
+} from '../../src/midnight/rebuild-from-records.js';
+import { changeCoinOf, type VaultCoin } from '../../src/midnight/vault-coins.js';
+import {
+  attemptsFromJournalVersions,
+  DepositJournalInStore,
+  PaymentJournalInStore
+} from '../../src/midnight/vault-journal.js';
+import { changeNoteOf } from '../../src/midnight/vault-made-coins.js';
+import { type Note, smallestNoteCovering } from '../../src/midnight/vault-notes.js';
+import { vaultOutputHistoryFrom } from '../../src/midnight/vault-output-history.js';
+import { MemorySealedPoolStore, type PoolSigner, SealedNotePool } from '../../src/midnight/vault-pool.js';
+import { reconcileVaultPool } from '../../src/midnight/vault-pool-reconciled.js';
+import { commitmentForNote, describeRecovery } from '../../src/midnight/vault-recovery.js';
+import { noFurtherNote } from '../../src/midnight/vault-step-notes.js';
+import { pureCircuits } from '../managed/contract/index.js';
 import {
   Contract as Vault,
   ledger as vaultLedger,
-  pureCircuits as vaultCircuits
+  pureCircuits as vaultCircuits,
+  type Witnesses as VaultWitnesses
 } from '../managed-vault/contract/index.js';
-import { pureCircuits } from '../managed/contract/index.js';
-import { AccountSimulator, privateStateFor, change, type Change, payoutTreeOf, vaultRunOf } from './simulator.js';
-import { carryTheAccount, startTheVault, TEST_VAULT_SECRET } from './start-a-vault.js';
-import { type PayoutLeafInput } from '../../src/midnight/payout-tree.js';
-import { changeCoinOf, type VaultCoin } from '../../src/midnight/vault-coins.js';
-import {
-  reconcileVaultPool,
-  commitmentForNote,
-  changeNoteOf,
-  describeRecovery
-} from '../../src/midnight/vault-recovery.js';
-import { smallestNoteCovering, type Note } from '../../src/midnight/vault-notes.js';
-import {
-  creatingTransactionsAmong,
-  vaultNoteCommitment,
-  type NoteEvents,
-  type ServedEvent,
-  type VaultTransactions
-} from '../../src/midnight/note-index.js';
-import { MemorySealedPoolStore, SealedNotePool, type PoolSigner } from '../../src/midnight/vault-pool.js';
-import {
-  DepositJournalInStore,
-  PaymentJournalInStore,
-  attemptsFromJournalVersions
-} from '../../src/midnight/vault-journal.js';
-import {
-  depositNonceKeyFor,
-  vaultOutputHistoryFrom,
-  claimNewDepositCoin,
-  type DepositNonceKey
-} from '../../src/midnight/deposit-nonce.js';
-import { walkCompanyRecords, type CompanyRecords } from '../../src/midnight/rebuild-from-records.js';
-import { UNLOCK_PURPOSE, UNLOCK_WINDOW_MS, unlockAsk } from '../../src/core/wallet-unlock.js';
-import { toHex, fromHex, newWrappingKeypair, randomBytes, type Hex } from '../../src/core/crypto.js';
-import { noFurtherNote } from '../../src/midnight/vault-step-notes.js';
-import { ACCOUNT_KEYS, keysOnDisk } from './keys-on-disk.js';
+import { provingKeysHere } from './keys-on-disk.js';
+import { AccountSimulator, type Change, change, payoutTreeOf, privateStateFor, vaultRunOf } from './simulator.js';
+import { carryTheAccount, type StartCircuits, startTheVault, TEST_VAULT_SECRET } from './start-a-vault.js';
 
 /* A vault's call into its account binds to the account's verifier keys, read from this build's own keys folder. */
-const ACCOUNT_KEYS_ON_DISK = keysOnDisk([ACCOUNT_KEYS]).ok;
+const ACCOUNT_KEYS_ON_DISK = provingKeysHere(['account']);
 
 const VAULT_NOW = 1_800_000_000;
 const WIN_FROM = BigInt(VAULT_NOW - 3_600);
@@ -75,60 +61,26 @@ const bytes = (n: number) => new Uint8Array(32).fill(n);
 const A = privateStateFor(1);
 const B = privateStateFor(2);
 const TOKEN_BYTES = bytes(0x9b);
-const ALICE = bytes(0x0a);
 const BOB = bytes(0x0b);
 const CAROL = bytes(0x0c);
 const DAVE = bytes(0x0d);
 const NO_INDEX_YET = 0n;
 
-/**
- * **THE KEY THE COMPANY'S WALLET RELEASES FOR THIS COMPANY, FROM THE WORDS
- * ALONE**, through the wallet's own code: the same parse, the same derivation.
- * Nothing stored reaches it, which is the property the rebuild rests on.
- */
-/** The company's label, drawn once, as its founding signer's wallet draws it. */
-const LABEL = drawCompanyLabel();
-
-const releasedCompanyKey = (words: string, account: string): Uint8Array => {
-  const ask = parseAsk(
-    unlockAsk({
-      name: 'Confidential Accounts',
-      rdns: 'social.lemonade.confidential-accounts',
-      purpose: UNLOCK_PURPOSE,
-      nonce: 'derivation-has-no-conversation',
-      expiresAt: 0 + UNLOCK_WINDOW_MS,
-      company: LABEL,
-      account: readAccountAddress(account)
-    }),
-    'https://payroll.example',
-    0
-  );
-  if (ask.kind !== 'unlock') throw new Error(`built a ${ask.kind}, not an unlock`);
-  return unlockKeyFor(identityFromWords(words), ask);
-};
-
 interface VaultPrivate {
   notes: Note[];
 }
 
-const vaultWitnesses = {
+const vaultWitnesses: VaultWitnesses<VaultPrivate> = {
   noteToSpend: (ctx: { privateState: VaultPrivate }, token: Uint8Array, amount: bigint) => {
     const n = smallestNoteCovering(ctx.privateState.notes, toHex(token), amount);
     if (n === undefined) throw new Error(`the device's pool has no note covering ${amount}`);
     return [
       ctx.privateState,
-      {
-        nonce: fromHex(n.nonce),
-        color: fromHex(n.token),
-        value: n.value,
-        mt_index: n.index ?? NO_INDEX_YET
-      }
+      { nonce: fromHex(n.nonce), color: fromHex(n.token), value: n.value, mt_index: n.index ?? NO_INDEX_YET }
     ];
   },
-  nonceSecret: (ctx: { privateState: { secret?: Uint8Array } }) => [
-    ctx.privateState,
-    ctx.privateState.secret ?? TEST_VAULT_SECRET
-  ]
+  /* This vault is started under the test secret and never given another. */
+  nonceSecret: (ctx: { privateState: VaultPrivate }) => [ctx.privateState, TEST_VAULT_SECRET]
 };
 
 describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
@@ -137,18 +89,15 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
     let sim: AccountSimulator;
     let vault: Vault<VaultPrivate>;
     let vaultAddr: Hex;
-    let vaultState: any;
+    let vaultState: ContractState | ChargedState;
     let priv: VaultPrivate;
-    let company: string;
-    let chainLog: Array<{ hash: Hex; made: { nonce: Hex; token: Hex; value: bigint } | undefined; index: bigint }>;
-
-    const WORDS = newWords().join(' ');
-    const SOMEBODY_ELSE = newWords().join(' ');
+    let chainLog: { hash: Hex; made: VaultCoin | undefined; index: bigint }[];
+    let outputCommitmentOf: Awaited<ReturnType<typeof compiledOutputCommitment>>;
 
     const ctx = (circuit: string) =>
       createCircuitContext<VaultPrivate>({
         circuitId: circuit,
-        contractAddress: vaultAddr as never,
+        contractAddress: vaultAddr,
         coinPublicKeyOrZswapState: BLOCK,
         contractState: vaultState,
         privateState: priv,
@@ -156,26 +105,21 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
         time: VAULT_NOW,
         parentBlockHash: BLOCK
       });
-    /* Before the first call the state is the deployment's ContractState; after it, the call's charged state. */
-    const charged = () => (vaultState?.constructor?.name === 'ContractState' ? vaultState.data : vaultState);
-    const chainNotes = (): Hex[] => [...vaultLedger(charged() as never).notes].map((c: Uint8Array) => toHex(c));
-    const held = (coin: { nonce: Hex; token: Hex; value: bigint }) => commitmentForNote(vaultCircuits, vaultAddr, coin);
-    /*
-     * The vault's nonce secret as the company holds it, with the commitment the chain
-     * holds now: every change a payment made takes its nonce from it. This vault was
-     * started under `TEST_VAULT_SECRET` and never rotated.
-     */
+    const charged = (): ChargedState => (vaultState instanceof ContractState ? vaultState.data : vaultState);
+    const carried = (r: CircuitResults<VaultPrivate, unknown>): void => {
+      vaultState = r.context.callContext.currentQueryContext.state;
+      carryTheAccount(sim, r.context);
+    };
+    const chainNotes = (): Hex[] => [...vaultLedger(charged()).notes].map((c: Uint8Array) => toHex(c));
+    const held = (coin: VaultCoin) => commitmentForNote(vaultCircuits, vaultAddr, coin);
+    /* The vault's secret as the company holds it, and the vault's split journal, as the chain holds them now. */
     const nonceSecrets = () => ({
       secrets: [toHex(TEST_VAULT_SECRET)],
-      commitment: toHex(vaultLedger(charged() as never).nonceCommitment)
+      commitment: toHex(vaultLedger(charged()).nonceCommitment)
     });
-    /** The vault's split journal as the chain holds it. */
     const splitJournal = () =>
       new Map<string, string>(
-        [...vaultLedger(charged() as never).splitJournal].map(([k, v]: [Uint8Array, Uint8Array]) => [
-          toHex(k),
-          toHex(v)
-        ])
+        [...vaultLedger(charged()).splitJournal].map(([k, v]: [Uint8Array, Uint8Array]) => [toHex(k), toHex(v)])
       );
 
     const logCall = (r: { context: { callContext: { currentZswapLocalState: unknown } } }) => {
@@ -186,20 +130,8 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
         index: BigInt(100 + chainLog.length)
       });
     };
-    /*
-     * **THE CHAIN'S COMMITMENT OF AN OUTPUT, COMPUTED BY THE COMPILED CONTRACT'S
-     * OWN RUNTIME** - the value its `receiveShielded` and `sendShielded` claim, which
-     * the ledger checks against the output it makes. Deliberately not
-     * `vaultNoteCommitment`, which is what the walk looks things up with: if the
-     * two ever disagreed, the walk would name nothing and this test would say so.
-     */
-    const outputCommitment = (coin: { nonce: Hex; token: Hex; value: bigint }): string =>
-      toHex(
-        (vault as any)._coinCommitment_0(
-          { nonce: fromHex(coin.nonce), color: fromHex(coin.token), value: coin.value },
-          { is_left: false, left: { bytes: new Uint8Array(32) }, right: { bytes: fromHex(vaultAddr) } }
-        )
-      );
+    /* The chain's outputs are committed by the compiled contract's own runtime, and the walk looks them up with
+     * `vaultNoteCommitment`: were the two to disagree, the walk would name nothing and this test would say so. */
     const theChain = (): { transactions: VaultTransactions; events: NoteEvents } => ({
       transactions: { of: async () => [...chainLog].reverse().map((t) => t.hash) },
       events: {
@@ -212,7 +144,7 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
               transactionHash: t.hash,
               details: {
                 tag: 'zswapOutput',
-                commitment: outputCommitment(t.made),
+                commitment: outputCommitmentOf(t.made, vaultAddr),
                 contract: vaultAddr,
                 mtIndex: t.index
               }
@@ -223,16 +155,14 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
       }
     });
 
-    const approvedRun = async (payments: Array<{ to: Uint8Array; amount: bigint; nonce: number }>, c: Change) => {
-      const leaves: PayoutLeafInput[] = payments.map((p, i) => ({
-        details: toHex(vaultCircuits.payoutDetails(p.to, TOKEN_BYTES, p.amount, bytes(0x40 + i))),
-        nonce: toHex(bytes(p.nonce))
-      }));
-      const tree = payoutTreeOf(
-        leaves,
-        payments.map((p) => p.amount),
-        TOKEN_BYTES
-      );
+    const approvedRun = async (payment: { to: Uint8Array; amount: bigint; nonce: number }, c: Change) => {
+      const leaves: PayoutLeafInput[] = [
+        {
+          details: toHex(vaultCircuits.payoutDetails(payment.to, TOKEN_BYTES, payment.amount, bytes(0x40))),
+          nonce: toHex(bytes(payment.nonce))
+        }
+      ];
+      const tree = payoutTreeOf(leaves, [payment.amount], TOKEN_BYTES);
       const payload = pureCircuits.runPayload(fromHex(tree.root), tree.payees, WIN_FROM, WIN_UNTIL, 0n);
       const vaultBytes = fromHex(vaultAddr);
       await sim.as(sim.applying(A, c)).proposeRun({
@@ -249,7 +179,7 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
 
     const pay = async (to: Uint8Array, amount: bigint, seed: number) => {
       const c = change(0n, seed);
-      const run = await approvedRun([{ to, amount, nonce: seed }], c);
+      const run = await approvedRun({ to, amount, nonce: seed }, c);
       const r = await vault.impureCircuits.payout(
         ctx('payout'),
         vaultRunOf({
@@ -276,58 +206,40 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
     beforeEach(async () => {
       sim = await AccountSimulator.liveAccount([A, B], 2n);
       sim.at(VAULT_NOW);
-      company = String(sim.address);
-      vault = new Vault<VaultPrivate>(vaultWitnesses as never);
-      vaultAddr = sampleContractAddress() as never as Hex;
-      const init = await vault.initialState(createConstructorContext({} as VaultPrivate, BLOCK), {
-        bytes: fromHex(company)
-      } as never);
+      vault = new Vault<VaultPrivate>(vaultWitnesses);
+      outputCommitmentOf = await compiledOutputCommitment();
+      vaultAddr = sampleContractAddress() as Hex;
+      const init = await vault.initialState(createConstructorContext<VaultPrivate>({ notes: [] }, BLOCK), {
+        bytes: fromHex(String(sim.address))
+      });
       vaultState = init.currentContractState;
+      priv = { notes: [] };
+      chainLog = [];
       /* A vault takes no money until the account has adopted it and approved its first secret. */
       await startTheVault({
         sim,
-        vault: Uint8Array.from(Buffer.from(String(vaultAddr), 'hex')),
+        vault: fromHex(vaultAddr),
         approvers: [A, B],
         now: VAULT_NOW,
         call: async (circuit, ...a) => {
-          const r: any = await (vault.impureCircuits as any)[circuit](
-            createCircuitContext({
-              circuitId: circuit as never,
-              contractAddress: vaultAddr as never,
-              coinPublicKeyOrZswapState: BLOCK,
-              contractState: vaultState,
-              privateState: {} as never,
-              crossContract: sim.crossContract(),
-              time: VAULT_NOW,
-              parentBlockHash: BLOCK
-            }),
-            ...a
-          );
-          vaultState = r.context.callContext.currentQueryContext.state;
-          carryTheAccount(sim, r.context);
+          const circuits: StartCircuits<VaultPrivate> = vault.impureCircuits;
+          carried(await circuits[circuit](ctx(circuit), ...a));
         }
       });
-      priv = { notes: [] };
-      chainLog = [];
     });
 
-    /**
-     * **THE PRODUCT'S OWN RECORDS, KEPT AS THE PRODUCT KEEPS THEM**, and a
-     * company that deposits and pays through them. Returns what the company's
-     * own books say, and nothing else survives the test that calls it.
-     */
-    const aCompanyAtWork = async (nonces: DepositNonceKey) => {
+    /** A company that deposits and pays through the product's own records, kept as the product keeps them. */
+    const aCompanyAtWork = async () => {
       const me = newWrappingKeypair();
       const signers = async (): Promise<readonly PoolSigner[]> => [{ id: 'owner', wrappingPublicKey: me.publicKey }];
       const opener = { id: 'owner', wrappingSecret: me.secret };
-      const stores = {
-        pool: new MemorySealedPoolStore(),
-        deposits: new MemorySealedPoolStore(),
-        payments: new MemorySealedPoolStore()
-      };
-      const pool = new SealedNotePool(stores.pool, { signerId: 'owner', wrappingSecret: me.secret }, signers);
-      const depositJournal = new DepositJournalInStore(stores.deposits, vaultAddr, opener, signers, nonces);
-      const paymentJournal = new PaymentJournalInStore(stores.payments, vaultAddr, opener, signers);
+      const pool = new SealedNotePool(
+        new MemorySealedPoolStore(),
+        { signerId: 'owner', wrappingSecret: me.secret },
+        signers
+      );
+      const depositJournal = new DepositJournalInStore(new MemorySealedPoolStore(), vaultAddr, opener, signers);
+      const paymentJournal = new PaymentJournalInStore(new MemorySealedPoolStore(), vaultAddr, opener, signers);
       await pool.create(vaultAddr, { notes: [] });
 
       const record = async (next: (notes: Note[]) => Note[]) => {
@@ -336,34 +248,25 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
         priv = { notes: (await pool.load(vaultAddr)).notes };
       };
 
-      /* A deposit, the way the product makes one: claim, check the coin is new, call, record. */
-      const deposit = async (value: bigint, opts: { abandon?: boolean; slot: number }) => {
-        const createdBefore = await vaultOutputHistoryFrom(theChain()).everCreated(vaultAddr);
-        const { coin, slot } = await claimNewDepositCoin({
-          vault: vaultAddr,
-          money: { token: toHex(TOKEN_BYTES), value },
-          journal: depositJournal,
-          nonceAt: (m, s) => depositJournal.nonceAt(vaultAddr, m, s),
-          everCreated: createdBefore,
-          outputCommitmentOf: (c) => vaultNoteCommitment(c, vaultAddr),
-          heldNow: (c) => chainNotes().includes(held(c)),
-          poolHoldsTheNonce: async (n) => (await pool.load(vaultAddr)).notes.some((x) => x.nonce === n)
-        });
-        /* The lowest slot whose coin was never made: only earlier coins of the same money move it up. */
-        expect(slot, "RED WHEN: a deposit's slot is not the lowest one its own money has left free").toBe(opts.slot);
+      /* A deposit as the product makes one: its coin from the vault's deposit key, journalled, called, recorded. */
+      const deposit = async (value: bigint, opts: { abandon?: boolean } = {}): Promise<VaultCoin> => {
+        const money = { token: toHex(TOKEN_BYTES), value };
+        const { coin, sender } = depositCoinFor(vaultLedger(charged()), vaultCircuits, money);
+        await depositJournal.file(vaultAddr, coin, new Date().toISOString());
         if (opts.abandon) return coin;
-        const r = await vault.impureCircuits.deposit(ctx('deposit'), {
-          nonce: fromHex(coin.nonce),
-          color: fromHex(coin.token),
-          value: coin.value
-        });
+        const r = await vault.impureCircuits.deposit(
+          ctx('deposit'),
+          { nonce: fromHex(coin.nonce), color: fromHex(coin.token), value: coin.value },
+          sender,
+          depositReferenceOf()
+        );
         vaultState = r.context.callContext.currentQueryContext.state;
         logCall(r);
         await record((notes) => [...notes, { ...coin, index: NO_INDEX_YET }]);
         return coin;
       };
 
-      /* A payment, the way the product makes one: journal the attempt, call, record the change. */
+      /* A payment as the product makes one: the attempt journalled, the call, the change recorded. */
       const payFromThePool = async (to: Uint8Array, amount: bigint, seed: number) => {
         const spent = smallestNoteCovering(priv.notes, toHex(TOKEN_BYTES), amount)!;
         await paymentJournal.record(vaultAddr, {
@@ -380,335 +283,211 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
         return { spent, kept };
       };
 
-      return { stores, opener, deposit, payFromThePool };
+      return { opener, deposit, payFromThePool };
     };
 
-    it("THE POOL DELETED, THE VAULT REBUILT FROM THE COMPANY'S SEED AND ITS OWN RECORDS, AND A NOTE THAT COMES BACK SPENT", async () => {
-      const work = await aCompanyAtWork(depositNonceKeyFor(releasedCompanyKey(WORDS, company), vaultAddr));
+    /* The vault's notes from the chain alone: its deposit records opened with its secret, then the books' payments. */
+    const rebuiltFromTheChain = async (
+      records: CompanyRecords,
+      versions: readonly { version: number; notes: readonly VaultCoin[] }[] = []
+    ) => {
+      const { opened } = depositsOpened(vaultLedger(charged()), vaultCircuits, {
+        vault: vaultAddr,
+        secrets: nonceSecrets().secrets
+      });
+      const walk = await walkCompanyRecords({
+        vault: vaultAddr,
+        deposits: opened.map((d) => d.coin),
+        records,
+        everCreated: await vaultOutputHistoryFrom(theChain()).everCreated(vaultAddr),
+        commitmentOf: vaultNoteCommitment,
+        nonceSecrets: nonceSecrets(),
+        splitJournal: splitJournal()
+      });
+      const rebuilt = reconcileVaultPool({
+        vault: vaultAddr,
+        chain: chainNotes(),
+        versions,
+        named: walk.coins,
+        circuits: vaultCircuits
+      });
+      priv = { notes: rebuilt.held.map((n) => ({ ...n, index: NO_INDEX_YET })) };
+      return { walk, rebuilt };
+    };
 
-      const first = await work.deposit(1_000n, { slot: 1 });
-      const second = await work.deposit(400n, { slot: 1 }); // another amount's first coin
-      await work.deposit(5_000n, { abandon: true, slot: 1 }); // filed, never called, so it uses nothing up
-      const third = await work.deposit(1_000n, { slot: 2 }); // the same amount as the first, whose coin is at 1
+    /* Pays `amount` to Dave from the smallest rebuilt note covering it, and drops that note from the device's notes. */
+    const spendRebuilt = async (amount: bigint, seed: number) => {
+      const spent = smallestNoteCovering(priv.notes, toHex(TOKEN_BYTES), amount)!;
+      const paymentsBefore = vaultLedger(charged()).payments;
+      const r = await pay(DAVE, amount, seed);
+      expect(vaultLedger(charged()).payments, 'RED WHEN: a rebuilt note does not spend').toBe(paymentsBefore + 1n);
+      expect(chainNotes(), 'RED WHEN: a rebuilt note is still in the vault after it was spent').not.toContain(
+        held(spent)
+      );
+      priv = { notes: priv.notes.filter((n) => n.nonce !== spent.nonce) };
+      return { spent, left: changeCoinOf(r.context.callContext.currentZswapLocalState, vaultAddr) };
+    };
+
+    it('THE POOL AND BOTH JOURNALS DELETED, EVERY DEPOSIT THE VAULT STILL HOLDS REBUILT FROM THE CHAIN AND ITS SECRET, AND SPENT', async () => {
+      const work = await aCompanyAtWork();
+      const first = await work.deposit(1_000n);
+      const second = await work.deposit(400n);
+      await work.deposit(5_000n, { abandon: true }); // filed, never called
+      const third = await work.deposit(1_000n);
       expect(third.nonce, 'RED WHEN: two deposits of one amount share a nonce').not.toBe(first.nonce);
 
       const toBob = await work.payFromThePool(BOB, 250n, 0xb1); // 400 -> change 150
       expect(toBob.spent.nonce).toBe(second.nonce);
-      const toAlice = await work.payFromThePool(ALICE, 700n, 0xa1); // a 1,000 -> change 300
       const toCarol = await work.payFromThePool(CAROL, 100n, 0xc1); // 150 -> change 50: a change of a change
       expect(toCarol.spent.nonce, 'the setup meant to spend the 150 here').toBe(toBob.kept!.nonce);
-      const toErin = await work.payFromThePool(ALICE, 1_000n, 0xe1); // the other 1,000, spent exactly: no change
-      expect(toErin.kept, 'the setup meant an exact spend here').toBeUndefined();
-      const before = priv.notes.map((n) => n.value).sort((a, b) => Number(a - b));
-      expect(before).toEqual([50n, 300n]);
-
-      /* What the company's books say. Nothing else below comes from this test's past. */
-      const records: CompanyRecords = {
-        deposited: [
-          { token: toHex(TOKEN_BYTES), value: 1_000n },
-          { token: toHex(TOKEN_BYTES), value: 400n },
-          { token: toHex(TOKEN_BYTES), value: 1_000n }
-        ],
-        paid: [
-          { token: toHex(TOKEN_BYTES), amount: 250n },
-          { token: toHex(TOKEN_BYTES), amount: 700n },
-          { token: toHex(TOKEN_BYTES), amount: 100n },
-          { token: toHex(TOKEN_BYTES), amount: 1_000n }
-        ]
-      };
+      expect(priv.notes.map((n) => n.value).sort((a, b) => Number(a - b))).toEqual([50n, 1_000n, 1_000n]);
+      const records: CompanyRecords = { paid: [250n, 100n].map((amount) => ({ token: toHex(TOKEN_BYTES), amount })) };
 
       /* ---------------- THE POOL AND BOTH JOURNALS DELETED ---------------- */
-      const gone = {
-        pool: new MemorySealedPoolStore(),
-        deposits: new MemorySealedPoolStore(),
-        payments: new MemorySealedPoolStore()
-      };
-      for (const s of Object.values(gone)) expect(await s.versions(vaultAddr)).toEqual([]);
+      const gone = { pool: new MemorySealedPoolStore(), deposits: new MemorySealedPoolStore() };
+      const payments = new MemorySealedPoolStore();
+      for (const s of [gone.pool, gone.deposits, payments]) expect(await s.versions(vaultAddr)).toEqual([]);
       priv = { notes: [] };
       const journals = attemptsFromJournalVersions({
-        deposits: await gone.deposits.versions(vaultAddr),
-        payments: await gone.payments.versions(vaultAddr),
+        payments: await payments.versions(vaultAddr),
         opener: work.opener
       });
-      expect(journals.deposits.length + journals.payments.length, 'nothing of ours is left to read').toBe(0);
+      expect(journals.payments.length, 'nothing of ours is left to read').toBe(0);
       expect(
         () => reconcileVaultPool({ vault: vaultAddr, chain: chainNotes(), versions: [], circuits: vaultCircuits }),
         'RED WHEN: a rebuild with nothing to propose answers as though the vault were empty'
       ).toThrow(/no filed versions/);
 
-      /* ---------------- REBUILT FROM THE WORDS AND THE BOOKS ---------------- */
-      const key = depositNonceKeyFor(releasedCompanyKey(WORDS, company), vaultAddr);
-      const everCreated = await vaultOutputHistoryFrom(theChain()).everCreated(vaultAddr);
-      const walk = await walkCompanyRecords({
-        vault: vaultAddr,
-        keys: [key],
-        records,
-        everCreated,
-        commitmentOf: vaultNoteCommitment,
-        nonceSecrets: nonceSecrets(),
-        splitJournal: splitJournal()
-      });
+      /* ---------------- REBUILT FROM THE CHAIN, THE VAULT'S SECRET AND THE BOOKS ---------------- */
+      const { walk, rebuilt } = await rebuiltFromTheChain(records);
       expect(
         walk.found,
-        'RED WHEN: a deposit, or a change that a spent note became, is not named from the records -- the 50 is only reachable through a 400 and a 150 the vault no longer holds'
-      ).toEqual({ deposits: 3, changes: 3, pieces: 0 });
+        'RED WHEN: a deposit the vault holds is not named from its record on the chain, or a change is guessed'
+      ).toEqual({ deposits: 2, changes: 0, pieces: 0 });
       expect(
-        walk.slots,
-        "RED WHEN: the walk is bounded by anything but the vault's six outputs and the attempts"
-      ).toEqual({ walked: 9, lastFound: 2 });
-
-      const rebuilt = reconcileVaultPool({
-        vault: vaultAddr,
-        chain: chainNotes(),
-        versions: [],
-        named: walk.coins,
-        circuits: vaultCircuits
-      });
+        rebuilt.held.map((n) => n.nonce).sort(),
+        `RED WHEN: a deposit the vault holds is not rebuilt under its own nonce: ${describeRecovery(rebuilt)}`
+      ).toEqual([first.nonce, third.nonce].sort());
       expect(
         rebuilt.unexplained,
-        `RED WHEN: a note the vault holds is not named: ${describeRecovery(rebuilt)}`
-      ).toEqual([]);
-      expect(
-        rebuilt.held.map((n) => n.value).sort((a, b) => Number(a - b)),
-        'RED WHEN: the rebuild holds anything but what the vault holds'
-      ).toEqual([50n, 300n]);
-      const recoveredChange = rebuilt.held.find((n) => n.value === 50n)!;
-      expect(
-        recoveredChange.nonce,
-        'RED WHEN: the change of a change is rebuilt under any nonce but the one the chain made'
-      ).toBe(toCarol.kept!.nonce);
-      expect(rebuilt.held.find((n) => n.value === 300n)!.nonce).toBe(toAlice.kept!.nonce);
-
-      /* Each rebuilt note is given the transaction that created it, from the chain. */
+        'RED WHEN: the change a payment left from a spent deposit is dropped or counted as found, not listed as unopened'
+      ).toEqual([held(toCarol.kept!)]);
       const created = await creatingTransactionsAmong(vaultAddr, rebuilt.held, theChain());
       expect(
         created.found.every((f) => 'createdIn' in f),
         'RED WHEN: a rebuilt note cannot be given its creating transaction'
       ).toBe(true);
 
-      /* ---------------- AND A NOTE THAT COMES BACK SPENT ---------------- */
-      priv = {
-        notes: rebuilt.held.map((n) => ({ nonce: n.nonce, token: n.token, value: n.value, index: NO_INDEX_YET }))
-      };
-      const paymentsBefore = vaultLedger(charged() as never).payments;
-      const r = await pay(DAVE, 40n, 0xd1); // the smallest note covering 40 is the rebuilt 50
-      expect(vaultLedger(charged() as never).payments, 'RED WHEN: the rebuilt note does not spend').toBe(
-        paymentsBefore + 1n
-      );
-      const kept = changeCoinOf(r.context.callContext.currentZswapLocalState, vaultAddr)!;
-      expect(kept.value, 'RED WHEN: a note other than the rebuilt change was spent').toBe(10n);
+      /* ---------------- AND EVERY REBUILT NOTE COMES BACK SPENT ---------------- */
+      const partly = await spendRebuilt(700n, 0xd1);
       /* RED WHEN the change a payment made is worked out with anything but the vault's secret and the spent note */
-      expect(kept.nonce).toBe(
-        changeNoteOf(recoveredChange, 40n, {
+      expect(partly.left?.nonce).toBe(
+        changeNoteOf(partly.spent, 700n, {
           circuits: vaultCircuits,
           vault: vaultAddr,
           secret: toHex(TEST_VAULT_SECRET)
-        })!.nonce
+        })?.nonce
       );
-      expect(chainNotes(), 'RED WHEN: the rebuilt note is still in the vault after it was spent').not.toContain(
-        held(recoveredChange)
+      expect((await spendRebuilt(1_000n, 0xd2)).left, 'the setup meant an exact spend here').toBeUndefined();
+      expect(chainNotes().sort(), 'RED WHEN: a rebuilt deposit is left unspent in the vault').toEqual(
+        [held(toCarol.kept!), held(partly.left!)].sort()
       );
     });
 
-    it('THE POOL TEST: A DEPOSIT WHOSE POOL VERSION AND BOOK RECORD WERE IN A BATCH A RECOVERY GAVE UP IS NEVER LOST: UNEXPLAINED UNTIL ITS RECORD IS FILED AGAIN, THEN REBUILT FROM THE CHAIN AND SPENT', async () => {
-      const key = depositNonceKeyFor(releasedCompanyKey(WORDS, company), vaultAddr);
-      const work = await aCompanyAtWork(key);
+    it('A DEPOSIT WHOSE POOL VERSION WAS IN A BATCH A RECOVERY GAVE UP IS NEVER LOST: UNEXPLAINED BY THE VERSIONS BELIEVED, REBUILT FROM ITS RECORD ON THE CHAIN, AND SPENT', async () => {
+      const work = await aCompanyAtWork();
       const hexOf = (b: Uint8Array | undefined) => toHex(b ?? new Uint8Array(0));
-      /*
-       * **WHAT THE COMPANY'S RECORDS HOLD AS THE ANCHOR STANDS** - a stand-in for a device's read through the record
-       * tree, which `src/server/a-read-is-proven-for-what-it-asks.test.ts` holds for a recovery: each batch's pool
-       * version and book records, keyed by the head that anchored it, believed only on the chain of heads back from the
-       * head the account holds now - a recovery's head resuming from the head it names, so the batches after that one
-       * are given up.
-       */
-      type Batch = {
+      /* Each batch's pool version keyed by the head that anchored it, believed only on the chain of heads back from the
+       * head the account holds now, as a device reads the record tree. */
+      interface Batch {
         readonly from: string;
         readonly pool?: { version: number; notes: VaultCoin[] };
-        readonly deposited: CompanyRecords['deposited'];
-      };
+      }
       const batches = new Map<string, Batch>();
-      const anchoredBy = (head: Uint8Array | undefined, from: Uint8Array, batch: Omit<Batch, 'from'>) => {
-        batches.set(hexOf(head), { from: hexOf(from), ...batch });
+      const anchoredBy = (head: Uint8Array | undefined, from: Uint8Array, pool?: Batch['pool']) => {
+        batches.set(hexOf(head), { from: hexOf(from), ...(pool === undefined ? {} : { pool }) });
       };
-      const asTheAnchorStands = () => {
+      const versionsAsTheAnchorStands = () => {
         const believed: Batch[] = [];
         for (let h = hexOf(sim.anchorHead()); batches.has(h); h = batches.get(h)!.from)
           believed.unshift(batches.get(h)!);
-        return {
-          versions: believed.flatMap((b) => (b.pool === undefined ? [] : [b.pool])),
-          records: { deposited: believed.flatMap((b) => b.deposited), paid: [] } as CompanyRecords
-        };
+        return believed.flatMap((b) => (b.pool === undefined ? [] : [b.pool]));
       };
       /* Batch 0 anchors the pool as it was created, holding nothing. */
       await sim.as(A).anchor(new Uint8Array(32), bytes(0xb0));
       const head0 = sim.anchorHead()!;
-      anchoredBy(head0, new Uint8Array(32), { pool: { version: 1, notes: [] }, deposited: [] });
-      /* The deposit is made, and batch 1 anchors the pool's version holding it and the deposit's book record: a batch no device can check, so the quorum gives it up. */
-      const deposited = await work.deposit(1_000n, { slot: 1 });
-      const book = { token: toHex(TOKEN_BYTES), value: 1_000n };
+      anchoredBy(head0, new Uint8Array(32), { version: 1, notes: [] });
+      /* Batch 1 anchors the pool's version holding the deposit: a batch no device can check, so the quorum gives it up. */
+      const deposited = await work.deposit(1_000n);
       await sim.as(B).anchor(head0, bytes(0xb1));
       const head1 = sim.anchorHead()!;
-      anchoredBy(head1, head0, {
-        pool: { version: 2, notes: [{ nonce: deposited.nonce, token: deposited.token, value: deposited.value }] },
-        deposited: [book]
-      });
-      const { id, c, latest } = await sim.approvedRecovery(head0, [A, B]);
+      anchoredBy(head1, head0, { version: 2, notes: [deposited] });
+      const { id, c, latest } = await sim.approvedRecovery(head0, bytes(0xbf), [A, B]);
       await sim.as(sim.applying(A, c)).recoverAnchor(head1, bytes(0xbf), head0, latest, id);
-      /* The recovery anchors nothing and resumes from batch 0's head. */
-      anchoredBy(sim.anchorHead(), head0, { deposited: [] });
+      anchoredBy(sim.anchorHead(), head0);
       /* RED WHEN: the recovery did not move the anchor on past the batch it gave up. */
       expect(hexOf(sim.anchorHead())).not.toBe(hexOf(head1));
       expect(sim.isOpen(id)).toBe(false);
 
-      /* What the anchor holds of the pool now is the version batch 0 anchored: the deposit is on the chain and in no version believed. */
       priv = { notes: [] };
-      const read = asTheAnchorStands();
+      const versions = versionsAsTheAnchorStands();
       /* RED WHEN: the given-up batch is still read as the company's - the recovery gave up nothing. */
-      expect(read.versions).toEqual([{ version: 1, notes: [] }]);
-      const short = reconcileVaultPool({
-        vault: vaultAddr,
-        chain: chainNotes(),
-        versions: read.versions,
-        circuits: vaultCircuits
-      });
+      expect(versions).toEqual([{ version: 1, notes: [] }]);
+      const short = reconcileVaultPool({ vault: vaultAddr, chain: chainNotes(), versions, circuits: vaultCircuits });
       /* RED WHEN: the coin the given-up version named is counted from that version - it is believed no longer. */
       expect(short.held).toEqual([]);
       expect(short.unexplained).toEqual([held(deposited)]);
 
-      /* The deposit's own book record was given up with its batch: the books as the anchor stands cannot name the coin. */
-      const everCreated = await vaultOutputHistoryFrom(theChain()).everCreated(vaultAddr);
-      const walkOf = (records: CompanyRecords) =>
-        walkCompanyRecords({
-          vault: vaultAddr,
-          keys: [key],
-          records,
-          everCreated,
-          commitmentOf: vaultNoteCommitment,
-          nonceSecrets: nonceSecrets(),
-          splitJournal: splitJournal()
-        });
-      const unnamed = reconcileVaultPool({
-        vault: vaultAddr,
-        chain: chainNotes(),
-        versions: read.versions,
-        named: (await walkOf(read.records)).coins,
-        circuits: vaultCircuits
-      });
-      /* RED WHEN: a coin the given-up books named is believed named, or is lost: it is on the chain, unexplained, waiting for its record. */
-      expect(unnamed.held).toEqual([]);
-      expect(unnamed.unexplained).toEqual([held(deposited)]);
-
-      /* The depositor's device files its book record again, as a filing a recovery gave up is, and the next anchor holds it. */
-      const headR = sim.anchorHead()!;
-      await sim.as(A).anchor(headR, bytes(0xb2));
-      anchoredBy(sim.anchorHead(), headR, { deposited: [book] });
-      /* Rebuilt from the chain: every coin the chain made for the vault, named from the company's own books with the key its deposits came from. */
-      const again = asTheAnchorStands();
-      const rebuilt = reconcileVaultPool({
-        vault: vaultAddr,
-        chain: chainNotes(),
-        versions: again.versions,
-        named: (await walkOf(again.records)).coins,
-        circuits: vaultCircuits
-      });
-      /* RED WHEN: the deposit the given-up batch held is not rebuilt from the chain under the nonce it was made with, once its record is filed again. */
+      const { rebuilt } = await rebuiltFromTheChain({ paid: [] }, versions);
+      /* RED WHEN: the deposit the given-up batch held is not rebuilt from its record on the chain under its own nonce. */
       expect(rebuilt.unexplained).toEqual([]);
       expect(rebuilt.held.map((n) => [n.nonce, n.value])).toEqual([[deposited.nonce, 1_000n]]);
-
-      /* And spent. */
-      priv = {
-        notes: rebuilt.held.map((n) => ({ nonce: n.nonce, token: n.token, value: n.value, index: NO_INDEX_YET }))
-      };
-      const paymentsBefore = vaultLedger(charged() as never).payments;
-      const r = await pay(DAVE, 600n, 0xd2);
       /* RED WHEN: a coin a recovery's given-up batch held cannot be spent. */
-      expect(vaultLedger(charged() as never).payments).toBe(paymentsBefore + 1n);
-      expect(changeCoinOf(r.context.callContext.currentZswapLocalState, vaultAddr)!.value).toBe(400n);
-      expect(chainNotes()).not.toContain(held(deposited));
+      expect((await spendRebuilt(600n, 0xd2)).left?.value).toBe(400n);
     });
 
-    it("A NONCE NOBODY ELSE CAN DERIVE: another person's words, or a rounded amount, name nothing, and the rebuild SAYS so rather than guessing", async () => {
-      const work = await aCompanyAtWork(depositNonceKeyFor(releasedCompanyKey(WORDS, company), vaultAddr));
-      await work.deposit(1_234n, { slot: 1 });
-      const everCreated = await vaultOutputHistoryFrom(theChain()).everCreated(vaultAddr);
-      const exact: CompanyRecords = { deposited: [{ token: toHex(TOKEN_BYTES), value: 1_234n }], paid: [] };
-
-      const stranger = await walkCompanyRecords({
+    it("ANOTHER PERSON'S SECRET OPENS NO DEPOSIT, AND THE REBUILD SAYS SO RATHER THAN GUESSING", async () => {
+      const deposited = await (await aCompanyAtWork()).deposit(1_234n);
+      const stranger = depositsOpened(vaultLedger(charged()), vaultCircuits, {
         vault: vaultAddr,
-        keys: [depositNonceKeyFor(releasedCompanyKey(SOMEBODY_ELSE, company), vaultAddr)],
-        records: exact,
-        everCreated,
-        commitmentOf: vaultNoteCommitment
+        secrets: [newNonceSecret()]
       });
       expect(
-        stranger.coins,
-        "RED WHEN: a deposit can be named without the depositor's words, so a guessed amount can be confirmed against the chain"
+        stranger.opened,
+        "RED WHEN: a deposit opens without the vault's secret, so a guessed amount can be confirmed against the chain"
       ).toEqual([]);
-
-      const rounded = await walkCompanyRecords({
-        vault: vaultAddr,
-        keys: [depositNonceKeyFor(releasedCompanyKey(WORDS, company), vaultAddr)],
-        records: { deposited: [{ token: toHex(TOKEN_BYTES), value: 1_230n }], paid: [] },
-        everCreated,
-        commitmentOf: vaultNoteCommitment
-      });
-      expect(rounded.coins, 'RED WHEN: an amount that is not the one deposited names a coin').toEqual([]);
+      expect(stranger.unopened, 'RED WHEN: a deposit record no secret opens is dropped instead of listed').toEqual([
+        held(deposited)
+      ]);
       const said = reconcileVaultPool({
         vault: vaultAddr,
         chain: chainNotes(),
         versions: [],
-        named: rounded.coins,
-        attempted: { deposits: [{ nonce: toHex(bytes(1)), token: toHex(TOKEN_BYTES), value: 1n }], payments: [] },
+        named: [{ nonce: toHex(bytes(1)), token: toHex(TOKEN_BYTES), value: 1n }],
         circuits: vaultCircuits
       });
-      expect(said.unexplained, 'RED WHEN: a note nothing names is dropped silently instead of reported').toHaveLength(
-        1
-      );
+      expect(said.unexplained, 'RED WHEN: a note nothing names is dropped silently instead of reported').toEqual([
+        held(deposited)
+      ]);
       expect(said.held).toEqual([]);
     });
 
-    it('A NOTE MADE WITH A RANDOM NONCE IS NAMED BY ITS JOURNAL AND BY NOTHING ELSE, and is left exactly as it is', async () => {
-      const work = await aCompanyAtWork(depositNonceKeyFor(releasedCompanyKey(WORDS, company), vaultAddr));
-      const legacy = { nonce: toHex(randomBytes(32)), token: toHex(TOKEN_BYTES), value: 900n };
-      const r = await vault.impureCircuits.deposit(ctx('deposit'), {
-        nonce: fromHex(legacy.nonce),
-        color: fromHex(legacy.token),
-        value: legacy.value
+    it('THE VAULT REFUSES A COIN WHOSE NONCE IS NOT MADE FROM ITS DEPOSIT KEY, SO IT TAKES NO NOTE ITS SIGNERS CANNOT NAME AGAIN', async () => {
+      const { sender } = depositCoinFor(vaultLedger(charged()), vaultCircuits, {
+        token: toHex(TOKEN_BYTES),
+        value: 900n
       });
-      vaultState = r.context.callContext.currentQueryContext.state;
-      logCall(r);
-      await work.deposit(900n, { slot: 1 });
-
-      const everCreated = await vaultOutputHistoryFrom(theChain()).everCreated(vaultAddr);
-      const walk = await walkCompanyRecords({
-        vault: vaultAddr,
-        keys: [depositNonceKeyFor(releasedCompanyKey(WORDS, company), vaultAddr)],
-        records: { deposited: [{ token: toHex(TOKEN_BYTES), value: 900n }], paid: [] },
-        everCreated,
-        commitmentOf: vaultNoteCommitment
-      });
-      const fromRecords = reconcileVaultPool({
-        vault: vaultAddr,
-        chain: chainNotes(),
-        versions: [],
-        named: walk.coins,
-        circuits: vaultCircuits
-      });
-      expect(fromRecords.held, 'the derived deposit is named').toHaveLength(1);
-      expect(fromRecords.unexplained, 'RED WHEN: a random nonce is claimed to be nameable from the records').toEqual([
-        held(legacy)
-      ]);
-
-      const withTheJournal = reconcileVaultPool({
-        vault: vaultAddr,
-        chain: chainNotes(),
-        versions: [],
-        named: walk.coins,
-        attempted: { deposits: [legacy], payments: [] },
-        circuits: vaultCircuits
-      });
-      expect(withTheJournal.unexplained, 'RED WHEN: the journal stops naming a note only it can name').toEqual([]);
-      expect(withTheJournal.held.find((n) => n.nonce === legacy.nonce)?.value).toBe(900n);
+      const before = chainNotes();
+      await expect(
+        vault.impureCircuits.deposit(
+          ctx('deposit'),
+          { nonce: randomBytes(32), color: TOKEN_BYTES, value: 900n },
+          sender,
+          depositReferenceOf()
+        ),
+        'RED WHEN: the vault takes a coin whose nonce its signers cannot make again from the chain'
+      ).rejects.toThrow(/not one this vault's signers can make again/);
+      expect(chainNotes(), 'nothing was taken').toEqual(before);
     });
   }
 );

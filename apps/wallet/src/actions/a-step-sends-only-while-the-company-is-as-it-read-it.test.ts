@@ -27,7 +27,7 @@ vi.mock('midnight-identity/profile/act-intents', async (importOriginal) => {
           { method: 'POST', path: '/api/accounts/:company/vaults/:vault/public-deposit', sends: true },
           { method: 'POST', path: '/api/accounts/:record/proposals/:proposal/carry', sends: true },
           { method: 'POST', path: '/api/accounts/:company/vaults/:vault/start/account', sends: true },
-          { method: 'POST', path: '/api/accounts/:company/creation/pay-key', sends: true }
+          { method: 'POST', path: '/api/invites/:invitation/seat', sends: true }
         ]
       }
     })
@@ -70,7 +70,7 @@ const aCompany = () => {
       };
     if (path.endsWith('/start/account') && !startTaken.on)
       return { of: 'answered', status: 502, body: { nothingWasSent: true, error: 'the service is not available' } };
-    if ((path.endsWith('/deposit') || path.endsWith('/creation/pay-key')) && feeNotPaid.on)
+    if ((path.endsWith('/deposit') || path.endsWith('/seat')) && feeNotPaid.on)
       return {
         of: 'answered',
         status: 422,
@@ -121,10 +121,10 @@ const stepThat = (run: (c: StepContext) => Promise<void>): ActionStep => ({ titl
 const DEPOSIT = `POST /api/accounts/acc_1/vaults/${VAULT}/deposit`;
 /** A deposit into the vault, as a step writes it through its view. */
 const DEPOSITED = { to: 'vault-send' as const, tx: 'AA', calls: [{ act: 'deposit' as const, vault: VAULT }] };
-/* A send the step asks by name and not through a view, which the runner checks at its gate: the company's pay key filed. */
-const PAY_KEY_PATH = '/api/accounts/acc_1/creation/pay-key';
-const PAY_KEY = `POST ${PAY_KEY_PATH}`;
-const payKeySent = (ctx: StepContext) => ctx.creation.payKey('acc_1', {});
+/* A send the step asks by name and not through a view, which the runner checks at its gate: an invited seat taken. */
+const SEAT_PATH = '/api/invites/inv_1/seat';
+const SEAT_TAKEN = `POST ${SEAT_PATH}`;
+const seatSent = (ctx: StepContext) => ctx.invitations.seat('inv_1', {});
 
 beforeEach(() => {
   vi.useFakeTimers({ now: START });
@@ -140,7 +140,7 @@ describe("a send into a vault goes only while the company's account adopts it", 
     await go(c.channel, [
       stepThat(async (ctx) => {
         await c.viewOf(ctx).current().holders();
-        ctx.movesWhoHolds([{ circuit: 'retireVault', contract: 'cd0' }], (h) => ({
+        ctx.movesWhoHolds([{ circuit: 'vaultGovernance', contract: 'cd0' }], (h) => ({
           ...h,
           adoptedVaults: h.adoptedVaults.filter((v) => v !== VAULT)
         }));
@@ -150,7 +150,7 @@ describe("a send into a vault goes only while the company's account adopts it", 
             sent.push('sent by the wallet');
           },
           [{ vault: VAULT }],
-          [{ circuit: 'retireVault', contract: 'Cd0' }]
+          [{ circuit: 'vaultGovernance', contract: 'Cd0' }]
         );
       })
     ]);
@@ -262,14 +262,14 @@ describe('a change by another signer stops the step before anything is sent', ()
         await ctx.relay('AAAA').catch((e: unknown) => {
           caught = e;
         });
-        await payKeySent(ctx).catch(() => undefined);
+        await seatSent(ctx).catch(() => undefined);
       })
     ]);
     /* RED WHEN: a transaction is handed over after another signer changed who holds the company. */
     expect(c.posted).not.toContain('relay AAAA');
     expect(bodyField(caught, 'nothingWasSent')).toBe(true);
     /* RED WHEN: a step that swallows the refusal carries on, or the action ends saying anything but the change. */
-    expect(c.posted.filter((p) => p === PAY_KEY)).toEqual([]);
+    expect(c.posted.filter((p) => p === SEAT_TAKEN)).toEqual([]);
     expect(c.ended[0]).toMatchObject({
       ended: 'stopped',
       why: 'check-failed',
@@ -301,19 +301,19 @@ describe('a send the step says moves who holds the company moves what the step r
     stepThat(async (ctx) => {
       await c.viewOf(ctx).current().holders();
       ctx.movesWhoHolds([{ path: sentTo }], (h) => ({ ...h, seats: [...h.seats, 'bb'] }));
-      await payKeySent(ctx);
+      await seatSent(ctx);
       c.chain.seats = [...after];
-      await payKeySent(ctx);
+      await seatSent(ctx);
     });
 
   it('sends the next call once the chain moved as declared, and stops it when it moved by anything more', async () => {
     for (const after of [['aa', 'bb'], ['aa', 'bb', 'cc'], ['aa']]) {
       const c = aCompany();
-      await go(c.channel, [twoDeposits(c, PAY_KEY_PATH, after)]);
+      await go(c.channel, [twoDeposits(c, SEAT_PATH, after)]);
       const asDeclared = after.length === 2;
       /* RED WHEN: the step's own declared move is taken for another signer's change, or a change beyond it, or none, goes unchecked. */
       expect(
-        c.posted.filter((p) => p === PAY_KEY),
+        c.posted.filter((p) => p === SEAT_TAKEN),
         after.join()
       ).toHaveLength(asDeclared ? 2 : 1);
       expect(c.ended[0], after.join()).toMatchObject(
@@ -326,9 +326,9 @@ describe('a send the step says moves who holds the company moves what the step r
     const c = aCompany();
     c.lag.waits = 3;
     c.lag.to = ['aa', 'bb'];
-    await go(c.channel, [twoDeposits(c, PAY_KEY_PATH, ['aa'])]);
+    await go(c.channel, [twoDeposits(c, SEAT_PATH, ['aa'])]);
     /* RED WHEN: an indexer behind the step's own confirmed send stops the step as if another signer changed the company. */
-    expect(c.posted.filter((p) => p === PAY_KEY)).toHaveLength(2);
+    expect(c.posted.filter((p) => p === SEAT_TAKEN)).toHaveLength(2);
     expect(c.ended[0]).toMatchObject({ ended: 'done' });
   });
 
@@ -336,7 +336,7 @@ describe('a send the step says moves who holds the company moves what the step r
     const c = aCompany();
     await go(c.channel, [twoDeposits(c, '/api/accounts/acc_1/proposals/prp_1/carry', ['aa', 'bb'])]);
     /* RED WHEN: a move declared for one send is applied to another, so a seat another signer added passes the check. */
-    expect(c.posted.filter((p) => p === PAY_KEY)).toHaveLength(1);
+    expect(c.posted.filter((p) => p === SEAT_TAKEN)).toHaveLength(1);
     expect(c.ended[0]).toMatchObject({ ended: 'stopped', refused: 'act.reach.why.company-changed-after-sending' });
   });
 });
@@ -500,16 +500,16 @@ describe("a send the step's view writes itself is checked once, by the view, and
       await go(c.channel, [
         stepThat(async (ctx) => {
           await c.viewOf(ctx).current().holders();
-          ctx.movesWhoHolds([{ path: PAY_KEY_PATH }], (h) => ({ ...h, seats: [...h.seats, 'bb'] }));
+          ctx.movesWhoHolds([{ path: SEAT_PATH }], (h) => ({ ...h, seats: [...h.seats, 'bb'] }));
           if (first === 'straight')
             await ctx.sendStraight(async (door) => {
               door.handedOver();
             });
           else {
             c.feeNotPaid.on = true;
-            await payKeySent(ctx);
+            await seatSent(ctx);
             c.feeNotPaid.on = false;
-            await payKeySent(ctx);
+            await seatSent(ctx);
           }
           c.chain.seats = ['aa', 'bb'];
           await ctx.relay('AAAA').catch(() => undefined);
@@ -542,11 +542,11 @@ describe("a send the step's view writes itself is checked once, by the view, and
           [{ circuit: 'adopt', contract: ACCOUNT.toUpperCase() }]
         );
         c.chain.adoptedVaults = [...c.chain.adoptedVaults, NEW];
-        await payKeySent(ctx);
+        await seatSent(ctx);
       })
     ]);
     /* RED WHEN: the service's refusal drops the adoption's move from the chain's own adopt too, so the adoption is read as another signer's change. */
-    expect(c.posted.filter((p) => p === PAY_KEY)).toHaveLength(1);
+    expect(c.posted.filter((p) => p === SEAT_TAKEN)).toHaveLength(1);
     expect(c.ended[0]).toMatchObject({ ended: 'done' });
   });
   it("adopts a new vault through the service's start written through the view, and goes on without blaming another signer", async () => {
@@ -560,12 +560,12 @@ describe("a send the step's view writes itself is checked once, by the view, and
         ctx.movesWhoHolds(adoptionSends(ACCOUNT, NEW), adopted(NEW));
         await opened.current().write([{ to: 'vault-start', vault: NEW, step: 'account', body: {} }]);
         c.chain.adoptedVaults = [...c.chain.adoptedVaults, NEW];
-        await payKeySent(ctx);
+        await seatSent(ctx);
       })
     ]);
     /* RED WHEN: the adoption the view wrote through the service is not taken as the step's own move, so it is read as another signer's change. */
     expect(c.posted).toContain(`POST /api/accounts/acc_1/vaults/${NEW}/start/account`);
-    expect(c.posted.filter((p) => p === PAY_KEY)).toHaveLength(1);
+    expect(c.posted.filter((p) => p === SEAT_TAKEN)).toHaveLength(1);
     expect(c.ended[0]).toMatchObject({ ended: 'done' });
   });
   it('moves what the step read by a declared move the wallet sent straight to the chain', async () => {
@@ -585,11 +585,11 @@ describe("a send the step's view writes itself is checked once, by the view, and
           [{ circuit: 'seatInvited', contract: 'Cd0' }]
         );
         c.chain.seats = ['aa', 'bb'];
-        await payKeySent(ctx);
+        await seatSent(ctx);
       })
     ]);
     /* RED WHEN: a declared move handed straight to the chain is taken for another signer's change. */
-    expect(c.posted.filter((p) => p === PAY_KEY)).toHaveLength(1);
+    expect(c.posted.filter((p) => p === SEAT_TAKEN)).toHaveLength(1);
     expect(c.ended[0]).toMatchObject({ ended: 'done' });
   });
   it('moves what the step read by every move declared for the calls of one transaction, in order', async () => {
@@ -613,11 +613,11 @@ describe("a send the step's view writes itself is checked once, by the view, and
           ]
         );
         Object.assign(c.chain, { seats: ['aa', 'bb'], threshold: 2 });
-        await payKeySent(ctx);
+        await seatSent(ctx);
       })
     ]);
     /* RED WHEN: one transaction of two calls moves the reading by one of them, and the next send is stopped as another signer's change. */
-    expect(c.posted.filter((p) => p === PAY_KEY)).toHaveLength(1);
+    expect(c.posted.filter((p) => p === SEAT_TAKEN)).toHaveLength(1);
     expect(c.ended[0]).toMatchObject({ ended: 'done' });
   });
 });

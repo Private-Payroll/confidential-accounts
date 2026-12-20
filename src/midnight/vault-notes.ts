@@ -5,7 +5,7 @@ import { fromHex, type Hex, toHex } from '../core/crypto.js';
 import { type ChainReadIndex, theTransactionTheseEventsAreFrom } from './note-index.js';
 import { planRun, STEP_LIMITS } from './payment-plan.js';
 import type { VaultCoin } from './vault-coins.js';
-import type { SettledByTheChain } from './vault-recovery.js';
+import type { SettledByTheChain } from './vault-pool-reconciled.js';
 
 /** One note the vault can spend. It stores no blinding: the contract derives that from the coin and the vault. */
 export interface Note {

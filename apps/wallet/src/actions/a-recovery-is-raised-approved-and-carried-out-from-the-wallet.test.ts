@@ -16,14 +16,11 @@ import {
   lastRecoveryIn
 } from '../../../../packages/web-shared/src/governed-call-builder.js';
 import { fullCheckHere } from '../../../../packages/web-shared/src/records-anchored-here.js';
-import {
-  approveRecoveryHere,
-  type RecoveryDoors,
-  recoveryFileOf
-} from '../../../../packages/web-shared/src/records-recovered-here.js';
+import { approveRecoveryHere, type RecoveryDoors } from '../../../../packages/web-shared/src/records-recovered-here.js';
+import { recoveryFileOf } from '../../../../packages/web-shared/src/recovery-file.js';
 import { type TreeKept, treeKeptInMemory } from '../../../../packages/web-shared/src/tree-kept-here.js';
 import type { VaultBuilderClient } from '../../../../packages/web-shared/src/vault-worker-client.js';
-import { type Hex, newSigningKeypair } from '../../../../src/core/crypto.js';
+import { type Hex, HEX64, newSigningKeypair } from '../../../../src/core/crypto.js';
 import {
   type BatchHolders,
   type ManifestEntryBody,
@@ -45,6 +42,18 @@ import {
   headsByTheAccount,
   tagInATest
 } from '../../../../src/testing/record-tree-double.js';
+import { theFeeFor } from '../../../../src/wiring/a-call-with-only-its-fee-added.test-support.js';
+import {
+  aCoinPaid,
+  aPersonsCoinSpent,
+  aPublicCoinSpent,
+  aPublicCoinToAPerson,
+  type Beside,
+  type Call,
+  callsIn,
+  sending
+} from '../../../../src/wiring/a-transaction-the-ledger-built.test-support.js';
+import { notOneCallRefusal } from '../chain/what-is-sent-straight.js';
 import {
   aChainServing,
   anApprovalReach,
@@ -57,8 +66,8 @@ import {
 } from './a-company-reach.test-support.js';
 import { approveProposalAction } from './approve-proposal.js';
 import type { ActionDefinition } from './definition.js';
-import { intentOf, type Over, ownWalletOver } from './own-wallet-double.test-support.js';
-import { moreThanTheFeeRefusal, notOneCallRefusal, recoveryAction, type RecoveryReach } from './recovery.js';
+import { type Over, ownWalletOver } from './own-wallet-double.test-support.js';
+import { FILE_FIELDS, moreThanTheFeeRefusal, recoveryAction, type RecoveryReach } from './recovery.js';
 import { madeByTheWords, pinnedIn } from './seats-the-words-make.test-support.js';
 
 /* Each signer's wallet's words make the seat it holds on the company. */
@@ -102,7 +111,10 @@ const person = (id: string, version: number, digest: string): ManifestEntryBody 
 
 /** The account on a test's chain, as the shared recovery test stands it in: raised, approved by distinct seats, carried out once. */
 const aChain = (c: ReturnType<typeof aTreeCompany>) => {
-  const proposals = new Map<string, { held: 'open' | 'closed'; approvals: number; by: Set<string>; outrun?: true }>();
+  const proposals = new Map<
+    string,
+    { held: 'open' | 'closed'; approvals: number; by: Set<string>; outrun?: true; expired?: true }
+  >();
   const sent: string[] = [];
   const latest: { recovery: string | null } = { recovery: null };
   const takes = (tx: string): void => {
@@ -161,7 +173,13 @@ const builderOver = (c: ReturnType<typeof aTreeCompany>, chain: ReturnType<typeo
           id.toLowerCase(),
           p === undefined
             ? { held: 'never' as const, approvals: 0, ...mine }
-            : { held: p.held, approvals: p.approvals, ...(p.outrun === true ? { outrun: true as const } : {}), ...mine }
+            : {
+                held: p.held,
+                approvals: p.approvals,
+                ...(p.outrun === true ? { outrun: true as const } : {}),
+                ...(p.expired === true ? { expired: true as const } : {}),
+                ...mine
+              }
         ];
       })
     ),
@@ -308,15 +326,8 @@ const NEVER_REACHED: RecoveryReach = {
   pause: nothingElse('a pause')
 };
 const raising = (): ActIntent => intent('recovery', { ...BASE, step: 'raise', latest: LATEST_SECONDS });
-const fileFields = (told: Record<string, string | number>) => ({
-  proposal: String(told['proposal']),
-  salt: String(told['salt']),
-  latest: String(told['latest']),
-  lastRecovery: String(told['lastRecovery']),
-  resumesFrom: String(told['resumesFrom']),
-  root: String(told['root']),
-  seq: String(told['seq'])
-});
+const fileFields = (told: Record<string, string | number>) =>
+  Object.fromEntries(FILE_FIELDS.map((k) => [k, String(told[k])]));
 const approving = (told: Record<string, string | number>): ActIntent =>
   intent('approve-proposal', { ...BASE, kind: 'recovery', ...fileFields(told) });
 const carrying = (told: Record<string, string | number>): ActIntent =>
@@ -342,7 +353,7 @@ const stopped = async () => {
 const refusalOf = async (p: Promise<unknown>): Promise<string> => (await refusedAs(p)).words.key;
 
 describe("A RECOVERY RUN FROM EACH SIGNER'S OWN WALLET, ON THE CHAIN ALONE", () => {
-  it("A RECOVERY RAISED IN ONE WALLET IS APPROVED IN ANOTHER AND CARRIED OUT THERE, EVERY CALL FROM THE PERSON'S OWN WALLET", async () => {
+  it("A RECOVERY RAISED IN ONE WALLET IS APPROVED IN ANOTHER AND CARRIED OUT IN THE RAISER'S, EVERY CALL FROM THE PERSON'S OWN WALLET", async () => {
     const { c, chain, log, a, b } = await stopped();
     const raised = await a.run(recoveryAction(a.reach), raising());
     /* RED WHEN: a raise is not sent, or the page is not told where it stands and the parts of its file. */
@@ -356,8 +367,14 @@ describe("A RECOVERY RUN FROM EACH SIGNER'S OWN WALLET, ON THE CHAIN ALONE", () 
     });
     expect(chain.sent).toEqual(['propose']);
     const approved = await b.run(approveProposalAction(anApprovalReach({ recovery: b.reach })), approving(raised));
-    /* RED WHEN: the approval of a recovery is not the one approval action's recovery kind, or a met bar is not carried out in its window. */
-    expect(approved).toEqual({ state: 'carried-out', approvals: 2, needed: 2 });
+    /* RED WHEN: the approval of a recovery is not the one approval action's recovery kind, or a wallet that did not raise it carries it out. */
+    expect(approved).toEqual({ approvals: 2, needed: 2 });
+    expect(chain.sent).toEqual(['propose', 'approve']);
+    /* RED WHEN: the raiser's wallet does not carry out, from the file's parts, a recovery the chain counts at its bar. */
+    expect(await a.run(recoveryAction(a.reach), carrying(raised))).toMatchObject({
+      state: 'carried-out',
+      approvals: 2
+    });
     expect(chain.sent).toEqual(['propose', 'approve', 'recoverAnchor']);
     /* RED WHEN: the head the chain moved to is not the recovery's: the batch nobody kept is still the newest. */
     expect(c.landed[c.landed.length - 1]!.head).not.toBe('ee'.repeat(32));
@@ -388,7 +405,9 @@ describe("A RECOVERY RUN FROM EACH SIGNER'S OWN WALLET, ON THE CHAIN ALONE", () 
         salt: String(raised['salt']),
         latest: String(raised['latest']),
         lastRecovery: String(raised['lastRecovery']),
-        resumesFrom: { seq: Number(raised['seq']), head: String(raised['resumesFrom']), root: String(raised['root']) }
+        batch: String(raised['batch']),
+        resumesFrom: { seq: Number(raised['seq']), head: String(raised['resumesFrom']), root: String(raised['root']) },
+        raisedAt: String(raised['raisedAt'])
       }),
       { withoutTheService: true }
     );
@@ -408,7 +427,7 @@ describe("A RECOVERY RUN FROM EACH SIGNER'S OWN WALLET, ON THE CHAIN ALONE", () 
     const chain = aChain(c);
     const log: string[] = [];
     const coin = await aWallet(c, chain, A, log, {
-      call: { guaranteedOffer: { inputs: [], outputs: [{ contractAddress: 'ff'.repeat(32) }], transients: [] } }
+      call: { beside: { guaranteedOffer: aCoinPaid(1n, 'ff'.repeat(32)) } }
     });
     c.landed.push({
       head: 'ee'.repeat(32),
@@ -420,12 +439,12 @@ describe("A RECOVERY RUN FROM EACH SIGNER'S OWN WALLET, ON THE CHAIN ALONE", () 
     /* RED WHEN: a raise whose call also makes a coin has its fee paid or is sent. */
     expect(await refusalOf(coin.run(recoveryAction(coin.reach), raising()))).toBe('act.recovery.why.not-raised-here');
     const other = await aWallet(c, chain, A, log, {
-      call: { intents: new Map([[1, intentOf([{ address: 'ff'.repeat(32), entryPoint: 'propose' }])]]) }
+      call: { to: 'ff'.repeat(32) }
     });
     /* RED WHEN: a call to another contract than the company's account has its fee paid or is sent. */
     expect(await refusalOf(other.run(recoveryAction(other.reach), raising()))).toBe('act.recovery.why.not-raised-here');
     const more = await aWallet(c, chain, A, log, {
-      adds: { guaranteedOffer: { inputs: [{}], outputs: [], transients: [] } }
+      adds: { guaranteedOffer: aPersonsCoinSpent(1n) }
     });
     /* RED WHEN: what the wallet adds to pay the fee also spends a coin, and is signed or sent; the fee booked is not undone. */
     expect(await refusalOf(more.run(recoveryAction(more.reach), raising()))).toBe('act.recovery.why.not-raised-here');
@@ -435,113 +454,36 @@ describe("A RECOVERY RUN FROM EACH SIGNER'S OWN WALLET, ON THE CHAIN ALONE", () 
   });
 
   it('THE ONE CALL A STEP MAKES, AND A FEE THAT SPENDS DUST ALONE, ARE ALL THAT IS EVER PAID FOR', () => {
-    const one = (over: Record<string, unknown> = {}) => ({
-      guaranteedOffer: undefined,
-      fallibleOffer: undefined,
-      intents: new Map([[1, intentOf([{ address: ACCOUNT, entryPoint: 'approve' }])]]),
-      imbalances: () => new Map(),
-      ...over
-    });
+    const one = (beside: Beside = {}, calls: readonly Call[] = [[ACCOUNT, 'approve']]) => callsIn(calls, beside);
     expect(notOneCallRefusal(one(), ACCOUNT, 'approve')).toBeNull();
-    /* RED WHEN: a call to another circuit, a second call, public money, DUST already spent, or a token owed besides the fee is paid for. */
+    /* RED WHEN: a call to another circuit, a second call, public money, DUST already registered, or a token owed besides the fee is paid for. */
     expect(notOneCallRefusal(one(), ACCOUNT, 'recoverAnchor')).toMatch(/calls "approve"/u);
     expect(
       notOneCallRefusal(
-        one({
-          intents: new Map([
-            [
-              1,
-              intentOf([
-                { address: ACCOUNT, entryPoint: 'approve' },
-                { address: ACCOUNT, entryPoint: 'approve' }
-              ])
-            ]
-          ])
-        }),
+        one({}, [
+          [ACCOUNT, 'approve'],
+          [ACCOUNT, 'approve']
+        ]),
         ACCOUNT,
         'approve'
       )
     ).toMatch(/2 calls/u);
-    expect(
-      notOneCallRefusal(
-        one({
-          intents: new Map([
-            [
-              1,
-              intentOf([{ address: ACCOUNT, entryPoint: 'approve' }], {
-                guaranteedUnshieldedOffer: { inputs: [{}], outputs: [] }
-              })
-            ]
-          ])
-        }),
-        ACCOUNT,
-        'approve'
-      )
-    ).toMatch(/public money/u);
-    expect(
-      notOneCallRefusal(
-        one({
-          intents: new Map([
-            [
-              1,
-              intentOf([{ address: ACCOUNT, entryPoint: 'approve' }], {
-                dustActions: { spends: [{}], registrations: [] }
-              })
-            ]
-          ])
-        }),
-        ACCOUNT,
-        'approve'
-      )
-    ).toMatch(/DUST/u);
-    expect(
-      notOneCallRefusal(one({ imbalances: () => new Map([[{ tag: 'shielded', raw: 'aa' }, -5n]]) }), ACCOUNT, 'approve')
-    ).toMatch(/not its fee/u);
-    expect(
-      notOneCallRefusal(one({ imbalances: () => new Map([[{ tag: 'dust' }, -5n]]) }), ACCOUNT, 'approve')
-    ).toBeNull();
+    expect(notOneCallRefusal(one({ guaranteedUnshieldedOffer: aPublicCoinSpent() }), ACCOUNT, 'approve')).toMatch(
+      /public money/u
+    );
+    expect(notOneCallRefusal(one({ dustRegistered: true }), ACCOUNT, 'approve')).toMatch(/DUST/u);
+    expect(notOneCallRefusal(one({}, [[ACCOUNT, 'approve', sending(5n)]]), ACCOUNT, 'approve')).toMatch(/not its fee/u);
     const call = one();
-    const fee = (over: Record<string, unknown> = {}) => ({
-      baseTransaction: call,
-      balancingTransaction: {
-        guaranteedOffer: undefined,
-        fallibleOffer: undefined,
-        intents: new Map([[1, intentOf([], { dustActions: { spends: [{}], registrations: [] } })]]),
-        ...over
-      }
-    });
+    const fee = (balancing: unknown = theFeeFor(call)) => ({ baseTransaction: call, balancingTransaction: balancing });
     expect(moreThanTheFeeRefusal(fee(), call)).toBeNull();
     /* RED WHEN: the wallet pays for a call changed as it balanced, or adds a call, public money, a DUST registration, or nothing at all. */
     expect(moreThanTheFeeRefusal({ ...fee(), baseTransaction: one() }, call)).toMatch(/change the call/u);
-    expect(
-      moreThanTheFeeRefusal(
-        fee({ intents: new Map([[1, intentOf([{}], { dustActions: { spends: [{}], registrations: [] } })]]) }),
-        call
-      )
-    ).toMatch(/make a call/u);
-    expect(
-      moreThanTheFeeRefusal(
-        fee({
-          intents: new Map([
-            [
-              1,
-              intentOf([], {
-                fallibleUnshieldedOffer: { inputs: [], outputs: [{}] },
-                dustActions: { spends: [{}], registrations: [] }
-              })
-            ]
-          ])
-        }),
-        call
-      )
-    ).toMatch(/public money/u);
-    expect(
-      moreThanTheFeeRefusal(
-        fee({ intents: new Map([[1, intentOf([], { dustActions: { spends: [{}], registrations: [{}] } })]]) }),
-        call
-      )
-    ).toMatch(/register DUST/u);
-    expect(moreThanTheFeeRefusal(fee({ intents: new Map() }), call)).toMatch(/nothing to pay the fee/u);
+    expect(moreThanTheFeeRefusal(fee(callsIn([[ACCOUNT, 'approve']])), call)).toMatch(/make a call/u);
+    expect(moreThanTheFeeRefusal(fee(callsIn([], { fallibleUnshieldedOffer: aPublicCoinToAPerson() })), call)).toMatch(
+      /public money/u
+    );
+    expect(moreThanTheFeeRefusal(fee(callsIn([], { dustRegistered: true })), call)).toMatch(/register DUST/u);
+    expect(moreThanTheFeeRefusal(fee(callsIn([])), call)).toMatch(/nothing to pay the fee/u);
   });
 
   it('THE WINDOW SHOWS BOTH CHOICES THE PASSKEY APPROVES, AND A RECOVERY LISTS NO CALL AND NO RELAY FOR THE PAGE', async () => {
@@ -639,6 +581,19 @@ describe("A RECOVERY RUN FROM EACH SIGNER'S OWN WALLET, ON THE CHAIN ALONE", () 
     expect(log.filter((l) => l === 'own wallet sent')).toHaveLength(1);
   });
 
+  it('A RECOVERY PAST ITS LAST TIME IS NEITHER APPROVED NOR CARRIED OUT, AND NO FEE IS SPENT ON IT', async () => {
+    const { chain, log, a, b } = await stopped();
+    const raised = await a.run(recoveryAction(a.reach), raising());
+    chain.proposals.get(String(raised['proposal']))!.expired = true;
+    /* RED WHEN: a signer approves or carries out a recovery the chain reads past its deadline, paying a fee for a refused call. */
+    expect(
+      await refusalOf(b.run(approveProposalAction(anApprovalReach({ recovery: b.reach })), approving(raised)))
+    ).toBe('act.recovery.why.expired');
+    expect(await refusalOf(a.run(recoveryAction(a.reach), carrying(raised)))).toBe('act.recovery.why.expired');
+    expect(chain.sent).toEqual(['propose']);
+    expect(log.filter((l) => l === 'own wallet sent')).toHaveLength(1);
+  });
+
   it('A RAISE WHOSE CARRYING OUT IS REFUSED STILL HANDS THE PAGE ITS FILE, SALT AND ALL', async () => {
     const c = await aCompany();
     const chain = aChain(c);
@@ -655,7 +610,7 @@ describe("A RECOVERY RUN FROM EACH SIGNER'S OWN WALLET, ON THE CHAIN ALONE", () 
     expect(await refusalOf(one.run(recoveryAction(one.reach), raising(), told))).toBe('act.recovery.why.not-carried');
     /* RED WHEN: a raise the chain holds loses its salt because the carrying out after it was refused: nobody could then approve or carry it out. */
     expect(chain.sent).toEqual(['propose']);
-    expect(String(told['salt'])).toMatch(/^[0-9a-f]{64}$/u);
+    expect(String(told['salt'])).toMatch(HEX64);
     expect(told['proposal']).toBe([...chain.proposals.keys()][0]);
   });
 
@@ -677,7 +632,7 @@ describe("A RECOVERY RUN FROM EACH SIGNER'S OWN WALLET, ON THE CHAIN ALONE", () 
     expect(log).toEqual([]);
   });
 
-  it("THE CHECKS READ THE LEDGER'S OWN TRANSACTIONS: A PUBLIC OFFER, A COIN OR A DUST REGISTRATION IS REFUSED, AND A FIELD NOT THERE IS NEVER READ AS EMPTY", () => {
+  it("THE CHECKS READ THE LEDGER'S OWN TRANSACTIONS: A PUBLIC OFFER, A COIN OR A DUST REGISTRATION IS REFUSED", () => {
     const op = new ledger.ContractOperation();
     const nothing: ledger.AlignedValue = { value: [], alignment: [] };
     const ttl = new Date(Date.now() + 60_000);
@@ -736,25 +691,5 @@ describe("A RECOVERY RUN FROM EACH SIGNER'S OWN WALLET, ON THE CHAIN ALONE", () 
     expect(moreThanTheFeeRefusal({ baseTransaction: call, balancingTransaction: registered }, call)).toMatch(
       /make a call|register DUST/u
     );
-    /* RED WHEN: a part whose field the checks read is missing - renamed in the ledger - is read as empty and paid for. */
-    const renamed = {
-      guaranteedOffer: undefined,
-      fallibleOffer: undefined,
-      intents: new Map([[1, { actions: [{ address: ACCOUNT, entryPoint: 'approve' }] }]]),
-      imbalances: () => new Map()
-    };
-    expect(notOneCallRefusal(renamed, ACCOUNT, 'approve')).toMatch(/can read/u);
-    expect(
-      notOneCallRefusal(
-        {
-          ...renamed,
-          intents: new Map([
-            [1, intentOf([{ address: ACCOUNT, entryPoint: 'approve' }], { guaranteedUnshieldedOffer: { outputs: [] } })]
-          ])
-        },
-        ACCOUNT,
-        'approve'
-      )
-    ).toMatch(/public money/u);
   });
 });

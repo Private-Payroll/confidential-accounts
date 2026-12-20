@@ -1,18 +1,11 @@
-import type { Identity } from 'midnight-identity/keys/derivation';
+import type { Identity } from 'midnight-identity';
 import type { CompanyLabel } from 'midnight-identity/profile/company-label';
+
 import type { Hex } from '../../../../src/core/crypto.js';
 import { seatAt } from './seat-at.js';
 
-/**
- * **THE FOUNDING SEAT OF A COMPANY THIS WALLET STARTS, MADE FROM ITS WORDS.**
- * Seat 0 of the company whose label this wallet drew, over every vault, made by
- * `seatAt` with the account's own circuits. The same words make the same seat
- * on every device, so a founding seat never has to be kept anywhere to be had
- * again.
- *
- * What it trusts: this wallet's words and the compiled contract's own
- * circuits. Nothing here comes from a page.
- */
+/** Seat 0 of a company this wallet starts, over every vault, made from the wallet's words with the account's own
+ * circuits, so the same words make the same founding seat on every device and it is never kept to be had again. */
 export interface FoundingSeat {
   readonly signingSecret: Hex;
   readonly wrappingSecret: Hex;

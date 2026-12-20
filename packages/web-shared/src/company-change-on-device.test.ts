@@ -6,7 +6,6 @@ import { pureCircuits } from '../../../contracts/managed/contract/index.js';
 import { canonical, newSigningKeypair, newSymmetricKey, seal } from '../../../src/core/crypto.js';
 import { signedFoundingState } from '../../../src/core/founding-state.js';
 import { sealRoster } from '../../../src/core/roster-record.js';
-import type { RetirementSignature } from '../../../src/core/types.js';
 import { approverRosterFrom, EVERY_RIGHT } from '../../../src/core/vault-approvers.js';
 import { signCompanyFiling } from '../../../src/midnight/sealed-record-wire.js';
 import { recordsHereServing } from '../../../src/testing/a-device-reads-only-what-a-test-serves.js';
@@ -304,60 +303,54 @@ describe('A GOVERNANCE PROPOSAL STANDS WHERE THE CHAIN SAYS, NEVER WHERE THE SER
     expect(d.log.filter((l) => /^(build approve|approve|carry)/u.test(l))).toEqual([]);
   });
 
-  it('A RAISER RESUMING A REMOVAL IT RAISED HANDS ITS RETIREMENT SIGNATURE ONCE AND APPROVES NOTHING, BECAUSE THE CHAIN HOLDS ITS RAISE AS ITS APPROVAL', async () => {
-    const signature: RetirementSignature = { signedFor: 0, publicKey: founder.publicKey, signature: 'ee'.repeat(64) };
+  it('A RAISER RESUMING A CHANGE IT RAISED APPROVES NOTHING, BECAUSE THE CHAIN HOLDS ITS RAISE AS ITS APPROVAL; ANOTHER SEAT APPROVES IT', async () => {
     const raised = {
       viewingKey: GOVERNED_KEY,
       change: THREE,
       summary: 'Change the approval threshold to 3 of 4',
       body: { newThreshold: 3 }
     } as Parameters<typeof governOnDevice>[1];
-    const handed: string[] = [];
-    const resumed = (alreadyApproved: boolean) => {
-      const d = aGovernedDevice({
+    const resumed = (alreadyApproved: boolean) =>
+      aGovernedDevice({
         held: true,
         bar: 2,
         alreadyApproved,
         chain: () => ({ held: 'open', approvals: 1, raisedAt: 1 })
       });
-      const doors: GovernanceDoors = {
-        ...d.doors,
-        service: {
-          ...d.doors.service,
-          retire: async (id: string) => {
-            handed.push(`${alreadyApproved} ${id}`);
-            return d.doors.service.standing(id);
-          }
-        }
-      };
-      return { d, doors };
-    };
     const raiser = resumed(true);
-    const out = await governOnDevice(raiser.doors, { ...raised, signs: async () => signature });
-    /* RED WHEN: a raiser resuming its own removal builds an approval the chain already holds, or never hands its retirement signature. */
+    const out = await governOnDevice(raiser.doors, raised);
+    /* RED WHEN: a raiser resuming its own change builds an approval the chain already holds. */
     expect(out.state).toBe('waiting-for-approvals');
-    expect(raiser.d.log.filter((l) => /^(build approve|approve)/u.test(l))).toEqual([]);
-    expect(handed).toEqual(['true prp_gov']);
-    /* Another seat resuming the same proposal approves it, and its signature goes with that approval, not on its own. */
+    expect(raiser.log.filter((l) => /^(build approve|approve)/u.test(l))).toEqual([]);
     const other = resumed(false);
-    await governOnDevice(other.doors, { ...raised, signs: async () => signature }).catch(() => undefined);
-    /* RED WHEN: a seat the chain holds no approval from is told it approved, and its retirement signature goes on its own. */
-    expect(other.d.log.filter((l) => /^(build approve|approve)/u.test(l))).toEqual([
-      'build approve',
-      'approve prp_gov'
-    ]);
-    expect(handed).toEqual(['true prp_gov']);
-    /* Asked only to approve, a seat whose approval the chain already holds is told so, and nothing is built, sent or handed. */
+    await governOnDevice(other.doors, raised).catch(() => undefined);
+    /* RED WHEN: a seat the chain holds no approval from is told it approved. */
+    expect(other.log.filter((l) => /^(build approve|approve)/u.test(l))).toEqual(['build approve', 'approve prp_gov']);
+    /* Asked only to approve, a seat whose approval the chain already holds is told so, and nothing is built or sent. */
     const asked = resumed(true);
-    const refused = await governOnDevice(asked.doors, {
-      ...raised,
-      approveOnly: GOVERNED_ID,
-      signs: async () => signature
-    }).catch((e: unknown) => e);
-    /* RED WHEN: a step asked only to approve tells an approval the chain already held as given, or hands the signature on its own. */
+    const refused = await governOnDevice(asked.doors, { ...raised, approveOnly: GOVERNED_ID }).catch((e: unknown) => e);
+    /* RED WHEN: a step asked only to approve tells an approval the chain already held as given. */
     expect(refused instanceof ApprovalNotOwed ? refused.why : refused).toBe('counted');
-    expect(asked.d.log.filter((l) => /^(build approve|approve|carry)/u.test(l))).toEqual([]);
-    expect(handed).toEqual(['true prp_gov']);
+    expect(asked.log.filter((l) => /^(build approve|approve|carry)/u.test(l))).toEqual([]);
+  });
+
+  it('A PROPOSAL A REMOVAL VOIDED, OR THAT MAY BE PAST ITS DEADLINE, IS PASSED OVER AND RAISED AGAIN WHEN THE CHANGE ASKS IT', async () => {
+    const asked = {
+      viewingKey: GOVERNED_KEY,
+      change: THREE,
+      summary: 'Change the approval threshold to 3 of 4',
+      body: { newThreshold: 3 }
+    } as Parameters<typeof governOnDevice>[1];
+    for (const dead of [{ outrun: true as const }, { expired: true as const }]) {
+      const chain = () => ({ held: 'open' as const, approvals: 1, raisedAt: 1, ...dead });
+      const passed = aGovernedDevice({ held: true, bar: 2, chain });
+      await governOnDevice(passed.doors, { ...asked, passOverDead: true }).catch(() => undefined);
+      /* RED WHEN: a proposal the chain never carries out is approved again rather than raised anew. */
+      expect(passed.log.slice(0, 2), Object.keys(dead)[0]).toEqual(['build propose', 'file']);
+      const kept = aGovernedDevice({ held: true, bar: 2, chain });
+      await governOnDevice(kept.doors, asked).catch(() => undefined);
+      expect(kept.log, Object.keys(dead)[0]).not.toContain('file');
+    }
   });
 });
 

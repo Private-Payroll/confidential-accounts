@@ -2,25 +2,26 @@
  * THE COMPANY'S RECORDS EVERY PAYMENT ACTION READS, IN THE WALLET, with the pure circuits it computes with and which
  * of a run's leaves the account already records as paid.
  */
-import type { SealedProposal, SealedRun } from '../../../../src/core/types.js';
-import { assets as theAssets, type AssetRegistry } from '../../../../src/core/assets.js';
-import { fromHex, toHex, type Hex } from '../../../../src/core/crypto.js';
-import type { PaymentsAmong } from '../../../../src/core/ledger.js';
-import { buildOneOffRun, type DetailsOfKind } from '../../../../src/midnight/payout-tree.js';
-import { openOneOff } from '../../../../src/midnight/one-off-record.js';
-import type { NetworkName } from '../../../../src/midnight/network.js';
-import { detailsOfKind } from '../../../../src/midnight/vault-details.js';
 import { NETWORK } from 'midnight-identity/network';
+
 import { withCompanyKeys } from '../../../../packages/web-shared/src/governed-call-on-device.js';
-import { firstFiledThrough } from '../../../../packages/web-shared/src/roster-through-the-view.js';
-import type { CompanyRecordsHere } from '../../../../packages/web-shared/src/run-rebuilt-here.js';
 import { HttpCompanyRecordStore, readsJoinedIn } from '../../../../packages/web-shared/src/http-sealed-pool-store.js';
 import { readPeopleHere } from '../../../../packages/web-shared/src/people-read-here.js';
-import { readVendorsWithKeys } from '../../../../packages/web-shared/src/vendors-on-device.js';
+import { firstFiledThrough } from '../../../../packages/web-shared/src/roster-through-the-view.js';
+import type { CompanyRecordsHere } from '../../../../packages/web-shared/src/run-rebuilt-here.js';
 import { signedClaimRefusal } from '../../../../packages/web-shared/src/signed-claim-refusal.js';
-import { treeKeptHere, type TreeKept } from '../../../../packages/web-shared/src/tree-kept-here.js';
-import { proposalsInTheView, type CompanyReach } from './company-reach.js';
-import { StepRefused } from './definition.js';
+import { type TreeKept } from '../../../../packages/web-shared/src/tree-kept-here.js';
+import { treeKeptHere } from '../../../../packages/web-shared/src/tree-kept-in-the-browser.js';
+import { readVendorsWithKeys } from '../../../../packages/web-shared/src/vendors-on-device.js';
+import { type AssetRegistry, assets as theAssets } from '../../../../src/core/assets.js';
+import { fromHex, type Hex, toHex } from '../../../../src/core/crypto.js';
+import type { PaymentsAmong } from '../../../../src/core/ledger.js';
+import type { SealedProposal } from '../../../../src/core/types.js';
+import type { NetworkName } from '../../../../src/midnight/network.js';
+import { openOneOff } from '../../../../src/midnight/one-off-record.js';
+import { buildOneOffRun, type DetailsOfKind } from '../../../../src/midnight/payout-tree.js';
+import { detailsOfKind } from '../../../../src/midnight/vault-details.js';
+import { type CompanyReach, proposalsInTheView, runsInTheView } from './company-reach.js';
 import { policiesInTheWallet } from './policy-doors-in-the-wallet.js';
 
 /** The account's and the vault's pure circuits every payment action computes with, read from the compiled contracts this wallet ships. */
@@ -30,7 +31,7 @@ export interface PureCircuits {
     readonly noVault: () => Uint8Array;
     readonly paidOnceOf: (nonce: Uint8Array) => Uint8Array;
     readonly paidMovementOf: (leaf: Uint8Array) => Uint8Array;
-  };
+  } & CompanyRecordsHere['payments']['payKeyCircuits'];
   readonly details: DetailsOfKind;
 }
 
@@ -63,15 +64,8 @@ export type CompanyRecordsInTheWallet = CompanyRecordsHere & {
   readonly proposals: () => Promise<readonly SealedProposal[]>;
 };
 
-/**
- * **THE ONE RECORDS DOOR OF EVERY PAYMENT ACTION IN THE WALLET** (a one-off payment, a payroll run raised or
- * approved). The directory every filing is judged by; the company's people and vendors, read and judged as every
- * device reads them; its ceilings from the roster this wallet opens; its state; its proposals and runs as the service
- * holds them, each judged where it is used; where each proposal stands on the chain and what the account records as
- * paid, read through this wallet's own indexer with this seat; the heads of the company's records this wallet checked
- * itself; a vault's spending policy (sealed records this seat opens, checked against the chain); the one-off records
- * under the company key. Nothing a check or a payment decides on is taken from the service's word.
- */
+/** The one records door of every payment action in the wallet: what a check or a payment decides on is read through this
+ * wallet's own indexer, or judged as every device judges the service's records, never taken on the service's word. */
 export function companyRecordsFor(r: CompanyReach, reach: RecordsReach, pure: PureCircuits): CompanyRecordsInTheWallet {
   const registry = reach.assets ?? theAssets;
   const network = reach.network ?? NETWORK;
@@ -96,7 +90,7 @@ export function companyRecordsFor(r: CompanyReach, reach: RecordsReach, pure: Pu
         claimRefusal: signedClaimRefusal
       }),
     state: (id) => firstFiledThrough(r.stepView, r.accountId, 'state', id),
-    runs: async () => (await r.stepView.current().list('runs')) as readonly SealedRun[],
+    runs: runsInTheView(r),
     proposals: proposalsInTheView(r),
     roundsOnChain: (chainIds) =>
       r.builder.roundsOnChain({ account: r.account, indexer: r.chain.indexer, chainIds, seat: r.seat.signingSecret }),
@@ -104,13 +98,9 @@ export function companyRecordsFor(r: CompanyReach, reach: RecordsReach, pure: Pu
     payments: {
       paidOnceOf: (nonce) => pure.account.paidOnceOf(nonce),
       paidMovementOf: (leaf) => pure.account.paidMovementOf(leaf),
-      read: async (entries) => {
-        if (r.chain.payments === undefined)
-          throw new Error("this wallet cannot read the account's record of payments.");
-        const read = await r.chain.payments(r.account, r.label, entries);
-        if ('key' in read) throw new StepRefused(read);
-        return read;
-      }
+      read: async (entries) => (await r.paymentRecord())(entries, r.leaf),
+      ownPayKey: async (sealed) => r.ownPayKey(sealed),
+      payKeyCircuits: pure.account
     },
     roundIdentity: pure.account,
     policy: async () => (await r.roster()).policy,
@@ -127,7 +117,6 @@ export function companyRecordsFor(r: CompanyReach, reach: RecordsReach, pure: Pu
   };
 }
 
-/** Which of these leaves the account records as paid, read from the chain through this wallet's own indexer. */
 export const paidAmongFor =
   (records: CompanyRecordsHere, pure: PureCircuits) =>
   async (leaves: readonly Hex[]): Promise<PaymentsAmong> => {

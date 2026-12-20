@@ -1,55 +1,38 @@
-/**
- * **THE CHAIN IS THE RECORD OF WHO WAS PAID FOR WHICH MONTH.**
- *
- * Every payment records two values: one made from its payee leaf, as before,
- * and one made from its nonce, which is derived from the person, the month, the
- * kind of pay and the occurrence. The account refuses a second payment carrying
- * either. So the same person cannot be paid twice for one month at another
- * amount, another address or in the other form, from this run or any other. A
- * real second payment is a later occurrence: a numbered extra.
- *
- * The key the nonces are derived from is sealed to each signer on chain, each
- * signer writing only their own copy, beside one commitment to the key written
- * under an approved round.
- *
- * The one to read first is "the same person and month, at another amount, is
- * refused".
- */
-import { describe, it, expect, beforeEach } from 'vitest';
+/** Every payment records a value from its leaf and one from its nonce (person, month, kind, occurrence), and either
+ * repeated is refused: nobody is paid twice for one month. Read "the same person and month, at another amount" first. */
+import { beforeEach, describe, expect, it } from 'vitest';
+
+import { paymentsInAccountState } from '../../apps/wallet/src/chain/company-label-on-chain.js';
+import { paymentEntriesOf } from '../../packages/web-shared/src/payment-entries.js';
+import {
+  refuseWhatThisDeviceDidNotMake,
+  type RunMadeHere
+} from '../../packages/web-shared/src/what-this-device-made.js';
+import { ledgerTokenOf } from '../../src/core/assets.js';
+import { fromHex, type Hex, toHex } from '../../src/core/crypto.js';
+import { alreadyPaidOf, alreadyPaidSentence } from '../../src/midnight/ledger.js';
+import { type PayoutLeafInput, payoutLeafOf, sumTreeOfLeaves } from '../../src/midnight/payout-tree.js';
+import { buildRun, type PaymentFacts } from '../../src/midnight/payout-tree.js';
+import { vouchedFreshOf } from '../../src/midnight/record-tree.js';
+import { type PayRecord, payRecordNonceOf } from '../../src/midnight/run-keys.js';
+import { registryWithTestPrivateForms, TEST_TOKEN } from '../../src/testing/assets.js';
+import { payeeFor, payFor } from '../../src/testing/payees.js';
+import { vaultDetails } from '../../src/testing/vault-details.js';
+import { pureCircuits } from '../managed/contract/index.js';
 import {
   AccountSimulator,
-  privateStateFor,
-  change,
   type Change,
+  change,
+  PAY_RECORD_KEY,
   payoutTreeOf,
+  privateStateFor,
   rootOfTestLeaves,
   TEST_AMOUNT,
   TEST_TOKEN_BYTES
 } from './simulator.js';
-import { pureCircuits } from '../managed/contract/index.js';
-import { partKeyOf, wrapBaseOf } from './part-keys.js';
-import { payoutLeafOf, sumTreeOfLeaves, type PayoutLeafInput } from '../../src/midnight/payout-tree.js';
-import { payRecordNonceOf, sealPayKeyTo, type PayRecord } from '../../src/midnight/run-keys.js';
-import { openSealedPayKey, payKeyCommitmentOf, payKeyPayloadOf } from '../../src/midnight/pay-key-commitment.js';
-import { vaultDetails } from '../../src/testing/vault-details.js';
-import { alreadyPaidOf, alreadyPaidSentence } from '../../src/midnight/ledger.js';
-import { newWrappingKeypair, toHex, fromHex, type Hex } from '../../src/core/crypto.js';
-import { vouchedFreshOf } from '../../src/midnight/record-tree.js';
-import { buildRun, type PaymentFacts } from '../../src/midnight/payout-tree.js';
-import { payeeFor, payFor } from '../../src/testing/payees.js';
-import { TEST_TOKEN, registryWithTestPrivateForms } from '../../src/testing/assets.js';
-import { ledgerTokenOf } from '../../src/core/assets.js';
-import {
-  refuseWhatThisDeviceDidNotMake,
-  type AccountLedgerView,
-  type RunMadeHere
-} from '../../packages/web-shared/src/what-this-device-made.js';
-import { paymentEntriesOf } from '../../packages/web-shared/src/payment-entries.js';
-import { paymentsInAccountState } from '../../apps/wallet/src/chain/company-label-on-chain.js';
 
 const A = privateStateFor(1);
 const B = privateStateFor(2);
-const C = privateStateFor(3);
 
 const NOW = 1_800_000_000;
 const OPENS = BigInt(NOW - 3_600);
@@ -91,6 +74,13 @@ const approvedRun = async (sim: AccountSimulator, vault: Uint8Array, payments: P
   return { id, c, leaves, root };
 };
 
+const pathFor = (leaves: Hex[], i: number) =>
+  sumTreeOfLeaves(
+    leaves,
+    leaves.map(() => TEST_AMOUNT),
+    toHex(TEST_TOKEN_BYTES)
+  ).pathFor(i);
+
 /** Pays payee `i` of a run whose tree may be one `buildPayoutTree` would refuse. */
 const pay = (
   sim: AccountSimulator,
@@ -118,13 +108,6 @@ const pay = (
 };
 
 /* A path over raw leaves, from the product's own sum tree, for runs `buildPayoutTree` refuses. */
-const pathFor = (leaves: Hex[], i: number) =>
-  sumTreeOfLeaves(
-    leaves,
-    leaves.map(() => TEST_AMOUNT),
-    toHex(TEST_TOKEN_BYTES)
-  ).pathFor(i);
-
 const paidOnce = (sim: AccountSimulator, r: PayRecord) =>
   sim.ledger.movements.member(pureCircuits.paidOnceOf(fromHex(nonceOf(r))));
 
@@ -199,10 +182,10 @@ describe('the chain records who was paid for which month', () => {
   });
 
   it('an identical payment is still refused as the payment already made, before the month is asked', async () => {
-    const one = [payment(SEPTEMBER)];
-    const run = await approvedRun(sim, PAYROLL, one, 11);
-    await pay(sim, PAYROLL, run, one, 0);
-    await expect(pay(sim, PAYROLL, run, one, 0)).rejects.toThrow(/that payment has already been made/);
+    const two = [payment(SEPTEMBER), payment(SEPTEMBER, { recipient: 2 })];
+    const run = await approvedRun(sim, PAYROLL, two, 11);
+    await pay(sim, PAYROLL, run, two, 0);
+    await expect(pay(sim, PAYROLL, run, two, 0)).rejects.toThrow(/that payment has already been made/);
   });
 
   it('A NUMBERED EXTRA IS PAID: occurrence 1 after the first, and then refused a second time', async () => {
@@ -236,148 +219,6 @@ describe('the chain records who was paid for which month', () => {
       await pay(sim, PAYROLL, await approvedRun(sim, PAYROLL, p, 20 + i), p, 0);
       expect(paidOnce(sim, r)).toBe(true);
     }
-  });
-});
-
-describe('the pay-record key, sealed to each signer on chain', () => {
-  let sim: AccountSimulator;
-  beforeEach(async () => {
-    sim = await AccountSimulator.liveAccount([A, B], 2n);
-    sim.at(NOW);
-  });
-
-  const commitment = fromHex(payKeyCommitmentOf(KEY));
-  const wrapFor = (pub: Hex) => sealPayKeyTo(KEY, pub).map(fromHex);
-  const aKeys = newWrappingKeypair();
-  const bKeys = newWrappingKeypair();
-
-  /** Raises and approves the proposal that commits the account to `to`. */
-  const approvedCommitment = async (to: Uint8Array, seed = 51, approvers = [A, B]) => {
-    const c = change(0n, seed);
-    const payload = fromHex(payKeyPayloadOf(toHex(to)));
-    await sim.as(carrying(sim, A, c)).propose(payload);
-    const id = sim.proposalId(payload, c.salt);
-    for (const who of approvers.filter((d) => d !== A)) await sim.as(carrying(sim, who, c)).approve(id);
-    return { id, c };
-  };
-
-  it('NEVER FIRST-COME: the first copy without an approved round is refused, and writes nothing', async () => {
-    await expect(sim.as(A).sealPayKey(wrapFor(aKeys.publicKey), commitment)).rejects.toThrow(
-      /no open proposal with that id/
-    );
-    /* RED WHEN the commitment can be written without a round: one signer could commit to a key only they hold. */
-    const half = await approvedCommitment(commitment, 52, [A]);
-    await expect(
-      sim.as(carrying(sim, A, half.c)).sealPayKey(wrapFor(aKeys.publicKey), commitment, half.id)
-    ).rejects.toThrow(/not enough approvals yet/);
-    expect(sim.payKeyCommitment()).toBeUndefined();
-    expect(sim.sealedPayKeyOf(A)).toBeUndefined();
-  });
-
-  it('refuses an approved round for ANOTHER commitment', async () => {
-    const other = await approvedCommitment(fromHex(payKeyCommitmentOf('77'.repeat(32))));
-    /* RED WHEN the circuit stops checking the proposal names this commitment. */
-    await expect(
-      sim.as(carrying(sim, A, other.c)).sealPayKey(wrapFor(aKeys.publicKey), commitment, other.id)
-    ).rejects.toThrow(/not for this pay-record key/);
-    expect(sim.payKeyCommitment()).toBeUndefined();
-  });
-
-  it('refuses a zero commitment even under an approved round', async () => {
-    const zero = new Uint8Array(32);
-    const round = await approvedCommitment(zero);
-    await expect(
-      sim.as(carrying(sim, A, round.c)).sealPayKey(wrapFor(aKeys.publicKey), zero, round.id)
-    ).rejects.toThrow(/not a usable pay-record key/);
-  });
-
-  it("THE FIRST COPY writes the commitment under the approved round, closes it, and seals the caller's own copy", async () => {
-    const round = await approvedCommitment(commitment);
-    const wrapA = wrapFor(aKeys.publicKey);
-    const size = sim.signerRolesSize();
-    await sim.as(carrying(sim, A, round.c)).sealPayKey(wrapA, commitment, round.id);
-    expect(toHex(sim.payKeyCommitment()!)).toBe(toHex(commitment));
-    expect(sim.isOpen(round.id)).toBe(false);
-    expect(sim.sealedPayKeyOf(A)!.map(toHex)).toEqual(wrapA.map(toHex));
-    /* One commitment and four parts, and nothing else, in the shared map. */
-    expect(sim.signerRolesSize() - size).toBe(5n);
-    /* And the label is untouched. */
-    expect(sim.companyLabel()).toBeDefined();
-    /* The device opens its own copy and checks it against the commitment on chain. */
-    expect(openSealedPayKey(sim.sealedPayKeyOf(A)!.map(toHex), aKeys.secret, toHex(sim.payKeyCommitment()!))).toBe(KEY);
-  });
-
-  it("EACH SIGNER WRITES ONLY THEIR OWN COPY: B seals under B's entries and A's stay A's", async () => {
-    const round = await approvedCommitment(commitment);
-    const wrapA = wrapFor(aKeys.publicKey);
-    await sim.as(carrying(sim, A, round.c)).sealPayKey(wrapA, commitment, round.id);
-
-    const wrapB = wrapFor(bKeys.publicKey);
-    await sim.as(B).sealPayKey(wrapB, commitment);
-    /* RED WHEN the entries are keyed on anything the caller hands in rather than their own secret key. */
-    expect(sim.sealedPayKeyOf(A)!.map(toHex)).toEqual(wrapA.map(toHex));
-    expect(sim.sealedPayKeyOf(B)!.map(toHex)).toEqual(wrapB.map(toHex));
-    expect(openSealedPayKey(sim.sealedPayKeyOf(B)!.map(toHex), bKeys.secret, toHex(commitment))).toBe(KEY);
-  });
-
-  it('EVERY PART SITS WHERE THE EXPORTED KEY SAYS, FOR EACH SIGNER', async () => {
-    const self = () => fromHex(String(sim.address));
-    const round = await approvedCommitment(commitment);
-    const wraps = new Map([
-      [A, wrapFor(aKeys.publicKey)],
-      [B, wrapFor(bKeys.publicKey)]
-    ]);
-    const size = sim.signerRolesSize();
-    await sim.as(carrying(sim, A, round.c)).sealPayKey(wraps.get(A)!, commitment, round.id);
-    await sim.as(B).sealPayKey(wraps.get(B)!, commitment);
-    for (const d of [A, B]) {
-      for (const part of [0n, 1n, 2n, 3n]) {
-        const key = pureCircuits.payKeyWrapKeyOf(self(), d.secretKey, part);
-        /* RED WHEN the exported key is not the one hash the four parts share plus the part. */
-        expect(toHex(key)).toBe(toHex(partKeyOf(wrapBaseOf(self(), d.secretKey), part)));
-        /* RED WHEN the circuit writes a part anywhere but where the exported key says: the device would find nothing. */
-        expect(toHex(sim.ledger.signerRoles.lookup(key))).toBe(toHex(wraps.get(d)![Number(part)]!));
-      }
-    }
-    /* RED WHEN two parts share a key: the commitment and four parts each, nine entries, and nothing else. */
-    expect(sim.signerRolesSize() - size).toBe(9n);
-  });
-
-  it('refuses a second copy from the same signer, a copy against another commitment, and anybody not seated', async () => {
-    const round = await approvedCommitment(commitment);
-    await sim.as(carrying(sim, A, round.c)).sealPayKey(wrapFor(aKeys.publicKey), commitment, round.id);
-    const wrapA = sim.sealedPayKeyOf(A)!.map(toHex);
-
-    /* RED WHEN a signer can overwrite their own copy: a copy that stops opening is a key lost. */
-    await expect(sim.as(A).sealPayKey(wrapFor(bKeys.publicKey), commitment)).rejects.toThrow(
-      /already sealed the pay-record key to yourself/
-    );
-    expect(sim.sealedPayKeyOf(A)!.map(toHex)).toEqual(wrapA);
-
-    /* RED WHEN a later copy stops being checked against the commitment on chain. */
-    await expect(
-      sim.as(B).sealPayKey(wrapFor(bKeys.publicKey), fromHex(payKeyCommitmentOf('77'.repeat(32))))
-    ).rejects.toThrow(/not the pay-record key this company confirmed/);
-    expect(sim.sealedPayKeyOf(B)).toBeUndefined();
-
-    /* RED WHEN somebody not seated can seal a copy: their device offers a path for its own leaf beside a
-     * signer's siblings, so the witness answers and the circuit refuses. */
-    await expect(
-      sim
-        .as(sim.dishonest(C, { ...sim.pathFor(A), leaf: sim.leafOf(C) }))
-        .sealPayKey(wrapFor(bKeys.publicKey), commitment)
-    ).rejects.toThrow(/(?<!you are )not a signer on this account/);
-    expect(sim.sealedPayKeyOf(C)).toBeUndefined();
-  });
-
-  it('a device refuses a copy that opens to a key the account did not commit to', () => {
-    const wrongKey = sealPayKeyTo('77'.repeat(32), aKeys.publicKey);
-    expect(() => openSealedPayKey(wrongKey, aKeys.secret, payKeyCommitmentOf(KEY))).toThrow(
-      /does not open to the key this company confirmed/
-    );
-    expect(() => openSealedPayKey(wrongKey.slice(0, 3), aKeys.secret, payKeyCommitmentOf(KEY))).toThrow(
-      /four 32-byte entries/
-    );
   });
 });
 
@@ -438,20 +279,8 @@ describe('what the client refuses before anybody signs, and what the approving d
   it('ON THE CHAIN: ONCE A PAYEE OF ONE RUN IS PAID, AN APPROVING DEVICE REFUSES A SECOND RUN PAYING THEM FOR THAT MONTH', async () => {
     const sim = await AccountSimulator.liveAccount([A, B], 2n);
     sim.at(NOW);
-    /* The company's pay-record key, committed on chain under an approved round, as a company's state names it. */
-    const payKey = '5d'.repeat(32) as Hex;
-    const committed = change(0n, 61);
-    const keyPayload = fromHex(payKeyPayloadOf(payKeyCommitmentOf(payKey)));
-    await sim.as(carrying(sim, A, committed)).propose(keyPayload);
-    const keyRound = sim.proposalId(keyPayload, committed.salt);
-    for (const who of [B]) await sim.as(carrying(sim, who, committed)).approve(keyRound);
-    await sim
-      .as(carrying(sim, A, committed))
-      .sealPayKey(
-        sealPayKeyTo(payKey, newWrappingKeypair().publicKey).map(fromHex),
-        fromHex(payKeyCommitmentOf(payKey)),
-        keyRound
-      );
+    /* The company's pay-record key: the one the account was founded with, its epoch 0. */
+    const payKey = toHex(PAY_RECORD_KEY);
     await sim.adoptVault(PAYROLL, [A, B]);
 
     /* Two people paid for September, the way an approving device makes each run again. */
@@ -460,11 +289,10 @@ describe('what the client refuses before anybody signs, and what the approving d
       token: ledgerTokenOf(TEST_TOKEN, 'shielded', registryWithTestPrivateForms()),
       amount: BigInt(200 + i)
     }));
-    const pay = payFor(facts, { key: payKey, people: ['emp_ada', 'emp_bo'], month: '2026-09' });
-    const seeds = [{ epoch: 0, seed: '6f'.repeat(32) as Hex }];
+    const records = payFor(facts, { key: payKey, people: ['emp_ada', 'emp_bo'], month: '2026-09' });
     const runOf = (runId: string, salt: number) => {
-      const identity = { accountId: 'acc_1', runId, epoch: 0 };
-      const run = buildRun(seeds, identity, facts, vaultDetails, pay, TEST_TOKEN);
+      const identity = { accountId: 'acc_1', runId, payKeyEpoch: 0 };
+      const run = buildRun(identity, facts, vaultDetails, records, TEST_TOKEN);
       /* Raised as every device raises a run of its own: over no leg and the fresh half made from what its proposal seals beside the salt. */
       const vouched = {
         head: '1a'.repeat(32) as Hex,
@@ -474,11 +302,10 @@ describe('what the client refuses before anybody signs, and what the approving d
       const fresh = vouchedFreshOf(vouched.head, vouched.r);
       const made: RunMadeHere = {
         kind: 'payroll',
-        seeds,
-        payKey,
+        payKeys: [payKey],
         identity,
         facts,
-        records: pay.records,
+        records: records.records,
         asset: TEST_TOKEN,
         opensAt: String(OPENS),
         closesAt: String(CLOSES),
@@ -506,13 +333,14 @@ describe('what the client refuses before anybody signs, and what the approving d
     /* What the approving person's own wallet reads off the account's state: the wallet's own parser, over the chain's bytes. */
     const walletRead = (made: RunMadeHere): RunMadeHere => {
       const asked = paymentEntriesOf(made, pureCircuits.paidOnceOf);
-      const read = paymentsInAccountState((sim.contractStateForCall as { serialize(): Uint8Array }).serialize(), asked);
+      const read = paymentsInAccountState(sim.ledger, asked);
       return {
         ...made,
         wallet: {
-          payKeyCommitment: read.payKeyCommitment,
+          payKeyCommitments: [...read.payKeyCommitments],
           asked,
           held: [...read.held],
+          heldBefore: [...read.heldBefore],
           openRounds: [...read.openRounds],
           entries: read.entries
         }
@@ -533,7 +361,7 @@ describe('what the client refuses before anybody signs, and what the approving d
           vouched: r.vouched,
           made: walletRead(r.made)
         },
-        sim.ledger as unknown as AccountLedgerView,
+        sim.ledger,
         'approve'
       );
 
@@ -564,7 +392,7 @@ describe('what the client refuses before anybody signs, and what the approving d
       path: first.run.tree.pathFor(0)
     });
     expect(
-      sim.ledger.movements.member(pureCircuits.paidOnceOf(fromHex(payRecordNonceOf(payKey, pay.records[0]!))))
+      sim.ledger.movements.member(pureCircuits.paidOnceOf(fromHex(payRecordNonceOf(payKey, records.records[0]!))))
     ).toBe(true);
     /* RED WHEN: the wallet's read of the account counts other than every entry its record of payments holds - here the two Ada's payment left - or misses a round it holds open. */
     const read = walletRead(second.made).wallet!;

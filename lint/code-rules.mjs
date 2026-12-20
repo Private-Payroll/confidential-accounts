@@ -1,9 +1,13 @@
 // Rules for values and errors in shipped code: a version is read from where it is published, and a library's error is
 // told apart by its type or code, never by its text.
 
+import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { join } from 'node:path';
 
-const { SymbolFlags, TypeFlags } = createRequire(new URL('./package.json', import.meta.url))('typescript');
+const { NodeFlags, SymbolFlags, TypeFlags, isStringLiteral, isVariableDeclaration } = createRequire(
+  new URL('./package.json', import.meta.url)
+)('typescript');
 
 // Three numbered parts, an optional leading v and pre-release, not inside a longer dotted number such as an address.
 const VERSION = /(?<![\w.])v?(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?(?!\.?\d)/;
@@ -80,6 +84,37 @@ const declaredHere = (type, program) => {
   );
 };
 
+// The texts the contract runtime gives the asserts in the contract sources under `dir`, read once per directory.
+const ASSERT = /\bassert\s*\([^;]*?,\s*"([^"\\]*)"\s*\)\s*;/gu;
+const asserted = new Map();
+const assertedIn = (dir) => {
+  if (!asserted.has(dir)) {
+    const sources = readdirSync(dir, { recursive: true }).filter((f) => f.endsWith('.compact'));
+    const texts = sources.flatMap((f) => [...readFileSync(join(dir, f), 'utf8').matchAll(ASSERT)]);
+    asserted.set(dir, new Set(texts.map((m) => `failed assert: ${m[1]}`)));
+  }
+  return asserted.get(dir);
+};
+
+// `message === NAME` or `!==`, where NAME is a string const of this repository holding exactly the text one of the
+// contract's own asserts is refused with: that text is the contract's, so the comparison is not on foreign text.
+const comparedToAnAssert = (message, services, texts) => {
+  const node = outerOf(message);
+  const p = node.parent;
+  if (p?.type !== 'BinaryExpression' || !['===', '!=='].includes(p.operator)) return false;
+  const other = p.left === node ? p.right : p.left;
+  if (other.type !== 'Identifier') return false;
+  const checker = services.program.getTypeChecker();
+  let symbol = checker.getSymbolAtLocation(services.esTreeNodeToTSNodeMap.get(other));
+  if (symbol && symbol.flags & SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
+  const [d, ...more] = symbol?.declarations ?? [];
+  if (!d || more.length > 0 || !isVariableDeclaration(d) || !(d.parent.flags & NodeFlags.Const)) return false;
+  const file = d.getSourceFile();
+  if (services.program.isSourceFileFromExternalLibrary(file) || services.program.isSourceFileDefaultLibrary(file))
+    return false;
+  return Boolean(d.initializer && isStringLiteral(d.initializer) && texts.has(d.initializer.text));
+};
+
 export default {
   rules: {
     'no-version-literal': {
@@ -116,16 +151,26 @@ export default {
         type: 'problem',
         messages: {
           text: "A library's error told apart by its text ({{how}}); use its class, its code or its type."
-        }
+        },
+        schema: [
+          {
+            type: 'object',
+            properties: { contracts: { type: 'string', description: 'The directory of the contract sources.' } },
+            additionalProperties: false
+          }
+        ]
       },
       create(context) {
         const services = context.sourceCode.parserServices;
         const typed = Boolean(services?.program);
+        const dir = context.options[0]?.contracts;
+        const texts = dir ? assertedIn(dir) : new Set();
         return {
           'MemberExpression[computed=false][property.name="message"]'(node) {
             const how = textUse(node, context.sourceCode);
             if (!how) return;
             if (typed && declaredHere(services.getTypeAtLocation(node.object), services.program)) return;
+            if (typed && comparedToAnAssert(node, services, texts)) return;
             context.report({ node, messageId: 'text', data: { how } });
           }
         };

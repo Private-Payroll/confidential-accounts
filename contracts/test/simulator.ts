@@ -1,79 +1,91 @@
 /**
- * Runs the contract's circuits in process.
- *
- * No proof server, no node, no proving keys. The generated TypeScript executes
- * the same logic the circuit will, against a real ledger state, which means
- * every assertion, every nullifier and every Merkle check behaves here exactly
- * as it will on chain. What it does not test is the proof: that the circuit
- * is satisfiable and that the verifier accepts it.
- *
- * Pattern taken from midnightntwrk/example-bboard.
- *
- * EVERYTHING THAT TOUCHES STATE IS ASYNC ON compact-runtime 0.18.
- *
- * `initialState` and every impure circuit return a Promise, so each is awaited;
- * called without `await` they hand back a Promise that destructures into
- * `undefined`. `pureCircuits` is synchronous, so this uses the module-level
- * export for leaves and commitments rather than `contract.circuits`, whose
- * members are async. Fewer awaits, and it is the same code the scripts use.
- *
- * A `CircuitContext` nests the query context under `callContext`, alongside a
- * `circuitId` and a contract address, and the generated code reads
- * `context.callContext.currentQueryContext`. The runtime ships
- * `createCircuitContext`, documented as "always use this function to set up
- * the initial circuit context", so this does not build the shape by hand.
- * Because the circuit id is part of the context, a fresh one is made per call
- * and the three things that carry between calls (ledger state, private state,
- * Zswap local state) are threaded explicitly. That is closer to what actually
- * happens on chain than reusing one blob.
+ * Runs the account contract's compiled circuits in process against a real ledger state: every assert runs, no proof is made.
+ * Each call gets a fresh circuit context, and the ledger, private and Zswap states carry from one call to the next.
  */
-import {
-  type CircuitContext,
-  type ContractState,
-  type CrossContractInputs,
-  ContractOperation,
-  sampleContractAddress,
-  createConstructorContext,
-  createCircuitContext
-} from '@midnight-ntwrk/compact-runtime';
-import { Contract, type Ledger, ledger, pureCircuits } from '../managed/contract/index.js';
-import * as LedgerV9 from '@midnightntwrk/ledger-v9';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+
 import {
-  witnesses,
-  type AccountPrivateState,
-  type InvitedAddress,
-  type SignerPath,
-  ALL_VAULTS,
-  NO_VAULT
-} from '../src/witnesses.js';
+  type CallProofData,
+  type ChargedState,
+  type CircuitContext,
+  type CircuitResults,
+  ContractOperation,
+  ContractState,
+  createCircuitContext,
+  createConstructorContext,
+  type CrossContractInputs,
+  type Effects,
+  type EncodedZswapLocalState,
+  sampleContractAddress
+} from '@midnight-ntwrk/compact-runtime';
+import * as LedgerV9 from '@midnightntwrk/ledger-v9';
+
+import { anchorHeadOf } from '../../packages/web-shared/src/account-anchors-read.js';
+import { contractCallsOf } from '../../packages/web-shared/src/contract-call-built.js';
+import { signerHalfOf, signerMaterialOf } from '../../packages/web-shared/src/private-state.js';
+import { assetIdBytes } from '../../src/core/assets.js';
+import { fromHex, toHex } from '../../src/core/crypto.js';
+import type { SignerRole } from '../../src/core/roles.js';
+import { scopeOfRole, seatRightsRecordOf } from '../../src/core/seat-rights.js';
+import { accountModuleFor, crossContractInputsFor } from '../../src/midnight/contract-modules.js';
+import { CREATION_STEPS, creationStepOf, DEPLOYED_CIRCUITS, PLUGIN_CIRCUITS } from '../../src/midnight/deferral.js';
+import { heldStateFromTheStart } from '../../src/midnight/held-from-the-start.js';
+import {
+  bytesOfCells,
+  cellsOf,
+  maybeCellsOf,
+  SEALED_KEY_BYTES,
+  SEALING_KEY_BYTES,
+  sealingKeyPairOf
+} from '../../src/midnight/on-chain-seal.js';
 import {
   buildPayoutTree,
-  rootOfLeaves,
   type PayoutLeafInput,
-  type PayoutTree
+  type PayoutTree,
+  rootOfLeaves,
+  type SumStep
 } from '../../src/midnight/payout-tree.js';
-import { toHex } from '../../src/core/crypto.js';
-import { crossContractInputsFor } from '../../src/midnight/contract-modules.js';
-import { accountVerifierKeysIn } from '../../src/server/vault-chain.js';
-import { creationStepOf } from '../../src/midnight/deferral.js';
+import { transactionSettingsFor } from '../../src/midnight/providers.js';
 import { retryArgsOf, type RetryOfALeg } from '../../src/midnight/spending-policy-record.js';
-import { assetIdBytes } from '../../src/core/assets.js';
+import { accountVerifierKeysIn } from '../../src/server/vault-chain.js';
 import { OTHER_TEST_TOKEN, TEST_TOKEN } from '../../src/testing/assets.js';
+import {
+  Contract,
+  type ImpureCircuits,
+  type Ledger,
+  ledger,
+  pureCircuits,
+  type RunState,
+  type RunTerms,
+  VaultChange
+} from '../managed/contract/index.js';
+import {
+  type AccountPrivateState,
+  ALL_VAULTS,
+  type InvitedAddress,
+  NO_VAULT,
+  type SignerPath,
+  witnesses
+} from '../src/witnesses.js';
 
-/**
- * Thirty-two zero bytes.
- *
- * It names NO proposal — a value `persistentCommit` can never produce, so it
- * is in no account's `openProposals` — which is what the tests that assert an
- * unapproved call is refused hand in. It is also `propose`'s unread `root` on
- * the governance path.
- */
+/** Thirty-two zero bytes: no commitment produces them, so they name no proposal; also `propose`'s unread root off a run. */
 export const ZERO_32 = new Uint8Array(32);
 
 /** The label every simulated company is created with unless a test names another. */
 export const COMPANY_LABEL = Uint8Array.from({ length: 32 }, (_, i) => (i * 7 + 3) & 0xff);
+
+/** The first pay key every simulated company is founded with, and its commitment. */
+/** Shaped as every pay key is: its last byte zero, so it is one field element and a later key can carry it. */
+export const PAY_RECORD_KEY = Uint8Array.from({ length: 32 }, (_, i) => (i === 31 ? 0 : (i * 13 + 1) & 0xff));
+/** What signers approve to retire `vault`: a vault change of kind retire, naming nothing. */
+export const retirePayloadOf = (vault: Uint8Array): Uint8Array =>
+  pureCircuits.vaultChangePayload(VaultChange.retire, vault, new Uint8Array(32));
+
+export const FIRST_PAY_KEY_COMMITMENT = pureCircuits.payKeyCommitmentOf(PAY_RECORD_KEY);
+
+/** The sealing key an invitee publishes as it takes its seat, unless a test hands it another. */
+export const AN_INVITEES_SEALING_KEY = sealingKeyPairOf(new Uint8Array(32).fill(0x5e)).publicKey;
 
 const bytes = (seed: number): Uint8Array => {
   // Deterministic, so a failing test fails the same way twice.
@@ -82,27 +94,14 @@ const bytes = (seed: number): Uint8Array => {
   return out;
 };
 
-/**
- * A DEVICE'S LEAF, WITHOUT AN ACCOUNT TO ASK.
- *
- * `AccountSimulator.leafOf` is a method, and a method needs an instance. The
- * FOUNDING leaf has to exist BEFORE the constructor runs. The leaf is computed
- * on the founding signer's own device and handed to the deploy as a public
- * value, so the deploying process never holds the material it was made from.
- * Same three inputs and the same circuit as `leafOf`, which calls this rather
- * than spelling it a second time.
- */
+/** A device's leaf with no account to ask: the founding leaf is made on the device before the constructor takes it. */
 export const leafOfDevice = (state: AccountPrivateState): Uint8Array =>
   pureCircuits.signerLeaf(pureCircuits.signerPublicKey(state.secretKey), state.blinding, state.scope);
 
 const testBytes = (label: string, of: Uint8Array): Uint8Array =>
   Uint8Array.from(createHash('sha256').update(label).update(of).digest());
 
-/**
- * The wallet address a test device is invited at: a coin secret key and an
- * address salt of its own, worked out from its seat key so every device has a
- * different one and the same device always has the same one.
- */
+/** The wallet address a test device is invited at, worked out from its seat key so each device has its own, always. */
 export const invitedAddressFor = (state: AccountPrivateState): InvitedAddress => ({
   coinSecretKey: testBytes('a test wallet coin secret key', state.secretKey),
   addressSalt: testBytes('a test invitation address salt', state.secretKey)
@@ -122,14 +121,14 @@ export const invitePayloadFor = (
   newThreshold = 0n
 ): Uint8Array => pureCircuits.signerInvitePayload(invitedAddressCommitmentOf(invite), who.scope, newThreshold);
 
-/** What the signers approve to remove the signer whose leaf is `leaf` and keep the threshold in force. */
-export const removalPayloadFor = (leaf: Uint8Array): Uint8Array => pureCircuits.removeAndSetThresholdPayload(leaf, 0n);
+/** The retirement digest a removal in these tests carries, where the test does not name its own. */
+export const A_RETIREMENT = new Uint8Array(32).fill(0x2e);
 
-/**
- * A token's 32 bytes, from the 64 lower-case hex characters the ledger and
- * `core/assets.ts` write it in. Anything else is refused, as `assetIdBytes`
- * refuses it.
- */
+/** What the signers approve to remove the signer whose leaf is `leaf` and keep the threshold in force. */
+export const removalPayloadFor = (leaf: Uint8Array, retirement: Uint8Array = A_RETIREMENT): Uint8Array =>
+  pureCircuits.removeAndSetThresholdPayload(leaf, 0n, retirement);
+
+/** A token's 32 bytes from its 64 lower-case hex characters; anything else is refused, as `assetIdBytes` refuses it. */
 export const tokenBytes = (token: string): Uint8Array => assetIdBytes(token);
 
 /** The default token for tests that are not about tokens: the fixture token with both forms. Two decimals. */
@@ -140,10 +139,7 @@ export const OTHER_TEST_TOKEN_BYTES = tokenBytes(OTHER_TEST_TOKEN);
 /** What each payee of a test run is paid, unless the test names amounts. */
 export const TEST_AMOUNT = 100n;
 
-/**
- * A run's sum tree over `payments`, through the product's own builder: at
- * `amounts` (each `TEST_AMOUNT` unless named), in `asset` (the fixture token unless named).
- */
+/** A run's sum tree over `payments` through the product's own builder, at `TEST_AMOUNT` each in the fixture token unless named. */
 export const payoutTreeOf = (
   payments: PayoutLeafInput[],
   amounts: bigint[] = payments.map(() => TEST_AMOUNT),
@@ -165,10 +161,8 @@ export const sumArgsOf = (tree: PayoutTree, i: number) => ({
 });
 
 /**
- * The run a vault hands its account when it pays payee `i` of `tree`, or makes a
- * change under it: the approved proposal, the vault the run names, the root, the
- * payee count, the window, the bar, the salt, and the payee's own nonce, asset and
- * path. The amount is not here: the vault passes the amount it actually sends.
+ * The run a vault hands its account when it pays payee `i` of `tree`, or makes a change under it. No amount: the vault
+ * passes the amount it actually sends.
  */
 export const vaultRunOf = (a: {
   proposal: Uint8Array;
@@ -181,42 +175,28 @@ export const vaultRunOf = (a: {
   nonce: Uint8Array | string;
   required?: bigint;
 }) => ({
-  proposal: a.proposal,
-  runVault: a.vault,
-  root: Uint8Array.from(Buffer.from(a.tree.root, 'hex')),
-  payees: a.tree.payees,
-  opensAt: a.opensAt,
-  closesAt: a.closesAt,
-  required: a.required ?? 0n,
-  salt: a.salt,
+  terms: {
+    proposal: a.proposal,
+    runVault: a.vault,
+    root: Uint8Array.from(Buffer.from(a.tree.root, 'hex')),
+    payees: a.tree.payees,
+    opensAt: a.opensAt,
+    closesAt: a.closesAt,
+    required: a.required ?? 0n,
+    salt: a.salt
+  },
   nonce: typeof a.nonce === 'string' ? Uint8Array.from(Buffer.from(a.nonce, 'hex')) : a.nonce,
   asset: Uint8Array.from(Buffer.from(a.tree.asset, 'hex')),
   path: a.tree.pathFor(a.i)
 });
 
-/**
- * What the account says when a vault asks it to record a payment that is not a
- * leaf of the approved run: another payee, another amount, another token, the
- * other kind of money, or another run's path. Asserted whole, so a refusal for
- * any other reason does not pass for this one.
- */
+/** The account's refusal of a payment that is not a leaf of the approved run; asserted whole, so no other refusal passes for it. */
 export const NOT_IN_THE_APPROVED_RUN =
   'that payee is not in the approved run, at that amount and in that currency, from that vault';
 
 /**
- * One signer's device.
- *
- * THE ASSET BLINDING IS SEEDED BY `viewSeed`, NOT BY THE SIGNER, and that is
- * decision 0002 rather than a shortcut: it is an ACCOUNT-level secret, and every
- * signer must derive the same asset key or the change commitment one of them
- * approves is not the one another recomputes.
- *
- * The account keeps no balance, so a device holds no view of one. A device
- * holds what is genuinely its own: its secret, its blinding, which asset a call
- * concerns, and the change a proposal makes.
- *
- * Pass `viewSeed` to give a device a DIFFERENT asset blinding, which is how a
- * test plays a caller who cannot derive this account's asset key.
+ * One signer's device. With `viewSeed` 0 it holds the company's epoch-0 pay key and the asset blinding derived from it;
+ * another `viewSeed` plays a caller who holds neither.
  */
 export const privateStateFor = (
   seed: number,
@@ -225,23 +205,9 @@ export const privateStateFor = (
 ): AccountPrivateState => ({
   secretKey: bytes(seed),
   blinding: bytes(seed + 400),
-  /*
-   * Every signer is seated with ALL_VAULTS.
-   *
-   * From the contract's own circuit rather than a constant here, for the same
-   * reason VACANT_SLOT is: two sides computing a sentinel separately is two
-   * sentinels waiting to drift, and a signer seated under one spelling could
-   * not prove membership under the other.
-   */
   scope: ALL_VAULTS,
-  /*
-   * THE ASSET BLINDING IS SEEDED BY `viewSeed`, NOT BY THE SIGNER, and getting
-   * that backwards would make every multi-asset test fail for the wrong reason.
-   * It is an ACCOUNT-level secret: every signer must derive the same key for
-   * the same asset, or an approval of one proposal would recompute as a
-   * different id. See `assetBlinding` in contracts/src/witnesses.ts.
-   */
-  assetBlinding: bytes(viewSeed + 800),
+  assetBlinding: viewSeed === 0 ? pureCircuits.assetBlindingOf(PAY_RECORD_KEY) : bytes(viewSeed + 800),
+  payKeys: viewSeed === 0 ? { '0': PAY_RECORD_KEY } : {},
   assetId: asset,
   proposalSalt: bytes(seed + 300),
   changeAmount: 0n,
@@ -250,13 +216,21 @@ export const privateStateFor = (
   pinAnyLeaf: false
 });
 
-/**
- * A change, as a proposer's device would hold it.
- *
- * `salt` is the proposal's blinding factor and must be identical on the
- * proposing and executing devices — the circuit recomputes the commitment from
- * it. A fresh one is a different change and the proposal can never settle.
- */
+/** A device seated at `role` on `vaults`, its private state composed from its saved seat as every wallet act composes it. */
+export const seatedAs = (seed: number, role: SignerRole, vaults?: Uint8Array[]): AccountPrivateState => {
+  const base = privateStateFor(seed);
+  const named = vaults?.map((v) => toHex(v));
+  const record = seatRightsRecordOf(role, named);
+  const material = signerMaterialOf({
+    signingSecret: toHex(base.secretKey),
+    blinding: toHex(base.blinding),
+    scope: scopeOfRole(role, named),
+    ...(record === null ? {} : { rights: record })
+  });
+  return { ...base, ...signerHalfOf(material) };
+};
+
+/** A change as a proposer's device holds it; the executing device needs the same `salt`, or it names another proposal. */
 export interface Change {
   /** Which asset moves. Part of what the signers approve. */
   asset: Uint8Array;
@@ -274,108 +248,151 @@ export const change = (amount: bigint, seed = 9, asset: Uint8Array = TEST_TOKEN_
 
 /** This build's account verifier keys, read once from contracts/managed/keys. */
 const ACCOUNT_VERIFIER_KEYS = accountVerifierKeysIn(fileURLToPath(new URL('../..', import.meta.url)));
+
+/** The record anchor's head an account state holds, as a device passes it when it raises. */
+export const raiseHeadOf = (state: { serialize(): Uint8Array }): Uint8Array =>
+  fromHex(
+    anchorHeadOf(ledger(ContractState.deserialize(state.serialize()).data).signerRoles, pureCircuits.anchorKey())
+  );
+
+/** The company account's deploy, held as the product holds one by a founding committee key at threshold one, with every
+ * creation step's circuit and no plug-in, as the chain holds an account before its super admins insert them. */
+export async function accountDeployOf(founder: AccountPrivateState): Promise<LedgerV9.ContractDeploy> {
+  const [midnightContracts, midnightTypes, { CompiledContract }, { NodeZkConfigProvider }] = await Promise.all([
+    import('@midnightntwrk/midnight-js-contracts'),
+    import('@midnightntwrk/midnight-js-types'),
+    import('@midnightntwrk/compact-js'),
+    import('@midnightntwrk/midnight-js-node-zk-config-provider')
+  ]);
+  const state = await heldStateFromTheStart(
+    {
+      ledger: LedgerV9,
+      runtimeState: ContractState,
+      network: 'undeployed',
+      contracts: contractCallsOf({
+        contracts: midnightContracts,
+        types: midnightTypes,
+        ledger: LedgerV9,
+        ContractState,
+        settingsFor: transactionSettingsFor,
+        accountModuleFor
+      })
+    },
+    {
+      compiled: CompiledContract.make('ConfidentialAccount', Contract).pipe(CompiledContract.withWitnesses(witnesses)),
+      zkConfig: new NodeZkConfigProvider(fileURLToPath(new URL('../managed', import.meta.url))),
+      args: [leafOfDevice(founder), COMPANY_LABEL, FIRST_PAY_KEY_COMMITMENT],
+      circuits: DEPLOYED_CIRCUITS,
+      holders: { committee: [LedgerV9.signatureVerifyingKey(LedgerV9.sampleSigningKey())], threshold: 1 }
+    }
+  );
+  return new LedgerV9.ContractDeploy(state);
+}
+/** A compiled account circuit's arguments after its context. */
+type CallArguments<K extends keyof ImpureCircuits<AccountPrivateState>> =
+  Parameters<ImpureCircuits<AccountPrivateState>[K]> extends [unknown, ...infer A] ? A : never;
+
+/** A vault-only call's run, payee and caller, as a test names them. */
+export interface VaultCallArgs {
+  proposal: Uint8Array;
+  vault: Uint8Array;
+  payingVault?: Uint8Array;
+  /** The contract making the call: the paying vault unless named; null for a person's own call. */
+  caller?: Uint8Array | null;
+  root: Uint8Array;
+  payees: bigint;
+  from: bigint;
+  until: bigint;
+  required?: bigint;
+  salt: Uint8Array;
+  details: Uint8Array;
+  nonce: Uint8Array;
+  asset: Uint8Array;
+  path: SumStep[];
+}
+
+/** A run's terms as the account takes them. */
+export const termsOf = (a: {
+  proposal: Uint8Array;
+  vault: Uint8Array;
+  root: Uint8Array;
+  payees: bigint;
+  from: bigint;
+  until: bigint;
+  required?: bigint;
+  salt: Uint8Array;
+}): RunTerms => ({
+  proposal: a.proposal,
+  runVault: a.vault,
+  root: a.root,
+  payees: a.payees,
+  opensAt: a.from,
+  closesAt: a.until,
+  required: a.required ?? 0n,
+  salt: a.salt
+});
+
+const callerOf = (a: VaultCallArgs): Uint8Array | undefined =>
+  a.caller === null ? undefined : (a.caller ?? a.payingVault ?? a.vault);
+
 export class AccountSimulator {
   readonly contract: Contract<AccountPrivateState>;
   readonly address: string;
 
-  /** The three things that carry from one call to the next. */
-  private contractState: any;
+  private contractState: ChargedState;
   /** The ContractState the constructor produced, kept for cross-contract calls. */
-  private readonly initialContractState: any;
+  private readonly initialContractState: ContractState;
   private privateState: AccountPrivateState;
-  private zswap: any;
-  /** The steps of the company's creation that have landed: 2 once the update inserting the second step's circuits has. */
-  private stepsLanded: 1 | 2 = 2;
+  private zswap: EncodedZswapLocalState | undefined;
+  /** How many steps of the company's creation have landed, the deploy counted as the first; every one unless a test says. */
+  private stepsLanded: number = CREATION_STEPS.length;
+  /** Whether the company's super admins have inserted the plug-ins; none until a test turns them on. */
+  private pluginsOn = false;
 
   private constructor(
     contract: Contract<AccountPrivateState>,
     address: string,
-    contractState: any,
+    contractState: ContractState,
     privateState: AccountPrivateState,
-    zswap: any
+    zswap: EncodedZswapLocalState
   ) {
     this.contract = contract;
     this.address = address;
     this.initialContractState = contractState;
-    this.contractState = contractState;
+    this.contractState = contractState.data;
     this.privateState = privateState;
     this.zswap = zswap;
   }
 
   /**
-   * A factory, because a constructor cannot await and `initialState` is async
-   * on compact-runtime 0.18.
-   */
-  /**
-   * **THE FOUNDING LEAF IS A SEPARATE THING FROM THE DEVICE THAT DEPLOYS, AND
-   * THE DEFAULT IS WHAT MAKES THAT INVISIBLE TO EVERY OTHER TEST.**
-   *
-   * The constructor takes the founding signer's leaf as a public argument and
-   * calls none of the deploying device's witnesses:
-   *
-   *   `founder`      the device whose private state the simulator carries on
-   *                  with, so every `create(x)` call site gets an account `x`
-   *                  can act on
-   *   `foundingLeaf` what is actually SEATED. Defaults to the founding signer's own
-   *                  leaf, which is what a real founder deploying for
-   *                  themselves would hand over
-   *
-   * **PASS THEM APART AND THE DEPLOYING DEVICE IS NOT A SIGNER**, which is the
-   * property that matters and which no test could express while the two were
-   * the same value by construction. `what-a-signer-is.test.ts` does exactly
-   * that.
-   *
-   * The constructor takes no threshold and sets `threshold = 1`, so every
-   * account this factory makes is one seat at one approval.
-   *
-   * Every later seat is an approved invitation the invitee carries out
-   * (`seatInvited`); `liveAccount` below does on the simulator exactly what a
-   * founder does on chain.
+   * A new account, one seat at one approval, acting as `founder`. `foundingLeaf` is what is seated: pass another
+   * device's leaf and the deploying device is not a signer. `address` is where it runs, a fresh one unless named.
    */
   static async create(
     founder: AccountPrivateState,
     foundingLeaf: Uint8Array = leafOfDevice(founder),
-    companyLabel: Uint8Array = COMPANY_LABEL
+    companyLabel: Uint8Array = COMPANY_LABEL,
+    firstPayKeyCommitment: Uint8Array = FIRST_PAY_KEY_COMMITMENT,
+    address: string = sampleContractAddress()
   ): Promise<AccountSimulator> {
     const contract = new Contract<AccountPrivateState>(witnesses);
     const { currentPrivateState, currentContractState, currentZswapLocalState } = await contract.initialState(
       createConstructorContext(founder, '0'.repeat(64)),
       foundingLeaf,
-      companyLabel
+      companyLabel,
+      firstPayKeyCommitment
     );
-    return new AccountSimulator(
-      contract,
-      sampleContractAddress(),
-      currentContractState,
-      currentPrivateState,
-      currentZswapLocalState
-    );
+    return new AccountSimulator(contract, address, currentContractState, currentPrivateState, currentZswapLocalState);
   }
 
   /**
-   * **AN ACCOUNT WITH `devices` SEATED AND THE THRESHOLD AT `threshold`, BUILT
-   * THE WAY A FOUNDER HAS TO BUILD ONE.**
-   *
-   * **IT IS NOT A SHORTCUT — IT IS THE REAL PATH.** Every
-   * seat after the first is `propose` of an invitation (which counts its
-   * raiser) → `approve` by each other approver → `seatInvited` by the invitee,
-   * and the threshold is raised at the end
-   * by the same steps through
-   * `setThreshold`. Every one of those goes through the compiled circuits with
-   * every assert live, which is the point of this simulator.
-   *
-   * **THE THRESHOLD IS RAISED LAST, AND THAT ORDER IS FORCED.** `setThreshold`
-   * asserts `!(signerLeaves.size() < newThreshold)`, so the seats must exist
-   * before the number can name them. Raising first is not a slower way to the
-   * same state, it is a refusal.
-   *
-   * `devices[0]` founds the account and its private state is what the returned
-   * simulator carries, so `sim.as(devices[0])` is not needed afterwards — which
-   * is what `create` did too.
+   * An account with `devices` seated through approved invitations and the threshold raised last, as a founder must:
+   * the contract refuses a threshold above the seat count. Acts as `devices[0]`, who founds it, at `address` if named.
    */
   static async liveAccount(
     devices: AccountPrivateState[],
-    threshold: bigint = BigInt(devices.length)
+    threshold = BigInt(devices.length),
+    address?: string
   ): Promise<AccountSimulator> {
     if (devices.length < 1) throw new Error('an account needs a founding signer');
     if (threshold < 1n || threshold > BigInt(devices.length)) {
@@ -384,7 +401,7 @@ export class AccountSimulator {
           'the contract refuses a threshold above the seat count'
       );
     }
-    const sim = await AccountSimulator.create(devices[0]!);
+    const sim = await AccountSimulator.create(devices[0]!, undefined, undefined, undefined, address);
     for (let i = 1; i < devices.length; i++) {
       await sim.seatSigner(devices[i]!, devices.slice(0, i), 300 + i);
     }
@@ -394,15 +411,8 @@ export class AccountSimulator {
   }
 
   /**
-   * Seats `who` through the approved path, with `approvers` (who must already
-   * be seated) voting: the first raises the invitation, which counts as their
-   * approval, the rest approve, and `who` takes the seat with `seatInvited`
-   * from the address it was invited at. `seed` picks the proposal's salt. The
-   * simulator is left acting as the raiser it was before the seat.
-   *
-   * The raising device and the invitee must carry the same proposal salt:
-   * `propose` commits to it and `seatInvited` recomputes the proposal's id
-   * from the witness. The salt travels to the invitee with the invitation.
+   * Seats `who` by an invitation the first of `approvers` raises and the rest approve; `who` carries the raise's salt,
+   * as an invitee does, since `seatInvited` recomputes the proposal's id from it. Left acting as the raiser.
    */
   async seatSigner(
     who: AccountPrivateState,
@@ -423,10 +433,8 @@ export class AccountSimulator {
   }
 
   /**
-   * Seats, by invitation, the device holding `secrets` — keys the product made
-   * and wrote down — and refuses unless the leaf the chain seated is `leaf`, the
-   * leaf the product wrote for that seat. A product that derived its leaf
-   * differently from the contract is caught here, before anything else runs.
+   * Seats, by invitation, the device holding the keys the product wrote down, and refuses unless the chain seated
+   * `leaf`, the leaf the product wrote for them.
    */
   async seatWrittenLeaf(
     secrets: { signingSecret: string; blinding: string; scope: string },
@@ -448,11 +456,7 @@ export class AccountSimulator {
     return id;
   }
 
-  /**
-   * Moves the threshold through the approved path, with `approvers` voting.
-   *
-   * Same salt discipline as `seatSigner`, against `setThresholdPayload`.
-   */
+  /** Moves the threshold through an approved round, with `approvers` voting. */
   async raiseThreshold(newThreshold: bigint, approvers: AccountPrivateState[], seed = 381): Promise<Uint8Array> {
     const c = change(0n, seed);
     const payload = pureCircuits.setThresholdPayload(newThreshold);
@@ -465,46 +469,27 @@ export class AccountSimulator {
   }
 
   /**
-   * THE BLOCK TIME THIS SIMULATOR IS RUNNING AT, in seconds since the Unix
-   * epoch.
-   *
-   * A run's payments assert they fall inside an approved window, so a test that
-   * could not move the clock could only ever test "now" — and the two failures
-   * that matter, paying before a window opens and after it closes, would be
-   * untestable. `createCircuitContext` takes the time as its ninth argument and
-   * the runtime stores it as `secondsSinceEpoch`, so SECONDS is the unit here;
-   * passing milliseconds would put every test in the year 56000 and every
-   * window assert would pass for the wrong reason.
-   *
-   * **THE DEFAULT IS A FIXED INSTANT, NOT THE WALL CLOCK.** A simulator
-   * that reads `Date.now()` makes every test that touches a window depend on
-   * when it happens to run, and a test near a window boundary is then a coin
-   * flip — which presents as flakiness and trains whoever runs the suite to
-   * re-run rather than to look. Nothing here is measuring real time, so nothing
-   * here should read a real clock.
-   *
-   * 2027-01-15T08:00:00Z, chosen only for being far from any boundary a test
-   * picks and stable forever.
+   * The simulated block time, in seconds as the runtime counts it (milliseconds would pass every window assert). A
+   * fixed instant, not the wall clock, so no test near a window's edge depends on when it runs.
    */
   blockTime = 1_800_000_000;
 
   /**
-   * The effects of the last call that succeeded: what it claimed, received, sent
-   * and minted. **This simulator does not run the network's balancing check**, so a
-   * receipt the account receives with nothing minted behind it is accepted here;
-   * a test that means to show the refusal reads these effects, or builds the
-   * transaction (`a-payment-needs-a-vaults-receipt.test.ts`).
+   * The effects of the last call that succeeded. No balancing check runs here, so a test that means to show a refusal
+   * reads these.
    */
-  lastEffects: any = undefined;
+  get lastEffects(): Effects {
+    if (this.effects === undefined) throw new Error('no call has succeeded on this account yet');
+    return this.effects;
+  }
+  private effects: Effects | undefined;
 
-  /**
-   * The last call that succeeded, as the runtime recorded it for proving: the
-   * operations it ran on the account's state (`publicTranscript`), the state it
-   * started from, its inputs and outputs. A test builds the ledger's own
-   * transaction from it (`transactionOfCalls`) to read the call back out of its
-   * bytes.
-   */
-  lastCall: any = undefined;
+  /** The last call that succeeded, as the runtime recorded it for proving; `transactionOfCalls` builds on it. */
+  get lastCall(): CallProofData {
+    if (this.recorded === undefined) throw new Error('no call has succeeded on this account yet');
+    return this.recorded;
+  }
+  private recorded: CallProofData | undefined;
 
   /** Moves the simulated clock. Returns `this`, so it reads inline in a test. */
   at(secondsSinceEpoch: number | bigint): this {
@@ -512,48 +497,40 @@ export class AccountSimulator {
     return this;
   }
 
-  /** A context for one call. The circuit id is part of it, so it is per call. */
-  private contextFor(circuitId: string): CircuitContext<AccountPrivateState> {
-    return createCircuitContext<AccountPrivateState>({
+  /**
+   * A context for one call. The circuit id is part of it, so it is per call. `caller` is the contract making it, set
+   * as the runtime sets it for a callee; without one it is a person's own call.
+   */
+  private contextFor(circuitId: string, caller?: Uint8Array): CircuitContext<AccountPrivateState> {
+    const context = createCircuitContext<AccountPrivateState>({
       circuitId: circuitId,
-      contractAddress: this.address as never,
+      contractAddress: this.address,
       coinPublicKeyOrZswapState: this.zswap ?? '0'.repeat(64),
       contractState: this.contractState,
       privateState: this.privateState,
       time: this.blockTime
     });
+    if (caller) {
+      const query = context.callContext.currentQueryContext;
+      query.block = { ...query.block, caller: { tag: 'contract', address: toHex(caller) } };
+    }
+    return context;
   }
 
-  /**
-   * Becomes a different signer.
-   *
-   * Swapping the whole private state, not just the key, because on a real
-   * deployment each signer is a different device with its own everything. A
-   * simulator that shared state between "users" would quietly let a test pass
-   * that could not happen in production.
-   */
+  /** Becomes another signer's device: the whole private state, so no two signers share anything a device keeps. */
   as(state: AccountPrivateState) {
     this.privateState = state;
     return this;
   }
 
   get ledger(): Ledger {
-    return ledger(this.contractState.data ?? this.contractState);
+    return ledger(this.contractState);
   }
 
-  /**
-   * This account's state, in the shape a CROSS-CONTRACT CALL needs.
-   *
-   * A `ContractStateProvider` hands the runtime a `ContractState`, because the
-   * runtime asks it for `operation(circuitId)` to check the callee's deployed
-   * verifier key. The simulator otherwise carries the bare state value, which
-   * answers no such question — so this rewraps the current state into the
-   * initial `ContractState` rather than handing over something that looks
-   * close enough and fails inside the runtime.
-   */
-  get contractStateForCall(): unknown {
-    const cs: any = this.initialContractState;
-    cs.data = this.contractState.data ?? this.contractState;
+  /** This account's current state as a `ContractState`, which a cross-contract call asks for the callee's operations. */
+  get contractStateForCall(): ContractState {
+    const cs = this.initialContractState;
+    cs.data = this.contractState;
     return cs;
   }
 
@@ -566,14 +543,11 @@ export class AccountSimulator {
   }
 
   /**
-   * The state a cross-contract call is bound against, with this build's verifier key on every circuit a creation step
-   * that has landed installed, and none on the rest. A vault's call into its account binds only to an operation that
-   * carries a verifier key, which the chain's copy gets when the step installing it lands and a constructor's state
-   * does not; the keys are read from the build on disk, so a build without keys fails here, naming the missing file,
-   * rather than inside the call.
+   * The state a vault's call binds against: this build's verifier key on each circuit a landed creation step installed,
+   * as on the chain. Keys are read from disk, so a build without them fails here, naming the file.
    */
   private keyedForCall(keys: ReadonlyMap<string, Uint8Array>): ContractState {
-    const cs = this.contractStateForCall as ContractState;
+    const cs = this.contractStateForCall;
     for (const [circuit, key] of keys) {
       const op = new ContractOperation();
       if (this.installed(circuit)) op.verifierKey = key;
@@ -582,44 +556,32 @@ export class AccountSimulator {
     return cs;
   }
 
-  /**
-   * The account as it stands between its deploy and its second creation step: only the first step's circuits are
-   * installed, so a call to any other is refused, here and in a vault's call into it, as the chain refuses a call to
-   * an operation with no verifier key. `secondStepLands` installs the rest.
-   */
-  beforeSecondStep(): this {
-    this.stepsLanded = 1;
+  /** The account with only its first `steps` creation steps landed: a call to a circuit a later step installs is refused,
+   * directly or from a vault, as the chain refuses an operation with no verifier key. */
+  landedThrough(steps: number): this {
+    this.stepsLanded = steps;
     return this;
   }
 
-  /** The update inserting the second creation step's circuits lands. */
-  secondStepLands(): this {
-    this.stepsLanded = 2;
+  /** The account once its super admins have inserted the plug-ins. */
+  withPlugins(): this {
+    this.pluginsOn = true;
     return this;
   }
 
-  /** Whether a creation step that has landed installed this circuit. */
+  /** Whether a creation step that has landed, or the plug-ins once on, installed this circuit. */
   private installed(circuit: string): boolean {
+    if ((PLUGIN_CIRCUITS as readonly string[]).includes(circuit)) return this.pluginsOn;
     const step = creationStepOf(circuit);
     return step !== null && step <= this.stepsLanded;
   }
 
   /**
-   * Takes back what a CROSS-CONTRACT CALL wrote to this account.
-   *
-   * A vault's `payout` calls `recordPayment`, and the account's write happens
-   * inside the vault's circuit context. On chain that write is committed by the
-   * transaction; here it sits in `queryContexts[<account address>]` and the
-   * simulator knows nothing about it until this is called.
-   *
-   * **Without it a test can pay the same payee twice and see it succeed** —
-   * not because the contract allows it, but because the second call is judged
-   * against an account that never saw the first. That is exactly the wrong
-   * thing for a simulator to be lenient about, so it is a named step rather
-   * than automatic: a test that means to carry the account forward says so.
+   * Takes on what a vault's call wrote to this account inside the vault's context. A named step, not automatic: without
+   * it a second payment is judged against an account that never saw the first.
    */
-  adoptFromCall(context: any): void {
-    const qc = context?.queryContexts?.[this.address as never];
+  adoptFromCall(context: Pick<CircuitContext, 'queryContexts'>): void {
+    const qc = context.queryContexts[this.address];
     if (!qc) throw new Error('that call did not touch this account');
     this.contractState = qc.state;
   }
@@ -635,8 +597,6 @@ export class AccountSimulator {
 
   /** What actually goes in the tree: the blinded commitment. */
   leafOf(state: AccountPrivateState): Uint8Array {
-    // A signer's leaf never moves: a removal clears one slot, so a leaf is the
-    // same value for the life of the signer.
     return leafOfDevice(state);
   }
 
@@ -644,7 +604,7 @@ export class AccountSimulator {
   slotOf(state: AccountPrivateState): bigint {
     const path = this.ledger.signers.findPathForLeaf(this.leafOf(state));
     if (!path) throw new Error('not a signer');
-    return pureCircuits.slotOf(path as never);
+    return pureCircuits.slotOf(path);
   }
 
   /** Which asset a change commitment names, for this account. */
@@ -652,63 +612,49 @@ export class AccountSimulator {
     return pureCircuits.assetKeyOf(asset, state.assetBlinding);
   }
 
-  /**
-   * What the chain will call a proposal over this payload, under this salt.
-   *
-   * From the contract's own `proposalIdOf`, not recomputed here — a test that
-   * derived the id a second way would pass while agreeing with itself rather
-   * than with the contract.
-   */
+  /** The id the chain gives a proposal over this payload under this salt, from the contract's own `proposalIdOf`. */
   proposalId(payloadHash: Uint8Array, salt: Uint8Array, vault: Uint8Array = NO_VAULT): Uint8Array {
     return pureCircuits.proposalIdOf(payloadHash, vault, salt);
   }
 
   /** How many approvals a given proposal has on chain. */
   approvalsFor(id: Uint8Array): bigint {
-    return this.ledger.approvalCounts.member(id) ? this.ledger.approvalCounts.lookup(id) : -1n;
+    return this.ledger.approvalCounts.member(id) ? this.ledger.approvalCounts.lookup(id).read() : -1n;
   }
 
-  /** Is this proposal open? Presence IS the answer. */
+  /** Whether this proposal is open. */
   isOpen(id: Uint8Array): boolean {
-    return this.ledger.openProposals.member(id);
+    return this.ledger.proposals.member(id);
   }
 
   /** Captures a membership path now, to replay after the tree has moved on. */
   pathFor(state: AccountPrivateState): SignerPath {
     const found = this.ledger.signers.findPathForLeaf(this.leafOf(state));
     if (!found) throw new Error('not a signer');
-    return found as unknown as SignerPath;
+    return found;
   }
 
   /**
-   * A device that answers every path request with `path`, honestly or not.
-   *
-   * This is how a test plays a caller who is NOT using our client — which is
-   * the only caller the contract's path-binding asserts exist for. An honest
-   * witness cannot produce a wrong path, so without this the asserts are
-   * unreachable and a mutation deleting them survives.
+   * A device that answers every path request with `path`, honestly or not: the caller the contract's path asserts exist
+   * for, whom an honest witness can never play.
    */
   dishonest(state: AccountPrivateState, path: SignerPath): AccountPrivateState {
     return { ...state, pinnedPath: path, pinAnyLeaf: true };
   }
 
-  /**
-   * Runs one circuit and carries its effects forward.
-   *
-   * A failing circuit must leave nothing behind — an assert that fires on chain
-   * does not half-apply — so state is only adopted once the call has returned.
-   */
+  /** Runs one circuit and carries its effects forward only once it returns, as a failed call on chain applies nothing. */
   private async run<T>(
     circuitId: string,
-    fn: (ctx: CircuitContext<AccountPrivateState>) => Promise<{ context: any; result: T }>
+    fn: (ctx: CircuitContext<AccountPrivateState>) => Promise<CircuitResults<AccountPrivateState, T>>,
+    caller?: Uint8Array
   ): Promise<T> {
     if (!this.installed(circuitId)) {
       throw new Error(`${circuitId} is not installed on this account: the creation step that adds it has not landed`);
     }
-    const out = await fn(this.contextFor(circuitId));
+    const out = await fn(this.contextFor(circuitId, caller));
     const call = out.context.callContext;
-    this.lastEffects = call.currentQueryContext.effects;
-    this.lastCall = out.context.callProofDataTrace?.at(-1);
+    this.effects = call.currentQueryContext.effects;
+    this.recorded = out.context.callProofDataTrace.at(-1);
     this.contractState = call.currentQueryContext.state;
     if (call.currentPrivateState !== undefined) this.privateState = call.currentPrivateState;
     if (call.currentZswapLocalState !== undefined) this.zswap = call.currentZswapLocalState;
@@ -716,23 +662,25 @@ export class AccountSimulator {
   }
 
   /**
-   * The invitee takes their seat, acting as `invitee`, which must carry the
-   * invitation (`invite`) and the proposal's salt. The simulator is left acting
-   * as the invitee.
-   *
-   * `newThreshold` is the threshold the invitation names, which the seat sets
-   * once it is taken; 0, the default, keeps the threshold in force.
-   *
-   * `intoVacatedSlot` defaults to false — append into a fresh slot — because
-   * that is what an account does until somebody leaves. Pass true to take a
-   * slot a removal freed. The two are separate operations because the signer
-   * tree is sparse and a never-written slot has no path to prove anything
-   * about.
+   * The invitee, carrying its invitation and the raise's salt, takes a fresh slot or, with `intoVacatedSlot`, one a
+   * removal freed; `newThreshold` 0 keeps the threshold in force. Left acting as the invitee.
    */
-  seatInvited(proposal: Uint8Array, invitee: AccountPrivateState, intoVacatedSlot = false, newThreshold = 0n) {
+  seatInvited(
+    proposal: Uint8Array,
+    invitee: AccountPrivateState,
+    intoVacatedSlot = false,
+    newThreshold = 0n,
+    sealingKey: Uint8Array = AN_INVITEES_SEALING_KEY
+  ) {
     this.as(invitee);
     return this.run('seatInvited', (c) =>
-      this.contract.impureCircuits.seatInvited(c, proposal, intoVacatedSlot, newThreshold)
+      this.contract.impureCircuits.seatInvited(
+        c,
+        proposal,
+        intoVacatedSlot,
+        newThreshold,
+        cellsOf(sealingKey, SEALING_KEY_BYTES)
+      )
     );
   }
 
@@ -744,35 +692,42 @@ export class AccountSimulator {
   /** Which slots currently hold the vacancy marker, lowest first. */
   vacatedSlots(): bigint[] {
     const out: bigint[] = [];
-    let path = this.ledger.signers.findPathForLeaf(this.vacant);
-    if (path) out.push(pureCircuits.slotOf(path as never));
+    const path = this.ledger.signers.findPathForLeaf(this.vacant);
+    if (path) out.push(pureCircuits.slotOf(path));
     return out;
   }
 
-  /**
-   * Removes a signer by clearing their one slot and keeps the threshold in
-   * force: `removeSignerAndSetThreshold` naming 0, under a proposal raised on
-   * `removeAndSetThresholdPayload(removedLeaf, 0)` (`removalPayloadFor`).
-   */
-  removeSigner(removedLeaf: Uint8Array, proposal: Uint8Array) {
-    return this.removeSignerAndSetThreshold(removedLeaf, 0n, proposal);
+  /** Removes a signer and keeps the threshold in force, under a proposal over `removalPayloadFor(removedLeaf)`. */
+  removeSigner(removedLeaf: Uint8Array, proposal: Uint8Array, retirement: Uint8Array = A_RETIREMENT) {
+    return this.removeSignerAndSetThreshold(removedLeaf, 0n, proposal, retirement);
   }
 
   /** Removes one signer and sets the threshold (0 keeps the one in force), under one approved proposal. */
-  removeSignerAndSetThreshold(removedLeaf: Uint8Array, newThreshold: bigint, proposal: Uint8Array) {
+  removeSignerAndSetThreshold(
+    removedLeaf: Uint8Array,
+    newThreshold: bigint,
+    proposal: Uint8Array,
+    retirement: Uint8Array = A_RETIREMENT
+  ) {
     return this.run('removeSignerAndSetThreshold', (c) =>
-      this.contract.impureCircuits.removeSignerAndSetThreshold(c, removedLeaf, newThreshold, proposal)
+      this.contract.impureCircuits.removeSignerAndSetThreshold(c, removedLeaf, newThreshold, retirement, proposal)
     );
+  }
+
+  /** The retirement digest the chain recorded for a leaf's removal, or undefined while none is recorded. */
+  retirementOf(leaf: Uint8Array): Uint8Array | undefined {
+    const at = pureCircuits.retiredSeatKeyOf(leaf);
+    return this.ledger.signerRoles.member(at) ? this.ledger.signerRoles.lookup(at) : undefined;
   }
 
   /** A proposal's hold as the chain holds it, or undefined when it has none. */
   holdOf(proposal: Uint8Array): { needed: bigint; withdrawKey: Uint8Array; removals: bigint } | undefined {
-    return this.ledger.proposalHolds.member(proposal) ? this.ledger.proposalHolds.lookup(proposal) : undefined;
+    return this.proposalRecord(proposal);
   }
 
   /** How many signers this account has removed, as the chain holds it. */
   removals(): bigint {
-    return this.ledger.proposalHolds.lookup(pureCircuits.removalCountKey()).removals;
+    return this.ledger.removals;
   }
 
   /** The company label the account was created with, as the chain holds it. */
@@ -780,18 +735,42 @@ export class AccountSimulator {
     return this.ledger.signerRoles.lookup(pureCircuits.companyLabelKey());
   }
 
-  /**
-   * Seals the pay-record key to the calling signer. The first call also writes
-   * the account's commitment to the key, under the approved round `proposal`.
-   */
-  sealPayKey(wrap: Uint8Array[], commitment: Uint8Array, proposal: Uint8Array = ZERO_32) {
-    return this.run('sealPayKey', (c) => this.contract.impureCircuits.sealPayKey(c, wrap, commitment, proposal));
+  /** Publishes the caller's sealing key, or seals the newest pay key to `recipient`, or both, in one call. */
+  sealToSeat(seal: { sealingKey?: Uint8Array; recipient?: Uint8Array; wrap?: Uint8Array }) {
+    return this.run('sealToSeat', (c) =>
+      this.contract.impureCircuits.sealToSeat(
+        c,
+        maybeCellsOf(seal.sealingKey ?? null, SEALING_KEY_BYTES),
+        seal.recipient ?? ZERO_32,
+        maybeCellsOf(seal.wrap ?? null, SEALED_KEY_BYTES)
+      )
+    );
   }
 
-  /** The account's commitment to its pay-record key, as the chain holds it, or undefined. */
-  payKeyCommitment(): Uint8Array | undefined {
-    const at = pureCircuits.payKeyCommitmentKey();
-    return this.ledger.signerRoles.member(at) ? this.ledger.signerRoles.lookup(at) : undefined;
+  /** Starts the next pay-key epoch under the approved `proposal`; the caller's device holds the new key. */
+  rotateCompanyKeys(commitment: Uint8Array, proposal: Uint8Array) {
+    return this.run('rotateCompanyKeys', (c) =>
+      this.contract.impureCircuits.rotateCompanyKeys(c, commitment, proposal)
+    );
+  }
+
+  /** A seat's published sealing key, as the chain holds it, or undefined. */
+  sealingKeyOf(leaf: Uint8Array): Uint8Array | undefined {
+    const keys = this.ledger.sealingKeys;
+    return keys.member(leaf) ? bytesOfCells(keys.lookup(leaf), SEALING_KEY_BYTES) : undefined;
+  }
+
+  /** Every wrap sealed to a seat, keyed by its writer, as the chain holds them. */
+  wrapsTo(leaf: Uint8Array): Map<string, Uint8Array> {
+    if (!this.ledger.seatWraps.member(leaf)) return new Map();
+    return new Map(
+      [...this.ledger.seatWraps.lookup(leaf)].map(([w, wrap]) => [toHex(w), bytesOfCells(wrap, SEALED_KEY_BYTES)])
+    );
+  }
+
+  /** One pay-key epoch as the chain holds it, or undefined. */
+  payKeyEpoch(epoch: bigint): { commitment: Uint8Array; earlier: Uint8Array } | undefined {
+    return this.ledger.payKeyEpochs.member(epoch) ? this.ledger.payKeyEpochs.lookup(epoch) : undefined;
   }
 
   /** The account's own address as the circuits read it (`kernel.self().bytes`). */
@@ -802,14 +781,6 @@ export class AccountSimulator {
         .match(/../g)!
         .map((b) => parseInt(b, 16))
     );
-  }
-
-  /** The four entries of one signer's sealed copy, as the chain holds them, or undefined. */
-  sealedPayKeyOf(state: AccountPrivateState): Uint8Array[] | undefined {
-    const self = this.selfBytes();
-    const keys = [0n, 1n, 2n, 3n].map((i) => pureCircuits.payKeyWrapKeyOf(self, state.secretKey, i));
-    if (!this.ledger.signerRoles.member(keys[0]!)) return undefined;
-    return keys.map((k) => this.ledger.signerRoles.lookup(k));
   }
 
   /** How many entries the account's shared map holds. */
@@ -853,9 +824,8 @@ export class AccountSimulator {
   }
 
   /**
-   * Carries out an approved recovery of the record anchor: on from `previous`, by one batch resuming
-   * from `resumesFrom`, before `latest`, after the recovery whose head is `lastRecovery` (the chain's
-   * by default), under `proposal`. The device carries the salt the recovery was raised with.
+   * Carries out an approved recovery of the record anchor, from `previous` by one batch resuming from `resumesFrom`;
+   * the acting device carries the salt the recovery was raised with.
    */
   recoverAnchor(
     previous: Uint8Array,
@@ -882,21 +852,19 @@ export class AccountSimulator {
   }
 
   /**
-   * Raises a recovery of the record anchor resuming from `resumesFrom`, to be carried out before
-   * `latest` (an hour after the block time by default), after the recovery whose head is
-   * `lastRecovery` (the latest carried out, as the chain holds it now, by default), and has
-   * `approvers` approve it (the first by raising it); returns its identity, its latest time, the head of the recovery it
-   * follows and the change its raiser's device carries, which carrying it out needs.
+   * Raises a recovery of the record anchor resuming from `resumesFrom` with `batch`, due by `latest`, and has `approvers`
+   * approve it; returns what carrying it out needs.
    */
   async approvedRecovery(
     resumesFrom: Uint8Array,
+    batch: Uint8Array,
     approvers: AccountPrivateState[],
     seed = 461,
     latest = BigInt(this.blockTime + 3600),
     lastRecovery = this.lastRecovery()
   ): Promise<{ id: Uint8Array; c: Change; latest: bigint; lastRecovery: Uint8Array }> {
     const c = change(0n, seed);
-    const payload = pureCircuits.recoverAnchorPayload(resumesFrom, latest, lastRecovery);
+    const payload = pureCircuits.recoverAnchorPayload(resumesFrom, latest, lastRecovery, batch);
     await this.as(this.applying(approvers[0]!, c)).propose(payload);
     const id = this.proposalId(payload, c.salt);
     for (const a of approvers.slice(1)) await this.as(a).approve(id);
@@ -913,9 +881,21 @@ export class AccountSimulator {
    * simulator's clock when the raise is made, the window a device gives a raise it writes down.
    */
   propose(payloadHash: Uint8Array, vault: Uint8Array = NO_VAULT, deadline: bigint = this.aDayFromNow()) {
-    /* The opaque path of the merged `propose`: `isRun` false, run parts zero. */
+    /* Not a run: `isRun` false, the run parts zero. */
     return this.run('propose', (c) =>
-      this.contract.impureCircuits.propose(c, payloadHash, ZERO_32, 0n, 0n, 0n, 0n, false, vault, deadline)
+      this.contract.impureCircuits.propose(
+        c,
+        payloadHash,
+        ZERO_32,
+        0n,
+        0n,
+        0n,
+        0n,
+        false,
+        vault,
+        deadline,
+        this.raiseHead()
+      )
     );
   }
 
@@ -925,8 +905,13 @@ export class AccountSimulator {
    */
   proposeCompanyChange(payloadHash: Uint8Array, deadline: bigint = this.aDayFromNow()) {
     return this.run('proposeCompanyChange', (c) =>
-      this.contract.impureCircuits.proposeCompanyChange(c, payloadHash, deadline)
+      this.contract.impureCircuits.proposeCompanyChange(c, payloadHash, deadline, this.raiseHead())
     );
+  }
+
+  /** The record anchor's head a raiser reads and passes with its raise, or zero bytes before the first anchor. */
+  raiseHead(): Uint8Array {
+    return this.anchorHead() ?? ZERO_32;
   }
 
   /** A day after the simulated clock, in seconds: the default deadline of a raise. */
@@ -935,97 +920,51 @@ export class AccountSimulator {
   }
 
   /**
-   * What a vault calls to pay ONE PAYEE of an approved run, with its receipt.
-   *
-   * **Every argument, and not one witness.** A cross-contract callee is
-   * proved by whoever built the transaction, and the vault does not hold this
-   * account's private state. That is also what makes the tests here honest —
-   * a wrong salt, a wrong nonce or somebody else's path is handed over
-   * directly, rather than approximated by pretending to be a different device.
-   *
-   * `vault` is the vault the run names; `payingVault`, the contract whose receipt
-   * the account receives, defaults to it. They differ only on a company-wide run.
-   * **The receipt itself is not minted here**: this simulator has no balancing
-   * check, so the call succeeds as though the vault had minted it.
-   *
-   * `amount` and `asset` are what the payee's path in the run's sum tree carries;
-   * `required` is the approvals the run was raised with, zero when omitted.
+   * What a vault calls to pay one payee of an approved run, as the paying vault unless `caller` says otherwise: every
+   * part an argument, since the vault holds none of this account's private state.
    */
-  recordPaymentFromVault(args: {
-    proposal: Uint8Array;
-    vault: Uint8Array;
-    payingVault?: Uint8Array;
-    root: Uint8Array;
-    payees: bigint;
-    from: bigint;
-    until: bigint;
-    required?: bigint;
-    salt: Uint8Array;
-    details: Uint8Array;
-    nonce: Uint8Array;
-    amount: bigint;
-    asset: Uint8Array;
-    path: unknown;
-  }) {
-    return this.run('recordPaymentFromVault', (c) =>
-      this.contract.impureCircuits.recordPaymentFromVault(
-        c,
-        args.proposal,
-        args.vault,
-        args.payingVault ?? args.vault,
-        args.root,
-        args.payees,
-        args.from,
-        args.until,
-        args.required ?? 0n,
-        args.salt,
-        args.details,
-        args.nonce,
-        args.amount,
-        args.asset,
-        args.path as never
-      )
+  recordPaymentFromVault(args: VaultCallArgs & { amount: bigint }) {
+    return this.run(
+      'recordPaymentFromVault',
+      (c) =>
+        this.contract.impureCircuits.recordPaymentFromVault(
+          c,
+          termsOf(args),
+          args.payingVault ?? args.vault,
+          args.details,
+          args.nonce,
+          args.amount,
+          args.asset,
+          args.path
+        ),
+      callerOf(args)
     );
   }
 
-  /**
-   * What a vault calls to have ONE CHANGE that moves no money approved - its nonce
-   * secret, or a split of one note - with its receipt for a change. Every argument,
-   * as `recordPaymentFromVault` takes them; the leaf carries no amount, so no
-   * `amount` is passed. **The receipt is not minted here**, as above.
-   */
-  approveVaultChange(args: {
-    proposal: Uint8Array;
-    vault: Uint8Array;
-    payingVault?: Uint8Array;
-    root: Uint8Array;
-    payees: bigint;
-    from: bigint;
-    until: bigint;
-    required?: bigint;
-    salt: Uint8Array;
-    details: Uint8Array;
-    nonce: Uint8Array;
-    asset: Uint8Array;
-    path: unknown;
-  }) {
-    return this.run('approveVaultChange', (c) =>
-      this.contract.impureCircuits.approveVaultChange(
-        c,
-        args.proposal,
-        args.vault,
-        args.payingVault ?? args.vault,
-        args.root,
-        args.payees,
-        args.from,
-        args.until,
-        args.required ?? 0n,
-        args.salt,
-        args.details,
-        args.nonce,
-        args.asset,
-        args.path as never
-      )
+  /** The account's step for a batch, called on its own as the paying vault with the arguments its `batchPayout` hands it. */
+  recordBatchFromVault(...args: CallArguments<'recordBatchFromVault'>) {
+    return this.run(
+      'recordBatchFromVault',
+      (c) => this.contract.impureCircuits.recordBatchFromVault(c, ...args),
+      args[1]
+    );
+  }
+
+  /** What a vault calls to have one change that moves no money approved, its arguments as a payment's but the amount. */
+  approveVaultChange(args: VaultCallArgs) {
+    return this.run(
+      'approveVaultChange',
+      (c) =>
+        this.contract.impureCircuits.approveVaultChange(
+          c,
+          termsOf(args),
+          args.payingVault ?? args.vault,
+          args.details,
+          args.nonce,
+          args.asset,
+          args.path
+        ),
+      callerOf(args)
     );
   }
 
@@ -1061,14 +1000,7 @@ export class AccountSimulator {
     return this.run('clearRun', (c) =>
       this.contract.impureCircuits.clearRun(
         c,
-        args.proposal,
-        args.vault,
-        args.root,
-        args.payees,
-        args.from,
-        args.until,
-        args.required ?? 0n,
-        args.salt,
+        termsOf(args),
         args.top,
         args.total,
         args.period,
@@ -1082,16 +1014,12 @@ export class AccountSimulator {
     return this.ledger.signerRoles.member(key) ? this.ledger.signerRoles.lookup(key) : undefined;
   }
 
-  /** The change commitment an open proposal holds, or undefined: a cleared run holds the cleared mark. */
+  /** The change commitment an open proposal holds, or undefined. */
   openChange(proposal: Uint8Array): Uint8Array | undefined {
-    return this.ledger.openProposals.member(proposal) ? this.ledger.openProposals.lookup(proposal) : undefined;
+    return this.ledger.proposals.member(proposal) ? this.ledger.proposals.lookup(proposal).change : undefined;
   }
 
-  /**
-   * Adopts `vault` through the approved path, with `approvers` voting: the only way
-   * a contract becomes one this account accepts a payment from. Does nothing for a
-   * vault already adopted.
-   */
+  /** Adopts `vault` through an approved round, with `approvers` voting; does nothing for a vault already adopted. */
   async adoptVault(vault: Uint8Array, approvers: AccountPrivateState[], seed = 391): Promise<void> {
     if (this.ledger.vaults.member(vault)) return;
     const c = change(0n, seed);
@@ -1106,10 +1034,47 @@ export class AccountSimulator {
   }
 
   /**
-   * Raises a payroll run with its window. An OMITTED `vault` defaults to
-   * `NO_VAULT` DELIBERATELY, and `payout-runs.test.ts:698` is the case that
-   * walks it.
+   * A run of one leaf per amount on `vault`, raised by `raiser` and approved by `approver`; returns its identity and the
+   * account's side of a payment, or a change, at leaf `i`, as its vault would make it.
    */
+  async approvedRun(a: {
+    vault: Uint8Array;
+    seed: number;
+    raiser: AccountPrivateState;
+    approver: AccountPrivateState;
+    opensAt: bigint;
+    closesAt: bigint;
+    amounts?: bigint[];
+  }) {
+    const amounts = a.amounts ?? [TEST_AMOUNT, TEST_AMOUNT];
+    const c = change(0n, a.seed);
+    const fill = (n: number) => toHex(new Uint8Array(32).fill(n));
+    const leaves = amounts.map((_, i) => ({ details: fill(a.seed + i), nonce: fill(a.seed + 50 + i) }));
+    const tree = payoutTreeOf(leaves, amounts);
+    const root = fromHex(tree.root);
+    const window = { from: a.opensAt, until: a.closesAt };
+    await this.as(this.applying(a.raiser, c)).proposeRun({ root, payees: tree.payees, ...window, vault: a.vault });
+    const id = this.proposalId(pureCircuits.runPayload(root, tree.payees, a.opensAt, a.closesAt, 0n), c.salt, a.vault);
+    await this.as(this.applying(a.approver, c)).approve(id);
+    const args = (i: number) => ({
+      proposal: id,
+      vault: a.vault,
+      root,
+      payees: tree.payees,
+      ...window,
+      salt: c.salt,
+      details: fromHex(leaves[i]!.details),
+      nonce: fromHex(leaves[i]!.nonce),
+      ...sumArgsOf(tree, i)
+    });
+    return {
+      id,
+      pay: (i: number) => this.as(this.applying(a.raiser, c)).recordPaymentFromVault(args(i)),
+      changeAt: (i: number) => this.as(this.applying(a.raiser, c)).approveVaultChange(args(i))
+    };
+  }
+
+  /** Raises a payroll run with its window; with no `vault` it names none, a case a test walks. */
   proposeRun(args: {
     root: Uint8Array;
     payees: bigint;
@@ -1120,7 +1085,7 @@ export class AccountSimulator {
     /** The block time from which the raise is refused; omitted, a day after the simulated clock. */
     deadline?: bigint;
   }) {
-    /* The run path of the merged `propose`: `isRun` true, opaque hash zero. */
+    /* A run: `isRun` true, the opaque hash zero. */
     return this.run('propose', (c) =>
       this.contract.impureCircuits.propose(
         c,
@@ -1132,36 +1097,47 @@ export class AccountSimulator {
         args.required ?? 0n,
         true,
         args.vault ?? NO_VAULT,
-        args.deadline ?? this.aDayFromNow()
+        args.deadline ?? this.aDayFromNow(),
+        this.raiseHead()
       )
     );
   }
 
-  /** Sweeps a run whose window has closed. Permissionless by design. */
-  closeExpiredRun(proposal: Uint8Array) {
-    return this.run('closeExpiredRun', (c) => this.contract.impureCircuits.closeExpiredRun(c, proposal));
+  /** Carries the signers' approved grant to a helper; a plug-in, so the account must have its plug-ins on. */
+  grantHelper(...args: CallArguments<'grantHelper'>) {
+    return this.run('grantHelper', (c) => this.contract.impureCircuits.grantHelper(c, ...args));
   }
 
-  /**
-   * A run's approved window, or undefined if that id is not a run.
-   *
-   * The account holds no counter of outstanding payees, so "how far along is
-   * this run" is answered from `movements` by `runStatus`, not from the
-   * account. See `run-status.ts`.
-   */
+  /** Raises and approves a run under a grant, as its helper; a plug-in. */
+  raiseRunByGrant(...args: CallArguments<'raiseRunByGrant'>) {
+    return this.run('raiseRunByGrant', (c) => this.contract.impureCircuits.raiseRunByGrant(c, ...args));
+  }
+
+  /** Ends a helper's grant, as any one signer; a plug-in. */
+  revokeGrant(helper: Uint8Array) {
+    return this.run('revokeGrant', (c) => this.contract.impureCircuits.revokeGrant(c, helper));
+  }
+
+  /** What the account keeps under a grant's key, or undefined. */
+  grantEntry(key: Uint8Array): Uint8Array | undefined {
+    return this.ledger.helperGrants.member(key) ? this.ledger.helperGrants.lookup(key) : undefined;
+  }
+
+  /** The record of an open proposal, or undefined. */
+  proposalRecord(proposal: Uint8Array) {
+    return this.ledger.proposals.member(proposal) ? this.ledger.proposals.lookup(proposal) : undefined;
+  }
+
+  /** Closes a proposal nothing can carry any longer; anyone may. */
+  closeDeadProposal(proposal: Uint8Array) {
+    return this.run('closeDeadProposal', (c) => this.contract.impureCircuits.closeDeadProposal(c, proposal));
+  }
+
+  /** A run's approved window, or undefined if that id is not a run. */
   runWindow(proposal: Uint8Array): { from: bigint; until: bigint } | undefined {
-    /*
-     * ONE MAP, NOT TWO. `runStart` and `runEnd` were two fields; `runWindow`
-     * holds an `{ opensAt, closesAt }` record per run, and a governance
-     * proposal still has NO ROW AT ALL rather than a pair of zeros — which is
-     * the property `cancel` and `closeExpiredRun` rest on, so this keeps
-     * answering `undefined` for one.
-     */
-    const key = Buffer.from(proposal).toString('hex');
-    for (const [k, v] of this.ledger.runWindow) {
-      if (Buffer.from(k).toString('hex') === key) return { from: v.opensAt, until: v.closesAt };
-    }
-    return undefined;
+    if (!this.ledger.proposalState.member(proposal)) return undefined;
+    const { window } = this.ledger.proposals.lookup(proposal);
+    return { from: window.opensAt, until: window.closesAt };
   }
 
   setVaultThreshold(vault: Uint8Array, newThreshold: bigint, proposal: Uint8Array) {
@@ -1170,28 +1146,33 @@ export class AccountSimulator {
     );
   }
 
-  /**
-   * Declares a vault to be this company's, through an approved round.
-   *
-   * Retiring is `retireVault` below.
-   */
+  /** Declares a vault to be this company's, through an approved round. */
   adopt(vault: Uint8Array, proposal: Uint8Array) {
     return this.run('adopt', (c) => this.contract.impureCircuits.adopt(c, vault, proposal));
   }
 
-  /**
-   * The account's half of retiring a vault, called directly with an approved
-   * retire proposal and its salt. On the chain it needs the vault's retirement
-   * receipt in the same transaction, which only the vault's `retire` mints, after
-   * marking itself retired; this simulator runs no balancing check, so here the
-   * call stands for the account's half alone
-   * (`a-payment-needs-a-vaults-receipt.test.ts` builds the real transaction).
-   */
-  retireVault(proposal: Uint8Array, vault: Uint8Array, salt: Uint8Array) {
-    return this.run('retireVault', (c) => this.contract.impureCircuits.retireVault(c, proposal, vault, salt));
+  /** The account's half of a vault change (`kind`, naming `subject`) under an approved proposal and its salt, called as that vault. */
+  vaultGovernance(
+    proposal: Uint8Array,
+    vault: Uint8Array,
+    kind: VaultChange,
+    subject: Uint8Array,
+    salt: Uint8Array,
+    caller: Uint8Array | null = vault
+  ) {
+    return this.run(
+      'vaultGovernance',
+      (c) => this.contract.impureCircuits.vaultGovernance(c, proposal, vault, kind, subject, salt),
+      caller ?? undefined
+    );
   }
 
-  /** Which vaults this account has adopted, as the chain holds them. */
+  /** The account's half of retiring a vault, under an approved retire proposal and its salt, called as that vault. */
+  retireVault(proposal: Uint8Array, vault: Uint8Array, salt: Uint8Array, caller: Uint8Array | null = vault) {
+    return this.vaultGovernance(proposal, vault, VaultChange.retire, new Uint8Array(32), salt, caller);
+  }
+
+  /** Whether this account has adopted `vault`, as the chain holds it. */
   adopted(vault: Uint8Array): boolean {
     return this.ledger.vaults.member(vault);
   }
@@ -1207,14 +1188,31 @@ export class AccountSimulator {
     return this.run('holdRun', (c) => this.contract.impureCircuits.holdRun(c, proposal));
   }
 
+  /** Pulls the brake as the acting device, on the hold right it has on `vault`, until `until`. */
+  pullBrake(vault: Uint8Array, until: bigint) {
+    return this.run('pullBrake', (c) => this.contract.impureCircuits.pullBrake(c, vault, until));
+  }
+
+  /** Lifts the brake as the acting device, which must be the seat that pulled it. */
+  liftBrake() {
+    return this.run('liftBrake', (c) => this.contract.impureCircuits.liftBrake(c));
+  }
+
+  /** Lifts the brake (`until` 0) or extends it, under an approved proposal over `setBrakePayload`. */
+  setBrake(until: bigint, proposal: Uint8Array) {
+    return this.run('setBrake', (c) => this.contract.impureCircuits.setBrake(c, until, proposal));
+  }
+
   /** Releases a held run: at once for the signer who held it, otherwise one agreement more. */
   releaseHold(proposal: Uint8Array) {
     return this.run('releaseHold', (c) => this.contract.impureCircuits.releaseHold(c, proposal));
   }
 
   /** Replaces `oldLeaf` with `newLeaf` in its slot under an approved proposal over `reseatPayload`. */
-  reseatSigner(oldLeaf: Uint8Array, newLeaf: Uint8Array, proposal: Uint8Array) {
-    return this.run('reseatSigner', (c) => this.contract.impureCircuits.reseatSigner(c, oldLeaf, newLeaf, proposal));
+  reseatSigner(oldLeaf: Uint8Array, newLeaf: Uint8Array, proposal: Uint8Array, retirement: Uint8Array = A_RETIREMENT) {
+    return this.run('reseatSigner', (c) =>
+      this.contract.impureCircuits.reseatSigner(c, oldLeaf, newLeaf, retirement, proposal)
+    );
   }
 
   /** Sets the approvals a policy change needs, under an approved proposal over `setPolicyBarPayload`. */
@@ -1222,36 +1220,18 @@ export class AccountSimulator {
     return this.run('setPolicyBar', (c) => this.contract.impureCircuits.setPolicyBar(c, newBar, proposal));
   }
 
-  /** A run's hold as the chain holds it: who placed it, and how far its release has got. */
-  runHoldOf(proposal: Uint8Array):
-    | {
-        placedBy: Uint8Array;
-        releaseNeeded: bigint;
-        releaseApprovals: bigint;
-        releaseRemovals: bigint;
-      }
-    | undefined {
-    return this.ledger.proposalHolds.member(proposal) ? this.ledger.proposalHolds.lookup(proposal).runHold : undefined;
+  /** A run's hold as the chain holds it: who placed it, how far its release has got, and whether it is charged. */
+  runHoldOf(proposal: Uint8Array): RunState | undefined {
+    return this.ledger.proposalState.member(proposal) ? this.ledger.proposalState.lookup(proposal) : undefined;
   }
 
-  /**
-   * A device about to raise or recognise the change `c`.
-   *
-   * IT TOOK A `current: ShieldedView` AS ITS SECOND ARGUMENT and computed the
-   * `next` balance the way the circuit would check it. There is
-   * no balance, no `current`, no `next`. What a device carries into a call is
-   * which asset, how much, over which entries, under which proposal salt — and
-   * `changeCommitmentOf` binds all four.
-   *
-   * A fifth thing, `credited`, ADDED value on the way in for `credit`'s
-   * callers; that circuit and its callers are both gone.
-   */
   /** `who`'s device as the invitee: carrying `c`'s salt and the address it was invited at. */
   invited(who: AccountPrivateState, c: Change, invite: InvitedAddress = invitedAddressFor(who)): AccountPrivateState {
     return { ...this.applying(who, c), invite };
   }
 
-  applying(device: AccountPrivateState, c: Change) {
+  /** `device` about to raise or recognise the change `c`: its asset, amount, batch and salt. */
+  applying(device: AccountPrivateState, c: Change): AccountPrivateState {
     return {
       ...device,
       assetId: c.asset,
@@ -1263,17 +1243,13 @@ export class AccountSimulator {
 }
 
 /**
- * **A TRANSACTION AS THE LEDGER BUILDS ONE**, holding each call given in one
- * intent, in order: the call the simulator recorded (`lastCall`), its
- * operations split into their guaranteed and fallible parts by the ledger
- * itself, under `entryPoint`, at `address` (the call's own contract unless
- * another is named), then bound and serialised. Unproven, since no proof is made
- * here: it reads back with the `pre-proof` marker and the chain's `binding` one.
+ * The ledger's own unproven, bound transaction holding `calls` in one intent, in order, each recorded call split into
+ * its guaranteed and fallible parts by the ledger, at `address` (the call's own contract unless named).
  */
 export const transactionOfCalls = (
-  calls: ReadonlyArray<{ readonly call: any; readonly entryPoint: string; readonly address?: string }>
+  calls: readonly { readonly call: CallProofData; readonly entryPoint: string; readonly address?: string }[]
 ): Uint8Array => {
-  const L = LedgerV9 as any;
+  const L = LedgerV9;
   const params = L.LedgerParameters.initialParameters();
   let intent = L.Intent.new(new Date(1_900_000_000_000));
   for (const { call, entryPoint, address } of calls) {
@@ -1282,6 +1258,7 @@ export const transactionOfCalls = (
     context.block = qc.block;
     context.effects = qc.effects;
     const [parts] = L.partitionTranscripts([new L.PreTranscript(context, call.publicTranscript, undefined)], params);
+    if (parts === undefined) throw new Error(`the ledger split no transcript for the call to ${entryPoint}`);
     intent = intent.addCall(
       new L.ContractCallPrototype(
         address ?? call.contractAddress,

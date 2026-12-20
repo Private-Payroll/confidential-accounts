@@ -24,7 +24,10 @@ const TYPED_BY_SCRIPTS_CONFIG = ['scripts/**/*.ts', 'contracts/**/*.ts', 'vitest
 const TYPED_BY_WALLET_CONFIG = [
   'packages/identity/src/profile/registry-open.test.tsx',
   'packages/identity/src/profile/unlock.test.ts',
-  'contracts/test/a-run-is-raised-approved-and-paid-on-the-signers-devices.test.ts'
+  'contracts/test/a-run-is-raised-approved-and-paid-on-the-signers-devices.test.ts',
+  'contracts/test/a-run-on-the-signers-devices.test-support.ts',
+  'contracts/test/the-ledger-the-signers-devices-run-on.test-support.ts',
+  'contracts/test/the-wallets-own-actions-land-on-the-signers-devices.test.ts'
 ];
 // In no TypeScript configuration: linted without type information, so the promise rules do not reach them.
 const UNTYPED = ['**/*.mjs', 'packages/identity/vitest.config.ts'];
@@ -80,7 +83,7 @@ export default defineConfig(
     plugins: { 'simple-import-sort': simpleImportSort, 'unused-imports': unusedImports, comments, code },
     rules: {
       'code/no-version-literal': 'error',
-      'code/no-foreign-error-text': 'error',
+      'code/no-foreign-error-text': ['error', { contracts: `${root}/contracts/src` }],
       'comments/at-most-two-lines': 'error',
       'comments/no-dates-or-ids': 'error',
       'comments/disable-needs-reason': 'error',

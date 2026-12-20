@@ -126,22 +126,22 @@ jobs:
         include:
           - group: account
             about: the company account's real proofs
-            files: src/midnight/a-contracts-maintenance-authority-is-read-planned-and-refused.test.ts src/midnight/deferred-set.test.ts src/midnight/the-key-reaches-the-circuit.test.ts src/midnight/the-secret-comes-from-the-keyring.test.ts contracts/test/the-record-anchor-from-the-page.test.ts contracts/test/a-recovery-is-carried-out-on-the-chain.test.ts contracts/test/a-company-seats-its-signers-from-the-page.test.ts src/midnight/a-company-is-created-in-two-steps.test.ts contracts/test/a-company-born-held-from-the-browser.test.ts contracts/test/keys-on-disk.test.ts contracts/test/the-compiled-keys-are-the-keys-on-disk.test.ts contracts/test/a-company-before-its-second-step-lands.test.ts
+            files: src/midnight/a-contracts-maintenance-authority-is-read-planned-and-refused.test.ts src/midnight/deferred-set.test.ts contracts/test/the-record-anchor-from-the-page.test.ts contracts/test/a-recovery-is-carried-out-on-the-chain.test.ts contracts/test/a-company-seats-its-signers-from-the-page.test.ts src/midnight/a-company-is-created-in-three-steps.test.ts contracts/test/a-company-born-held-from-the-browser.test.ts contracts/test/keys-on-disk.test.ts contracts/test/the-compiled-keys-are-the-keys-on-disk.test.ts contracts/test/a-company-before-its-second-step-lands.test.ts contracts/test/a-run-under-a-grant-is-proved-at-full-size.test.ts
           - group: vault
             about: the vault's real proofs
-            files: src/wiring/vault-submission.test.ts contracts/test/a-company-vault-from-the-page.test.ts contracts/test/a-vaults-committee-changes-with-its-signers.test.ts contracts/test/vault-recovery.test.ts contracts/test/vault-registry.test.ts contracts/test/vault-split.test.ts contracts/test/vault-threshold-recovery.test.ts contracts/test/vault-unshielded.test.ts src/midnight/vault-coin-nonces.test.ts contracts/test/a-vault-rebuilt-with-us-gone.test.ts contracts/test/a-vaults-secret-is-replaced-by-a-signer-who-did-not-raise-it.test.ts contracts/test/the-new-vault.test.ts contracts/test/transcript.test.ts contracts/test/vault-batch-and-merge.test.ts contracts/test/vault-client.test.ts contracts/test/vault-payout.test.ts
+            files: src/wiring/vault-submission.test.ts contracts/test/a-company-vault-from-the-page.test.ts contracts/test/a-vaults-committee-changes-with-its-signers.test.ts contracts/test/a-crash-mid-call-leaves-the-money-spendable.test.ts contracts/test/a-lost-pool-is-rebuilt-from-its-filed-versions.test.ts contracts/test/a-lost-pool-is-rebuilt-from-its-journals.test.ts contracts/test/vault-registry.test.ts contracts/test/vault-split.test.ts contracts/test/vault-threshold-recovery.test.ts contracts/test/vault-unshielded.test.ts src/midnight/vault-coin-nonces.test.ts contracts/test/a-vault-rebuilt-with-us-gone.test.ts contracts/test/a-vaults-secret-is-replaced-by-a-signer-who-did-not-raise-it.test.ts contracts/test/the-new-vault.test.ts contracts/test/transcript.test.ts contracts/test/vault-batch-and-merge.test.ts contracts/test/vault-client.test.ts contracts/test/vault-payout.test.ts
           - group: payroll
             about: runs, private payments and spending policies, proved for real
-            files: contracts/test/a-private-payment-from-the-page.test.ts contracts/test/a-spending-policy-is-set-from-a-device.test.ts contracts/test/a-run-raised-and-approved-from-the-page.test.ts contracts/test/a-run-is-raised-approved-and-paid-on-the-signers-devices.test.ts contracts/test/a-payment-needs-a-vaults-receipt.test.ts contracts/test/a-deposit-made-on-the-device.test.ts
+            files: contracts/test/a-private-payment-from-the-page.test.ts contracts/test/a-spending-policy-is-set-from-a-device.test.ts contracts/test/a-run-raised-and-approved-from-the-page.test.ts contracts/test/a-run-is-raised-approved-and-paid-on-the-signers-devices.test.ts contracts/test/the-wallets-own-actions-land-on-the-signers-devices.test.ts contracts/test/a-deposit-made-on-the-device.test.ts contracts/test/a-public-payment-from-the-page.test.ts contracts/test/a-public-token-is-put-into-the-vault-from-the-page.test.ts contracts/test/a-run-drawn-on-a-signers-device-is-paid-from-the-vault.test.ts contracts/test/the-vault-pays-splits-and-retires.test.ts contracts/test/a-converter-is-set-by-its-vault-only-as-approved.test.ts contracts/test/a-vault-takes-no-private-deposit-after-a-removal-until-a-new-secret.test.ts
           - group: wallet
             about: the wallet's own proofs
-            files: apps/wallet/src/chain/this-builds-account-keys.test.ts apps/wallet/src/screens/approve-creation.test.tsx apps/wallet/src/chain/creation-screen-in-a-browser.test.ts apps/wallet/src/chain/the-wallet-builds-a-vault-with-its-own-keys.test.ts apps/wallet/src/actions/finish-company.test.ts apps/wallet/src/chain/the-wallet-anchors-with-its-own-keys.test.ts apps/wallet/src/chain/a-signer-invited-by-address-is-seated-from-the-wallet.test.ts apps/wallet/src/chain/a-company-account-is-read-at-one-block.test.ts apps/wallet/src/chain/account-circuits.test.ts apps/wallet/the-newest-released-version-is-this-build.test.ts
+            files: apps/wallet/src/chain/this-builds-account-keys.test.ts apps/wallet/src/chain/account-as-constructed.test.ts apps/wallet/src/chain/the-wallet-builds-a-vault-with-its-own-keys.test.ts apps/wallet/src/actions/finish-company.test.ts apps/wallet/src/chain/the-wallet-anchors-with-its-own-keys.test.ts apps/wallet/src/chain/a-signer-invited-by-address-is-seated-from-the-wallet.test.ts apps/wallet/src/chain/a-company-account-is-read-at-one-block.test.ts apps/wallet/src/chain/account-circuits.test.ts apps/wallet/the-newest-released-version-is-this-build.test.ts
           - group: wallet-pay-key
             about: the single slowest proof, the wallet proving the pay key
             files: apps/wallet/src/chain/the-wallet-proves-the-pay-key.test.ts
           - group: device-and-service
             about: the device's and the service's proofs
-            files: src/server/proving-parameters.test.ts packages/web-shared/src/a-deposit-built-on-the-device.test.ts src/server/account-creation.test.ts packages/web-shared/src/a-vault-is-read-as-it-was-born.test.ts packages/web-shared/src/the-worker-builds-an-account-only-with-this-builds-keys.test.ts packages/web-shared/src/the-device-proves-only-with-this-builds-keys.test.ts packages/web-shared/src/a-public-deposit-is-proved-on-the-device.test.ts packages/web-shared/src/vault-on-chain-here.test.ts packages/web-shared/src/vault-worker-client.test.ts
+            files: src/server/proving-parameters.test.ts packages/web-shared/src/a-deposit-built-on-the-device.test.ts src/server/account-creation.test.ts packages/web-shared/src/a-vault-is-read-as-it-was-born.test.ts packages/web-shared/src/the-worker-builds-an-account-only-with-this-builds-keys.test.ts packages/web-shared/src/the-device-proves-only-with-this-builds-keys.test.ts packages/web-shared/src/a-public-deposit-is-proved-on-the-device.test.ts packages/web-shared/src/vault-on-chain-here.test.ts packages/web-shared/src/vault-worker-client.test.ts packages/web-shared/src/a-private-deposit-is-built-where-there-is-no-buffer.test.ts
     # One proof of a full-size account circuit takes minutes on one thread.
     timeout-minutes: 45
     steps:
@@ -150,9 +150,6 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/build
         timeout-minutes: 15
-      # Chromium, for the test that draws the wallet's creation screen over a deploy the
-      # web application's worker built (apps/wallet/src/chain/creation-screen-in-a-browser.test.ts).
-      - run: npx playwright install chromium
       - name: build the proving and verifier keys
         run: npm run compact
       # The vault has keys of its own, built after the account:
@@ -160,10 +157,10 @@ jobs:
       - name: build the vault's proving and verifier keys
         run: npm run compact:vault -- --full
       # The real prover checks a proof against Midnight's public parameters, fetched and checked
-      # against the published digests, so the deposit test proves here rather than standing down.
+      # against the published digests for every circuit compiled here, so every real proof runs.
       - name: fetch Midnight's public proving parameters
         timeout-minutes: 10
-        run: npx tsx scripts/fetch-proving-parameters.ts
+        run: npx tsx scripts/fetch-proving-parameters.ts --every-compiled-circuit
       - name: fetch the network's shielded circuits for this build's wallet
         run: npm run vendor-keys
       # The wallet proves the account's calls itself, with the keys built above
@@ -171,8 +168,6 @@ jobs:
       - name: copy the company account's and the vault's keys into the wallet
         run: npm run vendor-keys:account
       - run: npx vitest run ${{ matrix.files }}
-        env:
-          KEYS_MUST_BE_BUILT: '1'
 
   test:
     # The suite as the named projects in vitest.config.ts, one machine each.
@@ -214,7 +209,10 @@ jobs:
       # The runner, not the `test` script, which compiles and typechecks again. Chromium is installed
       # because without it the browser worker test stands down and the suite passes unstarted.
       - run: npx playwright install chromium
+      # This job builds no proving keys: the contract tests that need them stand down here and run in `keys`.
       - run: npx vitest run --project=${{matrix.project}}
+        env:
+          NO_PROVING_KEYS: '1'
 
   rules:
     # Checks the rules the lint job applies, through ESLint's rule tester, on a push as well,

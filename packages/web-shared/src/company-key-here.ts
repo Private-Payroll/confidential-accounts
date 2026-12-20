@@ -1,50 +1,26 @@
 /**
- * **THE COMPANY'S KEY AT EVERY EPOCH, AS THIS DEVICE OPENS IT, AND THE CHANGE OF
- * IT AFTER A SIGNER LEAVES.** A company's key starts at epoch 0, which each seat
- * opens from the copy the service serves it. Each later epoch is a `rotate`
- * version of the company's directory, anchored on chain: a copy of the new key
- * for every seat that stays, to that seat's records key, and the key it
- * replaces sealed under it. This device opens its own copy with the key its
- * wallet releases for the company, and walks back through each replaced key to
- * epoch 0. A copy that does not open, or a rotation whose replaced key or seed
- * does not open, costs only that rotation's key: every key below it still
- * opens, and nothing new is sealed until a seat that stays changes the key again
- * from the newest key it holds, once the signer who made that rotation is
- * removed. Only rotations the anchor holds count, and each is read from the
- * bytes the anchor holds. Nothing new is sealed while a signer's
- * removal is carried out on the chain and anchored and the key they held is not
- * yet replaced, nor while this seat holds no copy of the newest key or of its
- * payout seed; everything sealed under a key this device holds still opens.
+ * The company's key at every epoch as this device opens it, and its change after a signer leaves; a copy that does not
+ * open costs only its own epoch's key, and nothing new is sealed until a seat that stays changes the key again.
  */
-import { fromHex, newSymmetricKey, sign, signingPublicKeyOf, type Hex } from '../../../src/core/crypto.js';
-import {
-  keyCheckOf,
-  openedPrevious,
-  openedSeed,
-  openedWrap,
-  sealedPrevious,
-  sealedSeed,
-  wrapsFor,
-  type WrappedCompanyKey
-} from '../../../src/core/company-key.js';
-import { openFromInbox } from '../../../src/core/sealed-records.js';
-import { recordsKeypairFrom } from '../../../src/midnight/company-nonce-secret.js';
+import { companyKeyOfPayKey, keyCheckOf, openedPrevious } from '../../../src/core/company-key.js';
+import { type Hex, signingPublicKeyOf } from '../../../src/core/crypto.js';
+import { payKeyLinkInTheField } from '../../../src/midnight/pay-key-epochs.js';
+import { copiesNotSealedIn, type PayKeyWrapsRead } from '../../../src/midnight/pay-key-wraps.js';
 import { directoryEntry } from '../../../src/midnight/record-manifest.js';
 import {
-  directoryChangeMessage,
-  mayInvite,
   type DirectoryFiling,
   type DirectoryRotation,
   type DirectorySeat,
+  type PayKeyCopy,
   type RotateChange
 } from '../../../src/midnight/seat-directory.js';
-import type { PayoutSeed } from '../../../src/core/types.js';
-import type { CompanyKeys } from '../../../src/core/company-key.js';
+import { removalWaitsHere, removedHoldingTheKey } from './key-change-owed.js';
 import type { DirectoryHere, DirectoryRead } from './vault-page-doors.js';
-import { filedByARemovedSeat, owedIn, removalWaitsHere } from './key-change-owed.js';
+import type { VaultBuilderClient } from './vault-worker-client.js';
 
 export { removalWaitsHere };
 import { answerDigestOf, type SealedAnswer } from '../../../src/core/answer-opened.js';
+import { messageOf } from '../../../src/core/what-was-thrown.js';
 
 /** A waiting seat request or a payee's handover, as the service serves it: sealed to the company's inbox. */
 export type { SealedAnswer };
@@ -58,25 +34,47 @@ interface CompanyKeyDoors {
    * read of the company's keys needs the public half alone; a rotation signs, so its doors carry the secret.
    */
   readonly material: { readonly signingSecret: string } | { readonly signingPublicKey: string };
-  /**
-   * The company's directory as this device believes it, read afresh. Whether a rotation's payout seed repeats one of
-   * the company's first state is held where every seed is read (`seedsOfEveryEpoch`).
-   */
+  /** The company's directory as this device believes it, read afresh. */
   readonly records: { readonly directory: DirectoryRead };
   /** Every filing of the company's directory, as the service serves them; each rotation read from it is held to its anchored digest. */
   readonly filings: () => Promise<readonly DirectoryFiling[]>;
-  /** The company's key from the copy the service serves this seat, opened on this device. */
+  /** The company's key from the copy the service serves this seat, opened on this device; read only when the chain gives none. */
   readonly served: () => Promise<Hex>;
-  /** The key the person's wallet released for this company in this tab, or null when it released none. */
-  readonly released: () => Hex | null;
-  /** Asks the person's wallet once for the key it releases for this company; null, or a throw, when the person declines. */
-  readonly askTheWallet: () => Promise<Hex | null>;
+  /**
+   * Every chain epoch's pay key this seat reaches from its own wrap and the chain's links, oldest first, each checked
+   * against the chain (`payKeysFromOwnWrap`); none where this device opens no wrap of its own.
+   */
+  readonly chainPayKeys?: () => Promise<readonly Hex[]>;
+  /**
+   * This seat's pay key from its copy in a change of the key, opened by the wallet (asked only when `ask`), or null.
+   * @throws CompanyKeyNotOpened when the wallet released none and was not asked
+   */
+  readonly payKeyOpened: (copy: PayKeyCopy, ask: boolean) => Promise<Hex | null>;
   /**
    * The key epoch a believed taking-away of a read grant was filed at, or null when none is (`revokedAtHere`): while it
    * is the newest epoch, the reader it was taken from still holds the key in force, and nothing new is sealed.
    */
   readonly revoked: () => Promise<number | null>;
+  /** The account, whose chain read gives each seat's sealing key: with both, every copy in a change is checked. */
+  readonly account?: Hex;
+  readonly onChain?: () => Promise<PayKeyWrapsRead>;
+  /** The account's own pay-key circuits, asked where they run: a page loads no contract. */
+  readonly payKeyCircuits: PayKeyCircuitsAsked;
 }
+
+/** The account's `payKeyCommitmentOf` and `earlierSecretOf`, each answered where the contract is loaded. */
+export interface PayKeyCircuitsAsked {
+  readonly commitmentOf: (key: Hex) => Promise<Hex>;
+  readonly linkedFrom: (link: Hex, key: Hex) => Promise<Hex>;
+}
+
+/** The pay-key circuits as a vault builder answers them. */
+export const payKeyCircuitsOf = (
+  builder: () => Promise<Pick<VaultBuilderClient, 'payKeyCommitmentOf' | 'payKeyLinkedFrom'>>
+): PayKeyCircuitsAsked => ({
+  commitmentOf: async (key) => (await (await builder()).payKeyCommitmentOf(key)).toLowerCase() as Hex,
+  linkedFrom: async (link, key) => (await (await builder()).payKeyLinkedFrom(link, key)).toLowerCase() as Hex
+});
 
 /** The company's keys this device holds. */
 export interface CompanyKeyHere {
@@ -87,24 +85,18 @@ export interface CompanyKeyHere {
   readonly newest: number;
   /** The key at `epoch`; throws for an epoch this device holds no key for. */
   readonly keyAt: (epoch: number) => Hex;
-  /** Each payout seed a rotation this device believes carried, by its epoch. */
-  readonly seeds: readonly PayoutSeed[];
+  /** Every pay key this seat reaches, by the commitment the chain's `payKeyEpochs` holds for it, never by an epoch. */
+  readonly payKeys: ReadonlyMap<Hex, Hex>;
+  /** The pay key `key` derives from, or null where this seat holds that key and not its pay key. */
+  readonly payKey: Hex | null;
   /**
    * The answers each anchored rotation found waiting, by the epoch of the key whose inbox they were sealed to: an
    * answer sealed to an older inbox is believed only when its digest is here.
    */
   readonly answered: ReadonlyMap<number, ReadonlySet<string>>;
-  /**
-   * Why nothing new may be sealed now, or null. Sealing refuses while a signer's removal is carried out on the chain
-   * and anchored and no rotation has replaced the key they held, and while this seat holds no copy of the newest key
-   * or of the payout seed of the newest change that is no repair, so no run is raised under an older seed.
-   */
+  /** Why nothing new may be sealed now, or null: a removal not yet followed by a new key, or no copy of the newest key or seed. */
   readonly notSealing: string | null;
-  /**
-   * With `unreleased: 'not-opened'`: the epochs this seat holds a copy of that were not opened, because the wallet has
-   * not released the company's key on this visit, in order. `keyAt` throws `CompanyKeyNotOpened` for each; nothing else is refused. Absent
-   * or empty when every copy this seat holds was opened.
-   */
+  /** With `unreleased: 'not-opened'`: the epochs held but not opened on this visit, each refused by `keyAt`. */
   readonly notOpened?: readonly number[];
   /** The key and epoch to seal under now; throws `CompanyKeyBeingChanged` while `notSealing` says why not. */
   readonly sealing: () => { readonly key: Hex; readonly epoch: number };
@@ -142,9 +134,12 @@ const CLEARED =
 
 /** The rotations served are not the bytes the anchor holds, or no key of the company this seat holds leads back. */
 export class CompanyKeyNotBelieved extends Error {
-  constructor(epoch: number, why: string) {
+  constructor(
+    readonly epoch: number,
+    why: string
+  ) {
     super(
-      `the change of the company's key at epoch ${epoch} is not believed on this device: ${why}. Nothing was sealed, and ` +
+      `the change of the company's key is not believed on this device: ${why}. Nothing was sealed, and ` +
         "this device opens none of the company's records while it says this. Reload the page, which reads the company's " +
         "directory again; if it says this again, tell the company's other signers."
     );
@@ -152,48 +147,28 @@ export class CompanyKeyNotBelieved extends Error {
   }
 }
 
-const HEX64 = /^[0-9a-f]{64}$/u;
+/** This device holds no key of the company for the epoch asked, so nothing sealed under it opens here. */
+export class CompanyKeyNotHeld extends Error {
+  constructor(readonly epoch: number) {
+    super("this device does not hold one of the company's keys, so it cannot open what was sealed under it.");
+    this.name = 'CompanyKeyNotHeld';
+  }
+}
 
 /** How `companyKeyHere` takes a wallet that has not released the company's key on this visit. */
 export interface CompanyKeyHereOptions {
   /**
-   * `'refuse'` (the default, every press): the wallet is asked once, and a key not given refuses with
-   * `CompanyKeyNotOpened`. `'not-opened'` (a quiet read, which opens no wallet window): the wallet is never asked, only
-   * a key already released on this visit is used, and each epoch it would have opened is named in `notOpened`.
+   * `'refuse'` (the default): the wallet is asked, and a key not given refuses. `'not-opened'` (a quiet read): the
+   * wallet is never asked, and each epoch it would have opened is named in `notOpened`.
    */
   readonly unreleased?: 'refuse' | 'not-opened';
 }
-
-/** The company's key the wallet already released on this visit, or null; never asks the wallet. */
-const heldRelease = (doors: Pick<CompanyKeyDoors, 'released'>): Hex | null => {
-  const held = doors.released();
-  return typeof held === 'string' && HEX64.test(held.toLowerCase()) ? (held.toLowerCase() as Hex) : null;
-};
-
-/** The wallet's released key, asked for at most once per use. */
-const releasedOnce = (doors: Pick<CompanyKeyDoors, 'released' | 'askTheWallet'>): (() => Promise<Hex>) => {
-  let asked: Promise<Hex | null> | null = null;
-  return async () => {
-    const held = doors.released();
-    if (typeof held === 'string' && HEX64.test(held.toLowerCase())) return held.toLowerCase();
-    asked ??= doors.askTheWallet().catch(() => null);
-    const given = await asked;
-    if (typeof given !== 'string' || !HEX64.test(given.toLowerCase())) throw new CompanyKeyNotOpened();
-    return given.toLowerCase();
-  };
-};
-
-/** The secret this seat opens what is wrapped to its records key with, and that key's public half. */
-const recordsKeyOf = (released: Hex): { readonly secret: Hex; readonly publicKey: Hex } => {
-  const pair = recordsKeypairFrom(fromHex(released));
-  return { secret: pair.secret.toLowerCase(), publicKey: pair.publicKey.toLowerCase() };
-};
 
 /**
  * The rotations the anchor holds, oldest first, each with its own filing: the anchored ones up to the first that is
  * not, each filing held to the digest the anchor holds for its version.
  */
-const anchoredRotationsIn = (
+export const anchoredRotationsIn = (
   here: DirectoryHere,
   filings: readonly DirectoryFiling[]
 ): readonly { readonly rotation: DirectoryRotation; readonly change: RotateChange }[] => {
@@ -222,22 +197,27 @@ const anchoredRotationsIn = (
  * What this device's last try to change each company's key answered, so the pause says why it still holds: a try made
  * at the start of a seat action in the wallet leaves no other trace there.
  */
-const triedHere = new Map<string, KeyRotated>();
+export const triedHere = new Map<string, KeyRotated>();
 
 /**
- * Why nothing new is sealed: a retirement anchored after the newest anchored rotation, of a seat the chain no longer
- * holds, so the key that seat held is still the newest. Null when there is none. When this device has tried to change
- * the key and could not, it says why.
+ * Why nothing new is sealed: a retirement anchored after the newest anchored rotation, or a seat the chain removed with
+ * none filed that the newest key reached, so a leaver holds the newest key; with why this device's try failed. Else null.
  */
-const pauseIn = (here: DirectoryHere, lastRotated: number, accountId: string): string | null => {
-  const paused = here.dir.seats.some(
-    (x) =>
-      x.retired !== null &&
-      x.retiredAt !== undefined &&
-      x.retiredAt > lastRotated &&
-      here.records.directory.has(x.retiredAt) &&
-      !here.holders.seats.includes(x.seat)
-  );
+const pauseIn = (
+  here: DirectoryHere,
+  anchored: Parameters<typeof removedHoldingTheKey>[1],
+  accountId: string
+): string | null => {
+  const lastRotated = anchored.at(-1)?.rotation.version ?? 0;
+  const paused =
+    here.dir.seats.some(
+      (x) =>
+        x.retired !== null &&
+        x.retiredAt !== undefined &&
+        x.retiredAt > lastRotated &&
+        here.records.directory.has(x.retiredAt) &&
+        !here.holders.seats.includes(x.seat)
+    ) || removedHoldingTheKey(here, anchored);
   if (!paused) return null;
   const tried = triedHere.get(accountId);
   const why = tried !== undefined && 'why' in tried ? tried.why : null;
@@ -263,7 +243,7 @@ const grantsPauseOf = async (doors: Pick<CompanyKeyDoors, 'revoked'>, newest: nu
     revokedAt = await doors.revoked();
   } catch (e) {
     return (
-      `the company's read grants could not be read (${(e as Error)?.message ?? String(e)}), so whether a reader's grant was ` +
+      `the company's read grants could not be read (${messageOf(e)}), so whether a reader's grant was ` +
       'taken away is not known and this device seals nothing new. Reload the page, which reads them again'
     );
   }
@@ -271,7 +251,7 @@ const grantsPauseOf = async (doors: Pick<CompanyKeyDoors, 'revoked'>, newest: nu
 };
 
 /** This device's own seat in the directory, by its filing key or that key's public half. */
-const ownSeatIn = (here: DirectoryHere, material: CompanyKeyDoors['material']): DirectorySeat | undefined => {
+export const ownSeatIn = (here: DirectoryHere, material: CompanyKeyDoors['material']): DirectorySeat | undefined => {
   const mine = (
     'signingPublicKey' in material ? material.signingPublicKey : signingPublicKeyOf(material.signingSecret as Hex)
   ).toLowerCase();
@@ -279,20 +259,15 @@ const ownSeatIn = (here: DirectoryHere, material: CompanyKeyDoors['material']): 
 };
 
 /**
- * The keys held that lead back, and the payout seeds they open: back through the key each change replaces, newest
- * first, then each change's key and seed checked against every earlier one. A change not believed is named with why,
- * and its epoch's key is taken out of `keys`; every key below it is kept.
+ * Each rotation's key walked back to the one it replaces, held only where it matches the check of the epoch it names; an
+ * epoch whose key does not lead back, or repeats an earlier one, is dropped with why.
  */
 const keysBelievedIn = (
   accountId: string,
   rotations: readonly { readonly rotation: DirectoryRotation; readonly change: RotateChange }[],
   keys: Map<number, Hex>,
   servedAtZero: Hex | null
-): { readonly notBelieved: ReadonlyMap<number, string>; readonly seeds: readonly PayoutSeed[] } => {
-  /*
-   * Back through the key each change replaces, newest first. A change whose replaced key does not open, or does not
-   * match the key check of the epoch it names (at epoch 0, this seat's served copy), does not lead back.
-   */
+): Map<number, string> => {
   const notBelieved = new Map<number, string>();
   const checkAt = new Map<number, Hex>(rotations.map(({ rotation }) => [rotation.epoch, rotation.keyCheck]));
   for (let i = rotations.length - 1; i >= 0; i -= 1) {
@@ -315,78 +290,87 @@ const keysBelievedIn = (
     }
     if (!keys.has(below)) keys.set(below, before);
   }
-  /* Oldest first: each change's key differs from every earlier epoch's, and its payout seed opens and is new. */
-  const seeds: PayoutSeed[] = [];
   for (const { rotation } of rotations) {
     const key = keys.get(rotation.epoch);
-    if (key === undefined || notBelieved.has(rotation.epoch)) continue;
-    if ([...keys].some(([e, k]) => e < rotation.epoch && k === key)) {
+    if (
+      key !== undefined &&
+      !notBelieved.has(rotation.epoch) &&
+      [...keys].some(([e, k]) => e < rotation.epoch && k === key)
+    )
       notBelieved.set(rotation.epoch, 'its key is one an earlier epoch had');
-      continue;
-    }
-    if (rotation.seed === undefined) continue;
-    const seed = openedSeed(key, rotation.seed.sealed);
-    if (seed === null) {
-      notBelieved.set(rotation.epoch, 'its payout seed does not open under its key');
-    } else if (seeds.some((s) => s.seed === seed)) {
-      notBelieved.set(rotation.epoch, 'its payout seed is one an earlier epoch had');
-    } else {
-      seeds.push({ epoch: rotation.seed.epoch, seed });
-    }
   }
-  for (const e of notBelieved.keys()) keys.delete(e);
-  return { notBelieved, seeds };
+  return notBelieved;
 };
 
 /**
- * **EVERY KEY OF THE COMPANY THIS DEVICE HOLDS, FROM ONE READ OF THE DIRECTORY.**
- * With no anchored rotation, the key is epoch 0's, from the copy the service serves this seat. Otherwise this seat's
- * own copy in every rotation it was given one in is opened with its wallet's released key (asked for once when this
- * tab holds none), and each must open to its rotation's key check; a copy that does not is passed over. The served
- * copy is the key of the rotation whose check it matches (a seat seated after it), or else epoch 0's. From each key
- * held, the key its rotation replaces is opened: the one just before, or the older one it names (`replaces`), which
- * must match that epoch's check, or at epoch 0 this seat's served copy. A rotation whose replaced key does not open or
- * does not match, whose key is one an earlier epoch had, or whose payout seed does not open or is one an earlier epoch
- * had, is not believed: its epoch's key is not held, and every key below it still is. So a seat whose copy of the
- * newest key does not open, or that is retired, or that reads a newest rotation it does not believe, holds the keys
- * below and seals nothing new. Refuses with `CompanyKeyNotOpened` when the wallet gives no key, and
- * `CompanyKeyNotBelieved` when the service serves other bytes than the anchor holds, or no key at all leads back.
- * With `unreleased: 'not-opened'` (a quiet read) the wallet is never asked: a copy is opened only with a key already
- * released on this visit, each epoch left unopened is named in `notOpened`, and what the served copy leads back to
- * is held as above; it refuses with `CompanyKeyNotOpened` only when it holds no key at all.
+ * Each pay key held walked back through its change's link, taken only where it derives the key that change replaced; a
+ * change whose link leads elsewhere is not believed.
  */
-export async function companyKeyHere(
-  doors: CompanyKeyDoors,
-  released = releasedOnce(doors),
-  options: { readonly unreleased?: CompanyKeyHereOptions['unreleased'] } = {}
-): Promise<CompanyKeyHere> {
-  const quiet = options.unreleased === 'not-opened';
-  const opener = quiet ? async () => heldRelease(doors) : released;
-  const here = await doors.records.directory();
-  const rotations = anchoredRotationsIn(here, (here.dir.rotations ?? []).length === 0 ? [] : await doors.filings());
-  const own = ownSeatIn(here, doors.material);
-  const newest = rotations.length === 0 ? 0 : rotations[rotations.length - 1]!.rotation.epoch;
-  const lastRotated = rotations.length === 0 ? 0 : rotations[rotations.length - 1]!.rotation.version;
-  const keys = new Map<number, Hex>();
-  /* This seat's own copy in every change it was given one in, each opening to its change's key check. */
-  let unopened = false;
-  const notOpened: number[] = [];
-  for (let i = rotations.length - 1; i >= 0 && own !== undefined; i -= 1) {
-    const wrap = rotations[i]!.change.wraps.find((w) => w.seat === own.seat);
-    if (wrap === undefined) continue;
-    const { epoch, keyCheck } = rotations[i]!.rotation;
-    const releasedKey = await opener();
-    if (releasedKey === null) {
-      notOpened.unshift(epoch);
+const payKeysLinkedIn = async (
+  circuits: PayKeyCircuitsAsked,
+  rotations: readonly { readonly rotation: DirectoryRotation; readonly change: RotateChange }[],
+  keys: ReadonlyMap<number, Hex>,
+  payKeys: Map<number, Hex>,
+  notBelieved: Map<number, string>
+): Promise<void> => {
+  for (let i = rotations.length - 1; i >= 0; i -= 1) {
+    const { rotation, change } = rotations[i]!;
+    const payKey = payKeys.get(rotation.epoch);
+    const below = keys.get(change.replaces ?? rotation.epoch - 1);
+    if (payKey === undefined || below === undefined || notBelieved.has(rotation.epoch)) continue;
+    if (!payKeyLinkInTheField(change.previousPayKey)) {
+      notBelieved.set(rotation.epoch, 'its link to the pay key it replaces is not one the account can open');
       continue;
     }
-    const key = openedWrap(wrap.wrap as WrappedCompanyKey, recordsKeyOf(releasedKey).secret);
-    if (key === null || keyCheckOf(doors.accountId, epoch, key) !== keyCheck) {
-      unopened ||= i === rotations.length - 1;
-      continue;
-    }
-    keys.set(epoch, key);
+    const before = await circuits.linkedFrom(change.previousPayKey, payKey);
+    if (companyKeyOfPayKey(before) !== below)
+      notBelieved.set(rotation.epoch, 'the pay key it links to is not the one the key it replaces derives from');
+    else if (!payKeys.has(change.replaces ?? rotation.epoch - 1))
+      payKeys.set(change.replaces ?? rotation.epoch - 1, before);
   }
+};
+
+/**
+ * The keys the chain's pay keys derive, each set at the epoch whose key check it matches (the first at epoch 0); a pay key
+ * no anchored change names yet is passed over. Answers the epochs set: their changes have landed on the chain.
+ */
+async function chainKeysIn(
+  doors: Pick<CompanyKeyDoors, 'accountId' | 'chainPayKeys'>,
+  rotations: ReturnType<typeof anchoredRotationsIn>,
+  keys: Map<number, Hex>,
+  payKeys: Map<number, Hex>
+): Promise<ReadonlySet<number>> {
+  let chain: readonly Hex[] = [];
+  try {
+    chain = doors.chainPayKeys === undefined ? [] : await doors.chainPayKeys();
+  } catch {
+    /* The chain unread leaves this seat's copies and the served key, each still held to its change's key check. */
+  }
+  const landed = new Set<number>();
+  chain.forEach((payKey, at) => {
+    const key = companyKeyOfPayKey(payKey);
+    const epoch =
+      at === 0
+        ? 0
+        : rotations.find(({ rotation }) => keyCheckOf(doors.accountId, rotation.epoch, key) === rotation.keyCheck)
+            ?.rotation.epoch;
+    if (epoch === undefined) return;
+    keys.set(epoch, key);
+    payKeys.set(epoch, payKey.toLowerCase() as Hex);
+    landed.add(epoch);
+  });
+  return landed;
+}
+
+/** The key the service serves, set in `keys` at the epoch it checks against; answered only as the first epoch's key. */
+async function servedKeyIn(
+  doors: CompanyKeyDoors,
+  rotations: ReturnType<typeof anchoredRotationsIn>,
+  keys: Map<number, Hex>,
+  own: ReturnType<typeof ownSeatIn>,
+  quiet: boolean,
+  notOpened: number[]
+): Promise<Hex | null> {
   const staying = own !== undefined && own.retired === null;
   /* The copy the service serves this seat: the key of the change whose key check it matches, or else epoch 0's. */
   let served: Hex | null = null;
@@ -412,7 +396,116 @@ export async function companyKeyHere(
           ?.rotation.epoch ?? 0);
   if (served !== null && !keys.has(servedAt)) keys.set(servedAt, served);
   const servedAtZero = servedAt === 0 ? served : null;
-  const { notBelieved, seeds } = keysBelievedIn(doors.accountId, rotations, keys, servedAtZero);
+  return servedAtZero;
+}
+
+/**
+ * Where the newest key believed came down a link, not this seat's own copy, the pay key it derives from opened from this
+ * seat's copy in that epoch's change, and every older one reached from it.
+ */
+async function payKeyInForceOpened(
+  doors: Pick<CompanyKeyDoors, 'payKeyOpened' | 'payKeyCircuits'>,
+  o: {
+    readonly rotations: ReturnType<typeof anchoredRotationsIn>;
+    readonly unlanded: ReturnType<typeof anchoredRotationsIn>;
+    readonly own: DirectorySeat | undefined;
+    readonly keys: ReadonlyMap<number, Hex>;
+    readonly payKeys: Map<number, Hex>;
+    readonly notBelieved: Map<number, string>;
+    readonly ask: boolean;
+  }
+): Promise<void> {
+  if (o.keys.size === 0 || o.own === undefined) return;
+  const epoch = Math.max(...o.keys.keys());
+  const copy = o.rotations
+    .find(({ rotation }) => rotation.epoch === epoch)
+    ?.change.wraps.find((w) => w.seat === o.own!.seat);
+  if (o.payKeys.has(epoch) || copy === undefined) return;
+  const payKey = await doors.payKeyOpened(copy, o.ask).catch((e: unknown) => {
+    if (e instanceof CompanyKeyNotOpened) return null;
+    throw e;
+  });
+  if (payKey === null || companyKeyOfPayKey(payKey) !== o.keys.get(epoch)) return;
+  o.payKeys.set(epoch, payKey);
+  await payKeysLinkedIn(doors.payKeyCircuits, o.unlanded, o.keys, o.payKeys, o.notBelieved);
+}
+
+/** Each change whose copies are not its key sealed to each seat, which a device holding that key checks, is not believed. */
+async function copiesCheckedIn(
+  doors: Pick<CompanyKeyDoors, 'account' | 'onChain'>,
+  rotations: ReturnType<typeof anchoredRotationsIn>,
+  payKeys: ReadonlyMap<number, Hex>,
+  notBelieved: Map<number, string>
+): Promise<void> {
+  const held = rotations.filter(({ rotation }) => payKeys.has(rotation.epoch) && !notBelieved.has(rotation.epoch));
+  if (doors.account === undefined || doors.onChain === undefined || held.length === 0) return;
+  const read = await doors.onChain();
+  for (const { rotation, change } of held) {
+    const [seat] = copiesNotSealedIn(change.wraps, read, doors.account, payKeys.get(rotation.epoch)!);
+    if (seat !== undefined)
+      notBelieved.set(rotation.epoch, `its copy of the new key for seat ${seat} is not that key sealed to that seat`);
+  }
+}
+
+/**
+ * Every key of the company this device holds, from one read of the directory: the chain's pay keys this seat opens from its
+ * own wrap, else its copies in the changes and the served copy, each checked against its rotation and walked back to epoch 0.
+ * @throws CompanyKeyNotOpened when the wallet gives no key; CompanyKeyNotBelieved when no key leads back.
+ */
+export async function companyKeyHere(
+  doors: CompanyKeyDoors,
+  options: { readonly unreleased?: CompanyKeyHereOptions['unreleased'] } = {}
+): Promise<CompanyKeyHere> {
+  const quiet = options.unreleased === 'not-opened';
+  const here = await doors.records.directory();
+  const rotations = anchoredRotationsIn(here, (here.dir.rotations ?? []).length === 0 ? [] : await doors.filings());
+  const own = ownSeatIn(here, doors.material);
+  const newest = rotations.length === 0 ? 0 : rotations[rotations.length - 1]!.rotation.epoch;
+  const keys = new Map<number, Hex>();
+  const payKeys = new Map<number, Hex>();
+  const landed = await chainKeysIn(doors, rotations, keys, payKeys);
+  /* Only a change filed and not yet landed on the chain is walked through the directory's link to the pay key before it. */
+  const unlanded = rotations.filter(({ rotation }) => !landed.has(rotation.epoch));
+  /* A copy is opened only for an epoch the keys already opened do not reach through their links. */
+  let unopened = false;
+  const notOpened: number[] = [];
+  const reached = (epoch: number): boolean => {
+    const trial = new Map(keys);
+    const refused = keysBelievedIn(doors.accountId, rotations, trial, null);
+    return trial.has(epoch) && !refused.has(epoch);
+  };
+  for (let i = rotations.length - 1; i >= 0 && own !== undefined; i -= 1) {
+    const copy = rotations[i]!.change.wraps.find((w) => w.seat === own.seat);
+    const { epoch, keyCheck } = rotations[i]!.rotation;
+    if (copy === undefined || reached(epoch)) continue;
+    let payKey: Hex | null;
+    try {
+      payKey = await doors.payKeyOpened(copy, !quiet);
+    } catch (e) {
+      if (!quiet || !(e instanceof CompanyKeyNotOpened)) throw e;
+      notOpened.unshift(epoch);
+      continue;
+    }
+    const key = payKey === null ? null : companyKeyOfPayKey(payKey);
+    if (payKey === null || keyCheckOf(doors.accountId, epoch, key!) !== keyCheck) {
+      unopened ||= i === rotations.length - 1;
+      continue;
+    }
+    payKeys.set(epoch, payKey);
+    keys.set(epoch, key!);
+  }
+  const servedAtZero = landed.has(0) ? keys.get(0)! : await servedKeyIn(doors, rotations, keys, own, quiet, notOpened);
+  const notBelieved = keysBelievedIn(doors.accountId, rotations, keys, servedAtZero);
+  const dropped = (): void =>
+    notBelieved.forEach((_, e) => {
+      keys.delete(e);
+      payKeys.delete(e);
+    });
+  await payKeysLinkedIn(doors.payKeyCircuits, unlanded, keys, payKeys, notBelieved);
+  dropped();
+  await payKeyInForceOpened(doors, { rotations, unlanded, own, keys, payKeys, notBelieved, ask: !quiet });
+  await copiesCheckedIn(doors, rotations, payKeys, notBelieved);
+  dropped();
   if (keys.size === 0)
     throw new CompanyKeyNotBelieved(
       newest,
@@ -420,7 +513,6 @@ export async function companyKeyHere(
     );
   const epoch = Math.max(...keys.keys());
   const key = keys.get(epoch)!;
-  const seeded = [...rotations].reverse().find(({ rotation }) => rotation.repairs === undefined)?.rotation.epoch;
   const newestNotBelieved = notBelieved.get(newest);
   const grantsPause = await grantsPauseOf(doors, newest);
   const notOpenedNow = notOpened.filter((e) => !keys.has(e));
@@ -435,11 +527,9 @@ export async function companyKeyHere(
           `nothing new. If this is not the wallet this seat was entered with, open the company with that wallet. ${CLEARED}`
         : epoch < newest
           ? "this seat holds no copy of the company's newest key, so it seals nothing new"
-          : seeded !== undefined && !seeds.some((s) => s.epoch === seeded)
-            ? "this seat holds no copy of the payout seed of the company's newest key, so it seals nothing new"
-            : own?.retired !== null && own !== undefined
-              ? 'this seat is retired from the company, so it seals nothing new'
-              : (grantsPause ?? pauseIn(here, lastRotated, doors.accountId));
+          : own?.retired !== null && own !== undefined
+            ? 'this seat is retired from the company, so it seals nothing new'
+            : (grantsPause ?? pauseIn(here, rotations, doors.accountId));
   const answered = new Map<number, ReadonlySet<string>>(
     rotations.map(({ rotation, change }) => [
       change.replaces ?? rotation.epoch - 1,
@@ -450,7 +540,12 @@ export async function companyKeyHere(
     epoch,
     key,
     newest,
-    seeds: Object.freeze(seeds),
+    payKeys: new Map(
+      await Promise.all(
+        [...payKeys.values()].map(async (k) => [await doors.payKeyCircuits.commitmentOf(k), k] as const)
+      )
+    ),
+    payKey: payKeys.get(epoch) ?? null,
     notSealing,
     answered,
     notOpened: Object.freeze(notOpenedNow),
@@ -458,10 +553,7 @@ export async function companyKeyHere(
       const k = keys.get(e);
       /* An epoch a quiet read left unopened is the typed "not opened yet", which its caller offers to open with the wallet. */
       if (k === undefined && notOpenedNow.includes(e)) throw new CompanyKeyNotOpened();
-      if (k === undefined)
-        throw new Error(
-          `this device holds no key of the company at epoch ${e}, so nothing sealed under it opens here.`
-        );
+      if (k === undefined) throw new CompanyKeyNotHeld(e);
       return k;
     },
     sealing: () => {
@@ -475,6 +567,10 @@ export async function companyKeyHere(
 export interface RotationDoors extends CompanyKeyDoors {
   /** The seat's filing key itself: a rotation is signed with it. */
   readonly material: { readonly signingSecret: string };
+  /** The account's address on the chain: the place each copy of a new pay key is sealed for. */
+  readonly account: Hex;
+  /** Each seated leaf's published sealing key and its wraps, read off the account (`payKeyWrapsIn`). */
+  readonly onChain: () => Promise<PayKeyWrapsRead>;
   /** Files the signed change at the version it names and anchors it at once (`directoryChangeFiledHere`). */
   readonly file: (
     change: RotateChange,
@@ -483,11 +579,8 @@ export interface RotationDoors extends CompanyKeyDoors {
   /** Every waiting seat request and payee handover the service serves, sealed to the company's inbox. */
   readonly waiting?: () => Promise<readonly SealedAnswer[]>;
   /**
-   * Every seat the company's roster admitted, whether or not it has filed its directory entry (`seatsAdmittedHere`),
-   * read afresh; a throw makes the rotation wait. A seat the chain holds that has no directory entry and was never
-   * admitted holds no company key, so a rotation does not wait for it: it gets no copy, and it is admitted afterwards
-   * with the key in force. One admitted and not yet entered holds the key, so the rotation waits for its entry.
-   * Without this door every seat with no entry makes the rotation wait.
+   * Every seat the roster admitted, entered or not, read afresh; a throw makes the rotation wait. A seat never admitted
+   * holds no key and gets no copy; one admitted and not yet entered makes the rotation wait for its entry.
    */
   readonly admitted?: () => Promise<ReadonlySet<string>>;
   /**
@@ -506,243 +599,3 @@ export type KeyRotated =
   | { readonly state: 'waits'; readonly why: string }
   | { readonly state: 'not-this-seat'; readonly why: string }
   | { readonly state: 'not-rotated'; readonly why: string };
-
-/**
- * **THE COMPANY'S KEY CHANGED FROM THIS DEVICE, ONCE A SIGNER'S REMOVAL IS CARRIED OUT
- * ON THE CHAIN AND ANCHORED.** A new random key and payout seed, a copy of the key
- * for every seat the directory holds and has not retired, the key it
- * replaces sealed under it, and the digest of each waiting request and handover this
- * device opened, filed as the directory's next version and anchored at once.
- * Nothing is filed until what every change after a removal waits for has passed
- * (`removalWaitsHere`, with a seat that may file a proposal as the one that acts; a
- * seat never admitted holds no key, gets no copy and is admitted afterwards with the
- * new one): each would leave a copy of the key with a seat that should not hold
- * one, or none with one that should, and the directory takes a change only when
- * it is wrapped to every seat that stays. A device that loses the race to another reads the
- * other's change and files nothing more. A seat that does not hold the newest key
- * (its copy did not open, or this device does not believe that change) changes the key
- * from the newest key it holds (`replaces`) once every newer change was filed by a seat
- * retired since and off the chain, and otherwise files nothing. When no removal is owed one
- * and a read grant was taken away while the newest key was in force (`revoked`), or `repair` asks
- * for it, it repairs the newest key instead: a new key, wrapped to the same seats, keeping the
- * payout seed, and only from a seat that holds the newest key.
- */
-export async function rotateTheCompanyKeyHere(
-  doors: RotationDoors,
-  o: { readonly leaf?: string; readonly repair?: boolean } = {}
-): Promise<KeyRotated> {
-  const outcome = await rotatedHere(doors, o);
-  triedHere.set(doors.accountId, outcome);
-  return outcome;
-}
-
-/**
- * What a change of the key from this device waits for (`removalWaitsHere`), in one pass. The read grants are read only
- * when no removal is owed a change: a removal's change never waits on them, and clears any taking-away anyway.
- */
-const keyChangeWaited = async (
-  doors: RotationDoors,
-  here: DirectoryHere,
-  o: { readonly leaf?: string; readonly repair?: boolean }
-): Promise<Awaited<ReturnType<typeof removalWaitsHere>>> => {
-  const mayAct = (s: DirectorySeat): string | null =>
-    mayInvite(s) ? null : "this seat's role files no proposal, so it does not change the company's key";
-  return removalWaitsHere(here, ownSeatIn(here, doors.material), { ...o, revoked: doors.revoked }, mayAct, doors);
-};
-
-const rotatedHere = async (
-  doors: RotationDoors,
-  o: { readonly leaf?: string; readonly repair?: boolean }
-): Promise<KeyRotated> => {
-  const here = await doors.records.directory();
-  const waited = await keyChangeWaited(doors, here, o);
-  if (waited.state !== 'ready') return waited;
-  const { seat, owed } = waited;
-  const released = releasedOnce(doors);
-  let now: CompanyKeyHere;
-  let records: { readonly secret: Hex; readonly publicKey: Hex };
-  try {
-    now = await companyKeyHere(doors, released);
-    records = recordsKeyOf(await released());
-  } catch (e) {
-    return { state: 'not-rotated', why: (e as Error)?.message ?? String(e) };
-  }
-  const repairs = 'repairs' in owed ? owed.repairs : null;
-  if (repairs !== null && now.epoch < now.newest) {
-    return {
-      state: 'not-rotated',
-      why: "this seat holds no copy of the company's newest key, so it cannot change the key after a read grant is taken away; a signer who holds it does"
-    };
-  }
-  if (
-    now.epoch < now.newest &&
-    (here.dir.rotations ?? []).some((r) => r.epoch > now.epoch && !filedByARemovedSeat(here, r))
-  ) {
-    return {
-      state: 'not-rotated',
-      why: "this seat holds no copy of the company's newest key, and the signer who changed it is not removed from the company yet"
-    };
-  }
-  if (records.publicKey !== seat.wrappingKey.toLowerCase()) {
-    return {
-      state: 'not-rotated',
-      why: "the key your wallet released is not the one this seat's directory entry names, so this seat could not open the new key"
-    };
-  }
-  const epoch = now.newest + 1;
-  const key = newSymmetricKey().toLowerCase();
-  /*
-   * The new key goes to every seat the directory holds and has not retired, believed or not, never to `readersIn`'s
-   * list alone: a seat's records key is attested only by its vault-keys offer and a fold of it, and both seal under
-   * the company's key, which is paused until this change. A seat left out here could never attest, and every device's
-   * sealing would stay paused. The waits above make these exactly the seats the chain holds. A reader is never one.
-   */
-  const wraps = wrapsFor(
-    key,
-    here.dir.seats.filter((x) => x.retired === null).map((x) => ({ seat: x.seat, wrappingKey: x.wrappingKey }))
-  );
-  const own = wraps.find((w) => w.seat === seat.seat);
-  if (own === undefined)
-    return { state: 'not-rotated', why: 'this seat is not among the seats given a copy of the new key' };
-  if (openedWrap(own.wrap, records.secret) !== key) {
-    return { state: 'not-rotated', why: 'this seat could not open its own copy of the new key' };
-  }
-  const waiting: Hex[] = [];
-  for (const box of (await doors.waiting?.()) ?? []) {
-    try {
-      openFromInbox(box, doors.accountId, now.key);
-    } catch {
-      continue;
-    }
-    const d = answerDigestOf(box);
-    if (!waiting.includes(d)) waiting.push(d);
-  }
-  const signedFor = here.dir.version + 1;
-  /* A repair, after a read grant is taken away, keeps the payout seed: no reader ever held it. */
-  const unsigned = {
-    kind: 'rotate' as const,
-    epoch,
-    keyCheck: keyCheckOf(doors.accountId, epoch, key),
-    after: owed.after,
-    wraps,
-    previous: sealedPrevious(key, now.key),
-    waiting,
-    ...(repairs !== null ? { repairs } : { seed: { epoch, sealed: sealedSeed(key, newSymmetricKey().toLowerCase()) } }),
-    ...(repairs === null && now.epoch < now.newest ? { replaces: now.epoch } : {})
-  };
-  const message = directoryChangeMessage(doors.accountId, signedFor, { ...unsigned, signatures: [] as never });
-  const secret = doors.material.signingSecret as Hex;
-  const change: RotateChange = {
-    ...unsigned,
-    signatures: [{ publicKey: signingPublicKeyOf(secret), signature: sign(message, secret) }]
-  };
-  let filed: { readonly version: number; readonly anchor: object };
-  try {
-    filed = await doors.file(change, signedFor);
-  } catch (e) {
-    const after = await doors.records.directory();
-    const newest = (after.dir.rotations ?? []).reduce((n, r) => Math.max(n, r.epoch), 0);
-    if (repairs !== null ? newest > repairs : owedIn(after) === null) return { state: 'rotated-elsewhere', epoch };
-    throw e;
-  }
-  const notAnchored = (filed.anchor as { readonly notAnchored?: unknown }).notAnchored;
-  return typeof notAnchored === 'string'
-    ? { state: 'filed-not-anchored', epoch, version: filed.version, why: notAnchored }
-    : { state: 'rotated', epoch, version: filed.version };
-};
-
-/**
- * **EVERY KEY OF THE COMPANY THIS DEVICE CAN REACH, FROM THE DIRECTORY'S FILINGS
- * AS SERVED, BEFORE ANY OF THEM IS BELIEVED**, each with its epoch. The
- * directory is believed by replaying its filings, and an entry filed after a
- * change of the key carries a proof sealed under the new key: so the replay
- * needs the keys before it can say which change is believed. Each change of the
- * key is tried: a copy wrapped to this seat's records key (opened with the key
- * the person's wallet releases, if this tab holds it or the wallet gives it),
- * or the served copy, counts only where it opens to that change's key check.
- * Then, from the newest, the key each held change replaced (the one just before,
- * or the older one it names) is taken while it matches the check of its own
- * epoch. The served copy is epoch 0's
- * where it matches no change. Nothing here is believed: a key only lets a
- * record be opened, and whether it stands is the replay's and the anchor's.
- */
-export async function keysInTheFilings(
-  accountId: string,
-  filings: readonly DirectoryFiling[],
-  doors: { readonly served: () => Promise<Hex>; readonly released: () => Promise<Hex | null> }
-): Promise<CompanyKeys> {
-  const at = new Map<number, Hex>();
-  let served: Hex | null = null;
-  try {
-    served = (await doors.served()).toLowerCase() as Hex;
-  } catch {
-    served = null;
-  }
-  const changes = filings
-    .filter((f) => f?.change?.kind === 'rotate')
-    .map((f) => f.change as RotateChange)
-    .filter((c) => Number.isInteger(c.epoch) && c.epoch > 0 && typeof c.keyCheck === 'string');
-  const checkAt = new Map<number, string>(changes.map((c) => [c.epoch, c.keyCheck]));
-  let secret: Hex | null = null;
-  if (changes.length > 0) {
-    try {
-      const released = await doors.released();
-      secret = released === null ? null : recordsKeyOf(released).secret;
-    } catch {
-      secret = null;
-    }
-  }
-  const newestFirst = [...changes].sort((a, b) => b.epoch - a.epoch);
-  for (const c of newestFirst) {
-    let key: Hex | null = null;
-    if (served !== null && keyCheckOf(accountId, c.epoch, served) === c.keyCheck) key = served;
-    for (const w of secret === null || key !== null ? [] : (c.wraps ?? [])) {
-      let opened: Hex | null = null;
-      try {
-        opened = openedWrap(w.wrap as WrappedCompanyKey, secret!);
-      } catch {
-        opened = null;
-      }
-      if (opened !== null && keyCheckOf(accountId, c.epoch, opened) === c.keyCheck) {
-        key = opened;
-        break;
-      }
-    }
-    if (key !== null && !at.has(c.epoch)) at.set(c.epoch, key);
-  }
-  for (const c of newestFirst) {
-    const k = at.get(c.epoch);
-    if (k === undefined) continue;
-    let before: Hex | null = null;
-    try {
-      before = openedPrevious(k, c.previous);
-    } catch {
-      before = null;
-    }
-    if (before === null) continue;
-    const epochBefore =
-      Number.isSafeInteger(c.replaces) && c.replaces! >= 0 && c.replaces! < c.epoch ? c.replaces! : c.epoch - 1;
-    if (epochBefore > 0 && keyCheckOf(accountId, epochBefore, before) !== checkAt.get(epochBefore)) continue;
-    if (!at.has(epochBefore)) at.set(epochBefore, before);
-  }
-  if (!at.has(0) && served !== null && ![...at.values()].includes(served)) at.set(0, served);
-  const epoch = at.size === 0 ? 0 : Math.max(...at.keys());
-  return Object.freeze({
-    epoch,
-    key: at.get(epoch) ?? ('' as Hex),
-    newest: Math.max(0, ...changes.map((c) => c.epoch)),
-    keyAt: (e: number): Hex => {
-      const k = at.get(e);
-      if (k === undefined)
-        throw new Error(
-          `this device holds no key of the company at epoch ${e}, so nothing sealed under it opens here.`
-        );
-      return k;
-    },
-    sealing: () => {
-      throw new CompanyKeyBeingChanged(
-        "the company's keys found from its directory before it is believed seal nothing"
-      );
-    }
-  });
-}

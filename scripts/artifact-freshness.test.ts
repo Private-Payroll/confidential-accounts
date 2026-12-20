@@ -597,6 +597,8 @@ describe('the guard is wired in, and is pointed at the artifacts the tests impor
     'scripts/fetch-proving-parameters-rules.ts',
     'scripts/artifact-freshness.ts',
     'scripts/artifact-freshness.globalSetup.ts',
+    'scripts/artifact-scan.ts',
+    'scripts/string-aware-scan.ts',
     'scripts/identity-lib-fresh.ts',
     'scripts/identity-lib-fresh.globalSetup.ts',
     'scripts/ledger-limit.ts',
@@ -606,6 +608,7 @@ describe('the guard is wired in, and is pointed at the artifacts the tests impor
     'scripts/browser-graph.ts',
     'scripts/serve-rules.ts',
     'scripts/find-compactc.sh',
+    'scripts/run-directly.mjs',
     'package.json',
     'package-lock.json',
     '.npmrc',
@@ -819,8 +822,8 @@ describe('the guard is wired in, and is pointed at the artifacts the tests impor
         return `a step in ${job.id} that reads the keys carries ||, so its failure need not count`;
       const flags = (s.run as string).split(/\s+/).filter((w) => w.startsWith('-'));
       if (flags.length > 0) return `a step in ${job.id} that reads the keys filters its run with ${flags.join(' ')}`;
-      if (s.env.KEYS_MUST_BE_BUILT !== '1')
-        return `a step in ${job.id} that reads the keys does not set KEYS_MUST_BE_BUILT, so a missing key stands down green`;
+      if (s.env.NO_PROVING_KEYS !== undefined)
+        return `a step in ${job.id} that reads the keys declares a run with no keys (NO_PROVING_KEYS), so a missing key stands down green`;
     }
     return null;
   };
@@ -835,10 +838,16 @@ describe('the guard is wired in, and is pointed at the artifacts the tests impor
       'contracts/test/a-company-born-held-from-the-browser.test.ts',
       'contracts/test/a-company-seats-its-signers-from-the-page.test.ts',
       'contracts/test/a-company-vault-from-the-page.test.ts',
-      'contracts/test/a-payment-needs-a-vaults-receipt.test.ts',
       'contracts/test/a-private-payment-from-the-page.test.ts',
+      'contracts/test/a-public-payment-from-the-page.test.ts',
+      'contracts/test/a-public-token-is-put-into-the-vault-from-the-page.test.ts',
+      'contracts/test/a-run-drawn-on-a-signers-device-is-paid-from-the-vault.test.ts',
+      'contracts/test/the-vault-pays-splits-and-retires.test.ts',
+      'contracts/test/a-converter-is-set-by-its-vault-only-as-approved.test.ts',
+      'contracts/test/a-vault-takes-no-private-deposit-after-a-removal-until-a-new-secret.test.ts',
       'contracts/test/a-recovery-is-carried-out-on-the-chain.test.ts',
       'contracts/test/a-run-is-raised-approved-and-paid-on-the-signers-devices.test.ts',
+      'contracts/test/the-wallets-own-actions-land-on-the-signers-devices.test.ts',
       'contracts/test/a-run-raised-and-approved-from-the-page.test.ts',
       'contracts/test/a-spending-policy-is-set-from-a-device.test.ts',
       'contracts/test/a-vaults-committee-changes-with-its-signers.test.ts',
@@ -850,25 +859,26 @@ describe('the guard is wired in, and is pointed at the artifacts the tests impor
       'packages/web-shared/src/vault-on-chain-here.test.ts',
       'packages/web-shared/src/vault-worker-client.test.ts',
       'packages/web-shared/src/the-worker-builds-an-account-only-with-this-builds-keys.test.ts',
-      'src/midnight/a-company-is-created-in-two-steps.test.ts',
-      'src/midnight/deferred-set.test.ts',
+      'packages/web-shared/src/a-private-deposit-is-built-where-there-is-no-buffer.test.ts',
+      'src/midnight/a-company-is-created-in-three-steps.test.ts',
+      'contracts/test/a-run-under-a-grant-is-proved-at-full-size.test.ts',
+      'src/server/proving-parameters.test.ts',
       'src/midnight/a-contracts-maintenance-authority-is-read-planned-and-refused.test.ts',
-      'src/midnight/the-key-reaches-the-circuit.test.ts',
-      'src/midnight/the-secret-comes-from-the-keyring.test.ts',
       'src/server/account-creation.test.ts',
       'src/wiring/vault-submission.test.ts',
-      'apps/wallet/src/chain/creation-screen-in-a-browser.test.ts',
       'apps/wallet/src/chain/this-builds-account-keys.test.ts',
+      'apps/wallet/src/chain/account-as-constructed.test.ts',
       'apps/wallet/src/chain/the-wallet-proves-the-pay-key.test.ts',
       'apps/wallet/src/chain/the-wallet-builds-a-vault-with-its-own-keys.test.ts',
       'apps/wallet/src/chain/a-company-account-is-read-at-one-block.test.ts',
-      'apps/wallet/src/screens/approve-creation.test.tsx',
       'apps/wallet/src/actions/finish-company.test.ts',
       'apps/wallet/src/chain/the-wallet-anchors-with-its-own-keys.test.ts',
       'apps/wallet/src/chain/a-signer-invited-by-address-is-seated-from-the-wallet.test.ts',
       'contracts/test/keys-on-disk.test.ts',
       'contracts/test/the-compiled-keys-are-the-keys-on-disk.test.ts',
-      'contracts/test/vault-recovery.test.ts',
+      'contracts/test/a-crash-mid-call-leaves-the-money-spendable.test.ts',
+      'contracts/test/a-lost-pool-is-rebuilt-from-its-filed-versions.test.ts',
+      'contracts/test/a-lost-pool-is-rebuilt-from-its-journals.test.ts',
       'contracts/test/vault-registry.test.ts',
       'contracts/test/vault-split.test.ts',
       'contracts/test/vault-threshold-recovery.test.ts',
@@ -903,14 +913,19 @@ describe('the guard is wired in, and is pointed at the artifacts the tests impor
       'packages/web-shared/src/the-device-proves-only-with-this-builds-keys.test.ts',
       'contracts/test/a-company-vault-from-the-page.test.ts',
       'contracts/test/a-private-payment-from-the-page.test.ts',
+      'contracts/test/a-public-payment-from-the-page.test.ts',
+      'contracts/test/a-public-token-is-put-into-the-vault-from-the-page.test.ts',
+      'contracts/test/a-run-drawn-on-a-signers-device-is-paid-from-the-vault.test.ts',
       'contracts/test/a-vaults-committee-changes-with-its-signers.test.ts',
       'src/wiring/vault-submission.test.ts',
       'packages/web-shared/src/a-deposit-built-on-the-device.test.ts',
       'packages/web-shared/src/a-vault-is-read-as-it-was-born.test.ts',
-      'contracts/test/a-payment-needs-a-vaults-receipt.test.ts',
       'contracts/test/a-run-is-raised-approved-and-paid-on-the-signers-devices.test.ts',
+      'contracts/test/the-wallets-own-actions-land-on-the-signers-devices.test.ts',
+      'contracts/test/the-compiled-keys-are-the-keys-on-disk.test.ts',
       'apps/wallet/src/chain/the-wallet-builds-a-vault-with-its-own-keys.test.ts',
-      'src/server/account-creation.test.ts'
+      'src/server/account-creation.test.ts',
+      'packages/web-shared/src/a-private-deposit-is-built-where-there-is-no-buffer.test.ts'
     ];
     const vaultGated = gatedOnKeys([VAULT_KEY_DIR]);
     expect(
@@ -1075,10 +1090,10 @@ describe('the guard is wired in, and is pointed at the artifacts the tests impor
     refuses(
       'one of the files is dropped from the run and named in a comment',
       real.replace(
-        /(files: [^\n]*?) (src\/midnight\/deferred-set\.test\.ts)([^\n]*)\n/,
+        /(files: [^\n]*?) (contracts\/test\/the-record-anchor-from-the-page\.test\.ts)([^\n]*)\n/,
         '$1$3\n            # also $2\n'
       ),
-      /deferred-set\.test\.ts gates on the keys/
+      /the-record-anchor-from-the-page\.test\.ts gates on the keys/
     );
     refuses(
       'the run passes when it collects nothing',
@@ -1232,17 +1247,20 @@ describe('the guard is wired in, and is pointed at the artifacts the tests impor
       /filters its run with -t/
     );
     refuses(
-      'the run no longer says the keys must be built',
-      real.replace("          KEYS_MUST_BE_BUILT: '1'\n", "          KEYS_MUST_BE_BUILT: ''\n"),
-      /KEYS_MUST_BE_BUILT/
+      'the run declares it has no keys',
+      real.replace(
+        '- run: npx vitest run ${{ matrix.files }}\n',
+        "- run: npx vitest run ${{ matrix.files }}\n        env:\n          NO_PROVING_KEYS: '1'\n"
+      ),
+      /declares a run with no keys/
     );
     refuses(
       'a group names a file the tree does not hold, so the test it meant runs nowhere',
       real.replace(
-        'apps/wallet/src/screens/approve-creation.test.tsx',
-        'apps/wallet/src/screens/approve-creation.test.ts'
+        'apps/wallet/src/chain/this-builds-account-keys.test.ts',
+        'apps/wallet/src/chain/this-builds-account-keys.test.tsx'
       ),
-      /approve-creation\.test\.ts|approve-creation\.test\.tsx/
+      /this-builds-account-keys\.test\.ts|this-builds-account-keys\.test\.tsx/
     );
     refuses(
       'a group names a file written another way, which the run would take twice',

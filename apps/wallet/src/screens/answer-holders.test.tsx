@@ -1,25 +1,23 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, render, waitFor } from '../testing/render.js';
 import { Buffer as PolyfillBuffer } from 'buffer/';
-import { parseAsk, type HoldersRequest } from 'midnight-identity/profile/request';
 import type { Channel } from 'midnight-identity/profile/channel';
-import type { HoldersAnswer } from 'midnight-identity/profile/records-key';
-import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
-import { AnswerHolders, type HoldersReader } from './answer-holders.js';
-import { INDEXER_HTTP_URL, INDEXER_WS_URL } from '../config.js';
+import { HOLDERS_ANSWER_SCHEMA, type HoldersAnswer } from 'midnight-identity/profile/records-key';
+import { type HoldersRequest, parseAsk } from 'midnight-identity/profile/request';
+import { afterEach, describe, expect, it } from 'vitest';
 
-/*
- * The wallet answering who holds a company's account: with no press, from its
- * own read of the chain, public facts only, and nothing when the read failed
- * or the page's framing was refused.
- */
+import { accountAddressFrom, companyLabelFrom } from '../../../../src/testing/branded-ids.js';
+import { INDEXER_HTTP_URL, INDEXER_WS_URL } from '../config.js';
+import { cleanup, render, waitFor } from '../testing/render.js';
+import { AnswerHolders, type HoldersReader } from './answer-holders.js';
+
+/* The wallet answering who holds a company's account: with no press, from its own read of the chain, public facts
+ * only, and nothing when the read failed or the page's framing was refused. */
 (globalThis as { Buffer?: unknown }).Buffer = PolyfillBuffer;
 
 const NOW = 1_755_000_000_000;
 const ORIGIN = 'https://payroll-a.example';
-const CO = 'co_1f2e3d4c5b6a79880a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f6071' as CompanyLabel;
-const ACCOUNT = 'dbe119a304f8e7ea882353435c1d536cf2faf4298236a9aae77670e750af65c8' as AccountAddress;
+const CO = companyLabelFrom('co_1f2e3d4c5b6a79880a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f6071');
+const ACCOUNT = accountAddressFrom('dbe119a304f8e7ea882353435c1d536cf2faf4298236a9aae77670e750af65c8');
 const VAULT = '9a'.repeat(32);
 const HOLDERS = {
   committee: [{ tag: 'schnorr', value: '11'.repeat(32) }],
@@ -33,8 +31,8 @@ const HOLDERS = {
   founding: '5a'.repeat(32),
   foundingCommittee: [{ tag: 'schnorr', value: '11'.repeat(32) }]
 };
-const ask = (over: Record<string, unknown> = {}) =>
-  parseAsk(
+const ask = (over: Record<string, unknown> = {}): HoldersRequest => {
+  const parsed = parseAsk(
     {
       schema: 'midnight-identity/disclosure-request/v1',
       kind: 'holders',
@@ -48,7 +46,18 @@ const ask = (over: Record<string, unknown> = {}) =>
     },
     ORIGIN,
     NOW
-  ) as HoldersRequest;
+  );
+  if (parsed.kind !== 'holders') throw new Error(`a holders ask parsed as ${parsed.kind}`);
+  return parsed;
+};
+/** The answer the channel sent at `at`, read as a holders answer; anything else fails the test. */
+const holdersAnswerAt = (sent: readonly unknown[], at: number): HoldersAnswer => {
+  const one: unknown = sent[at];
+  const isHolders = (a: unknown): a is HoldersAnswer =>
+    typeof a === 'object' && a !== null && 'schema' in a && a.schema === HOLDERS_ANSWER_SCHEMA;
+  if (!isHolders(one)) throw new Error(`no holders answer was sent at ${at}: ${JSON.stringify(one)}`);
+  return one;
+};
 /* As the channel promises: the first answer or refusal is sent and says true; anything after it sends nothing and says false. */
 const channelFor = (answers: unknown[]): Channel => {
   let done = false;
@@ -61,16 +70,13 @@ const channelFor = (answers: unknown[]): Channel => {
   return {
     answer: (a: unknown) => once(a),
     refuse: (r: unknown) => once({ refused: r }),
-    stop: () => {}
-  } as unknown as Channel;
+    progress: () => false,
+    over: () => done,
+    stop: () => undefined
+  };
 };
-/*
- * **EVERY CHECK WAITS FOR WHAT IT CHECKS.** A check that something was sent
- * waits until it was. A check that nothing was sent waits until a twin of the
- * same screen, rendered beside it with consent and the same read, has
- * answered: the twin's read and answer run through the same path, so by then
- * the screen under test has had every chance to send.
- */
+/* A check that nothing was sent waits until a twin of the screen, beside it with consent and the same read, has
+ * answered through the same path, so by then the screen under test has had every chance to send. */
 const answeredBeside = async (request: HoldersRequest, readHolders: HoldersReader) => {
   const twin: unknown[] = [];
   render(
@@ -87,7 +93,7 @@ const answeredBeside = async (request: HoldersRequest, readHolders: HoldersReade
 const reads: string[] = [];
 const holders: HoldersReader = async (account, label) => {
   reads.push(`${account}:${label}`);
-  return { of: 'read', holders: HOLDERS };
+  return { of: 'read', holders: HOLDERS, foundingSealed: false };
 };
 
 afterEach(() => {
@@ -109,7 +115,7 @@ describe('THE WALLET SAYS WHO HOLDS A COMPANY, WITH NO PRESS', () => {
     );
     /* RED WHEN: the answer waits for a press, or is not sent at all. */
     await waitFor(() => expect(answers).toHaveLength(1));
-    const answer = answers[0] as HoldersAnswer;
+    const answer = holdersAnswerAt(answers, 0);
     /* RED WHEN: the answer carries anything but what this wallet read. */
     expect(answer.holders).toEqual(HOLDERS);
     expect(Object.keys(answer).sort()).toEqual([
@@ -132,7 +138,7 @@ describe('THE WALLET SAYS WHO HOLDS A COMPANY, WITH NO PRESS', () => {
     const refusedFraming: unknown[] = [];
     const refusing: HoldersReader = async (account, label) => {
       reads.push(`refused:${account}:${label}`);
-      return { of: 'read', holders: HOLDERS };
+      return { of: 'read', holders: HOLDERS, foundingSealed: false };
     };
     render(
       <AnswerHolders
@@ -173,7 +179,7 @@ describe('THE WALLET SAYS WHO HOLDS A COMPANY, WITH NO PRESS', () => {
     let n = 0;
     const failsOnce: HoldersReader = async () => {
       n += 1;
-      return n === 1 ? { of: 'unreadable', why: 'offline' } : { of: 'read', holders: HOLDERS };
+      return n === 1 ? { of: 'unreadable', why: 'offline' } : { of: 'read', holders: HOLDERS, foundingSealed: false };
     };
     const r = render(
       <AnswerHolders
@@ -208,7 +214,7 @@ describe('THE WALLET SAYS WHO HOLDS A COMPANY, WITH NO PRESS', () => {
   it('A PAGE THE CHANNEL HAS ALREADY ANSWERED IS NOT TOLD IT WAS ANSWERED AGAIN', async () => {
     const sent: unknown[] = [];
     const channel = channelFor(sent);
-    channel.refuse('declined' as never);
+    channel.refuse('declined');
     render(
       <AnswerHolders request={ask()} channel={channel} consent={{ ok: true }} now={() => NOW} readHolders={holders} />
     );
@@ -239,61 +245,48 @@ describe('THE WALLET SAYS WHO HOLDS A COMPANY, WITH NO PRESS', () => {
     );
   });
 
-  it('A PAGE ABOUT TO APPROVE A RUN IS TOLD WHICH OF ITS PAYMENTS THE ACCOUNT RECORDS, FROM THE SAME READ, AND NOTHING WHEN THE READ SAYS NOTHING', async () => {
-    const asked = ['a1'.repeat(32), 'b2'.repeat(32)];
-    const seen: Array<readonly string[] | undefined> = [];
-    const withPayments: HoldersReader = async (_a, _l, movements) => {
-      seen.push(movements);
-      return {
-        of: 'read',
-        holders: HOLDERS,
-        payments: { payKeyCommitment: 'cc'.repeat(32), held: [asked[1]!], openRounds: ['e1'.repeat(32)], entries: 4 }
-      };
-    };
+  it('A PAGE ASKING WHETHER THE FOUNDING SEAT HAS SEALED IS TOLD FROM THE SAME READ, AND A PAGE THAT DID NOT ASK IS TOLD NOTHING', async () => {
+    const sealed: HoldersReader = async () => ({ of: 'read', holders: HOLDERS, foundingSealed: true });
     const answers: unknown[] = [];
     render(
       <AnswerHolders
-        request={ask({ movements: asked })}
+        request={ask({ foundingSealed: true })}
         channel={channelFor(answers)}
         consent={{ ok: true }}
         now={() => NOW}
-        readHolders={withPayments}
+        readHolders={sealed}
       />
     );
     await waitFor(() => expect(answers).toHaveLength(1));
-    /* RED WHEN: the payments the page asked about are not handed to the read, or not answered from it. */
-    expect(seen).toEqual([asked]);
-    expect((answers[0] as HoldersAnswer).payments).toEqual({
-      payKeyCommitment: 'cc'.repeat(32),
-      held: [asked[1]],
-      openRounds: ['e1'.repeat(32)],
-      entries: 4
-    });
+    /* RED WHEN: a page that asked whether the founding seat has sealed is not answered from this wallet's read. */
+    expect(answers).toEqual([expect.objectContaining({ foundingSealed: true })]);
     cleanup();
-    const refused: unknown[] = [];
+    const unasked: unknown[] = [];
     render(
       <AnswerHolders
-        request={ask({ movements: asked })}
-        channel={channelFor(refused)}
+        request={ask()}
+        channel={channelFor(unasked)}
         consent={{ ok: true }}
         now={() => NOW}
-        readHolders={holders}
+        readHolders={sealed}
       />
     );
-    /* RED WHEN: a page that asked which payments are recorded is answered with none read, which it would take as nobody paid. */
-    await waitFor(() => expect(refused).toEqual([{ refused: 'unreadable' }]));
+    await waitFor(() => expect(unasked).toHaveLength(1));
+    /* RED WHEN: a page that did not ask is told whether the founding seat has sealed. */
+    expect(unasked[0]).toHaveProperty('holders');
+    expect(unasked[0]).not.toHaveProperty('foundingSealed');
   });
 
   it('A PAGE ABOUT TO RAISE OR APPROVE A RUN IS TOLD WHAT THE ACCOUNT HOLDS UNDER THE ENTRIES IT ASKED, FROM THE SAME READ, AND NOTHING WHEN THE READ SAYS NOTHING', async () => {
     const asked = ['d4'.repeat(32), 'a1'.repeat(32)];
-    const seen: Array<readonly string[] | undefined> = [];
+    const seen: (readonly string[] | undefined)[] = [];
     const roles = [
       { key: asked[0]!, value: 'ee'.repeat(32) },
       { key: asked[1]!, value: null }
     ];
-    const withRoles: HoldersReader = async (_a, _l, _m, entries) => {
+    const withRoles: HoldersReader = async (_a, _l, entries) => {
       seen.push(entries);
-      return { of: 'read', holders: HOLDERS, roles };
+      return { of: 'read', holders: HOLDERS, foundingSealed: false, roles };
     };
     const answers: unknown[] = [];
     render(
@@ -308,7 +301,7 @@ describe('THE WALLET SAYS WHO HOLDS A COMPANY, WITH NO PRESS', () => {
     await waitFor(() => expect(answers).toHaveLength(1));
     /* RED WHEN: the entries the page asked about are not handed to the read, or not answered from it. */
     expect(seen).toEqual([asked]);
-    expect((answers[0] as HoldersAnswer).roles).toEqual(roles);
+    expect(holdersAnswerAt(answers, 0).roles).toEqual(roles);
     cleanup();
     const refused: unknown[] = [];
     render(

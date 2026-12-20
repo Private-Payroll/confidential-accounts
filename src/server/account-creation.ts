@@ -1,12 +1,12 @@
 /**
  * A company's account, created by its founding signer's device and paid for here: this service builds nothing and holds no
- * key. The deploy and its signed second step are recorded before anything is sent and never written over.
+ * key. The deploy and its signed later steps are recorded before anything is sent and never written over.
  */
 import express from 'express';
 import { z } from 'zod';
 
 import type { CompanyCreationState } from '../core/company-founding.js';
-import type { Hex } from '../core/crypto.js';
+import { type Hex, HEX64 } from '../core/crypto.js';
 import { saysNothingWasSent } from '../core/jobs.js';
 import type { Ledger } from '../core/ledger.js';
 import { accountDeployDigest } from '../core/stored-keys.js';
@@ -14,53 +14,50 @@ import type { AccountDeploy, AccountOpeningRecord, SealedAccount } from '../core
 import { messageOf } from '../core/what-was-thrown.js';
 import type { CompanyWritesAt } from '../db/company-at.js';
 import { partVersionsOf, type PostgresStore, VersionMoved, versionOf } from '../db/postgres-store.js';
-import { DEPLOYED_CIRCUITS } from '../midnight/deferral.js';
-import { A_STEP_MAY_BE_REPLACED_BELOW_MS, A_STEP_NEEDS_LEFT_MS } from '../midnight/intent-lifetime.js';
+import type { SubmittedTransaction } from '../midnight/account-deploy.js';
+import { CREATION_STEPS } from '../midnight/deferral.js';
 import { readContractAuthority } from '../midnight/ledger.js';
 import { feeAnswerCodeOf } from '../midnight/sponsor.js';
 import type { CommitteeKey } from '../midnight/vault-committee.js';
-import { circuitsRefusal } from '../wiring/vault-submission.js';
 import { creationChecks, fold } from './account-creation-checks.js';
-import { type PayKeyDeps, payKeyRoutes } from './company-pay-key-routes.js';
+import { creationLife } from './account-creation-life.js';
+import { foundingSealRoute } from './founding-seal-route.js';
 import { companyScopeOf } from './request-scope.js';
 import { type Answer, answerHeld, answerOnceReleased, type Claim, claimed } from './send-claims.js';
 
-const HEX64 = /^[0-9a-f]{64}$/u;
 const TX_LIMIT = 1_000_000;
 
-const DEPLOY_AND_INSERT = z
-  .object({ deploy: z.string().min(1).max(TX_LIMIT), insert: z.string().min(1).max(TX_LIMIT) })
+const DEPLOY_AND_INSERTS = z
+  .object({
+    deploy: z.string().min(1).max(TX_LIMIT),
+    inserts: z.array(z.string().min(1).max(TX_LIMIT)).length(CREATION_STEPS.length - 1)
+  })
   .strict();
 
 /** How long past a recorded transaction's time to live it counts as unable to land: a margin for a clock behind the chain's. */
-const EXPIRY_MARGIN_MS = 5 * 60_000;
 
 export interface AccountCreationDeps {
   readonly signedIn: express.RequestHandler;
   readonly member: express.RequestHandler;
   readonly store: Pick<PostgresStore, 'at'>;
   readonly ledger: Pick<Ledger, 'sendVault' | 'wiring'>;
-  /** The company's sealed records: the founding seat is read from the signature on the company's first state. */
-  readonly records: PayKeyDeps['records'];
-  /** A proposal's identity on the chain, from its payload and its salt, for no vault (the account's own `proposalIdOf`). */
-  readonly proposalIdOf: (payload: Hex, salt: Hex) => Hex;
   /** The account's contract state as the indexer serves it, or null when there is none. */
   readonly contractState: (address: Hex) => Promise<unknown | null>;
   /** Where a company's account address is recorded, so the ledger finds it. */
   readonly register: (accountId: string, address: string) => Promise<void>;
-  readonly readers: { proven(bytes: Uint8Array): Promise<unknown> };
+  readonly readers: { proven(bytes: Uint8Array): Promise<SubmittedTransaction> };
   /** What this service builds itself to read a creation against. */
   readonly expected: {
     /** The account's whole state at deploy, from what was recorded when the company was made, serialized. */
     stateOf(opening: AccountOpeningRecord): Promise<Uint8Array>;
     /** The first step's circuits' verifying keys, as this build compiled them. */
     firstKeys(): Promise<ReadonlyMap<string, Uint8Array>>;
-    /** Every circuit's verifying key the account runs once created, as this build compiled them. */
-    allKeys(): Promise<ReadonlyMap<string, Uint8Array>>;
-    /** The commitment to the pay-record key an account's state holds, or null when none is written. */
-    payKeyCommitment(state: unknown): Promise<Hex | null>;
-    /** The bytes a signer signs, of the second step this service builds itself for an account. */
-    insertDataToSign(account: string): Promise<Uint8Array>;
+    /** The verifying keys of the circuits named, as this build compiled them. */
+    allKeys(circuits: readonly string[]): Promise<ReadonlyMap<string, Uint8Array>>;
+    /** Whether an account's state holds the founding seat's sealing key and a pay key sealed to it. */
+    foundingSealed(state: unknown, foundingLeaf: string): Promise<boolean>;
+    /** The bytes a signer signs, of a later step (by its index in the steps) this service builds itself for an account. */
+    insertDataToSign(account: string, step: number): Promise<Uint8Array>;
     /** Whether a signature verifies under a key, by the ledger's own check. */
     verifier(): Promise<(key: CommitteeKey, data: Uint8Array, signature: { tag: string; value: string }) => boolean>;
   };
@@ -78,44 +75,20 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
     return a;
   };
 
-  /** When a recorded transaction can no longer land: its one intent's time to live. Null when it cannot be read. */
-  const expiresAt = async (base64: string): Promise<Date | null> => {
+  const { ranOut, cannotBeSent, mayBeReplaced, forTime } = creationLife(deps, now);
+  const { deployCheck, insertCheck, readAll, owedStepIn } = creationChecks(deps);
+
+  /* The recorded later step the chain shows owed now, or the first when the chain cannot say. */
+  const owedInsertOf = async (record: AccountDeploy): Promise<string> => {
+    let owed: number | null = 1;
     try {
-      const tx = await deps.readers.proven(new Uint8Array(Buffer.from(base64, 'base64')));
-      const intents: unknown[] =
-        typeof tx === 'object' && tx !== null && 'intents' in tx && tx.intents instanceof Map
-          ? [...tx.intents.values()]
-          : [];
-      const first = intents.length === 1 ? intents[0] : undefined;
-      const ttl = typeof first === 'object' && first !== null && 'ttl' in first ? first.ttl : undefined;
-      return ttl instanceof Date ? ttl : null;
+      owed = await owedStepIn(await deps.contractState(record.address));
     } catch {
-      return null;
+      /* An unread chain sends nothing here: the first step's life only decides whether it may be replaced. */
     }
+    return record.inserts[(owed ?? 1) - 1] ?? '';
   };
-  /* A transaction that may still land is never counted as one that cannot, so nothing is carried again while the first could arrive. */
-  const ranOut = async (base64: string): Promise<boolean> => {
-    const ttl = await expiresAt(base64);
-    return ttl !== null && now().getTime() > ttl.getTime() + EXPIRY_MARGIN_MS;
-  };
-  /*
-   * Too little life left to be sent: the node refuses a lapsed transaction, and this service waits for its lane and the fee
-   * payer first, so nothing under `A_STEP_NEEDS_LEFT_MS` is recorded or sent; the device builds it again.
-   */
-  const lifeLeftIsBelow = async (base64: string, ms: number): Promise<boolean> => {
-    const ttl = await expiresAt(base64);
-    return ttl !== null && now().getTime() + ms > ttl.getTime();
-  };
-  const cannotBeSent = (base64: string): Promise<boolean> => lifeLeftIsBelow(base64, A_STEP_NEEDS_LEFT_MS);
-  /** Where a step built again may take the place of the one recorded: a little further out than where that one is refused. */
-  const mayBeReplaced = (base64: string): Promise<boolean> => lifeLeftIsBelow(base64, A_STEP_MAY_BE_REPLACED_BELOW_MS);
-  /* Told with a refusal for time, with this service's clock, so a device whose own clock is slow can build again by this one. */
-  const forTime = (extra: Record<string, unknown>) => ({
-    nothingWasSent: true,
-    runsOutSoon: true,
-    now: now().toISOString(),
-    ...extra
-  });
+
   /** Whether the step recorded for where the company stands may be replaced: it ran out, or has too little life left. */
   const replaceableAt = async (record: AccountDeploy, state: CompanyCreationState): Promise<boolean> =>
     state === 'deploy-expired' || state === 'finish-expired'
@@ -123,36 +96,38 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
       : state === 'deploy-sent'
         ? mayBeReplaced(record.deploy)
         : state === 'finish-owed'
-          ? mayBeReplaced(record.insert)
+          ? mayBeReplaced(await owedInsertOf(record))
           : false;
   const RUN_OUT_SOON =
     'has run out already, or is about to, so it was not recorded or sent. Build it again: the same signature, in a fresh transaction. Nothing was sent.';
-  /** Refuses a deploy or a second step with too little life left to be sent; false once refused. */
-  const bothCanBeSent = async (answer: Answer, deploy: string, insert: string): Promise<boolean> => {
+  /** Refuses a deploy or a later step with too little life left to be sent; false once refused. */
+  const allCanBeSent = async (answer: Answer, deploy: string, inserts: readonly string[]): Promise<boolean> => {
     if (await cannotBeSent(deploy)) {
       await answer(422, forTime({ error: `this deploy ${RUN_OUT_SOON}` }));
       return false;
     }
-    if (await cannotBeSent(insert)) {
-      await answer(422, forTime({ error: `this second step ${RUN_OUT_SOON}` }));
-      return false;
+    for (const [i, insert] of inserts.entries()) {
+      if (await cannotBeSent(insert)) {
+        await answer(422, forTime({ error: `step ${i + 2} ${RUN_OUT_SOON}` }));
+        return false;
+      }
     }
     return true;
   };
-  /** A request's deploy and signed second step, or null once refused for carrying anything else. */
-  const deployAndInsertOf = async (req: express.Request, answer: Answer) => {
-    const body = DEPLOY_AND_INSERT.safeParse(req.body);
+  /** A request's deploy and signed later steps, or null once refused for carrying anything else. */
+  const deployAndInsertsOf = async (req: express.Request, answer: Answer) => {
+    const body = DEPLOY_AND_INSERTS.safeParse(req.body);
     if (!body.success) {
       await answer(400, {
         nothingWasSent: true,
-        error: "this request does not carry the account's deploy and its signed second step. Nothing was sent."
+        error: "this request does not carry the account's deploy and its signed later steps. Nothing was sent."
       });
       return null;
     }
     return body;
   };
 
-  /* Where a creation stands, from its record and the chain: finished only when every circuit has this build's key and the pay-record key is committed. */
+  /* Where a creation stands, from its record and the chain: finished only when every circuit has this build's key and the founding seat's seal is on it. */
   const standingOf = async (company: CompanyWritesAt, record: AccountDeploy | null): Promise<CompanyCreationState> => {
     if (record === null) return 'not-created';
     let state: unknown;
@@ -166,20 +141,12 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
       if (record.deployDigest !== undefined) return 'unknown';
       return (await ranOut(record.deploy)) ? 'deploy-expired' : 'deploy-sent';
     }
-    if (
-      circuitsRefusal(
-        state,
-        await deps.expected.allKeys(),
-        "this company's account",
-        DEPLOYED_CIRCUITS,
-        "the account's"
-      ) !== null
-    ) {
-      return (await ranOut(record.insert)) ? 'finish-expired' : 'finish-owed';
-    }
+    const owed = await owedStepIn(state);
+    if (owed !== null) return (await ranOut(record.inserts[owed - 1] ?? '')) ? 'finish-expired' : 'finish-owed';
     let finished: boolean;
     try {
-      finished = (await deps.expected.payKeyCommitment(state)) !== null;
+      const opening = await company.read((rows) => rows.getAccountOpening());
+      finished = opening !== null && (await deps.expected.foundingSealed(state, opening.foundingLeaf));
     } catch {
       return 'unknown';
     }
@@ -196,7 +163,7 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
     return 'finished';
   };
 
-  /** Whether a device's deploy and second step are the ones recorded, by their bytes or, once finished, their digests. */
+  /** Whether a device's deploy and later steps are the ones recorded, by their bytes or, once finished, their digests. */
   /** Replaces the recorded deploy on the version read, or answers why it was not; true when replaced. */
   const replacedOn = async (
     company: CompanyWritesAt,
@@ -228,10 +195,11 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
     return done;
   };
 
-  const sameAsRecorded = (record: AccountDeploy, deploy: string, insert: string): boolean =>
-    record.deployDigest !== undefined && record.insertDigest !== undefined
-      ? record.deployDigest === accountDeployDigest(deploy) && record.insertDigest === accountDeployDigest(insert)
-      : record.deploy === deploy && record.insert === insert;
+  const sameAsRecorded = (record: AccountDeploy, deploy: string, inserts: readonly string[]): boolean =>
+    record.deployDigest !== undefined && record.insertDigests !== undefined
+      ? record.deployDigest === accountDeployDigest(deploy) &&
+        record.insertDigests.join() === inserts.map((i) => accountDeployDigest(i)).join()
+      : record.deploy === deploy && record.inserts.join() === inserts.join();
 
   /** `after`, when given, is said after the error of a send that failed, for what was done before it. */
   const send = async (
@@ -239,7 +207,7 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
     accountId: string,
     what: string,
     bytes: Uint8Array,
-    check: (tx: unknown) => string | null | Promise<string | null>,
+    check: (tx: SubmittedTransaction) => string | null | Promise<string | null>,
     after?: string,
     started?: () => Promise<void>
   ) => {
@@ -266,8 +234,6 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
       return null;
     }
   };
-
-  const { deployCheck, insertCheck, readBoth } = creationChecks(deps);
 
   /*
    * One send at a time for a company's creation, or two requests reading the same standing would both send and pay twice.
@@ -325,7 +291,7 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
     account: SealedAccount,
     opening: AccountOpeningRecord,
     address: Hex,
-    sent: { readonly deploy: string; readonly insert: string }
+    sent: { readonly deploy: string; readonly inserts: string[] }
   ): Promise<boolean | SealedAccount | null> =>
     company.write(async (ops) => {
       const held = await ops.getAccount();
@@ -342,10 +308,10 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
     account: SealedAccount,
     opening: AccountOpeningRecord,
     recorded: AccountDeploy,
-    body: { data: { deploy: string; insert: string } },
+    body: { data: { deploy: string; inserts: string[] } },
     renewed: Claim['renewed']
   ): Promise<void> => {
-    if (!sameAsRecorded(recorded, body.data.deploy, body.data.insert)) {
+    if (!sameAsRecorded(recorded, body.data.deploy, body.data.inserts)) {
       await answer(409, {
         nothingWasSent: true,
         error:
@@ -387,7 +353,7 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
     '/api/accounts/:id/creation',
     ...guard,
     oneSendAtATime(async (req, company, answer, renewed) => {
-      const body = await deployAndInsertOf(req, answer);
+      const body = await deployAndInsertsOf(req, answer);
       if (body === null) return;
       const account = await accountOf(company);
       const opening = await company.read((rows) => rows.getAccountOpening());
@@ -406,12 +372,12 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
         return;
       }
       /* Both read before either is recorded or sent: nothing is paid for until both are exactly what they must be. */
-      const read = await readBoth(opening, body.data.deploy, body.data.insert);
+      const read = await readAll(opening, body.data.deploy, body.data.inserts);
       if ('refusal' in read) {
         await answer(422, { nothingWasSent: true, error: read.refusal });
         return;
       }
-      if (!(await bothCanBeSent(answer, body.data.deploy, body.data.insert))) return;
+      if (!(await allCanBeSent(answer, body.data.deploy, body.data.inserts))) return;
       const address = read.address;
       const kept = HEX64.test(address) && (await recordTheDeploy(company, account, opening, address as Hex, body.data));
       if (kept !== true) {
@@ -442,13 +408,13 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
 
   /*
    * A deploy that ran out before it landed, carried again in its place: only once the recorded one can no longer land and the
-   * chain shows nothing at its address, and only the same deploy with the founding signer's signed second step.
+   * chain shows nothing at its address, and only the same deploy with the founding signer's signed later steps.
    */
   r.post(
     '/api/accounts/:id/creation/again',
     ...guard,
     oneSendAtATime(async (req, company, answer, renewed) => {
-      const body = await deployAndInsertOf(req, answer);
+      const body = await deployAndInsertsOf(req, answer);
       if (body === null) return;
       const account = await accountOf(company);
       const opening = await company.read((rows) => rows.getAccountOpening());
@@ -471,7 +437,7 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
         });
         return;
       }
-      const read = await readBoth(opening, body.data.deploy, body.data.insert);
+      const read = await readAll(opening, body.data.deploy, body.data.inserts);
       if ('refusal' in read) {
         await answer(422, { nothingWasSent: true, error: read.refusal });
         return;
@@ -484,11 +450,11 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
         });
         return;
       }
-      if (!(await bothCanBeSent(answer, body.data.deploy, body.data.insert))) return;
+      if (!(await allCanBeSent(answer, body.data.deploy, body.data.inserts))) return;
       const again = {
         ...recorded,
         deploy: body.data.deploy,
-        insert: body.data.insert,
+        inserts: body.data.inserts,
         recordedAt: now().toISOString()
       };
       if (!(await replacedOn(company, answer, again, versionOf(recorded), 'the deploy'))) return;
@@ -506,12 +472,13 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
     })
   );
 
-  /** Sends the company's recorded second step once the chain shows its account unchanged since it was made. */
-  const sendTheSecondStep = async (
+  /** Sends the company's recorded later step `owed` once the chain shows its account unchanged since it was made. */
+  const sendTheOwedStep = async (
     answer: Answer,
     account: SealedAccount,
     opening: AccountOpeningRecord,
     recorded: AccountDeploy,
+    owed: number,
     renewed: Claim['renewed']
   ): Promise<void> => {
     const read = await readContractAuthority((a) => deps.contractState(a as Hex), recorded.address);
@@ -522,12 +489,12 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
       });
       return;
     }
-    if (read.authority.counter !== 0n) {
+    if (read.authority.counter !== BigInt(owed - 1)) {
       await answer(409, {
         nothingWasSent: true,
         error:
-          "the company's account was changed before its second step landed, so the step recorded for it can never land and " +
-          'the account cannot be finished. Create the company again. Nothing was sent.'
+          "the company's account was changed before its creation was finished, so the step recorded for it can never land " +
+          'and the account cannot be finished. Create the company again. Nothing was sent.'
       });
       return;
     }
@@ -535,8 +502,8 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
       answer,
       account.id,
       "finishing the company's account",
-      new Uint8Array(Buffer.from(recorded.insert, 'base64')),
-      insertCheck(opening, recorded.address),
+      new Uint8Array(Buffer.from(recorded.inserts[owed - 1] ?? '', 'base64')),
+      insertCheck(opening, recorded.address, owed),
       undefined,
       renewed
     );
@@ -544,13 +511,13 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
     await answer(200, { account: recorded.address, state: 'finish-sent', txRef: sent.ref });
   };
 
-  /** Reads and records a second step carried again in the place of the recorded one; undefined once refused. */
-  const secondStepCarriedAgain = async (
+  /** Reads and records the owed later step carried again in the place of the recorded one; undefined once refused. */
+  const owedStepCarriedAgain = async (
     company: CompanyWritesAt,
     answer: Answer,
     opening: AccountOpeningRecord,
     recorded: AccountDeploy,
-    body: { data: { insert: string } },
+    body: { data: { insert: string; owed: number } },
     standing: CompanyCreationState,
     owedButShort: boolean
   ): Promise<AccountDeploy | undefined> => {
@@ -558,7 +525,7 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
       await answer(409, {
         nothingWasSent: true,
         state: standing,
-        error: 'the second step recorded for this company can still land, so it is not replaced. Nothing was sent.'
+        error: 'the step recorded for this company can still land, so it is not replaced. Nothing was sent.'
       });
       return;
     }
@@ -566,19 +533,79 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
     try {
       refused = await insertCheck(
         opening,
-        recorded.address
+        recorded.address,
+        body.data.owed
       )(await deps.readers.proven(new Uint8Array(Buffer.from(body.data.insert, 'base64'))));
     } catch (e) {
       refused = `what was sent could not be read as a transaction: ${messageOf(e)}. Nothing was sent.`;
     }
     const forItsTime = refused === null && (await cannotBeSent(body.data.insert));
-    if (forItsTime) refused = `this second step ${RUN_OUT_SOON}`;
+    if (forItsTime) refused = `step ${body.data.owed + 1} ${RUN_OUT_SOON}`;
     if (refused !== null) {
       await answer(422, forItsTime ? forTime({ error: refused }) : { nothingWasSent: true, error: refused });
       return;
     }
-    const replaced = { ...recorded, insert: body.data.insert, recordedAt: now().toISOString() };
-    return (await replacedOn(company, answer, replaced, versionOf(recorded), 'the second step')) ? replaced : undefined;
+    const inserts = recorded.inserts.map((i, at) => (at === body.data.owed - 1 ? body.data.insert : i));
+    const replaced = { ...recorded, inserts, recordedAt: now().toISOString() };
+    return (await replacedOn(company, answer, replaced, versionOf(recorded), 'the step')) ? replaced : undefined;
+  };
+
+  /** Sends the later step the chain shows owed, carried again first when the device hands in a fresh copy of it; a
+   * step recorded for later is refused until the one before it lands, and one already landed sends nothing. */
+  const finishTheOwedStep = async (
+    company: CompanyWritesAt,
+    answer: Answer,
+    held: { account: SealedAccount; opening: AccountOpeningRecord; recorded: AccountDeploy },
+    asked: { owed: number; standing: CompanyCreationState; insert?: string },
+    renewed: Claim['renewed']
+  ): Promise<void> => {
+    let { recorded } = held;
+    let { standing } = asked;
+    const owedInsert = recorded.inserts[asked.owed - 1] ?? '';
+    const at = asked.insert === undefined ? -1 : recorded.inserts.indexOf(asked.insert);
+    if (at !== -1 && at !== asked.owed - 1) {
+      await answer(at < asked.owed - 1 ? 200 : 409, {
+        nothingWasSent: true,
+        account: recorded.address,
+        state: standing,
+        ...(at < asked.owed - 1
+          ? {}
+          : {
+              error:
+                'the step before this one has not landed yet, so this one is not sent. Nothing was sent; try again when it has.'
+            })
+      });
+      return;
+    }
+    /* A step with too little life left is one that ran out, for sending: it is carried again, never sent. */
+    const owedButShort = standing === 'finish-owed' && (await mayBeReplaced(owedInsert));
+    if (standing === 'finish-owed' && (await cannotBeSent(owedInsert))) standing = 'finish-expired';
+    if (standing === 'finish-expired' && asked.insert === undefined) {
+      await answer(
+        409,
+        forTime({
+          state: standing,
+          error:
+            'the step recorded for this company ran out before it was sent. Carry it again: the same signature, in a fresh transaction. Nothing was sent.'
+        })
+      );
+      return;
+    }
+    if (asked.insert !== undefined && asked.insert !== owedInsert) {
+      /* The same signed step, carried again: read as the first was, and recorded in its place before it is sent. */
+      const replaced = await owedStepCarriedAgain(
+        company,
+        answer,
+        held.opening,
+        recorded,
+        { data: { insert: asked.insert, owed: asked.owed } },
+        standing,
+        owedButShort
+      );
+      if (replaced === undefined) return;
+      recorded = replaced;
+    }
+    await sendTheOwedStep(answer, held.account, held.opening, recorded, asked.owed, renewed);
   };
 
   r.post(
@@ -592,13 +619,13 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
       if (!body.success) {
         await answer(400, {
           nothingWasSent: true,
-          error: "this request carries something other than the account's second step. Nothing was sent."
+          error: "this request carries something other than one of the account's later steps. Nothing was sent."
         });
         return;
       }
       const account = await accountOf(company);
       const opening = await company.read((rows) => rows.getAccountOpening());
-      let recorded = await company.read((rows) => rows.getAccountDeploy());
+      const recorded = await company.read((rows) => rows.getAccountDeploy());
       if (opening === null || recorded === null) {
         await answer(409, {
           nothingWasSent: true,
@@ -607,23 +634,9 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
         });
         return;
       }
-      let standing = await standingOf(company, recorded);
+      const standing = await standingOf(company, recorded);
       if (standing === 'finished' || standing === 'pay-key-owed') {
         await answer(200, { account: recorded.address, state: standing });
-        return;
-      }
-      /* A second step with too little life left is one that ran out, for sending: it is carried again, never sent. */
-      const owedButShort = standing === 'finish-owed' && (await mayBeReplaced(recorded.insert));
-      if (standing === 'finish-owed' && (await cannotBeSent(recorded.insert))) standing = 'finish-expired';
-      if (standing === 'finish-expired' && body.data.insert === undefined) {
-        await answer(
-          409,
-          forTime({
-            state: standing,
-            error:
-              'the second step recorded for this company ran out before it was sent. Carry it again: the same signature, in a fresh transaction. Nothing was sent.'
-          })
-        );
         return;
       }
       if (standing !== 'finish-owed' && standing !== 'finish-expired') {
@@ -632,30 +645,18 @@ export function accountCreationRoutes(deps: AccountCreationDeps): express.Router
           state: standing,
           error:
             standing === 'deploy-sent' || standing === 'deploy-expired'
-              ? "the chain does not show the company's account yet, so its second step cannot be sent. Nothing was sent; try again when it does."
+              ? "the chain does not show the company's account yet, so its later steps cannot be sent. Nothing was sent; try again when it does."
               : "the chain could not be asked about the company's account. Nothing was sent; try again."
         });
         return;
       }
-      if (body.data.insert !== undefined && body.data.insert !== recorded.insert) {
-        /* The same signed step, carried again: read as the first was, and recorded in its place before it is sent. */
-        const replaced = await secondStepCarriedAgain(
-          company,
-          answer,
-          opening,
-          recorded,
-          { data: { insert: body.data.insert } },
-          standing,
-          owedButShort
-        );
-        if (replaced === undefined) return;
-        recorded = replaced;
-      }
-      await sendTheSecondStep(answer, account, opening, recorded, renewed);
+      const owed = (await owedStepIn(await deps.contractState(recorded.address))) ?? 1;
+      const asked = { owed, standing, ...(body.data.insert === undefined ? {} : { insert: body.data.insert }) };
+      await finishTheOwedStep(company, answer, { account, opening, recorded }, asked, renewed);
     })
   );
 
-  payKeyRoutes(r, deps, { guard, accountOf, standingOf, send });
+  foundingSealRoute(r, deps.store, { guard, accountOf, standingOf, send });
 
   return r;
 }

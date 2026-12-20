@@ -6,13 +6,9 @@ import { z } from 'zod';
 import type { Hex } from '../core/crypto.js';
 import { messageOf } from '../core/what-was-thrown.js';
 import { PublicBalanceUnreadable, publicHoldingsOf } from '../midnight/public-balance.js';
-import {
-  type ContractAnswer,
-  readVaultDeploy,
-  refusalForDeposit,
-  refusalForHandover,
-  refusalForPublicDeposit
-} from '../wiring/vault-submission.js';
+import { readVaultDeploy, refusalForHandover } from '../wiring/deploy-and-handover-submission.js';
+import { refusalForDeposit, refusalForPublicDeposit } from '../wiring/deposit-submission.js';
+import type { ContractAnswer } from '../wiring/vault-funding-gate.js';
 import {
   type AccountNotReady,
   type CompanyVaultReads,
@@ -21,23 +17,8 @@ import {
   vaultState
 } from './company-vault-reads-and-sends.js';
 
-/* An input's owner read as the key it must be; anything else is thrown, and the deposit check refuses what it cannot read. */
-const isAVerifyingKey = (owner: unknown): owner is SignatureVerifyingKey =>
-  typeof owner === 'object' &&
-  owner !== null &&
-  'tag' in owner &&
-  typeof owner.tag === 'string' &&
-  'value' in owner &&
-  typeof owner.value === 'string';
-
-/** The public address of an input's owner, by the ledger's own derivation. */
-const ownersAddress = async (): Promise<(owner: unknown) => string> => {
-  const { addressFromKey } = await import('@midnightntwrk/ledger-v9');
-  return (owner) => {
-    if (!isAVerifyingKey(owner)) throw new Error("this input's owner is not a signature verifying key");
-    return addressFromKey(owner);
-  };
-};
+const ownersAddress = async (): Promise<(owner: SignatureVerifyingKey) => string> =>
+  (await import('@midnightntwrk/ledger-v9')).addressFromKey;
 
 /** The routes that create, hand over, read and pay into a company's vaults. */
 export function vaultCreationAndDepositRoutes(r: express.Router, reads: CompanyVaultReads): void {
@@ -60,18 +41,6 @@ export function vaultCreationAndDepositRoutes(r: express.Router, reads: CompanyV
   /* ---- keys ---- */
 
   /* A signer's vault keys are offered, and folded into the roster, through `signerRoutes`. */
-
-  /*
-   * The committee holding the account on the chain and the readers, with nobody's name on either: a device checks the
-   * readers against its own roster, never by the committee.
-   */
-  r.get('/api/accounts/:id/vault-keys', ...guard, async (_req, res) => {
-    const account = await accountOf(res);
-    const { company, committee, why } = await accountCommittee(account);
-    const index = await companyOf(res).read((rows) => rows.getVaultKeyIndex());
-    const readers = index !== null && company !== null && index.signerCount === company.seats ? [...index.readers] : [];
-    res.json({ committee, why, readers });
-  });
 
   /* ---- vaults ---- */
 
@@ -294,9 +263,9 @@ export function vaultCreationAndDepositRoutes(r: express.Router, reads: CompanyV
     if (bytes === null) return;
     const gated = await fundable(res, record);
     if (gated === null) return;
-    const { account } = gated;
+    const { account, company } = gated;
     const sent = await send(res, account.id, 'a deposit into a vault', 'finished-by-the-depositor', bytes, (tx) =>
-      refusalForDeposit(tx, { vault: record.vault })
+      refusalForDeposit(tx, { vault: record.vault, account: company.address })
     );
     if (sent === null) return;
     res.json({ txRef: sent.ref, transactionHash: sent.transactionHash });

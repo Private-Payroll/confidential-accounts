@@ -11,6 +11,7 @@ import { aViewOf } from './page-view.test-support.js';
 import { ACT_REFUSAL } from './refusals.js';
 import type * as VaultPrivateMoneyModule from './vault-private-money.js';
 
+const LABEL = `co_${'c1'.repeat(32)}`;
 /* The service page's read of the company's choice and its ask of the wallet, with the keyring, the wallet and the shared
    reader stood in for; the counting of who filed and the page's own choices are the product's. */
 const COMPANY = 'c-1';
@@ -18,7 +19,7 @@ const kr = vi.hoisted(() => ({
   user: { id: 'u1' } as { id: string } | null,
   acts: [] as Record<string, string>[],
   ended: { of: 'done', steps: 1, relayed: 0 } as unknown,
-  named: { companyLabel: 'label-1', contractAddress: 'c0'.repeat(32) } as unknown,
+  named: { companyLabel: `co_${'c1'.repeat(32)}`, contractAddress: 'c0'.repeat(32) } as unknown,
   seat: null as unknown,
   filed: null as unknown,
   /* What the shared reader of the versions was handed to read the company's records with. */
@@ -82,7 +83,7 @@ const key = (n: number): Hex => n.toString(16).padStart(64, '0') as Hex;
 const SEATS = [1, 2, 3].map((n) => ({ seat: `0${n}`.padEnd(64, '0'), signingKey: key(n) }));
 const HERE = {
   leaf: SEATS[1]!.seat,
-  company: 'label-1',
+  company: LABEL,
   account: 'c0'.repeat(32),
   viewingKey: {},
   opened: { signers: [] },

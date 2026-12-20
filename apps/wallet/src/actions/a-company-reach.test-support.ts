@@ -22,9 +22,10 @@ import { accountAddressFrom } from '../../../../src/testing/branded-ids.js';
 import EN from '../locales/en.json' with { type: 'json' };
 import type { ApproveProposalReach } from './approve-proposal.js';
 import type { CompanyChain, CompanyReach } from './company-reach.js';
-import { type StepContext, StepRefused } from './definition.js';
+import { type ActKeyring, type StepContext, StepRefused } from './definition.js';
 import type { InviteReach } from './invite.js';
 import type { OneOffPaymentReach } from './one-off-payment.js';
+import { paymentRecordOnce } from './payments-on-the-chain.js';
 import { NO_VIEW_OPENED, stepOverItsCall } from './step-views.test-support.js';
 
 const secret = newSecret();
@@ -41,7 +42,8 @@ export const aCompanyKeyHere = (): CompanyKeyHere => ({
   key: '11'.repeat(32),
   newest: 0,
   keyAt: () => '11'.repeat(32),
-  seeds: [],
+  payKeys: new Map(),
+  payKey: null,
   answered: new Map(),
   notSealing: null,
   sealing: () => ({ key: '11'.repeat(32), epoch: 0 })
@@ -82,6 +84,7 @@ export const rosterReadsServing = (served: Partial<RosterReadsHere>): RosterRead
   holders: neverRead('who holds the account'),
   anchored: neverRead('what is anchored'),
   leaves: neverRead("each opening's leaf"),
+  retiredOnChain: neverRead('what the account recorded for a retirement'),
   invitedSeats: neverRead("each invitation's seat"),
   proposalIdentity: neverRead("a proposal's identity"),
   ...served
@@ -90,6 +93,7 @@ export const rosterReadsServing = (served: Partial<RosterReadsHere>): RosterRead
 /** The company's judges answering with `served`, refusing every other judgement by name. */
 export const judgesServing = (served: Partial<CompanyJudges>): CompanyJudges => ({
   keysFoundFor: neverAsked("the company's keys in its filings"),
+  retiredOnChainFor: neverAsked('what the account recorded for a retirement'),
   vouchingFor: neverAsked("a run's vouching"),
   tagSeatsFor: neverAsked('the seats a tag names'),
   heldReaderFor: neverAsked('a reader of held records'),
@@ -128,24 +132,29 @@ export const aCompanyReachServing = <
     Pick<CompanyReach, 'accountId' | 'label' | 'account' | 'seat' | 'leaf' | 'companyKey' | 'companyKeys'>
 >(
   served: T
-): CompanyReach & T => ({
-  stepView: NO_VIEW_OPENED,
-  records: neverRead("the company's records"),
-  holders: neverRead('who holds the account'),
-  judges: judgesServing({}),
-  sealed: aSealedAccount(served.accountId, []),
-  served: neverAsked("the service's own key"),
-  roster: neverRead('the roster'),
-  builder: aWorkerAnswering({}),
-  vaultsHere: { declare: neverAsked('the vaults it will read'), read: neverRead('a vault') },
-  chain: aChainServing({}),
-  opener: {
-    signerId: served.seat.signerId,
-    keyOf: neverAsked('a version key opened'),
-    companyCopy: neverAsked("the company's copy of a version key")
-  },
-  ...served
-});
+): CompanyReach & T => {
+  const reach = {
+    stepView: NO_VIEW_OPENED,
+    records: neverRead("the company's records"),
+    holders: neverRead('who holds the account'),
+    judges: judgesServing({}),
+    sealed: aSealedAccount(served.accountId, []),
+    served: neverAsked("the service's own key"),
+    roster: neverRead('the roster'),
+    builder: aWorkerAnswering({}),
+    vaultsHere: { declare: neverAsked('the vaults it will read'), read: neverRead('a vault') },
+    ownCopy: neverAsked("the seat's own copy of a vault's secret"),
+    ownPayKey: neverAsked("the seat's own copy of the company's pay key"),
+    chain: aChainServing({}),
+    opener: {
+      signerId: served.seat.signerId,
+      keyOf: neverAsked('a version key opened'),
+      companyCopy: neverAsked("the company's copy of a version key")
+    },
+    ...served
+  };
+  return { paymentRecord: paymentRecordOnce(reach), ...reach };
+};
 
 /** What a stand-in hands back before the test has set it: never reached, as each test sets it first. */
 export const setFirst = <T>(v: T | null, what: string): T => {
@@ -165,6 +174,8 @@ export const ASKER = { origin: 'https://app.example', name: 'Payroll', rdns: 'ex
 export interface StepStandIns {
   readonly intent: ActIntent;
   readonly steps: number;
+  /** The step's number; absent, step 3. */
+  readonly step?: number;
   readonly tell: StepContext['tell'];
   /** The saved keys as the step reads them. */
   readonly keys: Keyring;
@@ -179,16 +190,28 @@ export interface StepStandIns {
   readonly show?: StepContext['show'];
   /** The saved keys' door as the step opens them, or null for a window carrying none; absent, the door over `keys`. */
   readonly keyring?: StepContext['keyring'];
+  readonly registryEntryOwed?: StepContext['registryEntryOwed'];
 }
 
-/** A step's whole context as the runner hands it at step 3, over the calls `call` answers. */
+/** The saved keys' door over `read`, keeping each change with `keep`; any other use of the keys refuses by name. */
+export const aKeyringReading = (read: () => Keyring, keep: ActKeyring['keep'] = async () => undefined): ActKeyring => ({
+  open: () => ({
+    read,
+    metadata: nothingElse('reading the metadata of the keys'),
+    seal: nothingElse('sealing the keys'),
+    letGo: nothingElse('letting the keys go')
+  }),
+  keep
+});
+
+/** A step's whole context as the runner hands it, over the calls `call` answers. */
 export const aStepContext = (s: StepStandIns): StepContext =>
   stepOverItsCall({
     intent: s.intent,
     asker: ASKER,
     person: s.person === undefined ? 'usr_a' : s.person,
     held: s.held ?? HELD,
-    at: { step: 3, steps: s.steps },
+    at: { step: s.step ?? 3, steps: s.steps },
     signal: new AbortController().signal,
     relay: s.relay ?? nothingElse('a bare relay'),
     call: s.call ?? (async () => ({ status: 200, body: {} })),
@@ -199,18 +222,8 @@ export const aStepContext = (s: StepStandIns): StepContext =>
     sentByTheWallet: s.sentByTheWallet ?? nothingElse('sending straight to the chain'),
     seenOnTheChain: nothingElse('waiting to be seen on the chain'),
     movesWhoHolds: s.movesWhoHolds ?? nothingElse('moving who holds the company'),
-    keyring:
-      s.keyring !== undefined
-        ? s.keyring
-        : {
-            open: () => ({
-              read: () => s.keys,
-              metadata: nothingElse('reading the metadata of the keys'),
-              seal: nothingElse('sealing the keys'),
-              letGo: nothingElse('letting the keys go')
-            }),
-            keep: async () => undefined
-          }
+    keyring: s.keyring !== undefined ? s.keyring : aKeyringReading(() => s.keys),
+    ...(s.registryEntryOwed === undefined ? {} : { registryEntryOwed: s.registryEntryOwed })
   });
 
 /** An approval's reach whose every kind refuses by name, but for what `over` hands it. */

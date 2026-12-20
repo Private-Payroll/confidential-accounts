@@ -4,11 +4,15 @@
  */
 import type { AccountHoldersRead } from 'midnight-identity/profile/records-key';
 
-import { companyViewFor, type ViewHeld, viewHeldOver } from '../../../../packages/web-shared/src/company-view.js';
+import {
+  type CompanyView,
+  companyViewFor,
+  type ViewHeld,
+  viewHeldOver
+} from '../../../../packages/web-shared/src/company-view.js';
 import type { OwnChainReads } from '../../../../packages/web-shared/src/company-view-doors.js';
 import {
   type AnsweredCall,
-  creationSource,
   invitationSource,
   type ServiceCall,
   serviceSource
@@ -34,13 +38,12 @@ export const callOf = (step: object): AnsweredCall => {
 /** The views, the gate and the asks of one hand-made step, over the runner's calls for it (`call`). */
 export const viewsOfTheStep = (
   call: AnsweredCall
-): Pick<StepContext, 'viewFor' | 'sendStraight' | 'movesWhoHolds' | 'invitations' | 'creation'> => {
+): Pick<StepContext, 'viewFor' | 'sendStraight' | 'movesWhoHolds' | 'invitations'> => {
   const views = new StepViews({ inTurn: serviceCallOver(call), direct: serviceCallOver(call) });
   return {
     viewFor: views.viewFor,
     movesWhoHolds: views.movesWhoHolds,
     invitations: invitationSource(call),
-    creation: creationSource(call),
     sendStraight: async (send, into, calls = []) => {
       await views.check(into, calls);
       let handed = false;
@@ -88,8 +91,7 @@ export const NO_OWN_CHAIN_READS: OwnChainReads = Object.freeze({
   vaultChain: async () => nothingRead(),
   payoutState: async () => nothingRead(),
   authority: async () => nothingRead(),
-  committeeChange: async () => nothingRead(),
-  vaultKeys: async () => nothingRead()
+  committeeChange: async () => nothingRead()
 });
 /* A reach's chain that answers the account's call state, as the wallet's own chain does. */
 const readsCallState = (chain: unknown): chain is Pick<CompanyChain, 'callState'> =>
@@ -140,6 +142,15 @@ export const NO_VIEW_OPENED: ViewHeld<AccountHoldersRead> = viewHeldOver((from) 
     from
   )
 );
+
+/** The step's view with `over` answering in its place, over a view that reads nothing (`NO_VIEW_OPENED`). */
+export const aViewServing = (over: Partial<CompanyView<AccountHoldersRead>>): ViewHeld<AccountHoldersRead> => {
+  const opened = (): CompanyView<AccountHoldersRead> =>
+    new Proxy(NO_VIEW_OPENED.current(), {
+      get: (view, name) => (name in over ? Reflect.get(over, name) : Reflect.get(view, name))
+    });
+  return { current: opened, again: opened };
+};
 
 /**
  * A stand-in reach given the step's view over its own `api`, so what a step reads and writes through it reaches the test's

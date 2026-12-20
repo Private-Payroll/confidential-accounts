@@ -362,17 +362,36 @@ export type ReleasedKeysAnswer =
   | { readonly released: true; readonly version: number; readonly why: string }
   | { readonly released: false; readonly why: string };
 
-/** Which released version these keys are: matched, every circuit and slot, against the released list newest first;
- * a version marked withdrawn is named and refused. */
+/** Which released version these keys are: matched, every circuit and slot, against the released list newest first, with
+ * none of a version's plug-ins or all of them; a version marked withdrawn is named and refused. */
 export function releasedVersionOf(
   read: OperationsRead,
   contract: ReleasedContract,
   versions: readonly ReleasedVersion[] = RELEASED_VERSIONS
 ): ReleasedKeysAnswer {
   if (read.state !== 'read') return { released: false, why: verifierKeysMatch(read, new Map()).why };
+  const held = new Set(read.operations.map((op) => op.name));
   for (const v of versions) {
-    if (verifierKeysMatch(read, expectedKeysOf(v, contract), sha256).verdict !== 'agree') continue;
-    if (v.withdrawn) return { released: false, why: `these are the keys of version ${v.version}, which is withdrawn.` };
+    const plugins = Object.keys(v.plugins?.[contract] ?? {});
+    const some = plugins.filter((p) => held.has(p));
+    const match = verifierKeysMatch(read, expectedKeysOf(v, contract, some.length > 0), sha256);
+    if (match.verdict !== 'agree') {
+      const onlyPluginsMissing = match.mismatched.length === 0 && match.onChainOnly.length === 0;
+      if (some.length > 0 && onlyPluginsMissing && match.missingOnChain.every((n) => plugins.includes(n))) {
+        return {
+          released: false,
+          why:
+            `these are version ${v.version}'s keys, and the company holds ${some.join(', ')} and not ` +
+            `${match.missingOnChain.join(', ')}: a version's plug-ins are added all together or not at all.`
+        };
+      }
+      continue;
+    }
+    if (v.withdrawn)
+      return {
+        released: false,
+        why: `these are the keys of version ${v.version}, which is withdrawn: ${v.withdrawnBecause ?? 'it does not say why'}`
+      };
     return { released: true, version: v.version, why: `every key, in every slot, is version ${v.version}'s.` };
   }
   return {
@@ -383,26 +402,23 @@ export function releasedVersionOf(
   };
 }
 
-/* ------------------------------------------- the second step of a company's creation */
+/* ------------------------------------------- the later steps of a company's creation */
 
-/** The maintenance update the second step builds, as far as a signer reads and signs it. */
+/** The maintenance update a later step builds, as far as a signer reads and signs it. */
 export interface CreationUpdate {
   readonly dataToSign: Uint8Array;
   addSignature(idx: bigint, signature: { tag: string; value: string }): unknown;
 }
 
-/** The ledger pieces the second step is built from: a versioned key `K`, its insert `I`, the update `U`. `@midnightntwrk/ledger-v9` satisfies it. */
+/** The ledger pieces a later step is built from: a versioned key `K`, its insert `I`, the update `U`. `@midnightntwrk/ledger-v9` satisfies it. */
 export interface CreationInsertPrimitives<K = object, I = object, U extends CreationUpdate = CreationUpdate> {
   VerifierKeyInsert: new (operation: string, vk: K) => I;
   ContractOperationVersionedVerifierKey: new (version: 'v3' | 'v4', rawVk: Uint8Array) => K;
   MaintenanceUpdate: new (address: string, updates: I[], counter: bigint) => U;
 }
 
-/** Which of the account's circuits its deploy carries, and which the second step inserts. */
-export interface CreationSteps {
-  readonly first: readonly string[];
-  readonly second: readonly string[];
-}
+/** The account's circuits by creation step, in order: the deploy's first, then each maintenance update's. */
+export type CreationSteps = readonly (readonly string[])[];
 
 /** The ledger's operation version for a compiled verifier key file, read from its header, or null for any other file. */
 export function operationVersionOfKeyFile(vk: Uint8Array): 'v3' | 'v4' | null {
@@ -412,40 +428,47 @@ export function operationVersionOfKeyFile(vk: Uint8Array): 'v3' | 'v4' | null {
   return null;
 }
 
-/** The second step of a company's creation: one maintenance update inserting each second-step key under the version
- * its own file names, and nothing else. Refused before anything is built for any other key set or account. */
+/** One later step of a company's creation: one maintenance update inserting that step's keys, each under the version its
+ * own file names, at the counter its place fixes. Refused before anything is built for any other key set or account. */
 export function buildCreationInsert<K, I, U extends CreationUpdate>(
   P: CreationInsertPrimitives<K, I, U>,
   args: {
     address: string;
-    /** The contract's maintenance counter now: zero straight after its deploy. */
-    counter: bigint;
-    /** The operations the contract carries now. */
+    /** The step's index in `steps`: 1 for the first maintenance update, whose counter is zero. */
+    step: number;
+    /** The operations the contract carries when this step lands. */
     onChain: readonly string[];
     keys: ReadonlyMap<string, Uint8Array>;
     steps: CreationSteps;
   }
 ): { update: U; inserted: string[] } {
-  const wanted = [...args.steps.second];
+  const named = args.steps[args.step];
+  if (!Number.isSafeInteger(args.step) || args.step < 1 || named === undefined) {
+    throw new Error(`a company's creation has no later step ${args.step}. Nothing was built.`);
+  }
+  const wanted = [...named];
   const given = [...args.keys.keys()].sort();
   if (given.length !== wanted.length || [...wanted].sort().some((n, i) => n !== given[i])) {
     throw new Error(
-      `the second step inserts exactly ${wanted.join(', ')}, and was handed keys for ${given.join(', ') || 'nothing'}. ` +
+      `step ${args.step + 1} inserts exactly ${wanted.join(', ')}, and was handed keys for ${given.join(', ') || 'nothing'}. ` +
         'Nothing was built.'
     );
   }
   const already = wanted.filter((n) => args.onChain.includes(n));
   if (already.length > 0) {
     throw new Error(
-      `the account at ${args.address} already carries ${already.join(', ')}, so its second step has already landed, or ` +
-        'somebody else changed it. Read the account again before doing anything; nothing was built.'
+      `the account at ${args.address} already carries ${already.join(', ')}, so step ${args.step + 1} has already landed, ` +
+        'or somebody else changed it. Read the account again before doing anything; nothing was built.'
     );
   }
-  const missingFirst = args.steps.first.filter((n) => !args.onChain.includes(n));
-  if (missingFirst.length > 0) {
+  const missingEarlier = args.steps
+    .slice(0, args.step)
+    .flat()
+    .filter((n) => !args.onChain.includes(n));
+  if (missingEarlier.length > 0) {
     throw new Error(
-      `the account at ${args.address} does not carry ${missingFirst.join(', ')}, which its deploy should have. It is ` +
-        'not an account this product created; nothing was built.'
+      `the account at ${args.address} does not carry ${missingEarlier.join(', ')}, which its earlier steps should have. ` +
+        'It is not an account this product created; nothing was built.'
     );
   }
   const writes: VerifierKeyWrite[] = wanted.map((name) => {
@@ -460,9 +483,10 @@ export function buildCreationInsert<K, I, U extends CreationUpdate>(
     return { operation: name, version, verifierKey: vk };
   });
   const refused = verifierKeyRefusals(writes);
-  if (refused.length > 0) throw new Error(`the second step will not be built: ${refused.map((r) => r.why).join(' ')}`);
+  if (refused.length > 0)
+    throw new Error(`step ${args.step + 1} will not be built: ${refused.map((r) => r.why).join(' ')}`);
   const updates = writes.map(
     (w) => new P.VerifierKeyInsert(w.operation, new P.ContractOperationVersionedVerifierKey(w.version, w.verifierKey))
   );
-  return { update: new P.MaintenanceUpdate(args.address, updates, args.counter), inserted: wanted };
+  return { update: new P.MaintenanceUpdate(args.address, updates, BigInt(args.step - 1)), inserted: wanted };
 }

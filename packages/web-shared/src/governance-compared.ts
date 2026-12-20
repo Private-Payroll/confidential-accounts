@@ -1,16 +1,6 @@
 /**
- * **WHETHER TWO GOVERNANCE CHANGES ARE THE SAME CHANGE.**
- *
- * The one comparison, made by the device that looks for the proposal the
- * company already holds for a change and by the worker that builds a call over
- * an opened proposal. Two changes are the same when they are of one kind, over
- * the same seat, vault, key, commitment or head, at the same number. A number that is
- * not a whole number of at least one is never the same as anything, except a
- * removal's or an invitation's new threshold, where none and 0 both keep the
- * threshold in force.
- *
- * It imports nothing at run time, so the page can compare changes without
- * reaching the code that builds a call.
+ * Whether two governance changes are the same change: one kind, over the same seat, vault, key, commitment or head, at
+ * the same number; it imports nothing at run time, so the page can compare changes without the call builder.
  */
 import type { RoundChangeOnTheWire } from './governed-call-builder.js';
 
@@ -31,34 +21,43 @@ const sameRemovalThreshold = (a: unknown, b: unknown): boolean => {
 };
 
 export const sameGovernance = (a: RoundChangeOnTheWire, b: RoundChangeOnTheWire): boolean => {
-  if (a.kind !== b.kind) return false;
   switch (a.kind) {
-    case 'add-signer': {
-      const o = b as typeof a;
-      return same(a.address, o.address) && same(a.scope, o.scope) && sameRemovalThreshold(a.threshold, o.threshold);
-    }
+    case 'add-signer':
+      return (
+        b.kind === a.kind &&
+        same(a.address, b.address) &&
+        same(a.scope, b.scope) &&
+        sameRemovalThreshold(a.threshold, b.threshold)
+      );
     case 'remove-signer':
-      return same(a.leaf, (b as typeof a).leaf) && sameRemovalThreshold(a.threshold, (b as typeof a).threshold);
+      return (
+        b.kind === a.kind &&
+        same(a.leaf, b.leaf) &&
+        sameRemovalThreshold(a.threshold, b.threshold) &&
+        same(a.retirement, b.retirement)
+      );
     case 'vault-threshold':
-      return same(a.vault, (b as typeof a).vault) && sameNumber(a.threshold, (b as typeof a).threshold);
+      return b.kind === a.kind && same(a.vault, b.vault) && sameNumber(a.threshold, b.threshold);
     case 'adopt-vault':
     case 'retire-vault':
-      return same(a.vault, (b as typeof a).vault);
+      return b.kind === a.kind && same(a.vault, b.vault);
     case 'pay-key':
-      return same(a.commitment, (b as typeof a).commitment);
-    case 'spending-policy': {
-      const o = b as typeof a;
-      return same(a.vault, o.vault) && same(a.assetKey, o.assetKey) && same(a.commitment, o.commitment);
-    }
-    case 'policy-bar':
-      return sameNumber(a.bar, (b as typeof a).bar);
-    case 'threshold':
-      return sameNumber(a.threshold, (b as typeof a).threshold);
-    case 'recover-anchor': {
-      const o = b as typeof a;
+      return b.kind === a.kind && same(a.commitment, b.commitment);
+    case 'spending-policy':
       return (
-        same(a.resumesFrom, o.resumesFrom) && sameNumber(a.latest, o.latest) && same(a.lastRecovery, o.lastRecovery)
+        b.kind === a.kind && same(a.vault, b.vault) && same(a.assetKey, b.assetKey) && same(a.commitment, b.commitment)
       );
-    }
+    case 'policy-bar':
+      return b.kind === a.kind && sameNumber(a.bar, b.bar);
+    case 'threshold':
+      return b.kind === a.kind && sameNumber(a.threshold, b.threshold);
+    case 'recover-anchor':
+      return (
+        b.kind === a.kind &&
+        same(a.resumesFrom, b.resumesFrom) &&
+        sameNumber(a.latest, b.latest) &&
+        same(a.lastRecovery, b.lastRecovery) &&
+        same(a.batch, b.batch)
+      );
   }
 };

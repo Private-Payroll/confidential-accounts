@@ -2,22 +2,24 @@
  * Gives an unlock key or answers a keyring ask: each hands the page the key it asked for and writes down that it went, to whom and when.
  * A keyring answer founds a new company first when the page asked it to, and gives nothing if the company cannot be written down.
  */
+import { NETWORK } from 'midnight-identity/network';
+import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
+import { keyringReleaseFor, withTheFounding, withTheKeysRead } from 'midnight-identity/profile/keyring-answer';
 import { recordRelease } from 'midnight-identity/profile/model';
 import { save } from 'midnight-identity/profile/store';
-import { keyringReleaseFor, releaseFor, withTheFounding, withTheKeysRead } from 'midnight-identity/profile/unlock';
-import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
-import { foundTheCompanyInTheWallet } from '../keyring/found-company.js';
-import { keyringMarksFor } from '../keyring/held-keyring.js';
-import { keysReadForThePage } from '../keyring/read-for-the-page.js';
-import { refuseIfItCarriesASecret } from '../keyring/nothing-secret-crosses.js';
-import { INDEXER_HTTP_URL, INDEXER_WS_URL } from '../config.js';
+import { releaseFor } from 'midnight-identity/profile/unlock';
+
 /* This wallet's own receiving addresses, which an unlock answer carries so the page can
  * check whether a payslip was paid to one of them: `../accounts/derived.ts`. */
 import { receivingAddressesOf } from '../accounts/derived.js';
+import { INDEXER_HTTP_URL, INDEXER_WS_URL } from '../config.js';
+import { foundTheCompanyInTheWallet } from '../keyring/found-company.js';
+import { keyringMarksFor } from '../keyring/held-keyring.js';
+import { refuseIfItCarriesASecret } from '../keyring/nothing-secret-crosses.js';
+import { keysReadForThePage } from '../keyring/read-for-the-page.js';
+import { whyNotThisWallet } from '../lib/signed-in-here.js';
 import type { ApproveInputs } from './approve-inputs.js';
 import type { ApproveState, WhatIsAsked } from './approve-state.js';
-import { NETWORK } from 'midnight-identity/network';
-import { whyNotThisWallet } from '../lib/signed-in-here.js';
 
 type Held = ApproveInputs & ApproveState & WhatIsAsked;
 
@@ -57,27 +59,15 @@ export type KeyringAnswer = Pick<
 };
 
 /**
- * **THE RELEASE. A SEPARATE FUNCTION, NOT A BRANCH INSIDE `answerDisclosure`.**
- *
- * `answerDisclosure` mints and sends a `DisclosurePayload`; this sends a key. Sharing
- * a body would mean one function whose most dangerous line is behind an
- * `if`, and the finding was a sign-in falling through a disclosure's
- * `grantTo` and erasing a person's grant. **A release touches no grant, mints
- * nothing, and signs nothing.**
+ * Gives the unlock key the page asked for; kept apart from `answerDisclosure` so a release touches no grant, mints
+ * nothing and signs nothing.
  */
 export function giveUnlockKey(a: UnlockKeyAnswer): void {
   const { request, profile, channel, identity, port, now, companyOnChain, setProblem, setProfile, setSentAt } = a;
   if (request === null || request.kind !== 'unlock' || profile === null || channel === null || !companyOnChain) return;
   const at = now();
-  /* The origin is read off the PARSED ask, which the parser put there from
-   * `MessageEvent.origin`. `releaseFor` takes the ask rather than a string,
-   * so there is no argument here an attacker-supplied origin could reach.
-   * The indexer this wallet reads the chain through goes with it: two public
-   * addresses, so the page can read its company's contract where this wallet
-   * reads its own balance, rather than through the page's own service.
-   * And every receiving address this wallet holds, which leave as digests
-   * under the page's own nonce and never as addresses: the page can test
-   * only an address it already has. */
+  // `releaseFor` takes the parsed ask, whose origin came from `MessageEvent.origin`, so no page-supplied origin reaches
+  // it; the receiving addresses leave only as digests under the page's nonce.
   channel.answer(
     releaseFor(
       identity,
@@ -88,8 +78,7 @@ export function giveUnlockKey(a: UnlockKeyAnswer): void {
     )
   );
 
-  /* WHAT IS WRITTEN DOWN: that a key went, to whom, and when. **The key is
-   * not in this call and there is no field on `Release` to put it in.** */
+  // Only that a key went, to whom and when: `Release` has no field the key could go in.
   const next = recordRelease(
     profile,
     {
@@ -100,9 +89,7 @@ export function giveUnlockKey(a: UnlockKeyAnswer): void {
         name: request.requester.name,
         rdns: request.requester.rdns
       },
-      /* WHICH COMPANY, and on which account, so a later ask for the same one
-       * from a different host can be shown as such. **Read to warn, never read
-       * into a key.** */
+      // So a later ask for the same company from a different host is shown as such; read to warn, never into a key.
       company: request.company,
       account: request.account
     },
@@ -116,13 +103,8 @@ export function giveUnlockKey(a: UnlockKeyAnswer): void {
 }
 
 /**
- * **THE KEYRING RELEASE. ITS OWN FUNCTION, FOR `giveUnlockKey`'S REASON.**
- *
- * The gate is inside `keyringReleaseFor`: when the ask names the address the
- * page signed in as and no account of this wallet has it, nothing is built
- * and nothing is sent, whatever state the button is in. When the ask hands
- * the saved keys in, this wallet opens them and answers with what they hold
- * that is not secret (`keyring/read-for-the-page.ts`).
+ * Gives the keyring the page asked for; `keyringReleaseFor` refuses an ask naming an address no account here holds,
+ * whatever state the button is in, and saved keys handed in are answered only with what they hold that is not secret.
  */
 export function giveKeyring(a: KeyringAnswer): void {
   const {
@@ -157,9 +139,8 @@ export function giveKeyring(a: KeyringAnswer): void {
   const asked =
     request.companyIfOnChain === true && !companyOnChain ? { ...alone, company: null, account: null } : request;
   const at = now();
-  /* With no address named, this browser's note of which wallet answered that
-   * page's last sign-in is the only gate there is, and it is checked here as
-   * well as on the button. */
+  // With no address named, this browser's note of which wallet answered the page's last sign-in is the only gate, so it
+  // is checked here as well as on the button.
   if (request.signedInAs === null) {
     const refused = whyNotThisWallet(port, request.requester.origin, thisWallet);
     if (refused !== null) {
@@ -173,10 +154,8 @@ export function giveKeyring(a: KeyringAnswer): void {
     let handedOver: (() => void) | undefined;
     try {
       if (request.drawLabel) {
-        /* A new company is founded here, before anything is answered: the label
-         * drawn, the seat made from this wallet's words, the founding signed and
-         * the seat kept in the saved keys sealed again. Only then is the
-         * release made, for that label. */
+        // The company is founded and its seat kept in the saved keys before anything is answered; only then is the
+        // release made, for the label drawn.
         const label = drawCompanyLabel();
         const founded = await foundTheCompanyInTheWallet({ identity, request, label, marks: keyringMarksFor(secret) });
         answer = withTheKeysRead(
@@ -204,10 +183,8 @@ export function giveKeyring(a: KeyringAnswer): void {
       setProblem(e instanceof Error ? e.message : 'Nothing has been given.');
       return;
     }
-    /* A company's key given in the same answer is written down as any company's
-     * key is, so a later ask for it from a different host is shown as such -
-     * including the key for a company this wallet has just drawn the label of.
-     * The keyring key has no company, and nothing about it is written down. */
+    // A company's key in the answer is written down as any is, a just-founded company's included; the keyring key has no
+    // company, and nothing about it is written down.
     const next =
       answer.company === null
         ? null
@@ -226,10 +203,8 @@ export function giveKeyring(a: KeyringAnswer): void {
             },
             at
           );
-    /* A FOUNDING IS WRITTEN DOWN BEFORE IT IS ANSWERED. Finishing the company
-     * here is allowed only for a label this record says the wallet drew, so a
-     * founding answered and then not written down could never be finished from
-     * this wallet. A founding that cannot be written down is not answered. */
+    // A founding is written down before it is answered: only a label this record says the wallet drew can be finished
+    // here, so a founding that cannot be written down is not answered.
     if (request.drawLabel && next !== null) {
       try {
         await save(port, identity, next);
