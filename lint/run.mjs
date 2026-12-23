@@ -6,17 +6,12 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, relative } from 'node:path';
 
+import { TYPED_BY_WALLET_CONFIG } from './typed-by-wallet.mjs';
+
 const root = join(import.meta.dirname, '..');
 const LINTED = /\.(ts|tsx|mts|mjs)$/;
 // A process's memory grows with the files it lints, not only with its program, so a large program is linted in parts.
 const PART = 250;
-
-/** The tests outside the wallet that reach into it: its configuration types them, and the scripts' leaves them out. */
-export const TYPED_BY_WALLET_CONFIG = JSON.parse(
-  readFileSync(join(root, 'apps', 'wallet', 'tsconfig.json'), 'utf8').replace(/^\s*\/\/.*$/gmu, '')
-)
-  .include.filter((path) => path.startsWith('../../'))
-  .map((path) => path.slice(6));
 
 // The program that types each file, first match wins; it matches the project each block of eslint.config.mjs names.
 export const GROUPS = [

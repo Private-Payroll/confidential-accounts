@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-import { GROUPS, TYPED_BY_WALLET_CONFIG } from '../../lint/run.mjs';
+import { GROUPS } from '../../lint/run.mjs';
+import { TYPED_BY_WALLET_CONFIG } from '../../lint/typed-by-wallet.mjs';
 
 test('a contract test that reaches into the wallet is typed by its configuration alone, and linted under it', () => {
   const scripts = readFileSync(new URL('../../tsconfig.scripts.json', import.meta.url), 'utf8');

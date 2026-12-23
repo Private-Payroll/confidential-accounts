@@ -147,7 +147,9 @@ describe.skipIf(!KEYS_HERE)(
       const pins = JSON.parse(readFileSync(join(KEYS_DIR, 'manifest.json'), 'utf8')).artefacts;
       /* RED WHEN: the wallet serves no parameter for a size a circuit it may prove needs. */
       expect(sizes.filter((k) => pins[`bls_midnight_2p${k}`] === undefined)).toEqual([]);
-    });
+      // A size is found only by laying its circuit out, and every circuit is read: 89 s alone, 135 s beside two proofs on
+      // two processors.
+    }, 600_000);
 
     it('SERVES THE KEYS THIS BUILD COMPILED, AND REFUSES COPIES AN EARLIER COMPILE MADE', () => {
       /* RED WHEN: the wallet serves keys this build did not compile (the VENDOR-KEYS door copies them). */

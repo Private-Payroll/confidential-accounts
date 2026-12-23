@@ -8,8 +8,8 @@ import { WALLET_SOURCE } from './apps/wallet/bundler-aliases.ts';
 import boundaries from './lint/boundary-rules.mjs';
 import code from './lint/code-rules.mjs';
 import comments from './lint/comment-rules.mjs';
-import { TYPED_BY_WALLET_CONFIG } from './lint/run.mjs';
 import { NOT_SHIPPED, TESTS } from './lint/shipped.mjs';
+import { TYPED_BY_WALLET_CONFIG } from './lint/typed-by-wallet.mjs';
 import { SOURCE_CONDITION } from './scripts/package-exports.ts';
 
 const harness = JSON.parse(readFileSync(new URL('./lint/harness-reaches.json', import.meta.url), 'utf8'));
